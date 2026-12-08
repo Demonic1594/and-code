@@ -18,13 +18,7 @@ Update this file in the same PR that starts, finishes or drops an item.
    changelog should also mention upstream's code block copy button, which came in with the #119
    sync.
 
-2. **Sync upstream once its open PRs land** (Planned, waiting on upstream).
-   Upstream #422 (handing the Guest Browser to the user and back) also carries #421's inline live
-   preview for local dev servers; #421 itself was closed into it. Both overlap the fork's Artifacts
-   server list and agent-control indicator. Sync through the usual merge once upstream merges #422,
-   not before.
-
-3. **Finish splitting `ChatViewModel.kt`** (Planned, first half done).
+2. **Finish splitting `ChatViewModel.kt`** (Planned, first half done).
    Thirteen pieces moved into their own files with no change in behaviour, taking the file from
    3,985 lines to 2,319 (`2026-11-14-chat-viewmodel-split.md`). The plan lists what is left, least
    entangled first: transient recovery, session opening, held prompts, then the stream cache, live
@@ -48,8 +42,6 @@ Update this file in the same PR that starts, finishes or drops an item.
   navigation-compose 2.9+ (they need AGP 8.6+, some compileSdk 36), and the Kotlin 2.0 language
   level holds back coroutines 1.11+, serialization 1.9+ and Koin 4.2+ (kotlin-stdlib 2.2+). See
   "Left on purpose" in `2026-11-09-app-checkup.md`.
-- Handle WebView renderer crashes (`onRenderProcessGone`) in the artifact preview and the Guest
-  Browser, so a killed renderer does not take the app down (lint `MissingOnRenderProcessGone`).
 
 ## Done
 
@@ -66,4 +58,6 @@ Update this file in the same PR that starts, finishes or drops an item.
   prompts (#114), context window sheet (#116), rename (#120).
 - Browser: agent control in release builds (#71), the controlling indicator (#79), page handles
   (#85), console, keys and scroll (#113).
-- v1.2.29 (#106); signed release setup for 1.2.30 (#107 to #109); upstream syncs (#38, #52, #119).
+- v1.2.29 (#106); signed release setup for 1.2.30 (#107 to #109); upstream syncs (#38, #52, #119,
+  #141, #144, #150, #151).
+- WebView renderer crashes recovered in the artifact preview and the Guest Browser (#138).
