@@ -15,11 +15,11 @@
     <ID>ComplexCondition:OpenCodeUrl.kt$OpenCodeUrl$":" in normalized &amp;&amp; (normalized == "::1" || normalized.startsWith("fc") || normalized.startsWith("fd"))</ID>
     <ID>ComplexCondition:RuntimeRegistry.kt$RuntimeRegistry$selected != null &amp;&amp; (selected.agent == agent || (selected.agent == null &amp;&amp; agent == LocalAgent.OPEN_CODE))</ID>
     <ID>ComplexCondition:SpeechTranscriptAccumulator.kt$SpeechTranscriptAccumulator.Companion$prefix.last().isWhitespace() || next.first().isWhitespace() || prefix.last().isCjk() || next.first().isCjk() || prefix.last() in NO_SPACE_BEFORE_PUNCTUATION || next.first() in OPENING_PUNCTUATION</ID>
+    <ID>ComplexCondition:SyntaxHighlighter.kt$SyntaxHighlighter.Code$j &gt;= 0 &amp;&amp; (text[j] == ' ' || text[j] == '\t' || text[j] == '-')</ID>
     <ID>ComplexCondition:SyntaxHighlighter.kt$SyntaxHighlighter.Code$j &lt; n &amp;&amp; (text[j] == 'e' || text[j] == 'E') &amp;&amp; j + 1 &lt; n &amp;&amp; (text[j + 1].isDigit() || text[j + 1] == '-')</ID>
     <ID>ComplexCondition:SyntaxHighlighter.kt$SyntaxHighlighter.Code$j &lt; n &amp;&amp; (text[j].isDigit() || text[j] == '_' || text[j] == '.' &amp;&amp; j + 1 &lt; n &amp;&amp; text[j + 1].isDigit())</ID>
     <ID>ComplexCondition:SyntaxHighlighter.kt$SyntaxHighlighter.Code$j &lt; n &amp;&amp; (text[j].isJavaIdentifierPart() || (lang.style == CodeLanguage.Style.CSS &amp;&amp; text[j] == '-'))</ID>
     <ID>ComplexCondition:SyntaxHighlighter.kt$SyntaxHighlighter.Code$j &lt; n &amp;&amp; text[j] != quote &amp;&amp; (quote == '`' || text[j] != '\n')</ID>
-    <ID>ComplexCondition:SyntaxHighlighter.kt$SyntaxHighlighter.Code$j &gt;= 0 &amp;&amp; (text[j] == ' ' || text[j] == '\t' || text[j] == '-')</ID>
     <ID>ComplexCondition:WakeWordService.kt$WakeWordService$ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED || !AssistantStatus.isActive(this) || (intent == null &amp;&amp; preferences?.wakeWordEnabled != true)</ID>
     <ID>ComplexCondition:WakeWordService.kt$WakeWordService$listenJob?.isActive == true &amp;&amp; currentLanguage == language &amp;&amp; currentPhrase == phrase &amp;&amp; currentSensitivity == sensitivity</ID>
     <ID>ComplexCondition:WorkspaceExplorerScreen.kt$!state.isSearching &amp;&amp; state.searchQuery.isNotBlank() &amp;&amp; state.textMatches.isEmpty() &amp;&amp; state.fileMatches.isEmpty()</ID>
@@ -600,6 +600,10 @@
     <ID>TooManyFunctions:TerminalViewModel.kt$TerminalViewModel : ViewModel</ID>
     <ID>TooManyFunctions:WakeWordService.kt$WakeWordService : Service</ID>
     <ID>TooManyFunctions:WorkspaceViewModel.kt$WorkspaceViewModel : ViewModel</ID>
+    <ID>UnusedParameter:AnalyticsReporter.kt$AnalyticsReporter$context: Context</ID>
+    <ID>UnusedParameter:AnalyticsReporter.kt$AnalyticsReporter$enabled: Boolean</ID>
+    <ID>UnusedParameter:AnalyticsReporter.kt$AnalyticsReporter$enabled: Boolean = false</ID>
+    <ID>UnusedParameter:AnalyticsReporter.kt$AnalyticsReporter$reason: StallReason</ID>
     <ID>UnusedParameter:AndCodeApp.kt$appTheme: AppTheme = AppTheme.DARK</ID>
     <ID>UnusedParameter:AntigravityDiagnostics.kt$AntigravityDiagnostics.Companion$abi: String</ID>
     <ID>UnusedParameter:AntigravityRuntime.kt$AntigravityRuntime$answers: List&lt;List&lt;String&gt;&gt;</ID>
@@ -607,6 +611,13 @@
     <ID>UnusedParameter:AntigravityRuntime.kt$AntigravityRuntime$remember: Boolean</ID>
     <ID>UnusedParameter:AntigravityRuntime.kt$AntigravityRuntime$requestId: String</ID>
     <ID>UnusedParameter:AntigravityRuntime.kt$AntigravityRuntime$response: com.yugahashimoto.andcode.runtime.PermissionResponse</ID>
+    <ID>UnusedParameter:CrashReporter.kt$CrashReporter$customKeys: Map&lt;String, String&gt; = emptyMap()</ID>
+    <ID>UnusedParameter:CrashReporter.kt$CrashReporter$enabled: Boolean</ID>
+    <ID>UnusedParameter:CrashReporter.kt$CrashReporter$error: Throwable</ID>
+    <ID>UnusedParameter:CrashReporter.kt$CrashReporter$errorType: String?</ID>
+    <ID>UnusedParameter:CrashReporter.kt$CrashReporter$message: String</ID>
+    <ID>UnusedParameter:CrashReporter.kt$CrashReporter$message: String? = null</ID>
+    <ID>UnusedParameter:CrashReporter.kt$CrashReporter$runtimeId: String</ID>
     <ID>UnusedParameter:ScheduleFormat.kt$context: Context</ID>
     <ID>UnusedParameter:SettingsScreenV2.kt$appVersion: String</ID>
     <ID>UnusedParameter:SettingsScreenV2.kt$onOpenMcp: () -&gt; Unit = {}</ID>
