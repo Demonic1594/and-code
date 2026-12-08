@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.runtime.local
 
 import com.yugahashimoto.andcode.core.api.*
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import com.yugahashimoto.andcode.runtime.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -378,7 +379,8 @@ class AntigravityTarget(internal val runtime: AntigravityRuntime) : RuntimeTarge
     override suspend fun fileStatus(directory: String): List<OpenCodeFileChange> = vcsStatus(directory)
 
     override suspend fun listWorkspaces(): List<WorkspaceRef> =
-        runtime.workspacePaths().map {
+        // A chat in its own worktree counts as its project's, not as one more project.
+        runtime.workspacePaths().map(ChatWorktreePaths::projectOrSelf).map {
             WorkspaceRef(it, it.substringAfterLast('/').ifBlank { it }, it)
         }.distinctBy { it.id }
 

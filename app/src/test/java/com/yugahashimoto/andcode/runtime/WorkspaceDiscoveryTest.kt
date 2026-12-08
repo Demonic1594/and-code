@@ -44,4 +44,25 @@ class WorkspaceDiscoveryTest {
             result,
         )
     }
+
+    @Test
+    fun `a chat in its own worktree lists its project, not a project per chat`() {
+        val result =
+            mergeWorkspaceRefs(
+                currentDirectory = null,
+                sessions =
+                    listOf(
+                        OpenCodeSession(
+                            id = "s1",
+                            title = "Fix",
+                            directory = "/workspace/app/.andcode/worktrees/fix-login-ab12",
+                            time = OpenCodeTime(created = 1),
+                        ),
+                        OpenCodeSession(id = "s2", title = "App", directory = "/workspace/app", time = OpenCodeTime(created = 2)),
+                    ),
+                projects = emptyList(),
+            )
+
+        assertEquals(listOf(WorkspaceRef("/workspace/app", "app", "/workspace/app")), result)
+    }
 }

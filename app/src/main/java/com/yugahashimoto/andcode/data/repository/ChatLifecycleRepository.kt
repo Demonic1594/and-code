@@ -47,8 +47,8 @@ data class ChatActionReport(
  *
  * Each call goes to the runtime that owns the chat (from [ownerOf], or every runtime when that is
  * unknown), reports per chat whether it worked, and on a delete also clears what the app itself
- * kept about the chat ([forgetLocally]: pin, draft, unread mark), so nothing of a deleted chat is
- * left behind.
+ * kept about the chat ([forgetLocally]: pin, draft, unread mark, the chat's own worktree), so
+ * nothing of a deleted chat is left behind.
  *
  * A delete from the drawer is not sent at once: [scheduleDelete] hides the chats ([pendingDeletion])
  * for [undoWindowMillis] first, so the snackbar's Undo can take it back. Only after that does the
@@ -59,11 +59,18 @@ class ChatLifecycleRepository(
     private val targets: () -> List<RuntimeTarget>,
     private val ownerOf: (String) -> String?,
     private val scope: CoroutineScope,
-    private val forgetLocally: (String) -> Unit,
+    /** Given each deleted chat and the folder [directoryOf] read for it; must not block. */
+    private val forgetLocally: (sessionId: String, directory: String?) -> Unit,
     private val onRestored: (String) -> Unit = {},
     private val onArchived: (String) -> Unit = {},
     private val onChatsChanged: () -> Unit = {},
     private val undoWindowMillis: Long = UNDO_WINDOW_MILLIS,
+    /**
+     * The folder a chat works in, when the app made something there it may have to clean up (a
+     * chat's own worktree). Read before the delete is sent: the chat lists can drop the chat as
+     * soon as its runtime reports it gone, and the folder with it.
+     */
+    private val directoryOf: (String) -> String? = { null },
 ) {
     private val mutablePendingDeletion = MutableStateFlow<Set<String>>(emptySet())
 
@@ -115,8 +122,9 @@ class ChatLifecycleRepository(
      * caller knows it (the Archive screen does); null looks it up via [ownerOf].
      */
     suspend fun deleteNow(chats: Map<String, String?>): ChatActionResult {
+        val directories = chats.keys.associateWith(directoryOf)
         val result = runOnOwners(chats) { target, id -> target.deleteSession(id) }
-        result.succeeded.forEach(forgetLocally)
+        result.succeeded.forEach { id -> forgetLocally(id, directories[id]) }
         return report(ChatAction.DELETE, result)
     }
 

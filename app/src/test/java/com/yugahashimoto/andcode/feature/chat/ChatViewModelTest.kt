@@ -23,6 +23,7 @@ import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.core.api.ProviderCatalog
 import com.yugahashimoto.andcode.data.settings.Draft
 import com.yugahashimoto.andcode.data.settings.DraftStore
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktrees
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
@@ -31,6 +32,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeCapabilities
 import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
+import com.yugahashimoto.andcode.runtime.local.LocalRuntimeCommandResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -545,6 +547,135 @@ class ChatViewModelTest {
 
             assertEquals("/root/demo", backend.lastCreateDirectory)
             assertEquals("/root/demo", viewModel.uiState.value.selectedWorkspacePath)
+        }
+
+    /** A shell that answers like git: [repository] says whether the project has a commit. */
+    private fun fakeWorktrees(
+        repository: Boolean = true,
+        createFails: Boolean = false,
+        commands: MutableList<String> = mutableListOf(),
+    ) = ChatWorktrees(dispatcher) { command, _ ->
+        commands += command
+        when {
+            "rev-parse --verify" in command -> LocalRuntimeCommandResult(if (repository) 0 else 128, "")
+            "worktree add" in command && createFails -> LocalRuntimeCommandResult(128, "fatal: a branch named 'x' already exists")
+            "worktree add" in command -> {
+                val slug = Regex("-b 'andcode/([a-z0-9-]+)'").find(command)!!.groupValues[1]
+                LocalRuntimeCommandResult(0, "ANDCODE_WORKTREE=/root/demo/.andcode/worktrees/$slug\n")
+            }
+            else -> LocalRuntimeCommandResult(1, "")
+        }
+    }
+
+    @Test
+    fun `a new chat asked into its own worktree starts there, named after its first message`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val commands = mutableListOf<String>()
+            val viewModel = ChatViewModel(backend, worktrees = fakeWorktrees(commands = commands))
+            advanceUntilIdle()
+
+            viewModel.selectWorkspace("/root/demo")
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.worktreeAvailable)
+            viewModel.setWorktreeEnabled(true)
+            viewModel.sendMessage("Fix the login screen")
+            advanceUntilIdle()
+
+            val directory = requireNotNull(backend.lastCreateDirectory)
+            assertTrue(directory, directory.startsWith("/root/demo/.andcode/worktrees/fix-the-login-screen-"))
+            assertEquals(directory, viewModel.uiState.value.sessionDirectory)
+            // The project stays selected for the next new chat; only this chat moved.
+            assertEquals("/root/demo", viewModel.uiState.value.selectedWorkspacePath)
+            assertEquals(1, commands.count { "worktree add" in it })
+        }
+
+    @Test
+    fun `a chat that did not ask for a worktree starts in the project as before`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val commands = mutableListOf<String>()
+            val viewModel = ChatViewModel(backend, worktrees = fakeWorktrees(commands = commands))
+            advanceUntilIdle()
+
+            viewModel.selectWorkspace("/root/demo")
+            viewModel.sendMessage("Work here")
+            advanceUntilIdle()
+
+            assertEquals("/root/demo", backend.lastCreateDirectory)
+            assertTrue(commands.none { "worktree add" in it })
+        }
+
+    @Test
+    fun `a project that is not a git repository offers no worktree, even if one was asked for`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val viewModel = ChatViewModel(backend, worktrees = fakeWorktrees(repository = false))
+            advanceUntilIdle()
+
+            viewModel.setWorktreeEnabled(true)
+            viewModel.selectWorkspace("/root/demo")
+            advanceUntilIdle()
+            viewModel.sendMessage("Work here")
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.worktreeAvailable)
+            assertEquals("/root/demo", backend.lastCreateDirectory)
+        }
+
+    @Test
+    fun `a runtime the app cannot run git on offers no worktree`() =
+        runTest(dispatcher) {
+            val viewModel = ChatViewModel(FakeBackend())
+            advanceUntilIdle()
+
+            viewModel.selectWorkspace("/root/demo")
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.worktreeAvailable)
+        }
+
+    @Test
+    fun `a worktree git refuses stops the first message and says why`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val viewModel =
+                ChatViewModel(
+                    backend,
+                    worktrees = fakeWorktrees(createFails = true),
+                    worktreeFailedMessage = { reason -> "no worktree: $reason" },
+                )
+            advanceUntilIdle()
+
+            viewModel.selectWorkspace("/root/demo")
+            advanceUntilIdle()
+            viewModel.setWorktreeEnabled(true)
+            viewModel.sendMessage("Fix it")
+            advanceUntilIdle()
+
+            assertEquals(0, backend.createSessionCalls)
+            assertEquals("no worktree: fatal: a branch named 'x' already exists", viewModel.uiState.value.error)
+        }
+
+    @Test
+    fun `a worktree made for a first message that failed is reused when it is sent again`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend().apply { failCreateSession = true }
+            val commands = mutableListOf<String>()
+            val viewModel = ChatViewModel(backend, worktrees = fakeWorktrees(commands = commands))
+            advanceUntilIdle()
+
+            viewModel.selectWorkspace("/root/demo")
+            advanceUntilIdle()
+            viewModel.setWorktreeEnabled(true)
+            viewModel.sendMessage("Fix the login screen")
+            advanceUntilIdle()
+            backend.failCreateSession = false
+            viewModel.sendMessage("Fix the login screen")
+            advanceUntilIdle()
+
+            assertEquals(1, commands.count { "worktree add" in it })
+            assertTrue(requireNotNull(backend.lastCreateDirectory).startsWith("/root/demo/.andcode/worktrees/fix-the-login-screen-"))
         }
 
     @Test

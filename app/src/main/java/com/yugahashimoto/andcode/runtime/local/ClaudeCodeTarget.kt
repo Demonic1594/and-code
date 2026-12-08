@@ -20,6 +20,7 @@ import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.core.api.ProviderCatalog
 import com.yugahashimoto.andcode.core.api.QuestionRequest
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.PermissionResponse
@@ -915,7 +916,9 @@ class ClaudeCodeTarget(
      * select it. The directories actually on disk are listed too.
      */
     override suspend fun listWorkspaces(): List<WorkspaceRef> {
-        val fromSessions = synchronized(recordsLock) { records.values.mapNotNull { it.session.directory } }
+        // A chat in its own worktree counts as its project's, not as one more project.
+        val fromSessions =
+            synchronized(recordsLock) { records.values.mapNotNull { it.session.directory?.let(ChatWorktreePaths::projectOrSelf) } }
         val onDisk =
             withContext(Dispatchers.IO) {
                 val root = File(runtime.runtimeDirectory, "workspace")

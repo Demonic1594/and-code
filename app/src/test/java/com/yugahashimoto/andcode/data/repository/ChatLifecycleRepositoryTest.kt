@@ -86,6 +86,57 @@ class ChatLifecycleRepositoryTest {
         }
 
     @Test
+    fun `a deleted chat's folder is read before the delete and handed on after it`() =
+        runTest {
+            val target =
+                FakeTarget(
+                    "claude",
+                    active =
+                        mutableListOf(
+                            session("a").copy(directory = "/workspace/app/.andcode/worktrees/fix-ab12"),
+                            session("b").copy(directory = "/workspace/app"),
+                        ),
+                )
+            val deleted = mutableListOf<Pair<String, String?>>()
+            val lifecycle =
+                ChatLifecycleRepository(
+                    targets = { listOf(target) },
+                    ownerOf = { "claude" },
+                    scope = backgroundScope,
+                    forgetLocally = { id, directory -> deleted += id to directory },
+                    // Read from the runtime's own list, which the delete empties, as the chat lists may.
+                    directoryOf = { id -> target.active.firstOrNull { it.id == id }?.directory },
+                )
+
+            lifecycle.deleteNow(mapOf("a" to null, "b" to null))
+
+            assertTrue(target.active.isEmpty())
+            assertEquals(
+                setOf("a" to "/workspace/app/.andcode/worktrees/fix-ab12", "b" to "/workspace/app"),
+                deleted.toSet(),
+            )
+        }
+
+    @Test
+    fun `a chat whose delete failed is not handed on`() =
+        runTest {
+            val target = FakeTarget("codex", active = mutableListOf(session("a"))).apply { deleteError = "nope" }
+            val deleted = mutableListOf<String>()
+            val lifecycle =
+                ChatLifecycleRepository(
+                    targets = { listOf(target) },
+                    ownerOf = { "codex" },
+                    scope = backgroundScope,
+                    forgetLocally = { id, _ -> deleted += id },
+                    directoryOf = { "/workspace/app/.andcode/worktrees/x-ab12" },
+                )
+
+            lifecycle.deleteNow(mapOf("a" to null))
+
+            assertTrue(deleted.isEmpty())
+        }
+
+    @Test
     fun `actions go only to the owning runtime when it is known`() =
         runTest {
             val owner = FakeTarget("opencode", active = mutableListOf(session("a")))
@@ -198,7 +249,7 @@ class ChatLifecycleRepositoryTest {
         targets = { targets },
         ownerOf = owners::get,
         scope = scope.backgroundScope,
-        forgetLocally = { forgotten += it },
+        forgetLocally = { id, _ -> forgotten += id },
         onRestored = { restored += it },
     )
 

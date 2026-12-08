@@ -61,10 +61,14 @@ import com.yugahashimoto.andcode.feature.settings.AppAgentSettingsStore
 import com.yugahashimoto.andcode.feature.support.GitHubStarCoordinator
 import com.yugahashimoto.andcode.feature.support.GitHubStarService
 import com.yugahashimoto.andcode.feature.wakeword.VoskModelStore
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktrees
+import com.yugahashimoto.andcode.feature.workspace.WorkspaceFolders
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.LocalRuntimeStatus
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
+import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionManager
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
 import com.yugahashimoto.andcode.runtime.local.AgentMcpConfig
@@ -261,6 +265,11 @@ class AndCodeApplication : Application() {
 
     lateinit var commandRunner: LocalRuntimeCommandRunner
         private set
+
+    /** Makes and removes the git worktrees chats can start in; see [ChatWorktrees]. */
+    val chatWorktrees: ChatWorktrees by lazy {
+        ChatWorktrees { command, timeout -> commandRunner.runShell(command, timeout) }
+    }
 
     /**
      * Restore points for agents without checkpoints of their own. One for the whole app, so its lock
@@ -836,16 +845,25 @@ class AndCodeApplication : Application() {
                 targets = { runtimeRegistry.targets.value },
                 ownerOf = { id -> catalogRepository.allSessions.value.firstOrNull { it.session.id == id }?.runtimeId },
                 scope = applicationScope,
-                forgetLocally = { id ->
+                forgetLocally = { id, directory ->
                     preferences.forgetSession(id)
                     drafts.clear(id)
                     activityRepository.markSessionRead(id)
                     messageSearch.forget(id)
+                    directory?.let { removeChatWorktree(id, it) }
                 },
                 onRestored = { id -> preferences.markSessionRestored(id) },
                 // The restore time only matters while a chat is out of the archive.
                 onArchived = { id -> preferences.clearSessionRestored(id) },
                 onChatsChanged = catalogRepository::refreshSessionsOnly,
+                // Only a chat on this device can have a worktree the app made; see removeChatWorktree.
+                directoryOf = { id ->
+                    catalogRepository.allSessions.value
+                        .firstOrNull { it.session.id == id }
+                        ?.takeIf { ref -> runtimeRegistry.targets.value.any { it.id == ref.runtimeId && it.type == RuntimeType.LOCAL } }
+                        ?.session
+                        ?.directory
+                },
             )
         SessionAutoArchiver(
             registry = runtimeRegistry,
@@ -1078,6 +1096,25 @@ class AndCodeApplication : Application() {
             localRuntimeController.tryStart()
         }
         return result
+    }
+
+    /**
+     * Deleting a chat that worked in its own worktree removes the worktree too, when nothing in it
+     * is uncommitted: the way Claude Code cleans up a worktree session that changed nothing. One
+     * with work in it stays, for the user to keep or throw away (ChatWorktrees.removeIfClean), and so
+     * does one another chat still uses: a fork works in its parent's folder.
+     */
+    private fun removeChatWorktree(
+        sessionId: String,
+        directory: String,
+    ) {
+        if (ChatWorktreePaths.projectOf(directory) == null) return
+        applicationScope.launch {
+            val folder = WorkspaceFolders.normalize(directory)
+            val others = catalogRepository.allSessions.value.map { it.session } + chatLifecycle.listArchived().map { it.session }
+            val shared = others.any { it.id != sessionId && it.directory?.let(WorkspaceFolders::normalize) == folder }
+            if (!shared) chatWorktrees.removeIfClean(directory)
+        }
     }
 
     /**

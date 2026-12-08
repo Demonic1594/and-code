@@ -233,6 +233,14 @@ data class ChatUiState(
     val selectedWorkspacePath: String? = null,
     /** Workspace directory of the open session, learned from the backend when it was opened. */
     val sessionDirectory: String? = null,
+    /**
+     * Whether the new chat can start in its own git worktree: the runtime is on this device (the
+     * app runs git there) and [selectedWorkspacePath] is in a repository with a commit. Only
+     * meaningful before the first message, which creates the chat and its worktree together.
+     */
+    val worktreeAvailable: Boolean = false,
+    /** The user's choice for new chats; it holds for the next new chat until switched off. */
+    val worktreeEnabled: Boolean = false,
     val slashCommands: List<OpenCodeCommand> = emptyList(),
     val slashSkills: List<OpenCodeSkill> = emptyList(),
     val offlineQueue: List<String> = emptyList(),

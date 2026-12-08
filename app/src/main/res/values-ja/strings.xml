@@ -772,6 +772,7 @@
     <string name="subagent_parent_untitled">メインのセッション</string>
     <!-- Content descriptions -->
     <string name="cd_folder">フォルダ</string>
+    <string name="cd_worktree">ワークツリー</string>
     <string name="cd_expand_dropdown">ドロップダウンを展開</string>
     <string name="cd_expand_collapse">展開または折りたたみ</string>
     <string name="cd_search">検索</string>
@@ -1924,6 +1925,7 @@
     <string name="restore_files_banner_body">メッセージは変わりません。「元に戻す」でファイルを戻す前の状態にします。</string>
     <string name="restore_files_keep">そのままにする</string>
     <string name="restore_files_failed">ファイルを戻せませんでした。</string>
+    <string name="chat_worktree_failed">チャットのワークツリーを作成できませんでした: %1$s</string>
     <string name="restore_files_refused">何も変更されていません。復元するとスナップショットに保存されない %1$s が上書きされます。別の場所に移してから、もう一度お試しください。</string>
     <string name="restore_files_refused_unknown">何も変更されていません。復元するとスナップショットに保存されないファイルが上書きされます。</string>
     <string name="chat_menu_open_github">GitHubで開く</string>
@@ -1962,6 +1964,8 @@
     <string name="cd_share_server_live">ポート %1$d を共有中</string>
     <string name="run_settings_ultracode">Ultracode</string>
     <string name="run_settings_ultracode_description">Claude が作業を計画し、複数のエージェントで実行します。より徹底的ですが、時間がかかり、利用上限を早く消費します。次の通常メッセージから有効になります。次に送るスラッシュコマンドやスキルは以前の設定のままです。</string>
+    <string name="run_settings_worktree">専用のワークツリー</string>
+    <string name="run_settings_worktree_description">このチャットを、専用のブランチ（andcode/…）上のプロジェクトのコピーで始めます。ほかのチャットが作業中のファイルには触れません。チャットを削除すると、未コミットの変更がなければコピーも削除されます。</string>
     <string name="chat_retry_attempt_of">自動で再試行中 · %2$d 回中 %1$d 回目</string>
     <string name="chat_retry_reason_rate_limited">モデルプロバイダーがこのアカウントにレート制限をかけています。</string>
     <string name="chat_retry_reason_overloaded">モデルが過負荷です。</string>

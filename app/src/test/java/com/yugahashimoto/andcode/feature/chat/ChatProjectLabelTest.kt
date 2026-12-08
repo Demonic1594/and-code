@@ -68,4 +68,25 @@ class ChatProjectLabelTest {
     fun `blank chat with no selected workspace returns null`() {
         assertNull(resolveChatProjectLabel(ChatUiState(), workspaces = emptyList()))
     }
+
+    @Test
+    fun `a chat in its own worktree names its project and then the worktree`() {
+        val state =
+            ChatUiState(
+                sessionId = "s1",
+                sessionDirectory = "/workspace/and-code/.andcode/worktrees/fix-login-ab12",
+            )
+
+        val label =
+            resolveChatProjectLabel(
+                state = state,
+                workspaces = listOf(WorkspaceRef("/workspace/and-code", "AndCode", "/workspace/and-code")),
+            )
+
+        assertEquals("AndCode/fix-login-ab12", label)
+        assertEquals(true, isWorktreeChat(state))
+        assertEquals(false, isWorktreeChat(ChatUiState(sessionId = "s1", sessionDirectory = "/workspace/and-code")))
+        // Before the first message the chat has no folder yet, whatever it asked for.
+        assertEquals(false, isWorktreeChat(ChatUiState(selectedWorkspacePath = "/workspace/and-code")))
+    }
 }

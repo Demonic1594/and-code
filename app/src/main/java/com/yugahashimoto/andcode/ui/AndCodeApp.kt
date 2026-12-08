@@ -329,6 +329,10 @@ fun AndCodeApp(
                                 selectedRuntime?.kind == BackendKind.LOCAL &&
                                     selectedRuntime?.capabilities?.checkpoints != true
                             },
+                        // The app runs git in the guest, so only a chat on this device can start in
+                        // its own worktree.
+                        worktrees = app.chatWorktrees.takeIf { selectedRuntime?.kind == BackendKind.LOCAL },
+                        worktreeFailedMessage = { reason -> context.getString(R.string.chat_worktree_failed, reason) },
                         restoreFailedMessage = context.getString(R.string.restore_files_failed),
                         restoreRefusedMessage = { path ->
                             path?.let { context.getString(R.string.restore_files_refused, it) }

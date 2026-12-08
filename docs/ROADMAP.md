@@ -33,7 +33,9 @@ Update this file in the same PR that starts, finishes or drops an item.
 
 - Codex's usage figure and compact action, read from its app-server (harness plan, item 6).
 - From the landscape doc: saved prompts kept as files in the
-  repository, one worktree per chat, best-of-N attempts, E2E relay pairing and spec-driven templates.
+  repository, best-of-N attempts, E2E relay pairing and spec-driven templates.
+- Worktrees for chats on a remote OpenCode server, through OpenCode's own worktree API (the app has
+  no shell there to run git with).
 - Extend "approve from notification" beyond the cases it covers today.
 - A per-model memory of the thinking level.
 - Device-side test runs for the Git and chat fixes, so they stop depending on a manual check.
@@ -61,3 +63,4 @@ Update this file in the same PR that starts, finishes or drops an item.
 - v1.2.29 (#106); signed release setup for 1.2.30 (#107 to #109); upstream syncs (#38, #52, #119,
   #141, #144, #150, #151).
 - WebView renderer crashes recovered in the artifact preview and the Guest Browser (#138).
+- Worktree per chat for agents on this device.

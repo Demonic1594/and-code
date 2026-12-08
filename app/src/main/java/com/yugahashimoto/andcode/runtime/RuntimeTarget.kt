@@ -4,6 +4,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeHealth
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeProject
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -77,7 +78,8 @@ internal fun mergeWorkspaceRefs(
     }
 
     add(currentDirectory)
-    sessions.forEach { add(it.directory) }
+    // A chat in its own worktree is listed under its project, not as a project of its own.
+    sessions.forEach { add(it.directory?.let(ChatWorktreePaths::projectOrSelf)) }
     projects
         .asSequence()
         .filterNot { it.id == "global" }

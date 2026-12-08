@@ -23,6 +23,9 @@ import com.yugahashimoto.andcode.core.util.safeMessage
 import com.yugahashimoto.andcode.data.repository.PullRequestStatusRepository
 import com.yugahashimoto.andcode.data.settings.Draft
 import com.yugahashimoto.andcode.data.settings.DraftStore
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktreeException
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktrees
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import com.yugahashimoto.andcode.runtime.PermissionResponse
@@ -205,6 +208,13 @@ class ChatViewModel(
      * files can be put back to a message, and a turn's changes diffed outside a git repository.
      */
     private val turnSnapshots: TurnSnapshots? = null,
+    /**
+     * Makes the git worktree a new chat asked for (see [ChatUiState.worktreeAvailable]). Only on a
+     * runtime on this device, where the app can run git; null everywhere else, tests included.
+     */
+    private val worktrees: ChatWorktrees? = null,
+    /** Shown when the new chat's worktree could not be made, with git's reason; localized by the app. */
+    private val worktreeFailedMessage: (String) -> String = { reason -> "Could not create the chat's worktree: $reason" },
     /** Shown when putting the files back failed; localized by the app. */
     private val restoreFailedMessage: String = "The files could not be put back.",
     /** Shown when a restore was refused because an ignored file is in the way, named when known; localized by the app. */
@@ -578,6 +588,66 @@ class ChatViewModel(
     fun selectWorkspace(path: String?) {
         if (_uiState.value.sessionId != null) return
         _uiState.update { it.copy(selectedWorkspacePath = path) }
+        checkWorktreeAvailable()
+    }
+
+    /** The new chat's choice of its own worktree; see [ChatUiState.worktreeEnabled]. */
+    fun setWorktreeEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(worktreeEnabled = enabled) }
+    }
+
+    private var worktreeCheck: Job? = null
+
+    /**
+     * Asks git whether the project a new chat would start in can have worktrees, so the switch only
+     * shows where it can work. The answer is dropped if the chat or project changed meanwhile.
+     */
+    private fun checkWorktreeAvailable() {
+        worktreeCheck?.cancel()
+        val project = _uiState.value.selectedWorkspacePath
+        val maker = worktrees
+        if (maker == null || project.isNullOrBlank() || _uiState.value.sessionId != null) {
+            _uiState.update { it.copy(worktreeAvailable = false) }
+            return
+        }
+        worktreeCheck =
+            viewModelScope.launch {
+                val available = maker.isRepository(project)
+                _uiState.update {
+                    if (it.sessionId == null && it.selectedWorkspacePath == project) it.copy(worktreeAvailable = available) else it
+                }
+            }
+    }
+
+    /** The worktree made for a chat whose first message then failed, kept for that chat's next try. */
+    private var draftWorktree: DraftWorktree? = null
+
+    private class DraftWorktree(val chatGeneration: Long, val project: String, val path: String)
+
+    /**
+     * The folder the chat being created starts in: the selected project, or a new worktree of it
+     * when the user asked for one. A worktree made for a first message that then failed is reused on
+     * the next try instead of leaving one behind per attempt. [hint] names it.
+     */
+    private suspend fun newChatDirectory(
+        hint: String,
+        chatGeneration: Long,
+    ): String? {
+        val state = _uiState.value
+        val project = state.selectedWorkspacePath
+        val maker = worktrees
+        val wanted = state.worktreeAvailable && state.worktreeEnabled
+        if (maker == null || project.isNullOrBlank() || !wanted) return project
+        draftWorktree
+            ?.takeIf { it.chatGeneration == chatGeneration && it.project == project }
+            ?.let { return it.path }
+        val slug = ChatWorktreePaths.slug(hint, ChatWorktreePaths.randomSuffix())
+        val worktree =
+            maker.create(project, slug).getOrElse { error ->
+                throw ChatWorktreeException(worktreeFailedMessage(error.message.orEmpty().ifBlank { error.javaClass.simpleName }))
+            }
+        draftWorktree = DraftWorktree(chatGeneration, project, worktree.path)
+        return worktree.path
     }
 
     fun selectConfiguration(
@@ -1026,6 +1096,7 @@ class ChatViewModel(
                 error = null,
             )
         }
+        checkWorktreeAvailable()
     }
 
     /** How many of the user's messages went out before the one being sent: its turn number. */
@@ -1440,7 +1511,7 @@ class ChatViewModel(
                         currentBackend.createSession(
                             // Let OpenCode generate the concise chat summary from the first prompt.
                             title = null,
-                            directory = _uiState.value.selectedWorkspacePath,
+                            directory = newChatDirectory(text, draftGeneration),
                         )
                     } else {
                         null
@@ -1717,7 +1788,7 @@ class ChatViewModel(
                     if (existingSessionId == null) {
                         currentBackend.createSession(
                             title = null,
-                            directory = _uiState.value.selectedWorkspacePath,
+                            directory = newChatDirectory("$command $arguments", draftGeneration),
                         )
                     } else {
                         null

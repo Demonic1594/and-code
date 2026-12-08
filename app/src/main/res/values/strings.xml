@@ -777,6 +777,7 @@
 
     <!-- Content descriptions -->
     <string name="cd_folder">Folder</string>
+    <string name="cd_worktree">Worktree</string>
     <string name="cd_expand_dropdown">Expand dropdown</string>
     <string name="cd_expand_collapse">Expand or collapse</string>
     <string name="cd_search">Search</string>
@@ -1984,6 +1985,7 @@
     <string name="restore_files_banner_body">The messages are unchanged. Undo puts the files back as they were.</string>
     <string name="restore_files_keep">Keep</string>
     <string name="restore_files_failed">The files could not be put back.</string>
+    <string name="chat_worktree_failed">Could not create the chat\'s worktree: %1$s</string>
     <string name="restore_files_refused">Nothing was changed: restoring would overwrite %1$s, which the snapshots don’t keep. Move it aside and try again.</string>
     <string name="restore_files_refused_unknown">Nothing was changed: restoring would overwrite a file the snapshots don’t keep.</string>
     <string name="chat_menu_open_github">Open on GitHub</string>
@@ -2021,6 +2023,8 @@
     <string name="cd_share_server_live">Port %1$d is shared</string>
     <string name="run_settings_ultracode">Ultracode</string>
     <string name="run_settings_ultracode_description">Claude plans the work and runs it with several agents. More thorough, but slower and uses your limits faster. Applies from your next message; a slash command or skill sent next still uses the previous setting.</string>
+    <string name="run_settings_worktree">Own worktree</string>
+    <string name="run_settings_worktree_description">Starts this chat in a copy of the project on its own branch (andcode/…), so it never touches the files other chats work on. Deleting the chat removes the copy if nothing in it is uncommitted.</string>
     <string name="chat_retry_attempt_of">Retrying automatically · attempt %1$d of %2$d</string>
     <string name="chat_retry_reason_rate_limited">The model provider is rate limiting this account.</string>
     <string name="chat_retry_reason_overloaded">The model is overloaded.</string>

@@ -839,6 +839,7 @@
     <string name="subagent_parent_untitled">الجلسة الرئيسية</string>
     <!-- Content descriptions -->
     <string name="cd_folder">مجلد</string>
+    <string name="cd_worktree">شجرة العمل</string>
     <string name="cd_expand_dropdown">توسيع القائمة المنسدلة</string>
     <string name="cd_expand_collapse">توسيع أو طي</string>
     <string name="cd_search">بحث</string>
@@ -2080,6 +2081,7 @@
     <string name="restore_files_banner_body">لم تتغير الرسائل. يعيد «تراجع» الملفات إلى ما كانت عليه.</string>
     <string name="restore_files_keep">إبقاء</string>
     <string name="restore_files_failed">تعذّرت استعادة الملفات.</string>
+    <string name="chat_worktree_failed">تعذّر إنشاء شجرة العمل الخاصة بالمحادثة: %1$s</string>
     <string name="restore_files_refused">لم يتغير شيء: الاستعادة ستستبدل %1$s، ولا تحتفظ به اللقطات. انقله إلى مكان آخر ثم أعد المحاولة.</string>
     <string name="restore_files_refused_unknown">لم يتغير شيء: الاستعادة ستستبدل ملفًا لا تحتفظ به اللقطات.</string>
     <string name="chat_menu_open_github">افتح على GitHub</string>
@@ -2117,6 +2119,8 @@
     <string name="cd_share_server_live">المنفذ %1$d مُشارَك</string>
     <string name="run_settings_ultracode">Ultracode</string>
     <string name="run_settings_ultracode_description">يخطط Claude للعمل وينفذه بعدة وكلاء. أكثر دقة، لكنه أبطأ ويستنفد حدودك بشكل أسرع. يسري من رسالتك العادية التالية؛ أما أمر الشرطة المائلة أو المهارة التالية فيستخدم الإعداد السابق.</string>
+    <string name="run_settings_worktree">شجرة عمل خاصة</string>
+    <string name="run_settings_worktree_description">يبدأ هذه المحادثة في نسخة من المشروع على فرع خاص بها (andcode/…)، فلا تلمس أبدًا الملفات التي تعمل عليها المحادثات الأخرى. حذف المحادثة يزيل النسخة إذا لم يكن فيها شيء غير مُثبَّت.</string>
     <string name="chat_retry_attempt_of">إعادة المحاولة تلقائيًا · المحاولة %1$d من %2$d</string>
     <string name="chat_retry_reason_rate_limited">يفرض مزوّد النموذج حدًا لمعدل الطلبات على هذا الحساب.</string>
     <string name="chat_retry_reason_overloaded">النموذج محمَّل فوق طاقته.</string>

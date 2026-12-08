@@ -807,6 +807,7 @@
     <string name="subagent_parent_untitled">Основная сессия</string>
     <!-- Content descriptions -->
     <string name="cd_folder">Папка</string>
+    <string name="cd_worktree">Worktree</string>
     <string name="cd_expand_dropdown">Развернуть список</string>
     <string name="cd_expand_collapse">Развернуть или свернуть</string>
     <string name="cd_search">Поиск</string>
@@ -2008,6 +2009,7 @@
     <string name="restore_files_banner_body">Сообщения не изменились. «Отменить» вернет файлы в прежнее состояние.</string>
     <string name="restore_files_keep">Оставить</string>
     <string name="restore_files_failed">Не удалось вернуть файлы.</string>
+    <string name="chat_worktree_failed">Не удалось создать worktree для чата: %1$s</string>
     <string name="restore_files_refused">Ничего не изменено: восстановление перезаписало бы %1$s, который не сохраняется в снимках. Переместите его и повторите попытку.</string>
     <string name="restore_files_refused_unknown">Ничего не изменено: восстановление перезаписало бы файл, который не сохраняется в снимках.</string>
     <string name="chat_menu_open_github">Открыть на GitHub</string>
@@ -2045,6 +2047,8 @@
     <string name="cd_share_server_live">Порт %1$d доступен по ссылке</string>
     <string name="run_settings_ultracode">Ultracode</string>
     <string name="run_settings_ultracode_description">Claude планирует работу и выполняет её с помощью нескольких агентов. Тщательнее, но медленнее и быстрее расходует ваши лимиты. Действует со следующего обычного сообщения; следующая slash-команда или навык ещё используют прежнюю настройку.</string>
+    <string name="run_settings_worktree">Отдельный worktree</string>
+    <string name="run_settings_worktree_description">Запускает этот чат в копии проекта на собственной ветке (andcode/…), поэтому он не трогает файлы, с которыми работают другие чаты. При удалении чата копия удаляется, если в ней нет незакоммиченных изменений.</string>
     <string name="chat_retry_attempt_of">Автоматический повтор · попытка %1$d из %2$d</string>
     <string name="chat_retry_reason_rate_limited">Поставщик модели ограничивает частоту запросов этой учётной записи.</string>
     <string name="chat_retry_reason_overloaded">Модель перегружена.</string>
