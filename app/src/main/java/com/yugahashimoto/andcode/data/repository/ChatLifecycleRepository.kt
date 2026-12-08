@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.data.repository
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
+import com.yugahashimoto.andcode.runtime.RuntimeType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -66,9 +67,9 @@ class ChatLifecycleRepository(
     private val onChatsChanged: () -> Unit = {},
     private val undoWindowMillis: Long = UNDO_WINDOW_MILLIS,
     /**
-     * The folder a chat works in, when the app made something there it may have to clean up (a
-     * chat's own worktree). Read before the delete is sent: the chat lists can drop the chat as
-     * soon as its runtime reports it gone, and the folder with it.
+     * The folder a chat in the chat lists works in, for what the app made there and may have to
+     * clean up (a chat's own worktree). Read before the delete is sent: the lists can drop the chat
+     * as soon as its runtime reports it gone, and the folder with it.
      */
     private val directoryOf: (String) -> String? = { null },
 ) {
@@ -119,13 +120,32 @@ class ChatLifecycleRepository(
 
     /**
      * Deletes each chat on its runtime right away. The map's values name the owning runtime when the
-     * caller knows it (the Archive screen does); null looks it up via [ownerOf].
+     * caller knows it (the Archive screen does); null looks it up via [ownerOf]. [folders] gives the
+     * folder of a chat the caller already has, which an archived chat needs: it is in no chat list,
+     * so [directoryOf] cannot find it.
      */
-    suspend fun deleteNow(chats: Map<String, String?>): ChatActionResult {
-        val directories = chats.keys.associateWith(directoryOf)
+    suspend fun deleteNow(
+        chats: Map<String, String?>,
+        folders: Map<String, String?> = emptyMap(),
+    ): ChatActionResult {
+        val directories = chats.mapValues { (id, runtimeId) -> folderOnThisDevice(id, runtimeId, folders[id]) }
         val result = runOnOwners(chats) { target, id -> target.deleteSession(id) }
         result.succeeded.forEach { id -> forgetLocally(id, directories[id]) }
         return report(ChatAction.DELETE, result)
+    }
+
+    /**
+     * Only a chat on this device can have a folder the app made: a remote server's paths name
+     * folders on that machine, which a cleanup here must never mistake for its own.
+     */
+    private fun folderOnThisDevice(
+        sessionId: String,
+        runtimeId: String?,
+        known: String?,
+    ): String? {
+        val owner = runtimeId ?: ownerOf(sessionId)
+        if (targets().none { it.id == owner && it.type == RuntimeType.LOCAL }) return null
+        return known ?: directoryOf(sessionId)
     }
 
     suspend fun archive(chats: Map<String, String?>): ChatActionResult {

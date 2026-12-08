@@ -8,6 +8,7 @@ import com.yugahashimoto.andcode.core.api.ConnectionQualityMonitor
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
+import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.core.api.RunActivity
@@ -607,9 +608,14 @@ class ChatViewModel(
         val project = _uiState.value.selectedWorkspacePath
         val maker = worktrees
         if (maker == null || project.isNullOrBlank() || _uiState.value.sessionId != null) {
+            worktreeCheckedProject = null
             _uiState.update { it.copy(worktreeAvailable = false) }
             return
         }
+        // Another project's answer is not this one's: a send before the check returns must not try
+        // a worktree in a folder that is no repository.
+        if (project != worktreeCheckedProject) _uiState.update { it.copy(worktreeAvailable = false) }
+        worktreeCheckedProject = project
         worktreeCheck =
             viewModelScope.launch {
                 val available = maker.isRepository(project)
@@ -618,6 +624,9 @@ class ChatViewModel(
                 }
             }
     }
+
+    /** The project [checkWorktreeAvailable] last asked about. */
+    private var worktreeCheckedProject: String? = null
 
     /** The worktree made for a chat whose first message then failed, kept for that chat's next try. */
     private var draftWorktree: DraftWorktree? = null
@@ -1518,18 +1527,7 @@ class ChatViewModel(
                     }
                 val targetSessionId = existingSessionId ?: requireNotNull(session).id
                 capturedSessionId = targetSessionId
-                if (session != null) {
-                    systemPrompt.applyDraftSystemPrompt(session.id, draftGeneration)
-                    _uiState.update {
-                        it.copy(
-                            sessionId = session.id,
-                            sessionTitle = session.title,
-                            sessionDirectory = session.directory?.takeIf { dir -> dir.isNotBlank() } ?: it.selectedWorkspacePath,
-                        )
-                    }
-                    adoptHeldPrompts(session.id, draftGeneration)
-                    onSessionCreated()
-                }
+                if (session != null) adoptNewSession(session, draftGeneration)
                 if (existingSessionId != null && modelSelection.shouldSummarizeBeforePrompt()) {
                     runCatching {
                         currentBackend.summarizeSession(
@@ -1557,7 +1555,7 @@ class ChatViewModel(
                 )
                 runCatching { currentBackend.session(targetSessionId).title }
                     .onSuccess { title ->
-                        if (title.isNotBlank() && title != _uiState.value.sessionTitle) {
+                        if (title.isNotBlank() && _uiState.value.sessionId == targetSessionId && title != _uiState.value.sessionTitle) {
                             _uiState.update { it.copy(sessionTitle = title) }
                             // Local runtimes like Claude Code derive the stand-in title from the
                             // first prompt inside sendMessage, after the createSession refresh
@@ -1566,7 +1564,9 @@ class ChatViewModel(
                         }
                     }
                 if (usesComposer) {
-                    _uiState.update { it.copy(attachments = emptyList(), imagePreviews = emptyList()) }
+                    if (_uiState.value.sessionId == targetSessionId) {
+                        _uiState.update { it.copy(attachments = emptyList(), imagePreviews = emptyList()) }
+                    }
                     clearDraft(targetSessionId)
                 }
                 var sessionCompleted = false
@@ -1670,6 +1670,9 @@ class ChatViewModel(
                 }
             }.onFailure { error ->
                 capturedSessionId?.let(::closeInterruptWindow)
+                // A new chat that failed before it had a session (its worktree, its createSession) is
+                // no longer on screen once the user has moved on: nothing there is about it.
+                if (capturedSessionId == null && _uiState.value.chatGeneration != draftGeneration) return@onFailure
                 if (capturedSessionId == null || _uiState.value.sessionId == capturedSessionId) {
                     _uiState.update {
                         it.copy(
@@ -1795,18 +1798,7 @@ class ChatViewModel(
                     }
                 val targetSessionId = existingSessionId ?: requireNotNull(session).id
                 capturedSessionId = targetSessionId
-                if (session != null) {
-                    systemPrompt.applyDraftSystemPrompt(session.id, draftGeneration)
-                    _uiState.update {
-                        it.copy(
-                            sessionId = session.id,
-                            sessionTitle = session.title,
-                            sessionDirectory = session.directory?.takeIf { dir -> dir.isNotBlank() } ?: it.selectedWorkspacePath,
-                        )
-                    }
-                    adoptHeldPrompts(session.id, draftGeneration)
-                    onSessionCreated()
-                }
+                if (session != null) adoptNewSession(session, draftGeneration)
 
                 if (interrupting) interruptRunningTurn(currentBackend, targetSessionId)
                 restorePoints.recordTurnSnapshot(targetSessionId, turnAtSend, session?.directory)
@@ -1826,7 +1818,7 @@ class ChatViewModel(
 
                 runCatching { currentBackend.session(targetSessionId).title }
                     .onSuccess { title ->
-                        if (title.isNotBlank() && title != _uiState.value.sessionTitle) {
+                        if (title.isNotBlank() && _uiState.value.sessionId == targetSessionId && title != _uiState.value.sessionTitle) {
                             _uiState.update { it.copy(sessionTitle = title) }
                             // Local runtimes like Claude Code derive the stand-in title from the
                             // first prompt inside sendMessage, after the createSession refresh
@@ -1906,6 +1898,9 @@ class ChatViewModel(
                 }
             }.onFailure { error ->
                 capturedSessionId?.let(::closeInterruptWindow)
+                // A new chat that failed before it had a session (its worktree, its createSession) is
+                // no longer on screen once the user has moved on: nothing there is about it.
+                if (capturedSessionId == null && _uiState.value.chatGeneration != draftGeneration) return@onFailure
                 if (capturedSessionId == null || _uiState.value.sessionId == capturedSessionId) {
                     _uiState.update {
                         it.copy(
@@ -2517,6 +2512,29 @@ class ChatViewModel(
         _uiState.update { it.copy(offlineQueue = emptyList(), isOfflineQueued = false) }
         messageQueue.update { it + open.drop(1) }
         sendQueued(open.first())
+    }
+
+    /**
+     * Puts a just-created chat on screen, unless the user has left the new chat it was made for
+     * while it was being made (its own worktree can take seconds): then the chat still gets its
+     * message, preset and held prompts, but the chat now on screen stays as it is.
+     */
+    private fun adoptNewSession(
+        session: OpenCodeSession,
+        draftGeneration: Long,
+    ) {
+        systemPrompt.applyDraftSystemPrompt(session.id, draftGeneration)
+        if (_uiState.value.chatGeneration == draftGeneration) {
+            _uiState.update {
+                it.copy(
+                    sessionId = session.id,
+                    sessionTitle = session.title,
+                    sessionDirectory = session.directory?.takeIf { dir -> dir.isNotBlank() } ?: it.selectedWorkspacePath,
+                )
+            }
+        }
+        adoptHeldPrompts(session.id, draftGeneration)
+        onSessionCreated()
     }
 
     /**

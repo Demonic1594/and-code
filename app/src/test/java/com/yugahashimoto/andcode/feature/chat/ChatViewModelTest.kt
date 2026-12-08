@@ -554,8 +554,11 @@ class ChatViewModelTest {
         repository: Boolean = true,
         createFails: Boolean = false,
         commands: MutableList<String> = mutableListOf(),
+        /** Runs while git makes the worktree: what the user does in those seconds. */
+        whileMaking: () -> Unit = {},
     ) = ChatWorktrees(dispatcher) { command, _ ->
         commands += command
+        if ("worktree add" in command) whileMaking()
         when {
             "rev-parse --verify" in command -> LocalRuntimeCommandResult(if (repository) 0 else 128, "")
             "worktree add" in command && createFails -> LocalRuntimeCommandResult(128, "fatal: a branch named 'x' already exists")
@@ -655,6 +658,52 @@ class ChatViewModelTest {
 
             assertEquals(0, backend.createSessionCalls)
             assertEquals("no worktree: fatal: a branch named 'x' already exists", viewModel.uiState.value.error)
+        }
+
+    @Test
+    fun `opening another chat while the new chat's worktree is made leaves that chat on screen`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            lateinit var viewModel: ChatViewModel
+            viewModel =
+                ChatViewModel(backend, worktrees = fakeWorktrees(whileMaking = { viewModel.openSession("other", "Other chat") }))
+            advanceUntilIdle()
+            viewModel.selectWorkspace("/root/demo")
+            advanceUntilIdle()
+            viewModel.setWorktreeEnabled(true)
+
+            viewModel.sendMessage("Fix the login screen")
+            advanceUntilIdle()
+
+            assertEquals("other", viewModel.uiState.value.sessionId)
+            assertEquals("Other chat", viewModel.uiState.value.sessionTitle)
+            // The new chat still went out, in its worktree.
+            assertEquals(listOf("s1"), backend.sentPrompts.map { it.first })
+            assertTrue(requireNotNull(backend.lastCreateDirectory).startsWith("/root/demo/.andcode/worktrees/fix-the-login-screen-"))
+        }
+
+    @Test
+    fun `a new chat's worktree failing after the user moved on says nothing on the chat now open`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            lateinit var viewModel: ChatViewModel
+            viewModel =
+                ChatViewModel(
+                    backend,
+                    worktrees = fakeWorktrees(createFails = true, whileMaking = { viewModel.openSession("other", "Other chat") }),
+                    worktreeFailedMessage = { reason -> "no worktree: $reason" },
+                )
+            advanceUntilIdle()
+            viewModel.selectWorkspace("/root/demo")
+            advanceUntilIdle()
+            viewModel.setWorktreeEnabled(true)
+
+            viewModel.sendMessage("Fix the login screen")
+            advanceUntilIdle()
+
+            assertEquals("other", viewModel.uiState.value.sessionId)
+            assertNull(viewModel.uiState.value.error)
+            assertTrue(backend.sentPrompts.isEmpty())
         }
 
     @Test

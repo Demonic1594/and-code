@@ -41,7 +41,8 @@ class ArchiveViewModel(
 
     fun restore(chats: Collection<ArchivedChat>) = act(chats) { lifecycle.restore(it) }
 
-    fun deleteForever(chats: Collection<ArchivedChat>) = act(chats) { lifecycle.deleteNow(it) }
+    fun deleteForever(chats: Collection<ArchivedChat>) =
+        act(chats) { lifecycle.deleteNow(it, folders = chats.associate { chat -> chat.session.id to chat.session.directory }) }
 
     /**
      * Runs a restore or delete and drops the chats it succeeded for from the list straight away;

@@ -332,7 +332,9 @@ fun AndCodeApp(
                         // The app runs git in the guest, so only a chat on this device can start in
                         // its own worktree.
                         worktrees = app.chatWorktrees.takeIf { selectedRuntime?.kind == BackendKind.LOCAL },
-                        worktreeFailedMessage = { reason -> context.getString(R.string.chat_worktree_failed, reason) },
+                        // Read from the application, not this screen's activity, which the view
+                        // model outlives; in the language the app is set to at the time.
+                        worktreeFailedMessage = { reason -> AppLanguage.current(app).getString(R.string.chat_worktree_failed, reason) },
                         restoreFailedMessage = context.getString(R.string.restore_files_failed),
                         restoreRefusedMessage = { path ->
                             path?.let { context.getString(R.string.restore_files_refused, it) }

@@ -118,6 +118,45 @@ class ChatLifecycleRepositoryTest {
         }
 
     @Test
+    fun `an archived chat deleted for good hands on the folder the archive gave`() =
+        runTest {
+            val target = FakeTarget("claude", archived = mutableListOf(session("a", archivedAt = 5)))
+            val deleted = mutableListOf<Pair<String, String?>>()
+            val lifecycle =
+                ChatLifecycleRepository(
+                    targets = { listOf(target) },
+                    ownerOf = { null },
+                    scope = backgroundScope,
+                    forgetLocally = { id, directory -> deleted += id to directory },
+                    // An archived chat is in no chat list.
+                    directoryOf = { null },
+                )
+
+            lifecycle.deleteNow(mapOf("a" to "claude"), folders = mapOf("a" to "/workspace/app/.andcode/worktrees/fix-ab12"))
+
+            assertEquals(listOf("a" to "/workspace/app/.andcode/worktrees/fix-ab12"), deleted)
+        }
+
+    @Test
+    fun `a chat on a remote server hands on no folder, since its paths are not this device's`() =
+        runTest {
+            val target = FakeTarget("server", active = mutableListOf(session("a")), type = RuntimeType.REMOTE)
+            val deleted = mutableListOf<Pair<String, String?>>()
+            val lifecycle =
+                ChatLifecycleRepository(
+                    targets = { listOf(target) },
+                    ownerOf = { "server" },
+                    scope = backgroundScope,
+                    forgetLocally = { id, directory -> deleted += id to directory },
+                    directoryOf = { "/workspace/app/.andcode/worktrees/fix-ab12" },
+                )
+
+            lifecycle.deleteNow(mapOf("a" to null), folders = mapOf("a" to "/workspace/app/.andcode/worktrees/fix-ab12"))
+
+            assertEquals(listOf("a" to null), deleted)
+        }
+
+    @Test
     fun `a chat whose delete failed is not handed on`() =
         runTest {
             val target = FakeTarget("codex", active = mutableListOf(session("a"))).apply { deleteError = "nope" }
@@ -262,8 +301,8 @@ class ChatLifecycleRepositoryTest {
         override val id: String,
         val active: MutableList<OpenCodeSession> = mutableListOf(),
         val archived: MutableList<OpenCodeSession> = mutableListOf(),
+        override val type: RuntimeType = RuntimeType.LOCAL,
     ) : RuntimeTarget {
-        override val type: RuntimeType = RuntimeType.LOCAL
         override val displayName: String = id
         override val kind: BackendKind = BackendKind.LOCAL
         override val state = MutableStateFlow<RuntimeState>(RuntimeState.Disconnected)

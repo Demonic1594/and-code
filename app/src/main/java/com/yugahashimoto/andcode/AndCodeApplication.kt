@@ -68,7 +68,6 @@ import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.LocalRuntimeStatus
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
-import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionManager
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
 import com.yugahashimoto.andcode.runtime.local.AgentMcpConfig
@@ -856,14 +855,8 @@ class AndCodeApplication : Application() {
                 // The restore time only matters while a chat is out of the archive.
                 onArchived = { id -> preferences.clearSessionRestored(id) },
                 onChatsChanged = catalogRepository::refreshSessionsOnly,
-                // Only a chat on this device can have a worktree the app made; see removeChatWorktree.
-                directoryOf = { id ->
-                    catalogRepository.allSessions.value
-                        .firstOrNull { it.session.id == id }
-                        ?.takeIf { ref -> runtimeRegistry.targets.value.any { it.id == ref.runtimeId && it.type == RuntimeType.LOCAL } }
-                        ?.session
-                        ?.directory
-                },
+                // A worktree the app made goes with its chat; see removeChatWorktree.
+                directoryOf = { id -> catalogRepository.allSessions.value.firstOrNull { it.session.id == id }?.session?.directory },
             )
         SessionAutoArchiver(
             registry = runtimeRegistry,
@@ -1109,10 +1102,13 @@ class AndCodeApplication : Application() {
         directory: String,
     ) {
         if (ChatWorktreePaths.projectOf(directory) == null) return
+        // Read now, while this delete still holds them: chats deleted together (a chat and its fork)
+        // are still in the cached list, and must not keep each other's folder.
+        val deleting = chatLifecycle.pendingDeletion.value + sessionId
         applicationScope.launch {
             val folder = WorkspaceFolders.normalize(directory)
             val others = catalogRepository.allSessions.value.map { it.session } + chatLifecycle.listArchived().map { it.session }
-            val shared = others.any { it.id != sessionId && it.directory?.let(WorkspaceFolders::normalize) == folder }
+            val shared = others.any { it.id !in deleting && it.directory?.let(WorkspaceFolders::normalize) == folder }
             if (!shared) chatWorktrees.removeIfClean(directory)
         }
     }

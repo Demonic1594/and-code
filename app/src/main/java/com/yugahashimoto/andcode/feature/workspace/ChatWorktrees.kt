@@ -138,11 +138,21 @@ class ChatWorktrees(
                     .firstOrNull { it.startsWith(PATH_MARKER) }
                     ?.removePrefix(PATH_MARKER)
             if (result.exitCode == 0 && !path.isNullOrBlank()) {
+                copyIncludedFiles(path)
                 Result.success(ChatWorktree(path = path, branch = branch))
             } else {
                 Result.failure(WorkspaceShellException(result.output.trim().ifEmpty { "exit code ${result.exitCode}" }))
             }
         }
+
+    /**
+     * Best effort, with its own time limit: a missing `.env` is the project's to fix, not a reason
+     * to refuse the chat the worktree git has already made.
+     */
+    private fun copyIncludedFiles(path: String) {
+        val root = ChatWorktreePaths.projectOf(path) ?: return
+        runCatching { run(includeScript(root, path), INCLUDE_TIMEOUT_SECONDS) }
+    }
 
     /**
      * Removes the chat worktree at [path] when it has nothing uncommitted, the way Claude Code
@@ -171,8 +181,11 @@ class ChatWorktrees(
     internal companion object {
         const val CHECK_TIMEOUT_SECONDS = 15L
 
-        /** Copying `.worktreeinclude` files walks the untracked tree, which is slow on a phone. */
+        /** A checkout of a large project is slow on a phone. */
         const val CREATE_TIMEOUT_SECONDS = 120L
+
+        /** Copying `.worktreeinclude` files walks the untracked tree, which is slow too. */
+        const val INCLUDE_TIMEOUT_SECONDS = 120L
         const val REMOVE_TIMEOUT_SECONDS = 60L
         const val PATH_MARKER = "ANDCODE_WORKTREE="
         const val KEPT_MARKER = "ANDCODE_WORKTREE_KEPT"
@@ -186,9 +199,8 @@ class ChatWorktrees(
         private fun mainRoot(directory: String): String = "git -C $directory worktree list --porcelain | sed -n '1s/^worktree //p'"
 
         /**
-         * POSIX sh, since the guest runs `/bin/sh` (dash). `set -e` stops at the first failure, and
-         * the include copy is the only best-effort part: a missing `.env` is the project's to fix,
-         * not a reason to refuse the chat its worktree.
+         * POSIX sh, since the guest runs `/bin/sh` (dash), and only what BusyBox has too: the guest
+         * is Alpine, with no GNU tools. `set -e` stops at the first failure.
          */
         fun createScript(
             directory: String,
@@ -206,11 +218,25 @@ class ChatWorktrees(
                     "{ if [ -s \"\$exclude\" ] && [ -n \"\$(tail -c 1 \"\$exclude\")\" ]; then echo; fi; " +
                     "echo ${quote(EXCLUDE_LINE)}; } >> \"\$exclude\"; fi",
                 "git -C \"\$root\" worktree add -q -b ${quote(branch)} \"\$path\" HEAD",
-                "if [ -f \"\$root/.worktreeinclude\" ]; then " +
-                    "( cd \"\$root\" && git ls-files -z --others --ignored --exclude-from=.worktreeinclude " +
-                    "| grep -zv ${quote(INCLUDE_SKIP_PATTERN)} " +
-                    "| git check-ignore -z --stdin | xargs -0 -r cp -p --parents -t \"\$path\" ) || true; fi",
                 "echo \"$PATH_MARKER\$path\"",
+            ).joinToString("\n")
+
+        /**
+         * Copies into the worktree at [path] the files of [root] that `.worktreeinclude` lists and git
+         * ignores. Paths go one per line, as BusyBox's grep and cp take no NUL-separated lists; a name
+         * git has to quote (a newline or a quote in it) is simply not found and left out.
+         */
+        fun includeScript(
+            root: String,
+            path: String,
+        ): String =
+            listOf(
+                "cd ${quote(root)} && test -f .worktreeinclude || exit 0",
+                "git -c core.quotePath=false ls-files --others --ignored --exclude-from=.worktreeinclude " +
+                    "| grep -v ${quote(INCLUDE_SKIP_PATTERN)} " +
+                    "| git -c core.quotePath=false check-ignore --stdin " +
+                    "| while IFS= read -r file; do " +
+                    "mkdir -p ${quote(path)}/\"\$(dirname \"./\$file\")\" && cp -p \"./\$file\" ${quote(path)}/\"\$file\" || true; done",
             ).joinToString("\n")
 
         /**

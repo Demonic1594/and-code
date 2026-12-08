@@ -77,13 +77,17 @@ internal fun mergeWorkspaceRefs(
             )
     }
 
-    add(currentDirectory)
-    // A chat in its own worktree is listed under its project, not as a project of its own.
+    // A chat in its own worktree is listed under its project, not as a project of its own, however
+    // the folder reaches this list: OpenCode may report a worktree it has worked in as a project.
+    add(currentDirectory?.let(ChatWorktreePaths::projectOrSelf))
     sessions.forEach { add(it.directory?.let(ChatWorktreePaths::projectOrSelf)) }
     projects
         .asSequence()
         .filterNot { it.id == "global" }
-        .forEach { add(it.worktree, it.name) }
+        .forEach { project ->
+            val chatWorktreeOf = ChatWorktreePaths.projectOf(project.worktree)
+            if (chatWorktreeOf != null) add(chatWorktreeOf) else add(project.worktree, project.name)
+        }
 
     return workspaces.values.toList()
 }

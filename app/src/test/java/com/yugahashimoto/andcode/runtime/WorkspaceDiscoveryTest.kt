@@ -65,4 +65,19 @@ class WorkspaceDiscoveryTest {
 
         assertEquals(listOf(WorkspaceRef("/workspace/app", "app", "/workspace/app")), result)
     }
+
+    @Test
+    fun `a chat worktree OpenCode reports as a project lists its project instead`() {
+        val result =
+            mergeWorkspaceRefs(
+                currentDirectory = "/workspace/app/.andcode/worktrees/fix-login-ab12",
+                sessions = emptyList(),
+                projects =
+                    listOf(
+                        OpenCodeProject(id = "wt", worktree = "/workspace/app/.andcode/worktrees/fix-login-ab12", name = "fix-login-ab12"),
+                    ),
+            )
+
+        assertEquals(listOf(WorkspaceRef("/workspace/app", "app", "/workspace/app")), result)
+    }
 }
