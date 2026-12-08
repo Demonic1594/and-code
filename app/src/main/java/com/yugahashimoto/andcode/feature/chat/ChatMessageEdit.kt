@@ -25,7 +25,7 @@ internal class ChatMessageEdit(
     fun editLastUserMessage() {
         val currentBackend = backend ?: return
         val sessionId = uiState.value.sessionId ?: return
-        if (uiState.value.isRunning) return
+        if (uiState.value.isRunning || uiState.value.isReadOnly) return
         // While rewound, the last message on screen is not the last one stored; deleting "the last"
         // would delete a hidden one.
         if (uiState.value.rewoundFrom != null || uiState.value.isRewinding) return

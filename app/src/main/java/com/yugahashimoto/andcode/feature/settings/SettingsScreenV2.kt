@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.feature.settings
 
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,13 +11,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Numbers
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Psychology
@@ -85,12 +87,14 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.feature.androidcontrol.rememberAndroidControlStatus
 import com.yugahashimoto.andcode.ui.lock.DeviceUnlock
 import com.yugahashimoto.andcode.ui.theme.AndCodeTheme
 import com.yugahashimoto.andcode.ui.theme.AppShapes
@@ -115,6 +119,12 @@ fun SettingsScreenV2(
     onOpenGitHubSettings: () -> Unit = {},
     onOpenLocalRuntime: () -> Unit,
     onOpenGuestBrowser: () -> Unit = {},
+    androidDeviceControlEnabled: Boolean = false,
+    onToggleAndroidDeviceControl: (Boolean) -> Unit = {},
+    androidApkInstallEnabled: Boolean = false,
+    onToggleAndroidApkInstall: (Boolean) -> Unit = {},
+    onOpenAndroidAccessibilitySettings: () -> Unit = {},
+    onOpenAndroidNotificationAccessSettings: () -> Unit = {},
     onOpenRemoteConnection: () -> Unit,
     onOpenWorkspaces: () -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -152,6 +162,8 @@ fun SettingsScreenV2(
     onOpenArchive: () -> Unit = {},
     onOpenStorage: () -> Unit = {},
     onOpenProcesses: () -> Unit = {},
+    onOpenAgentInstructions: () -> Unit = {},
+    onOpenProjectActions: () -> Unit = {},
     autoArchiveStaleEnabled: Boolean = false,
     onAutoArchiveStaleEnabledChange: (Boolean) -> Unit = {},
     autoArchiveStaleDays: Int = 30,
@@ -214,7 +226,12 @@ fun SettingsScreenV2(
                 SettingsRow(
                     icon = Icons.Default.Mic,
                     title = stringResource(R.string.settings_wake_word_row),
-                    value = if (wakeWordEnabled) stringResource(R.string.wake_word_active) else stringResource(R.string.wake_word_inactive),
+                    value =
+                        if (wakeWordEnabled) {
+                            stringResource(R.string.wake_word_active)
+                        } else {
+                            stringResource(R.string.wake_word_inactive)
+                        },
                     onClick = onOpenVoiceSettings,
                 )
             }
@@ -317,6 +334,18 @@ fun SettingsScreenV2(
                     value = savedPromptCount.takeIf { it > 0 }?.toString(),
                     onClick = onOpenSavedPrompts,
                 )
+                SettingsDivider()
+                SettingsRow(
+                    icon = Icons.Default.DataObject,
+                    title = stringResource(R.string.agent_instructions_row),
+                    onClick = onOpenAgentInstructions,
+                )
+                SettingsDivider()
+                SettingsRow(
+                    icon = Icons.Default.PlayArrow,
+                    title = stringResource(R.string.project_actions_settings_row),
+                    onClick = onOpenProjectActions,
+                )
             }
 
             SettingsSection(title = stringResource(R.string.section_sessions_settings)) {
@@ -409,6 +438,84 @@ fun SettingsScreenV2(
                     onClick = onOpenGuestBrowser,
                 )
                 SettingsDivider()
+                SettingsToggleRow(
+                    icon = Icons.Default.Terminal,
+                    title = stringResource(R.string.android_device_control_title),
+                    subtitle = stringResource(R.string.android_device_control_subtitle),
+                    checked = androidDeviceControlEnabled,
+                    onCheckedChange = onToggleAndroidDeviceControl,
+                )
+                if (androidDeviceControlEnabled) {
+                    val androidControlStatus = rememberAndroidControlStatus()
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Default.Build,
+                        title = stringResource(R.string.android_accessibility_settings_row),
+                        trailing = {
+                            StatusPill(
+                                text =
+                                    stringResource(
+                                        if (androidControlStatus.accessibilityGranted) {
+                                            R.string.android_control_status_granted
+                                        } else {
+                                            R.string.android_control_status_not_granted
+                                        },
+                                    ),
+                                active = androidControlStatus.accessibilityGranted,
+                            )
+                        },
+                        onClick = onOpenAndroidAccessibilitySettings,
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Default.Notifications,
+                        title = stringResource(R.string.android_notification_access_settings_row),
+                        trailing = {
+                            StatusPill(
+                                text =
+                                    stringResource(
+                                        if (androidControlStatus.notificationAccessGranted) {
+                                            R.string.android_control_status_granted
+                                        } else {
+                                            R.string.android_control_status_not_granted
+                                        },
+                                    ),
+                                active = androidControlStatus.notificationAccessGranted,
+                            )
+                        },
+                        onClick = onOpenAndroidNotificationAccessSettings,
+                    )
+                    SettingsDivider()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        SettingsRow(
+                            icon = Icons.Default.Terminal,
+                            title = stringResource(R.string.android_adb_settings_row),
+                            trailing = {
+                                StatusPill(
+                                    text =
+                                        stringResource(
+                                            if (androidControlStatus.adbConnected) {
+                                                R.string.android_control_status_connected
+                                            } else {
+                                                R.string.android_control_status_disconnected
+                                            },
+                                        ),
+                                    active = androidControlStatus.adbConnected,
+                                )
+                            },
+                            onClick = onOpenLocalRuntime,
+                        )
+                        SettingsDivider()
+                    }
+                    SettingsToggleRow(
+                        icon = Icons.Default.Build,
+                        title = stringResource(R.string.android_apk_install_title),
+                        subtitle = stringResource(R.string.android_apk_install_subtitle),
+                        checked = androidApkInstallEnabled,
+                        onCheckedChange = onToggleAndroidApkInstall,
+                    )
+                }
+                SettingsDivider()
                 SettingsRow(
                     icon = Icons.Default.Router,
                     title = stringResource(R.string.remote_connection_row),
@@ -468,11 +575,14 @@ fun SettingsScreenV2(
         if (isTablet) {
             Row(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
-                    modifier = Modifier.width(320.dp).navigationBarsPadding(),
+                    modifier = Modifier.width(320.dp).navigationBarsPadding().imePadding(),
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
-                    item { settingsListContent() }
+                    item {
+                        // One lazy item holds every section, so the list's spacedBy doesn't separate them.
+                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xl)) { settingsListContent() }
+                    }
                 }
                 Surface(
                     modifier = Modifier.weight(1f),
@@ -487,11 +597,14 @@ fun SettingsScreenV2(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                modifier = Modifier.fillMaxSize().navigationBarsPadding().imePadding(),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                item { settingsListContent() }
+                item {
+                    // One lazy item holds every section, so the list's spacedBy doesn't separate them.
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xl)) { settingsListContent() }
+                }
             }
         }
     }
@@ -882,6 +995,7 @@ internal fun SettingsRow(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         trailing?.invoke()
@@ -1005,8 +1119,16 @@ internal fun SettingsDivider() {
     )
 }
 
+/** Sizes shared by the grouped settings rows. */
+internal object SettingsRowDefaults {
+    /** With the row's vertical padding, a 32 dp tile keeps each row at the 48 dp touch target. */
+    val TileSize = 32.dp
+    val GlyphSize = 18.dp
+    const val OUTLINE_ALPHA = 0.6f
+}
+
 @Composable
-private fun StatusPill(
+internal fun StatusPill(
     text: String,
     active: Boolean,
 ) {
@@ -1014,7 +1136,7 @@ private fun StatusPill(
     Surface(
         color = color.copy(alpha = 0.14f),
         contentColor = color,
-        shape = RoundedCornerShape(100.dp),
+        shape = AppShapes.pill,
     ) {
         Text(
             text = text,

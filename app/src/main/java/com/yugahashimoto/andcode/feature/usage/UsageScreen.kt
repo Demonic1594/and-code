@@ -3,7 +3,6 @@ package com.yugahashimoto.andcode.feature.usage
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -56,6 +55,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -142,7 +142,9 @@ fun UsageScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onRefresh, enabled = !state.loading) {
+                    // Not disabled while loading: a server that never answers would otherwise leave
+                    // no way to start over.
+                    IconButton(onClick = onRefresh) {
                         Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.refresh))
                     }
                 },
@@ -358,6 +360,8 @@ private fun SummaryCard(
                 stringResource(R.string.usage_stat_cache),
                 totals.cacheHitRate?.let { "${(it * 100).roundToInt()}%" } ?: "–",
                 Modifier.weight(1f),
+                // "–" means nothing to TalkBack; there was no prompt to measure a cache rate on.
+                valueDescription = if (totals.cacheHitRate == null) stringResource(R.string.usage_stat_none) else null,
             )
         }
     }
@@ -368,9 +372,17 @@ private fun Stat(
     label: String,
     value: String,
     modifier: Modifier,
+    valueDescription: String? = null,
 ) {
-    Column(modifier = modifier) {
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    // One item for TalkBack: the number with what it counts.
+    Column(modifier = modifier.semantics(mergeDescendants = true) {}) {
+        Text(
+            value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = if (valueDescription != null) Modifier.semantics { contentDescription = valueDescription } else Modifier,
+        )
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,
@@ -435,6 +447,9 @@ private fun DailyChartCard(report: UsageReport) {
                     .fillMaxWidth()
                     .height(140.dp)
                     .padding(top = Spacing.sm)
+                    // The bars are drawn, not composed, so TalkBack has nothing to read in them; the
+                    // line above names the busiest (or tapped) day and its numbers instead.
+                    .clearAndSetSemantics {}
                     .pointerInput(days, rtl) {
                         detectTapGestures { offset ->
                             if (days.isEmpty()) return@detectTapGestures
@@ -644,9 +659,10 @@ private fun ChatRow(
     onClick: () -> Unit,
 ) {
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

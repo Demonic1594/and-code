@@ -19,6 +19,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -41,6 +43,85 @@ import org.junit.rules.TemporaryFolder
 class RuntimeCatalogRepositoryTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun `agents become selectable while providers are still loading`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val target = FakeTarget("mac")
+            val providersGate = CompletableDeferred<Unit>()
+            target.providersGate = providersGate
+            val registry =
+                RuntimeRegistry(
+                    store = FakeStore(selectedRuntimeId = "mac"),
+                    localTarget = FakeTarget("local-android", RuntimeType.LOCAL),
+                    remoteFactory = { target },
+                )
+            val repository = RuntimeCatalogRepository(registry, TestScope(dispatcher))
+
+            testScheduler.runCurrent()
+
+            assertEquals(listOf("build"), repository.state.value.agents.map { it.name })
+            assertFalse(repository.state.value.agentsLoading)
+            assertTrue(repository.state.value.isRefreshing)
+            providersGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(listOf("build"), repository.state.value.agents.map { it.name })
+            assertFalse(repository.state.value.isRefreshing)
+        }
+
+    @Test
+    fun `agent retry succeeds while providers are still loading`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val target = FakeTarget("mac")
+            target.agentAnswers.add { error("temporarily unavailable") }
+            val providersGate = CompletableDeferred<Unit>()
+            target.providersGate = providersGate
+            val registry =
+                RuntimeRegistry(
+                    store = FakeStore(selectedRuntimeId = "mac"),
+                    localTarget = FakeTarget("local-android", RuntimeType.LOCAL),
+                    remoteFactory = { target },
+                )
+            val repository = RuntimeCatalogRepository(registry, TestScope(dispatcher))
+
+            testScheduler.runCurrent()
+
+            assertEquals(listOf("build"), repository.state.value.agents.map { it.name })
+            assertFalse(repository.state.value.agentsLoading)
+            assertTrue(repository.state.value.isRefreshing)
+            providersGate.complete(Unit)
+            advanceUntilIdle()
+            assertNull(repository.state.value.agentsError)
+        }
+
+    @Test
+    fun `exhausted agent retries stop loading even while providers are pending`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val target = FakeTarget("mac")
+            repeat(6) { target.agentAnswers.add { error("temporarily unavailable") } }
+            val providersGate = CompletableDeferred<Unit>()
+            target.providersGate = providersGate
+            val registry =
+                RuntimeRegistry(
+                    store = FakeStore(selectedRuntimeId = "mac"),
+                    localTarget = FakeTarget("local-android", RuntimeType.LOCAL),
+                    remoteFactory = { target },
+                )
+            val repository = RuntimeCatalogRepository(registry, TestScope(dispatcher))
+
+            testScheduler.runCurrent()
+            advanceTimeBy(13_000)
+            testScheduler.runCurrent()
+
+            assertTrue(repository.state.value.agents.isEmpty())
+            assertFalse(repository.state.value.agentsLoading)
+            assertTrue(repository.state.value.isRefreshing)
+            providersGate.complete(Unit)
+            advanceUntilIdle()
+        }
 
     @Test
     fun `loads selected runtime catalog and workspaces`() =
@@ -238,6 +319,22 @@ class RuntimeCatalogRepositoryTest {
     }
 
     private fun cache() = ProviderCatalogCache(temporaryFolder.newFolder("cache"), Json { ignoreUnknownKeys = true })
+
+    private fun agentCache() = AgentCatalogCache(temporaryFolder.newFolder("agent-cache"), Json { ignoreUnknownKeys = true })
+
+    private fun repositoryWithAgentCache(
+        target: RuntimeTarget,
+        agentCache: AgentCatalogCache,
+        scope: TestScope,
+    ): RuntimeCatalogRepository {
+        val registry =
+            RuntimeRegistry(
+                store = FakeStore(selectedRuntimeId = "mac"),
+                localTarget = FakeTarget("local-android", RuntimeType.LOCAL),
+                remoteFactory = { target },
+            )
+        return RuntimeCatalogRepository(registry, scope, agentCache = agentCache)
+    }
 
     private fun repositoryWithCache(
         target: RuntimeTarget,
@@ -458,6 +555,83 @@ class RuntimeCatalogRepositoryTest {
             assertFalse(repository.state.value.agentsLoading)
         }
 
+    @Test
+    fun `cached agents are shown while a slow agent read is still running`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val cache = agentCache()
+            cache.write("mac", listOf(OpenCodeAgent("orchestrator", mode = "primary")))
+            val target = FakeTarget("mac")
+            val gate = CompletableDeferred<Unit>()
+            target.agentsGate = gate
+            val repository = repositoryWithAgentCache(target, cache, TestScope(dispatcher))
+
+            // A restarted local OpenCode installing its plugins: the read has not answered yet.
+            testScheduler.runCurrent()
+
+            assertEquals(listOf("orchestrator"), repository.state.value.agents.map { it.name })
+            assertFalse(repository.state.value.agentsLoading)
+            // The rest of the catalogue is done even though the agent read is still running.
+            assertFalse(repository.state.value.isRefreshing)
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(listOf("build"), repository.state.value.agents.map { it.name })
+            assertFalse(repository.state.value.agentsLoading)
+        }
+
+    @Test
+    fun `a successful agent read replaces the stored list`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val cache = agentCache()
+            cache.write("mac", listOf(OpenCodeAgent("stale", mode = "primary")))
+            val target = FakeTarget("mac")
+            val repository = repositoryWithAgentCache(target, cache, TestScope(dispatcher))
+
+            advanceUntilIdle()
+
+            assertEquals(listOf("build"), repository.state.value.agents.map { it.name })
+            assertEquals(listOf("build"), cache.read("mac")?.map { it.name })
+        }
+
+    @Test
+    fun `a failed agent read keeps the cached list`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val cache = agentCache()
+            cache.write("mac", listOf(OpenCodeAgent("orchestrator", mode = "primary")))
+            val target = FakeTarget("mac")
+            target.agentAnswers.add { error("plugin load failed") }
+            val repository = repositoryWithAgentCache(target, cache, TestScope(dispatcher))
+
+            advanceUntilIdle()
+
+            assertEquals(listOf("orchestrator"), repository.state.value.agents.map { it.name })
+            assertFalse(repository.state.value.agentsLoading)
+            // A failed read must not erase the list a later restart could show again.
+            assertEquals(listOf("orchestrator"), cache.read("mac")?.map { it.name })
+        }
+
+    @Test
+    fun `a failed connect keeps the cached agents`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val cache = agentCache()
+            cache.write("mac", listOf(OpenCodeAgent("orchestrator", mode = "primary")))
+            val target = FakeTarget("mac", connectError = IllegalStateException("offline"))
+            val repository = repositoryWithAgentCache(target, cache, TestScope(dispatcher))
+
+            advanceUntilIdle()
+
+            // A stopped runtime must not empty the mode chip and make the user wait for a connect.
+            assertEquals(listOf("orchestrator"), repository.state.value.agents.map { it.name })
+            assertFalse(repository.state.value.agentsLoading)
+            assertNull(repository.state.value.agentsError)
+            assertEquals("offline", repository.state.value.error)
+        }
+
     private class FakeStore(
         profiles: List<ConnectionProfile> = listOf(profileStatic("mac")),
         override var selectedRuntimeId: String? = null,
@@ -529,6 +703,7 @@ class RuntimeCatalogRepositoryTest {
 
         /** What [listProviders] returns, when a test needs to change the catalogue mid-run. */
         var providersOverride: ProviderCatalog? = null
+        var providersGate: CompletableDeferred<Unit>? = null
 
         override suspend fun connect(): Result<OpenCodeHealth> =
             connectError?.let(Result.Companion::failure)
@@ -551,6 +726,7 @@ class RuntimeCatalogRepositoryTest {
         override suspend fun listMessages(sessionId: String): List<OpenCodeMessage> = emptyList()
 
         override suspend fun listProviders(): ProviderCatalog {
+            providersGate?.await()
             providersError?.let { throw it }
             providersOverride?.let { return it }
             return ProviderCatalog(
@@ -571,8 +747,12 @@ class RuntimeCatalogRepositoryTest {
         val agentAnswers = ArrayDeque<() -> List<OpenCodeAgent>>()
         var agentCalls = 0
 
+        /** Holds [listAgents] until a test wants to simulate a slow plugin install on the server. */
+        var agentsGate: CompletableDeferred<Unit>? = null
+
         override suspend fun listAgents(): List<OpenCodeAgent> {
             agentCalls++
+            agentsGate?.await()
             return agentAnswers.removeFirstOrNull()?.invoke() ?: listOf(OpenCodeAgent("build", mode = "primary"))
         }
 

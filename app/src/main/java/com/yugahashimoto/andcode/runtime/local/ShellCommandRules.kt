@@ -63,6 +63,23 @@ internal object ShellCommandRules {
             "lua",
             "awk",
             "gawk",
+            "builtin",
+            "coproc",
+            "source",
+            "watch",
+            "flock",
+            "ionice",
+            "chrt",
+            "taskset",
+            "chroot",
+            "unshare",
+            "nsenter",
+            "runuser",
+            "script",
+            "strace",
+            "proot",
+            "pypy",
+            "tclsh",
         )
 
     private val versionSuffix = Regex("[-.0-9]+$")
@@ -70,7 +87,11 @@ internal object ShellCommandRules {
     /** An environment assignment or a quoted name: the program actually run is something else. */
     private val notAProgramName = charArrayOf('=', '"', '\'')
 
-    private val whitespace = Regex("\\s+")
+    /**
+     * ASCII whitespace only, as the hook's jq splits: a Unicode space stays inside the word on both
+     * sides, also at either end (no trim), as the shell keeps it.
+     */
+    private val whitespace = Regex("[ \\t\\n\\r\\u000B\\u000C]+")
 
     /** Characters that end one command part and start another, or wrap one; keep in step with the hook. */
     private val commandBreaks = Regex("[;&|`(){}<>!$\\n\\r]")
@@ -83,7 +104,7 @@ internal object ShellCommandRules {
 
     /** True when [command] is one program with its arguments and nothing that chains or redirects. */
     fun isSimple(command: String): Boolean =
-        command.isNotBlank() &&
+        words(command).isNotEmpty() &&
             command.none { it in unsafeCharacters } &&
             !runsOtherCode(words(command).firstOrNull())
 
@@ -182,5 +203,5 @@ internal object ShellCommandRules {
         return first.substringAfterLast('/').replace(versionSuffix, "") in wrappers
     }
 
-    private fun words(text: String): List<String> = text.trim().split(whitespace).filter { it.isNotEmpty() }
+    private fun words(text: String): List<String> = text.split(whitespace).filter { it.isNotEmpty() }
 }

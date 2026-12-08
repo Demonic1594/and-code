@@ -3,10 +3,14 @@ package com.yugahashimoto.andcode.startup
 import android.content.Context
 import androidx.startup.Initializer
 import com.yugahashimoto.andcode.AndCodeApplication
+import com.yugahashimoto.andcode.data.connection.SecureSettingsRepository
+import com.yugahashimoto.andcode.data.repository.RuntimeCatalogRepository
 import com.yugahashimoto.andcode.hasUsableRuntimeSetup
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.LocalRuntimeStatus
+import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionState
+import com.yugahashimoto.andcode.runtime.local.LocalRuntimeMetadata
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -89,19 +93,24 @@ class RuntimeAutoStartInitializer : Initializer<RuntimeAutoStartInitializer.Resu
          * connection, was already configured - onboarding should not be shown again just because the
          * flag itself did not survive.
          */
-        internal fun syncOnboardingCompleted(app: AndCodeApplication) {
+        internal fun syncOnboardingCompleted(
+            app: AndCodeApplication,
+            installedMetadata: () -> LocalRuntimeMetadata? = app.localRuntimeInstaller::installedMetadataSnapshot,
+        ) {
             val localRuntimeStatus = app.localRuntimeManager.status()
             val hasRemoteConnection = app.settings.connections().isNotEmpty()
             val setupConfigured =
                 hasUsableRuntimeSetup(localRuntimeStatus, hasRemoteConnection) ||
                     // Only asked when OpenCode and the remotes did not already answer, and only of
-                    // the metadata file (a read lock): this runs on the main thread at every launch.
+                    // the metadata file. The default reader takes no lock because the launch and
+                    // broadcast callers are on the main thread, where waiting on an install that
+                    // holds it for minutes is an ANR; a caller on a worker passes the locked one.
                     hasUsableRuntimeSetup(
                         localRuntimeStatus,
                         hasRemoteConnection,
                         hasOtherLocalAgent =
                             runCatching {
-                                app.localRuntimeInstaller.installedMetadata()?.let { metadata ->
+                                installedMetadata()?.let { metadata ->
                                     listOf(LocalAgent.CLAUDE_CODE, LocalAgent.ANTIGRAVITY, LocalAgent.CODEX).any(metadata::has)
                                 } == true
                             }.getOrDefault(false),
@@ -123,21 +132,28 @@ class RuntimeAutoStartInitializer : Initializer<RuntimeAutoStartInitializer.Resu
          * foreground return. The receiver still matters with that setting off, which is the only
          * configuration where a runtime is expected to come back without anyone opening the app.
          */
+        internal fun shouldRestoreConfigured(
+            app: AndCodeApplication,
+            trigger: RuntimeAutoStartTrigger,
+            installedMetadata: () -> LocalRuntimeMetadata? = app.localRuntimeInstaller::installedMetadataSnapshot,
+        ): Boolean {
+            syncOnboardingCompleted(app, installedMetadata)
+
+            return shouldAutoStartLocalRuntime(
+                onboardingCompleted = app.settings.onboardingCompleted,
+                localRuntimeStatus = app.localRuntimeManager.status(),
+                selectedRuntimeId = app.settings.selectedRuntimeId,
+                trigger = trigger,
+                localRuntimeIdleStopEnabled = app.settings.localRuntimeIdleStopEnabled,
+            )
+        }
+
         internal fun restoreIfConfigured(
             app: AndCodeApplication,
             trigger: RuntimeAutoStartTrigger,
+            installedMetadata: () -> LocalRuntimeMetadata? = app.localRuntimeInstaller::installedMetadataSnapshot,
         ): Boolean {
-            syncOnboardingCompleted(app)
-
-            if (
-                !shouldAutoStartLocalRuntime(
-                    onboardingCompleted = app.settings.onboardingCompleted,
-                    localRuntimeStatus = app.localRuntimeManager.status(),
-                    selectedRuntimeId = app.settings.selectedRuntimeId,
-                    trigger = trigger,
-                    localRuntimeIdleStopEnabled = app.settings.localRuntimeIdleStopEnabled,
-                )
-            ) {
+            if (!shouldRestoreConfigured(app, trigger, installedMetadata)) {
                 return false
             }
 
@@ -147,5 +163,26 @@ class RuntimeAutoStartInitializer : Initializer<RuntimeAutoStartInitializer.Resu
 
         private const val CATALOG_WARMUP_ATTEMPTS = 4
         private const val CATALOG_WARMUP_DELAY_MS = 2500L
+    }
+}
+
+/**
+ * Applies an explicit user runtime selection and ensures selecting local OpenCode clears any
+ * manual stop flag and refreshes the catalog if OpenCode was already selected while stopped.
+ */
+internal fun selectRuntimeExplicitly(
+    id: String,
+    registry: RuntimeRegistry,
+    catalog: RuntimeCatalogRepository,
+    settings: SecureSettingsRepository,
+    localStatus: LocalRuntimeStatus,
+) {
+    val alreadySelected = registry.selected.value?.id == id
+    if (id == LOCAL_RUNTIME_ID) {
+        settings.localRuntimeStoppedByUser = false
+    }
+    registry.select(id)
+    if (id == LOCAL_RUNTIME_ID && alreadySelected && localStatus is LocalRuntimeStatus.Stopped) {
+        catalog.refresh()
     }
 }

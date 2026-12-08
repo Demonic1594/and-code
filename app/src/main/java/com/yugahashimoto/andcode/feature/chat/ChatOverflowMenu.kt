@@ -42,7 +42,7 @@ internal fun ChatOverflowMenu(
             val tokens =
                 stringResource(
                     R.string.chat_usage_tokens,
-                    formatUsageTokens(it.inputTokens + it.cacheReadTokens),
+                    formatUsageTokens(it.readTokens),
                     formatUsageTokens(it.outputTokens + it.reasoningTokens),
                 )
             DropdownMenuItem(

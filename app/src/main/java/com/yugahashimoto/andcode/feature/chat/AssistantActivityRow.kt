@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,7 +26,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -55,8 +57,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
@@ -111,7 +113,9 @@ fun AssistantActivityRow(
             } else {
                 Icon(
                     if (summary.hasError) Icons.Default.ErrorOutline else Icons.Default.AutoAwesome,
-                    contentDescription = stringResource(R.string.cd_subagent_status),
+                    // Only an error is worth saying: the sentence after it already describes the run, and
+                    // "Completed" could be wrong while reasoning still streams (reasoning has no status).
+                    contentDescription = if (summary.hasError) stringResource(R.string.tool_status_error) else null,
                     tint = accent,
                     modifier = Modifier.size(16.dp),
                 )
@@ -133,21 +137,7 @@ fun AssistantActivityRow(
                 )
                 ToolStatusChip(running.status)
             } else {
-                // Settled runs read as icon + count pills ("⌘ 2  👁 3  ✎ 1"): scannable at a glance
-                // and free of the "(s)" plurals the sentence form needed. The sentence stays as the
-                // row's spoken description.
-                val description = activitySummaryText(summary)
-                Row(
-                    modifier = Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = description },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.md),
-                ) {
-                    ToolCategory.entries.forEach { category ->
-                        val count = summary.counts[category] ?: return@forEach
-                        ActivityCount(toolCategoryIcon(category), count, accent)
-                    }
-                    if (summary.reasoningCount > 0) ActivityCount(Icons.Default.Psychology, summary.reasoningCount, accent)
-                }
+                ActivityCounts(summary, accent, Modifier.weight(1f))
             }
             Icon(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -172,6 +162,8 @@ fun AssistantActivitySheet(
     autoExpandReasoning: Boolean = false,
     /** Opens the diff dialog for a tapped patch card. */
     onOpenDiff: (ChatPart.Patch) -> Unit = {},
+    /** Opens a subagent conversation in the read-only chat view when a subagent card is tapped. */
+    onOpenSubagent: (SubagentMeta) -> Unit = {},
 ) {
     val summary = summarizeActivity(parts)
     val title = if (summary.isEmpty) stringResource(R.string.activity_details_title) else activitySummaryText(summary)
@@ -201,7 +193,16 @@ fun AssistantActivitySheet(
             itemsIndexed(visibleParts, key = ::activityPartKey) { _, part ->
                 when (part) {
                     is ChatPart.Reasoning -> ReasoningCard(part, autoExpand = autoExpandReasoning)
-                    is ChatPart.Tool -> ToolCard(part)
+                    is ChatPart.Tool ->
+                        part.subagent?.let { meta ->
+                            SubagentCard(
+                                meta = meta,
+                                onOpen = {
+                                    onDismiss()
+                                    onOpenSubagent(meta)
+                                },
+                            )
+                        } ?: ToolCard(part)
                     is ChatPart.Patch -> PatchCard(part, onClick = { onOpenDiff(part) })
                     is ChatPart.Text -> Unit
                     is ChatPart.Image -> Unit
@@ -210,6 +211,33 @@ fun AssistantActivitySheet(
             }
             item { Column(modifier = Modifier.padding(bottom = 32.dp)) {} }
         }
+    }
+}
+
+/**
+ * A settled run as an icon and a count per kind of step (commands, reads, edits, reasoning): quicker
+ * to scan than a sentence. They wrap to a second line rather than
+ * squeeze on a narrow screen or at a large font size. TalkBack reads the sentence instead of the
+ * numbers, as part of the row it can tap.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ActivityCounts(
+    summary: ActivitySummary,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    val description = activitySummaryText(summary, alwaysIncludeReasoning = true)
+    FlowRow(
+        modifier = modifier.clearAndSetSemantics { contentDescription = description },
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+    ) {
+        ToolCategory.entries.forEach { category ->
+            val count = summary.counts[category] ?: return@forEach
+            ActivityCount(toolCategoryIcon(category), count, tint)
+        }
+        if (summary.reasoningCount > 0) ActivityCount(Icons.Default.Psychology, summary.reasoningCount, tint)
     }
 }
 
@@ -226,18 +254,27 @@ private fun ActivityCount(
             style = MaterialTheme.typography.labelMedium,
             fontFamily = CodeFontFamily,
             color = tint,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
 
+/**
+ * The run as a sentence. Reasoning is named only when no tool ran, unless [alwaysIncludeReasoning]:
+ * the row's spoken description needs it whenever its count is on screen.
+ */
 @Composable
-private fun activitySummaryText(summary: ActivitySummary): String {
+private fun activitySummaryText(
+    summary: ActivitySummary,
+    alwaysIncludeReasoning: Boolean = false,
+): String {
     val phrases = mutableListOf<String>()
     ToolCategory.entries.forEach { category ->
         val count = summary.counts[category] ?: return@forEach
         phrases += pluralStringResource(category.summaryPluralsRes(), count, count)
     }
-    if (phrases.isEmpty() && summary.reasoningCount > 0) {
+    if ((alwaysIncludeReasoning || phrases.isEmpty()) && summary.reasoningCount > 0) {
         phrases += pluralStringResource(R.plurals.activity_summary_reasoning, summary.reasoningCount, summary.reasoningCount)
     }
     return phrases.joinToString(stringResource(R.string.activity_summary_separator))
@@ -256,7 +293,7 @@ internal fun toolCategoryIcon(category: ToolCategory): ImageVector =
     when (category) {
         ToolCategory.COMMAND -> Icons.Default.Terminal
         ToolCategory.READ -> Icons.Default.Visibility
-        ToolCategory.EDIT -> Icons.Default.Description
+        ToolCategory.EDIT -> Icons.Default.Edit
         ToolCategory.SUBAGENT -> Icons.Default.Hub
         ToolCategory.OTHER -> Icons.Default.Build
     }
@@ -267,6 +304,9 @@ fun ReasoningCard(
     autoExpand: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(autoExpand) }
+    // Reasoning streams token by token, so its newest end is what the user is reading. Bound the
+    // layout work without touching the recorded part, which actions elsewhere still read in full.
+    val boundedText = remember(part.text) { boundTextForDisplay(part.text, keepTail = true) }
     Card(
         modifier =
             Modifier
@@ -301,7 +341,7 @@ fun ReasoningCard(
             if (expanded) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = part.text.ifBlank { stringResource(R.string.reasoning_empty) },
+                    text = boundedText.text.ifBlank { stringResource(R.string.reasoning_empty) },
                     style =
                         MaterialTheme.typography.bodySmall.copy(
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
@@ -309,6 +349,9 @@ fun ReasoningCard(
                             textDirection = TextDirection.Content,
                         ),
                 )
+                if (boundedText.shortened) {
+                    ChatDisplayShortenedNote()
+                }
             }
         }
     }
@@ -359,14 +402,19 @@ fun ToolCard(part: ChatPart.Tool) {
             }
             if (expanded) {
                 part.input?.let { input ->
+                    val boundedInput = remember(input) { boundTextForDisplay(input) }
                     Spacer(Modifier.height(8.dp))
                     ToolCodeBlock(
                         label = stringResource(R.string.tool_input_label),
-                        text = input,
+                        text = boundedInput.text,
+                        copyText = input,
                         maxHeight = null,
                         // Tool input is a command: always LTR (issue #341).
                         textDirection = TextDirection.Ltr,
                     )
+                    if (boundedInput.shortened) {
+                        ChatDisplayShortenedNote()
+                    }
                 }
                 part.output?.let { output ->
                     Spacer(Modifier.height(6.dp))
@@ -386,13 +434,17 @@ fun ToolCard(part: ChatPart.Tool) {
                     }
                 }
                 part.error?.let { error ->
+                    val boundedError = remember(error) { boundTextForDisplay(error) }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = error,
+                        text = boundedError.text,
                         color = MaterialTheme.colorScheme.error,
                         fontFamily = CodeFontFamily,
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    if (boundedError.shortened) {
+                        ChatDisplayShortenedNote()
+                    }
                 }
             }
         }
@@ -410,6 +462,8 @@ private fun ToolCodeBlock(
     text: String,
     maxHeight: Dp?,
     textDirection: TextDirection,
+    // What the copy button copies: the whole text when the block shows only part of it.
+    copyText: String = text,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
@@ -420,7 +474,7 @@ private fun ToolCodeBlock(
             modifier = Modifier.weight(1f),
         )
         CopyButton(
-            text = { text },
+            text = { copyText },
             contentDescription = stringResource(R.string.tool_copy_block, label),
             iconSize = 16.dp,
             modifier = Modifier.size(32.dp),
@@ -482,7 +536,7 @@ fun PatchCard(
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    Icons.Default.Description,
+                    Icons.Default.Edit,
                     contentDescription = stringResource(R.string.cd_file_changes),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(15.dp),

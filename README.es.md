@@ -11,6 +11,10 @@
 
 AndCode es una app Android nativa con GUI que lleva los agentes de programación de IA a tu teléfono. Chatea con [OpenCode](https://github.com/sst/opencode), [Claude Code](https://github.com/anthropics/claude-code), [Google Antigravity](https://github.com/google-antigravity/antigravity-cli) y [OpenAI Codex](https://github.com/openai/codex) mediante una interfaz pensada para el tacto — sin terminal, sin SSH y sin PC para el uso en el dispositivo. Ejecuta los runtimes de los agentes mediante PRoot (en el dispositivo) o se conecta de forma remota a tu servidor OpenCode existente en PC/Mac/Linux.
 
+<p align="center">
+  <a href="https://f-droid.org/packages/com.yugahashimoto.andcode/"><img src="https://f-droid.org/badge/get-it-on-es.png" alt="Disponible en F-Droid" height="80" /></a>
+</p>
+
 [Releases](https://github.com/yuga-hashimoto/and-code/releases/latest)
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md)
@@ -21,6 +25,10 @@ AndCode es una app Android nativa con GUI que lleva los agentes de programación
 <div align="center">
 
 ### Capturas de pantalla
+
+<p align="center">
+  <img src="screenshots/demo.gif" width="240" alt="Demo de AndCode: navegación, selector de modelos, chat de repositorio, generación de imágenes y tareas programadas">
+</p>
 
 <table>
   <tr>
@@ -57,6 +65,7 @@ AndCode es una app Android nativa con GUI que lleva los agentes de programación
 - [Conexión con OpenCode Desktop](#conexión-con-opencode-desktop)
 - [Compilar desde el código fuente](#compilar-desde-el-código-fuente)
 - [Documentación](#documentación)
+- [Pruebas](#pruebas)
 - [Contribuir](#contribuir)
 - [Legal y software de terceros](#legal-y-software-de-terceros)
 - [Licencia](#licencia)
@@ -201,7 +210,7 @@ Versiones fijadas (actualizables mediante releases de la app sin cambios en el a
 
 - Alpine Linux 3.24.1
 - OpenCode 1.19.6
-- Google Antigravity CLI 1.5.13 (rootfs de Debian Bookworm)
+- Google Antigravity CLI 1.5.25 (rootfs de Debian Bookworm)
 - Arquitecturas: arm64-v8a, x86_64
 
 ## Handoff (cambio de runtime a mitad de conversación)
@@ -255,6 +264,10 @@ adb install -r app/build/outputs/apk/github/debug/app-github-debug.apk
 - [Guía de releases](docs/RELEASE.md)
 - [Guía de traducción](docs/TRANSLATION.md)
 - [Matriz de validación de dispositivos](docs/device-matrix.md)
+
+## Pruebas
+
+Este proyecto se prueba con BrowserStack.
 
 ## Contribuir
 

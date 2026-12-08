@@ -41,7 +41,32 @@ class PermissionSummaryTest {
     }
 
     @Test
-    fun `details that only repeat the tag are left out`() {
+    fun `claude code's label that is only the tool's name leaves the box empty`() {
         assertEquals("Bash" to emptyList<String>(), permissionSummary(request("Bash", listOf("Bash"))))
+
+        val mcp = "mcp__chrome-devtools__evaluate_script"
+        assertEquals(mcp to emptyList<String>(), permissionSummary(request(mcp, listOf(mcp))))
+    }
+
+    @Test
+    fun `an opencode pattern that matches the type is still shown among others`() {
+        assertEquals("bash" to listOf("ls", "bash"), permissionSummary(request("bash", listOf("ls", "bash"))))
+    }
+
+    @Test
+    fun `a tag cut short in the header is shown in full in the box`() {
+        val tag = "mcp__chrome-devtools__evaluate_script"
+
+        assertEquals(listOf(tag), detailsWithFullTag(tag, emptyList(), tagCut = true))
+        assertEquals(listOf(tag, "*.kt"), detailsWithFullTag(tag, listOf("*.kt"), tagCut = true))
+    }
+
+    @Test
+    fun `a full tag is not repeated in the box`() {
+        assertEquals(emptyList<String>(), detailsWithFullTag("Bash", emptyList(), tagCut = false))
+
+        val label = "mcp__chrome-devtools__evaluate_script: document.title"
+        val tag = "mcp__chrome-devtools__evaluate_script"
+        assertEquals(listOf(label), detailsWithFullTag(tag, listOf(label), tagCut = true))
     }
 }

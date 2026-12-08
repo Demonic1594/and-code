@@ -25,6 +25,12 @@
     <string name="stop_run">Stop</string>
     <string name="thinking">Thinking…</string>
     <string name="chat_reconnecting">The connection to the runtime was interrupted. Reconnecting…</string>
+    <string name="chat_welcome_title">What should we work on?</string>
+    <string name="chat_welcome_subtitle">Ask about the code, fix a bug, or start something new.</string>
+    <string name="chat_suggest_explain">Explain how this project is structured</string>
+    <string name="chat_suggest_fix">Find and fix a bug</string>
+    <string name="chat_suggest_tests">Write tests for the code I changed</string>
+    <string name="chat_suggest_review">Review my uncommitted changes</string>
     <string name="processing">Processing…</string>
     <string name="permission_required">Approval required</string>
     <string name="permission_show_all">Show all of it</string>
@@ -127,6 +133,7 @@
     <string name="notification_complete_body">Chat %1$s is idle</string>
     <string name="permission_chat_confirmation">This chat is waiting for your approval. Choose what the agent may do:</string>
     <string name="permission_response_not_applied">OpenCode could not apply that permission response</string>
+    <string name="permission_response_failed">The agent could not apply that permission response.</string>
     <string name="notification_error_title">Run error</string>
     <string name="notification_error_body">A session failed</string>
     <string name="chat_stall_title">This run has gone quiet</string>
@@ -412,6 +419,15 @@
     <string name="drawer_projects_title">Projects</string>
     <string name="drawer_agents_title">Agents</string>
     <string name="drawer_add_project">Add project</string>
+    <string name="cd_search_projects">Search projects</string>
+    <string name="drawer_project_search_hint">Search projects</string>
+    <string name="drawer_search_more">Showing the first %1$d chats. Keep typing to narrow it down.</string>
+    <string name="drawer_pin_session">Pin</string>
+    <string name="drawer_unpin_session">Unpin</string>
+    <string name="drawer_chat_deleted">Chat deleted</string>
+    <string name="drawer_chat_archived">Chat archived</string>
+    <string name="drawer_undo">Undo</string>
+    <string name="drawer_rename_failed">Couldn\'t rename the chat</string>
     <string name="drawer_time_just_now">Just now</string>
     <plurals name="drawer_time_minutes_ago">
         <item quantity="one">%1$d minute ago</item>
@@ -428,6 +444,10 @@
 
     <!-- Redesign: chat home -->
     <string name="chat_home_title">Chat</string>
+    <string name="chat_status_needs_approval">Waiting for approval</string>
+    <string name="chat_status_running">Running</string>
+    <string name="chat_status_connected">Connected</string>
+    <string name="chat_status_disconnected">Not connected</string>
     <string name="chat_message_placeholder">Message…</string>
     <string name="chat_attach">Attach file</string>
     <string name="chat_remove_attachment">Remove attachment</string>
@@ -449,12 +469,6 @@
     <string name="run_settings_model_default">Model default</string>
     <string name="run_settings_section_agent">Agent</string>
     <string name="run_settings_section_thinking">Thinking level</string>
-    <string name="chat_welcome_title">What should we work on?</string>
-    <string name="chat_welcome_subtitle">Ask about the code, fix a bug, or start something new.</string>
-    <string name="chat_suggest_explain">Explain how this project is structured</string>
-    <string name="chat_suggest_fix">Find and fix a bug</string>
-    <string name="chat_suggest_tests">Write tests for the code I changed</string>
-    <string name="chat_suggest_review">Review my uncommitted changes</string>
     <string name="notification_live_working">Working…</string>
     <string name="notification_live_many">%1$d chats running</string>
     <string name="notification_channel_live">Running chats</string>
@@ -476,6 +490,7 @@
     <string name="review_line_comment">Comment on this line</string>
     <string name="review_file_expanded">Expanded</string>
     <string name="review_file_collapsed">Collapsed</string>
+    <string name="chat_auto_accept_short">Auto</string>
     <string name="chat_token_speed">%1$s tok/s</string>
     <string name="github_git_operations">GitHub Git operations</string>
     <string name="github_not_connected">Not connected</string>
@@ -519,13 +534,13 @@
     <!-- Redesign: onboarding -->
     <string name="onboarding_welcome_title">Welcome to %1$s</string>
     <string name="onboarding_subtitle">Write, fix, and understand code. To get started, just choose one execution path.</string>
+    <string name="onboarding_feature_agents">Run Claude Code, Codex, OpenCode or Antigravity right on your phone</string>
     <string name="onboarding_recommended_badge">Recommended</string>
     <string name="onboarding_android_title">Start with this Android</string>
     <string name="onboarding_android_desc">Run a coding agent directly on this device.</string>
     <string name="onboarding_remote_title">Connect to a PC or Mac</string>
     <string name="onboarding_remote_desc">Connect to an existing OpenCode server.</string>
     <string name="onboarding_switch_note">Either way, you can add the other option later and switch anytime.</string>
-    <string name="onboarding_feature_agents">Run Claude Code, Codex, OpenCode or Antigravity right on your phone</string>
     <string name="onboarding_feature_review">Review every change and send comments back to the agent</string>
     <string name="onboarding_feature_anywhere">Approve, stop or reply from your notifications</string>
     <string name="onboarding_primary_button_android">Start setup on Android</string>
@@ -590,6 +605,7 @@
     <string name="legal_license_lgpl3">LGPL-3.0</string>
     <string name="legal_license_bsd3">BSD-3-Clause (libandroid-shmem)</string>
     <string name="legal_license_apache2">Apache License 2.0</string>
+    <string name="legal_license_ofl">SIL Open Font License 1.1 (JetBrains Mono)</string>
     <string name="section_appearance_settings">Appearance</string>
     <string name="theme_row">Theme</string>
     <string name="theme_dialog_title">Select theme</string>
@@ -607,6 +623,7 @@
     <string name="ui_font_size_row">UI font size</string>
     <string name="code_font_size_row">Code font size</string>
     <string name="syntax_theme_row">Syntax theme</string>
+    <string name="haptics_row">Haptic feedback</string>
     <string name="syntax_theme_dialog_title">Select syntax theme</string>
     <string name="section_chat_settings">Chat</string>
     <string name="tool_call_detail_row">Tool call detail level</string>
@@ -617,6 +634,39 @@
     <string name="send_behavior_interrupt">Interrupt</string>
     <string name="send_behavior_queue">Queue</string>
     <string name="enter_to_send_row">Enter sends message</string>
+    <string name="agent_instructions_row">Shared agent rules</string>
+    <string name="agent_instructions_title">Shared agent rules</string>
+    <string name="agent_instructions_description">These instructions are given to OpenCode, Claude Code, Antigravity and Codex together. They take effect the next time an agent starts.</string>
+    <string name="agent_instructions_label">Your instructions</string>
+    <string name="agent_instructions_hint">For example: prefer short answers, and run the tests before finishing.</string>
+    <string name="agent_instructions_save">Save</string>
+    <string name="agent_instructions_builtin_title">Built-in AndCode context (read-only)</string>
+    <string name="agent_instructions_saved">Saved. The new rules apply the next time an agent starts.</string>
+    <string name="project_actions_malformed_title">Actions file not readable</string>
+    <string name="project_actions_malformed_desc">Check .and-code/actions.json</string>
+    <string name="project_actions_trust_title">Trust this project\'s actions?</string>
+    <string name="project_actions_trust_body">These commands come from %1$s in %2$s, not from AndCode. Run them only if you trust this project. AndCode asks again whenever the file changes.</string>
+    <string name="project_actions_trust_accept">Trust and run</string>
+    <string name="project_actions_trust_scroll_hint">Scroll to the end to read every command before trusting them.</string>
+    <string name="project_actions_confirm_title">Run “%1$s”?</string>
+    <string name="project_actions_run">Run</string>
+    <string name="project_actions_running">Running…</string>
+    <string name="project_actions_stopped">Stopped</string>
+    <string name="project_actions_exit_code">Exited with code %1$d</string>
+    <string name="project_actions_timed_out">Stopped: it ran past the 10-minute limit</string>
+    <string name="project_actions_not_installed">The Linux environment is not installed</string>
+    <string name="project_actions_start_failed">Could not start: %1$s</string>
+    <string name="project_actions_no_output">No output</string>
+    <string name="project_actions_truncated">Only the end of the output is kept.</string>
+    <string name="project_actions_stop">Stop</string>
+    <string name="project_actions_close">Close</string>
+    <string name="project_actions_settings_row">Project actions</string>
+    <string name="project_actions_settings_title">Project actions</string>
+    <string name="project_actions_settings_description">Commands listed here appear in the Tools panel of every local project\'s chat and run in its folder. A project can add its own in %1$s, in the same format. ${project} is the folder name and ${path} its path; they are quoted already.</string>
+    <string name="project_actions_settings_label">Actions for every project (JSON)</string>
+    <string name="project_actions_settings_save">Save</string>
+    <string name="project_actions_settings_saved">Saved</string>
+    <string name="project_actions_settings_invalid">Not a valid actions list</string>
 
     <string name="section_sessions_settings">Sessions</string>
     <string name="auto_archive_stale_row">Auto-archive inactive chats</string>
@@ -782,7 +832,6 @@
     <string name="cd_file_type">File</string>
     <string name="cd_repository">Repository</string>
     <string name="cd_settings_section">Settings section</string>
-    <string name="cd_subagent_status">Subagent status</string>
     <string name="cd_toggle_password">Toggle password visibility</string>
     <string name="cd_info">Info</string>
     <string name="cd_file">File</string>
@@ -816,6 +865,16 @@
     <string name="terminal_server_stopped">stopped</string>
     <string name="cd_terminal_server_open">Open the app running on port %1$d</string>
     <string name="cd_terminal_server_stopped">Port %1$d is stopped</string>
+    <string name="cd_terminal_select">Select text</string>
+    <string name="cd_terminal_select_done">Exit text selection</string>
+    <string name="terminal_select_hint">Select text to copy</string>
+    <string name="cd_terminal_copy_all">Copy all output</string>
+    <string name="cd_terminal_paste">Paste</string>
+    <string name="terminal_line_copied">Line copied</string>
+    <string name="terminal_output_copied">Output copied</string>
+    <string name="terminal_copied_last_lines">Copied last %1$d lines</string>
+    <string name="terminal_nothing_to_copy">Nothing to copy</string>
+    <string name="terminal_clipboard_empty">Clipboard is empty</string>
 
     <!-- Workspace explorer tabs -->
     <string name="tab_type_agent">Agent</string>
@@ -836,8 +895,11 @@
     <string name="chat_error_zen_free_tier_title">OpenCode free models need a Zen login</string>
     <string name="chat_error_zen_free_tier_body">OpenCode limits its free models to the official desktop and CLI unless you sign in to OpenCode Zen. Connect OpenCode in Settings → Providers, or use another provider.</string>
     <string name="chat_error_zen_free_tier_action">Open providers</string>
+    <string name="chat_error_region_locked_title">This model isn\'t available in your region</string>
+    <string name="chat_error_region_locked_body">The model this chat used, or the runtime\'s default when none is picked, isn\'t offered where you are. Pick another model in the model picker, or connect a provider in Settings → Providers.</string>
     <string name="chat_copy_code">Copy code</string>
     <string name="chat_code_copied">Code copied</string>
+    <string name="chat_text_shortened_for_display">Text shortened for display</string>
 
     <!-- Connection dialog -->
     <string name="connection_test_success">OpenCode %1$s</string>
@@ -875,14 +937,22 @@
     <string name="reply_retry_as_is">Retry as is</string>
     <string name="reply_speech_code_omitted">Code omitted.</string>
     <string name="reply_speech_unavailable">Reading aloud is not available on this device. Install or turn on a text-to-speech engine in the system settings.</string>
+    <string name="action_copied">Copied</string>
+    <string name="tool_copy_block">Copy %1$s</string>
     <string name="action_edit_message">Edit &amp; resend</string>
+    <string name="action_fork_session">Fork session</string>
     <string name="attach_file">File</string>
     <string name="attach_camera">Camera</string>
     <string name="attach_gallery">Gallery</string>
     <string name="attachment_load_failed">Could not attach file</string>
     <string name="error_video_not_supported">Video files cannot be sent directly. Remove the video and attach images instead.</string>
+    <string name="attachment_binary_not_readable">The model cannot read these binary files, so they were not attached: %1$s</string>
     <string name="chat_workspace_attachment_note" translatable="false">[Attached file available in the workspace: %1$s]</string>
     <string name="status_queued">Queued</string>
+    <string name="queued_messages_header">Queued (%1$d)</string>
+    <string name="queued_messages_more">+%1$d more</string>
+    <string name="queued_message_attachment_fallback">(Attachment)</string>
+    <string name="cd_cancel_queued_message">Cancel queued message</string>
 
     <!-- Resume command -->
 
@@ -1101,8 +1171,11 @@
     <string name="claude_error_sign_in_incomplete">Sign-in did not complete</string>
     <string name="claude_error_sign_in_exit">Claude Code sign-in stopped (exit code %1$d)</string>
     <string name="claude_error_submit_code">Could not submit the code</string>
+    <string name="claude_error_code_rejected">Claude Code did not accept the code. Sign in again and paste the new code.</string>
+    <string name="claude_error_verify_timed_out">Claude Code did not confirm the sign-in in time. Sign in again.</string>
     <string name="claude_error_install_failed">Claude Code installation failed</string>
     <string name="claude_error_update_failed">Claude Code update failed</string>
+    <string name="claude_error_not_signed_in">Claude Code is signed out. Sign in from Settings, in the Claude Code section.</string>
     <string name="claude_error_process_exited">Claude Code stopped before finishing the turn (%1$s)</string>
     <string name="codex_error_not_installed">Codex is not installed</string>
     <string name="codex_error_install_failed">Codex installation failed</string>
@@ -1120,6 +1193,7 @@
     <string name="codex_status_signed_out">Not signed in. Sign in with your ChatGPT account or an OpenAI API key.</string>
     <string name="codex_sign_in_button">Sign in</string>
     <string name="codex_sign_out_button">Sign out</string>
+    <string name="codex_update_button">Update Codex</string>
     <string name="codex_sign_in_method_chatgpt">ChatGPT account</string>
     <string name="codex_sign_in_method_api_key">API key</string>
     <string name="codex_sign_in_browser_instructions">Sign in with your ChatGPT account in the browser. This closes when you are done.</string>
@@ -1275,6 +1349,7 @@
     <string name="pr_state_conflict">Conflict</string>
     <string name="cd_pull_request_link">Open pull request #%1$d on GitHub</string>
     <string name="cd_pull_request_link_state">Pull request #%1$d, %2$s. Opens on GitHub</string>
+    <string name="cd_pull_request_status">Pull request #%1$d, %2$s</string>
     <string name="cd_pull_request_files">Pull request #%1$d, %2$d added, %3$d removed. Opens the changed files on GitHub</string>
     <string name="pr_collapse">Fewer</string>
     <plurals name="cd_pull_request_expand">
@@ -1448,6 +1523,11 @@
     <string name="guest_browser_handoff_body">Finish the step the agent cannot do here (such as signing in), then hand the browser back.</string>
     <string name="guest_browser_handoff_done">Hand back to agent</string>
     <string name="guest_browser_handoff_cancel">Cancel</string>
+    <string name="android_device_control_title">Let the agent control this Android device</string>
+    <string name="android_device_control_subtitle">Enables the built-in and-code-android MCP server (device info, clipboard, app launch, UI automation via Accessibility, notifications, and Wireless ADB dev tools). Off by default.</string>
+    <string name="android_accessibility_service_label">AndCode Agent UI Control</string>
+    <string name="android_accessibility_service_description">Optional service used by the and-code-android MCP server to read screen layout and perform taps, swipes, or text input when Android device control is enabled in AndCode Settings.</string>
+    <string name="android_notification_listener_label">AndCode Agent Notification Access</string>
     <string name="chat_preview_expand">Open in Guest Browser</string>
     <string name="chat_preview_close">Close preview</string>
     <string name="chat_preview_link">Preview</string>
@@ -1469,7 +1549,6 @@
     <string name="full_development_tools_installed">Complete development tools are installed</string>
     <string name="install_full_development_tools_button">Install complete toolchain</string>
     <string name="runtime_full_development_tools_start_failed">Could not start development tool installation</string>
-    <string name="legal_license_ofl">SIL Open Font License 1.1 (JetBrains Mono)</string>
     <string name="legal_license_bsd2">BSD-2-Clause (commonmark-java)</string>
     <string name="drawer_search_hint">Search chats</string>
     <string name="drawer_search_clear">Clear search</string>
@@ -1477,7 +1556,6 @@
     <string name="drawer_pinned_chats">Pinned</string>
     <string name="drawer_pin_chats">Pin</string>
     <string name="drawer_unpin_chats">Unpin</string>
-    <string name="haptics_row">Haptic feedback</string>
     <string name="haptics_row_description">Vibrate gently on send, approvals and long-presses</string>
     <string name="saved_prompts_title">Saved prompts</string>
     <string name="saved_prompts_add">New saved prompt</string>
@@ -1909,10 +1987,6 @@
     <string name="restore_files_refused">Nothing was changed: restoring would overwrite %1$s, which the snapshots don’t keep. Move it aside and try again.</string>
     <string name="restore_files_refused_unknown">Nothing was changed: restoring would overwrite a file the snapshots don’t keep.</string>
     <string name="chat_menu_open_github">Open on GitHub</string>
-    <string name="action_copied">Copied</string>
-    <string name="tool_copy_block">Copy %1$s</string>
-    <string name="cd_search_projects">Search projects</string>
-    <string name="drawer_project_search_hint">Search projects</string>
     <string name="section_privacy_settings">Privacy</string>
     <string name="app_lock_row">Require unlock to open</string>
     <string name="app_lock_row_description">Ask for your fingerprint, face or screen lock when AndCode opens, or after it was in the background for more than 30 seconds.</string>
@@ -2024,4 +2098,96 @@
     <string name="context_breakdown_compact_caption">Replaces the older messages with a summary, so the chat has room to keep going. It runs like a turn.</string>
     <string name="chat_compact_failed">Could not compact the conversation</string>
     <string name="context_category_in_use">Instructions, tools and messages</string>
+    <string name="side_panel_tools_title">Tools</string>
+    <string name="side_panel_close">Close tools</string>
+    <string name="usage_stat_none">No data</string>
+    <string name="side_panel_preview_not_running">Server is not running</string>
+    <string name="side_panel_terminal_title">Terminal</string>
+    <string name="guest_browser_control_user">You have control</string>
+    <string name="guest_browser_control_agent_active">Agent is operating</string>
+    <string name="guest_browser_control_shared_idle">Shared with agent</string>
+    <string name="guest_browser_control_take_over">Take over</string>
+    <string name="guest_browser_take_control">Take control</string>
+    <string name="guest_browser_control_manual_only">Manual control only</string>
+    <string name="guest_browser_control_enable_agent">Allow agent</string>
+    <string name="rate_limit_ring_cd_percent">Subscription usage %1$d%%</string>
+    <string name="rate_limit_ring_cd_unknown">Subscription usage</string>
+    <string name="rate_limit_sheet_title">Usage limits</string>
+    <string name="rate_limit_refresh_cd">Refresh usage limits</string>
+    <string name="rate_limit_window_five_hour">5-hour limit</string>
+    <string name="rate_limit_window_weekly">Weekly limit</string>
+    <string name="rate_limit_resets_at">Resets %1$s</string>
+    <string name="rate_limit_empty_refreshable">No usage data yet. Tap refresh to check.</string>
+    <string name="rate_limit_empty_passive">Usage updates automatically after sending a message.</string>
+    <string name="message_search_no_results_try_archived">No chat contains that text. Try other words, or include archived chats.</string>
+    <plurals name="archive_restored">
+        <item quantity="one">%1$d chat restored</item>
+        <item quantity="other">%1$d chats restored</item>
+    </plurals>
+    <plurals name="archive_deleted">
+        <item quantity="one">%1$d chat deleted</item>
+        <item quantity="other">%1$d chats deleted</item>
+    </plurals>
+    <string name="archive_restore_failed">Not restored (%1$d): %2$s</string>
+    <string name="archive_delete_failed">Not deleted (%1$d): %2$s</string>
+    <string name="archive_reason_unsupported">this agent or server version can\'t do that</string>
+    <string name="codex_subagent_unnamed">Subagent</string>
+    <string name="codex_subagent_state_started">Started</string>
+    <string name="codex_subagent_state_finished">Finished</string>
+    <string name="codex_subagent_state_failed">Failed</string>
+    <string name="codex_subagent_open_chat">Open chat</string>
+    <string name="codex_subagent_readonly_notice">Subagent transcript is read-only</string>
+    <string name="codex_collab_spawn">Spawn subagent</string>
+    <string name="codex_collab_send_input">Send input</string>
+    <string name="codex_collab_send_message">Send message</string>
+    <string name="codex_collab_followup_task">Follow up</string>
+    <string name="codex_collab_resume">Resume subagent</string>
+    <string name="codex_collab_wait">Wait for subagents</string>
+    <string name="codex_collab_close">Close subagent</string>
+    <string name="codex_collab_interrupt">Interrupt subagent</string>
+    <string name="codex_collab_list">List subagents</string>
+    <string name="codex_collab_action_fallback">Subagent action</string>
+    <string name="android_accessibility_settings_row">Android Accessibility settings (UI control)</string>
+    <string name="android_notification_access_settings_row">Android Notification access settings</string>
+    <string name="android_control_status_granted">Allowed</string>
+    <string name="android_control_status_not_granted">Not allowed</string>
+    <string name="android_control_status_connected">Connected</string>
+    <string name="android_control_status_disconnected">Not connected</string>
+    <string name="android_adb_settings_row">Wireless debugging (ADB)</string>
+    <string name="android_control_setup_title">Set up Android device control</string>
+    <string name="android_control_setup_description">Android only lets you grant these permissions yourself. Tap an item to open the matching settings screen; once allowed, the agent can use screen control and notifications, plus wireless ADB on Android 11 and later. You can change this later in Settings.</string>
+    <string name="android_control_setup_close">Close</string>
+    <string name="mcp_opt_in_enable">Turn on</string>
+    <string name="mcp_opt_in_keep_off">Keep off</string>
+    <string name="mcp_opt_in_android_title">Enable Android device control MCP?</string>
+    <string name="mcp_opt_in_android_description">AndCode includes the optional and-code-android MCP server so coding agents can inspect device info, clipboard, launch apps, and (when you also grant OS permissions) automate UI, notifications, or Wireless ADB. It is off by default and you can change this anytime in Settings.</string>
+    <string name="android_apk_install_title">Allow APK install</string>
+    <string name="android_apk_install_subtitle">Lets agents install APKs on this device over Wireless Debugging. Android shows no confirmation for these installs, so turn this on only while you need it. Off by default.</string>
+    <string name="interrupted_run_title">A run was stopped</string>
+    <string name="interrupted_run_body">Android closed AndCode while a run was in progress, so the run stopped. Your conversation is saved: send \"continue\" in that chat to pick up from the last saved point.</string>
+    <string name="interrupted_run_reason_low_memory">Reason: the device was low on memory.</string>
+    <string name="interrupted_run_reason_killed">Reason: Android stopped the app to free up resources.</string>
+    <string name="interrupted_run_reason_crash">Reason: the app crashed.</string>
+    <string name="interrupted_run_reason_not_responding">Reason: the app stopped responding.</string>
+    <string name="interrupted_run_tip">To avoid this, keep AndCode on screen during long runs (split screen works), especially while installing other apps, and keep it out of battery optimization and \"sleeping apps\".</string>
+    <string name="interrupted_run_ok">Got it</string>
+    <string name="claude_import_terminal_sessions_title">Import terminal sessions</string>
+    <string name="claude_import_terminal_sessions_subtitle">Show an action in the drawer to import Claude Code chats started in the terminal</string>
+    <string name="drawer_import_from_terminal">Import from terminal</string>
+    <string name="drawer_import_terminal_sessions_none">No new terminal sessions to import</string>
+    <string name="drawer_import_terminal_sessions_project_count">%1$d in %2$s</string>
+    <string name="drawer_import_terminal_sessions_switch">Switch</string>
+    <plurals name="drawer_imported_terminal_sessions">
+        <item quantity="one">Imported %1$d chat: %2$s</item>
+        <item quantity="other">Imported %1$d chats: %2$s</item>
+    </plurals>
+    <string name="subagent_default_type">Subagent</string>
+    <string name="subagent_running_tool">Running %1$s</string>
+    <string name="subagent_running_tool_detail">Running %1$s · %2$s</string>
+    <string name="subagent_tools_with_last">%1$s · last: %2$s</string>
+    <string name="subagent_working">Working…</string>
+    <plurals name="subagent_tools_count">
+        <item quantity="one">%1$d tool</item>
+        <item quantity="other">%1$d tools</item>
+    </plurals>
 </resources>

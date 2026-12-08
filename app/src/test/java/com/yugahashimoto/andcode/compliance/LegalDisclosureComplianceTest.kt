@@ -297,6 +297,7 @@ class LegalDisclosureComplianceTest {
                 "LGPL-3.0.txt",
                 "BSD-3-Clause-libandroid-shmem.txt",
                 "BSD-2-Clause-commonmark-java.txt",
+                "OFL-1.1-JetBrainsMono.txt",
             )
         licenseFiles.forEach { name ->
             val sourceText = readRepoFile("THIRD_PARTY_LICENSES/$name")

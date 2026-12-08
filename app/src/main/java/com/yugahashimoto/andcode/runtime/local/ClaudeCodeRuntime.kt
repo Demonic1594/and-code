@@ -1,21 +1,25 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import android.util.Log
 import com.yugahashimoto.andcode.core.api.ContextBreakdown
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
 import com.yugahashimoto.andcode.core.api.OpenCodePart
+import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.OpenCodeTime
 import com.yugahashimoto.andcode.core.api.OpenCodeTodo
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.QuestionRequest
 import com.yugahashimoto.andcode.core.util.pollWhileActive
 import com.yugahashimoto.andcode.runtime.PermissionResponse
+import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,6 +69,11 @@ class ClaudeCodeRuntime(
     private val events = MutableSharedFlow<OpenCodeEvent>(extraBufferCapacity = 256)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val messageStore = ClaudeMessageStore(File(runtimeDirectory, "claude-messages.json"), json)
+    internal var transcriptStore =
+        ClaudeTranscriptStore(
+            claudeHomeDir = File(runtimeDirectory, "$ACTIVE_ROOTFS/root/.claude"),
+            json = json,
+        )
     internal val permissionBridge =
         ClaudePermissionBridge(File(runtimeDirectory, ClaudePermissionBridge.HOST_DIR_NAME))
     private val controlRequests = ClaudeControlRequests(json)
@@ -228,15 +237,60 @@ class ClaudeCodeRuntime(
      */
     private val workflowsAvailable = MutableStateFlow<Boolean?>(null)
 
-    val auth = ClaudeAuthCoordinator(runtimeDirectory, installedRuntimeProvider, accessCoordinator, messages, githubToken)
+    /**
+     * Claude Code's login inside the guest home. Its last-modified time identifies the credentials
+     * a cached model list was fetched under, so a sign-in from the terminal also invalidates it.
+     */
+    private val credentialsFile = File(runtimeDirectory, "$ACTIVE_ROOTFS/root/.claude/.credentials.json")
+    private val modelCatalog =
+        ClaudeModelCatalog(
+            file = File(runtimeDirectory, "claude-models.json"),
+            json = json,
+            scope = scope,
+            fetch = { fetchModelCatalog() },
+            credentialsStamp = { credentialsFile.takeIf(File::isFile)?.lastModified() },
+        )
+    private val mutableRateLimits = MutableStateFlow<SubscriptionRateLimit?>(null)
+    val rateLimits: StateFlow<SubscriptionRateLimit?> = mutableRateLimits.asStateFlow()
+
+    val auth =
+        ClaudeAuthCoordinator(
+            runtimeDirectory = runtimeDirectory,
+            installedRuntimeProvider = installedRuntimeProvider,
+            accessCoordinator = accessCoordinator,
+            messages = messages,
+            githubToken = githubToken,
+            onSignedIn = { refreshModelCatalog(force = true) },
+            onSignedOut = modelCatalog::clear,
+        )
 
     fun events(): Flow<OpenCodeEvent> = events
+
+    /**
+     * Broadcasts a metadata change (such as a prompt-derived or summarized title) to observers
+     * like the chat header and session drawer.
+     */
+    fun notifySessionUpdated(session: OpenCodeSession) {
+        events.tryEmit(OpenCodeEvent.SessionUpdated(session))
+    }
 
     /** Alias to resolved model id, learned from run output. */
     fun resolvedModels(): StateFlow<Map<String, String>> = resolvedModels.asStateFlow()
 
     /** Whether ultracode can run on this account, as the last session start showed; null when unknown. */
     fun workflowsAvailable(): StateFlow<Boolean?> = workflowsAvailable.asStateFlow()
+
+    /** Cached model list from Claude Code's stream-json `initialize` and `list_models` control responses. */
+    fun availableModels(): StateFlow<List<ClaudeModelInfo>> = modelCatalog.models
+
+    /** Refreshes the cached model list in the background when it is missing or stale. */
+    fun refreshModelCatalogIfStale() = modelCatalog.refresh(force = false)
+
+    /**
+     * Queries Claude Code for the account's available models in the background and caches the
+     * result on disk. Never blocks the caller; failures keep the existing cache or alias fallback.
+     */
+    fun refreshModelCatalog(force: Boolean = false) = modelCatalog.refresh(force)
 
     fun isInstalled(): Boolean = installedRuntimeProvider()?.rootfs?.let(ClaudeCodeInstaller::isInstalledIn) == true
 
@@ -271,6 +325,7 @@ class ClaudeCodeRuntime(
         accessCoordinator.write {
             ClaudeCodeInstaller.installInto(runtime.rootfs, runtime.commandSuite, runtimeDirectory, onStep)
         }
+        refreshModelCatalog(force = true)
     }
 
     /**
@@ -408,6 +463,7 @@ class ClaudeCodeRuntime(
         accessCoordinator.write {
             ClaudeCodeInstaller.updateIn(runtime.rootfs, runtime.commandSuite, runtimeDirectory)
         }
+        refreshModelCatalog(force = true)
     }
 
     @Synchronized
@@ -434,7 +490,7 @@ class ClaudeCodeRuntime(
                     ultracode,
                 )
             session.parser.beginTurn()
-            recordUserMessage(sessionId, prompt, attachments)
+            recordUserMessage(sessionId, prompt, attachments, model)
             session.process.outputStream.apply {
                 write((json.encodeToString(JsonObject.serializer(), userMessage(prompt, attachments)) + "\n").toByteArray())
                 flush()
@@ -538,12 +594,60 @@ class ClaudeCodeRuntime(
         auth.cancel()
     }
 
+    /**
+     * Records [sessionId] as already created in Claude Code's own store so the first chat turn
+     * passes `--resume` rather than `--session-id`.
+     */
     @Synchronized
-    fun listMessages(sessionId: String): List<OpenCodeMessage> {
-        if (sessions[sessionId]?.process?.isAlive != true) {
-            return messageStore.settleRunningTools(sessionId, INTERRUPTED_TOOL_ERROR)
+    fun registerResumeId(sessionId: String) {
+        if (resumeIds[sessionId] != sessionId) {
+            resumeIds[sessionId] = sessionId
+            persistResumeIds()
         }
-        return messageStore.list(sessionId)
+    }
+
+    /** Already-cached messages only, without reading any on-disk transcript (for background scans). */
+    fun storedMessages(sessionId: String): List<OpenCodeMessage> = messageStore.list(sessionId)
+
+    /**
+     * Messages for [sessionId], backfilling once from Claude Code's on-disk transcript when the
+     * store is empty, [directory] is known and no live app process owns the session.
+     */
+    fun listMessages(
+        sessionId: String,
+        directory: String? = null,
+    ): List<OpenCodeMessage> {
+        val existing =
+            synchronized(this) {
+                if (sessions[sessionId]?.process?.isAlive == true) {
+                    return messageStore.list(sessionId)
+                }
+                messageStore.settleRunningTools(sessionId, INTERRUPTED_TOOL_ERROR)
+            }
+        if (existing.isNotEmpty() || directory == null) {
+            return existing
+        }
+        val parsed = transcriptStore.parseTranscript(sessionId, directory)
+        if (parsed.isEmpty()) {
+            return existing
+        }
+        synchronized(this) {
+            // A live process may have started while we were reading disk; leave the transcript to it.
+            if (sessions[sessionId]?.process?.isAlive == true) {
+                return messageStore.list(sessionId)
+            }
+            val current = messageStore.list(sessionId)
+            if (current.isNotEmpty()) {
+                return current
+            }
+            parsed.forEach { message -> messageStore.upsert(sessionId, message) }
+            messageStore.flush()
+            if (resumeIds[sessionId] == null) {
+                resumeIds[sessionId] = sessionId
+                persistResumeIds()
+            }
+            return messageStore.list(sessionId)
+        }
     }
 
     /**
@@ -641,10 +745,17 @@ class ClaudeCodeRuntime(
                 }
                 .start()
 
-        // The same test the launch arguments make: a chat that has run before is resumed.
+        // The same test the launch arguments make: a chat that has run before is resumed, and its
+        // first reported total includes what it spent before.
         val resumed = resumeIds[sessionId] != null || messageStore.list(sessionId).isNotEmpty()
         val parser =
-            ClaudeStreamJsonParser(sessionId, json, costBaseline = if (resumed) synchronized(this) { costTotals[sessionId] } else 0.0)
+            ClaudeStreamJsonParser(
+                sessionId,
+                json,
+                messages,
+                costBaseline = if (resumed) synchronized(this) { costTotals[sessionId] } else 0.0,
+                model = model,
+            )
         val requestedModel = model
         val readerJob =
             scope.launch {
@@ -692,6 +803,10 @@ class ClaudeCodeRuntime(
             add("stream-json")
             add("--verbose")
             add("--include-partial-messages")
+            // Without this the stream carries only a subagent's final report, so its card and its
+            // own transcript stay empty until it finishes. Older CLIs reject unknown options, hence
+            // the version check.
+            if (supportsForwardSubagentText(version())) add(FORWARD_SUBAGENT_TEXT)
             add("--permission-mode")
             add(permissionMode.cliValue)
             permissionMode.allowedTools.takeIf(List<String>::isNotEmpty)?.let { tools ->
@@ -832,11 +947,40 @@ class ClaudeCodeRuntime(
         parsed.todos?.let { synchronized(this) { todos[sessionId] = it } }
         parsed.slashCommands?.let { synchronized(this) { announcedCommands = it } }
         parsed.skills?.let { synchronized(this) { announcedSkills = it } }
+        parsed.rateLimit?.let { incoming ->
+            mutableRateLimits.value = ClaudeRateLimits.merge(mutableRateLimits.value, incoming)
+        }
+        // A background subagent's card is settled before the turn's own events go out: the chat
+        // marks itself running on any part update, so the idle that ends the turn must come last.
+        if (parsed.turnFinished) settleFinishedBackgroundSubagents(sessionId, parser)
         parsed.messages.forEach { message -> messageStore.upsert(sessionId, message) }
         parsed.events.forEach(events::tryEmit)
         if (parsed.turnFinished) {
             messageStore.flush()
             onTurnFinished?.invoke(sessionId)
+        }
+    }
+
+    /**
+     * Claude Code tells the model that a background subagent finished in a user message that it
+     * writes to the transcript but not to stream-json, then starts a turn to handle it. So at the
+     * end of each turn, while a background subagent's card is still running, its result is looked
+     * up in the transcript.
+     */
+    private fun settleFinishedBackgroundSubagents(
+        sessionId: String,
+        parser: ClaudeStreamJsonParser,
+    ) {
+        if (!parser.hasPendingAsyncSubagents) return
+        val (directory, claudeSessionId) =
+            synchronized(this) {
+                val directory = sessions[sessionId]?.directory ?: return
+                directory to (resumeIds[sessionId] ?: sessionId)
+            }
+        transcriptStore.readTaskNotifications(claudeSessionId, directory).forEach { entry ->
+            val parsed = parser.applyTranscriptTaskNotification(entry)
+            parsed.messages.forEach { message -> messageStore.upsert(sessionId, message) }
+            parsed.events.forEach(events::tryEmit)
         }
     }
 
@@ -893,6 +1037,7 @@ class ClaudeCodeRuntime(
         sessionId: String,
         prompt: String,
         attachments: List<PromptAttachment>,
+        model: String?,
     ) {
         val timestamp = System.currentTimeMillis()
         val messageId = "user-${UUID.randomUUID()}"
@@ -922,6 +1067,9 @@ class ClaudeCodeRuntime(
                         sessionId = sessionId,
                         role = "user",
                         time = OpenCodeTime(timestamp, timestamp),
+                        // The prompt names the model it was sent to, as the replies do, so a chat
+                        // reopened after a turn that failed before replying still shows that model.
+                        model = model?.let(ClaudeModels::reference),
                     ),
                 parts = parts,
             ),
@@ -1084,6 +1232,126 @@ class ClaudeCodeRuntime(
         }
     }
 
+    /**
+     * Queries Claude Code's stream-json control requests for the models the signed-in account can
+     * use.
+     *
+     * Runs with `--no-session-persistence`. The `initialize` answer can predate the account fetch
+     * and miss account-added models, so after it arrives the process is kept alive and
+     * `list_models` is polled a few times over a short settle window; the first answer that differs
+     * from `initialize` wins, and if none does, `initialize` is used. Stdin is closed once that
+     * window is over (or as soon as a poll settles it) so no turn or session file is created. Hooks
+     * and MCP servers stay off (see [ClaudeModels.INITIALIZE_CLI_ARGS]). Returns null when
+     * `initialize` fails or is never answered. Never logs raw response lines because the same
+     * payload carries the account block.
+     */
+    private fun fetchModelCatalog(): List<ClaudeModelInfo>? {
+        val runtime = installedRuntimeProvider() ?: return null
+        if (!ClaudeCodeInstaller.isInstalledIn(runtime.rootfs)) return null
+        ClaudeCodeInstaller.ensureDnsPreload(runtime.rootfs)
+        val stderrLog = File(runtimeDirectory, "logs/claude-stderr.log").also { it.parentFile?.mkdirs() }
+        val process =
+            runCatching {
+                ProcessBuilder(
+                    ClaudeSandboxLauncher.command(
+                        runtime = runtime,
+                        workspaceHostDir = File(runtimeDirectory, "workspace").apply { mkdirs() },
+                        workingDirectory = "/workspace",
+                        arguments = ClaudeModels.INITIALIZE_CLI_ARGS,
+                        pty = false,
+                    ),
+                ).directory(runtimeDirectory)
+                    .redirectError(ProcessBuilder.Redirect.appendTo(stderrLog))
+                    .apply {
+                        environment().clear()
+                        environment().putAll(
+                            ClaudeSandboxLauncher.environment(
+                                runtime,
+                                File(runtimeDirectory, "proot-tmp").apply { mkdirs() },
+                                githubToken(),
+                            ),
+                        )
+                    }
+                    .start()
+            }.onFailure { error ->
+                Log.w(TAG, "Could not start Claude Code to list models", error)
+            }.getOrNull() ?: return null
+
+        var timedOut = false
+        val watchdog =
+            scope.launch {
+                delay(MODEL_LIST_TIMEOUT_MILLIS)
+                if (process.isAlive) {
+                    timedOut = true
+                    // The JVM handle is only the PRoot root; killing it alone leaves the guest
+                    // `claude` process alive and still contending with later fetches.
+                    runCatching { killProcessTree(process) }
+                    process.destroyForcibly()
+                }
+            }
+        return try {
+            runCatching {
+                process.outputStream.apply {
+                    write((ClaudeModels.INITIALIZE_REQUEST_JSON + "\n").toByteArray())
+                    flush()
+                }
+            }.onFailure { error ->
+                Log.w(TAG, "Could not send initialize request to Claude Code", error)
+                return null
+            }
+            val reader = process.inputStream.bufferedReader()
+            val outcome =
+                ClaudeModelListExchange(json).run(
+                    scope = scope,
+                    readLine = { runCatching { reader.readLine() }.getOrNull() },
+                    send = { request ->
+                        process.outputStream.apply {
+                            write((request + "\n").toByteArray())
+                            flush()
+                        }
+                    },
+                    closeInput = { process.outputStream.close() },
+                )
+            modelsFrom(outcome, timedOut)
+        } finally {
+            watchdog.cancel()
+            runCatching { process.outputStream.close() }
+            if (process.isAlive && !process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                runCatching { killProcessTree(process) }
+                process.destroyForcibly()
+            }
+        }
+    }
+
+    /** Logs how a lookup ended (never the raw lines) and returns the list it settled on, if any. */
+    private fun modelsFrom(
+        outcome: ClaudeModelListExchange.Outcome,
+        timedOut: Boolean,
+    ): List<ClaudeModelInfo>? =
+        when (outcome) {
+            is ClaudeModelListExchange.Outcome.Models -> {
+                val note = outcome.note
+                when {
+                    note == null -> Unit
+                    timedOut -> Log.w(TAG, "Timed out after ${MODEL_LIST_TIMEOUT_MILLIS}ms: $note")
+                    else -> Log.w(TAG, note)
+                }
+                outcome.models
+            }
+            is ClaudeModelListExchange.Outcome.Failed -> {
+                Log.w(TAG, "Claude Code model list failed: ${outcome.reason}")
+                null
+            }
+            ClaudeModelListExchange.Outcome.Ended -> {
+                if (timedOut) {
+                    Log.w(TAG, "Timed out waiting for Claude Code model list after ${MODEL_LIST_TIMEOUT_MILLIS}ms")
+                } else {
+                    Log.w(TAG, "Claude Code exited before answering initialize for model list")
+                }
+                null
+            }
+        }
+
     private fun runCommand(
         command: String,
         timeoutSeconds: Long = 30,
@@ -1096,6 +1364,7 @@ class ClaudeCodeRuntime(
         ).runShell(command, timeoutSeconds)
 
     private companion object {
+        const val TAG = "ClaudeCodeRuntime"
         val VERSION = Regex("\\d+\\.\\d+\\.\\d+")
 
         /** The active sandbox's root, relative to the runtime directory (see LocalRuntimeInstaller). */
@@ -1120,9 +1389,29 @@ class ClaudeCodeRuntime(
         /** How long the reader may take to hand over what the ended process wrote. */
         private const val READER_JOIN_MILLIS = 5_000L
         const val WORKSPACE_COMMAND_TIMEOUT_SECONDS = 60L
+
+        /** As long as `auth status` is given: a slow phone starts PRoot and the CLI in its own time. */
+        const val MODEL_LIST_TIMEOUT_MILLIS = 60_000L
         const val INTERRUPTED_TOOL_ERROR = "Claude Code session ended before the tool result was received"
 
         /** How often a live session's parked permission requests are looked for. */
         const val BRIDGE_POLL_INTERVAL_MILLIS = 250L
     }
+}
+
+/** Streams a subagent's own text and thinking with its `parent_tool_use_id` set. */
+internal const val FORWARD_SUBAGENT_TEXT = "--forward-subagent-text"
+
+/** The oldest Claude Code release this app has seen accept [FORWARD_SUBAGENT_TEXT]. */
+private val FORWARD_SUBAGENT_TEXT_SINCE = listOf(2, 1, 332)
+
+private val SEMVER = Regex("\\d+\\.\\d+\\.\\d+")
+
+/** True when [version] (as `claude --version` prints it) is known to accept [FORWARD_SUBAGENT_TEXT]. */
+internal fun supportsForwardSubagentText(version: String?): Boolean {
+    val parts = version?.let { SEMVER.find(it)?.value }?.split('.')?.map(String::toInt) ?: return false
+    for (i in FORWARD_SUBAGENT_TEXT_SINCE.indices) {
+        if (parts[i] != FORWARD_SUBAGENT_TEXT_SINCE[i]) return parts[i] > FORWARD_SUBAGENT_TEXT_SINCE[i]
+    }
+    return true
 }

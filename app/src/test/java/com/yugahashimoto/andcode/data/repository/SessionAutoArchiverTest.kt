@@ -208,6 +208,36 @@ class SessionAutoArchiverTest {
         }
 
     @Test
+    fun `never archives a stale session that is pinned`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val target =
+                FakeTarget(
+                    "mac",
+                    sessions =
+                        listOf(
+                            session("pinned", updatedDaysAgo = 90),
+                            session("stale", updatedDaysAgo = 90),
+                        ),
+                )
+            val registry = registry(target)
+            val catalog = RuntimeCatalogRepository(registry, TestScope(dispatcher))
+            val preferences =
+                fakePreferences(
+                    autoArchiveStaleEnabled = true,
+                    autoArchiveStaleDays = 30,
+                    pinnedSessionIds = setOf("pinned"),
+                )
+            val archiver =
+                SessionAutoArchiver(registry, catalog, activeSessionIds = { emptySet() }, preferences, TestScope(dispatcher))
+
+            archiver.start()
+            advanceUntilIdle()
+
+            assertEquals(listOf("stale"), target.archivedIds)
+        }
+
+    @Test
     fun `a session is retried after a failed archive call instead of being skipped forever`() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
@@ -230,6 +260,32 @@ class SessionAutoArchiverTest {
             advanceUntilIdle()
 
             assertEquals(listOf("old"), target.archivedIds)
+        }
+
+    @Test
+    fun `a restored chat is the newest when the cap decides what to keep`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val target =
+                FakeTarget(
+                    "mac",
+                    sessions = listOf(session("restored", updatedDaysAgo = 45), session("recent", updatedDaysAgo = 1)),
+                )
+            val registry = registry(target)
+            val catalog = RuntimeCatalogRepository(registry, TestScope(dispatcher))
+            val preferences =
+                fakePreferences(
+                    autoArchiveMaxSessionsEnabled = true,
+                    autoArchiveMaxSessions = 1,
+                    restoredSessionTimes = mapOf("restored" to System.currentTimeMillis()),
+                )
+            val archiver =
+                SessionAutoArchiver(registry, catalog, activeSessionIds = { emptySet() }, preferences, TestScope(dispatcher))
+
+            archiver.start()
+            advanceUntilIdle()
+
+            assertEquals(listOf("recent"), target.archivedIds)
         }
 
     private fun session(

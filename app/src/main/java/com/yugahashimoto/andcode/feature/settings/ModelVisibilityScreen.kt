@@ -11,17 +11,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,9 +27,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.api.OpenCodeProvider
+import com.yugahashimoto.andcode.ui.theme.Spacing
 
 @Composable
 fun ModelVisibilityScreen(
@@ -44,35 +40,24 @@ fun ModelVisibilityScreen(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.model_visibility_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.nav_back),
-                        )
-                    }
-                },
-            )
-        },
+    SettingsScaffold(
+        title = stringResource(R.string.model_visibility_title),
+        onBack = onBack,
     ) { padding ->
         LazyColumn(
             modifier =
                 Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                    .padding(horizontal = Spacing.xl),
+            verticalArrangement = Arrangement.spacedBy(Spacing.hairline),
         ) {
             item {
                 Text(
                     text = stringResource(R.string.model_visibility_caption),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    modifier = Modifier.padding(bottom = Spacing.sm),
                 )
             }
             item {
@@ -100,7 +85,7 @@ fun ModelVisibilityScreen(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                            modifier = Modifier.padding(top = Spacing.lg, bottom = Spacing.xs),
                         )
                     }
                     items(models, key = { "vis-${provider.id}-${it.id}" }) { model ->
@@ -111,9 +96,9 @@ fun ModelVisibilityScreen(
                                 Modifier
                                     .fillMaxWidth()
                                     .clickable { onToggleModelVisibility(provider.id, model.id) }
-                                    .padding(vertical = 4.dp),
+                                    .padding(vertical = Spacing.xs),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                         ) {
                             Checkbox(
                                 checked = visible,
@@ -131,13 +116,13 @@ fun ModelVisibilityScreen(
                         }
                     }
                     item {
-                        HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+                        HorizontalDivider(modifier = Modifier.padding(top = Spacing.xs))
                     }
                 }
             }
 
             item {
-                Spacer(Modifier.padding(bottom = 24.dp))
+                Spacer(Modifier.padding(bottom = Spacing.xxl))
             }
         }
     }

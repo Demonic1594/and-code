@@ -43,6 +43,10 @@ AndCodeはAIコーディングエージェントをスマートフォンで使�
 
 ### スクリーンショット
 
+<p align="center">
+  <img src="screenshots/demo.gif" width="240" alt="AndCode デモ：ナビゲーション、モデル選択、リポジトリチャット、画像生成、スケジュール">
+</p>
+
 <table>
   <tr>
     <td align="center"><img src="screenshots/fork-chat.jpg" width="180" alt="バグを修正したエージェントの回答の下に変更カードが表示されたチャット"><br><em>チャットと変更カード</em></td>
@@ -93,6 +97,7 @@ AndCodeはAIコーディングエージェントをスマートフォンで使�
 - [OpenCode Desktopとの接続](#opencode-desktopとの接続)
 - [ビルド](#ビルド)
 - [ドキュメント](#ドキュメント)
+- [テスト](#テスト)
 - [コントリビューション](#コントリビューション)
 - [法的情報・第三者ソフトウェア](#法的情報第三者ソフトウェア)
 - [ライセンス](#ライセンス)
@@ -268,7 +273,7 @@ npx qrcode "opencode://connect?name=Mac%20mini&url=http%3A%2F%2F192.168.1.10%3A4
 
 - Alpine Linux 3.24.1
 - OpenCode 1.19.6
-- Google Antigravity CLI 1.5.13（Debian Bookworm rootfs）
+- Google Antigravity CLI 1.5.25（Debian Bookworm rootfs）
 - 対応アーキテクチャ: arm64-v8a, x86_64
 
 ## ハンドオフ（会話途中での実行先切替）
@@ -326,6 +331,10 @@ adb install -r app/build/outputs/apk/github/debug/app-github-debug.apk
 - [フォークのメモ（デバッグビルド、アップストリームとの同期）](docs/FORK.md)
 - [フォーク独自の機能（英語）](docs/FEATURES.md)
 - [フォークのロードマップ（予定している作業の順番、英語）](docs/ROADMAP.md)
+
+## テスト
+
+このプロジェクトはBrowserStackでテストされています。
 
 ## コントリビューション
 

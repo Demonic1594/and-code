@@ -50,6 +50,10 @@ internal fun searchableText(entry: TimelineEntry): String =
                     is ChatPart.Image -> ""
                 }
             }
+        is TimelineEntry.Subagent ->
+            listOfNotNull(entry.meta.displayTitle, entry.meta.prompt, entry.meta.resultPreview)
+                .distinct()
+                .joinToString("\n")
         is TimelineEntry.Todo -> entry.todos.joinToString("\n") { it.content }
         is TimelineEntry.Changes -> entry.files.joinToString("\n")
         is TimelineEntry.Image -> ""

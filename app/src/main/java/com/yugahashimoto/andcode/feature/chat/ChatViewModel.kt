@@ -23,6 +23,7 @@ import com.yugahashimoto.andcode.core.util.safeMessage
 import com.yugahashimoto.andcode.data.repository.PullRequestStatusRepository
 import com.yugahashimoto.andcode.data.settings.Draft
 import com.yugahashimoto.andcode.data.settings.DraftStore
+import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
@@ -174,6 +175,8 @@ class ChatViewModel(
      * would otherwise never return from a real wait - running unattended.
      */
     private val awaitForeground: suspend () -> Unit = {},
+    /** Returns true on metered (cellular) networks so background probes back off. */
+    private val isMeteredNetwork: () -> Boolean = { false },
     /**
      * Whether the app is on screen. Coming back re-reads the open chat: whatever the runtime did
      * while the app was away - and a local agent's stream never reconnects to say so - is shown
@@ -218,6 +221,11 @@ class ChatViewModel(
     private val questionAnswerRequiredMessage: () -> String = { "Answer required" },
     /** Shown on a question card whose answer or decline the runtime refused; localized by the app. */
     private val questionFailedMessage: () -> String = { "OpenCode question failed" },
+    /**
+     * Title of a Claude subagent view whose run names no description or type. Injected like
+     * [videoNotSupportedMessage] so the app shows the localized string.
+     */
+    private val subagentDefaultTitle: String = "Subagent",
     /** Persists the Codex fast-mode choice (null = follow the model default). */
     private val onCodexFastModeChanged: (Boolean?) -> Unit = {},
     /** The user's saved Codex fast-mode choice, read when the ViewModel starts. */
@@ -231,6 +239,22 @@ class ChatViewModel(
      * runtime priced at nothing. Absent in tests; the app passes the repository's live value.
      */
     private val priceCatalog: () -> PriceCatalog? = { null },
+    /** The user's saved send behavior ("interrupt" or "queue"), read when the ViewModel starts. */
+    private val initialSendBehavior: String = "interrupt",
+    /**
+     * The active runtime's model catalogue, or null when it cannot be tied to this chat's runtime.
+     * Read at the moment a transcript is restored because a model that a newer runtime no longer
+     * offers would otherwise be sent on the next prompt and fail with `ProviderModelNotFoundError`.
+     */
+    private val runtimeCatalogue: () -> RuntimeModelCatalogue? = { null },
+    /**
+     * Whether a session already has a run in flight, learned from the app's activity store.
+     *
+     * Opening such a chat used to leave [ChatUiState.isRunning] false, so a send there was treated
+     * as idle and went straight to the runtime. Antigravity cannot interrupt a one-shot turn (it
+     * kills the process), so that send silently discarded the run the user was watching.
+     */
+    private val isSessionRunning: (String) -> Boolean = { false },
 ) : ViewModel() {
     private val _uiState =
         MutableStateFlow(
@@ -242,7 +266,7 @@ class ChatViewModel(
         )
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
-    private val _sendBehavior = MutableStateFlow("interrupt")
+    private val _sendBehavior = MutableStateFlow(initialSendBehavior)
     val sendBehavior: StateFlow<String> = _sendBehavior.asStateFlow()
 
     private val _workspaceTitleSource = MutableStateFlow("title")
@@ -303,7 +327,12 @@ class ChatViewModel(
     /** Message id to role, learned from `message.updated`, so user echoes can be skipped. */
     private val messageRoles = mutableMapOf<String, String>()
 
-    private val connectionMonitor = ConnectionQualityMonitor(viewModelScope, awaitForeground = awaitForeground)
+    private val connectionMonitor =
+        ConnectionQualityMonitor(
+            scope = viewModelScope,
+            awaitForeground = awaitForeground,
+            isMeteredNetwork = isMeteredNetwork,
+        )
 
     // The three fields below are read and written only from the main thread: every writer is either
     // a viewModelScope coroutine (main-dispatched) or a UI callback, and [checkForStall] is called
@@ -390,17 +419,19 @@ class ChatViewModel(
                     .distinctUntilChanged()
                     .collect { (sessionId, running) ->
                         if (sessionId == null) return@collect
-                        // The run we last reported as active is over the moment the open chat
-                        // stops running OR the client moves to another chat (it can no longer
-                        // track the old one's isRunning). The previous logic keyed on the
-                        // (sessionId, isRunning) pair, so a mid-turn navigation produced the
-                        // transition (oldSession, true) -> (newSession, false) and matched neither
-                        // branch: the old session was never reported finished and its drawer dot
-                        // stayed on the spinner forever. Clear the stale run explicitly here so the
-                        // drawer only reflects chats the runtime itself still reports as active.
+                        // Only a run of the chat that is still on screen can be tracked here, so
+                        // moving to another chat hands the old one to the runtime's own stream
+                        // rather than reporting it finished. Reporting it finished on navigation
+                        // cleared the drawer spinner for a turn that was still in flight, and a
+                        // runtime that emits no busy status (Antigravity) never put it back until
+                        // the next streamed token - so the drawer showed the chat as idle mid-run.
+                        // The activity store still settles the session on the runtime's idle (or
+                        // its watchdog if that never arrives).
                         runningSession?.let { previous ->
-                            if (previous != sessionId || !running) {
+                            if (previous == sessionId && !running) {
                                 onRunStateChanged(previous, false)
+                                runningSession = null
+                            } else if (previous != sessionId) {
                                 runningSession = null
                             }
                         }
@@ -517,8 +548,9 @@ class ChatViewModel(
     /**
      * Hides one pull request's badges above the composer. Nothing server-side tracks this — the
      * badge is a view over the transcript, and the transcript keeps its link — so this is purely a
-     * local "stop showing me this": the ref is dropped here, which also stops the periodic refresh
-     * from fetching its state, and stays dismissed for as long as this chat is open.
+     * local "stop showing me this": the ref is dropped from the composer here and stays dismissed
+     * for as long as this chat is open. The drawer still shows the chat's pull request, because it
+     * tracks the transcript independently of this dismissal.
      */
     fun dismissPullRequest(key: String) = pullRequestBadges.dismiss(key)
 
@@ -673,6 +705,8 @@ class ChatViewModel(
         sessionId: String,
         title: String = "",
         parent: ParentSessionRef? = null,
+        directory: String? = null,
+        readOnly: Boolean = false,
     ) {
         val currentBackend = backend ?: return
         // A blank id is not a session: loading it would ask the runtime for `session//message` and
@@ -685,6 +719,10 @@ class ChatViewModel(
         // state too — otherwise the composer opens the new chat already stuck on the stop button
         // because the old chat happened to be mid-turn when the user navigated away.
         val switchingSession = _uiState.value.sessionId != sessionId
+        // Opening a chat whose run is still in flight (started before this client opened it) must
+        // not look idle: a send there would reach the runtime as an interrupt, which on Antigravity
+        // kills the one-shot process instead of cancelling anything.
+        val alreadyRunning = switchingSession && isSessionRunning(sessionId)
         if (switchingSession) pendingInterrupts.clear()
         dropNewChatPrompts()
         // The composer is moving to another chat, so a preset chosen for the one it is leaving -
@@ -694,6 +732,7 @@ class ChatViewModel(
         transcriptGeneration++
         messageRoles.clear()
         lastIdleSettledSessionId = null
+        inlineSubagentCallId = null
         // Opening the chat is an explicit act of attention, so questions the user hid earlier are
         // offered again rather than staying suppressed by a stale dismissal.
         questions.forgetDismissals()
@@ -704,19 +743,20 @@ class ChatViewModel(
                 sessionTitle = title,
                 sessionUsage = if (it.sessionId == sessionId) it.sessionUsage else null,
                 parentSession = parent,
+                isReadOnly = readOnly,
                 isLoadingHistory = true,
                 messages = emptyList(),
                 permissions = emptyList(),
                 pendingQuestions = emptyList(),
-                sessionDirectory = null,
+                sessionDirectory = directory?.takeIf { dir -> dir.isNotBlank() },
                 rewoundFrom = if (switchingSession) null else it.rewoundFrom,
                 isRewinding = if (switchingSession) false else it.isRewinding,
                 // A restore's Undo belongs to the chat it was made in; offered in another, it would
                 // throw away whatever was done there since.
                 fileRestore = if (switchingSession) null else it.fileRestore,
                 isRestoringFiles = if (switchingSession) false else it.isRestoringFiles,
-                isRunning = if (switchingSession) false else it.isRunning,
-                isThinking = if (switchingSession) false else it.isThinking,
+                isRunning = if (switchingSession) alreadyRunning else it.isRunning,
+                isThinking = if (switchingSession) alreadyRunning else it.isThinking,
                 // The opened chat's usage is unknown until its first refresh lands; keeping the
                 // previous chat's number here let a >=90% reading fire summarizeSession on a
                 // chat that never earned it.
@@ -728,6 +768,7 @@ class ChatViewModel(
                 error = null,
             )
         }
+        if (alreadyRunning) recordProgress()
         if (parent == null) resolveParentSession(sessionId)
         rewind.refreshRewind(sessionId)
         questions.refreshPendingQuestions(sessionId)
@@ -738,6 +779,7 @@ class ChatViewModel(
         viewModelScope.launch {
             runCatching { currentBackend.listMessages(sessionId) }
                 .onSuccess { messages ->
+                    if (_uiState.value.sessionId != sessionId) return@onSuccess
                     val selectedModel =
                         messages.asReversed()
                             .firstNotNullOfOrNull { it.info.effectiveModel }
@@ -753,7 +795,16 @@ class ChatViewModel(
                             )
                         }
                     }
-                    if (_uiState.value.chatGeneration == generation) contextUsage.refresh(sessionId)
+                    if (_uiState.value.chatGeneration == generation) {
+                        // A transcript can name a model its provider no longer offers.
+                        revalidateModelSelection()
+                        contextUsage.refresh(sessionId)
+                        // A turn that ended while another chat was on screen never reached this
+                        // chat's idle handler, so its held prompts go out now that it is reopened:
+                        // after the selection above came back from this chat's own transcript, so
+                        // a held prompt does not go out under the model of the chat just left.
+                        if (_uiState.value.isConnected && !_uiState.value.isRunning) drainHeldPrompts()
+                    }
                 }
                 .onFailure { error ->
                     if (_uiState.value.chatGeneration != generation) return@onFailure
@@ -764,20 +815,138 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * Replaces a selection the runtime's catalogue no longer lists. A history load can race the
+     * catalogue, so this runs after the load and again from the UI when the catalogue settles. Only
+     * a catalogue that belongs to this runtime and is not refreshing proves a model is gone.
+     */
+    fun revalidateModelSelection() {
+        val state = _uiState.value
+        val catalogue = runtimeCatalogue() ?: return
+        val corrected =
+            selectionAfterCatalogueValidation(
+                selection = ProviderModelSelection(state.selectedProviderId, state.selectedModelId),
+                runtimeId = backend?.id,
+                isOpenCodeRuntime = supportsCatalogueModelValidation(),
+                catalogue = catalogue,
+            ) ?: return
+        val model =
+            catalogue.providers.all
+                .firstOrNull { it.id == corrected.providerId }
+                ?.models
+                ?.get(corrected.modelId)
+        // Through selectConfiguration so the old model's reasoning variant and context limit go too.
+        selectConfiguration(
+            corrected.providerId,
+            corrected.modelId,
+            state.selectedAgentId,
+            contextLimit = model?.limit?.context ?: 0L,
+        )
+    }
+
+    /**
+     * OpenCode is the runtime whose catalogue lists every model it accepts. Claude Code, Codex and
+     * Antigravity have their own fixed selections, and a plain test/remote backend has no target to
+     * ask, so it counts as remote OpenCode.
+     */
+    private fun supportsCatalogueModelValidation(): Boolean {
+        val target = backend as? RuntimeTarget ?: return true
+        return target.agent == null || target.agent == LocalAgent.OPEN_CODE
+    }
+
+    /**
+     * Tool call id of the Claude subagent currently shown inline in read-only mode, or null when
+     * viewing a normal session or an external Codex subagent thread.
+     */
+    private var inlineSubagentCallId: String? = null
+
+    /**
+     * The parent chat's run state while a Claude subagent is shown inline: whether it was running
+     * when the subagent opened, and whether its turn ended meanwhile. The idle is held back until
+     * the parent is shown again, since its work (draining queued prompts, refreshing usage) acts
+     * on the parent and a read-only view would drop a queued prompt.
+     */
+    private var parentRunStateBeforeInline: Pair<Boolean, Boolean>? = null
+    private var parentIdledWhileInline = false
+
     /** Opens a subagent session started by the open chat, remembering the session to return to. */
     fun openSubagentSession(
         sessionId: String,
         title: String = "",
+        directory: String? = null,
+        readOnly: Boolean = false,
     ) {
         val current = _uiState.value
-        val parent = current.sessionId?.let { ParentSessionRef(it, current.sessionTitle) }
-        openSession(sessionId, title, parent)
+        val parent = current.sessionId?.let { ParentSessionRef(it, current.sessionTitle, current.sessionDirectory) }
+        openSession(sessionId, title, parent, directory, readOnly = readOnly)
+    }
+
+    /**
+     * Opens any [SubagentMeta] card in the shared read-only subagent view: external Codex threads
+     * load via [openSubagentSession], while Claude `Task`/`Agent` runs project their grouped parts
+     * inline and stay live while the parent turn streams.
+     */
+    fun openSubagent(meta: SubagentMeta) {
+        when (meta) {
+            is SubagentMeta.CodexActivity, is SubagentMeta.CodexCollabCall -> {
+                val threadId = meta.targetThreadId ?: return
+                openSubagentSession(
+                    sessionId = threadId,
+                    title = meta.displayTitle ?: threadId,
+                    directory = _uiState.value.sessionDirectory,
+                    readOnly = true,
+                )
+            }
+            is SubagentMeta.ClaudeRun -> openInlineSubagent(meta)
+        }
+    }
+
+    /**
+     * Opens a Claude Code subagent's grouped conversation in the shared read-only chat view,
+     * showing [SubagentSessionBanner] to return to the parent chat and updating live as child
+     * events arrive on the parent session stream.
+     */
+    fun openInlineSubagent(meta: SubagentMeta.ClaudeRun) {
+        val current = _uiState.value
+        val parent =
+            current.parentSession
+                ?: current.sessionId?.let { ParentSessionRef(it, current.sessionTitle, current.sessionDirectory) }
+        if (inlineSubagentCallId == null) {
+            parentRunStateBeforeInline = current.isRunning to current.isThinking
+            parentIdledWhileInline = false
+        }
+        inlineSubagentCallId = meta.callId
+        _uiState.update {
+            it.copy(
+                sessionTitle = meta.displayTitle ?: meta.subagentType ?: subagentDefaultTitle,
+                parentSession = parent,
+                isReadOnly = true,
+                isLoadingHistory = false,
+                messages = meta.toChatMessages(),
+                isRunning = meta.state == SubagentState.STARTED,
+                isThinking = false,
+                error = null,
+            )
+        }
     }
 
     /** Returns from a subagent session to the session that spawned it. */
     fun openParentSession() {
         val parent = _uiState.value.parentSession ?: return
-        openSession(parent.id, parent.title)
+        val wasInline = inlineSubagentCallId != null
+        inlineSubagentCallId = null
+        val savedRunState = parentRunStateBeforeInline
+        val idled = parentIdledWhileInline
+        parentRunStateBeforeInline = null
+        parentIdledWhileInline = false
+        openSession(parent.id, parent.title, directory = parent.directory)
+        if (!wasInline) return
+        if (idled) {
+            handleSessionIdle(parent.id)
+        } else if (savedRunState != null) {
+            // Reopening the same session keeps the subagent view's run state; put the parent's back.
+            _uiState.update { it.copy(isRunning = savedRunState.first, isThinking = savedRunState.second) }
+        }
     }
 
     /**
@@ -786,17 +955,21 @@ class ChatViewModel(
      */
     private fun resolveParentSession(sessionId: String) {
         val currentBackend = backend ?: return
+        val isCodexBackend = (currentBackend as? RuntimeTarget)?.agent == LocalAgent.CODEX
         viewModelScope.launch {
             val parentId =
                 runCatching { currentBackend.session(sessionId) }.getOrNull()?.parentId
                     ?: return@launch
-            val parentTitle =
-                runCatching { currentBackend.session(parentId) }.getOrNull()?.title.orEmpty()
+            val parentSession = runCatching { currentBackend.session(parentId) }.getOrNull()
+            val parentTitle = parentSession?.title.orEmpty()
             _uiState.update { state ->
                 if (state.sessionId != sessionId) {
                     state
                 } else {
-                    state.copy(parentSession = ParentSessionRef(parentId, parentTitle))
+                    state.copy(
+                        parentSession = ParentSessionRef(parentId, parentTitle, parentSession?.directory),
+                        isReadOnly = state.isReadOnly || isCodexBackend,
+                    )
                 }
             }
         }
@@ -815,6 +988,7 @@ class ChatViewModel(
         streamedParts.clear()
         transcriptGeneration++
         messageRoles.clear()
+        inlineSubagentCallId = null
         questions.forgetDismissals()
         pullRequestBadges.forgetDismissals()
         pendingInterrupts.clear()
@@ -827,6 +1001,7 @@ class ChatViewModel(
                 sessionTitle = "",
                 sessionUsage = null,
                 parentSession = null,
+                isReadOnly = false,
                 // A history load still in flight for the chat being left must not park the new
                 // chat on its spinner: the stale guard drops that load's apply entirely.
                 isLoadingHistory = false,
@@ -954,11 +1129,44 @@ class ChatViewModel(
     }
 
     /**
+     * Forks the active session into a new chat that ends with [messageId], and opens it.
+     *
+     * Gated on [com.yugahashimoto.andcode.runtime.RuntimeCapabilities.forkSessions] and an idle,
+     * writable session so the user cannot fork mid-turn or out of a read-only subagent view.
+     */
+    fun forkSessionAt(messageId: String) {
+        val currentBackend = backend ?: return
+        val sessionId = _uiState.value.sessionId ?: return
+        if (_uiState.value.isRunning || _uiState.value.isReadOnly) return
+        if ((currentBackend as? RuntimeTarget)?.capabilities?.forkSessions != true) return
+        val boundary = forkBoundaryAfter(_uiState.value.messages, messageId)
+        val generation = _uiState.value.chatGeneration
+        viewModelScope.launch {
+            runCatching { currentBackend.forkSession(sessionId, boundary) }
+                .onSuccess { forked ->
+                    onSessionCreated()
+                    // The user may have opened another chat while the fork was in flight; the new
+                    // chat still appears in the list, but it must not replace what they are reading.
+                    if (_uiState.value.chatGeneration != generation) return@onSuccess
+                    openSession(
+                        sessionId = forked.id,
+                        title = forked.title.orEmpty(),
+                        directory = forked.directory,
+                    )
+                }
+                .onFailure { error ->
+                    if (error is CancellationException) throw error
+                    reportError(error)
+                }
+        }
+    }
+
+    /**
      * Fetches and shows the diff for a tapped [ChatPart.Patch] card, or the "diff unavailable"
      * state straight away when the backend cannot produce one at all
-     * ([com.yugahashimoto.andcode.runtime.RuntimeCapabilities.diffCapable]) — Antigravity has no
-     * diff surface, so this skips the round trip entirely rather than calling a backend already
-     * known to have nothing to return.
+     * ([com.yugahashimoto.andcode.runtime.RuntimeCapabilities.diffCapable]) — a backend that cannot
+     * produce a diff skips the round trip entirely rather than being called when it is already known
+     * to have nothing to return.
      *
      * A git-capable backend can still come back empty for a workspace that turns out not to be a
      * git repository (see [ClaudeCodeTarget.sessionDiff]'s own git fallback); that is treated the
@@ -1057,6 +1265,8 @@ class ChatViewModel(
         // A rewind or its undo in flight decides which messages the next one follows; the screen
         // holds the composer until it lands.
         if (_uiState.value.isRewinding || restorePoints.inFlight) return
+        // A subagent's read-only thread takes no prompts; its parent chat does.
+        if (_uiState.value.isReadOnly) return
         val normalized = text.trim()
         // Whether this send takes, and afterwards clears, what is in the composer.
         val usesComposer = fromComposer && held == null
@@ -1193,6 +1403,7 @@ class ChatViewModel(
                 model = promptModel,
                 agent = agentAtSend,
             )
+
         _uiState.update {
             it.copy(
                 messages = rewind.keepRewind(it) + userMessage,
@@ -1242,7 +1453,7 @@ class ChatViewModel(
                         it.copy(
                             sessionId = session.id,
                             sessionTitle = session.title,
-                            sessionDirectory = session.directory ?: it.sessionDirectory,
+                            sessionDirectory = session.directory?.takeIf { dir -> dir.isNotBlank() } ?: it.selectedWorkspacePath,
                         )
                     }
                     adoptHeldPrompts(session.id, draftGeneration)
@@ -1275,7 +1486,13 @@ class ChatViewModel(
                 )
                 runCatching { currentBackend.session(targetSessionId).title }
                     .onSuccess { title ->
-                        if (title.isNotBlank()) _uiState.update { it.copy(sessionTitle = title) }
+                        if (title.isNotBlank() && title != _uiState.value.sessionTitle) {
+                            _uiState.update { it.copy(sessionTitle = title) }
+                            // Local runtimes like Claude Code derive the stand-in title from the
+                            // first prompt inside sendMessage, after the createSession refresh
+                            // above already populated the drawer with the default name.
+                            onSessionCreated()
+                        }
                     }
                 if (usesComposer) {
                     _uiState.update { it.copy(attachments = emptyList(), imagePreviews = emptyList()) }
@@ -1413,6 +1630,7 @@ class ChatViewModel(
         usesComposer: Boolean = true,
     ) {
         if (_uiState.value.isRewinding || restorePoints.inFlight) return
+        if (_uiState.value.isReadOnly) return
         val currentBackend = backend
         if (currentBackend == null) {
             _uiState.update { it.copy(error = "OpenCode connection is not configured") }
@@ -1443,6 +1661,12 @@ class ChatViewModel(
             return
         }
 
+        val userMessage =
+            ChatMessage(
+                isUser = true,
+                parts = listOf(ChatPart.Text(id = UUID.randomUUID().toString(), text = displayText)),
+            )
+
         val mustQueue = (currentBackend as? RuntimeTarget)?.capabilities?.forcesQueue == true
         if (holdsForRunningTurn(queues = mustQueue, sendNow = sendNow)) {
             messageQueue.update {
@@ -1462,11 +1686,6 @@ class ChatViewModel(
         // count the command's changes as its own.
         val turnAtSend = sentTurns()
 
-        val userMessage =
-            ChatMessage(
-                isUser = true,
-                parts = listOf(ChatPart.Text(id = UUID.randomUUID().toString(), text = displayText)),
-            )
         _uiState.update {
             it.copy(
                 messages = rewind.keepRewind(it) + userMessage,
@@ -1511,7 +1730,7 @@ class ChatViewModel(
                         it.copy(
                             sessionId = session.id,
                             sessionTitle = session.title,
-                            sessionDirectory = session.directory ?: it.sessionDirectory,
+                            sessionDirectory = session.directory?.takeIf { dir -> dir.isNotBlank() } ?: it.selectedWorkspacePath,
                         )
                     }
                     adoptHeldPrompts(session.id, draftGeneration)
@@ -1536,7 +1755,13 @@ class ChatViewModel(
 
                 runCatching { currentBackend.session(targetSessionId).title }
                     .onSuccess { title ->
-                        if (title.isNotBlank()) _uiState.update { it.copy(sessionTitle = title) }
+                        if (title.isNotBlank() && title != _uiState.value.sessionTitle) {
+                            _uiState.update { it.copy(sessionTitle = title) }
+                            // Local runtimes like Claude Code derive the stand-in title from the
+                            // first prompt inside sendMessage, after the createSession refresh
+                            // above already populated the drawer with the default name.
+                            onSessionCreated()
+                        }
                     }
                 if (usesComposer) clearDraft(targetSessionId)
                 var sessionCompleted = false
@@ -1773,6 +1998,9 @@ class ChatViewModel(
     private fun resyncOpenChat() {
         val session = _uiState.value.sessionId ?: return
         val currentBackend = backend ?: return
+        // A Claude subagent shown inline is drawn from the parent's parts under the parent's id:
+        // reloading the parent's transcript here would replace the subagent view with it.
+        if (inlineSubagentCallId != null) return
         lastCatchUpAt = now()
         val generation = ++transcriptGeneration
         resyncJob?.cancel()
@@ -1968,17 +2196,32 @@ class ChatViewModel(
                 if (messageRoles[messageId] == "user") return
                 val partId = part.id ?: messageId
                 val chatPart = part.toChatPart(messageId) ?: return
+                val activeInlineCallId = inlineSubagentCallId
+                if (activeInlineCallId != null) {
+                    if (partId == activeInlineCallId) {
+                        val run = (chatPart as? ChatPart.Tool)?.subagent as? SubagentMeta.ClaudeRun ?: return
+                        _uiState.update {
+                            it.copy(
+                                messages = run.toChatMessages(),
+                                isRunning = run.state == SubagentState.STARTED,
+                                isThinking = false,
+                            )
+                        }
+                    }
+                    return
+                }
                 val messageParts = streamedParts.getOrPut(messageId) { linkedMapOf() }
                 val mergedPart = mergeStreamedPart(messageParts[partId], chatPart)
                 messageParts[partId] = mergedPart
                 updateStreamingMessage(messageId, messageParts.values.toList())
             }
             is OpenCodeEvent.MessagePartDelta -> {
+                if (inlineSubagentCallId != null) return
                 // OpenCode streams both text and reasoning deltas with field="text"; the Claude
                 // bridge uses field="reasoning" for thinking deltas. Anything else carries no
                 // displayable text.
                 if (event.sessionId != activeSession || (event.field != "text" && event.field != "reasoning")) return
-                connectionMonitor.recordStreamTokens(event.mergeCount)
+                connectionMonitor.recordStreamText(event.delta)
                 val messageParts = streamedParts.getOrPut(event.messageId) { linkedMapOf() }
                 val updatedPart = appendStreamedDelta(messageParts[event.partId], event) ?: return
                 messageParts[event.partId] = updatedPart
@@ -2021,6 +2264,12 @@ class ChatViewModel(
             }
             is OpenCodeEvent.SessionIdle -> {
                 if (event.sessionId != activeSession) return
+                val activeInlineCallId = inlineSubagentCallId
+                if (activeInlineCallId != null) {
+                    parentIdledWhileInline = true
+                    _uiState.update { it.copy(isRunning = false, isThinking = false) }
+                    return
+                }
                 handleSessionIdle(event.sessionId)
             }
             is OpenCodeEvent.SessionError -> {
@@ -2052,8 +2301,18 @@ class ChatViewModel(
                 }
             }
             is OpenCodeEvent.SessionCreated -> Unit
-            // A rewind made permanent, or made or undone elsewhere (another device, the TUI).
-            is OpenCodeEvent.SessionUpdated -> rewind.onSessionUpdated(event.session)
+            is OpenCodeEvent.SessionUpdated -> {
+                // A rewind made permanent, or made or undone elsewhere (another device, the TUI).
+                rewind.onSessionUpdated(event.session)
+                // A title the runtime settles on after the first prompt reaches the header and the drawer.
+                if (event.session.id == activeSession &&
+                    event.session.title.isNotBlank() &&
+                    event.session.title != _uiState.value.sessionTitle
+                ) {
+                    _uiState.update { it.copy(sessionTitle = event.session.title) }
+                    onSessionCreated()
+                }
+            }
             is OpenCodeEvent.Unknown -> Unit
         }
     }
@@ -2162,6 +2421,8 @@ class ChatViewModel(
      * app has not yet heard is still running.
      */
     private fun drainQueue() {
+        // A read-only subagent view cannot send; the queue waits for the parent chat.
+        if (_uiState.value.isReadOnly) return
         // Held, not dropped: send() refuses while a rewind lands, and the rewind drains after.
         if (_uiState.value.isRewinding || restorePoints.inFlight) return
         val queued = messageQueue.value
@@ -2176,6 +2437,8 @@ class ChatViewModel(
     }
 
     private fun drainOfflineQueue() {
+        // A read-only subagent view cannot send; the queue waits for the parent chat.
+        if (_uiState.value.isReadOnly) return
         if (_uiState.value.isRewinding || restorePoints.inFlight) return
         val (open, others) = offlineMessageQueue.value.partition { it.sessionId == _uiState.value.sessionId }
         if (open.isEmpty()) return
@@ -2398,4 +2661,21 @@ class ChatViewModel(
         }
         return refreshed
     }
+}
+
+/**
+ * The `messageID` to send to OpenCode's fork endpoint so the fork keeps [messageId] itself.
+ *
+ * OpenCode copies only the messages strictly before the given boundary, so forking "at" a response
+ * means passing the id of the message after it. Null (copy everything) when [messageId] is the last
+ * message; [messageId] itself when it is not in [messages], which keeps the server's own behaviour.
+ */
+internal fun forkBoundaryAfter(
+    messages: List<ChatMessage>,
+    messageId: String,
+): String? {
+    if (messageId.isBlank()) return null
+    val index = messages.indexOfFirst { it.id == messageId }
+    if (index < 0) return messageId
+    return messages.getOrNull(index + 1)?.id
 }

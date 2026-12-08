@@ -9,16 +9,21 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -58,7 +63,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -79,6 +84,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -100,6 +106,7 @@ import com.yugahashimoto.andcode.ui.components.rememberHaptics
 import com.yugahashimoto.andcode.ui.theme.CodeFontFamily
 import com.yugahashimoto.andcode.ui.theme.Radius
 import com.yugahashimoto.andcode.ui.theme.Spacing
+import kotlin.math.ceil
 
 data class CommitInfo(
     val hash: String,
@@ -149,7 +156,7 @@ fun WorkspaceExplorerScreen(
             stringResource(R.string.tab_pr),
         )
 
-    Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         if (workspaceDeck.size > 1) {
             WorkspaceDeckRow(workspaceDeck, state.workspace.name)
         }
@@ -198,13 +205,20 @@ fun WorkspaceExplorerScreen(
             WorkspaceTabRow(tabManager)
         }
 
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
-            tabs.forEachIndexed { index, title ->
-                Tab(
-                    selected = selectedTab == index,
-                    onClick = { selectedTab = index },
-                    text = { Text(title) },
-                )
+        // Scrollable so a label never wraps: four equal tabs on a narrow phone with large system text
+        // left "Changes" too little width and it broke over two lines. Each tab still gets at least an
+        // equal share, so when they fit the row looks as before; it only scrolls when they do not.
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val equalShare = maxWidth / tabs.size
+            PrimaryScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
+                tabs.forEachIndexed { index, title ->
+                    Tab(
+                        selected = selectedTab == index,
+                        onClick = { selectedTab = index },
+                        text = { Text(title, maxLines = 1) },
+                        modifier = Modifier.widthIn(min = equalShare),
+                    )
+                }
             }
         }
 
@@ -457,7 +471,8 @@ private fun FilesTab(
                     )
                 }
         }
-        state.error?.let { item { ErrorCard(it) } }
+        // Spaced from the list or loading line above it, which no longer has a gap between items.
+        state.error?.let { item { Box(Modifier.padding(top = Spacing.sm)) { ErrorCard(it) } } }
         item { Spacer(Modifier.height(72.dp)) }
     }
 }
@@ -476,6 +491,7 @@ private fun FileRow(
 ) {
     val isDirectory = node.type == "directory"
     val outline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    val borderWidth = 1.dp
     val shape =
         RoundedCornerShape(
             topStart = if (first) Radius.lg else 0.dp,
@@ -485,13 +501,29 @@ private fun FileRow(
         )
     Surface(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                // Each row draws its own outline, so two neighbours' borders would make the line
+                // between them twice as thick as the card's edge. Every row but the last gives
+                // back the height of its bottom border; the next row starts on that line, covers
+                // it with its own background and draws its top border there instead. This relies
+                // on the list drawing later rows over earlier ones (no reverseLayout or zIndex).
+                // The border is drawn ceil(width) pixels wide, so the overlap is rounded the same
+                // way: rounding to the nearest pixel leaves a thicker line at some densities.
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    val overlap = if (last) 0 else ceil(borderWidth.toPx()).toInt()
+                    layout(placeable.width, (placeable.height - overlap).coerceAtLeast(0)) { placeable.place(0, 0) }
+                },
         shape = shape,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, outline),
+        border = BorderStroke(borderWidth, outline),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.md),
+            // At least the 48 dp a clickable Surface reserves: shorter content leaves the row's
+            // background and border floating in that space, with a strip of the page between rows.
+            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = Spacing.md, vertical = Spacing.md),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
@@ -657,10 +689,12 @@ private fun ChangesTab(
                                 ?: stringResource(R.string.no_git_info),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.clickable { showBranchSheet = true },
                         )
                     }
-                    Text(pluralStringResource(R.plurals.item_count, state.changes.size, state.changes.size))
+                    Text(pluralStringResource(R.plurals.item_count, state.changes.size, state.changes.size), maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -904,6 +938,8 @@ private fun ChangeCard(
                 Modifier
             },
     ) {
+        // The buttons get their own row: beside the name they took most of a narrow screen and left
+        // the path and status a sliver, so "modified" printed one letter per line.
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -911,28 +947,33 @@ private fun ChangeCard(
         ) {
             FileTypeIcon(fileName = change.displayPath.substringAfterLast('/'))
             Column(modifier = Modifier.weight(1f)) {
-                Text(change.displayPath, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
+                Text(change.displayPath, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    listOf(
                         stringResource(R.string.diff_stat, change.additions.toInt(), change.deletions.toInt()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
                         change.status.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                    ).filter(String::isNotBlank).joinToString("  ·  "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            if (canOpen) {
-                OutlinedButton(onClick = { onOpen(change) }) {
-                    Text(stringResource(R.string.open_file))
+        }
+        if (canOpen || !change.patch.isNullOrBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                if (canOpen) {
+                    OutlinedButton(onClick = { onOpen(change) }) {
+                        Text(stringResource(R.string.open_file), maxLines = 1)
+                    }
                 }
-            }
-            if (!change.patch.isNullOrBlank()) {
-                OutlinedButton(onClick = { expanded = !expanded }) {
-                    Text(if (expanded) stringResource(R.string.collapse) else stringResource(R.string.diff_label))
+                if (!change.patch.isNullOrBlank()) {
+                    OutlinedButton(onClick = { expanded = !expanded }) {
+                        Text(if (expanded) stringResource(R.string.collapse) else stringResource(R.string.diff_label), maxLines = 1)
+                    }
                 }
             }
             if (onDiscard != null) {

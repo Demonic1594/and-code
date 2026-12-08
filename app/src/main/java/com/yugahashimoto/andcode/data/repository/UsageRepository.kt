@@ -3,12 +3,16 @@ package com.yugahashimoto.andcode.data.repository
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
+import com.yugahashimoto.andcode.runtime.RuntimeType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
@@ -52,9 +56,19 @@ data class UsageProgress(
 /**
  * Collects token use and cost across every chat for the usage page.
  *
- * As with [MessageSearchRepository], the runtimes keep the messages, so each chat is read through
- * its runtime a few at a time and the page fills in as they arrive. A chat's turns are cached while
- * its `updated` time is unchanged, so opening the page again only reads what changed.
+ * The runtimes keep the messages, so each chat is read through its runtime a few at a time and the
+ * page fills in as they arrive. Messages are read with [RuntimeTarget.listMessagesForScan], so the
+ * page never makes a runtime fetch and keep a chat's whole history.
+ *
+ * Chats on a non-remote runtime, and chats whose runtime is not registered, share one pool of
+ * [parallelism] permits: reading them means reading this device, and that pool is never widened.
+ * Each remote runtime gets its own pool of [parallelism] permits, so a remote server that does not
+ * answer holds only itself up and cannot stall the on-device chats or another remote runtime.
+ *
+ * Only a remote server's chats are cached: reading them is a network call, and a remote chat's
+ * `updated` time moves with every message, so a cached copy is reused only while it is current. A
+ * local agent's messages are cheap to read again, and Claude Code's `updated` time does not move
+ * with a turn, so they are read fresh each time.
  */
 class UsageRepository(
     private val targets: () -> List<RuntimeTarget>,
@@ -75,19 +89,29 @@ class UsageRepository(
                 return@channelFlow
             }
             val byId = targets().associateBy { it.id }
-            val permits = Semaphore(parallelism)
+            // On-device reads, and chats whose runtime is unknown, all bound each other with one
+            // pool. A remote runtime gets its own, so a server that never answers cannot take a
+            // local chat's permit while it waits on the network.
+            val localPermits = Semaphore(parallelism)
+            val remotePermits =
+                chats
+                    .mapNotNull { ref -> byId[ref.runtimeId]?.takeIf { it.type == RuntimeType.REMOTE }?.id }
+                    .distinct()
+                    .associateWith { Semaphore(parallelism) }
             val read = mutableListOf<ChatUsage>()
-            val lock = Any()
+            // Tallying and sending happen together under one lock, so progress goes out in order
+            // and the last value sent holds every chat.
+            val tally = Mutex()
             send(UsageProgress(emptyList(), 0, chats.size))
             chats.forEach { ref ->
+                val target = byId[ref.runtimeId]
+                val permits = if (target?.type == RuntimeType.REMOTE) remotePermits.getValue(target.id) else localPermits
                 launch {
-                    val usage = permits.withPermit { usageOf(ref, byId[ref.runtimeId]) }
-                    val progress =
-                        synchronized(lock) {
-                            read += usage
-                            UsageProgress(read.toList(), read.size, chats.size)
-                        }
-                    send(progress)
+                    val usage = permits.withPermit { usageOf(ref, target) }
+                    tally.withLock {
+                        read += usage
+                        send(UsageProgress(read.toList(), read.size, chats.size))
+                    }
                 }
             }
         }
@@ -98,17 +122,29 @@ class UsageRepository(
     ): ChatUsage {
         // Reading a whole transcript off disk to find no counts in it would be wasted work.
         if (ref.agent in UNTRACKED_AGENTS) return ChatUsage(ref, emptyList(), untracked = true)
+        target ?: return ChatUsage(ref, emptyList(), unreadable = true)
+        val cached = target.type == RuntimeType.REMOTE
         val key = "${ref.runtimeId}/${ref.session.id}"
         val updated = ref.session.time.updated ?: ref.session.time.created
-        synchronized(cache) { cache[key] }?.takeIf { it.updated == updated }?.let { return ChatUsage(ref, it.turns) }
+        if (cached) synchronized(cache) { cache[key] }?.takeIf { it.updated == updated }?.let { return ChatUsage(ref, it.turns) }
         // Off the main thread: a local agent reads its message store from disk here.
-        val messages =
-            target?.let { withContext(ioDispatcher) { runCatching { it.listMessages(ref.session.id) }.getOrNull() } }
-                ?: return ChatUsage(ref, emptyList(), unreadable = true)
+        // Nothing held yet (a Codex chat never opened) reads as no turns; a failed read as unreadable.
+        val messages: List<OpenCodeMessage> =
+            withContext(ioDispatcher) {
+                try {
+                    target.listMessagesForScan(ref.session.id).orEmpty()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    null
+                }
+            } ?: return ChatUsage(ref, emptyList(), unreadable = true)
         val turns = turnsOf(messages)
-        synchronized(cache) {
-            cache[key] = CachedChat(updated, turns)
-            while (cache.size > MAX_CACHED_CHATS) cache.remove(cache.keys.first())
+        if (cached) {
+            synchronized(cache) {
+                cache[key] = CachedChat(updated, turns)
+                while (cache.size > MAX_CACHED_CHATS) cache.remove(cache.keys.first())
+            }
         }
         return ChatUsage(ref, turns)
     }

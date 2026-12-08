@@ -10,7 +10,6 @@ import com.yugahashimoto.andcode.core.api.OpenCodeFileContent
 import com.yugahashimoto.andcode.core.api.OpenCodeFileNode
 import com.yugahashimoto.andcode.core.api.OpenCodeHealth
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
-import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
 import com.yugahashimoto.andcode.core.api.OpenCodeSearchMatch
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.OpenCodeSkill
@@ -18,6 +17,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeTime
 import com.yugahashimoto.andcode.core.api.OpenCodeTodo
 import com.yugahashimoto.andcode.core.api.OpenCodeVcsInfo
 import com.yugahashimoto.andcode.core.api.PromptRequest
+import com.yugahashimoto.andcode.core.api.ProviderCatalog
 import com.yugahashimoto.andcode.core.api.QuestionRequest
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
 import com.yugahashimoto.andcode.runtime.BackendKind
@@ -28,6 +28,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.SessionApproval
+import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +76,13 @@ class ClaudeCodeTarget(
      */
     private val systemPrompts: SystemPromptStore =
         SystemPromptStore(File(runtime.runtimeDirectory, "claude-system-prompts.json")),
+    /**
+     * Opt-in gate for importing Claude Code sessions started in the terminal.
+     *
+     * Off by default: when false, [importTerminalSessions] returns immediately without scanning
+     * Claude Code's transcript folders on disk.
+     */
+    private val terminalImportEnabled: () -> Boolean = { false },
 ) : RuntimeTarget {
     override val id = LocalAgent.CLAUDE_CODE.targetId
     override val displayName = "Claude Code"
@@ -99,6 +107,11 @@ class ClaudeCodeTarget(
     private val mutableState = MutableStateFlow<RuntimeState>(RuntimeState.Disconnected)
     override val state: StateFlow<RuntimeState> = mutableState.asStateFlow()
 
+    override val rateLimits: StateFlow<SubscriptionRateLimit?>
+        get() = runtime.rateLimits
+
+    override val supportsRateLimits: Boolean = true
+
     private val json =
         Json {
             ignoreUnknownKeys = true
@@ -107,13 +120,16 @@ class ClaudeCodeTarget(
         }
 
     private companion object {
+        const val ANTHROPIC_PROVIDER_ID = "anthropic"
         const val DEFAULT_TITLE = "Claude Code"
         const val TITLE_LENGTH = 40
         const val MCP_TIMEOUT_SECONDS = 120L
         const val WORKSPACE_ROOT = "/workspace"
     }
 
+    private val recordsLock = Any()
     private val sessionsFile = File(runtime.runtimeDirectory, "claude-sessions.json")
+    private val forgottenFile = File(runtime.runtimeDirectory, "claude-forgotten-sessions.json")
     private val modeFile = File(runtime.runtimeDirectory, "claude-permission-mode")
     private val records =
         linkedMapOf<String, ClaudeSessionRecord>().apply {
@@ -124,12 +140,23 @@ class ClaudeCodeTarget(
         }
 
     /**
+     * Session ids the user deleted from the chat screen.
+     *
+     * Deleting a chat leaves Claude Code's own transcript untouched so the user can still resume
+     * it in the terminal; remembering the id here stops a later terminal import from bringing it
+     * back.
+     */
+    private val forgottenIds: MutableSet<String> =
+        runCatching { json.decodeFromString<List<String>>(forgottenFile.readText()).toMutableSet() }
+            .getOrDefault(mutableSetOf())
+
+    /**
      * Which preset each session carries, as observable state.
      *
      * [records] is a plain map, so switching a preset for one chat changed nothing any screen was
      * watching and the composer chip went on naming the previous preset until some unrelated state
      * change happened to recompose it - even though the next turn already carried the new one.
-     * Published from [persist], which every mutation of [records] goes through, so this cannot drift
+     * Published from [persistLocked], which every mutation of [records] goes through, so this cannot drift
      * out of step with what is on disk.
      */
     private val mutableSessionPromptIds = MutableStateFlow(records.mapValues { it.value.promptId })
@@ -170,9 +197,12 @@ class ClaudeCodeTarget(
             modeFile.parentFile?.mkdirs()
             modeFile.writeText(mode.cliValue)
         }
-        val record = sessionId?.let(records::get) ?: return
-        records[sessionId] = record.copy(permissionMode = mode.cliValue)
-        persist()
+        val targetId = sessionId ?: return
+        synchronized(recordsLock) {
+            val record = records[targetId] ?: return
+            records[targetId] = record.copy(permissionMode = mode.cliValue)
+            persistLocked()
+        }
     }
 
     val systemPromptPresets: StateFlow<List<SystemPromptPreset>> get() = systemPrompts.presets
@@ -207,9 +237,11 @@ class ClaudeCodeTarget(
         // still open, or another agent's. Dropping the call is the only safe answer: falling
         // through to the default would retune every later chat, and the shared OpenCode
         // instructions with it, in the name of a chat that no longer exists.
-        val record = records[sessionId] ?: return
-        records[sessionId] = record.copy(promptId = livePresetId(presetId))
-        persist()
+        synchronized(recordsLock) {
+            val record = records[sessionId] ?: return
+            records[sessionId] = record.copy(promptId = livePresetId(presetId))
+            persistLocked()
+        }
     }
 
     /**
@@ -238,10 +270,12 @@ class ClaudeCodeTarget(
      */
     fun deleteSystemPromptPreset(id: String) {
         if (!systemPrompts.delete(id)) return
-        val affectedSessionIds = records.filterValues { it.promptId == id }.keys
-        if (affectedSessionIds.isNotEmpty()) {
-            affectedSessionIds.forEach { sessionId -> records[sessionId] = records.getValue(sessionId).copy(promptId = null) }
-            persist()
+        synchronized(recordsLock) {
+            val affectedSessionIds = records.filterValues { it.promptId == id }.keys.toList()
+            if (affectedSessionIds.isNotEmpty()) {
+                affectedSessionIds.forEach { sessionId -> records[sessionId] = records.getValue(sessionId).copy(promptId = null) }
+                persistLocked()
+            }
         }
     }
 
@@ -318,11 +352,67 @@ class ClaudeCodeTarget(
             OpenCodeHealth(!version.isNullOrBlank(), version.orEmpty())
         }
 
-    override suspend fun listSessions(directory: String?): List<OpenCodeSession> =
-        records.values
-            .filterNot(ClaudeSessionRecord::archived)
-            .map(ClaudeSessionRecord::session)
-            .filter { directory == null || it.directory == directory }
+    override suspend fun listSessions(directory: String?): List<OpenCodeSession> {
+        val normalized = directory?.let(ClaudeTranscriptStore::normalizeDirectory)
+        return synchronized(recordsLock) {
+            records.values
+                .filterNot(ClaudeSessionRecord::archived)
+                .map(ClaudeSessionRecord::session)
+                .filter { normalized == null || ClaudeTranscriptStore.normalizeDirectory(it.directory.orEmpty()) == normalized }
+        }
+    }
+
+    /**
+     * Explicitly scans Claude Code's transcript folder for [directory] (or all project folders when
+     * [directory] is null) and adopts any finished, non-forgotten terminal sessions not yet tracked
+     * by this target.
+     *
+     * Returns an empty list without touching disk when [terminalImportEnabled] is false. Imported
+     * chats inherit the current default model, permission mode and system prompt.
+     */
+    suspend fun importTerminalSessions(directory: String? = null): List<OpenCodeSession> {
+        if (!terminalImportEnabled()) return emptyList()
+        val (knownIds, forgotten) =
+            synchronized(recordsLock) {
+                records.keys.toSet() to forgottenIds.toSet()
+            }
+        val discovered =
+            withContext(Dispatchers.IO) {
+                runtime.transcriptStore.discover(directory, knownIds, forgotten)
+            }
+        if (discovered.isEmpty()) return emptyList()
+        val adopted = mutableListOf<OpenCodeSession>()
+        synchronized(recordsLock) {
+            var changed = false
+            for (item in discovered) {
+                if (item.sessionId in records || item.sessionId in forgottenIds) continue
+                val session =
+                    OpenCodeSession(
+                        id = item.sessionId,
+                        directory = item.directory,
+                        title = item.title,
+                        time = OpenCodeTime(item.createdMillis, item.updatedMillis),
+                    )
+                records[item.sessionId] =
+                    ClaudeSessionRecord(
+                        session = session,
+                        permissionMode = mutableDefaultPermissionMode.value.cliValue,
+                        model = ClaudeModels.DEFAULT_MODEL,
+                        effort = null,
+                        promptId = systemPrompts.selectedId.value,
+                    )
+                adopted += session
+                changed = true
+            }
+            if (changed) persistLocked()
+        }
+        if (adopted.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                adopted.forEach { runtime.registerResumeId(it.id) }
+            }
+        }
+        return adopted
+    }
 
     override suspend fun createSession(
         title: String?,
@@ -335,31 +425,44 @@ class ClaudeCodeTarget(
             OpenCodeSession(
                 id = UUID.randomUUID().toString(),
                 directory = directory ?: "/workspace",
-                title = title ?: DEFAULT_TITLE,
+                title = title?.takeIf(String::isNotBlank) ?: DEFAULT_TITLE,
                 time = OpenCodeTime(now, now),
             )
-        records[session.id] =
-            ClaudeSessionRecord(
-                session = session,
-                permissionMode = mutableDefaultPermissionMode.value.cliValue,
-                promptId = systemPrompts.selectedId.value,
-            )
-        persist()
+        synchronized(recordsLock) {
+            records[session.id] =
+                ClaudeSessionRecord(
+                    session = session,
+                    permissionMode = mutableDefaultPermissionMode.value.cliValue,
+                    promptId = systemPrompts.selectedId.value,
+                )
+            persistLocked()
+        }
         return session
     }
 
     /**
-     * The transcript, with each assistant turn marked with the model this session uses.
+     * The transcript, with every assistant turn marked with a model.
      *
      * Reopening a chat restores its model from the newest message that names one, and Claude Code's
      * stream names the resolved build ("claude-sonnet-4-5-...") rather than the id the picker offers
-     * ("sonnet"), which the picker cannot match. The session's own remembered model is that id, so
-     * it fills the gap here - including for chats that were held before this existed.
+     * ("sonnet"), which the picker cannot match. So the runtime marks each message with the picker
+     * id its turn ran on, and a chat that switched models keeps each turn's own. Messages written
+     * before the runtime did that name no model; the session's remembered model fills them in, the
+     * best guess left for them.
      */
     override suspend fun listMessages(sessionId: String): List<OpenCodeMessage> {
-        val messages = runtime.listMessages(sessionId)
-        val model = records[sessionId]?.model ?: return messages
-        val reference = OpenCodeModelReference(ClaudeModels.PROVIDER_ID, model)
+        val record = synchronized(recordsLock) { records[sessionId] }
+        val messages = withContext(Dispatchers.IO) { runtime.listMessages(sessionId, record?.session?.directory) }
+        return withSessionModel(record, messages)
+    }
+
+    /** Marks each assistant message that names no model with [record]'s remembered model. */
+    private fun withSessionModel(
+        record: ClaudeSessionRecord?,
+        messages: List<OpenCodeMessage>,
+    ): List<OpenCodeMessage> {
+        val model = record?.model ?: return messages
+        val reference = ClaudeModels.reference(model)
         return messages.map { message ->
             if (message.info.role == "assistant" && message.info.model == null) {
                 message.copy(info = message.info.copy(model = reference))
@@ -369,11 +472,35 @@ class ClaudeCodeTarget(
         }
     }
 
+    // listMessages backfills an imported chat's whole transcript into the in-memory message store;
+    // a background drawer scan must read only what is already stored.
+    // Usage, search and PR discovery read this; it must name the same models listMessages does, or
+    // turns from before the runtime marked each message would be counted under no model.
+    override suspend fun listMessagesForScan(sessionId: String): List<OpenCodeMessage>? {
+        val record = synchronized(recordsLock) { records[sessionId] }
+        val messages = withContext(Dispatchers.IO) { runtime.storedMessages(sessionId) }.ifEmpty { return null }
+        return withSessionModel(record, messages)
+    }
+
     // Only changes after the first value: the first is what the current catalog was built from.
     override val providerCatalogChanges: Flow<Unit>
         get() = runtime.workflowsAvailable().drop(1).map { }
 
-    override suspend fun listProviders() = ClaudeModels.catalog(runtime.resolvedModels().value, runtime.workflowsAvailable().value)
+    override suspend fun listProviders(): ProviderCatalog {
+        runtime.refreshModelCatalogIfStale()
+        val remembered =
+            synchronized(recordsLock) {
+                records.values
+                    .filterNot(ClaudeSessionRecord::archived)
+                    .map(ClaudeSessionRecord::model)
+            }
+        return ClaudeModels.catalog(
+            resolved = runtime.resolvedModels().value,
+            fetched = runtime.availableModels().value,
+            rememberedIds = remembered,
+            workflows = runtime.workflowsAvailable().value,
+        )
+    }
 
     override suspend fun listAgents() = listOf(OpenCodeAgent("claude", "Claude Code", "primary", true))
 
@@ -381,40 +508,55 @@ class ClaudeCodeTarget(
         sessionId: String,
         request: PromptRequest,
     ) {
-        val record = records[sessionId] ?: error("Claude Code session not found")
+        val initialRecord =
+            synchronized(recordsLock) { records[sessionId] } ?: error("Claude Code session not found")
         // Claude Code does not name sessions, so every chat would sit in the drawer as
         // "Claude Code". The first prompt stands in, the way OpenCode summarises its own.
-        if (record.session.title == DEFAULT_TITLE) {
+        val needsTitle = initialRecord.session.title == DEFAULT_TITLE || initialRecord.session.title.isBlank()
+        val standInTitle = if (needsTitle) titleFromPrompt(request.text) else null
+        if (needsTitle) {
             // The prompt stands in immediately so the drawer is never left saying "Claude Code";
             // the summarised name replaces it once Claude answers.
-            val provisional = titleFromPrompt(request.text)
-            provisional?.let { renameSession(sessionId, it) }
+            standInTitle?.let { renameSession(sessionId, it) }
             // A short opening line already is a fine title; asking a model to restate it is a whole
             // extra API call per chat for nothing.
             titleScope.launch {
                 if (!needsSummarizedTitle(request.text)) return@launch
                 val summary = withContext(Dispatchers.IO) { runtime.summarizeTitle(request.text) }
                 // Only over the stand-in: a name the user gave while the summary was being made wins.
-                // Checked and set on the main thread, where renames from the app run, so the two
-                // cannot interleave.
-                val standIn = provisional ?: DEFAULT_TITLE
-                if (summary != null) {
-                    withContext(Dispatchers.Main) {
-                        if (records[sessionId]?.session?.title == standIn) renameSession(sessionId, summary)
-                    }
-                }
+                if (summary != null) rename(sessionId, summary, onlyOver = standInTitle ?: initialRecord.session.title)
             }
         }
-        val model = request.modelId ?: record.model
-        val effort = request.variant ?: record.effort
+        // Schedules written by an agent name the provider freely; "anthropic" means these models.
+        val forwarded =
+            request.forwardedModel(
+                ClaudeModels.PROVIDER_ID,
+                initialRecord.model,
+                initialRecord.effort,
+                providerAliases = setOf(ANTHROPIC_PROVIDER_ID),
+            )
+        val model = forwarded.modelId ?: initialRecord.model
+        val effort = forwarded.variant
         // A changed setting restarts the CLI and so its prompt cache; a turn that does not say
         // (a reply from a notification, a skill) keeps what the session ran with.
-        val ultracode = request.ultracode ?: record.ultracode
-        // Remembered so reopening the chat keeps what the user last picked; the updated time moves
-        // with the conversation, as OpenCode's does, so anything cached by it is read again.
-        val current = records[sessionId] ?: record
-        records[sessionId] = current.copy(model = model, effort = effort, ultracode = ultracode, session = current.session.touched())
-        persist()
+        val ultracode = request.ultracode ?: initialRecord.ultracode
+        // Remembered for the next turn, and so reopening a chat whose messages name no model keeps
+        // what the user last picked (newer messages name their own). A request that names another
+        // agent's provider forwards the remembered values, so it never overwrites them. The updated
+        // time moves with the conversation, as OpenCode's does, so anything cached by it is read again.
+        // Re-read the live record under [recordsLock] rather than copying [initialRecord]:
+        // [renameSession] above just updated the session's title, and writing back the pre-rename
+        // snapshot would revert it.
+        val record =
+            synchronized(recordsLock) {
+                val latest = records[sessionId] ?: error("Claude Code session not found")
+                latest
+                    .copy(model = model, effort = effort, ultracode = ultracode, session = latest.session.touched())
+                    .also {
+                        records[sessionId] = it
+                        persistLocked()
+                    }
+            }
         withContext(Dispatchers.IO) {
             runtime.send(
                 sessionId = sessionId,
@@ -441,23 +583,45 @@ class ClaudeCodeTarget(
     override suspend fun renameSession(
         sessionId: String,
         title: String,
-    ): OpenCodeSession {
-        val record = records[sessionId] ?: error("Claude Code session not found")
+    ): OpenCodeSession = rename(sessionId, title) ?: error("Claude Code session not found")
+
+    /**
+     * Renames [sessionId], only while its title is still [onlyOver] when that is given, checked and
+     * set under [recordsLock] so a rename from the app cannot slip in between. Null when it was not
+     * renamed.
+     */
+    private fun rename(
+        sessionId: String,
+        title: String,
+        onlyOver: String? = null,
+    ): OpenCodeSession? {
         val renamed =
-            record.session.copy(
-                title = title,
-                time = record.session.time.copy(updated = System.currentTimeMillis()),
-            )
-        records[sessionId] = record.copy(session = renamed)
-        persist()
+            synchronized(recordsLock) {
+                val record = records[sessionId] ?: return null
+                if (onlyOver != null && record.session.title != onlyOver) return null
+                val updated =
+                    record.session.copy(
+                        title = title,
+                        time = record.session.time.copy(updated = System.currentTimeMillis()),
+                    )
+                records[sessionId] = record.copy(session = updated)
+                persistLocked()
+                updated
+            }
+        runtime.notifySessionUpdated(renamed)
         return renamed
     }
 
     override suspend fun deleteSession(sessionId: String): Boolean {
-        val removed = records.remove(sessionId) != null
-        if (removed) {
-            persist()
-        }
+        val removed =
+            synchronized(recordsLock) {
+                val wasPresent = records.remove(sessionId) != null
+                if (wasPresent) {
+                    persistLocked()
+                    if (forgottenIds.add(sessionId)) persistForgotten()
+                }
+                wasPresent
+            }
         withContext(Dispatchers.IO) { runtime.deleteSessionData(sessionId) }
         return removed
     }
@@ -469,35 +633,40 @@ class ClaudeCodeTarget(
      * the drawer's archive action) hit the backend's "unsupported" for every Claude chat and
      * silently did nothing, so stale and over-cap chats piled up forever.
      */
-    override suspend fun archiveSession(sessionId: String): OpenCodeSession {
-        val record = records[sessionId] ?: error("Claude Code session not found")
-        if (!record.archived) {
-            // The time goes on the session too, for the Archive screen's "Archived 3 days ago".
-            val time = record.session.time.copy(archived = System.currentTimeMillis())
-            records[sessionId] = record.copy(archived = true, session = record.session.copy(time = time))
-            persist()
+    override suspend fun archiveSession(sessionId: String): OpenCodeSession =
+        synchronized(recordsLock) {
+            val record = records[sessionId] ?: error("Claude Code session not found")
+            if (!record.archived) {
+                // The time goes on the session too, for the Archive screen's "Archived 3 days ago".
+                val time = record.session.time.copy(archived = System.currentTimeMillis())
+                records[sessionId] = record.copy(archived = true, session = record.session.copy(time = time))
+                persistLocked()
+            }
+            records.getValue(sessionId).session
         }
-        return record.session
-    }
 
     /** Archived chats included, so one opened from the Archive screen still has its title. */
-    override suspend fun session(sessionId: String): OpenCodeSession = records[sessionId]?.session ?: error("Session not found: $sessionId")
+    override suspend fun session(sessionId: String): OpenCodeSession =
+        synchronized(recordsLock) { records[sessionId]?.session } ?: error("Session not found: $sessionId")
 
     override suspend fun listArchivedSessions(directory: String?): List<OpenCodeSession> =
-        records.values
-            .filter(ClaudeSessionRecord::archived)
-            .map(ClaudeSessionRecord::session)
-            .filter { directory == null || it.directory == directory }
-
-    override suspend fun unarchiveSession(sessionId: String): OpenCodeSession {
-        val record = records[sessionId] ?: error("Claude Code session not found")
-        if (record.archived) {
-            val time = record.session.time.copy(archived = null)
-            records[sessionId] = record.copy(archived = false, session = record.session.copy(time = time))
-            persist()
+        synchronized(recordsLock) {
+            records.values
+                .filter(ClaudeSessionRecord::archived)
+                .map(ClaudeSessionRecord::session)
+                .filter { directory == null || it.directory == directory }
         }
-        return records.getValue(sessionId).session
-    }
+
+    override suspend fun unarchiveSession(sessionId: String): OpenCodeSession =
+        synchronized(recordsLock) {
+            val record = records[sessionId] ?: error("Claude Code session not found")
+            if (record.archived) {
+                val time = record.session.time.copy(archived = null)
+                records[sessionId] = record.copy(archived = false, session = record.session.copy(time = time))
+                persistLocked()
+            }
+            records.getValue(sessionId).session
+        }
 
     /**
      * Answers a PermissionRequest that the guest hook parked on the file bridge.
@@ -547,15 +716,16 @@ class ClaudeCodeTarget(
 
     init {
         // A finished turn has just written its last messages (and their token counts), so the chat
-        // counts as updated again. The runtime says so once per turn, from its reader thread; the
-        // records are changed on the main thread, like every other change to them.
-        runtime.onTurnFinished = { sessionId -> titleScope.launch(Dispatchers.Main) { touch(sessionId) } }
+        // counts as updated again. The runtime says so once per turn, from its reader thread.
+        runtime.onTurnFinished = { sessionId -> touch(sessionId) }
     }
 
     private fun touch(sessionId: String) {
-        val record = records[sessionId] ?: return
-        records[sessionId] = record.copy(session = record.session.touched())
-        persist()
+        synchronized(recordsLock) {
+            val record = records[sessionId] ?: return
+            records[sessionId] = record.copy(session = record.session.touched())
+            persistLocked()
+        }
     }
 
     private fun OpenCodeSession.touched(): OpenCodeSession =
@@ -572,7 +742,7 @@ class ClaudeCodeTarget(
         directory: String?,
         messageId: String?,
     ): List<OpenCodeFileChange> {
-        val dir = directory ?: records[sessionId]?.session?.directory ?: WORKSPACE_ROOT
+        val dir = directory ?: synchronized(recordsLock) { records[sessionId]?.session?.directory } ?: WORKSPACE_ROOT
         return vcsDiff(dir, mode = "unified", context = 3)
     }
 
@@ -617,19 +787,19 @@ class ClaudeCodeTarget(
     override suspend fun vcsInfo(directory: String): OpenCodeVcsInfo =
         withContext(Dispatchers.IO) {
             val output =
-                runtime.runInWorkspace(directory, ClaudeWorkspaceGit.INFO_SCRIPT)
+                runtime.runInWorkspace(directory, WorkspaceGit.INFO_SCRIPT)
                     ?: error("$directory is not a git repository")
-            ClaudeWorkspaceGit.parseInfo(output)
+            WorkspaceGit.parseInfo(output)
         }
 
     override suspend fun vcsStatus(directory: String): List<OpenCodeFileChange> =
         withContext(Dispatchers.IO) {
-            val status = runtime.runInWorkspace(directory, ClaudeWorkspaceGit.STATUS_SCRIPT).orEmpty()
+            val status = runtime.runInWorkspace(directory, WorkspaceGit.STATUS_SCRIPT).orEmpty()
             // Counts come from a second command because `git status` does not carry them; a
             // repository with no commits has nothing to diff against, hence the empty fallback.
             val counts =
-                ClaudeWorkspaceGit.parseNumstat(runtime.runInWorkspace(directory, ClaudeWorkspaceGit.NUMSTAT_SCRIPT).orEmpty())
-            ClaudeWorkspaceGit.parseStatus(status, counts).map { change ->
+                WorkspaceGit.parseNumstat(runtime.runInWorkspace(directory, WorkspaceGit.NUMSTAT_SCRIPT).orEmpty())
+            WorkspaceGit.parseStatus(status, counts).map { change ->
                 // An untracked file has nothing to diff against, so git reports no counts for it.
                 // Its own length is the addition, which is what OpenCode's server reports too.
                 if (change.status != "added" || change.added > 0) return@map change
@@ -644,7 +814,7 @@ class ClaudeCodeTarget(
         context: Int?,
     ): List<OpenCodeFileChange> =
         withContext(Dispatchers.IO) {
-            ClaudeWorkspaceGit.parseDiff(runtime.runInWorkspace(directory, ClaudeWorkspaceGit.diffScript(context)).orEmpty())
+            WorkspaceGit.parseDiff(runtime.runInWorkspace(directory, WorkspaceGit.diffScript(context)).orEmpty())
         }
 
     override suspend fun fileStatus(directory: String): List<OpenCodeFileChange> = vcsStatus(directory)
@@ -733,7 +903,7 @@ class ClaudeCodeTarget(
         }
 
     /** Where workspace-scoped questions are asked when the caller names no session. */
-    private fun defaultDirectory(): String = records.values.lastOrNull()?.session?.directory ?: WORKSPACE_ROOT
+    private fun defaultDirectory(): String = synchronized(recordsLock) { records.values.lastOrNull()?.session?.directory } ?: WORKSPACE_ROOT
 
     private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
@@ -745,7 +915,7 @@ class ClaudeCodeTarget(
      * select it. The directories actually on disk are listed too.
      */
     override suspend fun listWorkspaces(): List<WorkspaceRef> {
-        val fromSessions = records.values.mapNotNull { it.session.directory }
+        val fromSessions = synchronized(recordsLock) { records.values.mapNotNull { it.session.directory } }
         val onDisk =
             withContext(Dispatchers.IO) {
                 val root = File(runtime.runtimeDirectory, "workspace")
@@ -769,11 +939,57 @@ class ClaudeCodeTarget(
         return if (firstLine.length <= TITLE_LENGTH) firstLine else firstLine.take(TITLE_LENGTH).trimEnd() + "…"
     }
 
-    private fun persist() {
-        mutableSessionPromptIds.value = records.mapValues { it.value.promptId }
+    private fun persistLocked() {
+        val snapshot = records.values.toList()
+        mutableSessionPromptIds.value = snapshot.associate { it.session.id to it.promptId }
         runCatching {
             sessionsFile.parentFile?.mkdirs()
-            sessionsFile.writeText(json.encodeToString(records.values.toList()))
+            sessionsFile.writeText(json.encodeToString(snapshot))
         }
     }
+
+    private fun persistForgotten() {
+        val snapshot = synchronized(recordsLock) { forgottenIds.toList() }
+        runCatching {
+            forgottenFile.parentFile?.mkdirs()
+            forgottenFile.writeText(json.encodeToString(snapshot))
+        }
+    }
+}
+
+/** Per-project count of newly imported terminal sessions, ordered for display. */
+internal data class ImportedProjectCount(
+    val directory: String,
+    val displayName: String,
+    val count: Int,
+)
+
+/** Groups imported sessions by normalized project directory, largest count first. */
+internal fun summarizeImportedProjects(sessions: List<OpenCodeSession>): List<ImportedProjectCount> =
+    sessions
+        .groupingBy { session ->
+            ClaudeTranscriptStore.normalizeDirectory(session.directory?.takeIf(String::isNotBlank) ?: "/workspace")
+        }
+        .eachCount()
+        .entries
+        .map { (directory, count) ->
+            ImportedProjectCount(
+                directory = directory,
+                displayName = directory.trimEnd('/').substringAfterLast('/').ifBlank { directory },
+                count = count,
+            )
+        }
+        .sortedWith(compareByDescending<ImportedProjectCount> { it.count }.thenBy { it.displayName.lowercase() })
+
+/**
+ * Returns the single imported project directory when every imported session landed in one project
+ * different from [activeDirectory], or null when switching would be ambiguous or redundant.
+ */
+internal fun singleOtherImportedProject(
+    projectCounts: List<ImportedProjectCount>,
+    activeDirectory: String?,
+): String? {
+    val only = projectCounts.singleOrNull() ?: return null
+    val normalizedActive = activeDirectory?.takeIf(String::isNotBlank)?.let(ClaudeTranscriptStore::normalizeDirectory)
+    return only.directory.takeIf { it != normalizedActive }
 }

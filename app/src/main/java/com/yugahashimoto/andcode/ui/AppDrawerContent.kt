@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.core.api.PullRequestStatus
 import com.yugahashimoto.andcode.feature.chat.RenameChatDialog
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
@@ -70,6 +71,8 @@ data class DrawerRecentSession(
     val runtimeId: String? = null,
     /** Null for a remote runtime, which is not one of the three local agents. */
     val agent: LocalAgent? = null,
+    /** The newest pull request this chat linked, once GitHub has reported its state. */
+    val pullRequest: PullRequestStatus? = null,
 )
 
 /** An agent offered by the drawer's switcher. */
@@ -114,6 +117,10 @@ fun AppDrawerContent(
     /** Chats waiting on an answer or finished unread, and chats running, as the inbox counts them. */
     inboxWaiting: Int = 0,
     inboxRunning: Int = 0,
+    /** Shown only when the user opts into importing Claude Code terminal sessions in settings. */
+    showImportFromTerminal: Boolean = false,
+    importingFromTerminal: Boolean = false,
+    onImportFromTerminal: () -> Unit = {},
     /** Installed agents, offered as a switcher only when there is more than one. */
     agents: List<DrawerAgent> = emptyList(),
     selectedRuntimeId: String? = null,
@@ -170,6 +177,7 @@ fun AppDrawerContent(
             indented = indented,
             agent = session.agent,
             relativeTime = session.relativeTime,
+            pullRequest = session.pullRequest,
             onClick = { onOpenSession(session.id, session.title, session.runtimeId) },
             onLongClick = { enterSelectionMode(session.id) },
             onToggleSelection = { toggleSelection(session.id) },
@@ -251,6 +259,9 @@ fun AppDrawerContent(
                 }
                 // Under the agents: actions, then what you work with, then where things wait for you.
                 InboxRow(waiting = inboxWaiting, running = inboxRunning, onClick = { onNavigate(ROUTE_INBOX) })
+                if (showImportFromTerminal) {
+                    ImportFromTerminalRow(importing = importingFromTerminal, onClick = onImportFromTerminal)
+                }
 
                 // Projects as chips for the same reason; the full path is one tap away in Workspaces.
                 // Add and search sit on the header, so neither scrolls off with the chips.

@@ -198,13 +198,17 @@ internal class ChatQuestions(
     fun refreshPendingQuestions(sessionId: String) {
         val currentBackend = backend ?: return
         scope.launch {
-            val directory =
+            // Only the session's own directory is recorded as the chat's: the selected workspace is
+            // a fallback for the query, and writing it into the chat would label the chat with a
+            // project it does not belong to.
+            val sessionDirectory =
                 runCatching { currentBackend.session(sessionId).directory }
                     .getOrNull()
-                    ?: uiState.value.selectedWorkspacePath
-            if (directory != null && uiState.value.sessionId == sessionId) {
-                uiState.update { it.copy(sessionDirectory = directory) }
+                    ?.takeIf { it.isNotBlank() }
+            if (sessionDirectory != null && uiState.value.sessionId == sessionId) {
+                uiState.update { it.copy(sessionDirectory = sessionDirectory) }
             }
+            val directory = sessionDirectory ?: uiState.value.sessionDirectory ?: uiState.value.selectedWorkspacePath
             var fetched: List<QuestionRequest>? = null
             for (attempt in 0 until PENDING_QUESTION_REFRESH_ATTEMPTS) {
                 if (uiState.value.sessionId != sessionId) return@launch

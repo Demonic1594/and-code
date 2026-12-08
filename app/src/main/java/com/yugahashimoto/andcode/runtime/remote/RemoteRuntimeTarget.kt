@@ -51,6 +51,7 @@ class RemoteRuntimeTarget(
                 abortsBeforeInterrupt = true,
                 editMessages = backend.protocol != OpenCodeProtocol.V2,
                 checkpoints = backend.protocol != OpenCodeProtocol.V2,
+                forkSessions = true,
                 diffCapable = true,
                 // V1 accepts config patches; V2 does not, so its config entry points stay hidden.
                 configEditing = backend.protocol != OpenCodeProtocol.V2,
@@ -95,20 +96,24 @@ class RemoteRuntimeTarget(
 
     override suspend fun health(): OpenCodeHealth = backend.health()
 
-    override suspend fun listSessions(directory: String?): List<OpenCodeSession> = acrossProjects(directory, backend::listSessions)
+    override suspend fun listSessions(directory: String?): List<OpenCodeSession> {
+        if (directory != null) return backend.listSessions(directory)
+        return acrossProjects(unscoped = { backend.listSessions() }, project = backend::listProjectSessions)
+    }
 
-    override suspend fun listArchivedSessions(directory: String?): List<OpenCodeSession> =
-        acrossProjects(directory, backend::listArchivedSessions)
+    override suspend fun listArchivedSessions(directory: String?): List<OpenCodeSession> {
+        if (directory != null) return backend.listArchivedSessions(directory)
+        return acrossProjects(unscoped = { backend.listArchivedSessions() }, project = backend::listArchivedSessions)
+    }
 
     /**
      * Sessions are scoped to a directory on the server, so a list across the whole runtime asks for
-     * the unscoped list plus one per known project and merges them.
+     * the [unscoped] list plus the [project] list of each known project, and merges them.
      */
     private suspend fun acrossProjects(
-        directory: String?,
-        list: suspend (String?) -> List<OpenCodeSession>,
+        unscoped: suspend () -> List<OpenCodeSession>,
+        project: suspend (String) -> List<OpenCodeSession>,
     ): List<OpenCodeSession> {
-        if (directory != null) return list(directory)
         val projects = runCatching { backend.listProjects() }.getOrDefault(emptyList())
         val directories =
             buildList<String?> {
@@ -122,10 +127,14 @@ class RemoteRuntimeTarget(
             }.distinct()
         val sessionLists =
             directories.map { scopedDirectory ->
-                runCatching { list(scopedDirectory) }.getOrDefault(emptyList())
+                runCatching {
+                    if (scopedDirectory == null) unscoped() else project(scopedDirectory)
+                }.getOrDefault(emptyList())
             }
         return mergeSessionLists(sessionLists)
     }
+
+    override suspend fun listProjectSessions(directory: String): List<OpenCodeSession> = backend.listProjectSessions(directory)
 
     override suspend fun createSession(
         title: String?,
@@ -147,6 +156,11 @@ class RemoteRuntimeTarget(
     ) = backend.revertSession(sessionId, messageId)
 
     override suspend fun unrevertSession(sessionId: String) = backend.unrevertSession(sessionId)
+
+    override suspend fun forkSession(
+        sessionId: String,
+        messageId: String?,
+    ): OpenCodeSession = backend.forkSession(sessionId, messageId)
 
     override suspend fun listProviders(): ProviderCatalog = backend.listProviders()
 

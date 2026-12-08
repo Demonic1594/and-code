@@ -16,11 +16,16 @@ import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -91,6 +96,71 @@ class MessageSearchRepositoryTest {
         }
 
     @Test
+    fun `a silent remote runtime does not stall an on-device chat's hit`() =
+        runTest {
+            val remote =
+                FakeTarget(
+                    "remote",
+                    (1..4).associate { n -> "r$n" to listOf(message("r$n", "user", "Remote text $n")) },
+                    RuntimeType.REMOTE,
+                )
+            // The server never answers, so every read of its chats holds on to its permit.
+            remote.hang = true
+            val remoteChats =
+                (1..4).map { n -> ref("r$n", "Remote $n", updated = n.toLong(), runtimeId = "remote") }
+            // The cheap on-device chat comes last, behind more remote chats than there are permits.
+            val localChat = ref("a", "Build problems", updated = 0)
+            // Every read runs on the test's own thread, so the timeout below is virtual and instant.
+            val single = StandardTestDispatcher(testScheduler)
+            val repository =
+                MessageSearchRepository(
+                    targets = { listOf(remote, target) },
+                    parallelism = 2,
+                    ioDispatcher = single,
+                )
+
+            // Virtual time: with the old shared pool no hit ever arrives, so this fails instead of hanging.
+            val found =
+                withTimeout(5_000) {
+                    repository.search("gradle", remoteChats + localChat).first { progress ->
+                        progress.hits.any { it.ref.runtimeId == "claude" && it.ref.session.id == "a" }
+                    }
+                }
+
+            assertEquals(listOf("a"), found.hits.map { it.ref.session.id })
+        }
+
+    @Test
+    fun `runtimes that are not remote share one pool of reads`() =
+        runTest {
+            val concurrency = ReadConcurrency()
+            val first = FakeTarget("claude", target.messages, concurrency = concurrency)
+            val second = FakeTarget("codex", target.messages, concurrency = concurrency)
+            val both =
+                listOf("claude", "codex").flatMap { runtimeId ->
+                    listOf(
+                        ref("a", "Build problems", updated = 3, runtimeId = runtimeId),
+                        ref("b", "Docs", updated = 2, runtimeId = runtimeId),
+                        ref("c", "Gradle notes", updated = 1, runtimeId = runtimeId),
+                    )
+                }
+            // One thread, so reads overlap only as far as the shared permits allow.
+            val single = StandardTestDispatcher(testScheduler)
+            val repository =
+                MessageSearchRepository(
+                    targets = { listOf(first, second) },
+                    parallelism = 2,
+                    ioDispatcher = single,
+                )
+
+            val result = repository.search("gradle", both).last()
+
+            assertEquals(6, result.searched)
+            assertEquals(6, first.reads + second.reads)
+            assertTrue("more than 2 reads at once: ${concurrency.peak}", concurrency.peak <= 2)
+        }
+
+    @Test
     fun `snippet is cut around the match with ellipses`() {
         val text = "x".repeat(100) + " needle " + "y".repeat(100)
         val (snippet, start) = MessageSearchRepository.snippet(text, "NEEDLE", radius = 10)
@@ -113,7 +183,12 @@ class MessageSearchRepositoryTest {
         id: String,
         title: String,
         updated: Long,
-    ) = RuntimeSessionRef("claude", null, OpenCodeSession(id = id, title = title, time = OpenCodeTime(created = 0, updated = updated)))
+        runtimeId: String = "claude",
+    ) = RuntimeSessionRef(
+        runtimeId,
+        null,
+        OpenCodeSession(id = id, title = title, time = OpenCodeTime(created = 0, updated = updated)),
+    )
 
     private fun message(
         session: String,
@@ -124,11 +199,28 @@ class MessageSearchRepositoryTest {
         parts = listOf(OpenCodePart(type = "text", text = text)),
     )
 
+    /** Counts how many chats are being read at once, across every target that shares it. */
+    private class ReadConcurrency {
+        private val live = AtomicInteger()
+        private val peakReads = AtomicInteger()
+
+        val peak: Int get() = peakReads.get()
+
+        fun enter() {
+            peakReads.accumulateAndGet(live.incrementAndGet()) { seen, now -> maxOf(seen, now) }
+        }
+
+        fun exit() {
+            live.decrementAndGet()
+        }
+    }
+
     private class FakeTarget(
         override val id: String,
-        private val messages: Map<String, List<OpenCodeMessage>>,
+        val messages: Map<String, List<OpenCodeMessage>>,
+        override val type: RuntimeType = RuntimeType.LOCAL,
+        private val concurrency: ReadConcurrency? = null,
     ) : RuntimeTarget {
-        override val type: RuntimeType = RuntimeType.LOCAL
         override val displayName: String = id
         override val kind: BackendKind = BackendKind.LOCAL
         override val state = MutableStateFlow<RuntimeState>(RuntimeState.Disconnected)
@@ -138,10 +230,21 @@ class MessageSearchRepositoryTest {
         val reads: Int get() = readCount.get()
         var failFor: String? = null
 
+        /** When true, a read never returns, like a server that accepts the connection but never answers. */
+        var hang: Boolean = false
+
         override suspend fun listMessages(sessionId: String): List<OpenCodeMessage> {
             readCount.incrementAndGet()
+            if (hang) awaitCancellation()
             if (sessionId == failFor) error("unreadable")
-            return messages[sessionId].orEmpty()
+            concurrency?.enter()
+            try {
+                // Let another chat's read start, so reads that are allowed to overlap do.
+                yield()
+                return messages[sessionId].orEmpty()
+            } finally {
+                concurrency?.exit()
+            }
         }
 
         override suspend fun connect(): Result<OpenCodeHealth> = Result.success(OpenCodeHealth(true, "1.0"))

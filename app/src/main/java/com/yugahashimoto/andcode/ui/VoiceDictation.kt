@@ -5,6 +5,7 @@ import com.yugahashimoto.andcode.feature.assistant.SpeechResult
 import com.yugahashimoto.andcode.feature.assistant.SpeechTranscriptAccumulator
 import com.yugahashimoto.andcode.feature.assistant.VoiceDictationOutcome
 import com.yugahashimoto.andcode.feature.assistant.VoiceDictationPolicy
+import com.yugahashimoto.andcode.feature.assistant.VoiceDictationSilenceTracker
 import com.yugahashimoto.andcode.feature.chat.ChatViewModel
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordService
 import kotlinx.coroutines.delay
@@ -28,14 +29,15 @@ internal suspend fun runVoiceDictation(
     chatViewModel: ChatViewModel,
 ) {
     val transcript = SpeechTranscriptAccumulator()
+    val silence = VoiceDictationSilenceTracker()
     // Wake-word detection records straight from the microphone, while this dictation records
     // through SpeechRecognizer in another process. Left running, detection wins the platform's
     // arbitration and the recogniser is handed silence.
     val micToken = UUID.randomUUID().toString()
     WakeWordService.holdMicrophone(micToken)
     try {
-        var silentSegments = 0
         while (true) {
+            silence.startSegment()
             var outcome = VoiceDictationOutcome.RESTART
             speechManager.startListening(localeTag()).collect { result ->
                 when (result) {
@@ -44,20 +46,24 @@ internal suspend fun runVoiceDictation(
                     -> Unit
                     SpeechResult.Processing -> chatViewModel.showSpeechProcessing()
                     is SpeechResult.PartialResult -> {
+                        silence.onPartial(result.text)
                         chatViewModel.updateSpeechPartial(transcript.preview(result.text))
                     }
                     is SpeechResult.Result -> {
-                        silentSegments = 0
+                        silence.onResult(result.text)
                         transcript.append(result.text)
                         chatViewModel.updateSpeechPartial(transcript.text)
                     }
                     is SpeechResult.Error -> {
-                        silentSegments += 1
+                        // A pause ends the segment without a final result: what it heard so far is
+                        // kept rather than dropped with the segment.
+                        transcript.endSegment()
                         outcome =
                             VoiceDictationPolicy.outcomeFor(
                                 code = result.code,
                                 hasTranscript = transcript.text.isNotBlank(),
-                                consecutiveFailures = silentSegments,
+                                consecutiveFailures = silence.endSegment(),
+                                keepListeningThroughPauses = true,
                             )
                         if (outcome == VoiceDictationOutcome.REPORT) {
                             chatViewModel.reportSpeechError(result.message)
@@ -65,6 +71,8 @@ internal suspend fun runVoiceDictation(
                     }
                 }
             }
+            transcript.endSegment()
+            silence.endSegment()
             if (outcome != VoiceDictationOutcome.RESTART) break
             delay(VoiceDictationTiming.RESTART_DELAY_MS)
             chatViewModel.startListening()

@@ -25,6 +25,11 @@
     <string name="stop_run">Остановить</string>
     <string name="thinking">Размышление…</string>
     <string name="chat_reconnecting">Соединение со средой прервано. Переподключение…</string>
+    <string name="chat_welcome_title">Над чем поработаем?</string>
+    <string name="chat_welcome_subtitle">Спросите о коде, исправьте ошибку или начните что-то новое.</string>
+    <string name="chat_suggest_explain">Объясни, как устроен этот проект</string>
+    <string name="chat_suggest_fix">Найди и исправь ошибку</string>
+    <string name="chat_suggest_review">Проверь мои незафиксированные изменения</string>
     <string name="processing">Обработка…</string>
     <string name="permission_required">Требуется одобрение</string>
     <string name="permission_show_all">Показать полностью</string>
@@ -139,6 +144,7 @@
     <string name="notification_complete_body">Чат %1$s бездействует</string>
     <string name="permission_chat_confirmation">Этот чат ожидает вашего подтверждения. Выберите, что разрешено агенту:</string>
     <string name="permission_response_not_applied">OpenCode не смог применить этот ответ на одобрение</string>
+    <string name="permission_response_failed">Агент не смог применить этот ответ о разрешении.</string>
     <string name="notification_error_title">Ошибка выполнения</string>
     <string name="notification_error_body">Сессия завершилась с ошибкой</string>
     <string name="chat_stall_title">Выполнение перестало отвечать</string>
@@ -442,6 +448,15 @@
     <string name="drawer_projects_title">Проекты</string>
     <string name="drawer_agents_title">Агенты</string>
     <string name="drawer_add_project">Добавить проект</string>
+    <string name="cd_search_projects">Поиск проектов</string>
+    <string name="drawer_project_search_hint">Поиск проектов</string>
+    <string name="drawer_search_more">Показаны первые %1$d чатов. Продолжайте вводить текст, чтобы сузить поиск.</string>
+    <string name="drawer_pin_session">Закрепить</string>
+    <string name="drawer_unpin_session">Открепить</string>
+    <string name="drawer_chat_deleted">Чат удалён</string>
+    <string name="drawer_chat_archived">Чат архивирован</string>
+    <string name="drawer_undo">Отменить</string>
+    <string name="drawer_rename_failed">Не удалось переименовать чат</string>
     <string name="drawer_time_just_now">Только что</string>
     <plurals name="drawer_time_minutes_ago">
         <item quantity="one">%1$d мин. назад</item>
@@ -463,6 +478,10 @@
     </plurals>
 
     <string name="chat_home_title">Чат</string>
+    <string name="chat_status_needs_approval">Ожидание подтверждения</string>
+    <string name="chat_status_running">Выполняется</string>
+    <string name="chat_status_connected">Подключено</string>
+    <string name="chat_status_disconnected">Не подключено</string>
     <string name="chat_message_placeholder">Написать сообщение…</string>
     <string name="chat_attach">Прикрепить файл</string>
     <string name="chat_remove_attachment">Удалить вложение</string>
@@ -484,12 +503,7 @@
     <string name="run_settings_model_default">По умолчанию для модели</string>
     <string name="run_settings_section_agent">Агент</string>
     <string name="run_settings_section_thinking">Уровень размышлений</string>
-    <string name="chat_welcome_title">Над чем поработаем?</string>
-    <string name="chat_welcome_subtitle">Спросите о коде, исправьте ошибку или начните что-то новое.</string>
-    <string name="chat_suggest_explain">Объясни, как устроен этот проект</string>
-    <string name="chat_suggest_fix">Найди и исправь ошибку</string>
     <string name="chat_suggest_tests">Напиши тесты для кода, который я изменил</string>
-    <string name="chat_suggest_review">Проверь мои незафиксированные изменения</string>
     <string name="notification_live_working">Работает…</string>
     <string name="notification_live_many">Выполняется чатов: %1$d</string>
     <string name="notification_channel_live">Выполняющиеся чаты</string>
@@ -511,6 +525,7 @@
     <string name="review_line_comment">Прокомментировать строку</string>
     <string name="review_file_expanded">Развёрнуто</string>
     <string name="review_file_collapsed">Свёрнуто</string>
+    <string name="chat_auto_accept_short">Авто</string>
     <string name="chat_token_speed">%1$s tok/s</string>
     <string name="github_git_operations">Операции GitHub Git</string>
     <string name="github_not_connected">Не подключено</string>
@@ -547,13 +562,13 @@
 
     <string name="onboarding_welcome_title">Добро пожаловать в %1$s</string>
     <string name="onboarding_subtitle">Пишите, исправляйте и понимайте код. Для начала просто выберите путь выполнения.</string>
+    <string name="onboarding_feature_agents">Запускайте Claude Code, Codex, OpenCode или Antigravity прямо на телефоне</string>
     <string name="onboarding_recommended_badge">Рекомендуется</string>
     <string name="onboarding_android_title">Начать с этого Android</string>
     <string name="onboarding_android_desc">Запускайте агента программирования прямо на этом устройстве.</string>
     <string name="onboarding_remote_title">Подключиться к ПК или Mac</string>
     <string name="onboarding_remote_desc">Подключитесь к существующему серверу OpenCode.</string>
     <string name="onboarding_switch_note">В любом случае, вы можете добавить другой вариант позже и переключиться в любое время.</string>
-    <string name="onboarding_feature_agents">Запускайте Claude Code, Codex, OpenCode или Antigravity прямо на телефоне</string>
     <string name="onboarding_feature_review">Просматривайте каждое изменение и отправляйте замечания агенту</string>
     <string name="onboarding_feature_anywhere">Одобряйте, останавливайте и отвечайте из уведомлений</string>
     <string name="onboarding_primary_button_android">Начать настройку на Android</string>
@@ -614,6 +629,7 @@
     <string name="legal_license_lgpl3">LGPL-3.0</string>
     <string name="legal_license_bsd3">BSD-3-Clause (libandroid-shmem)</string>
     <string name="legal_license_apache2">Apache License 2.0</string>
+    <string name="legal_license_ofl">Лицензия SIL Open Font License 1.1 (JetBrains Mono)</string>
     <string name="section_appearance_settings">Внешний вид</string>
     <string name="theme_row">Тема</string>
     <string name="theme_dialog_title">Выбрать тему</string>
@@ -639,6 +655,39 @@
     <string name="send_behavior_interrupt">Прервать</string>
     <string name="send_behavior_queue">В очередь</string>
     <string name="enter_to_send_row">Enter отправляет сообщение</string>
+    <string name="agent_instructions_row">Общие правила для агентов</string>
+    <string name="agent_instructions_title">Общие правила для агентов</string>
+    <string name="agent_instructions_description">Эти инструкции передаются OpenCode, Claude Code, Antigravity и Codex одновременно. Они вступят в силу при следующем запуске агента.</string>
+    <string name="agent_instructions_label">Ваши инструкции</string>
+    <string name="agent_instructions_hint">Например: отвечать кратко и запускать тесты перед завершением.</string>
+    <string name="agent_instructions_save">Сохранить</string>
+    <string name="agent_instructions_builtin_title">Встроенный контекст AndCode (только чтение)</string>
+    <string name="agent_instructions_saved">Сохранено. Новые правила вступят в силу при следующем запуске агента.</string>
+    <string name="project_actions_malformed_title">Не удалось прочитать файл действий</string>
+    <string name="project_actions_malformed_desc">Проверьте .and-code/actions.json</string>
+    <string name="project_actions_trust_title">Доверять действиям этого проекта?</string>
+    <string name="project_actions_trust_body">Эти команды взяты из %1$s в %2$s, а не из AndCode. Запускайте их, только если доверяете проекту. AndCode спросит снова при каждом изменении файла.</string>
+    <string name="project_actions_trust_accept">Доверять и запустить</string>
+    <string name="project_actions_trust_scroll_hint">Прокрутите до конца и прочитайте все команды, прежде чем доверять им.</string>
+    <string name="project_actions_confirm_title">Запустить «%1$s»?</string>
+    <string name="project_actions_run">Запустить</string>
+    <string name="project_actions_running">Выполняется…</string>
+    <string name="project_actions_stopped">Остановлено</string>
+    <string name="project_actions_exit_code">Завершено с кодом %1$d</string>
+    <string name="project_actions_timed_out">Остановлено: превышен лимит в 10 минут</string>
+    <string name="project_actions_not_installed">Среда Linux не установлена</string>
+    <string name="project_actions_start_failed">Не удалось запустить: %1$s</string>
+    <string name="project_actions_no_output">Нет вывода</string>
+    <string name="project_actions_truncated">Сохраняется только конец вывода.</string>
+    <string name="project_actions_stop">Остановить</string>
+    <string name="project_actions_close">Закрыть</string>
+    <string name="project_actions_settings_row">Действия проекта</string>
+    <string name="project_actions_settings_title">Действия проекта</string>
+    <string name="project_actions_settings_description">Перечисленные здесь команды появляются на панели «Инструменты» в чате каждого локального проекта и выполняются в его папке. Проект может добавить свои в %1$s в том же формате. ${project} — имя папки, ${path} — её путь; кавычки уже добавлены.</string>
+    <string name="project_actions_settings_label">Действия для всех проектов (JSON)</string>
+    <string name="project_actions_settings_save">Сохранить</string>
+    <string name="project_actions_settings_saved">Сохранено</string>
+    <string name="project_actions_settings_invalid">Неверный список действий</string>
 
     <string name="section_sessions_settings">Сеансы</string>
     <string name="auto_archive_stale_row">Автоархивация неактивных чатов</string>
@@ -745,6 +794,7 @@
     <string name="split_view">Разделённый</string>
     <string name="diff_stat">+%1$d / -%2$d</string>
     <string name="syntax_theme_row">Тема синтаксиса</string>
+    <string name="haptics_row">Тактильная отдача</string>
     <string name="syntax_theme_dialog_title">Выбрать тему синтаксиса</string>
     <string name="widget_quick_input_hint">Написать сообщение…</string>
     <string name="model_visibility_row">Показываемые модели</string>
@@ -812,7 +862,6 @@
     <string name="cd_file_type">Файл</string>
     <string name="cd_repository">Репозиторий</string>
     <string name="cd_settings_section">Раздел настроек</string>
-    <string name="cd_subagent_status">Статус субагента</string>
     <string name="cd_toggle_password">Показать или скрыть пароль</string>
     <string name="cd_info">Сведения</string>
     <string name="cd_file">Файл</string>
@@ -847,6 +896,16 @@
     <string name="terminal_server_stopped">остановлен</string>
     <string name="cd_terminal_server_open">Открыть приложение, запущенное на порту %1$d</string>
     <string name="cd_terminal_server_stopped">Порт %1$d остановлен</string>
+    <string name="cd_terminal_select">Выделить текст</string>
+    <string name="cd_terminal_select_done">Завершить выделение текста</string>
+    <string name="terminal_select_hint">Выделите текст для копирования</string>
+    <string name="cd_terminal_copy_all">Копировать весь вывод</string>
+    <string name="cd_terminal_paste">Вставить</string>
+    <string name="terminal_line_copied">Строка скопирована</string>
+    <string name="terminal_output_copied">Вывод скопирован</string>
+    <string name="terminal_copied_last_lines">Скопированы последние %1$d строк</string>
+    <string name="terminal_nothing_to_copy">Нечего копировать</string>
+    <string name="terminal_clipboard_empty">Буфер обмена пуст</string>
 
     <!-- Workspace explorer tabs -->
     <string name="tab_type_agent">Агент</string>
@@ -867,8 +926,11 @@
     <string name="chat_error_zen_free_tier_title">Бесплатные модели OpenCode требуют входа в Zen</string>
     <string name="chat_error_zen_free_tier_body">OpenCode ограничивает бесплатные модели официальным рабочим столом и CLI, если вы не войдёте в OpenCode Zen. Подключите OpenCode в Настройки → Провайдеры или используйте другого провайдера.</string>
     <string name="chat_error_zen_free_tier_action">Открыть провайдеры</string>
+    <string name="chat_error_region_locked_title">Эта модель недоступна в вашем регионе</string>
+    <string name="chat_error_region_locked_body">Модель этого чата (или модель среды по умолчанию, если она не выбрана) недоступна там, где вы находитесь. Выберите другую модель в списке моделей или подключите провайдера в Настройки → Провайдеры.</string>
     <string name="chat_copy_code">Скопировать код</string>
     <string name="chat_code_copied">Код скопирован</string>
+    <string name="chat_text_shortened_for_display">Текст сокращён для отображения</string>
 
     <!-- Connection dialog -->
     <string name="connection_test_success">OpenCode %1$s</string>
@@ -913,6 +975,14 @@
     <string name="attachment_load_failed">Не удалось прикрепить файл</string>
     <string name="error_video_not_supported">Видео нельзя отправить напрямую. Удалите видео и прикрепите изображения.</string>
     <string name="status_queued">В очереди</string>
+    <string name="action_copied">Скопировано</string>
+    <string name="tool_copy_block">Скопировать %1$s</string>
+    <string name="action_fork_session">Разветвить сессию</string>
+    <string name="attachment_binary_not_readable">Модель не может читать эти двоичные файлы, поэтому они не были прикреплены: %1$s</string>
+    <string name="queued_messages_header">В очереди (%1$d)</string>
+    <string name="queued_messages_more">ещё %1$d</string>
+    <string name="queued_message_attachment_fallback">(Вложение)</string>
+    <string name="cd_cancel_queued_message">Отменить сообщение в очереди</string>
 
     <!-- Resume command -->
 
@@ -1090,8 +1160,11 @@
     <string name="claude_error_sign_in_incomplete">Вход не был завершён</string>
     <string name="claude_error_sign_in_exit">Вход в Claude Code прерван (код %1$d)</string>
     <string name="claude_error_submit_code">Не удалось отправить код</string>
+    <string name="claude_error_code_rejected">Claude Code не принял код. Войдите снова и вставьте новый код.</string>
+    <string name="claude_error_verify_timed_out">Claude Code не подтвердил вход вовремя. Войдите снова.</string>
     <string name="claude_error_install_failed">Не удалось установить Claude Code</string>
     <string name="claude_error_update_failed">Не удалось обновить Claude Code</string>
+    <string name="claude_error_not_signed_in">Claude Code вышел из системы. Войдите в настройках в разделе Claude Code.</string>
     <string name="claude_error_process_exited">Claude Code остановился, не завершив ход (%1$s)</string>
     <string name="codex_error_not_installed">Codex не установлен</string>
     <string name="codex_error_install_failed">Не удалось установить Codex</string>
@@ -1109,6 +1182,7 @@
     <string name="codex_status_signed_out">Вы не вошли. Войдите в аккаунт ChatGPT или используйте ключ API OpenAI.</string>
     <string name="codex_sign_in_button">Войти</string>
     <string name="codex_sign_out_button">Выйти</string>
+    <string name="codex_update_button">Обновить Codex</string>
     <string name="codex_sign_in_method_chatgpt">Аккаунт ChatGPT</string>
     <string name="codex_sign_in_method_api_key">Ключ API</string>
     <string name="codex_sign_in_browser_instructions">Войдите в аккаунт ChatGPT через браузер. Это окно закроется по завершении.</string>
@@ -1243,6 +1317,7 @@
     <string name="pr_state_conflict">Конфликт</string>
     <string name="cd_pull_request_link">Открыть пул-реквест #%1$d на GitHub</string>
     <string name="cd_pull_request_link_state">Пул-реквест #%1$d, %2$s. Откроется на GitHub</string>
+    <string name="cd_pull_request_status">Пул-реквест #%1$d, %2$s</string>
     <string name="cd_pull_request_files">Пул-реквест #%1$d, добавлено строк: %2$d, удалено: %3$d. Откроет изменённые файлы на GitHub</string>
     <string name="pr_collapse">Свернуть</string>
     <plurals name="cd_pull_request_expand">
@@ -1471,7 +1546,6 @@
     <string name="full_development_tools_installed">Полный набор инструментов установлен</string>
     <string name="install_full_development_tools_button">Установить полный набор</string>
     <string name="runtime_full_development_tools_start_failed">Не удалось начать установку инструментов разработки</string>
-    <string name="legal_license_ofl">Лицензия SIL Open Font License 1.1 (JetBrains Mono)</string>
     <string name="legal_license_bsd2">BSD-2-Clause (commonmark-java)</string>
     <string name="drawer_search_hint">Поиск по чатам</string>
     <string name="drawer_search_clear">Очистить поиск</string>
@@ -1479,7 +1553,6 @@
     <string name="drawer_pinned_chats">Закреплённые</string>
     <string name="drawer_pin_chats">Закрепить</string>
     <string name="drawer_unpin_chats">Открепить</string>
-    <string name="haptics_row">Тактильная отдача</string>
     <string name="haptics_row_description">Лёгкая вибрация при отправке, подтверждениях и долгих нажатиях</string>
     <string name="saved_prompts_title">Сохранённые промпты</string>
     <string name="saved_prompts_add">Новый сохранённый промпт</string>
@@ -1938,10 +2011,6 @@
     <string name="restore_files_refused">Ничего не изменено: восстановление перезаписало бы %1$s, который не сохраняется в снимках. Переместите его и повторите попытку.</string>
     <string name="restore_files_refused_unknown">Ничего не изменено: восстановление перезаписало бы файл, который не сохраняется в снимках.</string>
     <string name="chat_menu_open_github">Открыть на GitHub</string>
-    <string name="action_copied">Скопировано</string>
-    <string name="tool_copy_block">Скопировать %1$s</string>
-    <string name="cd_search_projects">Поиск проектов</string>
-    <string name="drawer_project_search_hint">Поиск проектов</string>
     <string name="section_privacy_settings">Конфиденциальность</string>
     <string name="app_lock_row">Разблокировка при открытии</string>
     <string name="app_lock_row_description">Запрашивать отпечаток пальца, лицо или блокировку экрана при открытии AndCode или после более чем 30 секунд в фоне.</string>
@@ -2053,4 +2122,109 @@
     <string name="context_breakdown_compact_caption">Заменяет старые сообщения сводкой, чтобы в чате осталось место для продолжения. Выполняется как отдельный ход.</string>
     <string name="chat_compact_failed">Не удалось сжать разговор</string>
     <string name="context_category_in_use">Инструкции, инструменты и сообщения</string>
+    <string name="side_panel_tools_title">Инструменты</string>
+    <string name="side_panel_close">Закрыть инструменты</string>
+    <string name="usage_stat_none">Нет данных</string>
+    <string name="side_panel_preview_not_running">Сервер не запущен</string>
+    <string name="side_panel_terminal_title">Терминал</string>
+    <string name="guest_browser_control_user">Управление у вас</string>
+    <string name="guest_browser_control_agent_active">Агент управляет</string>
+    <string name="guest_browser_control_shared_idle">Совместно с агентом</string>
+    <string name="guest_browser_control_take_over">Перехватить</string>
+    <string name="guest_browser_take_control">Управлять вручную</string>
+    <string name="guest_browser_control_manual_only">Только ручное управление</string>
+    <string name="guest_browser_control_enable_agent">Разрешить агенту</string>
+    <string name="rate_limit_ring_cd_percent">Использование подписки %1$d%%</string>
+    <string name="rate_limit_ring_cd_unknown">Использование подписки</string>
+    <string name="rate_limit_sheet_title">Лимиты использования</string>
+    <string name="rate_limit_refresh_cd">Обновить лимиты использования</string>
+    <string name="rate_limit_window_five_hour">Лимит за 5 часов</string>
+    <string name="rate_limit_window_weekly">Недельный лимит</string>
+    <string name="rate_limit_resets_at">Сброс: %1$s</string>
+    <string name="rate_limit_empty_refreshable">Данных пока нет. Нажмите «Обновить», чтобы проверить.</string>
+    <string name="rate_limit_empty_passive">Данные обновляются автоматически после отправки сообщения.</string>
+    <string name="message_search_no_results_try_archived">Ни один чат не содержит этот текст. Попробуйте другие слова или включите архивные чаты.</string>
+    <plurals name="archive_restored">
+        <item quantity="one">Восстановлено чатов: %1$d</item>
+        <item quantity="few">Восстановлено чатов: %1$d</item>
+        <item quantity="many">Восстановлено чатов: %1$d</item>
+        <item quantity="other">Восстановлено чатов: %1$d</item>
+    </plurals>
+    <plurals name="archive_deleted">
+        <item quantity="one">Удалено чатов: %1$d</item>
+        <item quantity="few">Удалено чатов: %1$d</item>
+        <item quantity="many">Удалено чатов: %1$d</item>
+        <item quantity="other">Удалено чатов: %1$d</item>
+    </plurals>
+    <string name="archive_restore_failed">Не восстановлено (%1$d): %2$s</string>
+    <string name="archive_delete_failed">Не удалено (%1$d): %2$s</string>
+    <string name="archive_reason_unsupported">эта версия агента или сервера этого не поддерживает</string>
+    <string name="codex_subagent_unnamed">Субагент</string>
+    <string name="codex_subagent_state_started">Запущен</string>
+    <string name="codex_subagent_state_finished">Завершён</string>
+    <string name="codex_subagent_state_failed">Ошибка</string>
+    <string name="codex_subagent_open_chat">Открыть чат</string>
+    <string name="codex_subagent_readonly_notice">История субагента доступна только для чтения</string>
+    <string name="codex_collab_spawn">Запустить субагента</string>
+    <string name="codex_collab_send_input">Отправить ввод</string>
+    <string name="codex_collab_send_message">Отправить сообщение</string>
+    <string name="codex_collab_followup_task">Продолжить задачу</string>
+    <string name="codex_collab_resume">Возобновить субагента</string>
+    <string name="codex_collab_wait">Ожидать субагентов</string>
+    <string name="codex_collab_close">Закрыть субагента</string>
+    <string name="codex_collab_interrupt">Прервать субагента</string>
+    <string name="codex_collab_list">Список субагентов</string>
+    <string name="codex_collab_action_fallback">Действие субагента</string>
+    <string name="android_device_control_title">Разрешить агенту управлять этим Android-устройством (MCP)</string>
+    <string name="android_device_control_subtitle">Включает встроенный MCP-сервер and-code-android (данные устройства, буфер обмена, запуск приложений, автоматизация интерфейса через Спецвозможности, уведомления и беспроводной ADB). По умолчанию выключено.</string>
+    <string name="android_accessibility_service_label">Управление интерфейсом агента AndCode</string>
+    <string name="android_accessibility_service_description">Дополнительная служба, используемая MCP-сервером and-code-android для чтения структуры экрана и выполнения нажатий, свайпов или ввода текста при включённом управлении устройством в настройках AndCode.</string>
+    <string name="android_notification_listener_label">Доступ к уведомлениям агента AndCode</string>
+    <string name="android_accessibility_settings_row">Настройки спецвозможностей Android (управление UI)</string>
+    <string name="android_notification_access_settings_row">Настройки доступа к уведомлениям Android</string>
+    <string name="android_control_status_granted">Разрешено</string>
+    <string name="android_control_status_not_granted">Не разрешено</string>
+    <string name="android_control_status_connected">Подключено</string>
+    <string name="android_control_status_disconnected">Не подключено</string>
+    <string name="android_adb_settings_row">Отладка по Wi-Fi (ADB)</string>
+    <string name="android_control_setup_title">Настройка управления устройством Android</string>
+    <string name="android_control_setup_description">Android позволяет предоставить эти разрешения только вручную. Нажмите на пункт, чтобы открыть нужный экран настроек; после разрешения агент сможет управлять интерфейсом и уведомлениями, а на Android 11 и новее — и беспроводным ADB. Это можно изменить в настройках.</string>
+    <string name="android_control_setup_close">Закрыть</string>
+    <string name="mcp_opt_in_enable">Включить</string>
+    <string name="mcp_opt_in_keep_off">Оставить выключенным</string>
+    <string name="mcp_opt_in_android_title">Включить MCP управления устройством Android?</string>
+    <string name="mcp_opt_in_android_description">AndCode включает опциональный MCP-сервер and-code-android, позволяющий агентам получать данные устройства, работать с буфером обмена, запускать приложения, а при выдаче системных разрешений — управлять интерфейсом, уведомлениями и беспроводным ADB. По умолчанию отключено и меняется в настройках в любой момент.</string>
+    <string name="android_apk_install_title">Разрешить установку APK</string>
+    <string name="android_apk_install_subtitle">Позволяет агентам устанавливать APK на это устройство через беспроводную отладку. Android не запрашивает подтверждение для таких установок, поэтому включайте только при необходимости. По умолчанию выключено.</string>
+    <string name="interrupted_run_title">Выполнение прервано</string>
+    <string name="interrupted_run_body">Android закрыл AndCode во время выполнения, поэтому оно остановилось. Разговор сохранён: отправьте «продолжай» в этом чате, чтобы продолжить с последней сохранённой точки.</string>
+    <string name="interrupted_run_reason_low_memory">Причина: на устройстве не хватало памяти.</string>
+    <string name="interrupted_run_reason_killed">Причина: Android остановил приложение, чтобы освободить ресурсы.</string>
+    <string name="interrupted_run_reason_crash">Причина: приложение аварийно завершилось.</string>
+    <string name="interrupted_run_reason_not_responding">Причина: приложение перестало отвечать.</string>
+    <string name="interrupted_run_tip">Чтобы этого избежать, держите AndCode на экране во время долгих выполнений (подойдёт разделённый экран), особенно при установке других приложений, и исключите его из оптимизации батареи и «спящих приложений».</string>
+    <string name="interrupted_run_ok">Понятно</string>
+    <string name="claude_import_terminal_sessions_title">Импорт сессий из терминала</string>
+    <string name="claude_import_terminal_sessions_subtitle">Показывать в боковом меню действие для импорта чатов Claude Code, начатых в терминале</string>
+    <string name="drawer_import_from_terminal">Импортировать из терминала</string>
+    <string name="drawer_import_terminal_sessions_none">Нет новых терминальных сессий для импорта</string>
+    <string name="drawer_import_terminal_sessions_project_count">%1$d в %2$s</string>
+    <string name="drawer_import_terminal_sessions_switch">Переключить</string>
+    <plurals name="drawer_imported_terminal_sessions">
+        <item quantity="one">Импортирован %1$d чат: %2$s</item>
+        <item quantity="few">Импортировано %1$d чата: %2$s</item>
+        <item quantity="many">Импортировано %1$d чатов: %2$s</item>
+        <item quantity="other">Импортировано чатов (%1$d): %2$s</item>
+    </plurals>
+    <string name="subagent_default_type">Субагент</string>
+    <string name="subagent_running_tool">Выполняется %1$s</string>
+    <string name="subagent_running_tool_detail">Выполняется %1$s · %2$s</string>
+    <string name="subagent_tools_with_last">%1$s · последний: %2$s</string>
+    <string name="subagent_working">Выполняется…</string>
+    <plurals name="subagent_tools_count">
+        <item quantity="one">%1$d инструмент</item>
+        <item quantity="few">%1$d инструмента</item>
+        <item quantity="many">%1$d инструментов</item>
+        <item quantity="other">%1$d инструментов</item>
+    </plurals>
 </resources>

@@ -28,12 +28,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.CertificatePinner
 import okhttp3.Credentials
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -61,12 +63,44 @@ class OpenCodeApiClient(
     override suspend fun health(): OpenCodeHealth = get("global/health")
 
     /**
-     * Active (non-archived) sessions. The server keeps archived sessions in `GET /session`
-     * forever — its only archive marker is `time.archived` on each entry — so the filter lives
-     * here; every chat list the app shows is fed from this one method.
+     * Active (non-archived) sessions matching [directory] exactly. The server keeps archived
+     * sessions in `GET /session` forever — its only archive marker is `time.archived` on each
+     * entry — so [activeSessions] filters them out for every chat list.
      */
     override suspend fun sessions(directory: String?): List<OpenCodeSession> =
-        getList<OpenCodeSession>("session", query("directory" to directory)).filter { it.time.archived == null }
+        activeSessions(getList<OpenCodeSession>("session", query("directory" to directory)))
+
+    /** Active sessions of the project rooted at [directory], including chats in its subfolders (issue #458). */
+    override suspend fun projectSessions(directory: String): List<OpenCodeSession> = activeSessions(allProjectSessions(directory))
+
+    /**
+     * Archived sessions, read from the same lists as the active ones. There is deliberately no
+     * `unarchiveSession` here: the legacy API's `time.archived` only accepts a finite number, so no
+     * value clears it (the server lists a session as active only while it is null). The inherited
+     * default throws [UnsupportedOperationException], which callers read as "delete only".
+     */
+    override suspend fun archivedSessions(directory: String?): List<OpenCodeSession> {
+        val sessions =
+            if (directory == null) {
+                getList<OpenCodeSession>("session")
+            } else {
+                allProjectSessions(directory)
+            }
+        return sessions.filter { it.time.archived != null }
+    }
+
+    /** Every session of the project rooted at [directory], archived ones included. */
+    private suspend fun allProjectSessions(directory: String): List<OpenCodeSession> =
+        getList(
+            "session",
+            query(
+                "directory" to directory,
+                "scope" to "project",
+                "limit" to PROJECT_SESSION_LIMIT,
+            ),
+        )
+
+    private fun activeSessions(sessions: List<OpenCodeSession>): List<OpenCodeSession> = sessions.filter { it.time.archived == null }
 
     override suspend fun session(sessionId: String): OpenCodeSession = get("session/${encodePath(sessionId)}")
 
@@ -83,6 +117,17 @@ class OpenCodeApiClient(
             body,
             query("directory" to directory),
         )
+    }
+
+    override suspend fun forkSession(
+        sessionId: String,
+        messageId: String?,
+    ): OpenCodeSession {
+        val body =
+            buildJsonObject {
+                messageId?.takeIf { it.isNotBlank() }?.let { put("messageID", it) }
+            }
+        return post("session/${encodePath(sessionId)}/fork", body)
     }
 
     override suspend fun messages(sessionId: String): List<OpenCodeMessage> = getList("session/${encodePath(sessionId)}/message")
@@ -339,9 +384,6 @@ class OpenCodeApiClient(
      * server lists a session as active only while it is null). The inherited default throws
      * [UnsupportedOperationException], which the Archive screen reads as "delete only".
      */
-    override suspend fun archivedSessions(directory: String?): List<OpenCodeSession> =
-        getList<OpenCodeSession>("session", query("directory" to directory)).filter { it.time.archived != null }
-
     override suspend fun deleteSession(
         sessionId: String,
         directory: String?,
@@ -634,12 +676,13 @@ class OpenCodeApiClient(
             }
         }.buffer(EVENT_BUFFER_CAPACITY)
 
+    // Reads go through executeRead, so a caller's timeout or cancellation ends the HTTP call too.
     private suspend inline fun <reified T> get(
         path: String,
         queryParameters: List<Pair<String, String>> = emptyList(),
     ): T =
         withContext(Dispatchers.IO) {
-            execute(requestBuilder(path, queryParameters).get().build()) { stream -> json.decodeFromStream<T>(stream) }
+            executeRead(requestBuilder(path, queryParameters).get().build()) { stream -> json.decodeFromStream<T>(stream) }
         }
 
     private suspend inline fun <reified T> getList(
@@ -647,7 +690,7 @@ class OpenCodeApiClient(
         queryParameters: List<Pair<String, String>> = emptyList(),
     ): List<T> =
         withContext(Dispatchers.IO) {
-            execute(requestBuilder(path, queryParameters).get().build()) { stream ->
+            executeRead(requestBuilder(path, queryParameters).get().build()) { stream ->
                 json.decodeFromStream<List<T>>(stream)
             }
         }
@@ -719,30 +762,41 @@ class OpenCodeApiClient(
         request: Request,
         client: OkHttpClient = httpClient,
         parse: (InputStream) -> T,
+    ): T = client.newCall(request).execute().use { response -> parseResponse(request, response, parse) }
+
+    /** [execute] for a read: cancelling the caller cancels the call; see [await]. */
+    private suspend fun <T> executeRead(
+        request: Request,
+        client: OkHttpClient = httpClient,
+        parse: (InputStream) -> T,
+    ): T = client.newCall(request).await().use { response -> parseResponse(request, response, parse) }
+
+    private fun <T> parseResponse(
+        request: Request,
+        response: Response,
+        parse: (InputStream) -> T,
     ): T {
-        client.newCall(request).execute().use { response ->
-            val body = response.body
-            if (!response.isSuccessful) {
-                // Only failures pay for a String: the error snippet is a few hundred characters,
-                // while a success body can be a whole transcript.
-                val bodyText = body?.string().orEmpty()
-                throw OpenCodeApiException(
-                    statusCode = response.code,
-                    message =
-                        formatHttpError(
-                            statusCode = response.code,
-                            body = bodyText,
-                            sensitive = request.isProviderAuthRequest(),
-                        ),
-                )
-            }
-            // Decoding straight off the response stream: reading the whole body into a String
-            // first held a second full-size copy of every payload — on a transcript carrying
-            // base64 attachments, tens of megabytes per fetch — while the parsed objects were
-            // still being built.
-            val stream = body?.byteStream() ?: ByteArrayInputStream(ByteArray(0))
-            return stream.use(parse)
+        val body = response.body
+        if (!response.isSuccessful) {
+            // Only failures pay for a String: the error snippet is a few hundred characters,
+            // while a success body can be a whole transcript.
+            val bodyText = body?.string().orEmpty()
+            throw OpenCodeApiException(
+                statusCode = response.code,
+                message =
+                    formatHttpError(
+                        statusCode = response.code,
+                        body = bodyText,
+                        sensitive = request.isProviderAuthRequest(),
+                    ),
+            )
         }
+        // Decoding straight off the response stream: reading the whole body into a String
+        // first held a second full-size copy of every payload — on a transcript carrying
+        // base64 attachments, tens of megabytes per fetch — while the parsed objects were
+        // still being built.
+        val stream = body?.byteStream() ?: ByteArrayInputStream(ByteArray(0))
+        return stream.use(parse)
     }
 
     private fun formatHttpError(
@@ -812,6 +866,13 @@ class OpenCodeApiClient(
         private const val INSTANCE_EVENT_PATH = "event"
 
         /**
+         * The server returns only the newest 100 sessions by default. A project-wide request spends
+         * that budget across every folder, subagent and archived session of the project, so chats
+         * at the root would be pushed out; ask for ten times as many.
+         */
+        private const val PROJECT_SESSION_LIMIT = "1000"
+
+        /**
          * Only codes an old OpenCode server itself answers for an unknown global route. 400 and
          * 501 were trimmed: those are what a proxy mid-restart or a misconfigured gateway blips
          * out, and treating the blip as "server predates global events" abandoned the healthy
@@ -842,6 +903,11 @@ class OpenCodeApiClient(
                     // a redirect between https and http would resend a prompt, code and all, in the
                     // clear, so it fails as the redirect response instead.
                     .followSslRedirects(false)
+                    // Reads run through the dispatcher's queue (see [await]), which by default lets only
+                    // five run at once per server. Blocking reads had no such limit, and several chats
+                    // read together (search, the catalog, the inbox) would otherwise queue behind each
+                    // other, the wait counting against a caller's own time limit.
+                    .dispatcher(Dispatcher().apply { maxRequestsPerHost = maxRequests })
             val pin = profile?.pinSha256
             if (!pin.isNullOrBlank() && profile.baseUrl.startsWith("https://", ignoreCase = true)) {
                 val host =

@@ -262,6 +262,11 @@ fun NavGraphBuilder.workspaceNavGraph(
 
     composable(TERMINAL_ROUTE_PATTERN) { backStack ->
         val directory = backStack.arguments?.getString(TERMINAL_ARG_DIRECTORY)?.let { decodeRouteArg(it) }
+        val command =
+            consumeTerminalCommand(
+                backStack.savedStateHandle,
+                backStack.arguments?.getString(TERMINAL_ARG_COMMAND)?.let { decodeRouteArg(it) },
+            )
         // Scoped to this back stack entry: each terminal screen has its own shell, and it is ended
         // when the entry is popped.
         val terminalViewModel: TerminalViewModel =
@@ -269,7 +274,13 @@ fun NavGraphBuilder.workspaceNavGraph(
                 key = "terminal",
                 factory =
                     ViewModelFactory {
-                        TerminalViewModel(app.terminalSessions, app.runtimeWork, directory, sharing = app.devServerSharing)
+                        TerminalViewModel(
+                            app.terminalSessions,
+                            app.runtimeWork,
+                            directory,
+                            sharing = app.devServerSharing,
+                            initialCommand = command,
+                        )
                     },
             )
         val terminalState by terminalViewModel.state.collectAsState()
@@ -279,6 +290,7 @@ fun NavGraphBuilder.workspaceNavGraph(
             onInputChange = terminalViewModel::updateInput,
             onSubmit = terminalViewModel::submit,
             onKey = terminalViewModel::sendKey,
+            onPaste = terminalViewModel::paste,
             onRestart = terminalViewModel::restart,
             onClear = terminalViewModel::clear,
             onOpenServer = { url -> navController.navigate(guestBrowserRoute(url)) },
@@ -288,10 +300,11 @@ fun NavGraphBuilder.workspaceNavGraph(
 
     composable(GUEST_BROWSER_ROUTE_PATTERN) { backStack ->
         val requestedUrl = backStack.arguments?.getString(GUEST_BROWSER_ARG_URL)?.let { decodeRouteArg(it) }
-        // Opened from Settings without a URL, there is no page to guess at: the runtime's HTTP
-        // servers (opencode serve included) are APIs, not UIs, and the local one now requires basic
-        // auth. Leave the URL bar empty for the user to fill in instead of loading a 401.
         val preferences by app.preferences.state.collectAsState()
+        // Opened from Settings without a URL, the screen resumes the page the user was last on;
+        // before any page has been visited there is none to guess at, because the runtime's HTTP
+        // servers (opencode serve included) are APIs, not UIs, and the local one now requires basic
+        // auth. In that case the URL bar stays empty for the user to fill in instead of loading a 401.
         GuestBrowserScreen(
             initialUrl = requestedUrl.orEmpty(),
             agentControl = preferences.agentBrowserControl,

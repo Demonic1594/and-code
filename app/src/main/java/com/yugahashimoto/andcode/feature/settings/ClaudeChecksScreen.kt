@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -34,10 +35,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.runtime.local.ClaudeChecks
+import com.yugahashimoto.andcode.ui.theme.CodeFontFamily
 
 /** Commands a project commonly checks itself with, offered to fill the field. */
 private val afterEditExamples = listOf("npm run lint", "npx tsc --noEmit", "ruff check .", "cargo check")
@@ -55,6 +56,8 @@ fun ClaudeChecksScreen(
     onBack: () -> Unit,
 ) {
     Scaffold(
+        // The window is drawn edge-to-edge (MainActivity), so it no longer shrinks for the keyboard.
+        modifier = Modifier.imePadding(),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.claude_checks_title)) },
@@ -129,16 +132,16 @@ private fun CheckSection(
             value = text,
             onValueChange = { text = it },
             label = { Text(stringResource(R.string.claude_checks_command_label)) },
-            placeholder = { Text(examples.first(), fontFamily = FontFamily.Monospace) },
+            placeholder = { Text(examples.first(), fontFamily = CodeFontFamily) },
             singleLine = true,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = CodeFontFamily),
             modifier = Modifier.fillMaxWidth().testTag(tag),
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             examples.forEach { example ->
                 SuggestionChip(
                     onClick = { text = example },
-                    label = { Text(example, fontFamily = FontFamily.Monospace) },
+                    label = { Text(example, fontFamily = CodeFontFamily) },
                 )
             }
         }

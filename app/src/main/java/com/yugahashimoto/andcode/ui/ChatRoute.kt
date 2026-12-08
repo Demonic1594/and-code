@@ -5,7 +5,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -26,6 +28,8 @@ import com.yugahashimoto.andcode.feature.chat.FileMentionsUi
 import com.yugahashimoto.andcode.feature.chat.LocalFileMentions
 import com.yugahashimoto.andcode.feature.chat.LocalSupervisedProcesses
 import com.yugahashimoto.andcode.feature.chat.QueuedPromptActions
+import com.yugahashimoto.andcode.feature.chat.SessionToolsActions
+import com.yugahashimoto.andcode.feature.chat.SessionToolsUiState
 import com.yugahashimoto.andcode.feature.chat.SubagentInfo
 import com.yugahashimoto.andcode.feature.git.GitClient
 import com.yugahashimoto.andcode.feature.git.gitHubRepositoryUrl
@@ -35,6 +39,7 @@ import com.yugahashimoto.andcode.feature.workspace.WorkspaceUiState
 import com.yugahashimoto.andcode.feature.workspace.WorkspaceViewModel
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.local.AntigravityControllerState
+import com.yugahashimoto.andcode.startup.LOCAL_RUNTIME_ID
 import com.yugahashimoto.andcode.ui.lock.LocalSendGate
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_ANDROID_SETUP
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_REMOTE_CONNECTION
@@ -46,6 +51,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -63,6 +69,7 @@ internal fun ChatRoute(
     waiting: ChatRouteWaiting,
     actions: ChatRouteActions,
     preview: ChatPreviewProps = ChatPreviewProps(),
+    tools: ChatToolsProps = ChatToolsProps(),
 ) {
     val context = LocalContext.current
     val sendGate = LocalSendGate.current
@@ -87,7 +94,14 @@ internal fun ChatRoute(
     LaunchedEffect(waiting.session, selectedRuntime?.id) {
         val pending = waiting.session ?: return@LaunchedEffect
         if (selectedRuntime == null) return@LaunchedEffect
-        chatViewModel.openSession(pending.first, pending.second)
+        // The folder the list already knows, so a Claude or Codex chat resumes in its own project
+        // rather than whichever one the composer last picked.
+        val knownDirectory =
+            app.catalogRepository.allSessions.value
+                .firstOrNull { it.session.id == pending.first }
+                ?.session
+                ?.directory
+        chatViewModel.openSession(pending.first, pending.second, directory = knownDirectory)
         waiting.clearSession()
     }
     LaunchedEffect(waiting.handoffPrompt, selectedRuntime?.id, waiting.handoffReady) {
@@ -142,6 +156,25 @@ internal fun ChatRoute(
             }
         origin.onSuccess { remote -> value = gitHubRepositoryUrl(remote) }
     }
+    // The subscription's usage limits, for the ring beside the composer. Fetched once when the
+    // runtime has none yet; the ring's sheet refreshes on demand.
+    val activeRateLimitFlow =
+        remember(selectedRuntime?.id) {
+            selectedRuntime?.rateLimits ?: MutableStateFlow(null)
+        }
+    val activeRateLimit by activeRateLimitFlow.collectAsState()
+    var rateLimitsRefreshing by remember(selectedRuntime?.id) { mutableStateOf(false) }
+    LaunchedEffect(selectedRuntime?.id) {
+        val target = selectedRuntime ?: return@LaunchedEffect
+        if (!target.canRefreshRateLimits || target.rateLimits.value != null) return@LaunchedEffect
+        rateLimitsRefreshing = true
+        try {
+            target.refreshRateLimits()
+        } finally {
+            rateLimitsRefreshing = false
+        }
+    }
+    val sendBehavior by chatViewModel.sendBehavior.collectAsState()
     val mentionFiles by chatViewModel.fileMentions.results.collectAsState()
     val supervised by app.processSupervisor.processes.collectAsState()
     CompositionLocalProvider(
@@ -225,8 +258,11 @@ internal fun ChatRoute(
                     if (chatState.messages.isNotEmpty()) {
                         actions.onHandoff(id)
                     } else {
-                        app.runtimeRegistry.select(id)
+                        app.selectRuntime(id)
                     }
+                } else if (id == LOCAL_RUNTIME_ID) {
+                    // A stopped local server is started again by choosing it.
+                    app.selectRuntime(id)
                 }
             },
             onOpenProviderSettings = {
@@ -270,9 +306,15 @@ internal fun ChatRoute(
             onDismissPullRequest = chatViewModel::dismissPullRequest,
             autoAcceptPermissions = settingsState.autoAcceptPermissions,
             onToggleAutoAccept = settingsViewModel::setAutoAcceptPermissions,
+            sendBehavior = sendBehavior,
+            forcesQueue = selectedRuntime?.capabilities?.forcesQueue == true,
             enterToSend = preferences.enterToSend,
             autoExpandReasoning = preferences.autoExpandReasoning,
-            onSendMessage = chatViewModel::sendMessage,
+            onSendMessage = { text ->
+                // A dictation still running would type into the composer the send just cleared.
+                actions.onStopVoice()
+                chatViewModel.sendMessage(text)
+            },
             onSendReview = { review, sent ->
                 sendGate {
                     chatViewModel.sendReview(review)
@@ -291,7 +333,17 @@ internal fun ChatRoute(
             },
             onUndoFileRestore = chatViewModel::undoFileRestore,
             onDismissFileRestore = chatViewModel::dismissFileRestore,
-            onEditLastMessage = chatViewModel::editLastUserMessage,
+            onEditLastMessage = {
+                // The edit hands the old prompt to the composer, which a running dictation would
+                // overwrite.
+                actions.onStopVoice()
+                chatViewModel.editLastUserMessage()
+            },
+            canForkSessions = selectedRuntime?.capabilities?.forkSessions == true,
+            onForkSession = { messageId ->
+                actions.onStopVoice()
+                chatViewModel.forkSessionAt(messageId)
+            },
             onEditDraftConsumed = chatViewModel::consumeEditDraft,
             queueActions =
                 QueuedPromptActions(
@@ -313,6 +365,25 @@ internal fun ChatRoute(
             onAllowMcpServer = chatViewModel::allowMcpServer,
             onAbort = chatViewModel::abort,
             onRecheckStall = chatViewModel::checkForStall,
+            rateLimit = activeRateLimit,
+            supportsRateLimits = selectedRuntime?.supportsRateLimits == true,
+            canRefreshRateLimits = selectedRuntime?.canRefreshRateLimits == true,
+            rateLimitsRefreshing = rateLimitsRefreshing,
+            onRefreshRateLimits = {
+                val target = selectedRuntime
+                if (target != null && target.canRefreshRateLimits && !rateLimitsRefreshing) {
+                    actions.importScope.launch {
+                        rateLimitsRefreshing = true
+                        try {
+                            target.refreshRateLimits()
+                        } finally {
+                            rateLimitsRefreshing = false
+                        }
+                    }
+                }
+            },
+            workspaces = workspaceState.workspaces,
+            onSelectWorkspace = chatViewModel::selectWorkspace,
             onMic = actions.onMic,
             onNewChat = {
                 waiting.clearSession()
@@ -340,7 +411,12 @@ internal fun ChatRoute(
                 chatViewModel.openSubagentSession(
                     childSessionId,
                     childSession?.title ?: childSessionId,
+                    directory = childSession?.directory,
                 )
+            },
+            onOpenSubagent = { meta ->
+                waiting.clearSession()
+                chatViewModel.openSubagent(meta)
             },
             onReturnToParentSession = {
                 waiting.clearSession()
@@ -357,6 +433,8 @@ internal fun ChatRoute(
             onLoadDraft = { sessionId -> chatViewModel.loadDraft(sessionId)?.text },
             onSaveDraft = { sessionId, text -> chatViewModel.saveDraft(sessionId, text) },
             savedPrompts = preferences.savedPrompts,
+            sessionTools = tools.state,
+            sessionToolsActions = tools.actions,
         )
     }
 }
@@ -379,6 +457,12 @@ internal class ChatPreviewActions(
     val onRestore: () -> Unit = {},
     val onExpand: (PreviewTarget) -> Unit = {},
     val onClose: () -> Unit = {},
+)
+
+/** The session tools panel: what it lists for the open chat and what its rows do. */
+internal class ChatToolsProps(
+    val state: SessionToolsUiState = SessionToolsUiState(),
+    val actions: SessionToolsActions = SessionToolsActions(),
 )
 
 /** The app objects the chat route works with. */
@@ -430,6 +514,8 @@ internal class ChatRouteActions(
     val importScope: CoroutineScope,
     /** Session id, the runtime that owns it, and the new name. */
     val onRenameChat: (String, String?, String) -> Unit = { _, _, _ -> },
+    /** Ends a dictation in progress, before something else writes to the composer. */
+    val onStopVoice: () -> Unit = {},
 )
 
 private object ChatRouteTiming {

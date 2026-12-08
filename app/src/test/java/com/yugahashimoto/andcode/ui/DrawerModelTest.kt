@@ -2,9 +2,13 @@ package com.yugahashimoto.andcode.ui
 
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.OpenCodeTime
+import com.yugahashimoto.andcode.core.api.PullRequestRef
+import com.yugahashimoto.andcode.core.api.PullRequestState
+import com.yugahashimoto.andcode.core.api.PullRequestStatus
 import com.yugahashimoto.andcode.data.repository.RuntimeSessionRef
 import com.yugahashimoto.andcode.ui.components.SessionStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class DrawerModelTest {
@@ -35,6 +39,23 @@ class DrawerModelTest {
         completed: Set<String> = emptySet(),
         pendingDeletion: Set<String> = emptySet(),
     ) = drawerRecentSessions(sessions, active, completed, pendingDeletion) { "t$it" }
+
+    @Test
+    fun `builder attaches the newest pull request state to its chat`() {
+        val merged = PullRequestStatus(PullRequestRef("o", "r", 443), PullRequestState.MERGED)
+        val built =
+            drawerRecentSessions(
+                allSessions = listOf(ref("with-pr"), ref("plain")),
+                activeSessionIds = emptySet(),
+                completedSessionIds = emptySet(),
+                pendingDeletion = emptySet(),
+                pullRequestStatuses = mapOf("with-pr" to listOf(merged)),
+                timeLabel = { it.toString() },
+            )
+
+        assertEquals(merged, built.first { it.id == "with-pr" }.pullRequest)
+        assertNull(built.first { it.id == "plain" }.pullRequest)
+    }
 
     @Test
     fun `subagent chats and chats waiting to be deleted are left out`() {

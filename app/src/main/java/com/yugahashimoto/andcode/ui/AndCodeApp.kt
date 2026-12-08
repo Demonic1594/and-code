@@ -1,7 +1,10 @@
 package com.yugahashimoto.andcode.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.Settings
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,12 +14,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -24,9 +34,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -47,8 +59,13 @@ import com.yugahashimoto.andcode.core.UrlLauncher
 import com.yugahashimoto.andcode.core.diagnostics.CrashLog
 import com.yugahashimoto.andcode.core.locale.AppLanguage
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
+import com.yugahashimoto.andcode.data.settings.BuiltInMcpOptInCatalog
 import com.yugahashimoto.andcode.data.settings.DraftRepository
+import com.yugahashimoto.andcode.feature.actions.ProjectActionsOverlay
+import com.yugahashimoto.andcode.feature.actions.ProjectActionsViewModel
 import com.yugahashimoto.andcode.feature.activity.ActivityViewModel
+import com.yugahashimoto.andcode.feature.androidcontrol.rememberAndroidControlStatus
+import com.yugahashimoto.andcode.feature.androidcontrol.shouldShowAndroidControlSetup
 import com.yugahashimoto.andcode.feature.assistant.SpeechRecognizerManager
 import com.yugahashimoto.andcode.feature.browser.AgentBrowsingBannerState
 import com.yugahashimoto.andcode.feature.browser.BrowserHandoff
@@ -59,15 +76,20 @@ import com.yugahashimoto.andcode.feature.browser.VisibleBrowserRequest
 import com.yugahashimoto.andcode.feature.browser.activeWorkspaceHostDirectory
 import com.yugahashimoto.andcode.feature.browser.findPreviewEntry
 import com.yugahashimoto.andcode.feature.chat.ChatViewModel
+import com.yugahashimoto.andcode.feature.chat.SessionToolsActions
+import com.yugahashimoto.andcode.feature.chat.SessionToolsUiState
 import com.yugahashimoto.andcode.feature.chat.SubagentInfo
 import com.yugahashimoto.andcode.feature.chat.buildHandoffPrompt
 import com.yugahashimoto.andcode.feature.chat.loopbackPreviewTargets
+import com.yugahashimoto.andcode.feature.chat.runningSessionPreviewTargets
+import com.yugahashimoto.andcode.feature.chat.runtimeModelCatalogue
 import com.yugahashimoto.andcode.feature.git.GitClient
 import com.yugahashimoto.andcode.feature.inbox.InboxViewModel
 import com.yugahashimoto.andcode.feature.onboarding.AndroidSetupScreen
 import com.yugahashimoto.andcode.feature.onboarding.OnboardingChoiceScreen
 import com.yugahashimoto.andcode.feature.schedule.AgentScheduleNotifications
 import com.yugahashimoto.andcode.feature.schedule.ScheduleViewModel
+import com.yugahashimoto.andcode.feature.settings.AndroidControlSetupSheet
 import com.yugahashimoto.andcode.feature.settings.CodexSignInActions
 import com.yugahashimoto.andcode.feature.settings.CodexSignInViewModel
 import com.yugahashimoto.andcode.feature.settings.DiagnosticsSheet
@@ -76,12 +98,18 @@ import com.yugahashimoto.andcode.feature.settings.SettingsViewModel
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordService
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordSettingsPolicy
 import com.yugahashimoto.andcode.feature.workspace.WorkspaceViewModel
+import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeOperationResult
+import com.yugahashimoto.andcode.runtime.local.LoopbackDevServerProbe
+import com.yugahashimoto.andcode.runtime.local.singleOtherImportedProject
+import com.yugahashimoto.andcode.runtime.local.summarizeImportedProjects
+import com.yugahashimoto.andcode.startup.LOCAL_RUNTIME_ID
 import com.yugahashimoto.andcode.ui.components.LocalHapticsEnabled
 import com.yugahashimoto.andcode.ui.navigation.ClaudeSettingsActions
 import com.yugahashimoto.andcode.ui.navigation.DRAWER_ROOT_ROUTES
+import com.yugahashimoto.andcode.ui.navigation.LOCAL_RUNTIME_MANAGEMENT_ROUTE
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_ANDROID_SETUP
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_CHAT
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_GUEST_BROWSER_AGENT_PAGE
@@ -91,15 +119,18 @@ import com.yugahashimoto.andcode.ui.navigation.ROUTE_SCHEDULES
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_SEARCH
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_SETTINGS_PROVIDERS
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_WORKSPACES
+import com.yugahashimoto.andcode.ui.navigation.WORKSPACE_DETAIL_ROUTE
 import com.yugahashimoto.andcode.ui.navigation.activityNavGraph
 import com.yugahashimoto.andcode.ui.navigation.codeViewerRoute
 import com.yugahashimoto.andcode.ui.navigation.guestBrowserRoute
 import com.yugahashimoto.andcode.ui.navigation.scheduleDetailRoute
 import com.yugahashimoto.andcode.ui.navigation.scheduleNavGraph
 import com.yugahashimoto.andcode.ui.navigation.settingsNavGraph
+import com.yugahashimoto.andcode.ui.navigation.terminalRoute
 import com.yugahashimoto.andcode.ui.navigation.workspaceNavGraph
 import com.yugahashimoto.andcode.ui.theme.AndCodeTheme
 import com.yugahashimoto.andcode.ui.theme.AppTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -157,6 +188,18 @@ fun AndCodeApp(
         }
     val runtimeTargets by app.runtimeRegistry.targets.collectAsState()
     val preferences by app.preferences.state.collectAsState()
+    // The and-code-android MCP toggle flips from the settings screen or the built-in opt-in
+    // dialog; either way the user just said yes to device control, so that is the moment to walk
+    // them through the OS permissions Android only lets them grant themselves.
+    var showAndroidControlSetup by rememberSaveable { mutableStateOf(false) }
+    var androidControlWasEnabled by remember { mutableStateOf(preferences.androidDeviceControlEnabled) }
+    LaunchedEffect(preferences.androidDeviceControlEnabled) {
+        val enabled = preferences.androidDeviceControlEnabled
+        if (shouldShowAndroidControlSetup(enabled = enabled, wasEnabled = androidControlWasEnabled)) {
+            showAndroidControlSetup = true
+        }
+        androidControlWasEnabled = enabled
+    }
     val antigravityState by app.antigravityController.state.collectAsState()
     val codexState by app.codexController.state.collectAsState()
     val codexSignInViewModel: CodexSignInViewModel =
@@ -283,7 +326,7 @@ fun AndCodeApp(
                         // of its own; legacy OpenCode rewinds through its server instead.
                         turnSnapshots =
                             turnSnapshots.takeIf {
-                                selectedRuntime?.kind == com.yugahashimoto.andcode.runtime.BackendKind.LOCAL &&
+                                selectedRuntime?.kind == BackendKind.LOCAL &&
                                     selectedRuntime?.capabilities?.checkpoints != true
                             },
                         restoreFailedMessage = context.getString(R.string.restore_files_failed),
@@ -310,6 +353,20 @@ fun AndCodeApp(
                         initialCodexFastMode = app.settings.codexFastMode,
                         onClaudeUltracodeChanged = app.preferences::setClaudeUltracode,
                         initialClaudeUltracode = app.settings.claudeUltracode,
+                        initialSendBehavior = app.preferences.state.value.sendBehavior,
+                        // Read live: a history load can finish before the runtime's catalogue has
+                        // settled, and null then means "cannot confirm ownership, leave it alone".
+                        // Keep in step with di/ViewModelModule.kt.
+                        runtimeCatalogue = {
+                            runtimeModelCatalogue(
+                                catalog = app.catalogRepository.state.value,
+                                selectedRuntimeId = app.runtimeRegistry.selected.value?.id,
+                                preferences = app.preferences.state.value,
+                            )
+                        },
+                        // A chat opened while its run is still in flight must look running, or the
+                        // next send is treated as idle and interrupts (kills) that run.
+                        isSessionRunning = { id -> id in app.activityRepository.state.value.activeSessionIds },
                         onSessionAborted = { sessionId ->
                             app.activityRepository.markSessionAborted(sessionId)
                             // Stopping the run answers the "this run has gone quiet" notice.
@@ -343,7 +400,9 @@ fun AndCodeApp(
                         // foreground again.
                         awaitForeground = { app.appForeground.foreground.first { visible -> visible } },
                         foreground = app.appForeground.foreground,
+                        isMeteredNetwork = { com.yugahashimoto.andcode.core.util.isActiveNetworkMetered(app) },
                         videoNotSupportedMessage = context.getString(R.string.error_video_not_supported),
+                        subagentDefaultTitle = context.getString(R.string.subagent_default_type),
                         rewindNothingMessage = context.getString(R.string.rewind_nothing),
                         workspaceAttachmentNoteTemplate = context.getString(R.string.chat_workspace_attachment_note),
                         // Read when shown: a language change recreates this screen but keeps the view model.
@@ -367,6 +426,29 @@ fun AndCodeApp(
         previousChatViewModel.value = chatViewModel
     }
     val chatState by chatViewModel.uiState.collectAsState()
+    val sendBehavior by chatViewModel.sendBehavior.collectAsState()
+    // The setting is read once as the ViewModel starts, so a change made in Settings while the chat
+    // is alive has to be pushed in rather than waiting for the ViewModel to be recreated.
+    LaunchedEffect(chatViewModel, preferences.sendBehavior) {
+        chatViewModel.setSendBehavior(preferences.sendBehavior)
+    }
+    // Not keyed on the runtime: actions exist only for the local one, and a run in progress must not
+    // lose its output sheet because the user glanced at another runtime.
+    val projectActionsViewModel: ProjectActionsViewModel =
+        viewModel(
+            key = "project-actions",
+            factory =
+                ViewModelFactory {
+                    ProjectActionsViewModel(
+                        readProjectFile = app.projectActionsFiles::read,
+                        globalActionsJson = { app.preferences.state.value.globalProjectActions },
+                        trustStore = app.settings,
+                        executor = { command, directory, onOutput -> app.projectActionRunner.run(command, directory, onOutput) },
+                        runtimeWork = app.runtimeWork,
+                    )
+                },
+        )
+    val projectActionsState by projectActionsViewModel.state.collectAsState()
     val appForeground by app.appForeground.foreground.collectAsState()
 
     // Where the live-reload watcher and the static preview read files from. Null on remote runtimes,
@@ -398,6 +480,19 @@ fun AndCodeApp(
                 addAll(loopbackPreviewTargets(chatState.messages))
             }.distinctBy { target -> target.key }
         }
+    // The Tools panel offers only the pages whose dev server is answering right now; probed again
+    // each time the panel opens, since a server can start or stop between turns.
+    val devServerProbe = remember { LoopbackDevServerProbe() }
+    var runningPreviewTargets by remember { mutableStateOf<List<PreviewTarget.Url>>(emptyList()) }
+    var previewProbeNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(sessionPreviewTargets, selectedRuntime?.kind, appForeground, previewProbeNonce) {
+        if (selectedRuntime?.kind != BackendKind.LOCAL || sessionPreviewTargets.isEmpty()) {
+            runningPreviewTargets = emptyList()
+            return@LaunchedEffect
+        }
+        if (!appForeground) return@LaunchedEffect
+        runningPreviewTargets = runningSessionPreviewTargets(sessionPreviewTargets, devServerProbe::isListening)
+    }
     var previewSessionInitialized by remember { mutableStateOf(false) }
     // The project too: a draft in one project and a draft in another both have no session id yet.
     LaunchedEffect(chatState.sessionId, chatState.selectedWorkspacePath) {
@@ -407,6 +502,7 @@ fun AndCodeApp(
             BrowserHandoff.dismiss()
             previewState = PreviewUiState.None
             lastPreviewTarget = null
+            runningPreviewTargets = emptyList()
         }
         previewSessionInitialized = true
     }
@@ -459,14 +555,27 @@ fun AndCodeApp(
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
+    fun stopVoiceInput() {
+        voiceJob?.cancel()
+        voiceJob = null
+        chatViewModel.stopListening()
+    }
+
     fun startOrStopVoiceInput() {
         if (voiceJob?.isActive == true) {
-            voiceJob?.cancel()
-            chatViewModel.stopListening()
+            stopVoiceInput()
             return
         }
         chatViewModel.startListening()
         voiceJob = voiceScope.launch { runVoiceDictation(speechManager, { speechLocaleTag(context) }, chatViewModel) }
+    }
+
+    // Showing another chat replaces the composer's transcript, so a dictation captured for the
+    // previous chat must not keep writing into it. A send does not change the generation, and
+    // merely navigating away from the screen and back does not either. Each runtime has its own
+    // view model counting generations from zero, so switching runtime is keyed on the model too.
+    LaunchedEffect(chatViewModel, chatState.chatGeneration) {
+        if (voiceJob?.isActive == true) stopVoiceInput()
     }
 
     val microphonePermissionLauncher =
@@ -553,15 +662,23 @@ fun AndCodeApp(
                         context = context,
                         uri = uri,
                         workspacePath = chatState.sessionDirectory ?: chatState.selectedWorkspacePath,
-                        localRuntime = selectedRuntime?.kind == com.yugahashimoto.andcode.runtime.BackendKind.LOCAL,
+                        localRuntime = selectedRuntime?.kind == BackendKind.LOCAL,
+                        agent = selectedRuntime?.agent,
                     )
-                }.onSuccess { attachments ->
-                    attachments.forEach { (attachment, preview) ->
-                        if (preview != null) {
-                            chatViewModel.addImageAttachment(attachment, preview)
+                }.onSuccess { outcome ->
+                    outcome.ready.forEach { prepared ->
+                        if (prepared.preview != null) {
+                            chatViewModel.addImageAttachment(prepared.attachment, prepared.preview)
                         } else {
-                            chatViewModel.addAttachment(attachment)
+                            chatViewModel.addAttachment(prepared.attachment)
                         }
+                    }
+                    if (outcome.droppedFilenames.isNotEmpty()) {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.attachment_binary_not_readable, outcome.droppedFilenames.joinToString(", ")),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
                     }
                 }.onFailure { error ->
                     android.util.Log.w("AndCodeApp", "Failed to attach file", error)
@@ -645,6 +762,20 @@ fun AndCodeApp(
         )
     }
 
+    // The transcript's model can be older than the runtime's catalogue (the provider removed it).
+    // Re-check whenever either side changes: a history load may finish before the catalogue does,
+    // and the chat then needs the same fallback the saved-preference effect above uses.
+    val runtimeCatalogState by app.catalogRepository.state.collectAsState()
+    LaunchedEffect(
+        runtimeCatalogState.runtime?.id,
+        runtimeCatalogState.isRefreshing,
+        runtimeCatalogState.providers,
+        chatState.selectedProviderId,
+        chatState.selectedModelId,
+    ) {
+        chatViewModel.revalidateModelSelection()
+    }
+
     // What the composer falls back to before the chat has a selection of its own.
     //
     // The global preference is not usable as-is: it belongs to whichever runtime the user last
@@ -665,7 +796,12 @@ fun AndCodeApp(
         chatViewModel.setAutoAcceptPermissions(preferences.autoAcceptPermissions)
     }
 
-    LaunchedEffect(selectedRuntime?.id, workspaceState.workspaces, chatState.sessionId) {
+    LaunchedEffect(
+        selectedRuntime?.id,
+        workspaceState.workspaces,
+        chatState.sessionId,
+        chatState.selectedWorkspacePath,
+    ) {
         if (chatState.sessionId != null) return@LaunchedEffect
         val currentPath = chatState.selectedWorkspacePath
         val available = workspaceState.workspaces
@@ -683,8 +819,8 @@ fun AndCodeApp(
         onChatDeepLinkConsumed()
         val knownSession = app.catalogRepository.allSessions.value.firstOrNull { it.session.id == link.sessionId }
         val runtimeId = link.runtimeId ?: knownSession?.runtimeId
-        if (runtimeId != null && runtimeId != selectedRuntime?.id) {
-            app.runtimeRegistry.select(runtimeId)
+        if (runtimeId != null && (runtimeId != selectedRuntime?.id || runtimeId == LOCAL_RUNTIME_ID)) {
+            app.selectRuntime(runtimeId)
         }
         app.activityRepository.markSessionRead(link.sessionId)
         val title = knownSession?.session?.title?.takeIf(String::isNotBlank) ?: link.sessionId
@@ -764,7 +900,7 @@ fun AndCodeApp(
         val prompt = buildHandoffPrompt(chatState.messages)
         pendingHandoffPrompt = targetRuntimeId to prompt
         handoffReady = false
-        app.runtimeRegistry.select(targetRuntimeId)
+        app.selectRuntime(targetRuntimeId)
     }
 
     val startDestination = remember { if (app.settings.onboardingCompleted) ROUTE_CHAT else ROUTE_ONBOARDING }
@@ -797,15 +933,32 @@ fun AndCodeApp(
         }
     }
     val pendingDeletion by app.chatLifecycle.pendingDeletion.collectAsState()
+    val sessionPullRequests by app.pullRequestStatusRepository.sessionStatuses.collectAsState()
     val recentSessions =
-        remember(allSessions, activityState.activeSessionIds, activityState.completedSessionIds, pendingDeletion) {
+        remember(allSessions, activityState.activeSessionIds, activityState.completedSessionIds, pendingDeletion, sessionPullRequests) {
             drawerRecentSessions(
                 allSessions = allSessions,
                 activeSessionIds = activityState.activeSessionIds,
                 completedSessionIds = activityState.completedSessionIds,
                 pendingDeletion = pendingDeletion,
+                pullRequestStatuses = sessionPullRequests,
                 timeLabel = { epochMillis -> relativeTimeLabel(context, epochMillis) },
             )
+        }
+
+    // The chats the drawer is about to show. Their transcripts are scanned so a badge does not
+    // depend on the chat having been opened at least once. Keyed by identity and revision rather
+    // than by the list itself: a badge arriving rebuilds the list but must not restart the scan.
+    val discoverySessions =
+        remember(allSessions, recentSessions) {
+            val visibleIds = recentSessions.mapTo(HashSet()) { it.id }
+            allSessions.filter { it.session.id in visibleIds }
+        }
+    val discoveryKey =
+        remember(discoverySessions) {
+            discoverySessions.map { ref ->
+                "${ref.runtimeId}:${ref.session.id}:${ref.session.time.updated ?: ref.session.time.created}"
+            }
         }
 
     // Launcher shortcuts, re-published when the pinned chats or their titles change. Done here rather
@@ -876,19 +1029,90 @@ fun AndCodeApp(
     ) {
         // Nothing to open: a caller with no session would land the chat on a blank id.
         if (sessionId.isBlank()) return
-        if (runtimeId != null && runtimeId != selectedRuntime?.id) {
-            app.runtimeRegistry.select(runtimeId)
+        if (runtimeId != null && (runtimeId != selectedRuntime?.id || runtimeId == LOCAL_RUNTIME_ID)) {
+            app.selectRuntime(runtimeId)
         }
         app.activityRepository.markSessionRead(sessionId)
         pendingSession = sessionId to title
         navController.navigate(ROUTE_CHAT) { launchSingleTop = true }
     }
 
-    LaunchedEffect(drawerState.isOpen) {
-        if (drawerState.isOpen) keyboardController?.hide()
+    LaunchedEffect(drawerState.isOpen, discoveryKey, chatState.sessionId) {
+        if (!drawerState.isOpen) return@LaunchedEffect
+        keyboardController?.hide()
+        // A pull request merged or closed elsewhere since the last look should be current when the
+        // list with its badges appears.
+        app.pullRequestStatusRepository.refreshTrackedSessions()
+        // Chats never opened in this run have no remembered pull request yet; read their
+        // transcripts so the badges do not wait for the user to visit each one.
+        app.sessionPullRequestDiscovery.discover(discoverySessions, chatState.sessionId)
     }
 
     val drawerGesturesEnabled = currentRoute in DRAWER_ROOT_ROUTES
+    var importingFromTerminal by remember { mutableStateOf(false) }
+
+    // Brings in the Claude Code chats started in a terminal (opt-in in settings), then says how many
+    // came in per project and offers to switch when they all belong to one other project.
+    fun importFromTerminal() {
+        if (importingFromTerminal) return
+        importingFromTerminal = true
+        voiceScope.launch {
+            val imported =
+                try {
+                    // Reading transcripts and writing the session list are disk work.
+                    withContext(Dispatchers.IO) {
+                        app.claudeCodeTarget.importTerminalSessions()
+                    }.also { sessions ->
+                        if (sessions.isNotEmpty()) app.catalogRepository.refreshSessionsOnly()
+                    }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (error: Exception) {
+                    // A transcript folder the scan can't read must not take the app down.
+                    Log.w("AndCodeApp", "Importing terminal sessions failed", error)
+                    snackbarHostState?.showSnackbar(
+                        context.getString(
+                            R.string.operation_failed_generic,
+                            context.getString(R.string.drawer_import_from_terminal),
+                        ),
+                    )
+                    emptyList()
+                } finally {
+                    importingFromTerminal = false
+                }
+            if (imported.isEmpty()) {
+                snackbarHostState?.showSnackbar(context.getString(R.string.drawer_import_terminal_sessions_none))
+                return@launch
+            }
+            val projectCounts = summarizeImportedProjects(imported)
+            val breakdown =
+                projectCounts.joinToString(", ") { entry ->
+                    context.getString(R.string.drawer_import_terminal_sessions_project_count, entry.count, entry.displayName)
+                }
+            val message =
+                context.resources.getQuantityString(
+                    R.plurals.drawer_imported_terminal_sessions,
+                    imported.size,
+                    imported.size,
+                    breakdown,
+                )
+            val activeDir = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
+            val switchTargetDir = singleOtherImportedProject(projectCounts, activeDir)
+            val result =
+                snackbarHostState?.showSnackbar(
+                    message = message,
+                    actionLabel = switchTargetDir?.let { context.getString(R.string.drawer_import_terminal_sessions_switch) },
+                    duration = if (switchTargetDir != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                )
+            if (result == SnackbarResult.ActionPerformed && switchTargetDir != null) {
+                closeDrawer()
+                pendingSession = null
+                chatViewModel.newSession()
+                chatViewModel.selectWorkspace(switchTargetDir)
+                navController.navigate(ROUTE_CHAT) { launchSingleTop = true }
+            }
+        }
+    }
 
     AndCodeTheme(
         appTheme = AppTheme.fromKey(preferences.theme),
@@ -902,20 +1126,19 @@ fun AndCodeApp(
             LocalAgentBrowsing provides agentBrowsing,
         ) {
             ModalNavigationDrawer(
-                modifier =
-                    if (drawerGesturesEnabled) {
-                        Modifier.onlyAllowDrawerEdgeSwipe(drawerIsOpen = drawerState.isOpen)
-                    } else {
-                        Modifier
-                    },
                 drawerState = drawerState,
                 gesturesEnabled = drawerGesturesEnabled,
                 drawerContent = {
-                    ModalDrawerSheet {
+                    // Edge-to-edge: the window no longer shrinks for the keyboard, so the drawer pads for it
+                    // itself; otherwise its search field sits behind the keyboard.
+                    ModalDrawerSheet(modifier = Modifier.imePadding()) {
                         AppDrawerContent(
                             recentSessions = recentSessions,
                             inboxWaiting = inboxState.content.needsYou,
                             inboxRunning = inboxState.content.running.size,
+                            showImportFromTerminal = preferences.claudeImportTerminalSessionsEnabled,
+                            importingFromTerminal = importingFromTerminal,
+                            onImportFromTerminal = ::importFromTerminal,
                             workspaces = workspaceState.workspaces,
                             selectedWorkspacePath = chatState.selectedWorkspacePath,
                             onNewChat = {
@@ -937,8 +1160,11 @@ fun AndCodeApp(
                             onSelectAgent = { agent ->
                                 closeDrawer()
                                 if (agent.runtimeId != selectedRuntime?.id) {
-                                    app.runtimeRegistry.select(agent.runtimeId)
+                                    app.selectRuntime(agent.runtimeId)
                                     pendingSession = null
+                                } else if (agent.runtimeId == LOCAL_RUNTIME_ID) {
+                                    // A stopped local server is started again by choosing it.
+                                    app.selectRuntime(agent.runtimeId)
                                 }
                                 navController.navigate(ROUTE_CHAT) { launchSingleTop = true }
                             },
@@ -997,7 +1223,18 @@ fun AndCodeApp(
                 // background here every screen shows the window's static (dark) windowBackground
                 // instead of the selected theme's surface - most visible switching to Light.
                 Surface(
-                    modifier = Modifier.fillMaxSize(),
+                    // The edge-swipe limit sits on the content, not the drawer: the drawer's own drag
+                    // handler would otherwise see a swipe from the middle first (see DrawerGestures).
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (drawerGesturesEnabled) {
+                                    Modifier.onlyAllowDrawerEdgeSwipe(drawerIsOpen = drawerState.isOpen)
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     color = MaterialTheme.colorScheme.background,
                 ) {
                     NavHost(
@@ -1102,6 +1339,9 @@ fun AndCodeApp(
                         }
 
                         composable(ROUTE_CHAT) {
+                            // The folder the Terminal row opens in, and the one whose actions the panel lists.
+                            val actionsDirectory = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
+                            val actionsShown = actionsDirectory != null && projectActionsState.directory == actionsDirectory
                             ChatRoute(
                                 deps =
                                     ChatRouteDeps(
@@ -1180,8 +1420,59 @@ fun AndCodeApp(
                                         onOpenDrawer = { openDrawer() },
                                         importScope = voiceScope,
                                         onRenameChat = renameChat,
+                                        onStopVoice = ::stopVoiceInput,
+                                    ),
+                                tools =
+                                    ChatToolsProps(
+                                        state =
+                                            SessionToolsUiState(
+                                                runningPreviewTargets = runningPreviewTargets,
+                                                workspaceLabel = actionsDirectory,
+                                                isLocalRuntime = selectedRuntime?.kind == BackendKind.LOCAL,
+                                                // Only the rows of the project on screen: the list may still be
+                                                // the previous chat's until the panel's refresh has read this one.
+                                                projectActions = projectActionsState.actions.takeIf { actionsShown }.orEmpty(),
+                                                projectActionsMalformed = projectActionsState.projectFileMalformed && actionsShown,
+                                            ),
+                                        actions =
+                                            SessionToolsActions(
+                                                onOpenPreview = { target -> showPreview(target) },
+                                                onOpenFiles = {
+                                                    val matched =
+                                                        actionsDirectory?.let { path ->
+                                                            workspaceState.workspaces.firstOrNull { it.path == path }
+                                                                ?: WorkspaceRef(
+                                                                    id = path,
+                                                                    name = path.trimEnd('/').substringAfterLast('/').ifBlank { path },
+                                                                    path = path,
+                                                                )
+                                                        }
+                                                    if (matched != null) {
+                                                        selectedWorkspace = matched
+                                                        navController.navigate(WORKSPACE_DETAIL_ROUTE) { launchSingleTop = true }
+                                                    } else {
+                                                        navController.navigate(ROUTE_WORKSPACES) { launchSingleTop = true }
+                                                    }
+                                                },
+                                                onOpenBrowser = {
+                                                    collapseActivePreview()
+                                                    navController.navigate(guestBrowserRoute("")) { launchSingleTop = true }
+                                                },
+                                                onOpenTerminal = {
+                                                    navController.navigate(terminalRoute(actionsDirectory)) { launchSingleTop = true }
+                                                },
+                                                onRefreshPreviewAvailability = { previewProbeNonce += 1 },
+                                                onRefreshProjectActions = { projectActionsViewModel.refresh(actionsDirectory) },
+                                                onRunProjectAction = projectActionsViewModel::select,
+                                            ),
                                     ),
                             )
+                            ProjectActionsOverlay(state = projectActionsState, viewModel = projectActionsViewModel)
+                            LaunchedEffect(projectActionsState.terminalRequest) {
+                                val request = projectActionsState.terminalRequest ?: return@LaunchedEffect
+                                projectActionsViewModel.consumeTerminalRequest()
+                                navController.navigate(terminalRoute(request.directory, request.command)) { launchSingleTop = true }
+                            }
                         }
 
                         settingsNavGraph(
@@ -1364,6 +1655,62 @@ fun AndCodeApp(
                             is RuntimeState.Unavailable -> runtimeState.reason
                             is RuntimeState.Failed -> runtimeState.message
                         },
+                )
+            }
+
+            // A built-in MCP server that is off until the user agrees: asked once each, and never over
+            // onboarding, a crash report or another dialog.
+            val pendingMcpOptIn =
+                if (currentRoute != null &&
+                    currentRoute != ROUTE_ONBOARDING &&
+                    app.settings.onboardingCompleted &&
+                    lastCrash == null &&
+                    !showDiagnostics &&
+                    !showCloneDialog
+                ) {
+                    BuiltInMcpOptInCatalog.nextPendingPrompt(preferences)
+                } else {
+                    null
+                }
+            if (pendingMcpOptIn != null) {
+                AlertDialog(
+                    onDismissRequest = { app.preferences.markMcpOptInPrompted(pendingMcpOptIn.id) },
+                    title = { Text(stringResource(pendingMcpOptIn.titleRes)) },
+                    text = { Text(stringResource(pendingMcpOptIn.descriptionRes)) },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                pendingMcpOptIn.setEnabled(app.preferences, true)
+                                app.preferences.markMcpOptInPrompted(pendingMcpOptIn.id)
+                            },
+                        ) {
+                            Text(stringResource(R.string.mcp_opt_in_enable))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { app.preferences.markMcpOptInPrompted(pendingMcpOptIn.id) }) {
+                            Text(stringResource(R.string.mcp_opt_in_keep_off))
+                        }
+                    },
+                )
+            }
+
+            if (showAndroidControlSetup) {
+                AndroidControlSetupSheet(
+                    status = rememberAndroidControlStatus(),
+                    onOpenAccessibility = {
+                        showAndroidControlSetup = false
+                        runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    },
+                    onOpenNotificationAccess = {
+                        showAndroidControlSetup = false
+                        runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                    },
+                    onOpenAdb = {
+                        showAndroidControlSetup = false
+                        navController.navigate(LOCAL_RUNTIME_MANAGEMENT_ROUTE) { launchSingleTop = true }
+                    },
+                    onDismiss = { showAndroidControlSetup = false },
                 )
             }
         }

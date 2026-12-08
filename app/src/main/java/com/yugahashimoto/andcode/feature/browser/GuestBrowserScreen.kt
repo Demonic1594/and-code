@@ -72,6 +72,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.yugahashimoto.andcode.BuildConfig
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.UrlLauncher
+import com.yugahashimoto.andcode.data.browser.GuestBrowserLastUrl
 import com.yugahashimoto.andcode.feature.browser.devtools.AndroidDevToolsMessages
 import com.yugahashimoto.andcode.feature.browser.devtools.DevToolsBridge
 import com.yugahashimoto.andcode.feature.browser.devtools.DevToolsPanel
@@ -114,6 +115,10 @@ internal fun GuestBrowserScreen(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val linkCopied = stringResource(R.string.guest_browser_link_copied)
+    val lastUrl = remember(context) { GuestBrowserLastUrl.create(context) }
+    // An explicit URL (agent `browser_show`, a preview handoff) wins; otherwise resume the page the
+    // user was last on instead of opening blank.
+    val startUrl = remember(initialUrl, lastUrl) { initialUrl.ifBlank { lastUrl.load().orEmpty() } }
     // A handed-over page keeps its page agent's bridge: its document already reports to that one.
     val bridge =
         remember {
@@ -121,7 +126,7 @@ internal fun GuestBrowserScreen(
         }
     val problems by bridge.store.problems.collectAsState()
 
-    var currentUrl by rememberSaveable { mutableStateOf(agentPage?.view?.url ?: initialUrl) }
+    var currentUrl by rememberSaveable { mutableStateOf(agentPage?.view?.url ?: startUrl) }
     var title by remember { mutableStateOf(agentPage?.view?.title.orEmpty()) }
     var progress by remember { mutableIntStateOf(0) }
     var canGoBack by remember { mutableStateOf(agentPage?.view?.canGoBack() == true) }
@@ -132,7 +137,7 @@ internal fun GuestBrowserScreen(
     // The page's WebView across the deaths of its renderer: gone until Reload builds a fresh one.
     // A handed-over page is loaded already: it is shown as it is, never loaded again.
     var recovery by remember {
-        val first = if (agentPage != null) "" else initialUrl.takeIf { it.isNotBlank() }?.let(::normalizeBrowserUrl).orEmpty()
+        val first = if (agentPage != null) "" else startUrl.takeIf { it.isNotBlank() }?.let(::normalizeBrowserUrl).orEmpty()
         mutableStateOf(WebPageRecovery(firstLoad = first))
     }
     // The start screen gives way to the first page that loads, whoever loads it (the agent may).
@@ -152,7 +157,7 @@ internal fun GuestBrowserScreen(
     var findOpen by rememberSaveable { mutableStateOf(false) }
     var findQuery by rememberSaveable { mutableStateOf("") }
     var findMatch by remember { mutableStateOf(FindMatch()) }
-    var editingAddress by rememberSaveable { mutableStateOf(initialUrl.isBlank() && agentPage == null) }
+    var editingAddress by rememberSaveable { mutableStateOf(startUrl.isBlank() && agentPage == null) }
     var devToolsOpen by rememberSaveable { mutableStateOf(false) }
     var devToolsHeight by remember { mutableStateOf<Dp?>(null) }
     val loading = progress in 1..99
@@ -307,6 +312,7 @@ internal fun GuestBrowserScreen(
                                                     },
                                                     onNavigationStateChange = { url, back, forward ->
                                                         if (!editingAddress) currentUrl = url
+                                                        lastUrl.save(url)
                                                         canGoBack = back
                                                         canGoForward = forward
                                                     },
@@ -449,8 +455,9 @@ internal fun GuestBrowserScreen(
 internal fun GuestBrowserHandoffBanner(
     onHandBack: () -> Unit,
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,

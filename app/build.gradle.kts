@@ -138,8 +138,8 @@ android {
         applicationId = "com.yugahashimoto.andcode"
         minSdk = 26
         targetSdk = 35
-        versionCode = 69
-        versionName = "1.2.30"
+        versionCode = 73
+        versionName = "1.2.42"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         // Added to the bundled runtime manifest's port when a runtime is installed. Loopback is
         // shared by every app on the device, so a debug build installed next to a release (see
@@ -228,6 +228,14 @@ android {
             // android.util.Log is a stub on the unit test classpath and throws on every call.
             // Returning defaults instead lets tests exercise code that logs on its error paths.
             isReturnDefaultValues = true
+            // ClaudePermissionHookScriptTest runs a guest script from the assets: without this input,
+            // Gradle would keep an earlier result after the script changes.
+            all { test ->
+                test.inputs
+                    .dir("src/main/assets/scripts")
+                    .withPropertyName("guestScripts")
+                    .withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+            }
         }
     }
     lint {

@@ -231,21 +231,27 @@ fi
 
 # Auto-allow remembered rules without waking the UI.
 if [ -f "$ALWAYS" ]; then
-  CMD=$(printf '%s' "$TOOL_INPUT" | jq -r 'if type == "object" then .command // empty else empty end' 2>/dev/null || true)
+  CMD=$(printf '%s' "$TOOL_INPUT" | jq -r 'if type == "object" and (.command | type) == "string" then .command else empty end' 2>/dev/null || true)
   # Absent or null only: an explicit "command": "" is a command (an empty one), as on the app side.
-  NO_CMD=$(printf '%s' "$TOOL_INPUT" | jq -r 'if type == "object" and .command != null then "no" else "yes" end' 2>/dev/null || echo yes)
+  # A command that is not text ("bad") matches no rule: what it would run cannot be compared.
+  NO_CMD=$(printf '%s' "$TOOL_INPUT" | jq -r 'if type != "object" or .command == null then "yes" elif (.command | type) == "string" then "no" else "bad" end' 2>/dev/null || echo yes)
   # Same rules as ShellCommandRules on the app side: a call without a command matches a tool-wide
   # rule; a command matches only a rule naming its first words exactly, and never when it chains,
   # pipes, substitutes or redirects, or starts with a program that runs other code (bash -c ...).
   MATCH=$(jq -r --arg t "$TOOL_NAME" --arg c "$CMD" --arg n "$NO_CMD" --arg d "$CWD" '
-    def words: [splits("\\s+")] | map(select(length > 0));
+    # ASCII whitespace only, like the app side: a plain \\s here also splits on Unicode spaces, which
+    # the shell keeps inside a word. (The shell itself splits only on space and tab; a command split
+    # here on a vertical tab or form feed names a program that does not exist there.)
+    def words: [splits("[ \\t\\n\\r\\x0b\\x0c]+")] | map(select(length > 0));
     # Same as ClaudePermissionBridge.appliesIn: no project means everywhere; otherwise the call must
     # run in that directory or one inside it.
     ($d | sub("/+$"; "")) as $dir |
     def inproject: (.project // "") as $p | $p == "" or ($dir | startswith("/")) and (($dir | split("/") | index("..")) == null) and ($dir == $p or ($dir | startswith($p + "/")));
     def wrappers: ["bash", "sh", "zsh", "dash", "ash", "ksh", "fish", "busybox", "env", "xargs", "sudo",
       "su", "doas", "eval", "exec", "command", "time", "nohup", "timeout", "nice", "setsid", "stdbuf",
-      "python", "node", "nodejs", "npx", "bun", "deno", "perl", "ruby", "php", "lua", "awk", "gawk"];
+      "python", "node", "nodejs", "npx", "bun", "deno", "perl", "ruby", "php", "lua", "awk", "gawk",
+      "builtin", "coproc", "source", "watch", "flock", "ionice", "chrt", "taskset", "chroot", "unshare",
+      "nsenter", "runuser", "script", "strace", "proot", "pypy", "tclsh"];
     def runsother: test("[=\"\u0027]") or (split("/") | last // "" | sub("[-.0-9]+$"; "") | IN(wrappers[]));
     ($c | test("[;&|`$<>()!\\\\\n\r]")) as $unsafe |
     (($c | words)[0] // "") as $first |
@@ -260,6 +266,7 @@ if [ -f "$ALWAYS" ]; then
     (.commandPrefix // "") as $p |
     if coversserver then "yes:" + .toolName
     elif $n == "yes" then (if $p == "" then "yes:" else empty end)
+    elif $n == "bad" then empty
     elif $unsafe or ($first | runsother) or ($p | words | length) == 0 then empty
     else ($p | words) as $r | ($c | words) as $w |
       if ($w | length) >= ($r | length) and $w[0:($r | length)] == $r then "yes:" + ($r | join(" ")) else empty end
@@ -288,14 +295,21 @@ if [ -z "$ANDROID_SESSION" ]; then
 fi
 
 # The command is what runs, so the label always shows it: a description alone is the agent's own
-# words and could say anything.
+# words and could say anything. A call without one shows what it acts on: the file it changes (Edit,
+# Write, NotebookEdit), the URL it fetches (WebFetch), or where and what it searches (a Grep or Glob
+# asks when its path is outside the project, so the path goes before the pattern); the description
+# only for a tool with none of those. Empty and non-text values are skipped rather than shown as a
+# blank or as raw JSON.
 LABEL="$TOOL_NAME"
-DESC=$(printf '%s' "$TOOL_INPUT" | jq -r '.description // empty' 2>/dev/null || true)
-SHOWN_CMD=$(printf '%s' "$TOOL_INPUT" | jq -r '.command // empty' 2>/dev/null || true)
+DESC=$(printf '%s' "$TOOL_INPUT" | jq -r 'if type == "object" then .description | strings | select(length > 0) else empty end' 2>/dev/null || true)
+SHOWN_CMD=$(printf '%s' "$TOOL_INPUT" | jq -r 'if type == "object" then .command | strings | select(length > 0) else empty end' 2>/dev/null || true)
+TARGET=$(printf '%s' "$TOOL_INPUT" | jq -r 'if type == "object" then first(.file_path, .notebook_path, .url, .path, .pattern | strings | select(length > 0)) // empty else empty end' 2>/dev/null || true)
 if [ -n "$DESC" ] && [ -n "$SHOWN_CMD" ]; then
   LABEL="$TOOL_NAME: $DESC — $SHOWN_CMD"
 elif [ -n "$SHOWN_CMD" ]; then
   LABEL="$TOOL_NAME: $SHOWN_CMD"
+elif [ -n "$TARGET" ]; then
+  LABEL="$TOOL_NAME: $TARGET"
 elif [ -n "$DESC" ]; then
   LABEL="$TOOL_NAME: $DESC"
 fi

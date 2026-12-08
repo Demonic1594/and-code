@@ -13,25 +13,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,7 +39,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,8 +50,9 @@ import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.ui.ViewModelFactory
 import com.yugahashimoto.andcode.ui.components.StatusChip
+import com.yugahashimoto.andcode.ui.theme.CodeFontFamily
+import com.yugahashimoto.andcode.ui.theme.Spacing
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun McpScreen(
     registry: RuntimeRegistry,
@@ -80,21 +76,13 @@ fun McpScreen(
         )
     val state by viewModel.state.collectAsState()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.mcp_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.nav_back))
-                    }
-                },
-                actions = {
-                    IconButton(onClick = viewModel::refresh) {
-                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.refresh))
-                    }
-                },
-            )
+    SettingsScaffold(
+        title = stringResource(R.string.mcp_title),
+        onBack = onBack,
+        actions = {
+            IconButton(onClick = viewModel::refresh) {
+                Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.refresh))
+            }
         },
         floatingActionButton = {
             FloatingActionButton(onClick = { viewModel.showAddDialog() }) {
@@ -116,9 +104,9 @@ fun McpScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding =
                     PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = padding.calculateTopPadding() + 8.dp,
+                        start = Spacing.lg,
+                        end = Spacing.lg,
+                        top = padding.calculateTopPadding() + Spacing.sm,
                         bottom = padding.calculateBottomPadding() + 88.dp,
                     ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -230,11 +218,11 @@ private fun McpServerCard(
                 )
             }
             server.url?.let {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(Spacing.xs))
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             server.command?.let {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(Spacing.xs))
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (server.tools.isNotEmpty()) {
@@ -246,7 +234,7 @@ private fun McpServerCard(
                 )
             }
             server.error?.let {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(Spacing.xs))
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             server.missingProgram?.let { program ->
@@ -262,7 +250,7 @@ private fun McpServerCard(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 // An agent that always connects to what it is configured with has nothing to toggle;
                 // it offers removal instead, so the label matches what the button really does.
                 if (supportsOAuth && server.status == "needs_auth") {
@@ -276,7 +264,7 @@ private fun McpServerCard(
                             contentDescription = stringResource(R.string.cd_disconnect),
                             modifier = Modifier.size(16.dp),
                         )
-                        Spacer(Modifier.size(4.dp))
+                        Spacer(Modifier.size(Spacing.xs))
                         Text(stringResource(R.string.mcp_remove_server))
                     }
                 } else if (isConnected) {
@@ -286,13 +274,13 @@ private fun McpServerCard(
                             contentDescription = stringResource(R.string.cd_disconnect),
                             modifier = Modifier.size(16.dp),
                         )
-                        Spacer(Modifier.size(4.dp))
+                        Spacer(Modifier.size(Spacing.xs))
                         Text(stringResource(R.string.mcp_disconnect))
                     }
                 } else {
                     OutlinedButton(onClick = onConnect) {
                         Icon(Icons.Default.Link, contentDescription = stringResource(R.string.cd_connect), modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.size(4.dp))
+                        Spacer(Modifier.size(Spacing.xs))
                         Text(stringResource(R.string.mcp_connect))
                     }
                 }
@@ -395,7 +383,7 @@ private fun McpSuggestionCard(
                 Text(
                     suggestion.url ?: suggestion.command.orEmpty(),
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = CodeFontFamily,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

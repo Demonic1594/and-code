@@ -17,12 +17,25 @@ interface OpenCodeApi {
 
     suspend fun sessions(directory: String? = null): List<OpenCodeSession>
 
+    /**
+     * The sessions of the project rooted at [directory], including chats started in its subfolders.
+     * [sessions] matches [directory] exactly (issue #458); this is the project-wide listing. The
+     * default keeps the exact listing, which is enough for V2 because its unscoped [sessions]
+     * already returns every project.
+     */
+    suspend fun projectSessions(directory: String): List<OpenCodeSession> = sessions(directory)
+
     suspend fun session(sessionId: String): OpenCodeSession
 
     suspend fun createSession(
         title: String? = null,
         directory: String? = null,
     ): OpenCodeSession
+
+    suspend fun forkSession(
+        sessionId: String,
+        messageId: String? = null,
+    ): OpenCodeSession = throw UnsupportedOperationException("Session fork is not supported by this API")
 
     suspend fun messages(sessionId: String): List<OpenCodeMessage>
 
@@ -152,9 +165,17 @@ interface OpenCodeApi {
         directory: String? = null,
     ): OpenCodeSession
 
-    /** The archived counterpart of [sessions]. */
+    /**
+     * Archived sessions, the counterpart of the active lists: of [projectSessions] when [directory]
+     * is given (the project rooted there, chats in its subfolders included) and of the unscoped
+     * [sessions] when it is null. A server without an archive has none.
+     */
     suspend fun archivedSessions(directory: String? = null): List<OpenCodeSession> = emptyList()
 
+    /**
+     * Brings an archived session back to the active lists. Throws [UnsupportedOperationException]
+     * where the server can archive but never clear the mark, so callers can offer delete alone.
+     */
     suspend fun unarchiveSession(
         sessionId: String,
         directory: String? = null,

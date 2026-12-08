@@ -51,6 +51,8 @@ class ConnectionQualityMonitor(
      * spans a full second of real time.
      */
     private val clockNanos: () -> Long = System::nanoTime,
+    /** Returns true on metered (cellular) networks so probes back off to conserve mobile data. */
+    private val isMeteredNetwork: () -> Boolean = { false },
 ) {
     private val _quality = MutableStateFlow(ConnectionQuality())
     val quality: StateFlow<ConnectionQuality> = _quality.asStateFlow()
@@ -69,13 +71,24 @@ class ConnectionQualityMonitor(
             while (isActive) {
                 awaitForeground()
                 probe(healthCheck)
-                delay(MONITOR_INTERVAL_MS)
+                val intervalMs = if (isMeteredNetwork()) METERED_MONITOR_INTERVAL_MS else MONITOR_INTERVAL_MS
+                delay(intervalMs)
             }
         }
     }
 
     fun recordStreamToken() {
         recordStreamTokens(1)
+    }
+
+    /**
+     * Records one streamed delta of [text], counted by an estimate of the tokens it holds. A server
+     * sends many tokens in one delta (OpenCode batches 20 to 50 into each), and the event stream
+     * folds several deltas into one event, so counting events or chunks shows a small fraction of
+     * the real speed.
+     */
+    fun recordStreamText(text: String) {
+        recordStreamTokens(estimateTokens(text))
     }
 
     /**
@@ -184,7 +197,24 @@ class ConnectionQualityMonitor(
     }
 
     companion object {
+        /**
+         * Roughly how many tokens [text] holds, without the model's tokenizer: about four
+         * characters of Latin script per token, and one per character of other scripts (CJK text
+         * runs close to a token per character). Good enough for a speed readout, not for billing.
+         */
+        internal fun estimateTokens(text: String): Int {
+            if (text.isEmpty()) return 0
+            var latin = 0
+            var other = 0
+            text.forEach { char -> if (char.code < LATIN_LIMIT) latin++ else other++ }
+            val estimate = (latin + CHARS_PER_LATIN_TOKEN - 1) / CHARS_PER_LATIN_TOKEN + other
+            return estimate.coerceAtLeast(1)
+        }
+
+        private const val LATIN_LIMIT = 0x0250
+        private const val CHARS_PER_LATIN_TOKEN = 4
         private const val MONITOR_INTERVAL_MS = 30_000L
+        private const val METERED_MONITOR_INTERVAL_MS = 120_000L
         private const val DEFAULT_SMOOTHING_FACTOR = 0.3
         private const val TOKEN_RATE_WINDOW_SECONDS = 1.0
 

@@ -32,6 +32,8 @@ data class CodeViewerUiState(
     val editError: String? = null,
     /** Bumped on each successful save so the screen can confirm it once. */
     val savedCount: Int = 0,
+    /** Bumped on each failure to start editing or to save, even one with the same message as the last. */
+    val editFailureCount: Int = 0,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
 ) {
@@ -156,7 +158,13 @@ class CodeViewerViewModel(
                     }
                 }.onFailure { error ->
                     if (error is CancellationException) throw error
-                    mutableState.update { it.copy(isPreparingEdit = false, editError = failureMessage(error)) }
+                    mutableState.update {
+                        it.copy(
+                            isPreparingEdit = false,
+                            editError = failureMessage(error),
+                            editFailureCount = it.editFailureCount + 1,
+                        )
+                    }
                 }
         }
     }
@@ -255,7 +263,13 @@ class CodeViewerViewModel(
                     }
                 }.onFailure { error ->
                     if (error is CancellationException) throw error
-                    mutableState.update { it.copy(isSaving = false, editError = failureMessage(error)) }
+                    mutableState.update {
+                        it.copy(
+                            isSaving = false,
+                            editError = failureMessage(error),
+                            editFailureCount = it.editFailureCount + 1,
+                        )
+                    }
                 }
         }
     }

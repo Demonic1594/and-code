@@ -9,6 +9,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.nio.file.Files
 
 class LocalRuntimeEnvironmentActivationTest {
@@ -234,6 +235,147 @@ class LocalRuntimeEnvironmentActivationTest {
         assertFalse(Files.readSymbolicLink(executable.toPath()).isAbsolute)
         assertEquals("binary", executable.readText())
         assertTrue(active.resolve(".internal-symlinks-relative").isFile)
+    }
+
+    @Test
+    fun `activation keeps what a link in the old environment points to`() {
+        val root = temporaryFolder.newFolder("runtime-old-link")
+        val active = root.resolve("environment")
+        val staging = root.resolve("environment.staging").apply { mkdirs() }
+        val storage = temporaryFolder.newFolder("device-storage-old").apply { resolve("photo.jpg").writeText("photo") }
+        linkIntoRootHome(active, storage)
+
+        activateRuntimeEnvironment(active, staging, root.resolve("environment.rollback"), finalizeActivation = {})
+
+        assertEquals("photo", storage.resolve("photo.jpg").readText())
+        assertFalse(root.resolve("environment.rollback").exists())
+    }
+
+    @Test
+    fun `a failed activation keeps what a link in the new environment points to`() {
+        val root = temporaryFolder.newFolder("runtime-new-link")
+        val active = root.resolve("environment").apply { mkdirs() }
+        val staging = root.resolve("environment.staging")
+        val storage = temporaryFolder.newFolder("device-storage-new").apply { resolve("photo.jpg").writeText("photo") }
+        linkIntoRootHome(staging, storage)
+
+        runCatching {
+            activateRuntimeEnvironment(
+                active = active,
+                staging = staging,
+                rollback = root.resolve("environment.rollback"),
+                finalizeActivation = { error("metadata finalization failed") },
+            )
+        }
+
+        assertEquals("photo", storage.resolve("photo.jpg").readText())
+    }
+
+    @Test
+    fun `deleting a tree removes a link at its root without touching the target`() {
+        val storage = temporaryFolder.newFolder("device-storage-root").apply { resolve("photo.jpg").writeText("photo") }
+        val link = temporaryFolder.root.resolve("linked-tree")
+        Files.createSymbolicLink(link.toPath(), storage.toPath())
+
+        assertTrue(GuestFiles.deleteTree(link))
+
+        assertFalse(Files.isSymbolicLink(link.toPath()))
+        assertEquals("photo", storage.resolve("photo.jpg").readText())
+    }
+
+    @Test
+    fun `deleting a tree removes an empty directory that cannot be opened`() {
+        val tree = temporaryFolder.newFolder("tree-with-mount-point")
+        val mountPoint = tree.resolve("rootfs/proc").apply { mkdirs() }
+        mountPoint.setReadable(false, false)
+        mountPoint.setExecutable(false, false)
+        try {
+            assumeTrue("the platform still lets this user open the directory", !mountPoint.canRead())
+
+            assertTrue(GuestFiles.deleteTree(tree))
+
+            assertFalse(tree.exists())
+        } finally {
+            mountPoint.setReadable(true, false)
+            mountPoint.setExecutable(true, false)
+        }
+    }
+
+    @Test
+    fun `fresh rootfs setup creates tmp and sets mode 01777 with sticky bit`() {
+        val rootfs = temporaryFolder.newFolder("fresh-rootfs")
+        val chmodCalls = mutableListOf<Pair<File, Int>>()
+
+        configureBaseRootfsLayout(rootfs) { path, mode ->
+            chmodCalls += path to mode
+        }
+
+        val tmpDir = File(rootfs, "tmp")
+        assertTrue(tmpDir.isDirectory)
+        assertEquals(listOf(tmpDir to 0b1_111_111_111), chmodCalls)
+        assertEquals(1023, chmodCalls.single().second)
+    }
+
+    @Test
+    fun `activation creates missing rootfs tmp and sets mode 01777 on guest rootfs directories`() {
+        val root = temporaryFolder.newFolder("runtime-tmp-sticky")
+        val active = root.resolve("environment")
+        val staging = root.resolve("environment.staging").apply { mkdirs() }
+        staging.resolve("rootfs").mkdirs()
+        staging.resolve("antigravity-rootfs").mkdirs()
+        val chmodCalls = mutableListOf<Pair<File, Int>>()
+
+        activateRuntimeEnvironment(
+            active = active,
+            staging = staging,
+            rollback = root.resolve("environment.rollback"),
+            chmod = { path, mode -> chmodCalls += path to mode },
+            finalizeActivation = {},
+        )
+
+        val expectedTmpDirs =
+            listOf(
+                File(active, "rootfs/tmp"),
+                File(active, "antigravity-rootfs/tmp"),
+            )
+        expectedTmpDirs.forEach { assertTrue(it.isDirectory) }
+        assertEquals(expectedTmpDirs.map { it to 0b1_111_111_111 }, chmodCalls)
+    }
+
+    @Test
+    fun `existing environment repair reapplies mode 01777 to pre-existing tmp directory`() {
+        val active = temporaryFolder.newFolder("existing-environment")
+        val existingTmp = active.resolve("rootfs/tmp").apply { mkdirs() }
+        val chmodCalls = mutableListOf<Pair<File, Int>>()
+
+        ensureEnvironmentGuestTmpDirectories(active) { path, mode ->
+            chmodCalls += path to mode
+        }
+
+        assertEquals(listOf(existingTmp to 0b1_111_111_111), chmodCalls)
+    }
+
+    @Test
+    fun `ensureGuestTmpDirectory handles chmod LinkageError gracefully`() {
+        val rootfs = temporaryFolder.newFolder("fallback-rootfs")
+
+        ensureGuestTmpDirectory(rootfs) { _, _ ->
+            throw LinkageError("android.system.Os unavailable on host JVM")
+        }
+
+        val tmpDir = File(rootfs, "tmp")
+        assertTrue(tmpDir.isDirectory)
+        assertTrue(tmpDir.canRead())
+        assertTrue(tmpDir.canWrite())
+        assertTrue(tmpDir.canExecute())
+    }
+
+    private fun linkIntoRootHome(
+        environment: java.io.File,
+        target: java.io.File,
+    ) {
+        val home = environment.resolve("rootfs/root").apply { mkdirs() }
+        Files.createSymbolicLink(home.resolve("storage").toPath(), target.toPath())
     }
 
     private fun metadata(version: String) =

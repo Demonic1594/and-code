@@ -149,8 +149,18 @@ fun CodeViewerScreen(
         }
     }
 
-    LaunchedEffect(state.savedCount) { if (state.savedCount > 0) haptics.perform(HapticEvent.CONFIRM) }
-    LaunchedEffect(state.editError) { if (state.editError != null) haptics.perform(HapticEvent.REJECT) }
+    // Each save and failure buzzes once. What was already handled survives rotation (the view model
+    // keeps its counts), so recreating the screen does not replay the last one.
+    var handledSaves by rememberSaveable { mutableIntStateOf(state.savedCount) }
+    var handledFailures by rememberSaveable { mutableIntStateOf(state.editFailureCount) }
+    LaunchedEffect(state.savedCount) {
+        if (state.savedCount > handledSaves) haptics.perform(HapticEvent.CONFIRM)
+        handledSaves = state.savedCount
+    }
+    LaunchedEffect(state.editFailureCount) {
+        if (state.editFailureCount > handledFailures) haptics.perform(HapticEvent.REJECT)
+        handledFailures = state.editFailureCount
+    }
     LaunchedEffect(findOpen) { if (findOpen) runCatching { findFocus.requestFocus() } }
 
     fun edit(next: TextFieldValue) {

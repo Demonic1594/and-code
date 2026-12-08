@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,6 +35,8 @@ import androidx.compose.ui.semantics.stateDescription
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.feature.chat.PermissionCard
 import com.yugahashimoto.andcode.runtime.PermissionResponse
+import com.yugahashimoto.andcode.ui.components.HapticEvent
+import com.yugahashimoto.andcode.ui.components.rememberHaptics
 import com.yugahashimoto.andcode.ui.theme.LocalThemeColors
 import com.yugahashimoto.andcode.ui.theme.Spacing
 
@@ -58,6 +61,8 @@ fun InboxScreen(
     onBack: () -> Unit,
 ) {
     val content = state.content
+    // Answering and replying here buzz as they do in the chat itself.
+    val haptics = rememberHaptics()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     LaunchedEffect(state.failure) {
@@ -75,6 +80,8 @@ fun InboxScreen(
     }
 
     Scaffold(
+        // The window is drawn edge-to-edge (MainActivity), so it no longer shrinks for the keyboard.
+        modifier = Modifier.imePadding(),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.inbox_title)) },
@@ -126,7 +133,12 @@ fun InboxScreen(
                         ) {
                             PermissionCard(
                                 permission = approval.request,
-                                onPermission = { _, response, remember -> onRespond(approval, response, remember) },
+                                onPermission = { _, response, remember ->
+                                    haptics.perform(
+                                        if (response == PermissionResponse.REJECT) HapticEvent.REJECT else HapticEvent.CONFIRM,
+                                    )
+                                    onRespond(approval, response, remember)
+                                },
                             )
                             if (busy) BusyOverlay()
                         }
@@ -162,7 +174,10 @@ fun InboxScreen(
                         sending = chat.sessionId in state.busyIds,
                         replyFailed = state.failure == InboxFailure.REPLY,
                         onOpen = { onOpen(chat) },
-                        onReply = { text -> onReply(chat, text) },
+                        onReply = { text ->
+                            haptics.perform(HapticEvent.CONFIRM)
+                            onReply(chat, text)
+                        },
                         onMarkRead = { onMarkRead(chat) },
                         modifier = Modifier.animateItem(),
                     )

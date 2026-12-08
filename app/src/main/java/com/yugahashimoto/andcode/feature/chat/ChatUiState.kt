@@ -45,6 +45,8 @@ sealed interface ChatPart {
          * display; empty for any other tool.
          */
         val filePaths: List<String> = emptyList(),
+        /** Set when this tool call ran a subagent, so the transcript draws it as a subagent card. */
+        val subagent: SubagentMeta? = null,
     ) : ChatPart
 
     data class Patch(override val id: String, val files: List<String>, val messageId: String) : ChatPart
@@ -152,6 +154,7 @@ internal fun attachmentIndexForPreview(
 data class ParentSessionRef(
     val id: String,
     val title: String = "",
+    val directory: String? = null,
 )
 
 data class ChatUiState(
@@ -180,6 +183,11 @@ data class ChatUiState(
     val sessionTitle: String = "",
     /** Non-null while the open session is a subagent session spawned by [ParentSessionRef.id]. */
     val parentSession: ParentSessionRef? = null,
+    /**
+     * True while viewing a read-only subagent transcript (such as a Codex subagent thread whose
+     * lifecycle is owned by its parent agent). Hides the composer and rejects sends/edits.
+     */
+    val isReadOnly: Boolean = false,
     val messages: List<ChatMessage> = emptyList(),
     val permissions: List<PermissionRequest> = emptyList(),
     val pendingQuestions: List<PendingQuestionUi> = emptyList(),

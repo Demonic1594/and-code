@@ -25,6 +25,12 @@
     <string name="stop_run">停止</string>
     <string name="thinking">思考中…</string>
     <string name="chat_reconnecting">与运行时的连接已中断，正在重新连接…</string>
+    <string name="chat_welcome_title">我们要做什么？</string>
+    <string name="chat_welcome_subtitle">询问代码、修复错误，或开始新的工作。</string>
+    <string name="chat_suggest_explain">解释这个项目的结构</string>
+    <string name="chat_suggest_fix">找到并修复一个错误</string>
+    <string name="chat_suggest_tests">为我修改的代码编写测试</string>
+    <string name="chat_suggest_review">审查我未提交的更改</string>
     <string name="processing">处理中…</string>
     <string name="permission_required">需要批准</string>
     <string name="permission_show_all">显示全部</string>
@@ -121,6 +127,7 @@
     <string name="notification_complete_body">聊天 %1$s 处于空闲状态</string>
     <string name="permission_chat_confirmation">此对话正在等待你的批准。请选择允许该智能体执行的操作：</string>
     <string name="permission_response_not_applied">OpenCode 无法应用该批准响应</string>
+    <string name="permission_response_failed">该智能体无法应用此权限响应。</string>
     <string name="notification_error_title">运行错误</string>
     <string name="notification_error_body">会话失败</string>
     <string name="chat_stall_title">本次运行已无响应</string>
@@ -415,6 +422,15 @@
     <string name="drawer_projects_title">项目</string>
     <string name="drawer_agents_title">智能体</string>
     <string name="drawer_add_project">添加项目</string>
+    <string name="cd_search_projects">搜索项目</string>
+    <string name="drawer_project_search_hint">搜索项目</string>
+    <string name="drawer_search_more">仅显示前 %1$d 个聊天。继续输入以缩小范围。</string>
+    <string name="drawer_pin_session">固定</string>
+    <string name="drawer_unpin_session">取消固定</string>
+    <string name="drawer_chat_deleted">聊天已删除</string>
+    <string name="drawer_chat_archived">聊天已归档</string>
+    <string name="drawer_undo">撤销</string>
+    <string name="drawer_rename_failed">无法重命名聊天</string>
     <string name="drawer_time_just_now">刚刚</string>
     <plurals name="drawer_time_minutes_ago">
         <item quantity="other">%1$d 分钟前</item>
@@ -427,6 +443,10 @@
     </plurals>
 
     <string name="chat_home_title">聊天</string>
+    <string name="chat_status_needs_approval">等待批准</string>
+    <string name="chat_status_running">运行中</string>
+    <string name="chat_status_connected">已连接</string>
+    <string name="chat_status_disconnected">未连接</string>
     <string name="chat_message_placeholder">发送消息…</string>
     <string name="chat_attach">附加文件</string>
     <string name="chat_remove_attachment">移除附件</string>
@@ -448,12 +468,6 @@
     <string name="run_settings_model_default">模型默认值</string>
     <string name="run_settings_section_agent">智能体</string>
     <string name="run_settings_section_thinking">思考级别</string>
-    <string name="chat_welcome_title">我们要做什么？</string>
-    <string name="chat_welcome_subtitle">询问代码、修复错误，或开始新的工作。</string>
-    <string name="chat_suggest_explain">解释这个项目的结构</string>
-    <string name="chat_suggest_fix">找到并修复一个错误</string>
-    <string name="chat_suggest_tests">为我修改的代码编写测试</string>
-    <string name="chat_suggest_review">审查我未提交的更改</string>
     <string name="notification_live_working">工作中…</string>
     <string name="notification_live_many">%1$d 个聊天正在运行</string>
     <string name="notification_channel_live">运行中的聊天</string>
@@ -475,6 +489,7 @@
     <string name="review_line_comment">评论此行</string>
     <string name="review_file_expanded">已展开</string>
     <string name="review_file_collapsed">已折叠</string>
+    <string name="chat_auto_accept_short">自动</string>
     <string name="chat_token_speed">%1$s tok/s</string>
     <string name="github_git_operations">GitHub Git 操作</string>
     <string name="github_not_connected">未连接</string>
@@ -511,13 +526,13 @@
 
     <string name="onboarding_welcome_title">欢迎使用 %1$s</string>
     <string name="onboarding_subtitle">编写、修复和理解代码。要开始使用，只需选择一种执行路径。</string>
+    <string name="onboarding_feature_agents">直接在手机上运行 Claude Code、Codex、OpenCode 或 Antigravity</string>
     <string name="onboarding_recommended_badge">推荐</string>
     <string name="onboarding_android_title">从此 Android 开始</string>
     <string name="onboarding_android_desc">在此设备上直接运行编码智能体。</string>
     <string name="onboarding_remote_title">连接到电脑或 Mac</string>
     <string name="onboarding_remote_desc">连接到现有的 OpenCode 服务器。</string>
     <string name="onboarding_switch_note">无论哪种方式，您都可以稍后添加其他选项并随时切换。</string>
-    <string name="onboarding_feature_agents">直接在手机上运行 Claude Code、Codex、OpenCode 或 Antigravity</string>
     <string name="onboarding_feature_review">审查每处改动，并把评论发回给代理</string>
     <string name="onboarding_feature_anywhere">在通知中批准、停止或回复</string>
     <string name="onboarding_primary_button_android">在 Android 上开始设置</string>
@@ -578,6 +593,7 @@
     <string name="legal_license_lgpl3">LGPL-3.0</string>
     <string name="legal_license_bsd3">BSD-3-Clause (libandroid-shmem)</string>
     <string name="legal_license_apache2">Apache 许可证 2.0</string>
+    <string name="legal_license_ofl">SIL 开放字体许可协议 1.1（JetBrains Mono）</string>
     <string name="section_appearance_settings">外观</string>
     <string name="theme_row">主题</string>
     <string name="theme_dialog_title">选择主题</string>
@@ -603,6 +619,39 @@
     <string name="send_behavior_interrupt">中断</string>
     <string name="send_behavior_queue">排队</string>
     <string name="enter_to_send_row">回车键发送消息</string>
+    <string name="agent_instructions_row">共享智能体规则</string>
+    <string name="agent_instructions_title">共享智能体规则</string>
+    <string name="agent_instructions_description">这些指令会同时提供给 OpenCode、Claude Code、Antigravity 和 Codex。将在下次启动智能体时生效。</string>
+    <string name="agent_instructions_label">你的指令</string>
+    <string name="agent_instructions_hint">例如：回答要简短，并在完成前运行测试。</string>
+    <string name="agent_instructions_save">保存</string>
+    <string name="agent_instructions_builtin_title">AndCode 内置上下文（只读）</string>
+    <string name="agent_instructions_saved">已保存。新规则将在下次启动智能体时生效。</string>
+    <string name="project_actions_malformed_title">无法读取操作文件</string>
+    <string name="project_actions_malformed_desc">请检查 .and-code/actions.json</string>
+    <string name="project_actions_trust_title">信任此项目的操作吗？</string>
+    <string name="project_actions_trust_body">这些命令来自 %2$s 中的 %1$s，而不是 AndCode。仅在信任此项目时运行。每当该文件发生变化，AndCode 都会再次询问。</string>
+    <string name="project_actions_trust_accept">信任并运行</string>
+    <string name="project_actions_trust_scroll_hint">请滚动到底部，阅读所有命令后再选择信任。</string>
+    <string name="project_actions_confirm_title">运行“%1$s”？</string>
+    <string name="project_actions_run">运行</string>
+    <string name="project_actions_running">正在运行…</string>
+    <string name="project_actions_stopped">已停止</string>
+    <string name="project_actions_exit_code">已退出，代码 %1$d</string>
+    <string name="project_actions_timed_out">已停止：运行超过 10 分钟的时间限制</string>
+    <string name="project_actions_not_installed">Linux 环境尚未安装</string>
+    <string name="project_actions_start_failed">无法启动：%1$s</string>
+    <string name="project_actions_no_output">无输出</string>
+    <string name="project_actions_truncated">仅保留输出的末尾部分。</string>
+    <string name="project_actions_stop">停止</string>
+    <string name="project_actions_close">关闭</string>
+    <string name="project_actions_settings_row">项目操作</string>
+    <string name="project_actions_settings_title">项目操作</string>
+    <string name="project_actions_settings_description">此处列出的命令会显示在每个本地项目聊天的工具面板中，并在其文件夹中运行。项目也可以在 %1$s 中以相同格式添加自己的操作。${project} 是文件夹名称，${path} 是其路径，二者已自动加引号。</string>
+    <string name="project_actions_settings_label">适用于所有项目的操作 (JSON)</string>
+    <string name="project_actions_settings_save">保存</string>
+    <string name="project_actions_settings_saved">已保存</string>
+    <string name="project_actions_settings_invalid">不是有效的操作列表</string>
 
     <string name="section_sessions_settings">会话</string>
     <string name="auto_archive_stale_row">自动归档不活跃的聊天</string>
@@ -697,6 +746,7 @@
     <string name="split_view">分栏</string>
     <string name="diff_stat">+%1$d / -%2$d</string>
     <string name="syntax_theme_row">语法高亮主题</string>
+    <string name="haptics_row">触感反馈</string>
     <string name="syntax_theme_dialog_title">选择语法主题</string>
     <string name="widget_quick_input_hint">发送消息…</string>
     <string name="model_visibility_row">显示的模型</string>
@@ -764,7 +814,6 @@
     <string name="cd_file_type">文件</string>
     <string name="cd_repository">仓库</string>
     <string name="cd_settings_section">设置分区</string>
-    <string name="cd_subagent_status">子代理状态</string>
     <string name="cd_toggle_password">切换密码可见性</string>
     <string name="cd_info">信息</string>
     <string name="cd_file">文件</string>
@@ -799,6 +848,16 @@
     <string name="terminal_server_stopped">已停止</string>
     <string name="cd_terminal_server_open">打开运行在端口 %1$d 上的应用</string>
     <string name="cd_terminal_server_stopped">端口 %1$d 已停止</string>
+    <string name="cd_terminal_select">选择文本</string>
+    <string name="cd_terminal_select_done">退出文本选择</string>
+    <string name="terminal_select_hint">选择要复制的文本</string>
+    <string name="cd_terminal_copy_all">复制全部输出</string>
+    <string name="cd_terminal_paste">粘贴</string>
+    <string name="terminal_line_copied">已复制该行</string>
+    <string name="terminal_output_copied">已复制输出</string>
+    <string name="terminal_copied_last_lines">已复制最后 %1$d 行</string>
+    <string name="terminal_nothing_to_copy">没有可复制的内容</string>
+    <string name="terminal_clipboard_empty">剪贴板为空</string>
 
     <!-- Workspace explorer tabs -->
     <string name="tab_type_agent">智能体</string>
@@ -819,8 +878,11 @@
     <string name="chat_error_zen_free_tier_title">OpenCode 免费模型需要登录 Zen</string>
     <string name="chat_error_zen_free_tier_body">除非登录 OpenCode Zen，否则 OpenCode 仅允许在官方桌面端和 CLI 中使用免费模型。请在设置 → 提供方中连接 OpenCode，或使用其他提供方。</string>
     <string name="chat_error_zen_free_tier_action">打开提供方</string>
+    <string name="chat_error_region_locked_title">此模型在你所在的地区不可用</string>
+    <string name="chat_error_region_locked_body">此聊天使用的模型（未选择时为运行时的默认模型）在你所在的地区不提供。请在模型选择器中选择其他模型，或在设置 → 提供方中连接一个提供方。</string>
     <string name="chat_copy_code">复制代码</string>
     <string name="chat_code_copied">代码已复制</string>
+    <string name="chat_text_shortened_for_display">文本已缩短以供显示</string>
 
     <!-- Connection dialog -->
     <string name="connection_test_success">OpenCode %1$s</string>
@@ -865,6 +927,13 @@
     <string name="attachment_load_failed">无法附加文件</string>
     <string name="error_video_not_supported">无法直接发送视频文件。请移除视频，改为附加图片。</string>
     <string name="status_queued">已排队</string>
+    <string name="action_copied">已复制</string>
+    <string name="action_fork_session">从此分支会话</string>
+    <string name="attachment_binary_not_readable">模型无法读取这些二进制文件，因此未附加：%1$s</string>
+    <string name="queued_messages_header">待发送 (%1$d)</string>
+    <string name="queued_messages_more">还有 %1$d 条</string>
+    <string name="queued_message_attachment_fallback">(附件)</string>
+    <string name="cd_cancel_queued_message">取消待发送消息</string>
 
     <!-- Resume command -->
 
@@ -1042,8 +1111,11 @@
     <string name="claude_error_sign_in_incomplete">登录未完成</string>
     <string name="claude_error_sign_in_exit">Claude Code 登录已中止（退出码 %1$d）</string>
     <string name="claude_error_submit_code">无法提交代码</string>
+    <string name="claude_error_code_rejected">Claude Code 未接受该代码。请重新登录并粘贴新的代码。</string>
+    <string name="claude_error_verify_timed_out">Claude Code 未能及时确认登录。请重新登录。</string>
     <string name="claude_error_install_failed">Claude Code 安装失败</string>
     <string name="claude_error_update_failed">Claude Code 更新失败</string>
+    <string name="claude_error_not_signed_in">Claude Code 已退出登录。请在设置的 Claude Code 部分登录。</string>
     <string name="claude_error_process_exited">Claude Code 在完成本轮前退出（%1$s）</string>
     <string name="codex_error_not_installed">Codex 未安装</string>
     <string name="codex_error_install_failed">Codex 安装失败</string>
@@ -1061,6 +1133,7 @@
     <string name="codex_status_signed_out">未登录。请使用 ChatGPT 账号或 OpenAI API 密钥登录。</string>
     <string name="codex_sign_in_button">登录</string>
     <string name="codex_sign_out_button">退出登录</string>
+    <string name="codex_update_button">更新 Codex</string>
     <string name="codex_sign_in_method_chatgpt">ChatGPT 账号</string>
     <string name="codex_sign_in_method_api_key">API 密钥</string>
     <string name="codex_sign_in_browser_instructions">请在浏览器中使用 ChatGPT 账号登录。完成后此窗口会自动关闭。</string>
@@ -1195,6 +1268,7 @@
     <string name="pr_state_conflict">有冲突</string>
     <string name="cd_pull_request_link">在 GitHub 上打开拉取请求 #%1$d</string>
     <string name="cd_pull_request_link_state">拉取请求 #%1$d，%2$s。在 GitHub 上打开</string>
+    <string name="cd_pull_request_status">拉取请求 #%1$d，%2$s</string>
     <string name="cd_pull_request_files">拉取请求 #%1$d，新增 %2$d 行，删除 %3$d 行。在 GitHub 上打开更改的文件</string>
     <string name="pr_collapse">收起</string>
     <plurals name="cd_pull_request_expand">
@@ -1414,7 +1488,6 @@
     <string name="full_development_tools_installed">完整开发工具已安装</string>
     <string name="install_full_development_tools_button">安装完整工具链</string>
     <string name="runtime_full_development_tools_start_failed">无法开始安装开发工具</string>
-    <string name="legal_license_ofl">SIL 开放字体许可协议 1.1（JetBrains Mono）</string>
     <string name="legal_license_bsd2">BSD-2-Clause (commonmark-java)</string>
     <string name="drawer_search_hint">搜索聊天</string>
     <string name="drawer_search_clear">清除搜索</string>
@@ -1422,7 +1495,6 @@
     <string name="drawer_pinned_chats">已置顶</string>
     <string name="drawer_pin_chats">置顶</string>
     <string name="drawer_unpin_chats">取消置顶</string>
-    <string name="haptics_row">触感反馈</string>
     <string name="haptics_row_description">在发送、批准和长按时轻微震动</string>
     <string name="saved_prompts_title">已保存的提示词</string>
     <string name="saved_prompts_add">新建已保存的提示词</string>
@@ -1830,10 +1902,7 @@
     <string name="restore_files_refused">未做任何更改：恢复会覆盖快照不保存的 %1$s。请先将其移到别处，然后重试。</string>
     <string name="restore_files_refused_unknown">未做任何更改：恢复会覆盖一个快照不保存的文件。</string>
     <string name="chat_menu_open_github">在 GitHub 上打开</string>
-    <string name="action_copied">已复制</string>
     <string name="tool_copy_block">复制 %1$s</string>
-    <string name="cd_search_projects">搜索项目</string>
-    <string name="drawer_project_search_hint">搜索项目</string>
     <string name="section_privacy_settings">隐私</string>
     <string name="app_lock_row">打开时需要解锁</string>
     <string name="app_lock_row_description">AndCode 打开时，或在后台超过 30 秒后，要求验证指纹、面部或屏幕锁。</string>
@@ -1945,4 +2014,97 @@
     <string name="context_breakdown_compact_caption">用摘要替换较早的消息，让对话有空间继续。它像一轮对话一样运行。</string>
     <string name="chat_compact_failed">无法压缩对话</string>
     <string name="context_category_in_use">指令、工具和消息</string>
+    <string name="side_panel_tools_title">工具</string>
+    <string name="side_panel_close">关闭工具</string>
+    <string name="usage_stat_none">无数据</string>
+    <string name="side_panel_preview_not_running">服务器未运行</string>
+    <string name="side_panel_terminal_title">终端</string>
+    <string name="guest_browser_control_user">由你控制</string>
+    <string name="guest_browser_control_agent_active">智能体正在操作</string>
+    <string name="guest_browser_control_shared_idle">与智能体共享</string>
+    <string name="guest_browser_control_take_over">接管操作</string>
+    <string name="guest_browser_take_control">手动操作</string>
+    <string name="guest_browser_control_manual_only">仅手动操作</string>
+    <string name="guest_browser_control_enable_agent">允许智能体</string>
+    <string name="rate_limit_ring_cd_percent">订阅用量 %1$d%%</string>
+    <string name="rate_limit_ring_cd_unknown">订阅用量</string>
+    <string name="rate_limit_sheet_title">使用限额</string>
+    <string name="rate_limit_refresh_cd">刷新使用限额</string>
+    <string name="rate_limit_window_five_hour">5 小时限额</string>
+    <string name="rate_limit_window_weekly">每周限额</string>
+    <string name="rate_limit_resets_at">重置时间：%1$s</string>
+    <string name="rate_limit_empty_refreshable">暂无用量数据，请点击刷新查看。</string>
+    <string name="rate_limit_empty_passive">发送消息后会自动更新最新用量。</string>
+    <string name="message_search_no_results_try_archived">没有聊天包含该文本。请尝试其他词语，或包含已归档的聊天。</string>
+    <plurals name="archive_restored">
+        <item quantity="other">已恢复 %1$d 个聊天</item>
+    </plurals>
+    <plurals name="archive_deleted">
+        <item quantity="other">已删除 %1$d 个聊天</item>
+    </plurals>
+    <string name="archive_restore_failed">未恢复 (%1$d)：%2$s</string>
+    <string name="archive_delete_failed">未删除 (%1$d)：%2$s</string>
+    <string name="archive_reason_unsupported">该代理或服务器版本不支持此操作</string>
+    <string name="codex_subagent_unnamed">子代理</string>
+    <string name="codex_subagent_state_started">已启动</string>
+    <string name="codex_subagent_state_finished">已完成</string>
+    <string name="codex_subagent_state_failed">失败</string>
+    <string name="codex_subagent_open_chat">打开对话</string>
+    <string name="codex_subagent_readonly_notice">子代理对话记录为只读</string>
+    <string name="codex_collab_spawn">启动子代理</string>
+    <string name="codex_collab_send_input">发送输入</string>
+    <string name="codex_collab_send_message">发送消息</string>
+    <string name="codex_collab_followup_task">继续任务</string>
+    <string name="codex_collab_resume">恢复子代理</string>
+    <string name="codex_collab_wait">等待子代理</string>
+    <string name="codex_collab_close">关闭子代理</string>
+    <string name="codex_collab_interrupt">中断子代理</string>
+    <string name="codex_collab_list">列出子代理</string>
+    <string name="codex_collab_action_fallback">子代理操作</string>
+    <string name="android_device_control_title">允许智能体控制此 Android 设备（MCP）</string>
+    <string name="android_device_control_subtitle">启用内置的 and-code-android MCP 服务器（设备信息、剪贴板、启动应用、通过无障碍服务操作界面、通知及无线 ADB 开发工具）。默认关闭。</string>
+    <string name="android_accessibility_service_label">AndCode 智能体界面控制</string>
+    <string name="android_accessibility_service_description">当在 AndCode 设置中启用设备控制时，供 and-code-android MCP 服务器读取界面结构并执行点击、滑动或输入文本的可选服务。</string>
+    <string name="android_notification_listener_label">AndCode 智能体通知访问</string>
+    <string name="android_accessibility_settings_row">Android 无障碍设置（界面控制）</string>
+    <string name="android_notification_access_settings_row">Android 通知访问权限设置</string>
+    <string name="android_control_status_granted">已允许</string>
+    <string name="android_control_status_not_granted">未允许</string>
+    <string name="android_control_status_connected">已连接</string>
+    <string name="android_control_status_disconnected">未连接</string>
+    <string name="android_adb_settings_row">无线调试（ADB）</string>
+    <string name="android_control_setup_title">设置 Android 设备控制</string>
+    <string name="android_control_setup_description">由于 Android 的限制，应用无法自动授予这些权限。点按任一项目可打开对应的设置页面；允许后智能体即可操作界面和通知，Android 11 及以上还可使用无线 ADB。之后可随时在设置中更改。</string>
+    <string name="android_control_setup_close">关闭</string>
+    <string name="mcp_opt_in_enable">开启</string>
+    <string name="mcp_opt_in_keep_off">保持关闭</string>
+    <string name="mcp_opt_in_android_title">是否启用 Android 设备控制 MCP？</string>
+    <string name="mcp_opt_in_android_description">AndCode 内置了可选的 and-code-android MCP 服务器，启用后智能体可读取设备信息、剪贴板、启动应用，并在您另行授予系统权限后操作界面、通知和无线 ADB。默认关闭，您随时可在设置中更改。</string>
+    <string name="android_apk_install_title">允许安装 APK</string>
+    <string name="android_apk_install_subtitle">允许代理通过无线调试在此设备上安装 APK。此类安装 Android 不会显示确认，请仅在需要时开启。默认关闭。</string>
+    <string name="interrupted_run_title">运行已中断</string>
+    <string name="interrupted_run_body">运行期间 Android 关闭了 AndCode，因此运行已停止。对话已保存：在该聊天中发送“继续”即可从最后保存的位置恢复。</string>
+    <string name="interrupted_run_reason_low_memory">原因：设备内存不足。</string>
+    <string name="interrupted_run_reason_killed">原因：Android 为释放资源停止了应用。</string>
+    <string name="interrupted_run_reason_crash">原因：应用崩溃。</string>
+    <string name="interrupted_run_reason_not_responding">原因：应用无响应。</string>
+    <string name="interrupted_run_tip">为避免这种情况，长时间运行时请让 AndCode 保持在屏幕上（分屏也可以），尤其是在安装其他应用时，并将其排除在电池优化和“休眠应用”之外。</string>
+    <string name="interrupted_run_ok">知道了</string>
+    <string name="claude_import_terminal_sessions_title">导入终端会话</string>
+    <string name="claude_import_terminal_sessions_subtitle">在抽屉菜单中显示操作以导入在终端中启动的 Claude Code 聊天</string>
+    <string name="drawer_import_from_terminal">从终端导入</string>
+    <string name="drawer_import_terminal_sessions_none">没有可导入的新终端会话</string>
+    <string name="drawer_import_terminal_sessions_project_count">%2$s 中 %1$d 个</string>
+    <string name="drawer_import_terminal_sessions_switch">切换</string>
+    <plurals name="drawer_imported_terminal_sessions">
+        <item quantity="other">已导入 %1$d 个聊天：%2$s</item>
+    </plurals>
+    <string name="subagent_default_type">子代理</string>
+    <string name="subagent_running_tool">正在运行 %1$s</string>
+    <string name="subagent_running_tool_detail">正在运行 %1$s · %2$s</string>
+    <string name="subagent_tools_with_last">%1$s · 最近：%2$s</string>
+    <string name="subagent_working">正在处理…</string>
+    <plurals name="subagent_tools_count">
+        <item quantity="other">%1$d 个工具</item>
+    </plurals>
 </resources>

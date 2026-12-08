@@ -2,11 +2,13 @@ package com.yugahashimoto.andcode.di
 
 import com.yugahashimoto.andcode.AndCodeApplication
 import com.yugahashimoto.andcode.core.locale.AppLanguage
+import com.yugahashimoto.andcode.core.util.isActiveNetworkMetered
 import com.yugahashimoto.andcode.data.connection.SecureSettingsRepository
 import com.yugahashimoto.andcode.data.repository.PriceCatalogRepository
 import com.yugahashimoto.andcode.data.settings.AppPreferencesRepository
 import com.yugahashimoto.andcode.feature.activity.ActivityViewModel
 import com.yugahashimoto.andcode.feature.chat.ChatViewModel
+import com.yugahashimoto.andcode.feature.chat.runtimeModelCatalogue
 import com.yugahashimoto.andcode.feature.settings.SettingsViewModel
 import com.yugahashimoto.andcode.feature.workspace.WorkspaceViewModel
 import com.yugahashimoto.andcode.runtime.local.CustomProviderModelFetcher
@@ -37,14 +39,27 @@ val viewModelModule =
                 initialCodexFastMode = settings.codexFastMode,
                 onClaudeUltracodeChanged = preferences::setClaudeUltracode,
                 initialClaudeUltracode = settings.claudeUltracode,
+                initialSendBehavior = preferences.state.value.sendBehavior,
+                isSessionRunning = { id -> id in app.activityRepository.state.value.activeSessionIds },
+                // Kept in step with ui/AndCodeApp.kt: a chat restored from history validates its model
+                // against the selected runtime's catalogue.
+                runtimeCatalogue = {
+                    runtimeModelCatalogue(
+                        catalog = app.catalogRepository.state.value,
+                        selectedRuntimeId = app.runtimeRegistry.selected.value?.id,
+                        preferences = preferences.state.value,
+                    )
+                },
                 // Kept in step with the hand-rolled factory in ui/AndCodeApp.kt: both construction
                 // paths have to park the connection probe and stall watchdog while the app is
                 // backgrounded, or whichever one the screen happens to use decides whether those
                 // 30-second loops keep polling out of sight.
                 awaitForeground = { app.appForeground.foreground.first { visible -> visible } },
                 foreground = app.appForeground.foreground,
+                isMeteredNetwork = { isActiveNetworkMetered(app) },
                 videoNotSupportedMessage = androidContext().getString(com.yugahashimoto.andcode.R.string.error_video_not_supported),
                 rewindNothingMessage = androidContext().getString(com.yugahashimoto.andcode.R.string.rewind_nothing),
+                subagentDefaultTitle = androidContext().getString(com.yugahashimoto.andcode.R.string.subagent_default_type),
                 workspaceAttachmentNoteTemplate =
                     androidContext().getString(
                         com.yugahashimoto.andcode.R.string.chat_workspace_attachment_note,

@@ -38,6 +38,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -103,15 +104,20 @@ fun MessageBubble(
     onImageClick: (ChatImageSource) -> Unit = {},
 ) {
     val displayText = remember(message.text) { message.text.hideToolCallEcho() }
+    // A pasted or agent-authored message can be megabytes long. Bound what Compose measures, but
+    // keep `message.text` untouched: copy, edit and the transcript all need the full text.
+    val boundedText = remember(displayText) { boundTextForDisplay(displayText) }
     // Your own messages sit on a quiet tonal surface rather than the accent colour: in a coding
     // chat the agent's answer is what you read, so the prompt should frame it, not shout over it.
-    // The time moves under the bubble, where it no longer pushes long prompts narrower.
+    // The time moves under the bubble instead of beside it. The cap keeps a long prompt readable on a
+    // tablet or an unfolded phone.
     Column(
         modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
         Surface(
+            modifier = Modifier.widthIn(max = 340.dp),
             shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -164,8 +170,11 @@ fun MessageBubble(
                 }
                 // Rendered as Markdown like the agent's answers: what you send is read by the agent as
                 // Markdown, so lists, code and emphasis show as it will take them.
-                if (displayText.isNotBlank()) {
-                    MarkdownText(displayText, onImageClick = onImageClick)
+                if (boundedText.text.isNotBlank()) {
+                    MarkdownText(boundedText.text, onImageClick = onImageClick)
+                    if (boundedText.shortened) {
+                        ChatDisplayShortenedNote()
+                    }
                 }
             }
         }
@@ -182,6 +191,7 @@ fun MessageBubble(
 fun TimelineEntryRow(
     entry: TimelineEntry,
     onOpenActivity: (String) -> Unit = {},
+    onOpenSubagent: (SubagentMeta) -> Unit = {},
     onImageClick: (ChatImageSource) -> Unit = {},
     onOpenProviderSettings: (() -> Unit)? = null,
     onOpenChanges: (ChatPart.Patch) -> Unit = {},
@@ -200,6 +210,11 @@ fun TimelineEntryRow(
                 parts = entry.parts,
                 onClick = { onOpenActivity(entry.id) },
             )
+        is TimelineEntry.Subagent ->
+            SubagentCard(
+                meta = entry.meta,
+                onOpen = { onOpenSubagent(entry.meta) },
+            )
         is TimelineEntry.Todo -> TodoTimelineCard(entry.todos)
         is TimelineEntry.Changes -> ChangesCard(entry, onReview = { onOpenChanges(entry.patch) }, onPreview = onPreviewArtifact)
         is TimelineEntry.Footer -> MessageFooter(entry) { replyActions(entry) }
@@ -212,7 +227,7 @@ private fun ErrorPartCard(
     part: ChatPart.Error,
     onOpenProviderSettings: (() -> Unit)?,
 ) {
-    val zenFreeTier = classifyChatError(part.message) == ChatErrorKind.ZEN_FREE_TIER
+    val guided = guidedErrorText(classifyChatError(part.message))
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
@@ -230,13 +245,7 @@ private fun ErrorPartCard(
                 )
                 Text(
                     text =
-                        stringResource(
-                            if (zenFreeTier) {
-                                R.string.chat_error_zen_free_tier_title
-                            } else {
-                                R.string.error_session_failed
-                            },
-                        ),
+                        stringResource(guided?.first ?: R.string.error_session_failed),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.error,
@@ -245,15 +254,15 @@ private fun ErrorPartCard(
             Spacer(Modifier.height(6.dp))
             Text(
                 text =
-                    if (zenFreeTier) {
-                        stringResource(R.string.chat_error_zen_free_tier_body)
+                    if (guided != null) {
+                        stringResource(guided.second)
                     } else {
                         part.message
                     },
                 color = MaterialTheme.colorScheme.onSurface,
                 style = LocalTextStyle.current.copy(textDirection = TextDirection.Content),
             )
-            if (zenFreeTier && onOpenProviderSettings != null) {
+            if (guided != null && onOpenProviderSettings != null) {
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = onOpenProviderSettings) {
                     Text(stringResource(R.string.chat_error_zen_free_tier_action))
@@ -276,6 +285,10 @@ fun PermissionCard(
     // A destructive call is drawn in the error colour throughout, not only in its chip.
     val warningColor = if (risk == ToolRisk.DESTRUCTIVE) MaterialTheme.colorScheme.error else LocalThemeColors.current.warning
     val (tag, details) = remember(permission) { permissionSummary(permission) }
+    // A tool name too long for its tag is put first in the box below, in full: it must stay readable
+    // before it is allowed.
+    var tagCut by remember(permission.id) { mutableStateOf(false) }
+    val shown = remember(tag, details, tagCut) { detailsWithFullTag(tag, details, tagCut) }
     var detailsExpanded by remember(permission.id) { mutableStateOf(false) }
     var detailsOverflow by remember(permission.id) { mutableStateOf(false) }
     Surface(
@@ -312,6 +325,7 @@ fun PermissionCard(
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { layout -> if (layout.hasVisualOverflow) tagCut = true },
                         modifier =
                             Modifier.widthIn(
                                 max = PermissionCardSizes.TAG_MAX_WIDTH.dp,
@@ -319,7 +333,7 @@ fun PermissionCard(
                     )
                 }
             }
-            if (details.isNotEmpty()) {
+            if (shown.isNotEmpty()) {
                 Surface(
                     shape = AppShapes.sm,
                     color = MaterialTheme.colorScheme.background.copy(alpha = 0.6f),
@@ -329,7 +343,7 @@ fun PermissionCard(
                         modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
                         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                     ) {
-                        details.forEach { detail ->
+                        shown.forEach { detail ->
                             Text(
                                 text = detail,
                                 fontFamily = CodeFontFamily,
@@ -425,14 +439,15 @@ private fun PermissionButtonLabel(text: String) {
  */
 internal fun permissionSummary(permission: PermissionRequest): Pair<String, List<String>> {
     val only = permission.patterns.singleOrNull()
-    // Claude Code's hook writes "Tool: what it does — command"; its one pattern is that tool.
-    val (tag, details) =
-        if (only != null && permission.permission.startsWith("$only: ")) {
-            only to listOf(permission.permission)
-        } else {
-            permission.permission to permission.patterns
-        }
-    return tag to details.filterNot { it == tag }
+    return when {
+        // Claude Code's hook writes "Tool: what it does — command"; its one pattern is that tool.
+        only != null && permission.permission.startsWith("$only: ") -> only to listOf(permission.permission)
+        // The one pattern only repeats the label (Claude Code's bare tool name, as for most MCP tools,
+        // or an OpenCode type with that same pattern): the tag already says all of it. Among other
+        // patterns it stays, as it names something the call would run.
+        only != null && permission.permission == only -> only to emptyList()
+        else -> permission.permission to permission.patterns
+    }
 }
 
 /** What the call risks, in words: reads, edits files, runs a command, or destroys something for good. */
@@ -466,6 +481,16 @@ private fun RiskChip(
     }
 }
 
+/**
+ * The details with the tag put first in full when the header had to cut it short, unless a detail
+ * already starts with it. A long tool name (an MCP tool's, say) must stay readable before it is allowed.
+ */
+internal fun detailsWithFullTag(
+    tag: String,
+    details: List<String>,
+    tagCut: Boolean,
+): List<String> = if (tagCut && details.none { it.startsWith(tag) }) listOf(tag) + details else details
+
 internal object PermissionCardSizes {
     const val TAG_MAX_WIDTH = 120
     const val DETAIL_MAX_LINES = 6
@@ -482,6 +507,10 @@ internal fun InlineText(
         remember(inlines, linkColor, codeBackground) {
             renderInline(inlines, codeBackground, linkColor)
         }
+    // A reply outside a code fence can be one enormous paragraph. Lay out a bounded slice of it,
+    // keeping the spans.
+    val bounded = remember(annotated) { boundTextForDisplay(annotated.text) }
+    val shown = if (bounded.shortened) annotated.subSequence(0, bounded.text.length) else annotated
     // Agent-authored Markdown can contain file:// links: the default UriHandler would
     // forward those to another app and crash with FileUriExposedException (issue #300).
     ProvideSafeUriHandler {
@@ -489,7 +518,12 @@ internal fun InlineText(
             // Resolve paragraph direction from the content (first-strong heuristic) instead of
             // the app layout direction, so mixed Arabic/English text (issue #341) is not laid out
             // with a forced base direction that visually reverses line starts and ends.
-            Text(text = annotated, style = style.copy(textDirection = TextDirection.Content))
+            Column {
+                Text(text = shown, style = style.copy(textDirection = TextDirection.Content))
+                if (bounded.shortened) {
+                    ChatDisplayShortenedNote()
+                }
+            }
         }
     }
 }
@@ -667,6 +701,9 @@ internal fun MarkdownBlockView(
 private fun CodeBlockView(code: String) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    // Code fences can hold generated output of any size. Show a bounded slice, but copy the full
+    // `code` from the button below.
+    val boundedCode = remember(code) { boundTextForDisplay(code) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
@@ -674,17 +711,23 @@ private fun CodeBlockView(code: String) {
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Box {
-            Text(
-                text = code,
-                modifier =
-                    Modifier
-                        .absolutePadding(top = 10.dp, right = 52.dp, bottom = 10.dp)
-                        .horizontalScroll(rememberScrollState())
-                        .absolutePadding(left = 10.dp),
-                fontFamily = CodeFontFamily,
-                // Code is always laid out LTR, even in RTL app locales (issue #341).
-                style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
-            )
+            Column(modifier = Modifier.absolutePadding(top = 10.dp, right = 52.dp, bottom = 10.dp)) {
+                Text(
+                    text = boundedCode.text,
+                    modifier =
+                        Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .absolutePadding(left = 10.dp),
+                    fontFamily = CodeFontFamily,
+                    // Code is always laid out LTR, even in RTL app locales (issue #341).
+                    style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr),
+                )
+                if (boundedCode.shortened) {
+                    Box(modifier = Modifier.absolutePadding(left = 10.dp)) {
+                        ChatDisplayShortenedNote()
+                    }
+                }
+            }
             IconButton(
                 onClick = {
                     clipboard.setText(AnnotatedString(code))
@@ -937,6 +980,21 @@ private fun renderInline(
 private val clockTimeFormat = SimpleDateFormat("HH:mm", Locale.US)
 
 private fun formatClockTime(epochMs: Long): String = clockTimeFormat.format(Date(epochMs))
+
+/**
+ * The small, localised note shown whenever [boundTextForDisplay] dropped part of a message.
+ * It uses the surrounding content colour so it reads correctly on the user bubble, a code block
+ * surface and an activity card without a per-call-site colour.
+ */
+@Composable
+internal fun ChatDisplayShortenedNote() {
+    Text(
+        text = stringResource(R.string.chat_text_shortened_for_display),
+        modifier = Modifier.padding(top = 4.dp),
+        style = MaterialTheme.typography.labelSmall,
+        color = LocalContentColor.current.copy(alpha = 0.7f),
+    )
+}
 
 @Composable
 private fun MessageFooter(

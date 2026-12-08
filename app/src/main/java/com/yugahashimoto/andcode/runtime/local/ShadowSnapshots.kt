@@ -120,7 +120,7 @@ class ShadowSnapshots(
             withContext(ioDispatcher) {
                 if (!HASH.matches(from) || !HASH.matches(to)) return@withContext null
                 val result = run("${git(root, workspace)} diff --no-color -U3 -M $from $to", DIFF_TIMEOUT_SECONDS, DIFF_OUTPUT)
-                if (result.exitCode != 0 || result.truncated) null else ClaudeWorkspaceGit.parseDiff(result.output)
+                if (result.exitCode != 0 || result.truncated) null else WorkspaceGit.parseDiff(result.output)
             }
         }
 

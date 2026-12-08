@@ -102,11 +102,16 @@ class UsageViewModel(
         loadJob?.cancel()
         loadJob =
             viewModelScope.launch {
-                val active = activeChats()
+                // The list is keyed on runtime/session, so a chat listed twice would be counted
+                // twice and could repeat a lazy-list key. Read each runtime's chat once.
+                val active = activeChats().distinctBy { it.runtimeId to it.session.id }
                 val all =
                     if (mutableState.value.includeArchived) {
                         val ids = active.mapTo(HashSet()) { it.runtimeId to it.session.id }
-                        active + archivedChats().filterNot { (it.runtimeId to it.session.id) in ids }
+                        active +
+                            archivedChats()
+                                .distinctBy { it.runtimeId to it.session.id }
+                                .filterNot { (it.runtimeId to it.session.id) in ids }
                     } else {
                         active
                     }

@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.ui.theme
 
 import android.app.Activity
 import android.os.Build
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
@@ -57,6 +58,8 @@ fun themeColorsFor(
         AppTheme.AUTO, AppTheme.DYNAMIC -> if (systemDark) DarkTheme else LightTheme
     }
 
+/** Wallpaper-derived color schemes exist from Android 12 (API 31). */
+@ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S)
 fun supportsDynamicColor(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
 /**

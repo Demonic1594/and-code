@@ -79,3 +79,31 @@ internal class ChatVoice(
         tts = null
     }
 }
+
+/**
+ * The composer text dictation is adding to, and whether that base was captured for the dictation
+ * in progress.
+ *
+ * The screen can leave composition while dictation continues (the microphone is stopped from the
+ * composer and the view model keeps listening across navigation). The capture is saveable so it is
+ * restored on return; recapturing there would take the transcript already written into the field
+ * as the base and add the same speech again.
+ */
+internal data class DictationComposerState(
+    val textBeforeDictation: String = "",
+    val captured: Boolean = false,
+) {
+    /**
+     * Captures the composer once when dictation starts, keeps the capture while the screen is
+     * away, and clears it when dictation ends so the next one starts from the field's text then.
+     */
+    fun afterDictationChanged(
+        dictating: Boolean,
+        composerText: String,
+    ): DictationComposerState =
+        when {
+            !dictating -> DictationComposerState()
+            captured -> this
+            else -> DictationComposerState(textBeforeDictation = composerText, captured = true)
+        }
+}

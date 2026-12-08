@@ -110,6 +110,8 @@ class LocalOpenCodeBackend(
 
     override suspend fun listSessions(directory: String?): List<OpenCodeSession> = backend().listSessions(directory)
 
+    override suspend fun listProjectSessions(directory: String): List<OpenCodeSession> = backend().listProjectSessions(directory)
+
     override suspend fun session(sessionId: String): OpenCodeSession = backend().session(sessionId)
 
     override suspend fun createSession(
@@ -130,6 +132,11 @@ class LocalOpenCodeBackend(
     ) = backend().revertSession(sessionId, messageId)
 
     override suspend fun unrevertSession(sessionId: String) = backend().unrevertSession(sessionId)
+
+    override suspend fun forkSession(
+        sessionId: String,
+        messageId: String?,
+    ): OpenCodeSession = backend().forkSession(sessionId, messageId)
 
     override suspend fun listProviders(): ProviderCatalog = backend().listProviders()
 

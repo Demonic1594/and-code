@@ -18,6 +18,7 @@ import com.yugahashimoto.andcode.core.notification.AppNotificationChannels
 import com.yugahashimoto.andcode.data.settings.AppPreferences
 import com.yugahashimoto.andcode.data.settings.AppPreferencesRepository
 import com.yugahashimoto.andcode.feature.assistant.TtsPreview
+import com.yugahashimoto.andcode.feature.settings.AgentInstructionsScreen
 import com.yugahashimoto.andcode.feature.settings.AgentSettingsScreen
 import com.yugahashimoto.andcode.feature.settings.AntigravityAgentSettingsScreen
 import com.yugahashimoto.andcode.feature.settings.ClaudeCodeAgentSettingsScreen
@@ -30,6 +31,7 @@ import com.yugahashimoto.andcode.feature.settings.GitHubSettingsScreen
 import com.yugahashimoto.andcode.feature.settings.ModelVisibilityScreen
 import com.yugahashimoto.andcode.feature.settings.OpenCodeAgentSettingsScreen
 import com.yugahashimoto.andcode.feature.settings.OpenCodeAgentSettingsViewModel
+import com.yugahashimoto.andcode.feature.settings.ProjectActionsSettingsScreen
 import com.yugahashimoto.andcode.feature.settings.ProviderSettingsScreen
 import com.yugahashimoto.andcode.feature.settings.SavedPromptsScreen
 import com.yugahashimoto.andcode.feature.settings.SettingsScreenV2
@@ -100,6 +102,20 @@ fun NavGraphBuilder.settingsNavGraph(
             onOpenGitHubSettings = { navController.navigate(ROUTE_SETTINGS_GITHUB) },
             onOpenLocalRuntime = { navController.navigate(LOCAL_RUNTIME_MANAGEMENT_ROUTE) },
             onOpenGuestBrowser = { navController.navigate(ROUTE_GUEST_BROWSER) },
+            androidDeviceControlEnabled = preferences().androidDeviceControlEnabled,
+            onToggleAndroidDeviceControl = appPreferences::setAndroidDeviceControlEnabled,
+            androidApkInstallEnabled = preferences().androidApkInstallEnabled,
+            onToggleAndroidApkInstall = appPreferences::setAndroidApkInstallEnabled,
+            onOpenAndroidAccessibilitySettings = {
+                runCatching {
+                    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+            },
+            onOpenAndroidNotificationAccessSettings = {
+                runCatching {
+                    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }
+            },
             onOpenRemoteConnection = { navController.navigate(ROUTE_REMOTE_CONNECTION) },
             onOpenWorkspaces = { navController.navigate(ROUTE_WORKSPACES) },
             onOpenDiagnostics = onShowDiagnostics,
@@ -142,6 +158,8 @@ fun NavGraphBuilder.settingsNavGraph(
             onOpenArchive = { navController.navigate(ROUTE_ARCHIVE) { launchSingleTop = true } },
             onOpenStorage = { navController.navigate(ROUTE_SETTINGS_STORAGE) { launchSingleTop = true } },
             onOpenProcesses = { navController.navigate(ROUTE_SETTINGS_PROCESSES) { launchSingleTop = true } },
+            onOpenAgentInstructions = { navController.navigate(ROUTE_SETTINGS_AGENT_INSTRUCTIONS) },
+            onOpenProjectActions = { navController.navigate(ROUTE_SETTINGS_PROJECT_ACTIONS) },
             autoArchiveStaleEnabled = preferences().autoArchiveStaleEnabled,
             onAutoArchiveStaleEnabledChange = appPreferences::setAutoArchiveStaleEnabled,
             autoArchiveStaleDays = preferences().autoArchiveStaleDays,
@@ -382,6 +400,9 @@ fun NavGraphBuilder.settingsNavGraph(
     }
 
     composable(ROUTE_SETTINGS_AGENT_CLAUDE) {
+        // Claude Code can lose its login behind the app's back (a refused token renewal clears it),
+        // so the page asks again each time it opens instead of trusting the last answer.
+        androidx.compose.runtime.LaunchedEffect(Unit) { claudeActions.onRefresh() }
         ClaudeCodeAgentSettingsScreen(
             claude = claude(),
             onInstall = claudeActions.onInstall,
@@ -401,6 +422,8 @@ fun NavGraphBuilder.settingsNavGraph(
                 UrlLauncher.openUrl(context, url)
             },
             onBack = { navController.popBackStack() },
+            importTerminalSessionsEnabled = preferences().claudeImportTerminalSessionsEnabled,
+            onToggleImportTerminalSessions = appPreferences::setClaudeImportTerminalSessionsEnabled,
         )
     }
 
@@ -443,6 +466,22 @@ fun NavGraphBuilder.settingsNavGraph(
             onSelect = claudeActions.onSelectSystemPrompt,
             onSave = claudeActions.onSaveSystemPromptPreset,
             onDelete = claudeActions.onDeleteSystemPromptPreset,
+            onBack = { navController.popBackStack() },
+        )
+    }
+
+    composable(ROUTE_SETTINGS_AGENT_INSTRUCTIONS) {
+        AgentInstructionsScreen(
+            savedInstructions = preferences().agentInstructions,
+            onSave = appPreferences::setAgentInstructions,
+            onBack = { navController.popBackStack() },
+        )
+    }
+
+    composable(ROUTE_SETTINGS_PROJECT_ACTIONS) {
+        ProjectActionsSettingsScreen(
+            savedJson = preferences().globalProjectActions,
+            onSave = appPreferences::setGlobalProjectActions,
             onBack = { navController.popBackStack() },
         )
     }
@@ -493,6 +532,7 @@ fun NavGraphBuilder.settingsNavGraph(
                     onLaunchBrowser = { url -> UrlLauncher.openUrl(context, url) },
                 ),
             onInstall = app.codexController::install,
+            onUpdate = app.codexController::update,
             onSignOut = app.codexController::signOut,
             onOpenMcp = { navController.navigate(ROUTE_SETTINGS_MCP_CODEX) },
             onOpenProjectInstructions = { onOpenProjectInstructions(LocalAgent.CODEX) },
@@ -726,6 +766,8 @@ data class ClaudeSettingsActions(
     val onSetKeepEditsInProject: (Boolean) -> Unit = {},
     /** Sets or removes (blank) the command Claude Code runs after an edit or before ending a turn. */
     val onSetCheck: (com.yugahashimoto.andcode.runtime.local.ClaudeChecks.Kind, String) -> Unit = { _, _ -> },
+    /** Re-reads install and sign-in state; run when the page opens. */
+    val onRefresh: () -> Unit = {},
 )
 
 /** Antigravity actions the settings graph forwards to its agent screen. */
