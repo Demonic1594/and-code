@@ -68,6 +68,7 @@ import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.LocalRuntimeStatus
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
+import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionManager
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
 import com.yugahashimoto.andcode.runtime.local.AgentMcpConfig
@@ -1102,13 +1103,19 @@ class AndCodeApplication : Application() {
         directory: String,
     ) {
         if (ChatWorktreePaths.projectOf(directory) == null) return
-        // Read now, while this delete still holds them: chats deleted together (a chat and its fork)
-        // are still in the cached list, and must not keep each other's folder.
-        val deleting = chatLifecycle.pendingDeletion.value + sessionId
         applicationScope.launch {
             val folder = WorkspaceFolders.normalize(directory)
-            val others = catalogRepository.allSessions.value.map { it.session } + chatLifecycle.listArchived().map { it.session }
-            val shared = others.any { it.id !in deleting && it.directory?.let(WorkspaceFolders::normalize) == folder }
+            // Asked of the runtimes on this device now, not read from the cached chat lists: those
+            // still hold chats deleted a moment ago (a chat and its fork deleted together). A chat
+            // waiting out its Undo is still there, so its folder stays. Any runtime that cannot say
+            // leaves the folder too: removing one a chat still uses is the worse mistake.
+            val listed =
+                runtimeRegistry.targets.value
+                    .filter { it.type == RuntimeType.LOCAL }
+                    .map { target -> runCatching { target.listSessions() + target.listArchivedSessions() } }
+            if (listed.any { it.isFailure }) return@launch
+            val shared =
+                listed.flatMap { it.getOrThrow() }.any { it.id != sessionId && it.directory?.let(WorkspaceFolders::normalize) == folder }
             if (!shared) chatWorktrees.removeIfClean(directory)
         }
     }

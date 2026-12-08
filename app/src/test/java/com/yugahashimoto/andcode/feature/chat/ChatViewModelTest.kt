@@ -671,12 +671,15 @@ class ChatViewModelTest {
             viewModel.selectWorkspace("/root/demo")
             advanceUntilIdle()
             viewModel.setWorktreeEnabled(true)
+            viewModel.addAttachment(PromptAttachment("photo.jpg", "image/jpeg", "data:image/jpeg;base64,/9j/4AAQ"))
 
             viewModel.sendMessage("Fix the login screen")
             advanceUntilIdle()
 
             assertEquals("other", viewModel.uiState.value.sessionId)
             assertEquals("Other chat", viewModel.uiState.value.sessionTitle)
+            // What the new chat's message carried does not stay behind in the composer to be sent again.
+            assertTrue(viewModel.uiState.value.attachments.isEmpty())
             // The new chat still went out, in its worktree.
             assertEquals(listOf("s1"), backend.sentPrompts.map { it.first })
             assertTrue(requireNotNull(backend.lastCreateDirectory).startsWith("/root/demo/.andcode/worktrees/fix-the-login-screen-"))

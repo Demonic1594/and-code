@@ -1564,8 +1564,17 @@ class ChatViewModel(
                         }
                     }
                 if (usesComposer) {
-                    if (_uiState.value.sessionId == targetSessionId) {
-                        _uiState.update { it.copy(attachments = emptyList(), imagePreviews = emptyList()) }
+                    _uiState.update {
+                        if (it.sessionId == targetSessionId) {
+                            it.copy(attachments = emptyList(), imagePreviews = emptyList())
+                        } else {
+                            // The composer stayed with the chat the user moved to: only what this
+                            // message carried leaves it, not what was added there since.
+                            it.copy(
+                                attachments = it.attachments - pendingAttachments.toSet(),
+                                imagePreviews = it.imagePreviews - pendingPreviews.toSet(),
+                            )
+                        }
                     }
                     clearDraft(targetSessionId)
                 }
@@ -2517,7 +2526,8 @@ class ChatViewModel(
     /**
      * Puts a just-created chat on screen, unless the user has left the new chat it was made for
      * while it was being made (its own worktree can take seconds): then the chat still gets its
-     * message, preset and held prompts, but the chat now on screen stays as it is.
+     * first message, and the chat now on screen stays as it is. Leaving already dropped that new
+     * chat's preset and held prompts, so there are none to carry over.
      */
     private fun adoptNewSession(
         session: OpenCodeSession,
