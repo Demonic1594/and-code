@@ -87,7 +87,10 @@ internal object ShellCommandRules {
     /** An environment assignment or a quoted name: the program actually run is something else. */
     private val notAProgramName = charArrayOf('=', '"', '\'')
 
-    /** ASCII whitespace only, as the hook's jq splits: a Unicode space stays inside the word on both sides. */
+    /**
+     * ASCII whitespace only, as the hook's jq splits: a Unicode space stays inside the word on both
+     * sides, also at either end (no trim), as the shell keeps it.
+     */
     private val whitespace = Regex("[ \\t\\n\\r\\u000B\\u000C]+")
 
     /** Characters that end one command part and start another, or wrap one; keep in step with the hook. */
@@ -200,5 +203,5 @@ internal object ShellCommandRules {
         return first.substringAfterLast('/').replace(versionSuffix, "") in wrappers
     }
 
-    private fun words(text: String): List<String> = text.trim().split(whitespace).filter { it.isNotEmpty() }
+    private fun words(text: String): List<String> = text.split(whitespace).filter { it.isNotEmpty() }
 }

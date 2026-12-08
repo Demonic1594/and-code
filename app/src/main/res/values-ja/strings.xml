@@ -419,14 +419,10 @@
     <!-- Redesign: drawer -->
     <string name="menu_description">メニュー</string>
     <string name="drawer_recent_chats">最近のチャット</string>
-    <string name="drawer_search_description">検索</string>
     <string name="drawer_project_default">デフォルト</string>
     <string name="drawer_projects_title">プロジェクト</string>
     <string name="drawer_agents_title">エージェント</string>
     <string name="drawer_add_project">プロジェクトを追加</string>
-    <string name="drawer_pinned">ピン留め</string>
-    <string name="drawer_pinned_sample_1">重要な会話</string>
-    <string name="drawer_pinned_sample_2">プロジェクトのメモ</string>
     <string name="cd_search_projects">プロジェクトを検索</string>
     <string name="drawer_project_search_hint">プロジェクトを検索</string>
     <string name="drawer_search_more">最初の%1$d件のチャットを表示しています。入力を続けると絞り込めます。</string>
@@ -436,9 +432,6 @@
     <string name="drawer_chat_archived">チャットをアーカイブしました</string>
     <string name="drawer_undo">元に戻す</string>
     <string name="drawer_rename_failed">チャット名を変更できませんでした</string>
-    <string name="drawer_features">機能</string>
-    <string name="drawer_plan_label">無料プラン</string>
-    <string name="drawer_user_email_placeholder">user@example.com</string>
     <string name="drawer_time_just_now">たった今</string>
     <plurals name="drawer_time_minutes_ago">
         <item quantity="other">%1$d分前</item>
@@ -456,8 +449,6 @@
     <string name="chat_status_running">実行中</string>
     <string name="chat_status_connected">接続済み</string>
     <string name="chat_status_disconnected">未接続</string>
-    <string name="chat_build_headline">OpenCodeで開発を進める</string>
-    <string name="chat_build_subtitle">コードの実装、修正、レビューまで、何でも聞いてください。</string>
     <string name="chat_message_placeholder">メッセージを送る…</string>
     <string name="chat_attach">ファイルを添付</string>
     <string name="chat_remove_attachment">添付を削除</string>
@@ -470,8 +461,6 @@
     <string name="chat_thinking_level_minimal">最低</string>
     <string name="chat_thinking_level_ultra">Ultra</string>
     <string name="chat_fast_mode">高速</string>
-    <string name="chat_mode_build">ビルド</string>
-    <string name="chat_mode_plan">計画</string>
     <string name="chat_agents_loading">エージェントを読み込み中…</string>
     <string name="chat_agents_load_failed">エージェントを読み込めませんでした。タップして再試行。</string>
     <string name="chat_mode_auto_accept">自動承認</string>
@@ -789,7 +778,6 @@
     <string name="cd_app_logo">AndCode</string>
     <string name="cd_permission">権限</string>
     <string name="cd_runtime_type">ランタイムタイプ</string>
-    <string name="cd_setting">設定</string>
     <string name="cd_server_url">サーバーURL</string>
     <string name="cd_password">パスワード</string>
     <string name="cd_test_connection">接続テスト</string>
@@ -849,8 +837,6 @@
     <string name="cd_step_completed">ステップ完了</string>
     <string name="cd_error">エラー</string>
     <string name="cd_runtime_ready">ランタイム準備完了</string>
-    <string name="cd_workspaces">ワークスペース</string>
-    <string name="cd_terminal">ターミナル</string>
     <string name="cd_add_tab">タブを追加</string>
     <string name="cd_back">戻る</string>
     <string name="cd_next_match">次の一致</string>

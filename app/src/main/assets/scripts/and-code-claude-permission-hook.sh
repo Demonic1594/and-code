@@ -239,8 +239,9 @@ if [ -f "$ALWAYS" ]; then
   # rule; a command matches only a rule naming its first words exactly, and never when it chains,
   # pipes, substitutes or redirects, or starts with a program that runs other code (bash -c ...).
   MATCH=$(jq -r --arg t "$TOOL_NAME" --arg c "$CMD" --arg n "$NO_CMD" --arg d "$CWD" '
-    # ASCII whitespace only, like the app side and the shell: a plain \\s here also splits on Unicode
-    # spaces, which the shell keeps inside a word.
+    # ASCII whitespace only, like the app side: a plain \\s here also splits on Unicode spaces, which
+    # the shell keeps inside a word. (The shell itself splits only on space and tab; a command split
+    # here on a vertical tab or form feed names a program that does not exist there.)
     def words: [splits("[ \\t\\n\\r\\x0b\\x0c]+")] | map(select(length > 0));
     # Same as ClaudePermissionBridge.appliesIn: no project means everywhere; otherwise the call must
     # run in that directory or one inside it.

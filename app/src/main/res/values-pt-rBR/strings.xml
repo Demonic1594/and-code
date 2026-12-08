@@ -436,14 +436,10 @@
 
     <string name="menu_description">Menu</string>
     <string name="drawer_recent_chats">Chats recentes</string>
-    <string name="drawer_search_description">Pesquisar</string>
     <string name="drawer_project_default">Padrão</string>
     <string name="drawer_projects_title">Projetos</string>
     <string name="drawer_agents_title">Agentes</string>
     <string name="drawer_add_project">Adicionar projeto</string>
-    <string name="drawer_pinned">Fixado</string>
-    <string name="drawer_pinned_sample_1">Conversa importante</string>
-    <string name="drawer_pinned_sample_2">Notas do projeto</string>
     <string name="cd_search_projects">Pesquisar projetos</string>
     <string name="drawer_project_search_hint">Pesquisar projetos</string>
     <string name="drawer_search_more">Mostrando os primeiros %1$d chats. Continue digitando para refinar.</string>
@@ -453,9 +449,6 @@
     <string name="drawer_chat_archived">Chat arquivado</string>
     <string name="drawer_undo">Desfazer</string>
     <string name="drawer_rename_failed">Não foi possível renomear o chat</string>
-    <string name="drawer_features">Recursos</string>
-    <string name="drawer_plan_label">Plano gratuito</string>
-    <string name="drawer_user_email_placeholder">user@example.com</string>
     <string name="drawer_time_just_now">Agora mesmo</string>
     <plurals name="drawer_time_minutes_ago">
         <item quantity="one">Há %1$d minuto</item>
@@ -478,8 +471,6 @@
     <string name="chat_status_running">Em execução</string>
     <string name="chat_status_connected">Conectado</string>
     <string name="chat_status_disconnected">Não conectado</string>
-    <string name="chat_build_headline">Construa com o OpenCode</string>
-    <string name="chat_build_subtitle">Pergunte qualquer coisa — implemente, corrija e revise código juntos.</string>
     <string name="chat_message_placeholder">Enviar mensagem…</string>
     <string name="chat_attach">Anexar arquivo</string>
     <string name="chat_remove_attachment">Remover anexo</string>
@@ -492,8 +483,6 @@
     <string name="chat_thinking_level_minimal">Mínimo</string>
     <string name="chat_thinking_level_ultra">Ultra</string>
     <string name="chat_fast_mode">Rápido</string>
-    <string name="chat_mode_build">Construir</string>
-    <string name="chat_mode_plan">Planejar</string>
     <string name="chat_agents_loading">Carregando agentes…</string>
     <string name="chat_agents_load_failed">Não foi possível carregar os agentes. Toque para tentar novamente.</string>
     <string name="chat_mode_auto_accept">Aceitação automática</string>
@@ -817,7 +806,6 @@
     <string name="cd_repair">Reparar</string>
     <string name="cd_attachment">Anexo</string>
     <string name="cd_image_preview">Pré-visualização da imagem</string>
-    <string name="cd_setting">Configuração</string>
     <string name="cd_close_image">Fechar imagem</string>
     <string name="cd_download_image">Baixar imagem</string>
     <string name="image_loading">Carregando imagem...</string>
@@ -874,8 +862,6 @@
     <string name="cd_clear_terminal">Limpar o terminal</string>
     <string name="cd_send_command">Enviar comando</string>
     <string name="cd_delete">Excluir</string>
-    <string name="cd_workspaces">Espaços de trabalho</string>
-    <string name="cd_terminal">Terminal</string>
 
     <!-- Command palette & search -->
     <!-- Terminal -->

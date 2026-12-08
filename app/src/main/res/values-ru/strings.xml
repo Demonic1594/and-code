@@ -444,14 +444,10 @@
 
     <string name="menu_description">Меню</string>
     <string name="drawer_recent_chats">Недавние чаты</string>
-    <string name="drawer_search_description">Поиск</string>
     <string name="drawer_project_default">По умолчанию</string>
     <string name="drawer_projects_title">Проекты</string>
     <string name="drawer_agents_title">Агенты</string>
     <string name="drawer_add_project">Добавить проект</string>
-    <string name="drawer_pinned">Закреплённые</string>
-    <string name="drawer_pinned_sample_1">Важный разговор</string>
-    <string name="drawer_pinned_sample_2">Заметки проекта</string>
     <string name="cd_search_projects">Поиск проектов</string>
     <string name="drawer_project_search_hint">Поиск проектов</string>
     <string name="drawer_search_more">Показаны первые %1$d чатов. Продолжайте вводить текст, чтобы сузить поиск.</string>
@@ -461,9 +457,6 @@
     <string name="drawer_chat_archived">Чат архивирован</string>
     <string name="drawer_undo">Отменить</string>
     <string name="drawer_rename_failed">Не удалось переименовать чат</string>
-    <string name="drawer_features">Функции</string>
-    <string name="drawer_plan_label">Бесплатный план</string>
-    <string name="drawer_user_email_placeholder">user@example.com</string>
     <string name="drawer_time_just_now">Только что</string>
     <plurals name="drawer_time_minutes_ago">
         <item quantity="one">%1$d мин. назад</item>
@@ -489,8 +482,6 @@
     <string name="chat_status_running">Выполняется</string>
     <string name="chat_status_connected">Подключено</string>
     <string name="chat_status_disconnected">Не подключено</string>
-    <string name="chat_build_headline">Создавайте с OpenCode</string>
-    <string name="chat_build_subtitle">Спрашивайте о чём угодно — реализуйте, исправляйте и проверяйте код вместе.</string>
     <string name="chat_message_placeholder">Написать сообщение…</string>
     <string name="chat_attach">Прикрепить файл</string>
     <string name="chat_remove_attachment">Удалить вложение</string>
@@ -503,8 +494,6 @@
     <string name="chat_thinking_level_minimal">Минимум</string>
     <string name="chat_thinking_level_ultra">Ультра</string>
     <string name="chat_fast_mode">Быстрый</string>
-    <string name="chat_mode_build">Сборка</string>
-    <string name="chat_mode_plan">План</string>
     <string name="chat_agents_loading">Загрузка агентов…</string>
     <string name="chat_agents_load_failed">Не удалось загрузить агентов. Нажмите, чтобы повторить.</string>
     <string name="chat_mode_auto_accept">Автоприём</string>
@@ -835,7 +824,6 @@
     <string name="cd_image_preview">Предпросмотр изображения</string>
     <string name="cd_close_image">Закрыть изображение</string>
     <string name="cd_download_image">Скачать изображение</string>
-    <string name="cd_setting">Настройка</string>
     <string name="image_loading">Loading image...</string>
     <string name="image_load_failed">Не удалось загрузить изображение</string>
     <string name="image_saved">Изображение сохранено в Pictures/AndCode</string>
@@ -890,8 +878,6 @@
     <string name="cd_clear_terminal">Очистить терминал</string>
     <string name="cd_send_command">Отправить команду</string>
     <string name="cd_delete">Удалить</string>
-    <string name="cd_workspaces">Рабочие области</string>
-    <string name="cd_terminal">Терминал</string>
 
     <!-- Command palette & search -->
     <!-- Terminal -->

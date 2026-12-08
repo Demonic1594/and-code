@@ -13,6 +13,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -312,10 +313,12 @@ class ClaudePermissionBridge(
     ): Boolean {
         if (blockedBy(toolName, toolInputJson) != null) return false
         val rules = loadAlwaysRules()
-        val command =
-            runCatching {
-                json.parseToJsonElement(toolInputJson).jsonObject["command"]?.jsonPrimitive?.contentOrNull
-            }.getOrNull()
+        val element = runCatching { json.parseToJsonElement(toolInputJson).jsonObject["command"] }.getOrNull()
+        // A command that is not text has no rule that can cover it, as in the hook: it must not fall
+        // back to a tool-wide rule as if the call had no command.
+        val textCommand = (element as? JsonPrimitive)?.takeIf { it.isString }
+        if (element != null && element !is JsonNull && textCommand == null) return false
+        val command = textCommand?.content
         // A tool-wide rule covers calls without a command; a call with one needs a rule naming its
         // first words, matched by ShellCommandRules so `git status; rm -rf ~` is not `git status`.
         // A rule for a whole MCP server covers every call of its tools, whatever the input.

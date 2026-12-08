@@ -436,14 +436,10 @@
 
     <string name="menu_description">Menú</string>
     <string name="drawer_recent_chats">Chats recientes</string>
-    <string name="drawer_search_description">Buscar</string>
     <string name="drawer_project_default">Predeterminado</string>
     <string name="drawer_projects_title">Proyectos</string>
     <string name="drawer_agents_title">Agentes</string>
     <string name="drawer_add_project">Añadir proyecto</string>
-    <string name="drawer_pinned">Fijado</string>
-    <string name="drawer_pinned_sample_1">Conversación importante</string>
-    <string name="drawer_pinned_sample_2">Notas del proyecto</string>
     <string name="cd_search_projects">Buscar proyectos</string>
     <string name="drawer_project_search_hint">Buscar proyectos</string>
     <string name="drawer_search_more">Mostrando los primeros %1$d chats. Sigue escribiendo para acotar la búsqueda.</string>
@@ -453,9 +449,6 @@
     <string name="drawer_chat_archived">Chat archivado</string>
     <string name="drawer_undo">Deshacer</string>
     <string name="drawer_rename_failed">No se pudo cambiar el nombre del chat</string>
-    <string name="drawer_features">Funciones</string>
-    <string name="drawer_plan_label">Plan gratuito</string>
-    <string name="drawer_user_email_placeholder">user@example.com</string>
     <string name="drawer_time_just_now">Justo ahora</string>
     <plurals name="drawer_time_minutes_ago">
         <item quantity="one">Hace %1$d minuto</item>
@@ -478,8 +471,6 @@
     <string name="chat_status_running">En ejecución</string>
     <string name="chat_status_connected">Conectado</string>
     <string name="chat_status_disconnected">No conectado</string>
-    <string name="chat_build_headline">Construye con OpenCode</string>
-    <string name="chat_build_subtitle">Pregunta lo que sea — implementa, corrige y revisa código juntos.</string>
     <string name="chat_message_placeholder">Enviar un mensaje…</string>
     <string name="chat_attach">Adjuntar archivo</string>
     <string name="chat_remove_attachment">Quitar adjunto</string>
@@ -492,8 +483,6 @@
     <string name="chat_thinking_level_minimal">Mínimo</string>
     <string name="chat_thinking_level_ultra">Ultra</string>
     <string name="chat_fast_mode">Rápido</string>
-    <string name="chat_mode_build">Construir</string>
-    <string name="chat_mode_plan">Planificar</string>
     <string name="chat_agents_loading">Cargando agentes…</string>
     <string name="chat_agents_load_failed">No se pudieron cargar los agentes. Toca para reintentar.</string>
     <string name="chat_mode_auto_accept">Aceptación automática</string>
@@ -817,7 +806,6 @@
     <string name="cd_repair">Reparar</string>
     <string name="cd_attachment">Archivo adjunto</string>
     <string name="cd_image_preview">Vista previa de la imagen</string>
-    <string name="cd_setting">Ajuste</string>
     <string name="cd_close_image">Cerrar imagen</string>
     <string name="cd_download_image">Descargar imagen</string>
     <string name="image_loading">Cargando imagen...</string>
@@ -874,8 +862,6 @@
     <string name="cd_clear_terminal">Borrar el terminal</string>
     <string name="cd_send_command">Enviar comando</string>
     <string name="cd_delete">Eliminar</string>
-    <string name="cd_workspaces">Espacios de trabajo</string>
-    <string name="cd_terminal">Terminal</string>
 
     <!-- Command palette & search -->
     <!-- Terminal -->

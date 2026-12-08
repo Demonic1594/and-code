@@ -496,7 +496,6 @@ class AndCodeApplication : Application() {
                 shellRunner = { command, timeoutSeconds -> commandRunner.runShell(command, timeoutSeconds) },
                 markerFile = File(runtimeDirectory, "opencode-db-maintenance"),
             )
-        terminalSessions = LocalTerminalSessionFactory(runtimeDirectory, installer::installedRuntime, accessCoordinator)
         projectActionRunner =
             ProjectActionRunner(
                 runtimeDirectory = runtimeDirectory,

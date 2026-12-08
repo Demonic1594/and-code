@@ -138,6 +138,29 @@ class ClaudePermissionHookScriptTest {
         }
     }
 
+    @Test
+    fun `a command that is not text is never covered, not even by a tool-wide rule`() {
+        val bridgeDir = temporaryFolder.newFolder()
+        File(bridgeDir, "always-rules.json").writeText("""{"rules":[{"toolName":"Bash","commandPrefix":""}]}""")
+
+        // labelFor fails unless the hook asks.
+        assertEquals("Bash", labelFor("""{"tool_name":"Bash","tool_input":{"command":5}}""", bridgeDir))
+        assertEquals("Bash", labelFor("""{"tool_name":"Bash","tool_input":{"command":{"run":"ls"}}}""", bridgeDir))
+    }
+
+    @Test
+    fun `a rule never covers a program that runs another, nor words a Unicode space joins`() {
+        val bridgeDir = temporaryFolder.newFolder()
+        File(bridgeDir, "always-rules.json").writeText(
+            """{"rules":[{"toolName":"Bash","commandPrefix":"ionice"},{"toolName":"Bash","commandPrefix":"git status"}]}""",
+        )
+
+        // labelFor fails unless the hook asks; the same commands ShellCommandRules refuses.
+        listOf("ionice -c3 ls", "git\u3000status").forEach { command ->
+            assertEquals("Bash: $command", labelFor(bashCall(command), bridgeDir))
+        }
+    }
+
     private fun bashCall(command: String): String = """{"tool_name":"Bash","tool_input":{"command":${JsonPrimitive(command)}}}"""
 
     /** Leaves an "always allow" rule for `git status`, as the app does when the user picks it. */
