@@ -21,7 +21,7 @@ BSD-3-Clause text used by `libandroid-shmem` is bundled verbatim, unmodified, in
 
 | Package | Version | License (verified against upstream source, not guessed) | Copyright | Corresponding source (content-addressed) |
 |---|---|---|---|---|
-| `proot` | 5.1.107.102 | [GPL-2.0](THIRD_PARTY_LICENSES/GPL-2.0.txt), per [`TERMUX_PKG_LICENSE`](runtime_tools/termux-packaging-recipes/proot.build.sh) | The PRoot contributors | Upstream source archive `v5.1.107.102.zip`, SHA-256 `30d12a6e2cc4147123756ff58edea262d3083bbc238c12d0ab9b39e3d1c40852` (from [github.com/termux/proot](https://github.com/termux/proot/archive/v5.1.107.102.zip), tagged release, not `master`) |
+| `proot` | 5.1.107.104 | [GPL-2.0](THIRD_PARTY_LICENSES/GPL-2.0.txt), per [`TERMUX_PKG_LICENSE`](runtime_tools/termux-packaging-recipes/proot.build.sh) | The PRoot contributors | Upstream source archive `v5.1.107.104.zip`, SHA-256 `7d4886c519b743afcdb30a0b796038c7bf58ecd3447e9edb517062ba3ca15de8` (from [github.com/termux/proot](https://github.com/termux/proot/archive/v5.1.107.104.zip), tagged release, not `master`) |
 | `libandroid-shmem` | 0.7 | [BSD-3-Clause](THIRD_PARTY_LICENSES/BSD-3-Clause-libandroid-shmem.txt), per [`TERMUX_PKG_LICENSE`](runtime_tools/termux-packaging-recipes/libandroid-shmem.build.sh) and the project's own `LICENSE` file | Copyright (c) 2013 Sergii Pylypenko; Copyright (c) 2017 Fredrik Fornwall | Upstream source archive `v0.7.tar.gz`, SHA-256 `1e5ff8459bc0a8c229dd8a94b27d119987e09ef3414331c2b5ebfff20b98e867` (from [github.com/termux/libandroid-shmem](https://github.com/termux/libandroid-shmem/archive/refs/tags/v0.7.tar.gz), tagged release, not `master`) |
 | `libtalloc` | 2.5.0 | [LGPL-3.0-or-later](THIRD_PARTY_LICENSES/LGPL-3.0.txt) for the actual runtime library. Termux's own packaging metadata tags the *package* `GPL-3.0` (a coarser, package-level tag), but the shared library source itself (`talloc.c`/`talloc.h`, the only files that become `libtalloc.a`/`libtalloc.so`) carries its own header: *"the following LGPL license applies to the talloc library. This does NOT imply that all of Samba is released under the LGPL"* — version 3 or later. Resolved; no longer `REQUIRES_LICENSE_REVIEW`. | Copyright (C) Andrew Tridgell 2004; Copyright (C) Stefan Metzmacher 2006 | Upstream source archive `talloc-2.5.0.tar.gz`, SHA-256 `912afa237510ae542a7733998eb18a12bcda35ab6729c8e2ddb43e8d0ebab007` (from [samba.org/ftp/talloc](https://www.samba.org/ftp/talloc/talloc-2.5.0.tar.gz), versioned release path, not a mutable branch) |
 
@@ -78,7 +78,7 @@ installed and run.
 |---|---|---|---|
 | OpenCode | `github.com/anomalyco/opencode` releases (musl Linux binary; URL/version pinned in [`app/src/main/assets/local-runtime-manifest.json`](app/src/main/assets/local-runtime-manifest.json)) | See [anomalyco/opencode](https://github.com/anomalyco/opencode) for the current license | AndCode integrates OpenCode as an independent third-party coding agent runtime; not affiliated with the OpenCode project |
 | Claude Code | `downloads.claude.ai/claude-code/apk/latest` (Anthropic's official Alpine package repository, signature-verified) | Proprietary; governed by Anthropic's own Claude Code terms | Official CLI, unmodified; AndCode does not fork or re-host it |
-| Google Antigravity CLI | `github.com/google-antigravity/antigravity-cli` releases (newest release resolved at install time; offline fallback pinned in `AntigravityManifest.kt`, currently 1.5.13) | Proprietary; governed by Google Antigravity's own terms | Official CLI, unmodified; AndCode does not fork or re-host it |
+| Google Antigravity CLI | `github.com/google-antigravity/antigravity-cli` releases (newest release resolved at install time; offline fallback pinned in `AntigravityManifest.kt`, currently 1.5.25) | Proprietary; governed by Google Antigravity's own terms | Official CLI, unmodified; AndCode does not fork or re-host it |
 
 ## Base Linux root filesystems
 
@@ -217,7 +217,7 @@ This file, along with [PRIVACY.md](PRIVACY.md), [TERMS.md](TERMS.md),
 [THIRD_PARTY_SERVICES.md](THIRD_PARTY_SERVICES.md), [TRADEMARKS.md](TRADEMARKS.md), and
 [docs/AUTHENTICATION_AND_DATA_FLOW.md](docs/AUTHENTICATION_AND_DATA_FLOW.md), is bundled into the
 APK as an asset and reachable offline from **Settings → Legal & Privacy → Open-source Licenses**.
-The full GPL-2.0, GPL-3.0, LGPL-3.0, BSD-3-Clause and OFL-1.1 license texts referenced above are bundled at
+The full GPL-2.0, GPL-3.0, LGPL-3.0, BSD-3-Clause, and OFL-1.1 license texts referenced above are bundled at
 `assets/legal/licenses/*.txt` inside the same APK (extractable with e.g. `unzip -p app.apk
 assets/legal/licenses/GPL-2.0.txt`), and at [`THIRD_PARTY_LICENSES/`](THIRD_PARTY_LICENSES/) in this
 source repository.

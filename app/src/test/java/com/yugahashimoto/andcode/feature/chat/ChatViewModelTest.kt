@@ -9,8 +9,10 @@ import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeHealth
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
+import com.yugahashimoto.andcode.core.api.OpenCodeModel
 import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
 import com.yugahashimoto.andcode.core.api.OpenCodePart
+import com.yugahashimoto.andcode.core.api.OpenCodeProvider
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.OpenCodeSessionRevert
 import com.yugahashimoto.andcode.core.api.OpenCodeSkill
@@ -115,6 +117,31 @@ class ChatViewModelTest {
 
             assertEquals(listOf("s1" to "research"), applied)
             assertNull(viewModel.uiState.value.draftSystemPrompt)
+        }
+
+    /**
+     * Dictation is ended by showing another chat, not by sending: a send keeps the same chat and
+     * the same transcript, while [ChatUiState.chatGeneration] is what distinguishes chats.
+     */
+    @Test
+    fun `sending keeps the chat generation while showing another chat changes it`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.sessionsById = mapOf("s2" to OpenCodeSession(id = "s2", title = "Other chat"))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            val generation = viewModel.uiState.value.chatGeneration
+
+            viewModel.sendMessage("Hello")
+            advanceUntilIdle()
+            assertEquals(generation, viewModel.uiState.value.chatGeneration)
+
+            viewModel.openSession("s2")
+            advanceUntilIdle()
+            assertEquals(generation + 1, viewModel.uiState.value.chatGeneration)
+
+            viewModel.newSession()
+            assertEquals(generation + 2, viewModel.uiState.value.chatGeneration)
         }
 
     /** Unsent composer text is kept per session, so reopening a chat brings its draft back (#355). */
@@ -1233,6 +1260,214 @@ class ChatViewModelTest {
             assertEquals("model-from-history", viewModel.uiState.value.selectedModelId)
         }
 
+    /**
+     * A chat can outlive a model: the runtime catalogue drops it, but the transcript still names
+     * it. Restoring it verbatim made the next prompt fail with `ProviderModelNotFoundError`, so the
+     * catalogue replaces it with the saved preference only when that preference is also listed.
+     */
+    @Test
+    fun `opening a session replaces a model missing from the current catalogue`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.historyMessages = historyWithModel("provider-from-history", "model-from-history")
+            val catalogue =
+                RuntimeModelCatalogue(
+                    runtimeId = backend.id,
+                    providers =
+                        ProviderCatalog(
+                            all =
+                                listOf(
+                                    OpenCodeProvider(
+                                        "provider-from-history",
+                                        models = mapOf("current-model" to OpenCodeModel("current-model")),
+                                    ),
+                                ),
+                            connected = listOf("provider-from-history"),
+                        ),
+                    isRefreshing = false,
+                    preferredProviderId = "provider-from-history",
+                    preferredModelId = "current-model",
+                )
+            val viewModel = ChatViewModel(backend, runtimeCatalogue = { catalogue })
+            advanceUntilIdle()
+
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+
+            assertEquals("provider-from-history", viewModel.uiState.value.selectedProviderId)
+            assertEquals("current-model", viewModel.uiState.value.selectedModelId)
+        }
+
+    @Test
+    fun `opening a session clears a missing model when the saved preference is gone too`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.historyMessages = historyWithModel("provider-from-history", "model-from-history")
+            val catalogue =
+                RuntimeModelCatalogue(
+                    runtimeId = backend.id,
+                    providers =
+                        ProviderCatalog(
+                            all =
+                                listOf(
+                                    OpenCodeProvider(
+                                        "provider-from-history",
+                                        models = mapOf("current-model" to OpenCodeModel("current-model")),
+                                    ),
+                                ),
+                            connected = listOf("provider-from-history"),
+                        ),
+                    isRefreshing = false,
+                    preferredProviderId = "provider-from-history",
+                    preferredModelId = "removed-preference",
+                )
+            val viewModel = ChatViewModel(backend, runtimeCatalogue = { catalogue })
+            advanceUntilIdle()
+
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+
+            assertNull(viewModel.uiState.value.selectedProviderId)
+            assertNull(viewModel.uiState.value.selectedModelId)
+        }
+
+    @Test
+    fun `opening a session keeps a model when the catalogue belongs to another runtime`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.historyMessages = historyWithModel("provider-from-history", "model-from-history")
+            val catalogue =
+                RuntimeModelCatalogue(
+                    runtimeId = "some-other-runtime",
+                    providers =
+                        ProviderCatalog(
+                            all =
+                                listOf(
+                                    OpenCodeProvider(
+                                        "provider-from-history",
+                                        models = mapOf("current-model" to OpenCodeModel("current-model")),
+                                    ),
+                                ),
+                            connected = listOf("provider-from-history"),
+                        ),
+                    isRefreshing = false,
+                )
+            val viewModel = ChatViewModel(backend, runtimeCatalogue = { catalogue })
+            advanceUntilIdle()
+
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+
+            assertEquals("provider-from-history", viewModel.uiState.value.selectedProviderId)
+            assertEquals("model-from-history", viewModel.uiState.value.selectedModelId)
+        }
+
+    /**
+     * A history load can beat the catalogue refresh. The restored model must stay until the
+     * catalogue can prove it is gone, then the same validation runs again from the UI.
+     */
+    @Test
+    fun `revalidating after a late catalogue replaces a restored model`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.historyMessages = historyWithModel("provider-from-history", "model-from-history")
+            var catalogue: RuntimeModelCatalogue? = null
+            val viewModel = ChatViewModel(backend, runtimeCatalogue = { catalogue })
+            advanceUntilIdle()
+
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+            assertEquals("model-from-history", viewModel.uiState.value.selectedModelId)
+
+            catalogue =
+                RuntimeModelCatalogue(
+                    runtimeId = backend.id,
+                    providers =
+                        ProviderCatalog(
+                            all =
+                                listOf(
+                                    OpenCodeProvider(
+                                        "provider-from-history",
+                                        models = mapOf("current-model" to OpenCodeModel("current-model")),
+                                    ),
+                                ),
+                            connected = listOf("provider-from-history"),
+                        ),
+                    isRefreshing = false,
+                    preferredProviderId = "provider-from-history",
+                    preferredModelId = "current-model",
+                )
+            viewModel.revalidateModelSelection()
+
+            assertEquals("current-model", viewModel.uiState.value.selectedModelId)
+        }
+
+    /** A reasoning variant belongs to the model that offered it. */
+    @Test
+    fun `replacing a missing model drops its reasoning variant`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            var catalogue: RuntimeModelCatalogue? = null
+            val viewModel = ChatViewModel(backend, runtimeCatalogue = { catalogue })
+            advanceUntilIdle()
+            viewModel.selectConfiguration("provider-from-history", "model-from-history", null)
+            viewModel.selectVariant("high")
+
+            catalogue =
+                RuntimeModelCatalogue(
+                    runtimeId = backend.id,
+                    providers =
+                        ProviderCatalog(
+                            all =
+                                listOf(
+                                    OpenCodeProvider(
+                                        "provider-from-history",
+                                        models = mapOf("current-model" to OpenCodeModel("current-model")),
+                                    ),
+                                ),
+                            connected = listOf("provider-from-history"),
+                        ),
+                    isRefreshing = false,
+                    preferredProviderId = "provider-from-history",
+                    preferredModelId = "current-model",
+                )
+            viewModel.revalidateModelSelection()
+
+            assertEquals("current-model", viewModel.uiState.value.selectedModelId)
+            assertNull(viewModel.uiState.value.selectedVariant)
+        }
+
+    private fun historyWithModel(
+        providerId: String,
+        modelId: String,
+    ): List<OpenCodeMessage> =
+        listOf(
+            OpenCodeMessage(
+                info =
+                    OpenCodeMessageInfo(
+                        id = "hist-model",
+                        sessionId = "s1",
+                        role = "assistant",
+                        model =
+                            com.yugahashimoto.andcode.core.api.OpenCodeModelReference(
+                                providerId = providerId,
+                                modelId = modelId,
+                            ),
+                        time = OpenCodeTime(created = 1),
+                    ),
+                parts =
+                    listOf(
+                        OpenCodePart(
+                            id = "p1",
+                            sessionId = "s1",
+                            messageId = "hist-model",
+                            type = "text",
+                            text = "Done",
+                        ),
+                    ),
+            ),
+        )
+
     @Test
     fun `abort stops current session and clears running state`() =
         runTest(dispatcher) {
@@ -1733,11 +1968,11 @@ class ChatViewModelTest {
         }
 
     /**
-     * A prompt written offline belongs to its chat too: a connection that comes back while another
-     * chat is open leaves it held, and it goes out once its own chat finishes a turn.
+     * A prompt written offline belongs to its chat too: whenever it goes out, whether its chat is
+     * reopened or finishes a turn, it goes out there and never into another chat that is open.
      */
     @Test
-    fun `a prompt written offline waits for its own chat`() =
+    fun `a prompt written offline only ever goes to its own chat`() =
         runTest(dispatcher) {
             val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(abortsBeforeInterrupt = true))
             val viewModel = ChatViewModel(backend, backend.events, now = { testScheduler.currentTime })
@@ -1749,15 +1984,16 @@ class ChatViewModelTest {
             backend.events.tryEmit(OpenCodeEvent.ServerConnected)
             advanceUntilIdle()
 
-            assertEquals(emptyList<String>(), backend.calls)
-
             viewModel.openSession("s1")
             viewModel.sendMessage("next")
             advanceUntilIdle()
             backend.events.tryEmit(OpenCodeEvent.SessionIdle("s1"))
             advanceUntilIdle()
 
-            assertEquals(listOf("prompt:next", "prompt:offline in s1"), backend.calls)
+            assertEquals(
+                listOf("s1" to "offline in s1", "s1" to "next"),
+                backend.sentPrompts.map { it.first to it.second.text },
+            )
         }
 
     /**
@@ -1785,6 +2021,8 @@ class ChatViewModelTest {
 
             assertEquals(listOf("s1" to "first", "s2" to "for s2"), backend.sentPrompts.map { it.first to it.second.text })
 
+            // s1's turn ended while s2 was on screen, so reopening it sends what it held, in the
+            // order it was written; a prompt sent after that queues behind it.
             viewModel.openSession("s1")
             advanceUntilIdle()
             viewModel.sendMessage("next")
@@ -1793,9 +2031,176 @@ class ChatViewModelTest {
             advanceUntilIdle()
 
             assertEquals(
-                listOf("s1" to "first", "s2" to "for s2", "s1" to "next", "s1" to "held for s1"),
+                listOf("s1" to "first", "s2" to "for s2", "s1" to "held for s1", "s1" to "next"),
                 backend.sentPrompts.map { it.first to it.second.text },
             )
+        }
+
+    /**
+     * A queued prompt used to vanish from the screen entirely, which read as if the send had been
+     * swallowed. It has to be visible while it waits, and the drain must not draw it a second time.
+     */
+    @Test
+    fun `a forced-queue prompt waits in the queue and is not duplicated when it drains`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(forcesQueue = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+            viewModel.sendMessage("second")
+            advanceUntilIdle()
+
+            // A held prompt waits in the queue above the composer, not as a sent bubble.
+            assertEquals(listOf("first"), viewModel.uiState.value.messages.filter { it.isUser }.map { it.text })
+            assertEquals(listOf("second"), viewModel.uiState.value.queuedPrompts.map { it.text })
+            assertEquals(listOf("first"), backend.sentPrompts.map { it.second.text })
+
+            backend.events.tryEmit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+
+            assertEquals(listOf("first", "second"), backend.sentPrompts.map { it.second.text })
+            assertEquals(listOf("first", "second"), viewModel.uiState.value.messages.filter { it.isUser }.map { it.text })
+            assertTrue(viewModel.uiState.value.queuedPrompts.isEmpty())
+        }
+
+    /**
+     * The send queue is shared by every chat open in one ViewModel, so a prompt held behind chat
+     * A's running turn was drained by whichever chat went idle next - sending it into chat B.
+     * Antigravity always queues, so it hit this whenever the user queued a prompt and switched
+     * chats before the first turn finished.
+     */
+    @Test
+    fun `a prompt queued in one chat is never sent into another chat`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(forcesQueue = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+            viewModel.sendMessage("second")
+            advanceUntilIdle()
+            assertEquals(listOf("first"), backend.sentPrompts.map { it.second.text })
+
+            viewModel.openSession("s2", "Another chat")
+            advanceUntilIdle()
+            // s2's turn ending must not pick up the prompt that belongs to s1.
+            backend.events.tryEmit(OpenCodeEvent.SessionIdle("s2"))
+            advanceUntilIdle()
+
+            assertEquals(listOf("s1" to "first"), backend.sentPrompts.map { it.first to it.second.text })
+            assertTrue(viewModel.uiState.value.messages.none { it.isUser && it.text == "second" })
+        }
+
+    /**
+     * The flip side of scoping the queue: a prompt held for a chat whose turn ended while another
+     * chat was on screen must still be sent, and only once, when that chat is reopened.
+     */
+    @Test
+    fun `a prompt held for a chat drains when that chat is reopened after finishing away`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(forcesQueue = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+            viewModel.sendMessage("second")
+            advanceUntilIdle()
+
+            viewModel.openSession("s2", "Another chat")
+            advanceUntilIdle()
+            // s1's turn ends while s2 is on screen; its idle is ignored for the active chat.
+            backend.events.tryEmit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+            assertEquals(listOf("first"), backend.sentPrompts.map { it.second.text })
+
+            viewModel.openSession("s1", "First chat")
+            advanceUntilIdle()
+
+            assertEquals(listOf("s1" to "first", "s1" to "second"), backend.sentPrompts.map { it.first to it.second.text })
+            assertEquals(1, viewModel.uiState.value.messages.count { it.isUser && it.text == "second" })
+        }
+
+    /**
+     * A prompt composed while the connection was down belongs to its chat too: reconnecting must
+     * not drop it into whichever other chat happened to be open.
+     */
+    @Test
+    fun `an offline prompt is not sent into another chat on reconnect`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend(healthy = false)
+            val viewModel = ChatViewModel(backend, eventFlow = backend.events)
+            advanceUntilIdle()
+
+            viewModel.openSession("s1", "First chat")
+            advanceUntilIdle()
+            viewModel.sendMessage("offline")
+            advanceUntilIdle()
+
+            viewModel.openSession("s2", "Another chat")
+            advanceUntilIdle()
+            backend.events.tryEmit(OpenCodeEvent.ServerConnected)
+            advanceUntilIdle()
+
+            assertTrue(backend.sentPrompts.isEmpty())
+
+            viewModel.openSession("s1", "First chat")
+            advanceUntilIdle()
+
+            assertEquals(listOf("s1" to "offline"), backend.sentPrompts.map { it.first to it.second.text })
+        }
+
+    /**
+     * A chat opened while its run is still in flight (started before this client opened it) looked
+     * idle, so a send there went straight through as an interrupt. On Antigravity that kills the
+     * one-shot process of the turn the user was watching, and both prompts are lost.
+     */
+    @Test
+    fun `a send in a chat whose run is already in flight is queued, not interrupted`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(forcesQueue = true))
+            val viewModel = ChatViewModel(backend, isSessionRunning = { it == "s1" })
+            advanceUntilIdle()
+
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.isRunning)
+
+            viewModel.sendMessage("follow-up")
+            advanceUntilIdle()
+
+            assertTrue(backend.sentPrompts.isEmpty())
+            assertEquals(listOf("follow-up"), viewModel.uiState.value.queuedPrompts.map { it.text })
+        }
+
+    /**
+     * Navigating away is not as strong as a run ending: the drawer keeps the spinner because the
+     * runtime still reports the session as active (and its own idle settles it later). Clearing it
+     * on navigation made an Antigravity run look idle until the next streamed token.
+     */
+    @Test
+    fun `navigating away from a running chat does not report it finished`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(forcesQueue = true))
+            val runs = mutableListOf<Pair<String, Boolean>>()
+            val viewModel =
+                ChatViewModel(
+                    backend,
+                    onRunStateChanged = { id, running -> runs += id to running },
+                )
+            advanceUntilIdle()
+
+            viewModel.sendMessage("long task")
+            advanceUntilIdle()
+            assertEquals(listOf("s1" to true), runs)
+
+            viewModel.openSession("s2", "Another chat")
+            advanceUntilIdle()
+
+            assertEquals(listOf("s1" to true), runs)
         }
 
     /**
@@ -3060,6 +3465,46 @@ class ChatViewModelTest {
             assertEquals("look", request.text)
         }
 
+    @Test
+    fun `creating a session records its directory on uiState`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.selectWorkspace("/workspace/and-code")
+            viewModel.sendMessage("hello")
+            advanceUntilIdle()
+
+            assertEquals("/workspace/and-code", viewModel.uiState.value.sessionDirectory)
+        }
+
+    @Test
+    fun `opening a session preserves caller directory until backend confirms it`() =
+        runTest(dispatcher) {
+            val backend =
+                FakeBackend().apply {
+                    sessionsById =
+                        mapOf(
+                            "s-parent" to
+                                OpenCodeSession(
+                                    id = "s-parent",
+                                    title = "Parent",
+                                    directory = "/workspace/alpha",
+                                ),
+                        )
+                }
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.selectWorkspace("/workspace/beta")
+
+            viewModel.openSession("s-parent", "Parent", directory = "/workspace/alpha")
+            assertEquals("/workspace/alpha", viewModel.uiState.value.sessionDirectory)
+
+            advanceUntilIdle()
+            assertEquals("/workspace/alpha", viewModel.uiState.value.sessionDirectory)
+        }
+
     private class InMemoryDraftStore : DraftStore {
         private val drafts = mutableMapOf<String, Draft>()
 
@@ -3194,6 +3639,7 @@ class ChatViewModelTest {
      */
     private class FakeRuntimeTargetBackend(
         override val capabilities: RuntimeCapabilities,
+        private val healthy: Boolean = true,
     ) : RuntimeTarget {
         override val id: String = "fake-runtime-target"
         override val displayName: String = "Fake runtime target"
@@ -3244,7 +3690,7 @@ class ChatViewModelTest {
 
         override suspend fun listWorkspaces(): List<com.yugahashimoto.andcode.runtime.WorkspaceRef> = emptyList()
 
-        override suspend fun health(): OpenCodeHealth = OpenCodeHealth(true, "test")
+        override suspend fun health(): OpenCodeHealth = OpenCodeHealth(healthy, "test")
 
         override suspend fun listSessions(directory: String?): List<OpenCodeSession> = emptyList()
 

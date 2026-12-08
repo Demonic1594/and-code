@@ -43,6 +43,10 @@ The fork's build installs as **AndCode LH** (`com.yugahashimoto.andcode.heap`) b
 
 ### Screenshots
 
+<p align="center">
+  <img src="screenshots/demo.gif" width="240" alt="AndCode mobile demo: navigation, model picker, repository chat, image generation, and schedules">
+</p>
+
 <table>
   <tr>
     <td align="center"><img src="screenshots/fork-chat.jpg" width="180" alt="A chat where the agent fixed a bug, with the changes card under its answer"><br><em>Chat &amp; changes card</em></td>
@@ -93,6 +97,7 @@ The fork's build installs as **AndCode LH** (`com.yugahashimoto.andcode.heap`) b
 - [Connecting to OpenCode Desktop](#connecting-to-opencode-desktop)
 - [Building from Source](#building-from-source)
 - [Documentation](#documentation)
+- [Testing](#testing)
 - [Contributing](#contributing)
 - [Legal & Third-Party Software](#legal--third-party-software)
 - [License](#license)
@@ -123,6 +128,7 @@ On-device agents run inside a Linux environment via PRoot. OpenCode, Claude Code
 - **Tool approvals** — Approve or reject dangerous tool operations (this fork adds risk labels, rules and history, below)
 - **Session management** — Create, resume, rename, and delete sessions
 - **Scheduled tasks** — Run prompts automatically on a one-time or recurring (cron) schedule, with run history
+- **Agent-managed settings** — Ask any agent to change AndCode's settings (theme, fonts, model picks, voice, auto-archive, ...) or to register an MCP server with all agents, via the built-in `and-code-settings` MCP server. Security-sensitive switches stay user-only
 - **Dynamic models** — Models, providers, and agents fetched live from your connected agent instance
 - **Real-time streaming** — SSE-based live responses, tool execution, and approval requests
 - **Structured timeline** — Collapsible reasoning, tool calls, and command output
@@ -270,7 +276,7 @@ Pinned versions (updatable via app releases without agent changes; see [`local-r
 
 - Alpine Linux 3.24.1
 - OpenCode 1.19.6
-- Google Antigravity CLI 1.5.13 (Debian Bookworm rootfs)
+- Google Antigravity CLI 1.5.25 (Debian Bookworm rootfs)
 - Architectures: arm64-v8a, x86_64
 
 ## Handoff (Runtime Switching Mid-Conversation)
@@ -330,6 +336,10 @@ adb install -r app/build/outputs/apk/github/debug/app-github-debug.apk
 - [Fork Roadmap (planned work, in order)](docs/ROADMAP.md)
 - [Token Efficiency](docs/TOKEN_EFFICIENCY.md)
 - [Agentic Coding Landscape (25 tools surveyed)](docs/AGENTIC_CODING_LANDSCAPE.md)
+
+## Testing
+
+This project is tested with BrowserStack.
 
 ## Contributing
 

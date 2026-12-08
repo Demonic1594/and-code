@@ -4,6 +4,8 @@ import com.yugahashimoto.andcode.core.api.OpenCodeAgent
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeHealth
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
+import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
+import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.PermissionRequest
 import com.yugahashimoto.andcode.core.api.PromptRequest
@@ -108,6 +110,75 @@ class InboxViewModelTest {
         }
 
     @Test
+    fun `a reply carries the agent and model of the chat's last prompt`() =
+        runTest(dispatcher) {
+            val f = fixture(TestScope(dispatcher))
+            advanceUntilIdle()
+            f.target.events.emit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+            val chat = f.viewModel.state.value.content.finished.single()
+            f.target.messages =
+                listOf(
+                    OpenCodeMessage(
+                        OpenCodeMessageInfo(
+                            id = "m1",
+                            sessionId = "s1",
+                            role = "user",
+                            agent = "plan",
+                            model = OpenCodeModelReference("anthropic", "claude-sonnet"),
+                        ),
+                    ),
+                    OpenCodeMessage(OpenCodeMessageInfo(id = "m2", sessionId = "s1", role = "assistant", agent = "build")),
+                )
+
+            f.viewModel.reply(chat, "go on")
+            advanceUntilIdle()
+            val sent = f.target.prompts.single().second
+            assertEquals("go on", sent.text)
+            assertEquals("plan", sent.agent)
+            assertEquals("anthropic", sent.providerId)
+            assertEquals("claude-sonnet", sent.modelId)
+        }
+
+    @Test
+    fun `a transcript that cannot be read sends nothing and leaves the chat finished`() =
+        runTest(dispatcher) {
+            val f = fixture(TestScope(dispatcher))
+            advanceUntilIdle()
+            f.target.events.emit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+            val chat = f.viewModel.state.value.content.finished.single()
+            f.target.messagesFail = true
+
+            f.viewModel.reply(chat, "hello")
+            advanceUntilIdle()
+
+            assertTrue(f.target.prompts.isEmpty())
+            assertEquals(InboxFailure.REPLY, f.viewModel.state.value.failure)
+            assertTrue(f.viewModel.state.value.busyIds.isEmpty())
+            assertTrue(f.viewModel.state.value.content.running.isEmpty())
+            assertEquals(listOf("s1"), f.viewModel.state.value.content.finished.map { it.sessionId })
+        }
+
+    @Test
+    fun `a reply that fails to go out puts the chat back under finished`() =
+        runTest(dispatcher) {
+            val f = fixture(TestScope(dispatcher))
+            advanceUntilIdle()
+            f.target.events.emit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+            val chat = f.viewModel.state.value.content.finished.single()
+            f.target.sendFails = true
+
+            f.viewModel.reply(chat, "hello")
+            advanceUntilIdle()
+
+            assertEquals(InboxFailure.REPLY, f.viewModel.state.value.failure)
+            assertTrue(f.viewModel.state.value.content.running.isEmpty())
+            assertEquals(listOf("s1"), f.viewModel.state.value.content.finished.map { it.sessionId })
+        }
+
+    @Test
     fun `stop ends the run at once and asks the runtime to abort`() =
         runTest(dispatcher) {
             val f = fixture(TestScope(dispatcher))
@@ -163,6 +234,9 @@ class InboxViewModelTest {
         val prompts = mutableListOf<Pair<String, PromptRequest>>()
         val aborted = mutableListOf<String>()
         var acceptAnswers = true
+        var messages: List<OpenCodeMessage> = emptyList()
+        var messagesFail = false
+        var sendFails = false
 
         override suspend fun connect(): Result<OpenCodeHealth> = Result.success(OpenCodeHealth(true, "1.0"))
 
@@ -178,7 +252,10 @@ class InboxViewModelTest {
             directory: String?,
         ): OpenCodeSession = error("unused")
 
-        override suspend fun listMessages(sessionId: String): List<OpenCodeMessage> = emptyList()
+        override suspend fun listMessages(sessionId: String): List<OpenCodeMessage> {
+            check(!messagesFail) { "transcript unreadable" }
+            return messages
+        }
 
         override suspend fun listProviders(): ProviderCatalog = ProviderCatalog()
 
@@ -190,6 +267,7 @@ class InboxViewModelTest {
             sessionId: String,
             request: PromptRequest,
         ) {
+            check(!sendFails) { "send failed" }
             prompts += sessionId to request
         }
 

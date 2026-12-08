@@ -27,6 +27,15 @@ internal class FakeSession : TerminalSession {
         if (!closed) written += text
     }
 
+    val resizes = mutableListOf<Pair<Int, Int>>()
+
+    override fun resize(
+        columns: Int,
+        rows: Int,
+    ) {
+        resizes += columns to rows
+    }
+
     override fun close() {
         closed = true
         finish(143)

@@ -5,6 +5,7 @@ import com.yugahashimoto.andcode.core.api.ContextUsage
 import com.yugahashimoto.andcode.core.api.McpServer
 import com.yugahashimoto.andcode.core.api.OpenCodeAgent
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
+import com.yugahashimoto.andcode.core.api.OpenCodeFileChange
 import com.yugahashimoto.andcode.core.api.OpenCodeFileContent
 import com.yugahashimoto.andcode.core.api.OpenCodeFileNode
 import com.yugahashimoto.andcode.core.api.OpenCodeHealth
@@ -12,6 +13,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeModel
 import com.yugahashimoto.andcode.core.api.OpenCodeSearchMatch
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
+import com.yugahashimoto.andcode.core.api.OpenCodeVcsInfo
 import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.core.api.ProviderAuthAuthorization
 import com.yugahashimoto.andcode.core.api.ProviderAuthMethod
@@ -23,6 +25,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeCapabilities
 import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
+import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -41,11 +44,12 @@ import java.io.File
  *
  * File browsing reuses [ClaudeWorkspaceFiles] the same way [AntigravityTarget] does: Codex shares
  * the same `/workspace` bind mount as every other local agent, so it needs no target-specific file
- * API. MCP servers, skills, commands, VCS status/diff and config editing are left at
- * `OpenCodeBackend`'s `unsupported()` defaults - the app-server protocol has equivalents for some of
- * these (`mcpServerStatus/list`, `skills/list`, `config/read`), but none were exercised against a
- * live, signed-in account (see docs/CODEX.md), so wiring them up is left for a follow-up rather than
- * guessed at.
+ * API. The same holds for VCS status/diff: rather than guess at an unverified app-server route,
+ * those are read from the sandbox's own `git`, exactly like [ClaudeCodeTarget]. MCP servers, skills,
+ * commands and config editing are left at `OpenCodeBackend`'s `unsupported()` defaults - the
+ * app-server protocol has equivalents for some of these (`mcpServerStatus/list`, `skills/list`,
+ * `config/read`), but none were exercised against a live, signed-in account (see docs/CODEX.md), so
+ * wiring them up is left for a follow-up rather than guessed at.
  */
 class CodexTarget(
     private val runtime: CodexRuntime,
@@ -69,6 +73,7 @@ class CodexTarget(
             permissions = true,
             toolEvents = true,
             providerModelList = true,
+            diffCapable = true,
             fileEditing = true,
             contextBreakdown = true,
             compact = true,
@@ -79,6 +84,16 @@ class CodexTarget(
 
     private val mutableState = MutableStateFlow<RuntimeState>(RuntimeState.Disconnected)
     override val state: StateFlow<RuntimeState> = mutableState.asStateFlow()
+
+    override val rateLimits: StateFlow<SubscriptionRateLimit?>
+        get() = runtime.rateLimits
+
+    override val supportsRateLimits: Boolean = true
+    override val canRefreshRateLimits: Boolean = true
+
+    override suspend fun refreshRateLimits() {
+        withContext(Dispatchers.IO) { runtime.refreshRateLimits() }
+    }
 
     private val files =
         ClaudeWorkspaceFiles(
@@ -130,6 +145,11 @@ class CodexTarget(
 
     override suspend fun listMessages(sessionId: String): List<OpenCodeMessage> =
         withContext(Dispatchers.IO) { runtime.listMessages(sessionId) }
+
+    // listMessages backfills a chat's whole history into the message store, which keeps every chat
+    // in memory: reading it for each listed chat is not something a background scan may cause.
+    override suspend fun listMessagesForScan(sessionId: String): List<OpenCodeMessage>? =
+        withContext(Dispatchers.IO) { runtime.storedMessages(sessionId).ifEmpty { null } }
 
     /** Each model's defaults from the last catalogue this target built, so a turn can state them. */
     @Volatile private var knownModels: Map<String, OpenCodeModel> = emptyMap()
@@ -258,7 +278,11 @@ class CodexTarget(
         request: PromptRequest,
     ) {
         withContext(Dispatchers.IO) {
-            val requestedModelId = request.modelId?.takeIf(String::isNotBlank)
+            // Only this target's own provider may supply a model. The voice assistant and schedules
+            // can pair a stored provider/model with a different runtime, and forwarding another
+            // agent's id made Codex reject the turn (for example Claude's "fable" alias).
+            val forwarded = request.forwardedModel(CodexModels.PROVIDER_ID)
+            val requestedModelId = forwarded.modelId?.takeIf(String::isNotBlank)
             var model = resolveKnownModel(requestedModelId)
             if (model == null && !modelsRefreshed) {
                 // Once per target: the catalogue may simply not have been built yet (a turn sent
@@ -267,11 +291,11 @@ class CodexTarget(
                 runCatching { rememberModels(runtime.modelList()) }.onSuccess { modelsRefreshed = true }
                 model = resolveKnownModel(requestedModelId)
             }
-            val settings = resolveCodexTurnSettings(request.variant, request.serviceTier, model)
+            val settings = resolveCodexTurnSettings(forwarded.variant, forwarded.serviceTier, model)
             runtime.send(
                 sessionId = sessionId,
                 prompt = request.text,
-                model = request.modelId,
+                model = forwarded.modelId,
                 effort = settings.effort,
                 serviceTier = settings.serviceTier,
                 attachments = request.attachments,
@@ -349,9 +373,65 @@ class CodexTarget(
         pattern: String,
     ): List<OpenCodeSearchMatch> = withContext(Dispatchers.IO) { files.search(directory, pattern) }
 
+    // Codex has no VCS protocol, but the shared Alpine sandbox has git and the workspace is mounted
+    // into it - the same fallback [ClaudeCodeTarget] uses for the questions its protocol lacks.
+    override suspend fun vcsInfo(directory: String): OpenCodeVcsInfo =
+        withContext(Dispatchers.IO) {
+            val output =
+                runtime.runInWorkspace(directory, WorkspaceGit.INFO_SCRIPT)
+                    ?: error("$directory is not a git repository")
+            WorkspaceGit.parseInfo(output)
+        }
+
+    override suspend fun vcsStatus(directory: String): List<OpenCodeFileChange> =
+        withContext(Dispatchers.IO) {
+            val status = runtime.runInWorkspace(directory, WorkspaceGit.STATUS_SCRIPT).orEmpty()
+            // Counts come from a second command because `git status` does not carry them; a
+            // repository with no commits has nothing to diff against, hence the empty fallback.
+            val counts =
+                WorkspaceGit.parseNumstat(runtime.runInWorkspace(directory, WorkspaceGit.NUMSTAT_SCRIPT).orEmpty())
+            WorkspaceGit.parseStatus(status, counts).map { change ->
+                // An untracked file has nothing to diff against, so git reports no counts for it.
+                // Its own length is the addition, which is what OpenCode's server reports too.
+                if (change.status != "added" || change.added > 0) return@map change
+                val lines = change.path?.let { files.countLines(directory, it) } ?: return@map change
+                change.copy(added = lines, additions = lines.toDouble())
+            }
+        }
+
+    override suspend fun vcsDiff(
+        directory: String,
+        mode: String,
+        context: Int?,
+    ): List<OpenCodeFileChange> =
+        withContext(Dispatchers.IO) {
+            WorkspaceGit.parseDiff(runtime.runInWorkspace(directory, WorkspaceGit.diffScript(context)).orEmpty())
+        }
+
+    override suspend fun fileStatus(directory: String): List<OpenCodeFileChange> = vcsStatus(directory)
+
+    override suspend fun sessionDiff(
+        sessionId: String,
+        directory: String?,
+        messageId: String?,
+    ): List<OpenCodeFileChange> {
+        // The callers name the chat's folder, but a direct caller may not: fall back to the thread's
+        // own cwd the way Claude Code and Antigravity use their session records, and only then to
+        // /workspace. A missing thread must not fail the diff, just leave it empty.
+        val dir =
+            directory
+                ?: withContext(Dispatchers.IO) {
+                    runCatching { runtime.session(sessionId).directory }.getOrNull()
+                }
+                ?: WORKSPACE_ROOT
+        return vcsDiff(dir, mode = "unified", context = 3)
+    }
+
     override suspend fun listWorkspaces(): List<WorkspaceRef> = listOf(WorkspaceRef("/workspace", "workspace", "/workspace"))
 
     private companion object {
+        const val WORKSPACE_ROOT = "/workspace"
+
         /** Position of the ChatGPT sign-in in [providerAuthMethods]; the API key follows it. */
         const val CHATGPT_METHOD_INDEX = 0
     }

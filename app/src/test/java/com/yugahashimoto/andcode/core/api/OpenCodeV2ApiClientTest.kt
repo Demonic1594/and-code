@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -21,6 +22,7 @@ import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,6 +32,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.TimeUnit
 
 /**
  * Pins the V2 REST mapping against response bodies captured from a live OpenCode 2.0.28 server
@@ -60,6 +63,22 @@ class OpenCodeV2ApiClientTest {
         password = password,
         allowInsecureLan = true,
     )
+
+    @Test
+    fun `a caller's timeout ends a read the server never answers`() =
+        runBlocking {
+            // A server that takes the request and never answers: a blocking read would wait for the
+            // client's own read timeout, minutes away.
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val client = client()
+
+            val started = System.nanoTime()
+            val messages = withTimeoutOrNull(300) { client.messages("s1") }
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+
+            assertNull(messages)
+            assertTrue("the read lasted $elapsedMs ms", elapsedMs < 5_000)
+        }
 
     private fun client(password: String? = "secret"): OpenCodeV2ApiClient = OpenCodeV2ApiClient(profile(password), OkHttpClient())
 
@@ -299,6 +318,16 @@ class OpenCodeV2ApiClientTest {
             assertEquals("false", body["archived"]!!.jsonPrimitive.content)
         }
 
+    /** A server that ignores the clear must not have the chat shown as restored. */
+    @Test(expected = IllegalStateException::class)
+    fun `unarchive fails when the server keeps the session archived`() {
+        server.enqueue(json(SESSION_ONE_ARCHIVED))
+        server.enqueue(noContent())
+        server.enqueue(json(SESSION_ONE_ARCHIVED))
+
+        runBlocking { client().unarchiveSession("ses_one") }
+    }
+
     @Test
     fun `archive writes metadata and keeps existing entries`() =
         runBlocking {
@@ -411,6 +440,7 @@ class OpenCodeV2ApiClientTest {
             assertEquals("completed", tool.state!!["status"]!!.jsonPrimitive.content)
             assertEquals("README.md\n", tool.state!!["output"]!!.jsonPrimitive.content)
             assertEquals(38, assistant.info.tokens!!.input.toInt())
+            assertEquals(0.0123, assistant.info.cost!!, 1e-9)
 
             val failed = messages[2].info
             assertEquals("ApiError", failed.error!!.name)
@@ -424,6 +454,17 @@ class OpenCodeV2ApiClientTest {
             assertEquals("shell", shell.parts.single().tool)
             assertEquals("pwd", shell.parts.single().state!!["input"]!!.jsonObject.str("command"))
             assertEquals("/work\n", shell.parts.single().state!!["output"]!!.jsonPrimitive.content)
+        }
+
+    @Test
+    fun `an assistant row without a cost reports none, and a free one reports zero`() =
+        runBlocking {
+            server.enqueue(json(MESSAGE_RUNNING_TOOL))
+            assertNull(client().messages("ses_one").single().info.cost)
+
+            // A free model's step is priced at zero, which the usage panel shows, unlike a missing cost.
+            server.enqueue(json(MESSAGE_RUNNING_TOOL.replace(""""type":"assistant",""", """"type":"assistant","cost":0,""")))
+            assertEquals(0.0, client().messages("ses_one").single().info.cost!!, 0.0)
         }
 
     @Test
@@ -1131,7 +1172,7 @@ class OpenCodeV2ApiClientTest {
                 """{"type":"reasoning","text":"thinking"},{"type":"text","text":"DONE"},""" +
                 """{"type":"tool","id":"call-1","name":"shell","executed":false,"state":{"status":"completed","input":{"command":"ls"},""" +
                 """"content":[{"type":"text","text":"README.md\n"}],"metadata":{"exit":0}}}],""" +
-                """"tokens":{"input":38,"output":2,"reasoning":1,"cache":{"read":0,"write":0}}},""" +
+                """"cost":0.0123,"tokens":{"input":38,"output":2,"reasoning":1,"cache":{"read":0,"write":0}}},""" +
                 """{"id":"msg_failed","time":{"created":14},"type":"idle","outcome":"failed","error":{"type":"ApiError","message":"upstream down"}},""" +
                 """{"id":"msg_interrupted","time":{"created":15},"type":"idle","outcome":"interrupted"},""" +
                 """{"id":"msg_ok","time":{"created":16},"type":"idle","outcome":"succeeded"},""" +

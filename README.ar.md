@@ -11,6 +11,10 @@
 
 AndCode تطبيق Android أصلي بواجهة رسومية يجلب وكلاء البرمجة بالذكاء الاصطناعي إلى هاتفك. تحدّث مع [OpenCode](https://github.com/sst/opencode) و[Claude Code](https://github.com/anthropics/claude-code) و[Google Antigravity](https://github.com/google-antigravity/antigravity-cli) و[OpenAI Codex](https://github.com/openai/codex) عبر واجهة مصممة للمس — دون طرفية أو SSH أو حاسوب للاستخدام على الجهاز. يشغّل التطبيق بيئات تشغيل الوكلاء عبر PRoot (على الجهاز) أو يتصل عن بُعد بخادم OpenCode الحالي على الحاسوب/Mac/Linux.
 
+<p align="center">
+  <a href="https://f-droid.org/packages/com.yugahashimoto.andcode/"><img src="https://f-droid.org/badge/get-it-on-ar.png" alt="احصل عليه من F-Droid" height="80" /></a>
+</p>
+
 [Releases](https://github.com/yuga-hashimoto/and-code/releases/latest)
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md)
@@ -21,6 +25,10 @@ AndCode تطبيق Android أصلي بواجهة رسومية يجلب وكلا�
 <div align="center">
 
 ### لقطات الشاشة
+
+<p align="center">
+  <img src="screenshots/demo.gif" width="240" alt="عرض AndCode: التنقل، اختيار النموذج، محادثة المستودع، توليد الصور، والمهام المجدولة">
+</p>
 
 <table>
   <tr>
@@ -57,6 +65,7 @@ AndCode تطبيق Android أصلي بواجهة رسومية يجلب وكلا�
 - [الاتصال بـ OpenCode Desktop](#الاتصال-بـ-opencode-desktop)
 - [البناء من المصدر](#البناء-من-المصدر)
 - [التوثيق](#التوثيق)
+- [الاختبار](#الاختبار)
 - [المساهمة](#المساهمة)
 - [الشؤون القانونية والبرامج الخارجية](#الشؤون-القانونية-والبرامج-الخارجية)
 - [الترخيص](#الترخيص)
@@ -201,7 +210,7 @@ npx qrcode "opencode://connect?name=Mac%20mini&url=http%3A%2F%2F192.168.1.10%3A4
 
 - Alpine Linux 3.24.1
 - OpenCode 1.19.6
-- Google Antigravity CLI 1.5.13 (Debian Bookworm rootfs)
+- Google Antigravity CLI 1.5.25 (Debian Bookworm rootfs)
 - المعماريات: arm64-v8a، x86_64
 
 ## التسليم (تبديل بيئة التشغيل أثناء المحادثة)
@@ -255,6 +264,10 @@ adb install -r app/build/outputs/apk/github/debug/app-github-debug.apk
 - [دليل الإصدارات](docs/RELEASE.md)
 - [دليل الترجمة](docs/TRANSLATION.md)
 - [مصفوفة التحقق من الأجهزة](docs/device-matrix.md)
+
+## الاختبار
+
+يُختبر هذا المشروع باستخدام BrowserStack.
 
 ## المساهمة
 

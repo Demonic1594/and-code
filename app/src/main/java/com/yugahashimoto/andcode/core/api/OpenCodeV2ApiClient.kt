@@ -30,6 +30,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
@@ -40,6 +41,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.Base64
@@ -100,17 +102,17 @@ class OpenCodeV2ApiClient(
      * Active (non-archived) sessions. V2 cannot store `time.archived`, so archiving writes a timestamp
      * into `metadata` instead, and this filter reads both markers.
      */
-    override suspend fun sessions(directory: String?): List<OpenCodeSession> =
-        pagedList<V2SessionInfo>(
-            SESSIONS_PATH,
-            query("directory" to directory, "order" to "desc", "limit" to PAGE_LIMIT),
-        ).map { it.toSession() }.filter { it.time.archived == null }
+    override suspend fun sessions(directory: String?): List<OpenCodeSession> = allSessions(directory).filter { it.time.archived == null }
 
+    /** The archived counterpart of [sessions], marked either way [sessions] reads. */
     override suspend fun archivedSessions(directory: String?): List<OpenCodeSession> =
+        allSessions(directory).filter { it.time.archived != null }
+
+    private suspend fun allSessions(directory: String?): List<OpenCodeSession> =
         pagedList<V2SessionInfo>(
             SESSIONS_PATH,
             query("directory" to directory, "order" to "desc", "limit" to PAGE_LIMIT),
-        ).map { it.toSession() }.filter { it.time.archived != null }
+        ).map { it.toSession() }
 
     override suspend fun session(sessionId: String): OpenCodeSession = rawSession(sessionId).toSession()
 
@@ -124,6 +126,17 @@ class OpenCodeV2ApiClient(
                 directory?.takeIf { it.isNotBlank() }?.let { put("location", buildJsonObject { put("directory", it) }) }
             }
         return postData<V2SessionInfo>(SESSIONS_PATH, body).toSession()
+    }
+
+    override suspend fun forkSession(
+        sessionId: String,
+        messageId: String?,
+    ): OpenCodeSession {
+        val body =
+            buildJsonObject {
+                messageId?.takeIf { it.isNotBlank() }?.let { put("messageID", it) }
+            }
+        return postData<V2SessionInfo>("$SESSIONS_PATH/${encodePath(sessionId)}/fork", body).toSession()
     }
 
     override suspend fun messages(sessionId: String): List<OpenCodeMessage> =
@@ -961,7 +974,8 @@ class OpenCodeV2ApiClient(
         query: List<Pair<String, String>> = emptyList(),
     ): T =
         withContext(Dispatchers.IO) {
-            execute(requestBuilder(path, query).get().build()) { body ->
+            // A read: a caller's timeout or cancellation ends the HTTP call too.
+            executeRead(requestBuilder(path, query).get().build()) { body ->
                 json.decodeFromJsonElement<T>(unwrapData(json.parseToJsonElement(body)))
             }
         }
@@ -1005,7 +1019,7 @@ class OpenCodeV2ApiClient(
                 val pageQuery =
                     if (cursor == null) query else query.filterNot { it.first == "order" } + ("cursor" to cursor)
                 val root =
-                    execute(requestBuilder(path, pageQuery).get().build()) { body ->
+                    executeRead(requestBuilder(path, pageQuery).get().build()) { body ->
                         json.parseToJsonElement(body).jsonObject
                     }
                 root.arrOf("data")?.let { items.addAll(it) }
@@ -1040,17 +1054,28 @@ class OpenCodeV2ApiClient(
         request: Request,
         client: OkHttpClient = httpClient,
         parse: (String) -> T,
+    ): T = client.newCall(request).execute().use { response -> parseResponse(request, response, parse) }
+
+    /** [execute] for a read: cancelling the caller cancels the call; see [await]. */
+    private suspend fun <T> executeRead(
+        request: Request,
+        client: OkHttpClient = httpClient,
+        parse: (String) -> T,
+    ): T = client.newCall(request).await().use { response -> parseResponse(request, response, parse) }
+
+    private fun <T> parseResponse(
+        request: Request,
+        response: Response,
+        parse: (String) -> T,
     ): T {
-        client.newCall(request).execute().use { response ->
-            val bodyText = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw OpenCodeApiException(
-                    statusCode = response.code,
-                    message = formatHttpError(response.code, bodyText, request.isSensitive()),
-                )
-            }
-            return parse(bodyText)
+        val bodyText = response.body?.string().orEmpty()
+        if (!response.isSuccessful) {
+            throw OpenCodeApiException(
+                statusCode = response.code,
+                message = formatHttpError(response.code, bodyText, request.isSensitive()),
+            )
         }
+        return parse(bodyText)
     }
 
     private fun formatHttpError(
@@ -1169,6 +1194,8 @@ private fun unwrapData(element: JsonElement): JsonElement = (element as? JsonObj
 private fun JsonObject.textOf(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
 private fun JsonObject.longOf(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
+
+private fun JsonObject.doubleOf(key: String): Double? = (this[key] as? JsonPrimitive)?.doubleOrNull
 
 private fun JsonObject.objOf(key: String): JsonObject? = this[key] as? JsonObject
 
@@ -1411,6 +1438,9 @@ private fun JsonObject.toAssistantMessage(
                         )
                     },
                 tokens = tokens,
+                // This message's own cost, not a running total (V2 makes one message per LLM step), so the
+                // messages add up to the chat's cost as on V1. Absent when the server has not priced it.
+                cost = doubleOf("cost"),
                 error = objOf("error")?.toMessageError(),
             ),
         parts = parts,

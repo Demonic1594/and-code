@@ -1,10 +1,13 @@
 package com.yugahashimoto.andcode.runtime
 
 import com.yugahashimoto.andcode.core.api.OpenCodeHealth
+import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeProject
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 
 enum class RuntimeType {
@@ -131,12 +134,36 @@ interface RuntimeTarget : OpenCodeBackend {
     val providerCatalogChanges: Flow<Unit>
         get() = emptyFlow()
 
+    /** Latest known subscription rate-limit snapshot for this target, or null when unsupported/unknown. */
+    val rateLimits: StateFlow<SubscriptionRateLimit?>
+        get() = emptyRateLimits
+
+    /** True when this target can report subscription rate limits (actively or passively). */
+    val supportsRateLimits: Boolean
+        get() = false
+
+    /** True when [refreshRateLimits] can actively fetch updated rate limits on demand. */
+    val canRefreshRateLimits: Boolean
+        get() = false
+
+    /** Refreshes [rateLimits] on demand when supported; no-op otherwise. */
+    suspend fun refreshRateLimits() {}
+
     suspend fun connect(): Result<OpenCodeHealth>
 
     fun disconnect()
 
     suspend fun listWorkspaces(): List<WorkspaceRef>
+
+    /**
+     * [listMessages] for a background scan over chats the user has not opened. A target whose
+     * [listMessages] fetches and stores history overrides this to read only what it already holds.
+     * Null when it holds nothing for the chat yet, so the caller can look again later.
+     */
+    suspend fun listMessagesForScan(sessionId: String): List<OpenCodeMessage>? = listMessages(sessionId)
 }
+
+private val emptyRateLimits: StateFlow<SubscriptionRateLimit?> = MutableStateFlow<SubscriptionRateLimit?>(null).asStateFlow()
 
 interface RuntimeConnectionStore {
     var selectedRuntimeId: String?

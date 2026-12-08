@@ -31,13 +31,15 @@ class UsageViewModelTest {
 
     private fun chat(id: String) = RuntimeSessionRef("local", null, OpenCodeSession(id = id))
 
-    private fun viewModel(archived: List<RuntimeSessionRef>) =
-        UsageViewModel(
-            repository,
-            activeChats = { listOf(chat("a"), chat("b")) },
-            archivedChats = { archived },
-            computeDispatcher = dispatcher,
-        )
+    private fun viewModel(
+        archived: List<RuntimeSessionRef> = emptyList(),
+        chats: List<RuntimeSessionRef> = listOf(chat("a"), chat("b")),
+    ) = UsageViewModel(
+        repository,
+        activeChats = { chats },
+        archivedChats = { archived },
+        computeDispatcher = dispatcher,
+    )
 
     @Test
     fun `reads active and archived chats once each, and can leave archived out`() =
@@ -52,6 +54,17 @@ class UsageViewModelTest {
             viewModel.setIncludeArchived(false)
             advanceUntilIdle()
             assertEquals(2, viewModel.state.value.total)
+        }
+
+    @Test
+    fun `a chat listed twice is read and counted once`() =
+        runTest(dispatcher) {
+            val viewModel = viewModel(chats = listOf(chat("a"), chat("a")))
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.state.value.total)
+            assertFalse(viewModel.state.value.loading)
+            assertEquals(1, viewModel.state.value.report?.unreadableChats)
         }
 
     @Test

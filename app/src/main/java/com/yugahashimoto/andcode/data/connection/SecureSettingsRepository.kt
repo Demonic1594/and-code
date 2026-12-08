@@ -4,8 +4,14 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.yugahashimoto.andcode.core.api.PullRequestRef
+import com.yugahashimoto.andcode.data.repository.PullRequestSessionStore
 import com.yugahashimoto.andcode.data.repository.UnreadSessionStore
+import com.yugahashimoto.andcode.data.repository.decodeSessionPullRequests
+import com.yugahashimoto.andcode.data.repository.encodeSessionPullRequests
 import com.yugahashimoto.andcode.data.security.EncryptedPreferences
+import com.yugahashimoto.andcode.feature.actions.ProjectActionTrustStore
+import com.yugahashimoto.andcode.feature.chat.RunningSessionStore
 import com.yugahashimoto.andcode.feature.settings.GitHubAccountStore
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordGrammar
 import com.yugahashimoto.andcode.runtime.RuntimeConnectionStore
@@ -14,7 +20,10 @@ import com.yugahashimoto.andcode.runtime.local.AdbConnectionStore
 class SecureSettingsRepository(context: Context) :
     RuntimeConnectionStore,
     UnreadSessionStore,
+    RunningSessionStore,
+    PullRequestSessionStore,
     AdbConnectionStore,
+    ProjectActionTrustStore,
     GitHubAccountStore {
     // Never throws: this runs in AndCodeApplication.onCreate, where a Keystore failure would crash
     // the app on every launch. See EncryptedPreferences for how an unusable Keystore is handled.
@@ -340,6 +349,21 @@ class SecureSettingsRepository(context: Context) :
                 .apply()
         }
 
+    /** Chats mid-run right now, so a process killed during a run can be explained on next start. */
+    override var runningSessionIds: Set<String>
+        get() =
+            preferences
+                .getStringSet(KEY_RUNNING_SESSIONS, emptySet())
+                .orEmpty()
+                .filter { it.isNotBlank() }
+                .toSet()
+        set(value) {
+            preferences
+                .edit()
+                .putStringSet(KEY_RUNNING_SESSIONS, value.filter { it.isNotBlank() }.toSet())
+                .apply()
+        }
+
     override var githubToken: String?
         get() = preferences.getString(KEY_GITHUB_TOKEN, null)
         set(value) = preferences.edit().putString(KEY_GITHUB_TOKEN, value).apply()
@@ -347,6 +371,14 @@ class SecureSettingsRepository(context: Context) :
     override var githubLogin: String?
         get() = preferences.getString(KEY_GITHUB_LOGIN, null)
         set(value) = preferences.edit().putString(KEY_GITHUB_LOGIN, value).apply()
+
+    /**
+     * Pull requests each chat linked, kept so the drawer keeps its badge across restarts. Stored as
+     * one `chatId<TAB>owner/repo#number` line per link; see [encodeSessionPullRequests].
+     */
+    override var sessionPullRequests: Map<String, List<PullRequestRef>>
+        get() = decodeSessionPullRequests(preferences.getString(KEY_SESSION_PULL_REQUESTS, null))
+        set(value) = preferences.edit().putString(KEY_SESSION_PULL_REQUESTS, encodeSessionPullRequests(value)).apply()
 
     var githubStarPromptShown: Boolean
         get() = preferences.getBoolean(KEY_GITHUB_STAR_PROMPT_SHOWN, false)
@@ -510,6 +542,64 @@ class SecureSettingsRepository(context: Context) :
         set(value) = preferences.edit().putBoolean(KEY_ANALYTICS_ENABLED, value).apply()
 
     /**
+     * Extra instructions appended to every agent's shared AndCode context.
+     *
+     * The bundled context is the part AndCode owns; this is the user's own addition, applied to
+     * OpenCode, Claude Code, Antigravity and Codex together so a rule only has to be written once.
+     */
+    var agentInstructions: String
+        get() = preferences.getString(KEY_AGENT_INSTRUCTIONS, "") ?: ""
+        set(value) = preferences.edit().putString(KEY_AGENT_INSTRUCTIONS, value).apply()
+
+    /**
+     * Project actions that apply to every project, in the `.and-code/actions.json` format (issue
+     * #469). They are the user's own, so unlike a project's file they run without a trust prompt.
+     */
+    var globalProjectActions: String
+        get() = preferences.getString(KEY_GLOBAL_PROJECT_ACTIONS, "") ?: ""
+        set(value) = preferences.edit().putString(KEY_GLOBAL_PROJECT_ACTIONS, value).apply()
+
+    /**
+     * The trusted contents of each project's actions file, as `<sha-256>:<project path>` entries. The
+     * hash is hex, so the first colon always separates it from a path that may contain colons.
+     */
+    @Synchronized
+    override fun trustedHash(projectPath: String): String? =
+        trustedProjectActionEntries().firstOrNull { it.substringAfter(':') == projectPath }?.substringBefore(':')
+
+    @Synchronized
+    override fun trust(
+        projectPath: String,
+        hash: String,
+    ) {
+        val updated = trustedProjectActionEntries().filterNot { it.substringAfter(':') == projectPath }.toSet() + "$hash:$projectPath"
+        preferences.edit().putStringSet(KEY_TRUSTED_PROJECT_ACTIONS, updated).apply()
+    }
+
+    private fun trustedProjectActionEntries(): Set<String> = preferences.getStringSet(KEY_TRUSTED_PROJECT_ACTIONS, emptySet()).orEmpty()
+
+    /**
+     * Lets the in-guest agent invoke Android device operations via the `and-code-android` MCP
+     * server. Opt-in (default OFF) and user-only so agents cannot enable device control themselves.
+     */
+    var androidDeviceControlEnabled: Boolean
+        get() = preferences.getBoolean(KEY_ANDROID_DEVICE_CONTROL, false)
+        set(value) = preferences.edit().putBoolean(KEY_ANDROID_DEVICE_CONTROL, value).apply()
+
+    /**
+     * Lets `and-code-android` install APKs over Wireless Debugging, which shows no confirmation on
+     * the device. A separate user-only opt-in (default OFF) on top of [androidDeviceControlEnabled].
+     */
+    var androidApkInstallEnabled: Boolean
+        get() = preferences.getBoolean(KEY_ANDROID_APK_INSTALL, false)
+        set(value) = preferences.edit().putBoolean(KEY_ANDROID_APK_INSTALL, value).apply()
+
+    /** IDs of opt-in built-in MCP servers the user has already been prompted about. */
+    var promptedMcpOptInIds: Set<String>
+        get() = preferences.getStringSet(KEY_PROMPTED_MCP_OPT_IN_IDS, emptySet()).orEmpty().toSet()
+        set(value) = preferences.edit().putStringSet(KEY_PROMPTED_MCP_OPT_IN_IDS, value.toSet()).apply()
+
+    /**
      * Stopping an idle runtime is opt-out, not opt-in: it is what stops the wake lock loop from
      * draining the battery of anyone who never touches this setting.
      */
@@ -552,6 +642,14 @@ class SecureSettingsRepository(context: Context) :
     var autoArchiveMaxSessions: Int
         get() = preferences.getInt(KEY_AUTO_ARCHIVE_MAX_SESSIONS, 50)
         set(value) = preferences.edit().putInt(KEY_AUTO_ARCHIVE_MAX_SESSIONS, value).apply()
+
+    /**
+     * Opt-in toggle for importing Claude Code terminal sessions into the chat drawer.
+     * Off by default so terminal transcripts are never scanned unless the user asks for it.
+     */
+    var claudeImportTerminalSessionsEnabled: Boolean
+        get() = preferences.getBoolean(KEY_CLAUDE_IMPORT_TERMINAL_SESSIONS, false)
+        set(value) = preferences.edit().putBoolean(KEY_CLAUDE_IMPORT_TERMINAL_SESSIONS, value).apply()
 
     companion object {
         /**
@@ -620,6 +718,8 @@ class SecureSettingsRepository(context: Context) :
         private const val KEY_HIDDEN_WORKSPACE_PATHS = "hidden_workspace_paths"
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
         private const val KEY_UNREAD_SESSIONS = "unread_sessions"
+        private const val KEY_RUNNING_SESSIONS = "running_sessions"
+        private const val KEY_SESSION_PULL_REQUESTS = "session_pull_requests"
         private const val KEY_GITHUB_TOKEN = "github_token"
         private const val KEY_GITHUB_LOGIN = "github_login"
         private const val KEY_GITHUB_STAR_PROMPT_SHOWN = "github_star_prompt_shown"
@@ -654,6 +754,12 @@ class SecureSettingsRepository(context: Context) :
         private const val KEY_LANGUAGE = "language"
         private const val KEY_LIVE_TRANSCRIPT_ENABLED = "live_transcript_enabled"
         private const val KEY_ANALYTICS_ENABLED = "analytics_enabled"
+        private const val KEY_AGENT_INSTRUCTIONS = "agent_instructions"
+        private const val KEY_GLOBAL_PROJECT_ACTIONS = "global_project_actions"
+        private const val KEY_TRUSTED_PROJECT_ACTIONS = "trusted_project_actions"
+        private const val KEY_ANDROID_DEVICE_CONTROL = "android_device_control"
+        private const val KEY_ANDROID_APK_INSTALL = "android_apk_install"
+        private const val KEY_PROMPTED_MCP_OPT_IN_IDS = "prompted_mcp_opt_in_ids"
         private const val KEY_LOCAL_RUNTIME_IDLE_STOP_ENABLED = "local_runtime_idle_stop_enabled"
         private const val KEY_LOCAL_RUNTIME_STOPPED_BY_USER = "local_runtime_stopped_by_user"
         private const val KEY_COLLAPSED_SIDEBAR_SECTIONS = "collapsed_sidebar_sections"
@@ -661,5 +767,6 @@ class SecureSettingsRepository(context: Context) :
         private const val KEY_AUTO_ARCHIVE_STALE_DAYS = "auto_archive_stale_days"
         private const val KEY_AUTO_ARCHIVE_MAX_SESSIONS_ENABLED = "auto_archive_max_sessions_enabled"
         private const val KEY_AUTO_ARCHIVE_MAX_SESSIONS = "auto_archive_max_sessions"
+        private const val KEY_CLAUDE_IMPORT_TERMINAL_SESSIONS = "claude_import_terminal_sessions"
     }
 }

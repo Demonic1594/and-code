@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.ui
 
+import com.yugahashimoto.andcode.core.api.PullRequestStatus
 import com.yugahashimoto.andcode.data.repository.RuntimeSessionRef
 import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
@@ -25,6 +26,7 @@ internal fun drawerRecentSessions(
     activeSessionIds: Set<String>,
     completedSessionIds: Set<String>,
     pendingDeletion: Set<String>,
+    pullRequestStatuses: Map<String, List<PullRequestStatus>> = emptyMap(),
     timeLabel: (epochMillis: Long) -> String,
 ): List<DrawerRecentSession> =
     allSessions
@@ -49,6 +51,7 @@ internal fun drawerRecentSessions(
                     },
                 runtimeId = ref.runtimeId,
                 agent = ref.agent,
+                pullRequest = pullRequestStatuses[session.id]?.firstOrNull(),
             )
         }
 

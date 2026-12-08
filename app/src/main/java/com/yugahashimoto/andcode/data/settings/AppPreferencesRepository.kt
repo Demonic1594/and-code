@@ -70,11 +70,20 @@ data class AppPreferences(
     val language: String = "system",
     val liveTranscriptEnabled: Boolean = false,
     val analyticsEnabled: Boolean = false,
+    /** Extra instructions appended to every agent's shared AndCode context. */
+    val agentInstructions: String = "",
+    /** Project actions for every project, as `.and-code/actions.json` text; see [SecureSettingsRepository.globalProjectActions]. */
+    val globalProjectActions: String = "",
+    val androidDeviceControlEnabled: Boolean = false,
+    val androidApkInstallEnabled: Boolean = false,
+    val promptedMcpOptInIds: Set<String> = emptySet(),
     val localRuntimeIdleStopEnabled: Boolean = true,
     val autoArchiveStaleEnabled: Boolean = false,
     val autoArchiveStaleDays: Int = 30,
     val autoArchiveMaxSessionsEnabled: Boolean = false,
     val autoArchiveMaxSessions: Int = 50,
+    /** Opt-in: shows the drawer action to import Claude Code sessions started in the terminal. */
+    val claudeImportTerminalSessionsEnabled: Boolean = false,
 )
 
 class AppPreferencesRepository(
@@ -104,7 +113,10 @@ class AppPreferencesRepository(
                 wakeWordSensitivity = settings.wakeWordSensitivity,
                 wakeWordModelLanguage = settings.wakeWordModelLanguage,
                 autoAcceptPermissions = settings.autoAcceptPermissions,
+                hapticsEnabled = settings.hapticsEnabled,
                 favoriteModelKeys = settings.favoriteModelKeys,
+                pinnedSessionIds = settings.pinnedSessionIds,
+                restoredSessionTimes = settings.restoredSessionTimes,
                 recentModelKeys = settings.recentModelKeys,
                 hiddenModelKeys = settings.hiddenModelKeys,
                 theme = settings.theme,
@@ -118,23 +130,26 @@ class AppPreferencesRepository(
                 estimateAtListPrices = settings.estimateAtListPrices,
                 sendBehavior = settings.sendBehavior,
                 enterToSend = settings.enterToSend,
-                hapticsEnabled = settings.hapticsEnabled,
                 agentBrowserControl = settings.agentBrowserControl,
                 biometricLockEnabled = settings.biometricLockEnabled,
                 biometricLockOnSendEnabled = settings.biometricLockOnSendEnabled,
-                pinnedSessionIds = settings.pinnedSessionIds,
-                restoredSessionTimes = settings.restoredSessionTimes,
                 savedPrompts = SavedPromptCodec.decode(settings.savedPromptsJson),
                 sidebarGrouping = settings.sidebarGrouping,
                 workspaceTitleSource = settings.workspaceTitleSource,
                 language = settings.language,
                 liveTranscriptEnabled = settings.liveTranscriptEnabled,
                 analyticsEnabled = settings.analyticsEnabled,
+                agentInstructions = settings.agentInstructions,
+                globalProjectActions = settings.globalProjectActions,
+                androidDeviceControlEnabled = settings.androidDeviceControlEnabled,
+                androidApkInstallEnabled = settings.androidApkInstallEnabled,
+                promptedMcpOptInIds = settings.promptedMcpOptInIds,
                 localRuntimeIdleStopEnabled = settings.localRuntimeIdleStopEnabled,
                 autoArchiveStaleEnabled = settings.autoArchiveStaleEnabled,
                 autoArchiveStaleDays = settings.autoArchiveStaleDays,
                 autoArchiveMaxSessionsEnabled = settings.autoArchiveMaxSessionsEnabled,
                 autoArchiveMaxSessions = settings.autoArchiveMaxSessions,
+                claudeImportTerminalSessionsEnabled = settings.claudeImportTerminalSessionsEnabled,
             ),
         )
     val state: StateFlow<AppPreferences> = mutableState.asStateFlow()
@@ -289,6 +304,35 @@ class AppPreferencesRepository(
         val updated = if (key in current) current - key else current + key
         settings.favoriteModelKeys = updated
         mutableState.update { it.copy(favoriteModelKeys = updated) }
+    }
+
+    fun setSessionsPinned(
+        ids: Set<String>,
+        pin: Boolean,
+    ) {
+        val updated = pinnedAfter(mutableState.value.pinnedSessionIds, ids, pin)
+        settings.pinnedSessionIds = updated
+        mutableState.update { it.copy(pinnedSessionIds = updated) }
+    }
+
+    /** Remembers that [ids] were restored from the Archive at [atMillis]; see [AppPreferences.restoredSessionTimes]. */
+    fun markSessionsRestored(
+        ids: Collection<String>,
+        atMillis: Long = System.currentTimeMillis(),
+    ) {
+        if (ids.isEmpty()) return
+        val updated = mutableState.value.restoredSessionTimes + ids.associateWith { atMillis }
+        settings.restoredSessionTimes = updated
+        mutableState.update { it.copy(restoredSessionTimes = updated) }
+    }
+
+    /** Drops the restore times of chats deleted or archived again, so the stored map does not keep growing. */
+    fun forgetRestoredSessions(ids: Collection<String>) {
+        val current = mutableState.value.restoredSessionTimes
+        if (ids.none { it in current }) return
+        val updated = current - ids.toSet()
+        settings.restoredSessionTimes = updated
+        mutableState.update { it.copy(restoredSessionTimes = updated) }
     }
 
     fun toggleModelVisibility(
@@ -456,6 +500,36 @@ class AppPreferencesRepository(
         mutableState.update { it.copy(analyticsEnabled = enabled) }
     }
 
+    fun setAgentInstructions(instructions: String) {
+        settings.agentInstructions = instructions
+        mutableState.update { it.copy(agentInstructions = instructions) }
+    }
+
+    fun setGlobalProjectActions(json: String) {
+        settings.globalProjectActions = json
+        mutableState.update { it.copy(globalProjectActions = json) }
+    }
+
+    fun setAndroidDeviceControlEnabled(enabled: Boolean) {
+        settings.androidDeviceControlEnabled = enabled
+        mutableState.update { it.copy(androidDeviceControlEnabled = enabled) }
+    }
+
+    fun setAndroidApkInstallEnabled(enabled: Boolean) {
+        settings.androidApkInstallEnabled = enabled
+        mutableState.update { it.copy(androidApkInstallEnabled = enabled) }
+    }
+
+    fun markMcpOptInPrompted(mcpId: String) {
+        setPromptedMcpOptInIds(settings.promptedMcpOptInIds + mcpId)
+    }
+
+    fun setPromptedMcpOptInIds(ids: Set<String>) {
+        val copy = ids.toSet()
+        settings.promptedMcpOptInIds = copy
+        mutableState.update { it.copy(promptedMcpOptInIds = copy) }
+    }
+
     fun setLocalRuntimeIdleStopEnabled(enabled: Boolean) {
         settings.localRuntimeIdleStopEnabled = enabled
         mutableState.update { it.copy(localRuntimeIdleStopEnabled = enabled) }
@@ -483,6 +557,11 @@ class AppPreferencesRepository(
         val clamped = count.coerceIn(5, 500)
         settings.autoArchiveMaxSessions = clamped
         mutableState.update { it.copy(autoArchiveMaxSessions = clamped) }
+    }
+
+    fun setClaudeImportTerminalSessionsEnabled(enabled: Boolean) {
+        settings.claudeImportTerminalSessionsEnabled = enabled
+        mutableState.update { it.copy(claudeImportTerminalSessionsEnabled = enabled) }
     }
 }
 

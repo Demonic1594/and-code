@@ -92,6 +92,14 @@ class TerminalViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** Public links to the servers; null where the device cannot run a tunnel. */
     private val sharing: DevServerSharing? = null,
+    /**
+     * A command to type into the first shell, as if the user had (an interactive project action).
+     * Typed rather than handed to the launcher, so it runs in the real interactive shell after its
+     * profile: it lands in the history, `Ctrl+C` stops the command but not the shell, and the shell
+     * stays open afterwards. It waits for the shell's first output (its prompt), because input that
+     * arrives before the line editor is ready is echoed twice. A restarted shell does not repeat it.
+     */
+    initialCommand: String? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(TerminalUiState())
     val state: StateFlow<TerminalUiState> = _state.asStateFlow()
@@ -102,6 +110,9 @@ class TerminalViewModel(
     private var session: TerminalSession? = null
     private var closed = false
     private var sessionJob: Job? = null
+
+    /** Guarded by [lock]; cleared once typed. */
+    private var pendingInitialCommand: String? = initialCommand?.takeIf { it.isNotBlank() }
 
     /** Guarded by [lock], like the fields that follow: what the shell announced, and what answered. */
     private var tracker = DevServerTracker()
@@ -150,17 +161,75 @@ class TerminalViewModel(
     private var columns = 0
     private var rows = 0
 
-    /** The screen measured itself; start the shell at that size. Later calls are ignored. */
+    /** Latest size reported by the screen, guarded by [lock]; applied once the animation settles. */
+    private var pendingColumns = 0
+    private var pendingRows = 0
+
+    /**
+     * The screen measured itself: the first call starts the shell at that size, and later calls
+     * resize it, for example when the keyboard opens or the device rotates.
+     */
     fun open(
         columns: Int,
         rows: Int,
     ) {
-        if (_state.value.status != TerminalStatus.IDLE) return
+        if (_state.value.status != TerminalStatus.IDLE) {
+            resize(columns, rows)
+            return
+        }
         // The same bounds the pty is sized with, so what the shell wraps to is what is drawn.
-        this.columns = columns.coerceIn(LocalTerminalLauncher.MIN_COLUMNS, LocalTerminalLauncher.MAX_COLUMNS)
-        this.rows = rows.coerceIn(LocalTerminalLauncher.MIN_ROWS, LocalTerminalLauncher.MAX_ROWS)
-        synchronized(lock) { emulator = AnsiTerminalEmulator(columns = this.columns, rows = this.rows) }
+        val initialColumns = columns.coerceIn(LocalTerminalLauncher.MIN_COLUMNS, LocalTerminalLauncher.MAX_COLUMNS)
+        val initialRows = rows.coerceIn(LocalTerminalLauncher.MIN_ROWS, LocalTerminalLauncher.MAX_ROWS)
+        synchronized(lock) {
+            this.columns = initialColumns
+            this.rows = initialRows
+            this.pendingColumns = initialColumns
+            this.pendingRows = initialRows
+            emulator = AnsiTerminalEmulator(columns = initialColumns, rows = initialRows)
+        }
         start()
+    }
+
+    private var resizeJob: Job? = null
+
+    private fun resize(
+        columns: Int,
+        rows: Int,
+    ) {
+        val newColumns = columns.coerceIn(LocalTerminalLauncher.MIN_COLUMNS, LocalTerminalLauncher.MAX_COLUMNS)
+        val newRows = rows.coerceIn(LocalTerminalLauncher.MIN_ROWS, LocalTerminalLauncher.MAX_ROWS)
+        synchronized(lock) {
+            if (newColumns == pendingColumns && newRows == pendingRows) return
+            pendingColumns = newColumns
+            pendingRows = newRows
+        }
+        // The keyboard animates the screen through many sizes; deferring both the emulator snapshot
+        // rebuild and the pty resize until it settles keeps the UI thread free so the input bar
+        // tracks the IME without stalling.
+        resizeJob?.cancel()
+        resizeJob =
+            viewModelScope.launch {
+                delay(RESIZE_SETTLE_MILLIS)
+                applyPendingResize()
+            }
+    }
+
+    private fun applyPendingResize(forceSessionResize: Boolean = false) {
+        val (newColumns, newRows, emulatorNeedsResize) =
+            synchronized(lock) {
+                val needsEmulator = pendingColumns != columns || pendingRows != rows
+                if (!needsEmulator && !forceSessionResize) return
+                Triple(pendingColumns, pendingRows, needsEmulator)
+            }
+        if (emulatorNeedsResize) {
+            // Changed under the emulator's lock: the output thread reads the width while it scans lines.
+            publish {
+                this@TerminalViewModel.columns = newColumns
+                this@TerminalViewModel.rows = newRows
+                resize(newColumns, newRows)
+            }
+        }
+        synchronized(lock) { session }?.resize(newColumns, newRows)
     }
 
     /** Starts a fresh shell after the previous one ended or failed to start. History stays on screen. */
@@ -168,7 +237,10 @@ class TerminalViewModel(
         val status = _state.value.status
         if (status != TerminalStatus.EXITED && status != TerminalStatus.FAILED) return
         // The old shell may have stopped mid-line; the new prompt starts on a line of its own.
-        receive("\r\n")
+        publish {
+            resetScrollRegion()
+            feed("\r\n")
+        }
         start()
     }
 
@@ -193,10 +265,11 @@ class TerminalViewModel(
     }
 
     private suspend fun run() {
+        val (startColumns, startRows) = synchronized(lock) { columns to rows }
         val opened =
             try {
                 withContext(ioDispatcher) {
-                    sessions.open(TerminalOpenRequest(startDirectory, columns, rows)).also(::adopt)
+                    sessions.open(TerminalOpenRequest(startDirectory, startColumns, startRows)).also(::adopt)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -209,6 +282,13 @@ class TerminalViewModel(
                 return
             }
         _state.update { it.copy(status = TerminalStatus.RUNNING) }
+        // The screen may have changed size while the shell was starting (and resizeJob may already
+        // have updated the emulator while session was still null), so always sync the new PTY.
+        val changedWhileStarting = synchronized(lock) { pendingColumns != startColumns || pendingRows != startRows }
+        if (changedWhileStarting) {
+            resizeJob?.cancel()
+            applyPendingResize(forceSessionResize = true)
+        }
         try {
             withContext(ioDispatcher) { opened.output.collect(::receive) }
             // Output ends before the exit code is published by a hair; waiting for it here keeps the
@@ -243,6 +323,17 @@ class TerminalViewModel(
 
     private fun receive(chunk: String) {
         publish { feed(chunk) }
+        typeInitialCommand()
+    }
+
+    private fun typeInitialCommand() {
+        val (command, target) =
+            synchronized(lock) {
+                val command = pendingInitialCommand ?: return
+                pendingInitialCommand = null
+                command to session
+            }
+        target?.write(command + ENTER)
     }
 
     /**
@@ -251,6 +342,8 @@ class TerminalViewModel(
      * bring the cleared text back).
      */
     private fun publish(change: AnsiTerminalEmulator.() -> Unit) {
+        var replies = ""
+        var replyTo: TerminalSession? = null
         val probeToStart =
             synchronized(lock) {
                 val terminal = emulator ?: return
@@ -263,11 +356,15 @@ class TerminalViewModel(
                         Log.w(TAG, "Terminal output could not be interpreted", e)
                         return
                     }
+                replies = terminal.takeReplies()
+                replyTo = session
                 _state.update {
                     it.copy(lines = snapshot.lines, cursorRow = snapshot.cursorRow, cursorColumn = snapshot.cursorColumn)
                 }
                 watchForServers(snapshot.lines)
             }
+        // Answers to the program's queries go back as its input, like a real terminal's.
+        if (replies.isNotEmpty()) replyTo?.write(replies)
         // Started outside the lock. It was created, and recorded in [probeJob], inside it, so a close or
         // an exit that comes in between cancels it before it ever runs.
         probeToStart?.start()
@@ -390,6 +487,38 @@ class TerminalViewModel(
         running.write(key.sequence)
     }
 
+    /**
+     * Sends clipboard [text] directly to the running program without pressing Enter.
+     *
+     * When the program has enabled bracketed paste (`CSI ?2004h`), the text is wrapped in
+     * `ESC[200~` .. `ESC[201~`, with `\r\n` normalised to `\n` and every ESC character removed
+     * (as xterm does), so clipboard text can neither end the paste early - not even with nested
+     * delimiters that a single removal pass would reassemble - nor inject other control sequences.
+     * Otherwise line endings are normalised to `\r`, matching what a pty expects for Enter; like
+     * xterm, other control characters are then passed through as typed.
+     */
+    fun paste(text: String) {
+        if (text.isEmpty()) return
+        val running = runningSession() ?: return
+        val typed = _state.value.currentInput
+        if (typed.isNotEmpty()) {
+            running.write(typed)
+            _state.update { it.copy(currentInput = "") }
+        }
+        val bracketed = synchronized(lock) { emulator?.bracketedPaste == true }
+        val payload =
+            if (bracketed) {
+                val safe =
+                    text
+                        .replace("\r\n", "\n")
+                        .replace(ESC, "")
+                "$BRACKETED_PASTE_START$safe$BRACKETED_PASTE_END"
+            } else {
+                text.replace("\r\n", ENTER).replace("\n", ENTER)
+            }
+        running.write(payload)
+    }
+
     /** Empties what is drawn. The shell is untouched and keeps printing below. */
     fun clear() {
         publish { this.clear() }
@@ -406,6 +535,7 @@ class TerminalViewModel(
                 session
             }
         ending?.close()
+        resizeJob?.cancel()
         sessionJob?.cancel()
     }
 
@@ -418,11 +548,17 @@ class TerminalViewModel(
         /** How often the servers the shell announced are asked whether they still answer. */
         internal const val SERVER_PROBE_INTERVAL_MILLIS = 2_000L
 
+        /** How long the screen size must stay put before the shell is told about it. */
+        const val RESIZE_SETTLE_MILLIS = 150L
+
         /** How many of the newest screen lines are searched for server addresses after each burst of output. */
         private const val SCAN_TAIL_LINES = 200
         private const val TAG = "TerminalViewModel"
         private const val TERMINAL_LEASE_TAG = "terminal"
         private const val ENTER = "\r"
+        private const val BRACKETED_PASTE_START = "\u001b[200~"
+        private const val BRACKETED_PASTE_END = "\u001b[201~"
+        private const val ESC = "\u001b"
     }
 }
 

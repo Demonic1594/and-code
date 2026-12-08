@@ -90,6 +90,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeSkill
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.selectablePrimaryAgents
 import com.yugahashimoto.andcode.data.settings.SavedPrompt
+import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
 import com.yugahashimoto.andcode.runtime.local.AntigravityPermissionMode
 import com.yugahashimoto.andcode.runtime.local.ClaudePermissionMode
 import com.yugahashimoto.andcode.runtime.local.SystemPromptPreset
@@ -140,6 +141,11 @@ internal fun ChatComposer(
     selectedSystemPromptId: String?,
     onSelectSystemPrompt: (String?) -> Unit,
     sendBehavior: String,
+    /**
+     * True for a runtime that always queues a send behind a running turn instead of interrupting it
+     * (Antigravity), so the composer offers send-while-running the way the "queue" setting does.
+     */
+    forcesQueue: Boolean = false,
     enterToSend: Boolean,
     contextTokensUsed: Long,
     contextLimit: Long,
@@ -169,6 +175,12 @@ internal fun ChatComposer(
      * garbage-collected — the receiver must hold it until the image has been read.
      */
     onReceiveImageContent: (clip: ClipData, permissionAnchor: Any?) -> Unit = { _, _ -> },
+    /** Subscription quota snapshot for the selected runtime, or null when unknown/unsupported. */
+    rateLimit: SubscriptionRateLimit? = null,
+    selectedModelId: String? = null,
+    supportsRateLimits: Boolean = false,
+    rateLimitsRefreshing: Boolean = false,
+    onRateLimitClick: () -> Unit = {},
 ) {
     val input = inputValue.text
     val voiceActive = isListening || isSpeechProcessing
@@ -514,7 +526,10 @@ internal fun ChatComposer(
                         }
                     }
                     if (isRunning) {
-                        if (sendBehavior == "queue") {
+                        // A queueing runtime (the "queue" setting, or Antigravity, which always
+                        // queues) keeps the send action mid-turn: the prompt waits behind the running
+                        // turn instead of interrupting it, so a long turn can still be added to.
+                        if (sendBehavior == "queue" || forcesQueue) {
                             Surface(
                                 shape = AppShapes.pill,
                                 color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -524,6 +539,17 @@ internal fun ChatComposer(
                                     text = stringResource(R.string.status_queued),
                                     modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xs),
                                     style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                            FilledIconButton(
+                                onClick = onSend,
+                                enabled = input.isNotBlank() || attachments.isNotEmpty(),
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = stringResource(R.string.send_description),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
@@ -602,34 +628,51 @@ internal fun ChatComposer(
             )
         }
         Row(
-            // Still scrollable: the run-settings chip names the mode and thinking level, and with
-            // the context meter and token speed beside it a narrow phone can run out of width.
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            RunSettingsChip(
-                settings = runSettings,
-                onClick = {
-                    showRunSettings = true
-                    // Opening the sheet on an OpenCode runtime whose agents never loaded retries
-                    // the load, as tapping the old mode chip did.
-                    if (runSettings.permissionMode == null && agents.selectablePrimaryAgents().isEmpty() && !agentsLoading) onRefreshAgents()
-                },
-            )
-            if (contextLimit > 0L) {
-                CompactContextMeter(
-                    tokensUsed = contextTokensUsed,
-                    contextLimit = contextLimit,
-                    onClick = onOpenContextBreakdown,
+            Row(
+                // Still scrollable: the run-settings chip names the mode and thinking level, and with
+                // the context meter and token speed beside it a narrow phone can run out of width.
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                RunSettingsChip(
+                    settings = runSettings,
+                    onClick = {
+                        showRunSettings = true
+                        // Opening the sheet on an OpenCode runtime whose agents never loaded retries
+                        // the load, as tapping the old mode chip did.
+                        if (runSettings.permissionMode == null && agents.selectablePrimaryAgents().isEmpty() && !agentsLoading) onRefreshAgents()
+                    },
                 )
+                if (contextLimit > 0L) {
+                    CompactContextMeter(
+                        tokensUsed = contextTokensUsed,
+                        contextLimit = contextLimit,
+                        onClick = onOpenContextBreakdown,
+                    )
+                }
+                if (isRunning && tokensPerSecond >= 0.05) {
+                    CompactTokenSpeed(tokensPerSecond)
+                }
             }
-            if (isRunning && tokensPerSecond >= 0.05) {
-                CompactTokenSpeed(tokensPerSecond)
+            // Outside the scrolling row, so the quota stays in view however many chips there are.
+            if (supportsRateLimits) {
+                SubscriptionRateLimitRing(
+                    rateLimit = rateLimit,
+                    selectedModelId = selectedModelId,
+                    refreshing = rateLimitsRefreshing,
+                    onClick = onRateLimitClick,
+                )
             }
         }
     }

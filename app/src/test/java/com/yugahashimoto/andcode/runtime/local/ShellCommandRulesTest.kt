@@ -70,11 +70,21 @@ class ShellCommandRulesTest {
             "sudo ls",
             "python3 -c 1",
             "node -e 1",
+            "ionice -c3 rm -rf ~",
+            "/usr/bin/strace ls",
+            "proot ls",
         ).forEach {
                 command ->
             assertFalse(command, ShellCommandRules.matches(command.substringBefore(' '), command))
             assertNull(command, ShellCommandRules.ruleFor(command))
         }
+    }
+
+    @Test
+    fun `only ASCII whitespace separates words, as in the hook`() {
+        assertTrue(ShellCommandRules.matches("git status", "git\u000Bstatus"))
+        // A Unicode space stays inside the word on both sides, as the shell keeps it.
+        assertFalse(ShellCommandRules.matches("git status", "git\u3000status"))
     }
 
     @Test

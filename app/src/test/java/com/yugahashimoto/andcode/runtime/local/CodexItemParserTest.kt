@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.runtime.local
 
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.RunActivity
+import com.yugahashimoto.andcode.core.api.RunRetry
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -142,8 +143,42 @@ class CodexItemParserTest {
                 """.trimIndent(),
             )
 
-        assertTrue(parsed.events.any { it is OpenCodeEvent.SessionError })
+        assertEquals(
+            listOf(
+                OpenCodeEvent.SessionStatusChanged(
+                    "t1",
+                    "retry",
+                    RunRetry(attempt = 2, message = "Reconnecting... 2/5"),
+                ),
+            ),
+            parsed.events,
+        )
+        assertTrue(parsed.events.none { it is OpenCodeEvent.SessionError })
         assertTrue(parsed.events.none { it is OpenCodeEvent.SessionIdle })
+    }
+
+    @Test
+    fun `a retry without an attempt number starts at one`() {
+        val parsed =
+            parse(
+                "t1",
+                "error",
+                """
+                {"error":{"message":"Reconnecting... waiting for network"},
+                 "willRetry":true,"threadId":"t1","turnId":"turn-1"}
+                """.trimIndent(),
+            )
+
+        assertEquals(
+            listOf(
+                OpenCodeEvent.SessionStatusChanged(
+                    "t1",
+                    "retry",
+                    RunRetry(attempt = 1, message = "Reconnecting... waiting for network"),
+                ),
+            ),
+            parsed.events,
+        )
     }
 
     @Test
@@ -210,6 +245,25 @@ class CodexItemParserTest {
         assertEquals("tool", part.type)
         assertEquals("bash", part.tool)
         assertEquals("completed", part.state?.get("status")?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `a declined commandExecution maps to error rather than running forever`() {
+        val parsed =
+            parse(
+                "t1",
+                "item/completed",
+                """
+                {"item":{"type":"commandExecution","id":"cmd-2","command":"rm -rf build","status":"declined",
+                 "aggregatedOutput":null,"exitCode":null,"durationMs":null,"cwd":null,"source":null,
+                 "commandActions":null,"pluginId":null,"processId":null,"scriptPath":null},
+                 "threadId":"t1","turnId":"turn-2","completedAtMs":1}
+                """.trimIndent(),
+            )
+
+        val part = parsed.messages.single().parts.single()
+        assertEquals("tool", part.type)
+        assertEquals("error", part.state?.get("status")?.jsonPrimitive?.content)
     }
 
     // Shape from a real image_gen run on a device (codex-cli 0.155.1): the v2 `imageGeneration`
@@ -287,10 +341,127 @@ class CodexItemParserTest {
     }
 
     @Test
+    fun `a subAgentActivity started item carries structured metadata and basename`() {
+        val parsed =
+            parse(
+                "t1",
+                "item/completed",
+                """
+                {"item":{"type":"subAgentActivity","id":"call-sub-1","kind":"started",
+                 "agentThreadId":"01a00000-0000-7000-8000-000000000001",
+                 "agentPath":"/root/worker_one","model":"gpt-5.4","reasoningEffort":"low"},
+                 "threadId":"t1","turnId":"turn-4","completedAtMs":2}
+                """.trimIndent(),
+            )
+
+        val part = parsed.messages.single().parts.single()
+        assertEquals("tool", part.type)
+        assertEquals(CODEX_SUBAGENT_ACTIVITY_TOOL, part.tool)
+        // Must not be "running" so historical started records are not rewritten to "error".
+        assertEquals("completed", part.state?.get("status")?.jsonPrimitive?.content)
+        assertEquals("started", part.state?.get("kind")?.jsonPrimitive?.content)
+        assertEquals("worker_one", part.state?.get("agentName")?.jsonPrimitive?.content)
+        assertEquals("/root/worker_one", part.state?.get("agentPath")?.jsonPrimitive?.content)
+        assertEquals("01a00000-0000-7000-8000-000000000001", part.state?.get("agentThreadId")?.jsonPrimitive?.content)
+        assertEquals("gpt-5.4", part.state?.get("model")?.jsonPrimitive?.content)
+        assertEquals("low", part.state?.get("reasoningEffort")?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `a subAgentActivity interrupted item maps status to error`() {
+        val parsed =
+            parse(
+                "t1",
+                "item/completed",
+                """
+                {"item":{"type":"subAgentActivity","id":"call-sub-2","kind":"interrupted",
+                 "agentThreadId":"01a00000-0000-7000-8000-000000000002",
+                 "agentPath":"/root/nested/worker_two","model":null,"reasoningEffort":null},
+                 "threadId":"t1","turnId":"turn-4","completedAtMs":3}
+                """.trimIndent(),
+            )
+
+        val part = parsed.messages.single().parts.single()
+        assertEquals("error", part.state?.get("status")?.jsonPrimitive?.content)
+        assertEquals("interrupted", part.state?.get("kind")?.jsonPrimitive?.content)
+        assertEquals("worker_two", part.state?.get("agentName")?.jsonPrimitive?.content)
+        assertTrue("model" !in part.state.orEmpty())
+        assertTrue("reasoningEffort" !in part.state.orEmpty())
+    }
+
+    @Test
+    fun `a collabAgentToolCall item carries structured action, status, receivers, and model`() {
+        val parsed =
+            parse(
+                "t1",
+                "item/completed",
+                """
+                {"item":{"type":"collabAgentToolCall","id":"call-collab-1","tool":"spawnAgent",
+                 "status":"completed","senderThreadId":"t1",
+                 "receiverThreadIds":["01a00000-0000-7000-8000-000000000003"],
+                 "prompt":"Say hello","model":"gpt-5.4","reasoningEffort":"medium","agentsStates":{}},
+                 "threadId":"t1","turnId":"turn-5","completedAtMs":4}
+                """.trimIndent(),
+            )
+
+        val part = parsed.messages.single().parts.single()
+        assertEquals("tool", part.type)
+        assertEquals(CODEX_COLLAB_AGENT_TOOL, part.tool)
+        assertEquals("completed", part.state?.get("status")?.jsonPrimitive?.content)
+        assertEquals("spawnAgent", part.state?.get("collabTool")?.jsonPrimitive?.content)
+        assertEquals("completed", part.state?.get("rawStatus")?.jsonPrimitive?.content)
+        assertEquals("01a00000-0000-7000-8000-000000000003", part.state?.get("agentThreadId")?.jsonPrimitive?.content)
+        assertEquals("Say hello", part.state?.get("prompt")?.jsonPrimitive?.content)
+        assertEquals("gpt-5.4", part.state?.get("model")?.jsonPrimitive?.content)
+        assertEquals("medium", part.state?.get("reasoningEffort")?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `a collabAgentToolCall maps inProgress to running and failed or interrupted to error`() {
+        val inProgress =
+            parse(
+                "t1",
+                "item/started",
+                """
+                {"item":{"type":"collabAgentToolCall","id":"call-c-1","tool":"wait","status":"inProgress",
+                 "senderThreadId":"t1","receiverThreadIds":[],"prompt":null,"model":null,
+                 "reasoningEffort":null,"agentsStates":{}},
+                 "threadId":"t1","turnId":"turn-6","startedAtMs":1}
+                """.trimIndent(),
+            ).messages.single().parts.single()
+        assertEquals("running", inProgress.state?.get("status")?.jsonPrimitive?.content)
+
+        listOf("failed", "interrupted").forEachIndexed { index, status ->
+            val failed =
+                parse(
+                    "t1",
+                    "item/completed",
+                    """
+                    {"item":{"type":"collabAgentToolCall","id":"call-c-err-$index","tool":"closeAgent",
+                     "status":"$status","senderThreadId":"t1","receiverThreadIds":[],"prompt":null,
+                     "model":null,"reasoningEffort":null,"agentsStates":{}},
+                     "threadId":"t1","turnId":"turn-6","completedAtMs":2}
+                    """.trimIndent(),
+                ).messages.single().parts.single()
+            assertEquals("error", failed.state?.get("status")?.jsonPrimitive?.content)
+            assertEquals(status, failed.state?.get("rawStatus")?.jsonPrimitive?.content)
+        }
+    }
+
+    @Test
+    fun `codexAgentBasename extracts the trailing path segment`() {
+        assertEquals("worker_one", codexAgentBasename("/root/worker_one"))
+        assertEquals("worker_two", codexAgentBasename("/root/nested/worker_two/"))
+        assertEquals("plain", codexAgentBasename("plain"))
+        assertEquals(null, codexAgentBasename("/"))
+        assertEquals(null, codexAgentBasename("  "))
+        assertEquals(null, codexAgentBasename(null))
+    }
+
+    @Test
     fun `the remaining ThreadItem types fall through to a generic tool part`() {
         val types =
             listOf(
-                "collabAgentToolCall",
                 "contextCompaction",
                 "dynamicToolCall",
                 "enteredReviewMode",
@@ -299,7 +470,6 @@ class CodexItemParserTest {
                 "hookPrompt",
                 "imageView",
                 "sleep",
-                "subAgentActivity",
                 "webSearch",
             )
         types.forEachIndexed { index, type ->

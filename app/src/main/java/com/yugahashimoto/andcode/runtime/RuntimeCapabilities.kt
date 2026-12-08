@@ -50,6 +50,8 @@ data class RuntimeCapabilities(
      * runtime actually ran.
      */
     val editMessages: Boolean = false,
+    /** Whether the backend can fork an existing session into a new chat via [OpenCodeBackend.forkSession]. */
+    val forkSessions: Boolean = false,
     /**
      * True when a chat can be rewound to before one of its messages, files included
      * ([com.yugahashimoto.andcode.runtime.OpenCodeBackend.revertSession]).
@@ -66,10 +68,11 @@ data class RuntimeCapabilities(
      * True when [com.yugahashimoto.andcode.runtime.OpenCodeBackend.sessionDiff] can return real diff
      * content for this backend, so the chat UI can fetch and render one when a turn changes files.
      *
-     * OpenCode (local and remote) and Claude Code are git-backed, so this is optimistic per backend
-     * rather than per workspace — a given Claude Code workspace might not actually be a git repo, in
-     * which case [sessionDiff] itself returns nothing and the UI falls back to a file-list-only view.
-     * Antigravity has no diff implementation at all, so this stays false there.
+     * Every on-device agent (OpenCode, Claude Code, Codex, Antigravity) reads the workspace's git
+     * state from the shared sandbox, and a remote OpenCode server answers over HTTP, so this is
+     * optimistic per backend rather than per workspace — a given workspace might not actually be a
+     * git repo, in which case [sessionDiff] itself returns nothing and the UI falls back to a
+     * file-list-only view.
      */
     val diffCapable: Boolean = false,
     /**

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -44,7 +45,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
@@ -52,6 +52,7 @@ import com.yugahashimoto.andcode.runtime.local.ApprovalLog
 import com.yugahashimoto.andcode.runtime.local.ClaudePermissionBridge
 import com.yugahashimoto.andcode.runtime.local.ClaudePermissionBridge.CommandRule
 import com.yugahashimoto.andcode.runtime.local.ToolClassRules
+import com.yugahashimoto.andcode.ui.theme.CodeFontFamily
 
 /** Commands people commonly want refused outright, offered one tap away. */
 private val suggestedBlocks = listOf("rm -rf", "git push --force", "git reset --hard", "sudo")
@@ -78,6 +79,8 @@ fun CommandRulesScreen(
 ) {
     LaunchedEffect(Unit) { onRefreshHistory() }
     Scaffold(
+        // The window is drawn edge-to-edge (MainActivity), so it no longer shrinks for the keyboard.
+        modifier = Modifier.imePadding(),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.command_rules_title)) },
@@ -150,9 +153,9 @@ private fun BlockCommandField(
             isError = invalid,
             supportingText = if (invalid) ({ Text(stringResource(R.string.command_rules_block_invalid)) }) else null,
             label = { Text(stringResource(R.string.command_rules_block_label)) },
-            placeholder = { Text(suggestedBlocks.first(), fontFamily = FontFamily.Monospace) },
+            placeholder = { Text(suggestedBlocks.first(), fontFamily = CodeFontFamily) },
             singleLine = true,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = CodeFontFamily),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { submit() }),
             modifier = Modifier.weight(1f).testTag("command-rules-block-input"),
@@ -170,7 +173,7 @@ private fun BlockCommandField(
             offered.forEach { words ->
                 SuggestionChip(
                     onClick = { onBlock(words) },
-                    label = { Text(words, fontFamily = FontFamily.Monospace) },
+                    label = { Text(words, fontFamily = CodeFontFamily) },
                 )
             }
         }
@@ -264,7 +267,7 @@ private fun RuleRow(
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyLarge,
-                fontFamily = if (rule.words != null) FontFamily.Monospace else null,
+                fontFamily = if (rule.words != null) CodeFontFamily else null,
             )
             // Blocking rules apply everywhere; an always-allow rule says where it applies.
             if (!rule.blocks) {

@@ -11,12 +11,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.History
@@ -26,20 +24,17 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +64,7 @@ import com.yugahashimoto.andcode.ui.components.displayName
 import com.yugahashimoto.andcode.ui.components.formatRuntimeBytes
 import com.yugahashimoto.andcode.ui.components.systemPromptPresetLabel
 import com.yugahashimoto.andcode.ui.runtimeAgentIcon
+import com.yugahashimoto.andcode.ui.theme.Spacing
 
 /**
  * Lists the agents so their settings sit under the agent they belong to.
@@ -76,7 +72,6 @@ import com.yugahashimoto.andcode.ui.runtimeAgentIcon
  * Provider credentials, the model catalogue and MCP servers are all OpenCode's, and having them at
  * the top level implied they applied to every agent.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AgentSettingsScreen(
     onOpenOpenCode: () -> Unit,
@@ -109,13 +104,13 @@ data class CodexSignInActions(
 )
 
 /** Codex's own settings: install and sign-in, the latter through the same dialog OpenCode's providers use. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CodexAgentSettingsScreen(
     codex: CodexUiState,
     signInDialog: ProviderAuthDialogState?,
     signIn: CodexSignInActions,
     onInstall: () -> Unit,
+    onUpdate: () -> Unit,
     onSignOut: () -> Unit,
     onOpenMcp: () -> Unit,
     onOpenProjectInstructions: () -> Unit,
@@ -123,17 +118,21 @@ fun CodexAgentSettingsScreen(
 ) {
     AgentSettingsScaffold(title = stringResource(LocalAgent.CODEX.displayNameRes), onBack = onBack) {
         AgentCardSection {
-            AgentStatusCard(
-                status = codex.statusLabel(),
+            AgentSettingsStatusCard(
+                status =
+                    agentStatusLabel(
+                        installing = codex.install is CodexInstallStatus.Installing,
+                        failed = codex.install is CodexInstallStatus.Failed,
+                        installed = codex.installed,
+                        ready = codex.ready,
+                    ),
                 active = codex.ready,
-                metrics =
-                    codex.version?.takeIf(String::isNotBlank)?.let { version ->
-                        listOf(AgentMetric(stringResource(R.string.agent_version_label), version))
-                    }.orEmpty(),
+                version = codex.version,
             ) {
                 CodexCard(
                     codex = codex,
                     onInstall = onInstall,
+                    onUpdate = onUpdate,
                     onSignIn = signIn.onOpen,
                     onSignOut = onSignOut,
                 )
@@ -142,11 +141,7 @@ fun CodexAgentSettingsScreen(
         // The same agent-scoped section Claude Code and Antigravity have, so every agent's MCP
         // servers are configured from that agent's own screen.
         SettingsSection(title = stringResource(R.string.settings_agents_section)) {
-            SettingsRow(
-                icon = Icons.Default.Extension,
-                title = stringResource(R.string.mcp_settings_row),
-                onClick = onOpenMcp,
-            )
+            AgentMcpSettingsRow(onOpenMcp)
             SettingsDivider()
             ProjectInstructionsRow(ProjectInstructions.fileFor(LocalAgent.CODEX), onOpenProjectInstructions)
         }
@@ -166,18 +161,7 @@ fun CodexAgentSettingsScreen(
     }
 }
 
-@Composable
-private fun CodexUiState.statusLabel(): String =
-    when {
-        install is CodexInstallStatus.Installing -> stringResource(R.string.runtime_status_setting_up)
-        install is CodexInstallStatus.Failed -> stringResource(R.string.agent_status_install_failed)
-        !installed -> stringResource(R.string.runtime_status_not_installed)
-        ready -> stringResource(R.string.agent_status_ready)
-        else -> stringResource(R.string.agent_status_sign_in_required)
-    }
-
 /** Antigravity's own settings: the same install, sign-in and permission controls as the setup guide. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AntigravityAgentSettingsScreen(
     antigravity: AntigravityControllerState,
@@ -195,13 +179,16 @@ fun AntigravityAgentSettingsScreen(
 ) {
     AgentSettingsScaffold(title = stringResource(LocalAgent.ANTIGRAVITY.displayNameRes), onBack = onBack) {
         AgentCardSection {
-            AgentStatusCard(
-                status = antigravity.statusLabel(),
+            AgentSettingsStatusCard(
+                status =
+                    agentStatusLabel(
+                        installing = antigravity.install is AntigravityInstallStatus.Installing,
+                        failed = antigravity.install is AntigravityInstallStatus.Failed,
+                        installed = antigravity.installed || antigravity.install is AntigravityInstallStatus.Ready,
+                        ready = antigravity.isReady(),
+                    ),
                 active = antigravity.isReady(),
-                metrics =
-                    antigravity.version?.takeIf(String::isNotBlank)?.let { version ->
-                        listOf(AgentMetric(stringResource(R.string.agent_version_label), version))
-                    }.orEmpty(),
+                version = antigravity.version,
             ) {
                 com.yugahashimoto.andcode.feature.workspace.AntigravityCard(
                     antigravity = antigravity,
@@ -218,11 +205,7 @@ fun AntigravityAgentSettingsScreen(
             }
         }
         SettingsSection(title = stringResource(R.string.settings_agents_section)) {
-            SettingsRow(
-                icon = Icons.Default.Extension,
-                title = stringResource(R.string.mcp_settings_row),
-                onClick = onOpenMcp,
-            )
+            AgentMcpSettingsRow(onOpenMcp)
             SettingsDivider()
             ProjectInstructionsRow(ProjectInstructions.fileFor(LocalAgent.ANTIGRAVITY), onOpenProjectInstructions)
         }
@@ -230,7 +213,6 @@ fun AntigravityAgentSettingsScreen(
 }
 
 /** Claude Code's own settings: the same install, sign-in and permission controls as Workspaces. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ClaudeCodeAgentSettingsScreen(
     claude: ClaudeCodeUiState,
@@ -251,16 +233,21 @@ fun ClaudeCodeAgentSettingsScreen(
     onSetKeepEditsInProject: (Boolean) -> Unit = {},
     /** Opens the checks Claude Code runs after an edit or before ending a turn. */
     onOpenChecks: () -> Unit = {},
+    importTerminalSessionsEnabled: Boolean = false,
+    onToggleImportTerminalSessions: (Boolean) -> Unit = {},
 ) {
     AgentSettingsScaffold(title = stringResource(LocalAgent.CLAUDE_CODE.displayNameRes), onBack = onBack) {
         AgentCardSection {
-            AgentStatusCard(
-                status = claude.statusLabel(),
+            AgentSettingsStatusCard(
+                status =
+                    agentStatusLabel(
+                        installing = claude.install is ClaudeInstallStatus.Installing,
+                        failed = claude.install is ClaudeInstallStatus.Failed,
+                        installed = claude.installed || claude.install is ClaudeInstallStatus.Ready,
+                        ready = claude.isReady(),
+                    ),
                 active = claude.isReady(),
-                metrics =
-                    claude.version?.takeIf(String::isNotBlank)?.let { version ->
-                        listOf(AgentMetric(stringResource(R.string.agent_version_label), version))
-                    }.orEmpty(),
+                version = claude.version,
             ) {
                 ClaudeCodeCard(
                     claude = claude,
@@ -287,10 +274,14 @@ fun ClaudeCodeAgentSettingsScreen(
                 onClick = onOpenSystemPrompt,
             )
             SettingsDivider()
-            SettingsRow(
-                icon = Icons.Default.Extension,
-                title = stringResource(R.string.mcp_settings_row),
-                onClick = onOpenMcp,
+            AgentMcpSettingsRow(onOpenMcp)
+            SettingsDivider()
+            SettingsToggleRow(
+                icon = Icons.Default.Terminal,
+                title = stringResource(R.string.claude_import_terminal_sessions_title),
+                subtitle = stringResource(R.string.claude_import_terminal_sessions_subtitle),
+                checked = importTerminalSessionsEnabled,
+                onCheckedChange = onToggleImportTerminalSessions,
             )
             SettingsDivider()
             SettingsRow(
@@ -331,7 +322,6 @@ fun ClaudeCodeAgentSettingsScreen(
  * that move it live here rather than on the shared local runtime screen, which reports the Linux
  * environment all three agents share.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OpenCodeAgentSettingsScreen(
     state: OpenCodeAgentUiState,
@@ -359,10 +349,12 @@ fun OpenCodeAgentSettingsScreen(
             (state.status as? LocalRuntimeStatus.Updating)?.let { RuntimeUpdateProgressCard(it) }
             state.lastOperation?.let { RuntimeOperationResultCard(it) }
 
-            AgentStatusCard(
+            AgentSettingsStatusCard(
                 status = state.status.displayName(),
                 active = state.status is LocalRuntimeStatus.Ready,
-                metrics = openCodeMetrics(state),
+                version = state.version,
+                extraMetrics =
+                    listOfNotNull(state.port?.let { AgentMetric(stringResource(R.string.port_label), it.toString()) }),
             ) {
                 if (state.installed) {
                     OpenCodeProcessControls(state, onStart, onStop, onRestart)
@@ -374,7 +366,7 @@ fun OpenCodeAgentSettingsScreen(
                     )
                     Button(onClick = onOpenSetup, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.Build, contentDescription = null)
-                        Spacer(Modifier.padding(horizontal = 4.dp))
+                        Spacer(Modifier.padding(horizontal = Spacing.xs))
                         Text(stringResource(R.string.opencode_open_setup_button))
                     }
                 }
@@ -416,11 +408,7 @@ fun OpenCodeAgentSettingsScreen(
                 onClick = onOpenSystemPrompt,
             )
             SettingsDivider()
-            SettingsRow(
-                icon = Icons.Default.Extension,
-                title = stringResource(R.string.mcp_settings_row),
-                onClick = onOpenMcp,
-            )
+            AgentMcpSettingsRow(onOpenMcp)
             SettingsDivider()
             ProjectInstructionsRow(ProjectInstructions.fileFor(LocalAgent.OPEN_CODE), onOpenProjectInstructions)
         }
@@ -432,7 +420,7 @@ fun OpenCodeAgentSettingsScreen(
             onDismissRequest = onDismissUpdate,
             title = { Text(stringResource(R.string.update_confirm_title, available.release.version)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     Text(stringResource(R.string.update_confirm_body1))
                     Text(stringResource(R.string.update_confirm_body2, available.currentVersion))
                     Text(
@@ -471,16 +459,16 @@ private fun OpenCodeProcessControls(
     onRestart: () -> Unit,
 ) {
     val running = state.status is LocalRuntimeStatus.Ready
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         if (running) {
             OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Default.Stop, contentDescription = null)
-                Spacer(Modifier.padding(horizontal = 4.dp))
+                Spacer(Modifier.padding(horizontal = Spacing.xs))
                 Text(stringResource(R.string.runtime_stop_button))
             }
             OutlinedButton(onClick = onRestart, enabled = !state.busy, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Default.Refresh, contentDescription = null)
-                Spacer(Modifier.padding(horizontal = 4.dp))
+                Spacer(Modifier.padding(horizontal = Spacing.xs))
                 Text(stringResource(R.string.runtime_restart_button))
             }
         } else {
@@ -490,13 +478,13 @@ private fun OpenCodeProcessControls(
                 } else {
                     Icon(Icons.Default.PlayArrow, contentDescription = null)
                 }
-                Spacer(Modifier.padding(horizontal = 4.dp))
+                Spacer(Modifier.padding(horizontal = Spacing.xs))
                 Text(stringResource(R.string.runtime_start_button))
             }
             if (state.status is LocalRuntimeStatus.Starting) {
                 OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Default.Stop, contentDescription = null)
-                    Spacer(Modifier.padding(horizontal = 4.dp))
+                    Spacer(Modifier.padding(horizontal = Spacing.xs))
                     Text(stringResource(R.string.runtime_stop_button))
                 }
             }
@@ -527,7 +515,7 @@ private fun OpenCodeUpdateCard(
                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
             }
         }
-        Spacer(Modifier.padding(vertical = 4.dp))
+        Spacer(Modifier.padding(vertical = Spacing.xs))
 
         when (val check = state.updateCheck) {
             null -> {
@@ -539,13 +527,13 @@ private fun OpenCodeUpdateCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.cd_check_update))
-                    Spacer(Modifier.padding(horizontal = 4.dp))
+                    Spacer(Modifier.padding(horizontal = Spacing.xs))
                     Text(stringResource(R.string.check_for_update_button))
                 }
             }
             is LocalRuntimeUpdateCheck.UpToDate -> {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -555,7 +543,7 @@ private fun OpenCodeUpdateCard(
                     )
                     Text(stringResource(R.string.up_to_date_label, check.currentVersion), fontWeight = FontWeight.Medium)
                 }
-                Spacer(Modifier.padding(vertical = 4.dp))
+                Spacer(Modifier.padding(vertical = Spacing.xs))
                 OutlinedButton(
                     onClick = onCheckForUpdate,
                     enabled = !state.isCheckingUpdate && !state.busy,
@@ -599,14 +587,14 @@ private fun OpenCodeUpdateCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Default.SystemUpdate, contentDescription = stringResource(R.string.cd_update))
-                    Spacer(Modifier.padding(horizontal = 4.dp))
+                    Spacer(Modifier.padding(horizontal = Spacing.xs))
                     Text(stringResource(R.string.update_to_button, check.release.version))
                 }
             }
         }
 
         state.updateError?.let { error ->
-            Spacer(Modifier.padding(vertical = 4.dp))
+            Spacer(Modifier.padding(vertical = Spacing.xs))
             Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
 
@@ -619,14 +607,14 @@ private fun OpenCodeUpdateCard(
                 stringResource(R.string.revert_available_note, rollbackVersion),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.padding(vertical = 4.dp))
+            Spacer(Modifier.padding(vertical = Spacing.xs))
             OutlinedButton(
                 onClick = onRequestRollback,
                 enabled = !state.busy,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(Icons.Default.History, contentDescription = stringResource(R.string.cd_rollback))
-                Spacer(Modifier.padding(horizontal = 4.dp))
+                Spacer(Modifier.padding(horizontal = Spacing.xs))
                 Text(stringResource(R.string.rollback_to_button, rollbackVersion))
             }
         }
@@ -634,38 +622,9 @@ private fun OpenCodeUpdateCard(
 }
 
 @Composable
-private fun openCodeMetrics(state: OpenCodeAgentUiState): List<AgentMetric> =
-    buildList {
-        state.version?.takeIf(String::isNotBlank)?.let {
-            add(AgentMetric(stringResource(R.string.agent_version_label), it))
-        }
-        state.port?.let { add(AgentMetric(stringResource(R.string.port_label), it.toString())) }
-    }
-
-@Composable
-private fun ClaudeCodeUiState.statusLabel(): String =
-    when {
-        install is ClaudeInstallStatus.Installing -> stringResource(R.string.runtime_status_setting_up)
-        install is ClaudeInstallStatus.Failed -> stringResource(R.string.agent_status_install_failed)
-        !installed && install !is ClaudeInstallStatus.Ready -> stringResource(R.string.runtime_status_not_installed)
-        isReady() -> stringResource(R.string.agent_status_ready)
-        else -> stringResource(R.string.agent_status_sign_in_required)
-    }
-
-@Composable
 private fun ClaudeCodeUiState.isReady(): Boolean =
     (installed || install is ClaudeInstallStatus.Ready) &&
         (auth is ClaudeAuthCoordinator.State.SignedIn || !signedInAccount.isNullOrBlank())
-
-@Composable
-private fun AntigravityControllerState.statusLabel(): String =
-    when {
-        install is AntigravityInstallStatus.Installing -> stringResource(R.string.runtime_status_setting_up)
-        install is AntigravityInstallStatus.Failed -> stringResource(R.string.agent_status_install_failed)
-        !installed && install !is AntigravityInstallStatus.Ready -> stringResource(R.string.runtime_status_not_installed)
-        isReady() -> stringResource(R.string.agent_status_ready)
-        else -> stringResource(R.string.agent_status_sign_in_required)
-    }
 
 @Composable
 private fun AntigravityControllerState.isReady(): Boolean =
@@ -676,7 +635,7 @@ private fun AntigravityControllerState.isReady(): Boolean =
 @Composable
 private fun AgentCardSection(content: @Composable () -> Unit) {
     Column(
-        modifier = Modifier.padding(bottom = 16.dp),
+        modifier = Modifier.padding(bottom = Spacing.lg),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         content()
@@ -695,36 +654,20 @@ private fun AgentRow(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AgentSettingsScaffold(
     title: String,
     onBack: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text(title, fontWeight = FontWeight.SemiBold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.nav_back),
-                        )
-                    }
-                },
-            )
-        },
-    ) { padding ->
+    SettingsScaffold(title = title, onBack = onBack, titleFontWeight = FontWeight.SemiBold) { padding ->
         Column(
             modifier =
                 Modifier
                     .fillMaxSize()
                     .padding(padding)
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 28.dp),
+                    .padding(start = Spacing.xl, end = Spacing.xl, top = 6.dp, bottom = 28.dp),
         ) {
             content()
         }

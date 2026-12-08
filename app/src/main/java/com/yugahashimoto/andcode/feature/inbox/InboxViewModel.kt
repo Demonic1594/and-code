@@ -9,6 +9,7 @@ import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.followUpPrompt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -79,6 +80,17 @@ class InboxViewModel(
         act(chat.sessionId, InboxFailure.STOP, chat.runtimeId) { backend -> backend.abortSession(chat.sessionId) }
     }
 
+    /**
+     * Answers [chat] with [text], carrying the agent and model of its last prompt.
+     *
+     * The transcript is read before the chat is marked running: while it is being read the chat
+     * stays under Finished with its buttons waiting ([InboxUiState.busyIds]), so a reply that has not
+     * gone out offers no Stop. A transcript that cannot be read fails the lookup and nothing is sent; the
+     * chat is left under Finished and the failure is reported. Only once the prompt is in hand is
+     * the chat marked running, and before the send itself as the chat screen does: a short turn can
+     * finish before the send returns, and marking it afterwards would put a finished chat back to
+     * running. A send that fails reverts that mark.
+     */
     fun reply(
         chat: InboxChat,
         text: String,
@@ -87,14 +99,25 @@ class InboxViewModel(
         // The screen opens such a chat instead; see InboxChat.canReply.
         if (message.isEmpty() || !chat.canReply) return
         act(chat.sessionId, InboxFailure.REPLY, chat.runtimeId) { backend ->
-            backend.sendMessage(chat.sessionId, followUpPrompt(backend, chat.sessionId, message))
+            val prompt = followUpPrompt(backend, chat.sessionId, message)
             activity.markSessionRunning(chat.sessionId)
+            try {
+                backend.sendMessage(chat.sessionId, prompt)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                activity.markSessionFinished(chat.sessionId, unread = true)
+                throw error
+            }
         }
     }
 
     fun markRead(chat: InboxChat) = activity.markSessionRead(chat.sessionId)
 
-    fun markAllRead() = state.value.content.finished.forEach(::markRead)
+    /** A chat with a reply still on its way stays: its row holds the draft until the reply is out. */
+    fun markAllRead() =
+        state.value.content.finished
+            .filterNot { it.sessionId in actions.value.busyIds }
+            .forEach(::markRead)
 
     fun consumeFailure() = actions.update { it.copy(failure = null) }
 

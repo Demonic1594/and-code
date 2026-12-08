@@ -15,16 +15,17 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -51,7 +53,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SmallFloatingActionButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -77,9 +78,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -90,6 +89,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeProvider
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.orderThinkingLevels
 import com.yugahashimoto.andcode.data.settings.SavedPrompt
+import com.yugahashimoto.andcode.feature.assistant.SpeechTranscriptAccumulator
 import com.yugahashimoto.andcode.feature.browser.AgentBrowsingBanner
 import com.yugahashimoto.andcode.feature.browser.LocalAgentBrowsing
 import com.yugahashimoto.andcode.feature.browser.PreviewTarget
@@ -97,17 +97,20 @@ import com.yugahashimoto.andcode.feature.browser.PreviewUiState
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
+import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
+import com.yugahashimoto.andcode.runtime.WorkspaceRef
 import com.yugahashimoto.andcode.runtime.local.AntigravityPermissionMode
 import com.yugahashimoto.andcode.runtime.local.ClaudePermissionMode
 import com.yugahashimoto.andcode.runtime.local.SystemPromptPreset
 import com.yugahashimoto.andcode.ui.components.HapticEvent
-import com.yugahashimoto.andcode.ui.components.SessionStatus
 import com.yugahashimoto.andcode.ui.components.StatusChip
-import com.yugahashimoto.andcode.ui.components.StatusDot
 import com.yugahashimoto.andcode.ui.components.rememberHaptics
 import com.yugahashimoto.andcode.ui.lock.LocalSendGate
 import com.yugahashimoto.andcode.ui.theme.AndCodeTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
@@ -190,6 +193,12 @@ fun ChatHomeScreen(
     supportsPermissions: Boolean = true,
     onToggleAutoAccept: (Boolean) -> Unit = {},
     sendBehavior: String = "interrupt",
+    /**
+     * True for a runtime that always queues a send behind a running turn instead of interrupting it
+     * (Antigravity), so the composer offers send-while-running the same way the "queue" setting
+     * does rather than hiding the send action behind the stop button.
+     */
+    forcesQueue: Boolean = false,
     enterToSend: Boolean = false,
     /** Whether reasoning/thinking cards should start expanded when the activity sheet opens. */
     autoExpandReasoning: Boolean = false,
@@ -200,6 +209,10 @@ fun ChatHomeScreen(
     canEditMessages: Boolean = false,
     /** Removes the last user message (and its reply) and hands its text back via [state]'s edit draft. */
     onEditLastMessage: () -> Unit = {},
+    /** False for a runtime that cannot fork a session server-side, so "Fork session" is hidden. */
+    canForkSessions: Boolean = false,
+    /** Forks the active session at the tapped message id into a new chat. */
+    onForkSession: (String) -> Unit = {},
     onEditDraftConsumed: () -> Unit = {},
     /** False for a runtime with no checkpoints, so "Rewind to here" is hidden. */
     canRewind: Boolean = false,
@@ -226,6 +239,8 @@ fun ChatHomeScreen(
     onOpenDrawer: () -> Unit,
     subagents: List<SubagentInfo> = emptyList(),
     onSubagentClick: (String) -> Unit = {},
+    /** Opens a subagent's thread from its card in the transcript, as a read-only chat. */
+    onOpenSubagent: (SubagentMeta) -> Unit = {},
     onReturnToParentSession: () -> Unit = {},
     /** Reads a GitHub issue linked in the draft, to offer it as a chip; null where GitHub is not used. */
     issueLookup: (suspend (IssueRef) -> IssueThread?)? = null,
@@ -247,6 +262,9 @@ fun ChatHomeScreen(
     onPreviewRestore: () -> Unit = {},
     onExpandPreview: (PreviewTarget) -> Unit = {},
     onClosePreview: () -> Unit = {},
+    /** What the right-side Tools panel shows: running previews, the project's actions and usage. */
+    sessionTools: SessionToolsUiState = SessionToolsUiState(),
+    sessionToolsActions: SessionToolsActions = SessionToolsActions(),
     onImageAttachment: (Bitmap) -> Unit = {},
     /** Fetches and opens the diff dialog for a tapped [ChatPart.Patch] card. */
     onOpenPatchDiff: (ChatPart.Patch) -> Unit = {},
@@ -276,6 +294,15 @@ fun ChatHomeScreen(
     contextActions: ContextBreakdownActions = ContextBreakdownActions(),
     /** Gives a chat a new name, from the ⋮ menu: session id, then the name. */
     onRenameChat: (String, String) -> Unit = { _, _ -> },
+    /** The projects a new chat can start in, for the switcher under the title. */
+    workspaces: List<WorkspaceRef> = emptyList(),
+    onSelectWorkspace: (String) -> Unit = {},
+    /** Subscription quota snapshot for the selected runtime, or null when unknown/unsupported. */
+    rateLimit: SubscriptionRateLimit? = null,
+    supportsRateLimits: Boolean = false,
+    canRefreshRateLimits: Boolean = false,
+    rateLimitsRefreshing: Boolean = false,
+    onRefreshRateLimits: () -> Unit = {},
 ) {
     ContextBreakdownSheet(
         state = state.contextBreakdown,
@@ -299,6 +326,9 @@ fun ChatHomeScreen(
     val errorKind = classifyChatError(state.error)
     val runtimeNotReady = errorKind == ChatErrorKind.RUNTIME_NOT_READY && state.messages.isEmpty()
     val isAtBottom = remember { mutableStateOf(true) }
+    var scrollAnchor by remember { mutableStateOf(ChatScrollAnchor()) }
+    var programmaticScroll by remember { mutableStateOf(false) }
+    LaunchedEffect(state.sessionId) { scrollAnchor = ChatScrollAnchor() }
     var showActionSheet by remember { mutableStateOf<MessageActionTarget?>(null) }
     var rewindTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
     var restoreTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
@@ -338,6 +368,7 @@ fun ChatHomeScreen(
     val coroutineScope = rememberCoroutineScope()
     var showSlashCommands by remember { mutableStateOf(false) }
     var showSidePanel by remember { mutableStateOf(false) }
+    var showRateLimitSheet by remember { mutableStateOf(false) }
     var showChatMenu by remember { mutableStateOf(false) }
     // The chat and name the dialog opened on, held so a chat switched or renamed meanwhile is not
     // the one the typed name lands on.
@@ -429,13 +460,39 @@ fun ChatHomeScreen(
             ActivityResultContracts.PickMultipleVisualMedia(),
         ) { uris -> coroutineScope.launch { attachImageUris(uris) } }
 
+    // Keeps the transcript pinned to the bottom across new messages and the keyboard opening, so the
+    // latest bubble is never left clipped under the composer, without fighting a scroll upward.
     LaunchedEffect(listState) {
         snapshotFlow {
             val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            val totalItems = info.totalItemsCount
-            totalItems == 0 || lastVisible >= totalItems - 1
-        }.collect { atBottom -> isAtBottom.value = atBottom }
+            val atBottom = info.toChatListViewport().isAtBottom()
+            val userScrolling = listState.isScrollInProgress && !programmaticScroll
+            Triple(atBottom, userScrolling, info.viewportSize.height to info.totalItemsCount)
+        }.collect { (atBottom, userScrolling, layoutMetrics) ->
+            isAtBottom.value = atBottom
+            val (viewportHeightPx, totalItemsCount) = layoutMetrics
+            val afterScroll = scrollAnchor.onUserScrollChanged(isUserScrolling = userScrolling, isAtBottom = atBottom)
+            val decision =
+                afterScroll.onLayoutChanged(
+                    viewportHeightPx = viewportHeightPx,
+                    totalItemsCount = totalItemsCount,
+                    isAtBottom = atBottom,
+                )
+            scrollAnchor = decision.anchor
+            if (decision.shouldScroll && !userScrolling) {
+                programmaticScroll = true
+                try {
+                    listState.scrollToBottomOfList(animate = decision.animate)
+                } catch (_: CancellationException) {
+                    // A touch interrupts the scroll through its mutex, with a CancellationException
+                    // of its own: rethrow only if this collector itself was cancelled, and otherwise
+                    // keep following scrolls and keyboard resizes.
+                    currentCoroutineContext().ensureActive()
+                } finally {
+                    programmaticScroll = false
+                }
+            }
+        }
     }
 
     // Declared before the request effect, so a request for a chat that is still loading is not
@@ -457,17 +514,27 @@ fun ChatHomeScreen(
         val row = currentMatchRow ?: return@LaunchedEffect
         findIndex = currentFindIndex
         isAtBottom.value = false
+        // A match is a place to stay: the transcript stops following new output until scrolled back down.
+        scrollAnchor = scrollAnchor.copy(stickToBottom = false)
         listState.animateScrollToItem(row)
     }
 
-    LaunchedEffect(timelineEntries.size, state.permissions.size, state.pendingQuestions.size) {
-        val totalItems = timelineEntries.size + state.permissions.size + state.pendingQuestions.size
-        if (totalItems > 0 && isAtBottom.value) listState.animateScrollToItem(totalItems - 1)
-    }
-
-    LaunchedEffect(state.partialText) {
-        if ((state.isListening || state.isSpeechProcessing) && state.partialText.isNotBlank()) {
-            inputValue = TextFieldValue(state.partialText, TextRange(state.partialText.length))
+    // Dictation adds to what is already in the box (typed, or dictated before the microphone was
+    // stopped and started again) instead of replacing it. The base is saveable and captured only
+    // when dictation starts: leaving the screen and coming back must not take the transcript it
+    // already wrote into the field as the base and append the same speech again.
+    val dictating = state.isListening || state.isSpeechProcessing
+    var textBeforeDictation by rememberSaveable { mutableStateOf("") }
+    var dictationCaptured by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(dictating, state.partialText) {
+        val capture =
+            DictationComposerState(textBeforeDictation, dictationCaptured)
+                .afterDictationChanged(dictating, inputValue.text)
+        textBeforeDictation = capture.textBeforeDictation
+        dictationCaptured = capture.captured
+        if (dictating && state.partialText.isNotBlank()) {
+            val text = SpeechTranscriptAccumulator.joinSpeech(capture.textBeforeDictation, state.partialText)
+            inputValue = TextFieldValue(text, TextRange(text.length))
         }
     }
 
@@ -517,6 +584,13 @@ fun ChatHomeScreen(
     // main agent instead of leaving the chat, matching the in-chat return banner.
     BackHandler(enabled = state.parentSession != null && !findActive) { onReturnToParentSession() }
     BackHandler(enabled = findActive) { findActive = false }
+    BackHandler(enabled = showSidePanel) { showSidePanel = false }
+    LaunchedEffect(showSidePanel) {
+        if (showSidePanel) {
+            sessionToolsActions.onRefreshPreviewAvailability()
+            sessionToolsActions.onRefreshProjectActions()
+        }
+    }
 
     Box(
         modifier =
@@ -571,44 +645,25 @@ fun ChatHomeScreen(
                     onClose = { findActive = false },
                 )
             } else {
+                val projectLabel =
+                    remember(state.sessionId, state.sessionDirectory, state.selectedWorkspacePath, workspaces) {
+                        resolveChatProjectLabel(state, workspaces)
+                    }
                 TopAppBar(
                     // Title over a quiet status line, the way desktop agent apps head a session: what
                     // this chat is about, then which agent runs it and whether it is working right
                     // now - so a glance at the top says if the run you left is still going.
                     title = {
-                        Column {
-                            Text(
-                                text = state.sessionTitle.ifBlank { stringResource(R.string.chat_home_title) },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (state.backendName.isNotBlank()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    StatusDot(
-                                        status =
-                                            when {
-                                                state.permissions.isNotEmpty() -> SessionStatus.PERMISSION
-                                                state.isRunning -> SessionStatus.RUNNING
-                                                state.isConnected -> SessionStatus.WAITING
-                                                else -> SessionStatus.IDLE
-                                            },
-                                        size = 6.dp,
-                                    )
-                                    Text(
-                                        text = state.backendName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
+                        ChatTopBarTitle(
+                            title = state.sessionTitle.ifBlank { stringResource(R.string.chat_home_title) },
+                            backendName = state.backendName,
+                            status = chatHeaderStatus(state),
+                            projectLabel = projectLabel,
+                            workspaces = workspaces,
+                            selectedWorkspacePath = state.selectedWorkspacePath,
+                            canSwitchProject = state.sessionId == null && workspaces.size > 1,
+                            onSelectWorkspace = onSelectWorkspace,
+                        )
                     },
                     navigationIcon = {
                         IconButton(onClick = onOpenDrawer) {
@@ -616,6 +671,9 @@ fun ChatHomeScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = { showSidePanel = true }) {
+                            Icon(Icons.Default.Tune, contentDescription = stringResource(R.string.side_panel_tools_title))
+                        }
                         IconButton(onClick = onNewChat) {
                             Icon(Icons.Default.Add, contentDescription = stringResource(R.string.new_chat))
                         }
@@ -715,6 +773,15 @@ fun ChatHomeScreen(
             // An agent browsing out of sight, in the hidden browser: the user can look, or close it.
             LocalAgentBrowsing.current?.let { AgentBrowsingBanner(it) }
 
+            val showsWelcome = !state.isLoadingHistory && !runtimeNotReady && showsChatWelcome(state)
+            // The transcript is gone while the welcome shows, so its scroll position no longer
+            // updates: without this, a chat left scrolled up would keep its "scroll down" button.
+            LaunchedEffect(showsWelcome) {
+                if (showsWelcome) {
+                    isAtBottom.value = true
+                    scrollAnchor = ChatScrollAnchor()
+                }
+            }
             Box(modifier = Modifier.weight(1f)) {
                 when {
                     state.isLoadingHistory -> LoadingState()
@@ -723,11 +790,15 @@ fun ChatHomeScreen(
                             onOpenLocalSetup = onOpenLocalSetup,
                             onOpenRemoteSetup = onOpenRemoteSetup,
                         )
-                    shownMessages.isEmpty() && !state.isRunning && state.error == null &&
-                        state.permissions.isEmpty() && state.pendingQuestions.isEmpty() ->
+                    showsWelcome ->
                         ChatWelcome(
                             agent = LocalAgent.entries.firstOrNull { it.targetId == selectedRuntimeId },
-                            onSuggestion = { prompt -> inputValue = TextFieldValue(prompt, TextRange(prompt.length)) },
+                            onSuggestion = { prompt ->
+                                // Added to what is already typed rather than replacing it, so a
+                                // draft (or a message being edited) is never lost to a tap.
+                                val text = withStarter(inputValue.text, prompt)
+                                inputValue = TextFieldValue(text, TextRange(text.length))
+                            },
                         )
                     else -> {
                         LazyColumn(
@@ -760,6 +831,7 @@ fun ChatHomeScreen(
                                             MessageActionTarget(entry.messageId, entry.part.text, canEdit = false)
                                         is TimelineEntry.Image -> null
                                         is TimelineEntry.Activity -> null
+                                        is TimelineEntry.Subagent -> null
                                         is TimelineEntry.Todo -> null
                                         is TimelineEntry.Changes -> null
                                         is TimelineEntry.Error -> null
@@ -789,6 +861,7 @@ fun ChatHomeScreen(
                                     TimelineEntryRow(
                                         entry,
                                         onOpenActivity = { activityGroupId = it },
+                                        onOpenSubagent = onOpenSubagent,
                                         onImageClick = { selectedImage = it },
                                         // 127.0.0.1 is this phone: a remote runtime's dev server is not there.
                                         onPreviewRequested =
@@ -928,10 +1001,15 @@ fun ChatHomeScreen(
                 if (!isAtBottom.value) {
                     SmallFloatingActionButton(
                         onClick = {
+                            scrollAnchor = scrollAnchor.copy(stickToBottom = true)
                             isAtBottom.value = true
                             coroutineScope.launch {
-                                val totalItems = timelineEntries.size + state.permissions.size + state.pendingQuestions.size
-                                if (totalItems > 0) listState.animateScrollToItem(totalItems - 1)
+                                programmaticScroll = true
+                                try {
+                                    listState.scrollToBottomOfList(animate = true)
+                                } finally {
+                                    programmaticScroll = false
+                                }
                             }
                         },
                         modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
@@ -1009,7 +1087,10 @@ fun ChatHomeScreen(
                     }
             }
 
-            if (!runtimeNotReady) {
+            if (!runtimeNotReady && state.isReadOnly) {
+                // A subagent's thread is its own record, not a chat to continue: nothing to send.
+                SubagentReadOnlyBar()
+            } else if (!runtimeNotReady) {
                 val fileMentions = LocalFileMentions.current
                 QueuedPromptsBar(
                     prompts = state.queuedPrompts,
@@ -1095,6 +1176,7 @@ fun ChatHomeScreen(
                         onSelectSystemPrompt = onSelectSystemPrompt,
                         onToggleAutoAccept = onToggleAutoAccept,
                         sendBehavior = sendBehavior,
+                        forcesQueue = forcesQueue,
                         enterToSend = enterToSend,
                         contextTokensUsed = state.contextTokensUsed,
                         contextLimit =
@@ -1169,9 +1251,27 @@ fun ChatHomeScreen(
                                 attachDeliveredImages(clip, permissionAnchor)
                             }
                         },
+                        rateLimit = rateLimit,
+                        selectedModelId = selectedModelId,
+                        supportsRateLimits = supportsRateLimits,
+                        rateLimitsRefreshing = rateLimitsRefreshing,
+                        onRateLimitClick = { showRateLimitSheet = true },
                     )
                 }
             }
+        }
+
+        if (showSidePanel) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.32f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { showSidePanel = false },
+            )
         }
 
         AnimatedVisibility(
@@ -1180,29 +1280,24 @@ fun ChatHomeScreen(
             exit = slideOutHorizontally(targetOffsetX = { it }),
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
-            Surface(
-                modifier =
-                    Modifier
-                        .width(280.dp)
-                        .fillMaxSize(),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 4.dp,
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = stringResource(R.string.side_panel_files_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = stringResource(R.string.side_panel_files_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            SessionToolsPanel(
+                state = sessionTools.copy(usage = state.sessionUsage),
+                actions = sessionToolsActions,
+                onClose = { showSidePanel = false },
+            )
         }
+    }
+
+    if (showRateLimitSheet) {
+        RateLimitDetailSheet(
+            backendName = state.backendName,
+            rateLimit = rateLimit,
+            selectedModelId = selectedModelId,
+            canRefresh = canRefreshRateLimits,
+            refreshing = rateLimitsRefreshing,
+            onRefresh = onRefreshRateLimits,
+            onDismiss = { showRateLimitSheet = false },
+        )
     }
 
     if (showModelPicker) {
@@ -1245,6 +1340,10 @@ fun ChatHomeScreen(
                 autoExpandReasoning = autoExpandReasoning,
                 onDismiss = { activityGroupId = null },
                 onOpenDiff = onOpenPatchDiff,
+                onOpenSubagent = { meta ->
+                    activityGroupId = null
+                    onOpenSubagent(meta)
+                },
             )
         }
     }
@@ -1355,7 +1454,17 @@ fun ChatHomeScreen(
                         showActionSheet = null
                     },
                 )
-                if (target.canEdit) {
+                if (canForkSessions && !state.isReadOnly && !state.isRunning) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_fork_session)) },
+                        onClick = {
+                            onForkSession(target.id)
+                            haptics.perform(HapticEvent.TICK)
+                            showActionSheet = null
+                        },
+                    )
+                }
+                if (target.canEdit && !state.isReadOnly) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.action_edit_message)) },
                         onClick = {

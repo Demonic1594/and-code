@@ -38,6 +38,27 @@ import com.yugahashimoto.andcode.ui.theme.AppShapes
 import com.yugahashimoto.andcode.ui.theme.Spacing
 
 /**
+ * Whether the chat has nothing to show yet, so [ChatWelcome] stands in for the empty transcript.
+ * It mirrors what the transcript draws with no messages: a run in progress (with its stall and
+ * retry notices), the thinking chip, an error, or an approval or question waiting. A subagent's
+ * read-only chat never shows it: there is nothing to start there.
+ */
+internal fun showsChatWelcome(state: ChatUiState): Boolean =
+    !state.isReadOnly &&
+        state.visibleMessages.isEmpty() &&
+        !state.isRunning &&
+        !state.isThinking &&
+        state.error == null &&
+        state.permissions.isEmpty() &&
+        state.pendingQuestions.isEmpty()
+
+/** [current] with [starter] added after it on a new paragraph, or just [starter] when nothing is typed. */
+internal fun withStarter(
+    current: String,
+    starter: String,
+): String = if (current.isBlank()) starter else current.trimEnd() + "\n\n" + starter
+
+/**
  * What an empty chat shows instead of a blank screen: the agent you are about to talk to, one
  * line of what it can do, and a handful of starters that fill the composer when tapped.
  *
@@ -73,7 +94,12 @@ internal fun ChatWelcome(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     if (agent != null) {
-                        Icon(painterResource(agent.iconRes), contentDescription = null, modifier = Modifier.size(28.dp))
+                        // Named for TalkBack: the icon is the only place the welcome says who answers.
+                        Icon(
+                            painterResource(agent.iconRes),
+                            contentDescription = stringResource(agent.displayNameRes),
+                            modifier = Modifier.size(28.dp),
+                        )
                     } else {
                         Image(painterResource(R.drawable.andcode_logo), contentDescription = null, modifier = Modifier.size(28.dp))
                     }

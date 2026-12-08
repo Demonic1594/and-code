@@ -25,11 +25,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.data.schedule.Schedule
+import com.yugahashimoto.andcode.ui.theme.CodeFontFamily
 
 /**
  * How another app runs a schedule now: the broadcast to send, the token that authorises it, and
@@ -195,7 +195,7 @@ private fun CopyableValue(
             Text(
                 value,
                 style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = CodeFontFamily,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )

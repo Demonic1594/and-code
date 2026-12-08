@@ -22,7 +22,10 @@ import com.yugahashimoto.andcode.core.security.AppLockState
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
 import com.yugahashimoto.andcode.core.storage.DeviceStorageAccess
 import com.yugahashimoto.andcode.core.util.debounceFalseEdge
+import com.yugahashimoto.andcode.core.util.isActiveNetworkMetered
+import com.yugahashimoto.andcode.core.util.localIpv4Address
 import com.yugahashimoto.andcode.data.connection.SecureSettingsRepository
+import com.yugahashimoto.andcode.data.repository.AgentCatalogCache
 import com.yugahashimoto.andcode.data.repository.AndroidRuntimeActivityMessages
 import com.yugahashimoto.andcode.data.repository.AndroidRuntimeCatalogMessages
 import com.yugahashimoto.andcode.data.repository.ChatLifecycleRepository
@@ -33,20 +36,28 @@ import com.yugahashimoto.andcode.data.repository.PullRequestStatusRepository
 import com.yugahashimoto.andcode.data.repository.RuntimeActivityRepository
 import com.yugahashimoto.andcode.data.repository.RuntimeCatalogRepository
 import com.yugahashimoto.andcode.data.repository.SessionAutoArchiver
+import com.yugahashimoto.andcode.data.repository.SessionPullRequestDiscovery
 import com.yugahashimoto.andcode.data.repository.UsageRepository
 import com.yugahashimoto.andcode.data.schedule.ScheduleRepository
 import com.yugahashimoto.andcode.data.settings.AppPreferencesRepository
 import com.yugahashimoto.andcode.data.settings.DraftRepository
 import com.yugahashimoto.andcode.di.appModule
 import com.yugahashimoto.andcode.di.viewModelModule
+import com.yugahashimoto.andcode.feature.actions.ProjectActionsFileReader
+import com.yugahashimoto.andcode.feature.androidcontrol.AndroidControlBridge
+import com.yugahashimoto.andcode.feature.androidcontrol.AppAndroidControlExecutor
 import com.yugahashimoto.andcode.feature.browser.HiddenAgentBrowser
 import com.yugahashimoto.andcode.feature.browser.startAgentBrowser
+import com.yugahashimoto.andcode.feature.chat.InterruptedRunTracker
+import com.yugahashimoto.andcode.feature.chat.ProcessExitReasons
 import com.yugahashimoto.andcode.feature.schedule.AgentScheduleNotifications
 import com.yugahashimoto.andcode.feature.schedule.AppScheduleApprovalSettings
 import com.yugahashimoto.andcode.feature.schedule.AppScheduleStore
 import com.yugahashimoto.andcode.feature.schedule.ScheduleBridge
 import com.yugahashimoto.andcode.feature.schedule.ScheduleManager
 import com.yugahashimoto.andcode.feature.schedule.ScheduleTriggerToken
+import com.yugahashimoto.andcode.feature.settings.AgentSettingsBridge
+import com.yugahashimoto.andcode.feature.settings.AppAgentSettingsStore
 import com.yugahashimoto.andcode.feature.support.GitHubStarCoordinator
 import com.yugahashimoto.andcode.feature.support.GitHubStarService
 import com.yugahashimoto.andcode.feature.wakeword.VoskModelStore
@@ -56,6 +67,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionManager
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
+import com.yugahashimoto.andcode.runtime.local.AgentMcpConfig
 import com.yugahashimoto.andcode.runtime.local.AndroidClaudeMessages
 import com.yugahashimoto.andcode.runtime.local.AndroidCodexMessages
 import com.yugahashimoto.andcode.runtime.local.AndroidLocalRuntimeMessages
@@ -92,6 +104,7 @@ import com.yugahashimoto.andcode.runtime.local.LocalRuntimeUpdater
 import com.yugahashimoto.andcode.runtime.local.LocalTerminalSessionFactory
 import com.yugahashimoto.andcode.runtime.local.OpencodeDatabaseMaintenance
 import com.yugahashimoto.andcode.runtime.local.ProcessSupervisor
+import com.yugahashimoto.andcode.runtime.local.ProjectActionRunner
 import com.yugahashimoto.andcode.runtime.local.ProotProcessLauncher
 import com.yugahashimoto.andcode.runtime.local.RunBridge
 import com.yugahashimoto.andcode.runtime.local.ShadowSnapshots
@@ -106,8 +119,10 @@ import com.yugahashimoto.andcode.runtime.local.applyOpenCodeSystemPrompt
 import com.yugahashimoto.andcode.runtime.local.describeFailure
 import com.yugahashimoto.andcode.runtime.local.isActive
 import com.yugahashimoto.andcode.startup.CatalogReconcileInitializer
+import com.yugahashimoto.andcode.startup.LOCAL_RUNTIME_ID
 import com.yugahashimoto.andcode.startup.RuntimeAutoStartInitializer
 import com.yugahashimoto.andcode.startup.RuntimeAutoStartTrigger
+import com.yugahashimoto.andcode.startup.selectRuntimeExplicitly
 import com.yugahashimoto.andcode.startup.shouldRestoreOnForegroundReturn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -216,6 +231,10 @@ class AndCodeApplication : Application() {
     lateinit var usage: UsageRepository
         private set
 
+    /** Explains, once, a run that the previous process died in the middle of (see #499). */
+    lateinit var interruptedRuns: InterruptedRunTracker
+        private set
+
     lateinit var notifications: RuntimeNotificationHelper
         private set
 
@@ -265,6 +284,12 @@ class AndCodeApplication : Application() {
 
     /** List prices for the usage page's estimates; see [PriceCatalogRepository]. */
     lateinit var priceCatalogRepository: PriceCatalogRepository
+        private set
+
+    lateinit var projectActionRunner: ProjectActionRunner
+        private set
+
+    lateinit var projectActionsFiles: ProjectActionsFileReader
         private set
 
     lateinit var claudeCodeRuntime: ClaudeCodeRuntime
@@ -323,6 +348,9 @@ class AndCodeApplication : Application() {
         private set
 
     lateinit var pullRequestStatusRepository: PullRequestStatusRepository
+        private set
+
+    lateinit var sessionPullRequestDiscovery: SessionPullRequestDiscovery
         private set
 
     lateinit var deviceStorageAccess: DeviceStorageAccess
@@ -407,6 +435,8 @@ class AndCodeApplication : Application() {
             PullRequestStatusRepository(
                 api = githubApi,
                 scope = applicationScope,
+                sessionStore = settings,
+                isMeteredNetwork = { isActiveNetworkMetered(this) },
             )
         val runtimeDirectory = File(filesDir, "runtime")
         val abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
@@ -419,6 +449,7 @@ class AndCodeApplication : Application() {
                 runtimeDirectory = runtimeDirectory,
                 abi = abi,
                 accessCoordinator = accessCoordinator,
+                userAgentInstructions = { settings.agentInstructions },
             )
         localRuntimeInstaller = installer
         // Guest startup commands (issue #379): read from the workspace on every runtime start,
@@ -465,6 +496,19 @@ class AndCodeApplication : Application() {
                 shellRunner = { command, timeoutSeconds -> commandRunner.runShell(command, timeoutSeconds) },
                 markerFile = File(runtimeDirectory, "opencode-db-maintenance"),
             )
+        terminalSessions = LocalTerminalSessionFactory(runtimeDirectory, installer::installedRuntime, accessCoordinator)
+        projectActionRunner =
+            ProjectActionRunner(
+                runtimeDirectory = runtimeDirectory,
+                installedRuntimeProvider = installer::installedRuntime,
+                accessCoordinator = accessCoordinator,
+                githubToken = { settings.githubToken },
+            )
+        projectActionsFiles =
+            ProjectActionsFileReader(
+                workspaceHostDir = File(runtimeDirectory, "workspace"),
+                rootfsHostDir = { installer.installedRuntime()?.rootfs },
+            )
         val claudeMessages = AndroidClaudeMessages(this)
         // Read once: the asset cannot change while the app runs.
         val claudePermissionHookScript by lazy {
@@ -483,7 +527,13 @@ class AndCodeApplication : Application() {
         // Code is the same one OpenCode offers. Claude Code passes it per session on the command
         // line; OpenCode reads it from an instructions file, which is kept in step below.
         systemPromptStore = SystemPromptStore(File(runtimeDirectory, "claude-system-prompts.json"))
-        claudeCodeTarget = ClaudeCodeTarget(claudeCodeRuntime, claudeMessages, systemPromptStore)
+        claudeCodeTarget =
+            ClaudeCodeTarget(
+                runtime = claudeCodeRuntime,
+                messages = claudeMessages,
+                systemPrompts = systemPromptStore,
+                terminalImportEnabled = { preferences.state.value.claudeImportTerminalSessionsEnabled },
+            )
         antigravityRuntime = AntigravityRuntime(runtimeDirectory, installer::installedRuntime, githubToken = { settings.githubToken })
         antigravityTarget = AntigravityTarget(antigravityRuntime)
         antigravityController =
@@ -625,6 +675,7 @@ class AndCodeApplication : Application() {
                 processMetricsProvider = processLauncher::metrics,
                 commandExecutor = commandRunner::run,
                 fullDevelopmentToolsInstalledProvider = localRuntimeManager::fullDevelopmentToolsInstalled,
+                environmentInstalledProvider = localRuntimeManager::runtimeEnvironmentInstalled,
                 messages = runtimeMessages,
             )
         localRuntimeController = LocalRuntimeServiceController(this)
@@ -633,6 +684,7 @@ class AndCodeApplication : Application() {
                 shellRunner = AdbShellRunner { command, timeoutSeconds -> commandRunner.runShell(command, timeoutSeconds) },
                 connectionStore = settings,
                 nsdManagerProvider = { getSystemService(Context.NSD_SERVICE) as? NsdManager },
+                localAddressProvider = { localIpv4Address(this) },
                 runtimeWork = runtimeWork,
                 messages = runtimeMessages,
             )
@@ -659,6 +711,12 @@ class AndCodeApplication : Application() {
                                 rootfsHostDir = File(runtimeDirectory, "environment/rootfs"),
                                 deviceStorage = DeviceStorage::mounts,
                             ),
+                        allowPassiveAutoStart = {
+                            appForeground.foreground.value &&
+                                !settings.localRuntimeStoppedByUser &&
+                                runtimeRegistry.selected.value?.id == LOCAL_RUNTIME_ID
+                        },
+                        onDemandStart = ::ensureLocalOpenCodeRunning,
                     ),
                 additionalTargets = listOf(claudeCodeTarget, antigravityTarget, codexTarget),
             )
@@ -696,21 +754,39 @@ class AndCodeApplication : Application() {
                 runtimeWork = runtimeWork,
                 messages = claudeMessages,
             )
+        val catalogCacheJson =
+            Json {
+                ignoreUnknownKeys = true
+                isLenient = true
+                encodeDefaults = true
+            }
+        val catalogCacheDir = File(filesDir, "catalog-cache")
         catalogRepository =
             RuntimeCatalogRepository(
                 registry = runtimeRegistry,
                 scope = applicationScope,
-                providerCache =
-                    ProviderCatalogCache(
-                        directory = File(filesDir, "catalog-cache"),
-                        json =
-                            Json {
-                                ignoreUnknownKeys = true
-                                isLenient = true
-                                encodeDefaults = true
-                            },
-                    ),
+                providerCache = ProviderCatalogCache(catalogCacheDir, catalogCacheJson),
+                agentCache = AgentCatalogCache(catalogCacheDir, catalogCacheJson),
                 messages = AndroidRuntimeCatalogMessages(this),
+            )
+        // Publish a newly fetched Claude Code model list as soon as the background exchange
+        // finishes, so an already-open picker updates without waiting for the next tap. An empty
+        // list matters too: signing out clears the cache, and the refreshed picker drops the old
+        // account's models (showing the aliases until the signed-out list has been fetched).
+        applicationScope.launch {
+            claudeCodeRuntime.availableModels().drop(1).collect {
+                if (runtimeRegistry.selected.value?.id == claudeCodeTarget.id) {
+                    catalogRepository.refreshProvidersOnly()
+                }
+            }
+        }
+        // Learns each recent chat's pull requests from its transcript, so the drawer can badge a
+        // chat the user has never opened. Built after the registry it reads targets from.
+        sessionPullRequestDiscovery =
+            SessionPullRequestDiscovery(
+                scope = applicationScope,
+                loadMessages = { ref -> runtimeRegistry.target(ref.runtimeId)?.listMessagesForScan(ref.session.id) },
+                onDiscovered = pullRequestStatusRepository::trackSession,
             )
         activityRepository =
             RuntimeActivityRepository(
@@ -804,6 +880,12 @@ class AndCodeApplication : Application() {
                     .debounceFalseEdge(SESSIONS_LEASE_GRACE_MILLIS),
             scope = applicationScope,
         )
+        // Read before anything new is recorded: whatever is stored belongs to the previous process.
+        interruptedRuns = InterruptedRunTracker(store = settings, readExitReason = { ProcessExitReasons.readLast(this) })
+        interruptedRuns.track(
+            activeSessionIds = activityRepository.state.map { it.activeSessionIds },
+            scope = applicationScope,
+        )
         githubStarCoordinator.refresh()
         scheduleManager = ScheduleManager(this, scheduleRepository)
         // Re-arm alarms for schedules that were saved in a previous process lifetime.
@@ -857,6 +939,31 @@ class AndCodeApplication : Application() {
             }.distinctUntilChanged()
                 .collect { (running, _) -> if (running) SupervisedProcessService.start(this@AndCodeApplication) }
         }
+        // Same gating for the settings bridge: agents manage app settings and MCP servers through it.
+        val agentSettingsBridge =
+            AgentSettingsBridge(
+                File(runtimeDirectory, "workspace"),
+                AppAgentSettingsStore(preferences),
+                AgentMcpConfig {
+                    val environment = File(runtimeDirectory, "environment")
+                    listOf(File(environment, "rootfs"), File(environment, "antigravity-rootfs")).filter(File::isDirectory)
+                },
+            )
+        applicationScope.launch { agentSettingsBridge.run(scheduleBridgeActive) }
+        // Opt-in Android device control MCP bridge (default OFF, user-only toggle in Settings).
+        val androidControlBridge =
+            AndroidControlBridge(
+                workspaceDir = File(runtimeDirectory, "workspace"),
+                isEnabled = { preferences.state.value.androidDeviceControlEnabled },
+                isApkInstallEnabled = { preferences.state.value.androidApkInstallEnabled },
+                executor =
+                    AppAndroidControlExecutor(
+                        context = this,
+                        adbStateProvider = { adbConnectionManager.state.value },
+                        adbShellRunner = AdbShellRunner { command, timeoutSeconds -> commandRunner.runShell(command, timeoutSeconds) },
+                    ),
+            )
+        applicationScope.launch { androidControlBridge.run(scheduleBridgeActive) }
         observeForegroundForRuntimeRestart()
         scheduleDeferredInitialization()
     }
@@ -918,18 +1025,60 @@ class AndCodeApplication : Application() {
         applicationScope.launch {
             appForeground.foreground.collect { inForeground ->
                 if (!detector.onForegroundChanged(inForeground)) return@collect
-                RuntimeAutoStartInitializer.syncOnboardingCompleted(this@AndCodeApplication)
+                // On a worker here, so the metadata is read under the runtime lock.
+                val installedMetadata = localRuntimeInstaller::installedMetadata
+                RuntimeAutoStartInitializer.syncOnboardingCompleted(this@AndCodeApplication, installedMetadata)
                 val shouldRestore =
                     shouldRestoreOnForegroundReturn(
                         status = localRuntimeManager.status(),
                         idleStopInProgress = idleStopInProgress.value,
                         userStoppedRuntime = settings.localRuntimeStoppedByUser,
                     )
-                if (shouldRestore) {
-                    RuntimeAutoStartInitializer.restoreIfConfigured(this@AndCodeApplication, RuntimeAutoStartTrigger.AppLaunch)
+                if (
+                    shouldRestore &&
+                    RuntimeAutoStartInitializer.shouldRestoreConfigured(
+                        this@AndCodeApplication,
+                        RuntimeAutoStartTrigger.AppLaunch,
+                        installedMetadata,
+                    )
+                ) {
+                    if (!localRuntimeController.tryStart()) {
+                        ensureLocalOpenCodeRunning(explicitUserAction = false)
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * Switches to [id] on an explicit user choice. Picking local OpenCode clears any prior manual
+     * stop and refreshes the catalog if OpenCode was already selected while stopped so it boots on
+     * demand rather than staying disconnected.
+     */
+    fun selectRuntime(id: String) {
+        selectRuntimeExplicitly(
+            id = id,
+            registry = runtimeRegistry,
+            catalog = catalogRepository,
+            settings = settings,
+            localStatus = localRuntimeManager.state.value,
+        )
+    }
+
+    /**
+     * Ensures the local OpenCode server is running on demand and attaches [LocalRuntimeService]
+     * on a best-effort basis for its notification, wake lock, exit monitor, and watchdog.
+     */
+    internal suspend fun ensureLocalOpenCodeRunning(explicitUserAction: Boolean = false): Result<LocalRuntimeStatus.Ready> {
+        if (explicitUserAction) settings.localRuntimeStoppedByUser = false
+        val result =
+            runtimeWork.withLease(OPENCODE_ON_DEMAND_START_LEASE_TAG) {
+                localRuntimeManager.ensureRunning()
+            }
+        if (result.isSuccess) {
+            localRuntimeController.tryStart()
+        }
+        return result
     }
 
     /**
@@ -974,6 +1123,7 @@ class AndCodeApplication : Application() {
 
     private companion object {
         private const val CODEX_KEEPALIVE_STOP_GRACE_MS = 2_000L
+        private const val OPENCODE_ON_DEMAND_START_LEASE_TAG = "opencode-on-demand-start"
 
         /** Let the runtime finish booting before the first database-maintenance pass competes for its I/O. */
         private const val OPENCODE_DB_MAINTENANCE_STARTUP_DELAY_MS = 15_000L

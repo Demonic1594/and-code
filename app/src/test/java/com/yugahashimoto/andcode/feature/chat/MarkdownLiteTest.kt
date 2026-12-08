@@ -545,4 +545,28 @@ class MarkdownLiteTest {
         val heading = MarkdownLite.parse("> ".repeat(30) + "# **hello** world").toString()
         assertTrue(heading, heading.contains("hello world"))
     }
+
+    /**
+     * Every inline alternative, with no separator between them. A scanner that loses its cursor
+     * between matches either swallows the next alternative or emits a plain gap that is not in the
+     * source, so this pins the exact output for adjacent matches.
+     */
+    @Test
+    fun `adjacent inline alternatives are all recognised`() {
+        val paragraph =
+            MarkdownLite.parse("`code`**bold**~~strike~~![alt](image.png)[link](https://a.com)*italic*https://b.com")
+                .single() as MarkdownBlock.Paragraph
+        assertEquals(
+            listOf(
+                MarkdownInline.Code("code"),
+                MarkdownInline.Bold(listOf(MarkdownInline.Plain("bold"))),
+                MarkdownInline.Strikethrough(listOf(MarkdownInline.Plain("strike"))),
+                MarkdownInline.Image("alt", "image.png"),
+                MarkdownInline.Link("link", "https://a.com"),
+                MarkdownInline.Italic(listOf(MarkdownInline.Plain("italic"))),
+                MarkdownInline.Link("https://b.com", "https://b.com"),
+            ),
+            paragraph.inlines,
+        )
+    }
 }

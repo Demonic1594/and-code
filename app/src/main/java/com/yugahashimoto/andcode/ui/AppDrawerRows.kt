@@ -35,10 +35,12 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +57,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -62,10 +65,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.core.api.PullRequestStatus
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
 import com.yugahashimoto.andcode.ui.components.SessionStatus
 import com.yugahashimoto.andcode.ui.components.StatusDot
+import com.yugahashimoto.andcode.ui.components.color
+import com.yugahashimoto.andcode.ui.components.icon
+import com.yugahashimoto.andcode.ui.components.labelRes
 import com.yugahashimoto.andcode.ui.theme.AppShapes
 import com.yugahashimoto.andcode.ui.theme.CodeFontFamily
 import com.yugahashimoto.andcode.ui.theme.LocalThemeColors
@@ -523,6 +530,8 @@ internal fun DrawerChatRow(
     /** Null for a remote runtime; the list now spans every agent, so rows have to say which. */
     agent: LocalAgent? = null,
     relativeTime: String = "",
+    /** The newest pull request this chat linked, once GitHub has reported its state. */
+    pullRequest: PullRequestStatus? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     onToggleSelection: () -> Unit = {},
@@ -596,6 +605,21 @@ internal fun DrawerChatRow(
                     }
                 }
             }
+            // The chat's pull request state, so "where did that PR end up" is answerable from the
+            // drawer itself instead of opening every conversation.
+            pullRequest?.let { tracked ->
+                Icon(
+                    imageVector = tracked.state.icon(),
+                    contentDescription =
+                        stringResource(
+                            R.string.cd_pull_request_status,
+                            tracked.ref.number,
+                            stringResource(tracked.state.labelRes()),
+                        ),
+                    tint = tracked.state.color(),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
             // The status dot already turns amber for an approval; the extra marker is for attention
             // the status does not show.
             if (hasAttention && status != SessionStatus.PERMISSION) {
@@ -640,5 +664,48 @@ internal fun DrawerDestinationRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/**
+ * Explicit action shown only when the user opts into importing Claude Code terminal sessions.
+ *
+ * Keeps transcript scanning strictly on-demand rather than running automatically on every drawer
+ * refresh.
+ */
+@Composable
+internal fun ImportFromTerminalRow(
+    importing: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.sm)
+                .clip(AppShapes.md)
+                .clickable(enabled = !importing, role = Role.Button, onClick = onClick)
+                .padding(horizontal = Spacing.md, vertical = 10.dp)
+                .testTag("drawer-import-terminal"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+    ) {
+        Icon(
+            Icons.Default.Terminal,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = stringResource(R.string.drawer_import_from_terminal),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
+        if (importing) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+            )
+        }
     }
 }

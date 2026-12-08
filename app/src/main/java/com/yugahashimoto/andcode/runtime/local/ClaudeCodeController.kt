@@ -138,6 +138,7 @@ class ClaudeCodeController(
             .stateIn(scope, SharingStarted.Eagerly, ClaudeCodeUiState())
 
     private var installJob: Job? = null
+    private var refreshJob: Job? = null
 
     init {
         // Without this the state starts empty and stays that way until something triggers a
@@ -149,9 +150,12 @@ class ClaudeCodeController(
     /** Reads the sandbox to find out whether Claude Code is installed and signed in. */
     fun refresh() {
         if (installJob?.isActive == true) return
+        // Each refresh starts the CLI under PRoot; opening the settings page repeatedly must not
+        // stack them up, so one already running answers for all.
+        if (refreshJob?.isActive == true) return
         // Reading a damaged environment on disk must not reach the uncaught-exception handler and
         // take the app down; this refresh is best-effort, so a failure leaves the state as is.
-        scope.launch { runCatching { refreshBlocking() } }
+        refreshJob = scope.launch { runCatching { refreshBlocking() } }
     }
 
     /**
@@ -288,7 +292,10 @@ class ClaudeCodeController(
         withContext(Dispatchers.IO) {
             val version = runtime.version()
             if (version != null) runtime.loadResolvedModels()
+            val authBefore = target.auth.state.value
             val account = if (version != null) target.auth.signedInAccount() else null
+            if (version != null && account == null) target.auth.forgetStaleSignIn(authBefore)
+            if (account != null) runtime.refreshModelCatalogIfStale()
             target.health()
             mutableState.value =
                 mutableState.value.copy(

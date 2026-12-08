@@ -102,12 +102,17 @@ object MarkdownLite {
     internal fun linkBareUrls(text: String): List<MarkdownInline> {
         val result = mutableListOf<MarkdownInline>()
         var lastIndex = 0
-        for (match in bareUrlRegex.findAll(text)) {
-            val url = trimUrlTail(match.value)
+        // One Matcher for the whole string rather than Regex.findAll, which allocates a new Matcher
+        // for every match. On Android each Matcher construction copies the input into ICU, so a long
+        // message with many URLs became O(length x matches) on the main thread.
+        val matcher = bareUrlRegex.toPattern().matcher(text)
+        while (matcher.find()) {
+            val url = trimUrlTail(matcher.group())
             if (url.isEmpty()) continue
-            if (match.range.first > lastIndex) result += MarkdownInline.Plain(text.substring(lastIndex, match.range.first))
+            val start = matcher.start()
+            if (start > lastIndex) result += MarkdownInline.Plain(text.substring(lastIndex, start))
             result += MarkdownInline.Link(url, url)
-            lastIndex = match.range.first + url.length
+            lastIndex = start + url.length
         }
         if (lastIndex < text.length) result += MarkdownInline.Plain(text.substring(lastIndex))
         return result

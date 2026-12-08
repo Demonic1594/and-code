@@ -36,17 +36,34 @@ private val AGENT_CONTEXT_PATHS =
 internal fun ensureAndCodeAgentContext(
     rootfs: File,
     context: Context,
+    userInstructions: String = "",
 ) {
     val agentContext =
         context.assets.open(AND_CODE_AGENT_CONTEXT_ASSET).use { input ->
             input.readBytes()
         }
-    installAndCodeAgentContext(rootfs, agentContext)
+    installAndCodeAgentContext(rootfs, agentContext, userInstructions)
 }
 
 /**
- * Writes the AndCode environment blurb into each coding agent's instructions file (Claude Code's
- * CLAUDE.md, Gemini's GEMINI.md, and OpenCode's instructions file).
+ * Appends the user's own instructions to the bundled blurb, so one rule applies to every agent.
+ *
+ * The user text is kept after the bundled part and under its own heading: the bundled blurb is
+ * AndCode's, and mixing the two made later edits to either one unreadable. Blank/whitespace-only
+ * text means "no addition" and leaves the bundled bytes untouched.
+ */
+internal fun composeAgentContext(
+    agentContext: ByteArray,
+    userInstructions: String,
+): ByteArray {
+    val addition = userInstructions.trim()
+    if (addition.isEmpty()) return agentContext
+    return agentContext + "\n\n## User instructions\n\n$addition\n".toByteArray(Charsets.UTF_8)
+}
+
+/**
+ * Writes the AndCode environment blurb into each coding agent's instructions file (OpenCode's
+ * instructions file, Claude Code's CLAUDE.md, Gemini's GEMINI.md and Codex's AGENTS.md).
  *
  * These are the exact files users write their own custom instructions into, and this runs on
  * every runtime start, so it must never clobber content the user has added. A path is only
@@ -81,22 +98,25 @@ internal fun ensureAndCodeAgentContext(
  * path was skipped, by design, since surfacing or retrying failures is not worth risking runtime
  * startup over a best-effort convenience file.
  *
- * The blurb's hash is computed directly from [agentContext] (see [sha256Hex]) rather than from
+ * The composed blurb's hash is computed directly from [agentContext] plus any user addition
+ * (see [composeAgentContext] and [sha256Hex]) rather than from
  * the staging file, so installing the instruction files never depends on that staging copy
  * existing.
  */
 internal fun installAndCodeAgentContext(
     rootfs: File,
     agentContext: ByteArray,
+    userInstructions: String = "",
 ) {
-    val agentContextHash = sha256Hex(agentContext)
+    val composedContext = composeAgentContext(agentContext, userInstructions)
+    val agentContextHash = sha256Hex(composedContext)
 
     // Best-effort: this is only the app's own staging copy of the blurb; nothing below depends on
     // it existing, so a failing write here may not stop the real install. The bytes go down
     // unconditionally rather than being compared against what is on disk first: rewriting a
     // kilobyte on each runtime start is cheaper than reading back whatever the guest left there.
     try {
-        GuestFiles.write(rootfs, RUNTIME_CONTEXT_PATH, agentContext)
+        GuestFiles.write(rootfs, RUNTIME_CONTEXT_PATH, composedContext)
     } catch (e: IOException) {
         // Skip the staging copy -- see the comment above.
     }
@@ -130,7 +150,7 @@ internal fun installAndCodeAgentContext(
                 return@forEach
             }
             if (currentHash != agentContextHash) {
-                GuestFiles.write(rootfs, relativePath, agentContext)
+                GuestFiles.write(rootfs, relativePath, composedContext)
             }
             if (writtenHashes[relativePath] != agentContextHash) {
                 writtenHashes[relativePath] = agentContextHash

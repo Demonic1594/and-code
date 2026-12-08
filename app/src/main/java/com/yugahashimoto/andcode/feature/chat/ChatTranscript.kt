@@ -161,19 +161,32 @@ internal fun OpenCodePart.toChatPart(messageId: String): ChatPart? {
             val status = parseToolStatus(stateMap["status"]?.jsonPrimitiveOrNull())
             // A write that failed left no file to show, so it names none for the artifact list.
             val writesFiles = toolName.lowercase() in WRITING_TOOLS && status != ToolStatus.ERROR
+            val boundedOutput = if (truncated) rawOutput?.takeLast(MAX_TOOL_OUTPUT_CHARS) else rawOutput
+            val errorText = stateMap["error"]?.jsonPrimitiveOrNull()
+            val subagent =
+                parseSubagentMeta(
+                    partId = partId,
+                    toolName = toolName,
+                    state = stateMap,
+                    status = status,
+                    output = boundedOutput,
+                    error = errorText,
+                )
             ChatPart.Tool(
                 id = partId,
                 name = toolName,
                 status = status,
                 title =
                     stateMap["title"]?.jsonPrimitiveOrNull()?.takeIf { it.isNotBlank() }
+                        ?: subagent?.displayTitle
                         ?: inputText?.lineSequence()?.firstOrNull(),
                 input = inputText,
-                output = if (truncated) rawOutput?.takeLast(MAX_TOOL_OUTPUT_CHARS) else rawOutput,
+                output = boundedOutput,
                 outputTruncated = truncated,
-                error = stateMap["error"]?.jsonPrimitiveOrNull(),
+                error = errorText,
                 todos = parsedTodos,
                 filePaths = if (writesFiles) toolFilePaths(stateMap["input"]) else emptyList(),
+                subagent = subagent,
             )
         }
         "patch" -> ChatPart.Patch(partId, extractPatchFiles(stateMap), messageId)
@@ -254,7 +267,7 @@ internal fun List<ChatPart>.withMessageError(
 
 private fun JsonElement.jsonPrimitiveOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull ?: (this as? JsonPrimitive)?.content
 
-private fun parseToolStatus(value: String?): ToolStatus =
+internal fun parseToolStatus(value: String?): ToolStatus =
     when (value) {
         "pending" -> ToolStatus.PENDING
         "running" -> ToolStatus.RUNNING

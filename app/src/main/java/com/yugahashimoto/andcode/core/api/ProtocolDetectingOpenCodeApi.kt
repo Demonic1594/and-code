@@ -71,6 +71,8 @@ class ProtocolDetectingOpenCodeApi(
 
     override suspend fun sessions(directory: String?): List<OpenCodeSession> = current().sessions(directory)
 
+    override suspend fun projectSessions(directory: String): List<OpenCodeSession> = current().projectSessions(directory)
+
     override suspend fun session(sessionId: String): OpenCodeSession = current().session(sessionId)
 
     override suspend fun createSession(
@@ -91,6 +93,11 @@ class ProtocolDetectingOpenCodeApi(
     ) = current().revertSession(sessionId, messageId)
 
     override suspend fun unrevertSession(sessionId: String) = current().unrevertSession(sessionId)
+
+    override suspend fun forkSession(
+        sessionId: String,
+        messageId: String?,
+    ): OpenCodeSession = current().forkSession(sessionId, messageId)
 
     override suspend fun providers(): ProviderCatalog = current().providers()
 

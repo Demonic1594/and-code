@@ -25,6 +25,11 @@
     <string name="stop_run">إيقاف</string>
     <string name="thinking">جارٍ التفكير…</string>
     <string name="chat_reconnecting">انقطع الاتصال ببيئة التشغيل. جارٍ إعادة الاتصال…</string>
+    <string name="chat_welcome_title">على ماذا نعمل؟</string>
+    <string name="chat_welcome_subtitle">اسأل عن الشيفرة، أو أصلح خطأً، أو ابدأ شيئًا جديدًا.</string>
+    <string name="chat_suggest_explain">اشرح هيكلة هذا المشروع</string>
+    <string name="chat_suggest_fix">ابحث عن خطأ وأصلحه</string>
+    <string name="chat_suggest_tests">اكتب اختبارات للشيفرة التي غيّرتها</string>
     <string name="processing">جارٍ المعالجة…</string>
     <string name="permission_required">الموافقة مطلوبة</string>
     <string name="permission_show_all">عرض الكل</string>
@@ -151,6 +156,7 @@
     <string name="notification_complete_body">المحادثة %1$s خاملة</string>
     <string name="permission_chat_confirmation">تنتظر هذه المحادثة موافقتك. اختر ما يُسمح للوكيل بفعله:</string>
     <string name="permission_response_not_applied">تعذّر على OpenCode تطبيق رد الموافقة هذا</string>
+    <string name="permission_response_failed">تعذّر على الوكيل تطبيق استجابة الإذن هذه.</string>
     <string name="notification_error_title">خطأ في التنفيذ</string>
     <string name="notification_error_body">فشلت جلسة</string>
     <string name="chat_stall_title">توقّف هذا التنفيذ عن الاستجابة</string>
@@ -456,10 +462,26 @@
 
     <string name="menu_description">القائمة</string>
     <string name="drawer_recent_chats">الدردشات الأخيرة</string>
+    <string name="drawer_search_description">بحث</string>
     <string name="drawer_project_default">افتراضي</string>
     <string name="drawer_projects_title">المشاريع</string>
     <string name="drawer_agents_title">الوكلاء</string>
     <string name="drawer_add_project">إضافة مشروع</string>
+    <string name="drawer_pinned">مثبت</string>
+    <string name="drawer_pinned_sample_1">محادثة مهمة</string>
+    <string name="drawer_pinned_sample_2">ملاحظات المشروع</string>
+    <string name="cd_search_projects">البحث عن المشاريع</string>
+    <string name="drawer_project_search_hint">البحث عن المشاريع</string>
+    <string name="drawer_search_more">يتم عرض أول %1$d دردشة. تابع الكتابة لتضييق النتائج.</string>
+    <string name="drawer_pin_session">تثبيت</string>
+    <string name="drawer_unpin_session">إلغاء التثبيت</string>
+    <string name="drawer_chat_deleted">تم حذف الدردشة</string>
+    <string name="drawer_chat_archived">تمت أرشفة الدردشة</string>
+    <string name="drawer_undo">تراجع</string>
+    <string name="drawer_rename_failed">تعذّرت إعادة تسمية الدردشة</string>
+    <string name="drawer_features">الميزات</string>
+    <string name="drawer_plan_label">الخطة المجانية</string>
+    <string name="drawer_user_email_placeholder">user@example.com</string>
     <string name="drawer_time_just_now">الآن</string>
     <plurals name="drawer_time_minutes_ago">
         <item quantity="zero">منذ %1$d دقيقة</item>
@@ -487,6 +509,12 @@
     </plurals>
 
     <string name="chat_home_title">الدردشة</string>
+    <string name="chat_status_needs_approval">بانتظار الموافقة</string>
+    <string name="chat_status_running">قيد التشغيل</string>
+    <string name="chat_status_connected">متصل</string>
+    <string name="chat_status_disconnected">غير متصل</string>
+    <string name="chat_build_headline">ابنِ مع OpenCode</string>
+    <string name="chat_build_subtitle">اسأل أي شيء — نفّذ وأصلح وراجع الكود معًا.</string>
     <string name="chat_message_placeholder">أرسل رسالة…</string>
     <string name="chat_attach">إرفاق ملف</string>
     <string name="chat_remove_attachment">إزالة المرفق</string>
@@ -499,6 +527,8 @@
     <string name="chat_thinking_level_minimal">الحد الأدنى</string>
     <string name="chat_thinking_level_ultra">فائق</string>
     <string name="chat_fast_mode">سريع</string>
+    <string name="chat_mode_build">بناء</string>
+    <string name="chat_mode_plan">تخطيط</string>
     <string name="chat_agents_loading">جارٍ تحميل الوكلاء…</string>
     <string name="chat_agents_load_failed">تعذّر تحميل الوكلاء. انقر لإعادة المحاولة.</string>
     <string name="chat_mode_auto_accept">قبول تلقائي</string>
@@ -508,11 +538,6 @@
     <string name="run_settings_model_default">الافتراضي للنموذج</string>
     <string name="run_settings_section_agent">الوكيل</string>
     <string name="run_settings_section_thinking">مستوى التفكير</string>
-    <string name="chat_welcome_title">على ماذا نعمل؟</string>
-    <string name="chat_welcome_subtitle">اسأل عن الشيفرة، أو أصلح خطأً، أو ابدأ شيئًا جديدًا.</string>
-    <string name="chat_suggest_explain">اشرح هيكلة هذا المشروع</string>
-    <string name="chat_suggest_fix">ابحث عن خطأ وأصلحه</string>
-    <string name="chat_suggest_tests">اكتب اختبارات للشيفرة التي غيّرتها</string>
     <string name="chat_suggest_review">راجع تغييراتي غير المحفوظة</string>
     <string name="notification_live_working">يعمل…</string>
     <string name="notification_live_many">عدد المحادثات الجارية: %1$d</string>
@@ -535,6 +560,7 @@
     <string name="review_line_comment">التعليق على هذا السطر</string>
     <string name="review_file_expanded">موسّع</string>
     <string name="review_file_collapsed">مطويّ</string>
+    <string name="chat_auto_accept_short">تلقائي</string>
     <string name="chat_token_speed">%1$s tok/s</string>
     <string name="github_git_operations">عمليات GitHub Git</string>
     <string name="github_not_connected">غير متصل</string>
@@ -571,13 +597,13 @@
 
     <string name="onboarding_welcome_title">مرحبًا بك في %1$s</string>
     <string name="onboarding_subtitle">اكتب وأصلح وافهم الكود. للبدء، ما عليك سوى اختيار مسار تنفيذ واحد.</string>
+    <string name="onboarding_feature_agents">شغّل Claude Code أو Codex أو OpenCode أو Antigravity على هاتفك مباشرة</string>
     <string name="onboarding_recommended_badge">موصى به</string>
     <string name="onboarding_android_title">البدء مع هذا Android</string>
     <string name="onboarding_android_desc">شغّل وكيل برمجة مباشرة على هذا الجهاز.</string>
     <string name="onboarding_remote_title">الاتصال بجهاز كمبيوتر أو Mac</string>
     <string name="onboarding_remote_desc">اتصل بخادم OpenCode موجود.</string>
     <string name="onboarding_switch_note">في كلتا الحالتين، يمكنك إضافة الخيار الآخر لاحقًا والتبديل في أي وقت.</string>
-    <string name="onboarding_feature_agents">شغّل Claude Code أو Codex أو OpenCode أو Antigravity على هاتفك مباشرة</string>
     <string name="onboarding_feature_review">راجع كل تغيير وأرسل تعليقاتك إلى الوكيل</string>
     <string name="onboarding_feature_anywhere">وافق أو أوقف أو رد من الإشعارات</string>
     <string name="onboarding_primary_button_android">بدء الإعداد على Android</string>
@@ -638,6 +664,7 @@
     <string name="legal_license_lgpl3">LGPL-3.0</string>
     <string name="legal_license_bsd3">BSD-3-Clause (libandroid-shmem)</string>
     <string name="legal_license_apache2">رخصة Apache 2.0</string>
+    <string name="legal_license_ofl">رخصة SIL المفتوحة للخطوط 1.1 (JetBrains Mono)</string>
     <string name="section_appearance_settings">المظهر</string>
     <string name="theme_row">السمة</string>
     <string name="theme_dialog_title">تحديد السمة</string>
@@ -663,6 +690,39 @@
     <string name="send_behavior_interrupt">مقاطعة</string>
     <string name="send_behavior_queue">قائمة انتظار</string>
     <string name="enter_to_send_row">الإدخال يرسل الرسالة</string>
+    <string name="agent_instructions_row">قواعد الوكلاء المشتركة</string>
+    <string name="agent_instructions_title">قواعد الوكلاء المشتركة</string>
+    <string name="agent_instructions_description">تُمرَّر هذه التعليمات إلى OpenCode وClaude Code وAntigravity وCodex معًا. وتُطبَّق في المرة التالية التي يبدأ فيها الوكيل.</string>
+    <string name="agent_instructions_label">تعليماتك</string>
+    <string name="agent_instructions_hint">مثال: إجابات قصيرة، وتشغيل الاختبارات قبل الانتهاء.</string>
+    <string name="agent_instructions_save">حفظ</string>
+    <string name="agent_instructions_builtin_title">سياق AndCode المدمج (للقراءة فقط)</string>
+    <string name="agent_instructions_saved">تم الحفظ. تُطبَّق القواعد الجديدة في المرة التالية التي يبدأ فيها الوكيل.</string>
+    <string name="project_actions_malformed_title">تعذّرت قراءة ملف الإجراءات</string>
+    <string name="project_actions_malformed_desc">تحقّق من ‎.and-code/actions.json</string>
+    <string name="project_actions_trust_title">هل تثق بإجراءات هذا المشروع؟</string>
+    <string name="project_actions_trust_body">تأتي هذه الأوامر من %1$s في %2$s، وليس من AndCode. شغّلها فقط إذا كنت تثق بهذا المشروع. سيسألك AndCode مجددًا كلما تغيّر الملف.</string>
+    <string name="project_actions_trust_accept">الثقة والتشغيل</string>
+    <string name="project_actions_trust_scroll_hint">مرّر إلى النهاية لقراءة كل الأوامر قبل الوثوق بها.</string>
+    <string name="project_actions_confirm_title">تشغيل «%1$s»؟</string>
+    <string name="project_actions_run">تشغيل</string>
+    <string name="project_actions_running">قيد التشغيل…</string>
+    <string name="project_actions_stopped">تم الإيقاف</string>
+    <string name="project_actions_exit_code">انتهى برمز الخروج %1$d</string>
+    <string name="project_actions_timed_out">تم الإيقاف: تجاوز حد العشر دقائق</string>
+    <string name="project_actions_not_installed">بيئة Linux غير مثبّتة</string>
+    <string name="project_actions_start_failed">تعذّر البدء: %1$s</string>
+    <string name="project_actions_no_output">لا توجد مخرجات</string>
+    <string name="project_actions_truncated">يُحتفظ بنهاية المخرجات فقط.</string>
+    <string name="project_actions_stop">إيقاف</string>
+    <string name="project_actions_close">إغلاق</string>
+    <string name="project_actions_settings_row">إجراءات المشروع</string>
+    <string name="project_actions_settings_title">إجراءات المشروع</string>
+    <string name="project_actions_settings_description">تظهر الأوامر المدرجة هنا في لوحة الأدوات في محادثة كل مشروع محلي وتعمل في مجلده. يمكن للمشروع إضافة أوامره الخاصة في %1$s بالتنسيق نفسه. ${project} هو اسم المجلد و${path} مساره، وكلاهما محاط بعلامات اقتباس مسبقًا.</string>
+    <string name="project_actions_settings_label">إجراءات لكل المشاريع (JSON)</string>
+    <string name="project_actions_settings_save">حفظ</string>
+    <string name="project_actions_settings_saved">تم الحفظ</string>
+    <string name="project_actions_settings_invalid">ليست قائمة إجراءات صالحة</string>
 
     <string name="section_sessions_settings">الجلسات</string>
     <string name="auto_archive_stale_row">أرشفة المحادثات غير النشطة تلقائيًا</string>
@@ -777,6 +837,7 @@
     <string name="split_view">مقسم</string>
     <string name="diff_stat">+%1$d / -%2$d</string>
     <string name="syntax_theme_row">سمة بناء الجملة</string>
+    <string name="haptics_row">الاستجابة اللمسية</string>
     <string name="syntax_theme_dialog_title">اختيار سمة بناء الجملة</string>
     <string name="widget_quick_input_hint">أرسل رسالة…</string>
     <string name="model_visibility_row">النماذج المرئية</string>
@@ -806,6 +867,7 @@
     <string name="cd_image_preview">معاينة الصورة</string>
     <string name="cd_close_image">إغلاق الصورة</string>
     <string name="cd_download_image">تنزيل الصورة</string>
+    <string name="cd_setting">إعداد</string>
     <string name="image_loading">Loading image...</string>
     <string name="image_load_failed">تعذّر تحميل الصورة</string>
     <string name="image_saved">تم حفظ الصورة في Pictures/AndCode</string>
@@ -844,7 +906,6 @@
     <string name="cd_file_type">ملف</string>
     <string name="cd_repository">المستودع</string>
     <string name="cd_settings_section">قسم الإعدادات</string>
-    <string name="cd_subagent_status">حالة الوكيل الفرعي</string>
     <string name="cd_toggle_password">إظهار كلمة المرور أو إخفاؤها</string>
     <string name="cd_info">معلومات</string>
     <string name="cd_file">ملف</string>
@@ -861,6 +922,8 @@
     <string name="cd_clear_terminal">مسح الطرفية</string>
     <string name="cd_send_command">إرسال الأمر</string>
     <string name="cd_delete">حذف</string>
+    <string name="cd_workspaces">مساحات العمل</string>
+    <string name="cd_terminal">الطرفية</string>
 
     <!-- Command palette & search -->
     <!-- Terminal -->
@@ -879,6 +942,16 @@
     <string name="terminal_server_stopped">متوقف</string>
     <string name="cd_terminal_server_open">فتح التطبيق الذي يعمل على المنفذ %1$d</string>
     <string name="cd_terminal_server_stopped">المنفذ %1$d متوقف</string>
+    <string name="cd_terminal_select">تحديد النص</string>
+    <string name="cd_terminal_select_done">إنهاء تحديد النص</string>
+    <string name="terminal_select_hint">حدد النص للنسخ</string>
+    <string name="cd_terminal_copy_all">نسخ كل المخرجات</string>
+    <string name="cd_terminal_paste">لصق</string>
+    <string name="terminal_line_copied">تم نسخ السطر</string>
+    <string name="terminal_output_copied">تم نسخ المخرجات</string>
+    <string name="terminal_copied_last_lines">تم نسخ آخر %1$d سطر</string>
+    <string name="terminal_nothing_to_copy">لا يوجد ما يمكن نسخه</string>
+    <string name="terminal_clipboard_empty">الحافظة فارغة</string>
 
     <!-- Workspace explorer tabs -->
     <string name="tab_type_agent">الوكيل</string>
@@ -899,8 +972,11 @@
     <string name="chat_error_zen_free_tier_title">نماذج OpenCode المجانية تحتاج إلى تسجيل الدخول إلى Zen</string>
     <string name="chat_error_zen_free_tier_body">يقيّد OpenCode نماذجه المجانية على سطح المكتب وواجهة الأوامر الرسمية ما لم تسجّل الدخول إلى OpenCode Zen. وصّل OpenCode من الإعدادات ← الموفرون، أو استخدم موفرًا آخر.</string>
     <string name="chat_error_zen_free_tier_action">فتح الموفرين</string>
+    <string name="chat_error_region_locked_title">هذا النموذج غير متاح في منطقتك</string>
+    <string name="chat_error_region_locked_body">النموذج المستخدم في هذه المحادثة، أو النموذج الافتراضي لبيئة التشغيل إن لم تختر واحدًا، غير متاح في مكانك. اختر نموذجًا آخر من منتقي النماذج، أو وصّل موفرًا من الإعدادات ← الموفرون.</string>
     <string name="chat_copy_code">نسخ الكود</string>
     <string name="chat_code_copied">تم نسخ الكود</string>
+    <string name="chat_text_shortened_for_display">تم اختصار النص للعرض</string>
 
     <!-- Connection dialog -->
     <string name="connection_test_success">OpenCode %1$s</string>
@@ -945,6 +1021,14 @@
     <string name="attachment_load_failed">تعذّر إرفاق الملف</string>
     <string name="error_video_not_supported">لا يمكن إرسال ملفات الفيديو مباشرةً. أزِل الفيديو وأرفق صورًا بدلًا منه.</string>
     <string name="status_queued">في قائمة الانتظار</string>
+    <string name="action_copied">تم النسخ</string>
+    <string name="tool_copy_block">نسخ %1$s</string>
+    <string name="action_fork_session">تفريع الجلسة</string>
+    <string name="attachment_binary_not_readable">لا يمكن للنموذج قراءة هذه الملفات الثنائية، لذلك لم يتم إرفاقها: %1$s</string>
+    <string name="queued_messages_header">في قائمة الانتظار (%1$d)</string>
+    <string name="queued_messages_more">+%1$d أخرى</string>
+    <string name="queued_message_attachment_fallback">(مرفق)</string>
+    <string name="cd_cancel_queued_message">إلغاء الرسالة في قائمة الانتظار</string>
 
     <!-- Resume command -->
 
@@ -1122,8 +1206,11 @@
     <string name="claude_error_sign_in_incomplete">لم يكتمل تسجيل الدخول</string>
     <string name="claude_error_sign_in_exit">توقف تسجيل الدخول إلى Claude Code (رمز الخروج %1$d)</string>
     <string name="claude_error_submit_code">تعذّر إرسال الرمز</string>
+    <string name="claude_error_code_rejected">لم يقبل Claude Code الرمز. سجّل الدخول مرة أخرى والصق الرمز الجديد.</string>
+    <string name="claude_error_verify_timed_out">لم يؤكد Claude Code تسجيل الدخول في الوقت المحدد. سجّل الدخول مرة أخرى.</string>
     <string name="claude_error_install_failed">فشل تثبيت Claude Code</string>
     <string name="claude_error_update_failed">فشل تحديث Claude Code</string>
+    <string name="claude_error_not_signed_in">تم تسجيل خروج Claude Code. سجّل الدخول من الإعدادات، في قسم Claude Code.</string>
     <string name="claude_error_process_exited">توقف Claude Code قبل إنهاء الدور (%1$s)</string>
     <string name="codex_error_not_installed">Codex غير مثبت</string>
     <string name="codex_error_install_failed">فشل تثبيت Codex</string>
@@ -1141,6 +1228,7 @@
     <string name="codex_status_signed_out">لم يتم تسجيل الدخول. سجّل الدخول بحساب ChatGPT أو بمفتاح OpenAI API.</string>
     <string name="codex_sign_in_button">تسجيل الدخول</string>
     <string name="codex_sign_out_button">تسجيل الخروج</string>
+    <string name="codex_update_button">تحديث Codex</string>
     <string name="codex_sign_in_method_chatgpt">حساب ChatGPT</string>
     <string name="codex_sign_in_method_api_key">مفتاح API</string>
     <string name="codex_sign_in_browser_instructions">سجّل الدخول بحساب ChatGPT عبر المتصفح. ستُغلق هذه النافذة عند الانتهاء.</string>
@@ -1275,6 +1363,7 @@
     <string name="pr_state_conflict">تعارض</string>
     <string name="cd_pull_request_link">فتح طلب السحب رقم %1$d على GitHub</string>
     <string name="cd_pull_request_link_state">طلب السحب رقم %1$d، %2$s. يُفتح على GitHub</string>
+    <string name="cd_pull_request_status">طلب السحب رقم %1$d، %2$s</string>
     <string name="cd_pull_request_files">طلب السحب رقم %1$d، %2$d إضافة و%3$d حذف. يُفتح الملفات المُعدّلة على GitHub</string>
     <string name="pr_collapse">طيّ</string>
     <plurals name="cd_pull_request_expand">
@@ -1509,7 +1598,6 @@
     <string name="full_development_tools_installed">تم تثبيت أدوات التطوير الكاملة</string>
     <string name="install_full_development_tools_button">تثبيت مجموعة الأدوات الكاملة</string>
     <string name="runtime_full_development_tools_start_failed">تعذر بدء تثبيت أدوات التطوير</string>
-    <string name="legal_license_ofl">رخصة SIL المفتوحة للخطوط 1.1 (JetBrains Mono)</string>
     <string name="legal_license_bsd2">BSD-2-Clause (commonmark-java)</string>
     <string name="drawer_search_hint">البحث في المحادثات</string>
     <string name="drawer_search_clear">مسح البحث</string>
@@ -1517,7 +1605,6 @@
     <string name="drawer_pinned_chats">المثبّتة</string>
     <string name="drawer_pin_chats">تثبيت</string>
     <string name="drawer_unpin_chats">إلغاء التثبيت</string>
-    <string name="haptics_row">الاستجابة اللمسية</string>
     <string name="haptics_row_description">اهتزاز خفيف عند الإرسال والموافقات والضغط المطوّل</string>
     <string name="saved_prompts_title">الموجّهات المحفوظة</string>
     <string name="saved_prompts_add">موجّه محفوظ جديد</string>
@@ -2010,10 +2097,6 @@
     <string name="restore_files_refused">لم يتغير شيء: الاستعادة ستستبدل %1$s، ولا تحتفظ به اللقطات. انقله إلى مكان آخر ثم أعد المحاولة.</string>
     <string name="restore_files_refused_unknown">لم يتغير شيء: الاستعادة ستستبدل ملفًا لا تحتفظ به اللقطات.</string>
     <string name="chat_menu_open_github">افتح على GitHub</string>
-    <string name="action_copied">تم النسخ</string>
-    <string name="tool_copy_block">نسخ %1$s</string>
-    <string name="cd_search_projects">البحث عن المشاريع</string>
-    <string name="drawer_project_search_hint">البحث عن المشاريع</string>
     <string name="section_privacy_settings">الخصوصية</string>
     <string name="app_lock_row">يلزم إلغاء القفل للفتح</string>
     <string name="app_lock_row_description">اطلب بصمة الإصبع أو الوجه أو قفل الشاشة عند فتح AndCode، أو بعد بقائه في الخلفية أكثر من 30 ثانية.</string>
@@ -2125,4 +2208,117 @@
     <string name="context_breakdown_compact_caption">يستبدل الرسائل الأقدم بملخّص، ليبقى في الدردشة متسع للمتابعة. يعمل مثل دور.</string>
     <string name="chat_compact_failed">تعذّر ضغط المحادثة</string>
     <string name="context_category_in_use">التعليمات والأدوات والرسائل</string>
+    <string name="side_panel_tools_title">الأدوات</string>
+    <string name="side_panel_close">إغلاق الأدوات</string>
+    <string name="usage_stat_none">لا توجد بيانات</string>
+    <string name="side_panel_preview_not_running">الخادم لا يعمل</string>
+    <string name="side_panel_terminal_title">الطرفية</string>
+    <string name="guest_browser_control_user">أنت تتحكم الآن</string>
+    <string name="guest_browser_control_agent_active">الوكيل قيد التشغيل</string>
+    <string name="guest_browser_control_shared_idle">مشترك مع الوكيل</string>
+    <string name="guest_browser_control_take_over">تولي التحكم</string>
+    <string name="guest_browser_take_control">التحكم يدويًا</string>
+    <string name="guest_browser_control_manual_only">تحكم يدوي فقط</string>
+    <string name="guest_browser_control_enable_agent">السماح للوكيل</string>
+    <string name="rate_limit_ring_cd_percent">استخدام الاشتراك %1$d%%</string>
+    <string name="rate_limit_ring_cd_unknown">استخدام الاشتراك</string>
+    <string name="rate_limit_sheet_title">حدود الاستخدام</string>
+    <string name="rate_limit_refresh_cd">تحديث حدود الاستخدام</string>
+    <string name="rate_limit_window_five_hour">حد 5 ساعات</string>
+    <string name="rate_limit_window_weekly">الحد الأسبوعي</string>
+    <string name="rate_limit_resets_at">إعادة التعيين %1$s</string>
+    <string name="rate_limit_empty_refreshable">لا توجد بيانات استخدام بعد. اضغط على التحديث للتحقق.</string>
+    <string name="rate_limit_empty_passive">يتم تحديث الاستخدام تلقائياً بعد إرسال رسالة.</string>
+    <string name="message_search_no_results_try_archived">لا توجد محادثة تحتوي على هذا النص. جرّب كلمات أخرى، أو ضمّن المحادثات المؤرشفة.</string>
+    <plurals name="archive_restored">
+        <item quantity="zero">تمت استعادة %1$d محادثة</item>
+        <item quantity="one">تمت استعادة محادثة واحدة</item>
+        <item quantity="two">تمت استعادة محادثتين</item>
+        <item quantity="few">تمت استعادة %1$d محادثات</item>
+        <item quantity="many">تمت استعادة %1$d محادثة</item>
+        <item quantity="other">تمت استعادة %1$d محادثة</item>
+    </plurals>
+    <plurals name="archive_deleted">
+        <item quantity="zero">تم حذف %1$d محادثة</item>
+        <item quantity="one">تم حذف محادثة واحدة</item>
+        <item quantity="two">تم حذف محادثتين</item>
+        <item quantity="few">تم حذف %1$d محادثات</item>
+        <item quantity="many">تم حذف %1$d محادثة</item>
+        <item quantity="other">تم حذف %1$d محادثة</item>
+    </plurals>
+    <string name="archive_restore_failed">لم يُستعد (%1$d): %2$s</string>
+    <string name="archive_delete_failed">لم يُحذف (%1$d): %2$s</string>
+    <string name="archive_reason_unsupported">لا يدعم هذا الوكيل أو إصدار الخادم ذلك</string>
+    <string name="codex_subagent_unnamed">وكيل فرعي</string>
+    <string name="codex_subagent_state_started">بدأ</string>
+    <string name="codex_subagent_state_finished">اكتمل</string>
+    <string name="codex_subagent_state_failed">فشل</string>
+    <string name="codex_subagent_open_chat">فتح المحادثة</string>
+    <string name="codex_subagent_readonly_notice">سجل الوكيل الفرعي للقراءة فقط</string>
+    <string name="codex_collab_spawn">تشغيل وكيل فرعي</string>
+    <string name="codex_collab_send_input">إرسال إدخال</string>
+    <string name="codex_collab_send_message">إرسال رسالة</string>
+    <string name="codex_collab_followup_task">متابعة المهمة</string>
+    <string name="codex_collab_resume">استئناف الوكيل الفرعي</string>
+    <string name="codex_collab_wait">انتظار الوكلاء الفرعيين</string>
+    <string name="codex_collab_close">إغلاق الوكيل الفرعي</string>
+    <string name="codex_collab_interrupt">إيقاف الوكيل الفرعي</string>
+    <string name="codex_collab_list">عرض الوكلاء الفرعيين</string>
+    <string name="codex_collab_action_fallback">إجراء الوكيل الفرعي</string>
+    <string name="android_device_control_title">السماح للوكيل بالتحكم في جهاز Android هذا (MCP)</string>
+    <string name="android_device_control_subtitle">يفعّل خادم MCP المدمج and-code-android (معلومات الجهاز، الحافظة، تشغيل التطبيقات، أتمتة الواجهة عبر إمكانية الوصول، الإشعارات، وأدوات ADB اللاسلكية). معطّل افتراضيًا.</string>
+    <string name="android_accessibility_service_label">التحكم في الواجهة لوكيل AndCode</string>
+    <string name="android_accessibility_service_description">خدمة اختيارية يستخدمها خادم MCP and-code-android لقراءة تخطيط الشاشة وتنفيذ النقر أو السحب أو إدخال النص عند تفعيل التحكم في الجهاز من إعدادات AndCode.</string>
+    <string name="android_notification_listener_label">الوصول إلى الإشعارات لوكيل AndCode</string>
+    <string name="android_accessibility_settings_row">إعدادات إمكانية الوصول في Android (التحكم في الواجهة)</string>
+    <string name="android_notification_access_settings_row">إعدادات الوصول إلى الإشعارات في Android</string>
+    <string name="android_control_status_granted">مسموح</string>
+    <string name="android_control_status_not_granted">غير مسموح</string>
+    <string name="android_control_status_connected">متصل</string>
+    <string name="android_control_status_disconnected">غير متصل</string>
+    <string name="android_adb_settings_row">التصحيح اللاسلكي (ADB)</string>
+    <string name="android_control_setup_title">إعداد التحكم في جهاز Android</string>
+    <string name="android_control_setup_description">لا يسمح Android بمنح هذه الأذونات إلا يدويًا. اضغط على أي عنصر لفتح شاشة الإعدادات المناسبة؛ وبعد السماح سيتمكن الوكيل من التحكم في الواجهة والإشعارات، بالإضافة إلى ADB اللاسلكي في Android 11 أو أحدث. يمكنك تغيير ذلك لاحقًا من الإعدادات.</string>
+    <string name="android_control_setup_close">إغلاق</string>
+    <string name="mcp_opt_in_enable">تفعيل</string>
+    <string name="mcp_opt_in_keep_off">إبقاء معطّلًا</string>
+    <string name="mcp_opt_in_android_title">تفعيل MCP للتحكم في جهاز Android؟</string>
+    <string name="mcp_opt_in_android_description">يتضمن AndCode خادم MCP اختياريًا (and-code-android) يتيح للوكلاء قراءة معلومات الجهاز والحافظة وتشغيل التطبيقات، وعند منح أذونات النظام أيضًا أتمتة الواجهة والإشعارات وADB اللاسلكي. يكون معطّلًا افتراضيًا ويمكنك تغييره في أي وقت من الإعدادات.</string>
+    <string name="android_apk_install_title">السماح بتثبيت APK</string>
+    <string name="android_apk_install_subtitle">يسمح للوكلاء بتثبيت ملفات APK على هذا الجهاز عبر تصحيح الأخطاء اللاسلكي. لا يطلب Android تأكيدًا لهذه التثبيتات، لذا فعّله فقط عند الحاجة. معطّل افتراضيًا.</string>
+    <string name="interrupted_run_title">تم إيقاف تشغيل</string>
+    <string name="interrupted_run_body">أغلق Android تطبيق AndCode أثناء تشغيل جارٍ، لذلك توقف التشغيل. محادثتك محفوظة: أرسل \"تابع\" في تلك المحادثة للمتابعة من آخر نقطة محفوظة.</string>
+    <string name="interrupted_run_reason_low_memory">السبب: كانت ذاكرة الجهاز منخفضة.</string>
+    <string name="interrupted_run_reason_killed">السبب: أوقف Android التطبيق لتحرير الموارد.</string>
+    <string name="interrupted_run_reason_crash">السبب: تعطل التطبيق.</string>
+    <string name="interrupted_run_reason_not_responding">السبب: توقف التطبيق عن الاستجابة.</string>
+    <string name="interrupted_run_tip">لتجنب ذلك، أبقِ AndCode ظاهرًا على الشاشة أثناء عمليات التشغيل الطويلة (تقسيم الشاشة يفي بالغرض)، خاصة أثناء تثبيت تطبيقات أخرى، واستثنه من تحسين البطارية و\"التطبيقات الخاملة\".</string>
+    <string name="interrupted_run_ok">حسنًا</string>
+    <string name="claude_import_terminal_sessions_title">استيراد جلسات الطرفية</string>
+    <string name="claude_import_terminal_sessions_subtitle">إظهار إجراء في القائمة الجانبية لاستيراد محادثات Claude Code التي بدأت في الطرفية</string>
+    <string name="drawer_import_from_terminal">استيراد من الطرفية</string>
+    <string name="drawer_import_terminal_sessions_none">لا توجد جلسات طرفية جديدة للاستيراد</string>
+    <string name="drawer_import_terminal_sessions_project_count">%1$d في %2$s</string>
+    <string name="drawer_import_terminal_sessions_switch">تبديل</string>
+    <plurals name="drawer_imported_terminal_sessions">
+        <item quantity="zero">تم استيراد %1$d محادثة: %2$s</item>
+        <item quantity="one">تم استيراد محادثة واحدة: %2$s</item>
+        <item quantity="two">تم استيراد محادثتين: %2$s</item>
+        <item quantity="few">تم استيراد %1$d محادثات: %2$s</item>
+        <item quantity="many">تم استيراد %1$d محادثة: %2$s</item>
+        <item quantity="other">تم استيراد %1$d محادثة: %2$s</item>
+    </plurals>
+    <string name="subagent_default_type">وكيل فرعي</string>
+    <string name="subagent_running_tool">جارٍ تشغيل %1$s</string>
+    <string name="subagent_running_tool_detail">جارٍ تشغيل %1$s · %2$s</string>
+    <string name="subagent_tools_with_last">%1$s · الأخيرة: %2$s</string>
+    <string name="subagent_working">جارٍ العمل…</string>
+    <plurals name="subagent_tools_count">
+        <item quantity="zero">%1$d أداة</item>
+        <item quantity="one">أداة واحدة (%1$d)</item>
+        <item quantity="two">أداتان (%1$d)</item>
+        <item quantity="few">%1$d أدوات</item>
+        <item quantity="many">%1$d أداة</item>
+        <item quantity="other">%1$d أداة</item>
+    </plurals>
 </resources>

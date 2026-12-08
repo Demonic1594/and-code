@@ -51,6 +51,12 @@ interface OpenCodeBackend {
 
     suspend fun listSessions(directory: String? = null): List<OpenCodeSession>
 
+    /**
+     * Sessions of the project rooted at [directory], with the chats started in its subfolders where the
+     * runtime can list them (issue #458). The default is the exact-folder [listSessions].
+     */
+    suspend fun listProjectSessions(directory: String): List<OpenCodeSession> = listSessions(directory)
+
     suspend fun session(sessionId: String): OpenCodeSession =
         listSessions().firstOrNull { it.id == sessionId }
             ?: error("Session not found: $sessionId")
@@ -59,6 +65,15 @@ interface OpenCodeBackend {
         title: String? = null,
         directory: String? = null,
     ): OpenCodeSession
+
+    /**
+     * Forks [sessionId] into a new session branched at [messageId] (or the latest message if null).
+     * See [RuntimeCapabilities.forkSessions] for which backends support this.
+     */
+    suspend fun forkSession(
+        sessionId: String,
+        messageId: String? = null,
+    ): OpenCodeSession = unsupported("session fork")
 
     suspend fun listMessages(sessionId: String): List<OpenCodeMessage>
 
@@ -243,8 +258,10 @@ interface OpenCodeBackend {
     suspend fun archiveSession(sessionId: String): OpenCodeSession = unsupported("session archive")
 
     /**
-     * Chats this backend has archived, for the Archive screen, optionally narrowed to one
-     * [directory] like [listSessions]. A backend without an archive has none.
+     * Chats this backend has archived: every one when [directory] is null, else the archived
+     * counterpart of [listProjectSessions]. A backend without an archive has none. The order is not
+     * guaranteed, and [OpenCodeTime.archived] can be null (see there), so a caller that merges several
+     * backends' lists sorts them itself.
      */
     suspend fun listArchivedSessions(directory: String? = null): List<OpenCodeSession> = emptyList()
 

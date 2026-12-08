@@ -21,12 +21,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.runtime.local.ApprovalLog
 import com.yugahashimoto.andcode.runtime.local.ToolClassRules
+import com.yugahashimoto.andcode.ui.theme.CodeFontFamily
 
 /**
  * What Claude Code was allowed or refused lately, and how, newest first: on the phone, by an
@@ -80,7 +80,7 @@ private fun HistoryRow(entry: ApprovalLog.Entry) {
             Text(
                 text = "${entry.tool}  ${entry.summary}",
                 style = MaterialTheme.typography.bodyMedium,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = CodeFontFamily,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )

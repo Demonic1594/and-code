@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.data.repository
 
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
+import com.yugahashimoto.andcode.runtime.RuntimeType
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -38,9 +39,11 @@ data class MessageSearchProgress(
  *
  * The runtimes keep the messages (the local agents on disk, OpenCode behind its server), so there
  * is no index to query: each chat's messages are read through its runtime, a few chats at a time,
- * and results stream in as chats are read. What was read is cached per chat and reused while the
- * chat's `updated` time is unchanged, so a second search, or the next letter typed, costs nothing
- * for chats that did not change.
+ * and results stream in as chats are read. On-device runtimes, and chats whose runtime is unknown,
+ * share one pool of reads; each remote runtime has a pool of its own, so a server that stops
+ * answering delays only its own chats and not the cheap on-device reads. What was read is cached
+ * per chat and reused while the chat's `updated` time is unchanged, so a second search, or the next
+ * letter typed, costs nothing for chats that did not change.
  */
 class MessageSearchRepository(
     private val targets: () -> List<RuntimeTarget>,
@@ -67,12 +70,20 @@ class MessageSearchRepository(
                 return@channelFlow
             }
             val byId = targets().associateBy { it.id }
-            val permits = Semaphore(parallelism)
+            // On-device chats (and chats whose runtime is unknown) share one pool, so long local
+            // transcripts are still read a few at a time. Each remote runtime gets its own pool, so
+            // a silent server holds only its own permits and cannot stall the other runtimes.
+            val sharedPermits = Semaphore(parallelism)
+            val remotePermits =
+                byId.values
+                    .filter { it.type == RuntimeType.REMOTE }
+                    .associate { it.id to Semaphore(parallelism) }
             val hits = mutableListOf<MessageSearchHit>()
             var searched = 0
             val lock = Any()
             send(MessageSearchProgress(emptyList(), 0, chats.size))
             chats.forEach { ref ->
+                val permits = remotePermits[ref.runtimeId] ?: sharedPermits
                 launch {
                     val texts = permits.withPermit { textsOf(ref, byId[ref.runtimeId]) }
                     val hit = match(ref, texts, needle)

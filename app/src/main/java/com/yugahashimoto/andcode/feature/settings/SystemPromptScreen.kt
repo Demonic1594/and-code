@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -22,10 +21,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,12 +32,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.runtime.local.MAX_SYSTEM_PROMPT_LENGTH
 import com.yugahashimoto.andcode.runtime.local.SystemPromptPreset
 import com.yugahashimoto.andcode.runtime.local.sanitizeSystemPrompt
 import com.yugahashimoto.andcode.ui.components.systemPromptPresetLabel
+import com.yugahashimoto.andcode.ui.theme.Spacing
 
 /**
  * Lets the user pick a system-prompt preset and manage the custom ones they have saved.
@@ -67,24 +64,16 @@ fun SystemPromptScreen(
     var showEditor by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<SystemPromptPreset?>(null) }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.system_prompt_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.nav_back))
-                    }
-                },
-                actions = {
-                    IconButton(onClick = {
-                        editing = null
-                        showEditor = true
-                    }) {
-                        Icon(Icons.Default.Add, contentDescription = stringResource(R.string.cd_add_system_prompt_preset))
-                    }
-                },
-            )
+    SettingsScaffold(
+        title = stringResource(R.string.system_prompt_title),
+        onBack = onBack,
+        actions = {
+            IconButton(onClick = {
+                editing = null
+                showEditor = true
+            }) {
+                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.cd_add_system_prompt_preset))
+            }
         },
     ) { padding ->
         LazyColumn(
@@ -92,14 +81,14 @@ fun SystemPromptScreen(
                 Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = Spacing.xl),
         ) {
             item {
                 Text(
                     text = stringResource(R.string.system_prompt_caption),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
+                    modifier = Modifier.padding(top = Spacing.sm, bottom = Spacing.md),
                 )
             }
             item {
@@ -125,7 +114,7 @@ fun SystemPromptScreen(
                 )
                 HorizontalDivider()
             }
-            item { Spacer(Modifier.height(24.dp)) }
+            item { Spacer(Modifier.height(Spacing.xxl)) }
         }
     }
 
@@ -175,9 +164,9 @@ private fun PresetRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(vertical = 4.dp),
+                .padding(vertical = Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
         RadioButton(selected = selected, onClick = onSelect)
         Column(modifier = Modifier.weight(1f)) {
@@ -230,7 +219,7 @@ private fun SystemPromptEditDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },

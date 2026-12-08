@@ -55,6 +55,8 @@ class RemoteOpenCodeBackend(
 
     override suspend fun listSessions(directory: String?): List<OpenCodeSession> = client.sessions(directory)
 
+    override suspend fun listProjectSessions(directory: String): List<OpenCodeSession> = client.projectSessions(directory)
+
     override suspend fun session(sessionId: String): OpenCodeSession = client.session(sessionId)
 
     override suspend fun createSession(
@@ -75,6 +77,11 @@ class RemoteOpenCodeBackend(
     ) = client.revertSession(sessionId, messageId)
 
     override suspend fun unrevertSession(sessionId: String) = client.unrevertSession(sessionId)
+
+    override suspend fun forkSession(
+        sessionId: String,
+        messageId: String?,
+    ): OpenCodeSession = client.forkSession(sessionId, messageId)
 
     override suspend fun listProviders(): ProviderCatalog = client.providers()
 

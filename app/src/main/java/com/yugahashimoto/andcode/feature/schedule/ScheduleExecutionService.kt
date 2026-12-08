@@ -38,6 +38,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -54,7 +55,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 class ScheduleExecutionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var app: AndCodeApplication
-    private var inForeground = false
+
+    /** The text a later start reuses so it does not replace a running schedule's notification. */
+    @Volatile private var foregroundText: String? = null
 
     /** Active schedule IDs; different schedules use independent sessions concurrently. */
     private val executionCoordinator = ScheduleExecutionCoordinator()
@@ -72,11 +75,7 @@ class ScheduleExecutionService : Service() {
         // Android 14+ can still reject the foreground promotion here even though the start itself
         // was accepted. Bailing out is the only safe answer: a service that cannot enter the
         // foreground is killed with a crash by the system anyway.
-        inForeground =
-            runCatching {
-                startForeground(NOTIFICATION_ID, notification(text.getString(R.string.schedule_notification_starting)))
-            }.onFailure { error -> Log.w(TAG, "Could not enter the foreground", error) }
-                .isSuccess
+        enterForeground(text.getString(R.string.schedule_notification_starting))
     }
 
     override fun onStartCommand(
@@ -85,28 +84,45 @@ class ScheduleExecutionService : Service() {
         startId: Int,
     ): Int {
         val scheduleId = intent?.getStringExtra(EXTRA_SCHEDULE_ID)
-        if (scheduleId == null) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        // Counted from the alarm that woke us: the original alarm is attempt 0, so the run about to
-        // be started is attempt + 1 and that is what a failure has to report.
-        val failedAttempts = intent.getIntExtra(EXTRA_ATTEMPT, 0) + 1
-        val automatic = intent.getBooleanExtra(EXTRA_AUTOMATIC, true)
-        if (!inForeground) {
+        executionCoordinator.noteStart(startId)
+        // Every startForegroundService() must be answered, not only the one that created the
+        // service. After a run finishes this instance can outlive the foreground promotion until
+        // its stopSelfResult lands, and a new start in that gap arrives without onCreate.
+        val notificationText =
+            if (executionCoordinator.hasActiveSchedules()) {
+                foregroundText ?: text.getString(R.string.schedule_notification_starting)
+            } else {
+                text.getString(R.string.schedule_notification_starting)
+            }
+        if (!enterForeground(notificationText)) {
             // The start was accepted but the promotion was not, which used to end here in silence
             // - no run, no history, no notice. Report it like any other refused start.
-            app.scheduleRepository.schedule(scheduleId)?.let { schedule ->
-                app.reportScheduleStartFailure(
-                    schedule = schedule,
-                    reason = text.getString(R.string.schedule_foreground_start_blocked),
-                    failedAttempts = failedAttempts,
-                    retryable = automatic,
-                )
+            if (scheduleId != null) {
+                // Counted from the alarm that woke us: the original alarm is attempt 0, so the run
+                // about to be started is attempt + 1 and that is what a failure has to report.
+                val failedAttempts = intent.getIntExtra(EXTRA_ATTEMPT, 0) + 1
+                val automatic = intent.getBooleanExtra(EXTRA_AUTOMATIC, true)
+                app.scheduleRepository.schedule(scheduleId)?.let { schedule ->
+                    app.reportScheduleStartFailure(
+                        schedule = schedule,
+                        reason = text.getString(R.string.schedule_foreground_start_blocked),
+                        failedAttempts = failedAttempts,
+                        retryable = automatic,
+                    )
+                }
             }
-            stopSelf()
+            // Never take the service down while another schedule's run is still using it.
+            stopIfIdle()
             return START_NOT_STICKY
         }
+        if (scheduleId == null) {
+            // A start without a schedule must not take the service down from under other runs
+            // sharing this instance. When nothing is active, finish the empty start.
+            stopIfIdle()
+            return START_NOT_STICKY
+        }
+        val failedAttempts = intent.getIntExtra(EXTRA_ATTEMPT, 0) + 1
+        val automatic = intent.getBooleanExtra(EXTRA_AUTOMATIC, true)
         if (!executionCoordinator.tryStart(scheduleId, startId)) {
             // A service instance can host multiple independent schedules. Only the same schedule
             // is rejected here; a different schedule gets its own session and execution state.
@@ -124,9 +140,11 @@ class ScheduleExecutionService : Service() {
             try {
                 execute(scheduleId, failedAttempts, automatic)
             } finally {
-                executionCoordinator.finish(scheduleId)?.let { latestStartId ->
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelfResult(latestStartId)
+                // stopSelfResult and stopForeground are Service calls and belong on main, and so
+                // does the decision to stop: a start being handled there has noted its id before
+                // registering its run, so an id read on this thread could stop that new run.
+                if (executionCoordinator.finish(scheduleId) != null) {
+                    withContext(Dispatchers.Main.immediate) { stopIfIdle() }
                 }
             }
         }
@@ -419,7 +437,9 @@ class ScheduleExecutionService : Service() {
             else -> Unit
         }
 
-        app.localRuntimeController.start()
+        if (!app.localRuntimeController.tryStart()) {
+            app.localRuntimeManager.ensureRunning()
+        }
         val ready =
             withTimeoutOrNull(ScheduleRetryPolicy.LOCAL_RUNTIME_START_TIMEOUT_MS) {
                 app.localRuntimeManager.state.first { it is LocalRuntimeStatus.Ready }
@@ -578,9 +598,33 @@ class ScheduleExecutionService : Service() {
     }
 
     private fun updateForegroundNotification(body: String) {
+        foregroundText = body
         val manager = getSystemService(NotificationManager::class.java) ?: return
         manager.notify(NOTIFICATION_ID, notification(body))
     }
+
+    /**
+     * Stops the service when no run needs it. Main thread only: by the time this runs there, every
+     * start being handled has registered its run. The notification is removed only when the
+     * newest start really is the one being stopped; otherwise a newer one still needs it.
+     */
+    private fun stopIfIdle() {
+        executionCoordinator.startIdToStopWhenIdle()?.let { latestStartId ->
+            if (stopSelfResult(latestStartId)) stopForeground(STOP_FOREGROUND_REMOVE)
+        }
+    }
+
+    /**
+     * Answers a startForegroundService() call.
+     *
+     * Repeating startForeground only refreshes the same notification. A false return means the
+     * platform refused the promotion, which the caller reports.
+     */
+    private fun enterForeground(body: String): Boolean =
+        runCatching { startForeground(NOTIFICATION_ID, notification(body)) }
+            .onSuccess { foregroundText = body }
+            .onFailure { error -> Log.w(TAG, "Could not enter the foreground", error) }
+            .isSuccess
 
     /** On a channel named in the language picked now. */
     private fun notification(body: String): Notification {

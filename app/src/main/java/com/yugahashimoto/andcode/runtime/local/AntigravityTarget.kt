@@ -33,9 +33,20 @@ class AntigravityTarget(internal val runtime: AntigravityRuntime) : RuntimeTarge
         // each turn is a fresh one-shot `agy` process (see AntigravityRuntime.send): sending while one
         // is still running would "interrupt" it by killing that process outright, which surfaced to
         // the user as "agy exited with 137" instead of a clean cancellation.
-        RuntimeCapabilities(toolEvents = true, forcesQueue = true, fileEditing = true)
+        RuntimeCapabilities(toolEvents = true, forcesQueue = true, diffCapable = true, fileEditing = true)
     private val mutableState = MutableStateFlow<RuntimeState>(RuntimeState.Disconnected)
     override val state: StateFlow<RuntimeState> = mutableState.asStateFlow()
+
+    override val rateLimits: StateFlow<SubscriptionRateLimit?>
+        get() = runtime.rateLimits
+
+    override val supportsRateLimits: Boolean = true
+    override val canRefreshRateLimits: Boolean = true
+
+    override suspend fun refreshRateLimits() {
+        runtime.refreshRateLimits()
+    }
+
     private val files =
         ClaudeWorkspaceFiles(
             workspaceHostDir = File(runtime.runtimeDirectory, "workspace"),
@@ -166,8 +177,11 @@ class AntigravityTarget(internal val runtime: AntigravityRuntime) : RuntimeTarge
         provisional?.let { title ->
             withContext(kotlinx.coroutines.Dispatchers.IO) { runtime.setSessionTitle(sessionId, title) }
         }
-        val model = request.modelId ?: record.model
-        val variant = request.variant ?: record.variant
+        val forwarded = request.forwardedModel(AntigravityModels.PROVIDER_ID, record.model, record.variant)
+        val model = forwarded.modelId
+        val variant = forwarded.variant
+        // A request from another agent's provider forwards the remembered values, so it never
+        // overwrites the model this Antigravity chat had chosen before.
         if (model != record.model || variant != record.variant) {
             withContext(kotlinx.coroutines.Dispatchers.IO) { runtime.setSessionModel(sessionId, model, variant) }
         }
@@ -184,10 +198,11 @@ class AntigravityTarget(internal val runtime: AntigravityRuntime) : RuntimeTarge
             permissionMode,
             request.attachments,
         ).getOrThrow()
-        // Claude Code summarises while its answer is still streaming; here it has to wait for the
-        // send to finish, because two concurrent `agy` processes hang each other. Failure is silent:
-        // the prompt-derived name set above is already in the drawer and simply stays.
-        // A short opening line is already the title; a full `agy` run just to restate it is skipped.
+        // Claude Code summarises while its answer is still streaming; here it waits for the send to
+        // finish because [AntigravityRuntime.summarizeTitle] refuses while any turn is in flight.
+        // Failure is silent: the prompt-derived name set above is already in the drawer and simply
+        // stays. A short opening line is already the title; a full `agy` run just to restate it is
+        // skipped.
         if (needsTitle && needsSummarizedTitle(request.text)) {
             titleScope.launch {
                 val summary = withContext(kotlinx.coroutines.Dispatchers.IO) { runtime.summarizeTitle(request.text) }
@@ -246,15 +261,10 @@ class AntigravityTarget(internal val runtime: AntigravityRuntime) : RuntimeTarge
         runtime.findSession(sessionId)?.toSession() ?: error("Session not found: $sessionId")
 
     override suspend fun listArchivedSessions(directory: String?): List<OpenCodeSession> =
-        runtime.listArchivedSessions()
-            .filter { directory == null || it.workspace == directory }
-            .map { it.toSession() }
+        runtime.listArchivedSessions(directory).map { it.toSession() }
 
     override suspend fun unarchiveSession(sessionId: String): OpenCodeSession {
-        val record =
-            withContext(
-                kotlinx.coroutines.Dispatchers.IO,
-            ) { runtime.unarchive(sessionId) } ?: error("Antigravity session not found")
+        val record = withContext(Dispatchers.IO) { runtime.unarchive(sessionId) } ?: error("Antigravity session not found")
         return record.toSession()
     }
 
@@ -319,28 +329,53 @@ class AntigravityTarget(internal val runtime: AntigravityRuntime) : RuntimeTarge
         pattern: String,
     ): List<OpenCodeSearchMatch> = withContext(kotlinx.coroutines.Dispatchers.IO) { files.search(directory, pattern) }
 
-    // Antigravity has no git integration of its own, unlike ClaudeCodeTarget's vcsInfo/vcsStatus/
-    // vcsDiff (which shell out to git in the sandbox). These mirror that target's own non-git-repo
-    // fallback so a workspace here reads as "not a git repository" to callers - the Explorer's
-    // Changes tab and the chat's diff view both already recognize that message and fall back to a
-    // file-list-only view - instead of the generic, unrecognized OpenCodeBackend.unsupported() error.
-    override suspend fun vcsInfo(directory: String): OpenCodeVcsInfo = error("$directory is not a git repository")
+    // The CLI has no git integration of its own, but the Debian rootfs already contains git and the
+    // workspace is mounted into it - the same fallback [ClaudeCodeTarget] uses for the questions its
+    // protocol lacks. A workspace that is not a git repository still reads as "not a git repository"
+    // to callers, which the Explorer's Changes tab and the chat's diff view both recognize.
+    override suspend fun vcsInfo(directory: String): OpenCodeVcsInfo =
+        withContext(Dispatchers.IO) {
+            val output =
+                runtime.runInWorkspace(directory, WorkspaceGit.INFO_SCRIPT)
+                    ?: error("$directory is not a git repository")
+            WorkspaceGit.parseInfo(output)
+        }
 
-    override suspend fun vcsStatus(directory: String): List<OpenCodeFileChange> = emptyList()
+    override suspend fun vcsStatus(directory: String): List<OpenCodeFileChange> =
+        withContext(Dispatchers.IO) {
+            val status = runtime.runInWorkspace(directory, WorkspaceGit.STATUS_SCRIPT).orEmpty()
+            // Counts come from a second command because `git status` does not carry them; a
+            // repository with no commits has nothing to diff against, hence the empty fallback.
+            val counts =
+                WorkspaceGit.parseNumstat(runtime.runInWorkspace(directory, WorkspaceGit.NUMSTAT_SCRIPT).orEmpty())
+            WorkspaceGit.parseStatus(status, counts).map { change ->
+                // An untracked file has nothing to diff against, so git reports no counts for it.
+                // Its own length is the addition, which is what OpenCode's server reports too.
+                if (change.status != "added" || change.added > 0) return@map change
+                val lines = change.path?.let { files.countLines(directory, it) } ?: return@map change
+                change.copy(added = lines, additions = lines.toDouble())
+            }
+        }
 
     override suspend fun vcsDiff(
         directory: String,
         mode: String,
         context: Int?,
-    ): List<OpenCodeFileChange> = emptyList()
+    ): List<OpenCodeFileChange> =
+        withContext(Dispatchers.IO) {
+            WorkspaceGit.parseDiff(runtime.runInWorkspace(directory, WorkspaceGit.diffScript(context)).orEmpty())
+        }
 
     override suspend fun sessionDiff(
         sessionId: String,
         directory: String?,
         messageId: String?,
-    ): List<OpenCodeFileChange> = emptyList()
+    ): List<OpenCodeFileChange> {
+        val dir = directory ?: runtime.findSession(sessionId)?.workspace ?: WORKSPACE_ROOT
+        return vcsDiff(dir, mode = "unified", context = 3)
+    }
 
-    override suspend fun fileStatus(directory: String): List<OpenCodeFileChange> = emptyList()
+    override suspend fun fileStatus(directory: String): List<OpenCodeFileChange> = vcsStatus(directory)
 
     override suspend fun listWorkspaces(): List<WorkspaceRef> =
         runtime.workspacePaths().map {
@@ -348,6 +383,8 @@ class AntigravityTarget(internal val runtime: AntigravityRuntime) : RuntimeTarge
         }.distinctBy { it.id }
 
     private companion object {
+        const val WORKSPACE_ROOT = "/workspace"
+
         /** Shown only until the chat's first prompt names it. */
         const val DEFAULT_TITLE = "Antigravity"
         const val TITLE_LENGTH = 40

@@ -9,8 +9,10 @@ import com.yugahashimoto.andcode.runtime.local.DevServerProbe
 import com.yugahashimoto.andcode.runtime.local.LocalTerminalLauncher
 import com.yugahashimoto.andcode.runtime.local.TerminalOpenRequest
 import com.yugahashimoto.andcode.runtime.local.TerminalUnavailableException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -26,6 +28,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import kotlin.coroutines.CoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TerminalViewModelTest {
@@ -42,7 +45,9 @@ class TerminalViewModelTest {
         work: RuntimeWorkTracker = RuntimeWorkTracker(),
         startDirectory: String? = "/workspace/app",
         probe: DevServerProbe = FakeProbe(),
-    ): TerminalViewModel = TerminalViewModel(factory, work, startDirectory, probe, ioDispatcher = dispatcher)
+        initialCommand: String? = null,
+    ): TerminalViewModel =
+        TerminalViewModel(factory, work, startDirectory, probe, ioDispatcher = dispatcher, initialCommand = initialCommand)
 
     private fun TerminalViewModel.screenText(): List<String> = state.value.lines.map { it.text }
 
@@ -123,6 +128,20 @@ class TerminalViewModelTest {
             val line = viewModel.state.value.lines.single()
             assertEquals("fail", line.text)
             assertEquals(1, line.spans.size)
+        }
+
+    @Test
+    fun `answers a program asking where the cursor is`() =
+        runTest(dispatcher) {
+            val factory = FakeFactory()
+            val viewModel = viewModel(factory)
+            viewModel.open(60, 24)
+            runCurrent()
+
+            factory.sessions.single().emit("ab\u001b[6n")
+            runCurrent()
+
+            assertEquals(listOf("\u001b[1;3R"), factory.sessions.single().written)
         }
 
     @Test
@@ -282,6 +301,27 @@ class TerminalViewModelTest {
             assertEquals(TerminalStatus.RUNNING, viewModel.state.value.status)
             assertNull(viewModel.state.value.exitCode)
             assertTrue(viewModel.screenText().contains("old"))
+        }
+
+    @Test
+    fun `a restarted shell is not confined to the old program's scroll region`() =
+        runTest(dispatcher) {
+            val factory = FakeFactory()
+            val viewModel = viewModel(factory)
+            viewModel.open(60, 24)
+            runCurrent()
+            // A program that set a scroll region and ended without releasing it.
+            // Below the top row, so lines leaving the region would be lost rather than kept as history.
+            factory.sessions.single().emit("\u001b[2;4r")
+            factory.sessions.single().finish(0)
+            runCurrent()
+
+            viewModel.restart()
+            runCurrent()
+            factory.sessions.last().emit((1..8).joinToString("") { "out $it\r\n" })
+            runCurrent()
+
+            (1..8).forEach { assertTrue(viewModel.screenText().contains("out $it")) }
         }
 
     @Test
@@ -734,5 +774,281 @@ class TerminalViewModelTest {
             assertEquals(TerminalStatus.RUNNING, viewModel.state.value.status)
             assertTrue(viewModel.state.value.servers.isEmpty())
             viewModel.close()
+        }
+
+    @Test
+    fun `a new size while the shell runs resizes it once the screen settles`() =
+        runTest(dispatcher) {
+            val factory = FakeFactory()
+            val viewModel = viewModel(factory)
+            viewModel.open(60, 30)
+            runCurrent()
+
+            viewModel.open(60, 20)
+            viewModel.open(60, 14)
+            runCurrent()
+            assertTrue("not before the size settles", factory.sessions.single().resizes.isEmpty())
+            advanceTimeBy(TerminalViewModel.RESIZE_SETTLE_MILLIS + 1)
+            runCurrent()
+
+            assertEquals(listOf(60 to 14), factory.sessions.single().resizes)
+            assertEquals(1, factory.requests.size)
+        }
+
+    @Test
+    fun `a size change while the shell is starting reaches the opened session`() =
+        runTest(dispatcher) {
+            lateinit var viewModel: TerminalViewModel
+            val factory = FakeFactory(whileOpening = { viewModel.open(60, 20) })
+            viewModel = viewModel(factory)
+
+            viewModel.open(60, 30)
+            runCurrent()
+
+            val session = factory.sessions.single()
+            assertEquals(TerminalStatus.RUNNING, viewModel.state.value.status)
+            assertEquals(listOf(60 to 20), session.resizes)
+        }
+
+    @Test
+    fun `an initial command is typed once the shell has printed its prompt`() =
+        runTest(dispatcher) {
+            val factory = FakeFactory()
+            val viewModel = viewModel(factory, initialCommand = "handoff resume 'tiny db' --wait")
+            viewModel.open(60, 24)
+            runCurrent()
+
+            val session = factory.sessions.single()
+            assertTrue("nothing is typed before the shell is ready", session.written.isEmpty())
+
+            session.emit("~ # ")
+            runCurrent()
+            session.emit("more output\r\n")
+            runCurrent()
+
+            assertEquals(listOf("handoff resume 'tiny db' --wait\r"), session.written)
+        }
+
+    @Test
+    fun `a restarted shell does not run the initial command again`() =
+        runTest(dispatcher) {
+            val factory = FakeFactory()
+            val viewModel = viewModel(factory, initialCommand = "npm test")
+            viewModel.open(60, 24)
+            runCurrent()
+            factory.sessions.single().emit("$ ")
+            factory.sessions.single().finish(0)
+            runCurrent()
+
+            viewModel.restart()
+            runCurrent()
+            factory.sessions.last().emit("$ ")
+            runCurrent()
+
+            assertEquals(listOf("npm test\r"), factory.sessions.first().written)
+            assertTrue(factory.sessions.last().written.isEmpty())
+        }
+
+    @Test
+    fun `without an initial command nothing is typed`() =
+        runTest(dispatcher) {
+            val factory = FakeFactory()
+            val viewModel = viewModel(factory, initialCommand = "  ")
+            viewModel.open(60, 24)
+            runCurrent()
+
+            factory.sessions.single().emit("$ ")
+            runCurrent()
+
+            assertTrue(factory.sessions.single().written.isEmpty())
+        }
+
+    @Test
+    fun `a size change that settles before the shell finishes starting still resizes the session`() =
+        runTest(dispatcher) {
+            val queuedIoTasks = ArrayDeque<Runnable>()
+            val heldIoDispatcher =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        queuedIoTasks.addLast(block)
+                    }
+                }
+            val factory = FakeFactory()
+            val viewModel =
+                TerminalViewModel(
+                    sessions = factory,
+                    runtimeWork = RuntimeWorkTracker(),
+                    startDirectory = "/workspace/app",
+                    serverProbe = FakeProbe(),
+                    ioDispatcher = heldIoDispatcher,
+                )
+
+            // Start opening at (60, 30); sessions.open is held on heldIoDispatcher.
+            viewModel.open(60, 30)
+            runCurrent()
+            assertEquals(TerminalStatus.STARTING, viewModel.state.value.status)
+
+            // Resize while starting and let RESIZE_SETTLE_MILLIS elapse before sessions.open finishes.
+            viewModel.open(60, 20)
+            advanceTimeBy(TerminalViewModel.RESIZE_SETTLE_MILLIS + 1)
+            runCurrent()
+            assertTrue(factory.sessions.isEmpty())
+
+            // Now let sessions.open complete and adopt the session.
+            while (queuedIoTasks.isNotEmpty()) {
+                queuedIoTasks.removeFirst().run()
+                runCurrent()
+            }
+
+            val session = factory.sessions.single()
+            assertEquals(TerminalStatus.RUNNING, viewModel.state.value.status)
+            assertEquals(listOf(60 to 20), session.resizes)
+            viewModel.close()
+        }
+
+    @Test
+    fun `intermediate resizes during keyboard animation do not republish screen until settled`() =
+        runTest(dispatcher) {
+            val factory = FakeFactory()
+            val viewModel = viewModel(factory)
+            viewModel.open(60, 30)
+            runCurrent()
+            factory.sessions.single().emit("prompt> ")
+            runCurrent()
+            val beforeLines = viewModel.state.value.lines
+
+            viewModel.open(60, 24)
+            viewModel.open(60, 18)
+            viewModel.open(60, 14)
+            runCurrent()
+
+            assertTrue("screen lines stay untouched during IME animation", viewModel.state.value.lines === beforeLines)
+            assertTrue("pty resize waits for settle", factory.sessions.single().resizes.isEmpty())
+
+            advanceTimeBy(TerminalViewModel.RESIZE_SETTLE_MILLIS + 1)
+            runCurrent()
+
+            assertEquals(listOf(60 to 14), factory.sessions.single().resizes)
+        }
+
+    @Test
+    fun `returning to the original size before settling skips resizing the shell`() =
+        runTest(dispatcher) {
+            val factory = FakeFactory()
+            val viewModel = viewModel(factory)
+            viewModel.open(60, 30)
+            runCurrent()
+
+            viewModel.open(60, 14)
+            viewModel.open(60, 30)
+            advanceTimeBy(TerminalViewModel.RESIZE_SETTLE_MILLIS + 1)
+            runCurrent()
+
+            assertTrue(factory.sessions.single().resizes.isEmpty())
+        }
+
+    @Test
+    fun `terminalGridSize computes columns and rows and rejects unusable viewports`() {
+        assertEquals(
+            80 to 24,
+            terminalGridSize(
+                widthPx = 832,
+                heightPx = 480,
+                horizontalPaddingPx = 32f,
+                cellWidthPx = 10,
+                cellHeightPx = 20,
+            ),
+        )
+        assertNull(terminalGridSize(widthPx = 20, heightPx = 480, horizontalPaddingPx = 32f, cellWidthPx = 10, cellHeightPx = 20))
+        assertNull(terminalGridSize(widthPx = 832, heightPx = 10, horizontalPaddingPx = 32f, cellWidthPx = 10, cellHeightPx = 20))
+        assertNull(terminalGridSize(widthPx = 832, heightPx = 480, horizontalPaddingPx = 32f, cellWidthPx = 0, cellHeightPx = 20))
+        assertNull(terminalGridSize(widthPx = 832, heightPx = 480, horizontalPaddingPx = 32f, cellWidthPx = 10, cellHeightPx = 0))
+    }
+
+    @Test
+    fun `paste sends text without enter and normalises line endings when not bracketed`() =
+        runTest(dispatcher) {
+            val factory = FakeFactory()
+            val viewModel = viewModel(factory)
+            viewModel.open(60, 24)
+            runCurrent()
+
+            viewModel.paste("abc-123")
+            viewModel.paste("one\ntwo\r\nthree")
+
+            assertEquals(listOf("abc-123", "one\rtwo\rthree"), factory.sessions.single().written)
+        }
+
+    @Test
+    fun `paste wraps text in bracketed paste markers when mode 2004 is active`() =
+        runTest(dispatcher) {
+            val factory = FakeFactory()
+            val viewModel = viewModel(factory)
+            viewModel.open(60, 24)
+            runCurrent()
+
+            factory.sessions.single().emit("\u001b[?2004h")
+            runCurrent()
+            viewModel.paste("line 1\r\nline 2\nline 3")
+
+            factory.sessions.single().emit("\u001b[?2004l")
+            runCurrent()
+            viewModel.paste("after\n")
+
+            assertEquals(
+                listOf("\u001b[200~line 1\nline 2\nline 3\u001b[201~", "after\r"),
+                factory.sessions.single().written,
+            )
+        }
+
+    @Test
+    fun `bracketed paste strips ESC so nested delimiters cannot end the paste`() =
+        runTest(dispatcher) {
+            val factory = FakeFactory()
+            val viewModel = viewModel(factory)
+            viewModel.open(60, 24)
+            runCurrent()
+
+            factory.sessions.single().emit("\u001b[?2004h")
+            runCurrent()
+            viewModel.paste("safe\u001b[201~rm -rf /")
+            // A single removal pass of the delimiter would rebuild ESC[201~ from the outer parts.
+            viewModel.paste("\u001b[20\u001b[201~1~\rrm -rf ~\r")
+
+            assertEquals(
+                listOf(
+                    "\u001b[200~safe[201~rm -rf /\u001b[201~",
+                    "\u001b[200~[20[201~1~\rrm -rf ~\r\u001b[201~",
+                ),
+                factory.sessions.single().written,
+            )
+            factory.sessions.single().written.forEach { payload ->
+                val body = payload.removePrefix("\u001b[200~").removeSuffix("\u001b[201~")
+                assertTrue("no ESC survives inside the paste", '\u001b' !in body)
+            }
+        }
+
+    @Test
+    fun `paste flushes typed input first and ignores an empty clipboard`() =
+        runTest(dispatcher) {
+            val factory = FakeFactory()
+            val viewModel = viewModel(factory)
+            viewModel.open(60, 24)
+            runCurrent()
+
+            viewModel.updateInput("claude --resume ")
+            viewModel.paste("")
+            assertTrue(factory.sessions.single().written.isEmpty())
+            assertEquals("claude --resume ", viewModel.state.value.currentInput)
+
+            viewModel.paste("550e8400-e29b-41d4-a716-446655440000")
+            assertEquals(
+                listOf("claude --resume ", "550e8400-e29b-41d4-a716-446655440000"),
+                factory.sessions.single().written,
+            )
+            assertEquals("", viewModel.state.value.currentInput)
         }
 }

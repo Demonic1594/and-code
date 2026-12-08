@@ -2,7 +2,6 @@ package com.yugahashimoto.andcode.runtime.local
 
 import android.content.Context
 import android.system.Os
-import android.util.Log
 import androidx.annotation.StringRes
 import com.yugahashimoto.andcode.BuildConfig
 import com.yugahashimoto.andcode.R
@@ -16,7 +15,6 @@ import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.IOException
 
 class LocalRuntimeInstaller(
     private val context: Context,
@@ -26,6 +24,14 @@ class LocalRuntimeInstaller(
     private val manifestReader: LocalRuntimeManifestReader = LocalRuntimeManifestReader(context),
     private val downloader: VerifiedRuntimeDownloader = VerifiedRuntimeDownloader(httpClient),
     private val accessCoordinator: LocalRuntimeAccessCoordinator = LocalRuntimeAccessCoordinator(),
+    /**
+     * The user's own addition to the shared agent context, read when the files are written.
+     *
+     * A provider rather than a value so a change made in Settings takes effect on the next
+     * runtime start without rebuilding the installer.
+     */
+    private val userAgentInstructions: () -> String = { "" },
+    private val chmod: (File, Int) -> Unit = ::chmodWithAndroidOs,
 ) {
     /**
      * Where step text is read: the language picked now. The steps reach the runtime's notification
@@ -156,7 +162,23 @@ class LocalRuntimeInstaller(
                         null
                     }
                 if (antigravityRootfs != null) {
-                    ensureAndCodeAgentContext(antigravityRootfs, context)
+                    // The Debian rootfs is rebuilt from scratch, so without this the Antigravity
+                    // token and agy's config are lost. Run before the provisioning below so the
+                    // built-in MCP registrations merge into the carried
+                    // root/.gemini/config/mcp_config.json (keeping the user's own servers) and the
+                    // agent-context files land on top of the carried files. The guest settings
+                    // file is excluded because DebianRootfsInstaller.installInto wrote a fresh one
+                    // that AndCode owns. The result is ignored and anything unexpected is
+                    // swallowed on purpose, like the Alpine carry-over below: a rebuild must not abort
+                    // over a file that cannot be copied.
+                    runCatching {
+                        carryOverGuestHome(
+                            currentRootfs = File(active, "antigravity-rootfs"),
+                            stagingRootfs = antigravityRootfs,
+                            keepFresh = setOf(AntigravityGuestSettings.RELATIVE_PATH),
+                        )
+                    }
+                    ensureAndCodeAgentContext(antigravityRootfs, context, userAgentInstructions())
                     copyCaCertificates(rootfs, antigravityRootfs)
                     // Keep the Android-vision tool surface added for Claude/OpenCode available
                     // to agy's Debian tool runner as well. The scripts still fail closed when adb
@@ -167,9 +189,11 @@ class LocalRuntimeInstaller(
                 }
                 // Credentials and agent config live under /root inside the rootfs. Activation swaps
                 // the whole environment directory, so without this the user is signed out of every
-                // agent whenever another one is added or the runtime is reinstalled.
-                carryOverHomeDirectory(File(active, "rootfs"), rootfs)
-                ensureAndCodeAgentContext(rootfs, context)
+                // agent whenever another one is added or the runtime is reinstalled. It runs after
+                // configureRootfs so the user's own files win over the fresh ones, and before the
+                // agent context so that lands on top of the carried files.
+                carryOverAlpineHome(File(active, "rootfs"), rootfs)
+                ensureAndCodeAgentContext(rootfs, context, userAgentInstructions())
                 onShared(
                     0.91f,
                     text.getString(
@@ -231,6 +255,7 @@ class LocalRuntimeInstaller(
                         active = active,
                         staging = staging,
                         rollback = rollback,
+                        chmod = chmod,
                         finalizeActivation = { activated ->
                             replaceFileAtomically(
                                 source = File(activated, METADATA_FILE),
@@ -272,6 +297,7 @@ class LocalRuntimeInstaller(
         accessCoordinator.write {
             val active = File(runtimeDirectory, "environment")
             normalizeRuntimeSymlinks(active)
+            ensureEnvironmentGuestTmpDirectories(active, chmod)
             val metadataFile = File(runtimeDirectory, METADATA_FILE)
             val rootfs = File(active, "rootfs")
             if (!metadataFile.isFile || !rootfs.isDirectory) return@write null
@@ -292,7 +318,7 @@ class LocalRuntimeInstaller(
             )
         }?.also { installed ->
             listOfNotNull(installed.rootfs, installed.antigravityRootfs).forEach { rootfs ->
-                ensureAndCodeAgentContext(rootfs, context)
+                ensureAndCodeAgentContext(rootfs, context, userAgentInstructions())
                 refreshHelperScriptsOnce(rootfs)
             }
         }
@@ -317,12 +343,24 @@ class LocalRuntimeInstaller(
     }
 
     /** Metadata of the active install, without requiring the command suite to be extractable. */
-    fun installedMetadata(): LocalRuntimeMetadata? =
-        accessCoordinator.read {
-            val metadataFile = File(runtimeDirectory, METADATA_FILE)
-            if (!metadataFile.isFile) return@read null
-            runCatching { json.decodeFromString<LocalRuntimeMetadata>(metadataFile.readText()) }.getOrNull()
-        }
+    fun installedMetadata(): LocalRuntimeMetadata? = accessCoordinator.read { readInstalledMetadataUnlocked() }
+
+    /**
+     * The same metadata read without the runtime access lock.
+     *
+     * Startup's onboarding check runs synchronously on main and only asks which agents exist, so it
+     * must not park behind a thread holding the coordinator's write lock. A read that lands in the
+     * middle of a rewrite or swap of the file parses as null, the same answer as no install, which
+     * is acceptable for that hint only. Anything that needs a consistent view of the active
+     * environment must use [installedMetadata].
+     */
+    fun installedMetadataSnapshot(): LocalRuntimeMetadata? = readInstalledMetadataUnlocked()
+
+    private fun readInstalledMetadataUnlocked(): LocalRuntimeMetadata? {
+        val metadataFile = File(runtimeDirectory, METADATA_FILE)
+        if (!metadataFile.isFile) return null
+        return runCatching { json.decodeFromString<LocalRuntimeMetadata>(metadataFile.readText()) }.getOrNull()
+    }
 
     /** Records [agent] as provisioned, so a later reinstall keeps it. */
     fun recordAgent(agent: LocalAgent) {
@@ -415,26 +453,6 @@ class LocalRuntimeInstaller(
             return binary
         } finally {
             extractDir.deleteRecursively()
-        }
-    }
-
-    /**
-     * Copies the current guest home into the new rootfs. Through [GuestFiles.copyTree], which copies
-     * a link as a link: `copyRecursively` read through it, so a link the guest planted in its home
-     * pulled the file or folder it named - this app's own preferences, say - into the new guest.
-     */
-    private fun carryOverHomeDirectory(
-        currentRootfs: File,
-        stagingRootfs: File,
-    ) {
-        // A missing home copies nothing. A failure leaves the new environment without the old home
-        // (agents then ask to sign in again), so it is logged rather than silently dropped.
-        try {
-            GuestFiles.copyTree(File(currentRootfs, "root"), File(stagingRootfs, "root"))
-        } catch (refused: GuestPathRefusedException) {
-            Log.w(LOG_TAG, "Home not carried over, /root is a link: ${refused.message}")
-        } catch (failure: IOException) {
-            Log.w(LOG_TAG, "Home not carried over", failure)
         }
     }
 
@@ -559,30 +577,7 @@ class LocalRuntimeInstaller(
         rootfs: File,
         suite: EmbeddedCommandSuite.Paths,
     ) {
-        File(rootfs, "root").mkdirs()
-        File(rootfs, "tmp").apply {
-            mkdirs()
-            setWritable(true, false)
-            setExecutable(true, false)
-        }
-        File(rootfs, "workspace").mkdirs()
-        File(rootfs, "etc/resolv.conf").apply {
-            parentFile?.mkdirs()
-            writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
-        }
-        File(rootfs, "etc/hosts").writeText("127.0.0.1 localhost\n::1 localhost\n")
-        File(rootfs, "etc/profile.d/android-code.sh").apply {
-            parentFile?.mkdirs()
-            writeText(
-                "export HOME=/root\n" +
-                    "export TMPDIR=/tmp\n" +
-                    "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin\n" +
-                    "export JAVA_HOME=/usr/lib/jvm/java-17-openjdk\n" +
-                    "export OPENCODE_CONFIG_DIR=/root/.config/opencode\n",
-            )
-        }
-        File(rootfs, "root/.config/opencode").mkdirs()
-        File(rootfs, "root/.local/share/opencode").mkdirs()
+        configureBaseRootfsLayout(rootfs, chmod)
         // The compact Alpine archive intentionally omits a few SONAME symlinks. apk loads
         // libapk.so.3 by SONAME, so restore the link before installing agent dependencies.
         val libApk = File(rootfs, "usr/lib/libapk.so.3")
@@ -592,11 +587,13 @@ class LocalRuntimeInstaller(
         installAndroidHelperScripts(rootfs)
         provisionBrowserMcp(rootfs)
         provisionScheduleMcp(rootfs)
+        provisionSettingsMcp(rootfs)
+        provisionAndroidMcp(rootfs)
         if (!suite.proot.isFile) throw InstallerErrors.Environment.prootMissing()
     }
 
     /**
-     * Re-seeds the guest MCP servers (browser + schedule) and agent registrations on runtimes that
+     * Re-seeds the guest MCP servers (browser + schedule + settings) and agent registrations on runtimes that
      * were installed before the provisioning existed. Idempotent and safe to call on every start.
      */
     fun provisionGuestCapabilitiesForExistingInstall() {
@@ -606,9 +603,12 @@ class LocalRuntimeInstaller(
             .forEach { rootfs ->
                 // Each step on its own: one the guest blocked (a linked folder GuestFiles refuses)
                 // must not keep the others, or the other rootfs, from being provisioned.
+                runCatching { ensureGuestTmpDirectory(rootfs, chmod) }
                 runCatching { installAndroidHelperScripts(rootfs) }
                 runCatching { provisionBrowserMcp(rootfs) }
                 runCatching { provisionScheduleMcp(rootfs) }
+                runCatching { provisionSettingsMcp(rootfs) }
+                runCatching { provisionAndroidMcp(rootfs) }
                 provisionClaudePermissionHook(rootfs)
             }
     }
@@ -623,80 +623,63 @@ class LocalRuntimeInstaller(
         }
     }
 
+    private fun provisionBrowserMcp(rootfs: File) =
+        provisionBuiltInMcp(rootfs, BROWSER_MCP_NAME, BROWSER_MCP_BIN, BROWSER_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionScheduleMcp(rootfs: File) =
+        provisionBuiltInMcp(rootfs, SCHEDULE_MCP_NAME, SCHEDULE_MCP_BIN, SCHEDULE_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionSettingsMcp(rootfs: File) =
+        provisionBuiltInMcp(rootfs, SETTINGS_MCP_NAME, SETTINGS_MCP_BIN, SETTINGS_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionAndroidMcp(rootfs: File) =
+        provisionBuiltInMcp(rootfs, ANDROID_MCP_NAME, ANDROID_MCP_BIN, ANDROID_MCP_TIMEOUT_MILLIS)
+
     /**
-     * Registers the guest-browser MCP server with every agent (OpenCode, Claude Code,
-     * Antigravity) so they all expose the same browser_* tools. User-added servers are kept.
+     * Registers a built-in guest MCP server with every agent (OpenCode, Claude Code, Antigravity)
+     * so they all expose the same tools. User-added servers are kept.
      */
-    private fun provisionBrowserMcp(rootfs: File) {
+    private fun provisionBuiltInMcp(
+        rootfs: File,
+        name: String,
+        bin: String,
+        timeoutMillis: Int,
+    ) {
         mergeGuestJsonConfig(rootfs, "root/.config/opencode/opencode.json") { root ->
             val mcp = root.optJSONObject("mcp") ?: JSONObject()
-            mcp.put(BROWSER_MCP_NAME, browserMcpEntry("opencode"))
+            mcp.put(name, builtInMcpEntry("opencode", bin, timeoutMillis))
             root.put("mcp", mcp)
         }
         mergeGuestJsonConfig(rootfs, "root/.claude.json") { root ->
             val servers = root.optJSONObject("mcpServers") ?: JSONObject()
-            servers.put(BROWSER_MCP_NAME, browserMcpEntry("claude"))
+            servers.put(name, builtInMcpEntry("claude", bin, timeoutMillis))
             root.put("mcpServers", servers)
         }
         mergeGuestJsonConfig(rootfs, "root/.gemini/config/mcp_config.json") { root ->
             val servers = root.optJSONObject("mcpServers") ?: JSONObject()
-            servers.put(BROWSER_MCP_NAME, browserMcpEntry("antigravity"))
+            servers.put(name, builtInMcpEntry("antigravity", bin, timeoutMillis))
             root.put("mcpServers", servers)
         }
     }
 
-    private fun browserMcpEntry(agent: String): JSONObject =
+    private fun builtInMcpEntry(
+        agent: String,
+        bin: String,
+        timeoutMillis: Int,
+    ): JSONObject =
         when (agent) {
             "claude" ->
                 JSONObject()
                     .put("type", "stdio")
-                    .put("command", BROWSER_MCP_BIN)
+                    .put("command", bin)
                     .put("args", JSONArray())
-            "antigravity" -> JSONObject().put("command", BROWSER_MCP_BIN)
+            "antigravity" -> JSONObject().put("command", bin)
             else ->
                 JSONObject()
                     .put("type", "local")
-                    .put("command", JSONArray(listOf(BROWSER_MCP_BIN)))
+                    .put("command", JSONArray(listOf(bin)))
                     .put("enabled", true)
-                    .put("timeout", BROWSER_MCP_TIMEOUT_MILLIS)
-        }
-
-    /**
-     * Registers the guest-schedule MCP server with every agent (OpenCode, Claude Code, Antigravity)
-     * so they all expose the same schedule_* tools. User-added servers are kept.
-     */
-    private fun provisionScheduleMcp(rootfs: File) {
-        mergeGuestJsonConfig(rootfs, "root/.config/opencode/opencode.json") { root ->
-            val mcp = root.optJSONObject("mcp") ?: JSONObject()
-            mcp.put(SCHEDULE_MCP_NAME, scheduleMcpEntry("opencode"))
-            root.put("mcp", mcp)
-        }
-        mergeGuestJsonConfig(rootfs, "root/.claude.json") { root ->
-            val servers = root.optJSONObject("mcpServers") ?: JSONObject()
-            servers.put(SCHEDULE_MCP_NAME, scheduleMcpEntry("claude"))
-            root.put("mcpServers", servers)
-        }
-        mergeGuestJsonConfig(rootfs, "root/.gemini/config/mcp_config.json") { root ->
-            val servers = root.optJSONObject("mcpServers") ?: JSONObject()
-            servers.put(SCHEDULE_MCP_NAME, scheduleMcpEntry("antigravity"))
-            root.put("mcpServers", servers)
-        }
-    }
-
-    private fun scheduleMcpEntry(agent: String): JSONObject =
-        when (agent) {
-            "claude" ->
-                JSONObject()
-                    .put("type", "stdio")
-                    .put("command", SCHEDULE_MCP_BIN)
-                    .put("args", JSONArray())
-            "antigravity" -> JSONObject().put("command", SCHEDULE_MCP_BIN)
-            else ->
-                JSONObject()
-                    .put("type", "local")
-                    .put("command", JSONArray(listOf(SCHEDULE_MCP_BIN)))
-                    .put("enabled", true)
-                    .put("timeout", SCHEDULE_MCP_TIMEOUT_MILLIS)
+                    .put("timeout", timeoutMillis)
         }
 
     private fun installAndroidHelperScripts(rootfs: File) {
@@ -710,6 +693,8 @@ class LocalRuntimeInstaller(
             "andcode-browser-mcp.py" to "andcode-browser-mcp.py",
             "andcode-schedule-mcp.py" to "andcode-schedule-mcp.py",
             "andcode-run.py" to "andcode-run",
+            "andcode-settings-mcp.py" to "andcode-settings-mcp.py",
+            "andcode-android-mcp.py" to "andcode-android-mcp.py",
         ).forEach {
                 (assetName, scriptName) ->
             context.assets.open("scripts/$assetName").use { input -> replaceGuestScript(rootfs, "usr/local/bin/$scriptName", input) }
@@ -725,8 +710,6 @@ class LocalRuntimeInstaller(
     }
 
     internal companion object {
-        private const val LOG_TAG = "LocalRuntimeInstaller"
-
         /** The rootfs folders whose guest scripts this process has refreshed (see refreshHelperScriptsOnce). */
         private val refreshedScriptRootfs: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
@@ -741,6 +724,12 @@ class LocalRuntimeInstaller(
         private const val SCHEDULE_MCP_NAME = "and-code-schedule"
         private const val SCHEDULE_MCP_BIN = "/usr/local/bin/andcode-schedule-mcp.py"
         private const val SCHEDULE_MCP_TIMEOUT_MILLIS = 120000
+        private const val SETTINGS_MCP_NAME = "and-code-settings"
+        private const val SETTINGS_MCP_BIN = "/usr/local/bin/andcode-settings-mcp.py"
+        private const val SETTINGS_MCP_TIMEOUT_MILLIS = 120000
+        private const val ANDROID_MCP_NAME = "and-code-android"
+        private const val ANDROID_MCP_BIN = "/usr/local/bin/andcode-android-mcp.py"
+        private const val ANDROID_MCP_TIMEOUT_MILLIS = 120000
 
         /** Required by OpenCode and AndCode's built-in Git, MCP, and Android-device features. */
         val REQUIRED_RUNTIME_PACKAGES =
@@ -821,4 +810,34 @@ internal fun mergeGuestJsonConfig(
     } catch (refused: GuestPathRefusedException) {
         return false
     }
+}
+
+/**
+ * Initializes the base directories and guest configuration files for a fresh Alpine [rootfs],
+ * ensuring `/tmp` has mode [GUEST_TMP_DIR_MODE] (`01777`, with the sticky bit set).
+ */
+internal fun configureBaseRootfsLayout(
+    rootfs: File,
+    chmod: (File, Int) -> Unit = ::chmodWithAndroidOs,
+) {
+    File(rootfs, "root").mkdirs()
+    ensureGuestTmpDirectory(rootfs, chmod)
+    File(rootfs, "workspace").mkdirs()
+    File(rootfs, "etc/resolv.conf").apply {
+        parentFile?.mkdirs()
+        writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
+    }
+    File(rootfs, "etc/hosts").writeText("127.0.0.1 localhost\n::1 localhost\n")
+    File(rootfs, "etc/profile.d/android-code.sh").apply {
+        parentFile?.mkdirs()
+        writeText(
+            "export HOME=/root\n" +
+                "export TMPDIR=/tmp\n" +
+                "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin\n" +
+                "export JAVA_HOME=/usr/lib/jvm/java-17-openjdk\n" +
+                "export OPENCODE_CONFIG_DIR=/root/.config/opencode\n",
+        )
+    }
+    File(rootfs, "root/.config/opencode").mkdirs()
+    File(rootfs, "root/.local/share/opencode").mkdirs()
 }

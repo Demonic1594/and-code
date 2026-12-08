@@ -17,6 +17,12 @@ class OpenCodeEventParserTest {
     }
 
     @Test
+    fun `non-primitive type yields unknown instead of throwing`() {
+        val event = parser.parse("""{"type":{"x":1},"properties":{}}""")
+        assertTrue(event is OpenCodeEvent.Unknown)
+    }
+
+    @Test
     fun `parses streamed text part update`() {
         val event =
             parser.parse(
@@ -275,6 +281,27 @@ class OpenCodeEventParserTest {
             ) as OpenCodeEvent.SessionError
 
         assertTrue(event.isAbort)
+    }
+
+    @Test
+    fun `an interrupted fibers error is recognized as an abort even without an abort name`() {
+        val event =
+            parser.parse(
+                """{"type":"session.error","properties":{"sessionID":"s1","error":{"name":"UnknownError","data":{"message":"Error: All fibers interrupted without error"}}}}""",
+            ) as OpenCodeEvent.SessionError
+
+        assertTrue(event.isAbort)
+    }
+
+    @Test
+    fun `a message error carrying the interrupted fibers text is an abort`() {
+        val error =
+            OpenCodeMessageError(
+                name = "UnknownError",
+                data = mapOf("message" to JsonPrimitive("Error: All fibers interrupted without error")),
+            )
+
+        assertTrue(error.isAbort)
     }
 
     @Test

@@ -15,19 +15,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -35,7 +32,6 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -56,8 +52,8 @@ import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.ui.ViewModelFactory
 import com.yugahashimoto.andcode.ui.components.StatusChip
 import com.yugahashimoto.andcode.ui.theme.CodeFontFamily
+import com.yugahashimoto.andcode.ui.theme.Spacing
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ServerInfoScreen(
     registry: RuntimeRegistry,
@@ -80,21 +76,13 @@ fun ServerInfoScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.server_info_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.nav_back))
-                    }
-                },
-                actions = {
-                    IconButton(onClick = viewModel::refresh) {
-                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.refresh))
-                    }
-                },
-            )
+    SettingsScaffold(
+        title = stringResource(R.string.server_info_title),
+        onBack = onBack,
+        actions = {
+            IconButton(onClick = viewModel::refresh) {
+                Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.refresh))
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
@@ -163,8 +151,8 @@ private fun ConfigTab(
     val isEditing = state.configEditDraft != null
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(Spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(Spacing.md),
     ) {
         item {
             Row(
@@ -211,7 +199,7 @@ private fun ConfigTab(
                         text = state.configJson ?: "{}",
                         modifier =
                             Modifier
-                                .padding(12.dp)
+                                .padding(Spacing.md)
                                 .horizontalScroll(rememberScrollState()),
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = CodeFontFamily, fontSize = 11.sp),
                     )
@@ -238,8 +226,8 @@ private fun ProvidersTab(state: ServerInfoUiState) {
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(Spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
         items(state.configProviders, key = { it.id }) { provider ->
             Surface(
@@ -296,8 +284,8 @@ private fun CommandsTab(state: ServerInfoUiState) {
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(Spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
         items(state.commands, key = { it.name }) { command ->
             Surface(
@@ -308,7 +296,7 @@ private fun CommandsTab(state: ServerInfoUiState) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text("/${command.name}", fontWeight = FontWeight.Medium)
                     command.description?.let {
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(Spacing.hairline))
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -334,8 +322,8 @@ private fun SkillsTab(state: ServerInfoUiState) {
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(Spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
         items(state.skills, key = { it.name }) { skill ->
             Surface(
@@ -346,7 +334,7 @@ private fun SkillsTab(state: ServerInfoUiState) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(skill.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     skill.description?.let {
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(Spacing.hairline))
                         Text(
                             it,
                             style = MaterialTheme.typography.bodySmall,
@@ -356,7 +344,7 @@ private fun SkillsTab(state: ServerInfoUiState) {
                         )
                     }
                     skill.location?.let {
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(Spacing.hairline))
                         Text(
                             it,
                             style = MaterialTheme.typography.labelSmall,
