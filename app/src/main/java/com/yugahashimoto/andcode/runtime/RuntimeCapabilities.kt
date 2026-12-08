@@ -109,4 +109,9 @@ data class RuntimeCapabilities(
      * on request, which the context window sheet then offers (Codex).
      */
     val compact: Boolean = false,
+    /**
+     * True when [com.yugahashimoto.andcode.runtime.OpenCodeBackend.askAside] answers a side question
+     * about a chat (`/btw`) without adding it to the chat, while a turn runs too (Claude Code).
+     */
+    val sideQuestions: Boolean = false,
 )

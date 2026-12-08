@@ -159,6 +159,8 @@ internal fun ChatComposer(
     slashCommands: List<OpenCodeCommand>,
     slashSkills: List<OpenCodeSkill>,
     savedPrompts: List<SavedPrompt>,
+    /** Whether `/btw` is offered: the chat exists and its agent answers side questions. */
+    sideQuestions: Boolean = false,
     onSlashCommandSelect: (SlashSuggestion) -> Unit,
     /** Issues linked in the draft, read from GitHub; each is offered as a chip that puts the issue in. */
     linkedIssues: List<IssueThread>,
@@ -221,7 +223,7 @@ internal fun ChatComposer(
                 .padding(horizontal = 10.dp, vertical = Spacing.sm),
     ) {
         if (showSlashCommands) {
-            val filtered = SlashCommandRegistry.suggestions(input, slashCommands, slashSkills, savedPrompts)
+            val filtered = SlashCommandRegistry.suggestions(input, slashCommands, slashSkills, savedPrompts, sideQuestions)
             if (filtered.isNotEmpty()) {
                 Card(
                     modifier =

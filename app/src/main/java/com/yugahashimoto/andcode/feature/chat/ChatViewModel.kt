@@ -273,6 +273,7 @@ class ChatViewModel(
                 backendName = backend?.displayName.orEmpty(),
                 contextBreakdownAvailable = (backend as? RuntimeTarget)?.capabilities?.contextBreakdown == true,
                 compactAvailable = (backend as? RuntimeTarget)?.capabilities?.compact == true,
+                sideQuestionsAvailable = (backend as? RuntimeTarget)?.capabilities?.sideQuestions == true,
             ),
         )
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
@@ -290,6 +291,8 @@ class ChatViewModel(
     private val systemPrompt = SystemPromptDraft(_uiState, onApplySystemPrompt)
 
     private val contextUsage = ContextUsage(backend, viewModelScope, _uiState, priceCatalog, compactFailedMessage)
+
+    private val sideQuestions = ChatSideQuestions(backend, viewModelScope, _uiState)
 
     private val restorePoints =
         RestorePoints(viewModelScope, _uiState, turnSnapshots, restoreFailedMessage, restoreRefusedMessage) { drainHeldPrompts() }
@@ -803,6 +806,8 @@ class ChatViewModel(
         // kills the one-shot process instead of cancelling anything.
         val alreadyRunning = switchingSession && isSessionRunning(sessionId)
         if (switchingSession) pendingInterrupts.clear()
+        // A side question belongs to the chat it was asked in.
+        if (switchingSession) sideQuestions.dismiss()
         dropNewChatPrompts()
         // The composer is moving to another chat, so a preset chosen for the one it is leaving -
         // which never got a session to record it on - stops applying here.
@@ -1071,6 +1076,7 @@ class ChatViewModel(
         questions.forgetDismissals()
         pullRequestBadges.forgetDismissals()
         pendingInterrupts.clear()
+        sideQuestions.dismiss()
         lastIdleSettledSessionId = null
         _uiState.update {
             it.copy(
@@ -1272,6 +1278,9 @@ class ChatViewModel(
 
     fun hideContextBreakdown() = contextUsage.hideBreakdown()
 
+    /** Closes the side question's sheet, and stops an answer still coming; see [ChatSideQuestions]. */
+    fun dismissSideQuestion() = sideQuestions.dismiss()
+
     /**
      * Has the agent compact the open chat now, from the context window sheet. Not while a turn runs:
      * the compaction is a turn of its own, which the agent would refuse to start beside another. The
@@ -1347,6 +1356,9 @@ class ChatViewModel(
         if (_uiState.value.isRewinding || restorePoints.inFlight) return
         // A subagent's read-only thread takes no prompts; its parent chat does.
         if (_uiState.value.isReadOnly) return
+        // A side question goes to the agent beside the chat, never into it: it neither waits for a
+        // running turn nor interrupts one, and it takes nothing else from the composer.
+        if (fromComposer && held == null && sideQuestions.ask(text)) return
         val normalized = text.trim()
         // Whether this send takes, and afterwards clears, what is in the composer.
         val usesComposer = fromComposer && held == null

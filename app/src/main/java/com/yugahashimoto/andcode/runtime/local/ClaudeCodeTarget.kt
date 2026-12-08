@@ -102,6 +102,7 @@ class ClaudeCodeTarget(
                 diffCapable = true,
                 fileEditing = true,
                 contextBreakdown = true,
+                sideQuestions = true,
             )
         }
 
@@ -575,6 +576,14 @@ class ClaudeCodeTarget(
 
     override suspend fun contextBreakdown(sessionId: String): ContextBreakdown? =
         withContext(Dispatchers.IO) { runtime.contextBreakdown(sessionId) }
+
+    override suspend fun askAside(
+        sessionId: String,
+        question: String,
+    ): String {
+        val record = synchronized(recordsLock) { records[sessionId] } ?: error("Claude Code session not found")
+        return runtime.askAside(sessionId, record.session.directory ?: "/workspace", record.model, question)
+    }
 
     override suspend fun abortSession(sessionId: String): Boolean {
         withContext(Dispatchers.IO) { runtime.interrupt(sessionId) }

@@ -294,6 +294,8 @@ fun ChatHomeScreen(
     onAllowMcpServer: (String) -> Unit = {},
     /** Open, close and "manage MCP servers" for the context window sheet the meter opens. */
     contextActions: ContextBreakdownActions = ContextBreakdownActions(),
+    /** Closes the side question's sheet ([ChatUiState.sideQuestion]). */
+    onDismissSideQuestion: () -> Unit = {},
     /** Gives a chat a new name, from the ⋮ menu: session id, then the name. */
     onRenameChat: (String, String) -> Unit = { _, _ -> },
     /** The projects a new chat can start in, for the switcher under the title. */
@@ -314,6 +316,11 @@ fun ChatHomeScreen(
                 // Offered only where the agent compacts on request, and not while a turn runs.
                 onCompact = contextActions.onCompact.takeIf { state.compactAvailable && !state.isRunning },
             ),
+    )
+    SideQuestionSheet(
+        sideQuestion = state.sideQuestion?.takeIf { it.sessionId == state.sessionId },
+        agentName = state.backendName,
+        onDismiss = onDismissSideQuestion,
     )
     // Saved state, not plain remember: the Activity is recreated on rotation and other
     // configuration changes, and a remembered field would come back empty. The TextFieldValue
@@ -1197,6 +1204,7 @@ fun ChatHomeScreen(
                         slashCommands = state.slashCommands,
                         slashSkills = state.slashSkills,
                         savedPrompts = savedPrompts,
+                        sideQuestions = state.sideQuestionsAvailable && state.sessionId != null,
                         onSlashCommandSelect = { suggestion ->
                             // A saved prompt expands to its text, left in the composer to send or tweak.
                             // One that takes arguments ($ARGUMENTS, $1...) completes to its command instead,

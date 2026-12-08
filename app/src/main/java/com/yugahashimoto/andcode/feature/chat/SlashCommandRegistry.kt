@@ -6,7 +6,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeCommand
 import com.yugahashimoto.andcode.core.api.OpenCodeSkill
 import com.yugahashimoto.andcode.data.settings.SavedPrompt
 
-enum class SlashAction { NEW_CHAT, CLEAR, MODEL, AGENT, ATTACH, HELP }
+enum class SlashAction { NEW_CHAT, CLEAR, MODEL, AGENT, ATTACH, HELP, SIDE_QUESTION }
 
 data class SlashCommand(
     val name: String,
@@ -64,6 +64,7 @@ object SlashCommandRegistry {
             SlashCommand("/agent", R.string.slash_desc_agent, SlashAction.AGENT),
             SlashCommand("/attach", R.string.slash_desc_attach, SlashAction.ATTACH),
             SlashCommand("/help", R.string.slash_desc_help, SlashAction.HELP),
+            SlashCommand(ChatSideQuestions.COMMAND, R.string.slash_desc_btw, SlashAction.SIDE_QUESTION),
         )
 
     val builtInCommandNames: Set<String> = commands.map { it.name }.toSet()
@@ -106,19 +107,26 @@ object SlashCommandRegistry {
 
     /**
      * Builds the popup list: app commands first, then the user's saved prompts, then the backend's
-     * commands and skills, filtering everything by what the user has typed so far.
+     * commands and skills, filtering everything by what the user has typed so far. `/btw` is listed
+     * only where a side question can be asked ([sideQuestions]), and not where the backend has a
+     * `/btw` of its own.
      */
     fun suggestions(
         query: String,
         backendCommands: List<OpenCodeCommand>,
         backendSkills: List<OpenCodeSkill>,
         savedPrompts: List<SavedPrompt> = emptyList(),
+        sideQuestions: Boolean = false,
     ): List<SlashSuggestion> {
         val trimmed = query.trim()
 
         fun matches(name: String): Boolean = trimmed.isEmpty() || name.startsWith(trimmed, ignoreCase = true)
 
-        val app = commands.filter { matches(it.name) }.map(SlashSuggestion::App)
+        val offersSideQuestions = sideQuestions && backendCommands.none { "/${it.name}" == ChatSideQuestions.COMMAND }
+        val app =
+            commands
+                .filter { matches(it.name) && (it.action != SlashAction.SIDE_QUESTION || offersSideQuestions) }
+                .map(SlashSuggestion::App)
         val saved =
             savedPrompts
                 .filter { it.command != "/" && it.command !in builtInCommandNames && matches(it.command) }

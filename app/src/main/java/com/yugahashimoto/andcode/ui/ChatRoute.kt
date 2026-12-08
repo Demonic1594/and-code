@@ -197,6 +197,7 @@ internal fun ChatRoute(
             // No runtime given: the lifecycle looks the chat's owner up, so a runtime switched while
             // the dialog was open cannot pair this chat with another agent.
             onRenameChat = { id, title -> actions.onRenameChat(id, null, title) },
+            onDismissSideQuestion = chatViewModel::dismissSideQuestion,
             findRequest = waiting.findRequest,
             onFindRequestConsumed = waiting.clearFindRequest,
             state = chatState,

@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -1112,51 +1113,113 @@ class ClaudeCodeRuntime(
     /**
      * One `claude --print` call in the sandbox on the fastest model, with its system prompt replaced
      * and no tools or MCP servers: none of Claude Code's agent setup is needed, which cuts the call
-     * from the full agent prompt plus every MCP tool schema to a few hundred tokens. Arguments are
-     * passed directly rather than through a shell, so the text needs no quoting. Returns the output
-     * of a successful call, or null.
+     * from the full agent prompt plus every MCP tool schema to a few hundred tokens. Returns the
+     * output of a successful call, or null.
      */
     private fun askOnce(
         systemPrompt: String,
         instruction: String,
         timeoutSeconds: Long,
-    ): String? {
-        val runtime = installedRuntimeProvider()?.takeIf { ClaudeCodeInstaller.isInstalledIn(it.rootfs) } ?: return null
-        val process =
-            runCatching {
-                ProcessBuilder(
-                    ClaudeSandboxLauncher.command(
-                        runtime = runtime,
-                        workspaceHostDir = File(runtimeDirectory, "workspace").apply { mkdirs() },
-                        workingDirectory = "/workspace",
-                        arguments =
-                            listOf(
-                                "--print",
-                                "--model",
-                                "haiku",
-                                "--tools",
-                                "",
-                                "--strict-mcp-config",
-                                "--system-prompt",
-                                systemPrompt,
-                                instruction,
-                            ),
-                        pty = false,
+    ): String? =
+        printOnce(
+            arguments =
+                listOf(
+                    "--print",
+                    "--model",
+                    "haiku",
+                    "--tools",
+                    "",
+                    "--strict-mcp-config",
+                    "--system-prompt",
+                    systemPrompt,
+                    instruction,
+                ),
+            workingDirectory = "/workspace",
+            timeoutSeconds = timeoutSeconds,
+        ).getOrNull()
+
+    /**
+     * Answers [question] about [sessionId]'s conversation without adding to it, as Claude Code's own
+     * `/btw` does: a one-off `claude --print` resumes a fork of the chat's conversation that is never
+     * saved, with no tools and no MCP servers, so it can only answer from what the chat already holds
+     * ([claudeSideQuestionArguments]). It runs beside the chat's own process, which goes on with its
+     * turn. Claude Code keeps conversations by folder, so it runs in the chat's [directory], and on
+     * the chat's [model]. A chat that has not run yet has nothing to fork and is asked fresh.
+     * Cancelling the caller ends the call.
+     */
+    suspend fun askAside(
+        sessionId: String,
+        directory: String,
+        model: String?,
+        question: String,
+    ): String {
+        val resumeId = synchronized(this) { resumeIds[sessionId] ?: sessionId.takeIf { messageStore.list(it).isNotEmpty() } }
+        val arguments = claudeSideQuestionArguments(resumeId, ClaudeModels.cliModel(model), question)
+        return runInterruptible(Dispatchers.IO) {
+            printOnce(arguments, directory.ifBlank { "/workspace" }, SIDE_QUESTION_TIMEOUT_SECONDS)
+        }.getOrThrow()
+    }
+
+    /**
+     * One `claude` call in the sandbox with [arguments], run from [workingDirectory], and its output
+     * once it exits successfully. Arguments are passed directly rather than through a shell, so the
+     * text needs no quoting. A failure carries the last line Claude Code printed on its way out, when
+     * it printed one. A call that outlives [timeoutSeconds], or whose thread is interrupted (the
+     * coroutine waiting on it was cancelled), has its process tree ended.
+     */
+    private fun printOnce(
+        arguments: List<String>,
+        workingDirectory: String,
+        timeoutSeconds: Long,
+    ): Result<String> {
+        val runtime =
+            installedRuntimeProvider()?.takeIf { ClaudeCodeInstaller.isInstalledIn(it.rootfs) }
+                ?: return Result.failure(IllegalStateException(messages.runtimeMissing))
+        // To a file, not a pipe nobody reads: a pipe that fills up stalls the CLI until the time limit.
+        val errorLog =
+            runCatching { File.createTempFile("claude-print-", ".log", File(runtimeDirectory, "logs").apply { mkdirs() }) }
+                .getOrElse { return Result.failure(it) }
+        return try {
+            val process = runCatching { startPrint(runtime, arguments, workingDirectory, errorLog) }.getOrElse { return Result.failure(it) }
+            awaitPrint(process, errorLog, timeoutSeconds)
+        } finally {
+            errorLog.delete()
+        }
+    }
+
+    private fun startPrint(
+        runtime: LocalRuntimeInstaller.InstalledRuntime,
+        arguments: List<String>,
+        workingDirectory: String,
+        errorLog: File,
+    ): Process =
+        ProcessBuilder(
+            ClaudeSandboxLauncher.command(
+                runtime = runtime,
+                workspaceHostDir = File(runtimeDirectory, "workspace").apply { mkdirs() },
+                workingDirectory = workingDirectory,
+                arguments = arguments,
+                pty = false,
+            ),
+        ).directory(runtimeDirectory)
+            .redirectError(ProcessBuilder.Redirect.to(errorLog))
+            .apply {
+                environment().clear()
+                environment().putAll(
+                    ClaudeSandboxLauncher.environment(
+                        runtime,
+                        File(runtimeDirectory, "proot-tmp").apply { mkdirs() },
+                        githubToken(),
                     ),
-                ).directory(runtimeDirectory)
-                    .redirectErrorStream(false)
-                    .apply {
-                        environment().clear()
-                        environment().putAll(
-                            ClaudeSandboxLauncher.environment(
-                                runtime,
-                                File(runtimeDirectory, "proot-tmp").apply { mkdirs() },
-                                githubToken(),
-                            ),
-                        )
-                    }
-                    .start()
-            }.getOrNull() ?: return null
+                )
+            }
+            .start()
+
+    private fun awaitPrint(
+        process: Process,
+        errorLog: File,
+        timeoutSeconds: Long,
+    ): Result<String> {
         // Read on its own thread: reading to the end blocks until the process exits, so waiting here
         // is what lets the time limit end a call that hangs (offline, or waiting on a sign-in).
         var output: String? = null
@@ -1167,14 +1230,23 @@ class ClaudeCodeRuntime(
                 isDaemon = true
                 start()
             }
-        if (!process.waitFor(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)) {
-            endProcessTree(process)
-            reader.join(READER_JOIN_MILLIS)
-            return null
-        }
+        val finished =
+            try {
+                process.waitFor(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)
+            } catch (interrupted: InterruptedException) {
+                endProcessTree(process)
+                throw interrupted
+            }
+        if (!finished) endProcessTree(process)
         reader.join(READER_JOIN_MILLIS)
-        return output.takeIf { process.exitValue() == 0 }
+        if (finished && process.exitValue() == 0) return Result.success(output.orEmpty())
+        val detail = if (finished) lastLine(runCatching { errorLog.readText() }.getOrNull()) ?: lastLine(output) else null
+        return Result.failure(IllegalStateException(detail?.let { signInHintFor(it) ?: it }))
     }
+
+    /** The CLI's own "please run /login", which the app cannot honour, as the sign-in hint it shows instead. */
+    private fun signInHintFor(detail: String): String? =
+        messages.notSignedIn.takeIf { "/login" in detail || detail.startsWith("Failed to authenticate") }
 
     /**
      * Runs [script] in the sandbox with the workspace mounted, and returns its output.
@@ -1386,6 +1458,9 @@ class ClaudeCodeRuntime(
         /** A diff takes longer to read than a first message, on a phone's network. */
         const val COMMIT_MESSAGE_TIMEOUT_SECONDS = 90L
 
+        /** The chat's own model reads the whole conversation before it answers. */
+        const val SIDE_QUESTION_TIMEOUT_SECONDS = 180L
+
         /** How long the reader may take to hand over what the ended process wrote. */
         private const val READER_JOIN_MILLIS = 5_000L
         const val WORKSPACE_COMMAND_TIMEOUT_SECONDS = 60L
@@ -1398,6 +1473,56 @@ class ClaudeCodeRuntime(
         const val BRIDGE_POLL_INTERVAL_MILLIS = 250L
     }
 }
+
+/**
+ * What a side question's model is told on top of Claude Code's own system prompt: the reply is not a
+ * step of the task, and it has no tools to take one with.
+ */
+internal const val SIDE_QUESTION_PROMPT =
+    "The user is asking a side question while you work on the task in this conversation. Answer it " +
+        "directly and briefly from what the conversation already holds. You have no tools in this " +
+        "reply: do not offer to run commands, read files or make changes, and do not carry on with " +
+        "the task. If the conversation does not hold the answer, say so."
+
+/**
+ * The arguments of a side question: `--fork-session` resumes a copy of the chat's conversation
+ * [resumeId] under a new id, and `--no-session-persistence` keeps even that copy off the disk, so
+ * the chat's own transcript is never touched. No tools and no MCP servers, so the question can be
+ * answered but nothing can be done. [model] is the CLI's name for the chat's model; null leaves the
+ * CLI's default. The question comes after `--`, so one that starts with a dash is not read as an
+ * option.
+ */
+internal fun claudeSideQuestionArguments(
+    resumeId: String?,
+    model: String?,
+    question: String,
+): List<String> =
+    buildList {
+        add("--print")
+        if (resumeId != null) {
+            add("--resume")
+            add(resumeId)
+            add("--fork-session")
+        }
+        add("--no-session-persistence")
+        add("--tools")
+        add("")
+        add("--strict-mcp-config")
+        model?.let {
+            add("--model")
+            add(it)
+        }
+        add("--append-system-prompt")
+        add(SIDE_QUESTION_PROMPT)
+        add("--")
+        add(question)
+    }
+
+/** The last line of [text] with something on it, at most [SIDE_DETAIL_LIMIT] characters. */
+private fun lastLine(text: String?): String? =
+    text?.lineSequence()?.map(String::trim)?.lastOrNull(String::isNotEmpty)?.take(SIDE_DETAIL_LIMIT)
+
+private const val SIDE_DETAIL_LIMIT = 300
 
 /** Streams a subagent's own text and thinking with its `parent_tool_use_id` set. */
 internal const val FORWARD_SUBAGENT_TEXT = "--forward-subagent-text"
