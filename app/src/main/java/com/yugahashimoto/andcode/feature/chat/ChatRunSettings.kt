@@ -87,6 +87,9 @@ internal class RunSettings(
     val selectedSystemPromptId: String?,
     val ultracodeAvailable: Boolean = false,
     val ultracodeEnabled: Boolean = false,
+    /** A new chat in a git project on this device can start in its own worktree; see [ChatUiState.worktreeAvailable]. */
+    val worktreeAvailable: Boolean = false,
+    val worktreeEnabled: Boolean = false,
 ) {
     /**
      * True when a run setting beyond the runtime's plain defaults is in effect - a thinking level,
@@ -100,6 +103,7 @@ internal class RunSettings(
                 (fastModeAvailable && fastModeEnabled) ||
                 (ultracodeAvailable && ultracodeEnabled) ||
                 (supportsAutoAccept && permissionMode == null && autoAccept) ||
+                (worktreeAvailable && worktreeEnabled) ||
                 systemPromptPresets.any { it.id == selectedSystemPromptId }
 }
 
@@ -119,6 +123,7 @@ internal class RunSettingsActions(
     val onToggleFastMode: (Boolean) -> Unit,
     val onSelectSystemPrompt: (String?) -> Unit,
     val onToggleUltracode: (Boolean) -> Unit = {},
+    val onToggleWorktree: (Boolean) -> Unit = {},
 )
 
 /**
@@ -298,6 +303,19 @@ internal fun RunSettingsSheet(
                     checked = settings.ultracodeEnabled,
                     onCheckedChange = actions.onToggleUltracode,
                     testTag = "chat-ultracode",
+                )
+            }
+
+            // Only before the first message: that message creates the chat, and the worktree with
+            // it, so a chat that already has a folder cannot move into one.
+            if (settings.worktreeAvailable) {
+                SectionDivider()
+                ToggleRow(
+                    label = stringResource(R.string.run_settings_worktree),
+                    description = stringResource(R.string.run_settings_worktree_description),
+                    checked = settings.worktreeEnabled,
+                    onCheckedChange = actions.onToggleWorktree,
+                    testTag = "chat-worktree",
                 )
             }
 

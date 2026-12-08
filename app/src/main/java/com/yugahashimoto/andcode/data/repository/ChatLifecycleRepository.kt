@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.data.repository
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
+import com.yugahashimoto.andcode.runtime.RuntimeType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -34,6 +35,15 @@ data class ChatActionResult(
     val failed: Map<String, String> = emptyMap(),
 )
 
+/**
+ * The folder a deleted chat worked in on this device, and the runtime that owned the chat, for what
+ * the app made there and may have to clean up (the chat's own worktree).
+ */
+data class LocalChatFolder(
+    val directory: String,
+    val owner: RuntimeTarget,
+)
+
 /** Which action a [ChatActionResult] reports, for the message shown afterwards. */
 enum class ChatAction { DELETE, ARCHIVE, RESTORE, RENAME }
 
@@ -47,8 +57,8 @@ data class ChatActionReport(
  *
  * Each call goes to the runtime that owns the chat (from [ownerOf], or every runtime when that is
  * unknown), reports per chat whether it worked, and on a delete also clears what the app itself
- * kept about the chat ([forgetLocally]: pin, draft, unread mark), so nothing of a deleted chat is
- * left behind.
+ * kept about the chat ([forgetLocally]: pin, draft, unread mark, the chat's own worktree), so
+ * nothing of a deleted chat is left behind.
  *
  * A delete from the drawer is not sent at once: [scheduleDelete] hides the chats ([pendingDeletion])
  * for [undoWindowMillis] first, so the snackbar's Undo can take it back. Only after that does the
@@ -59,11 +69,18 @@ class ChatLifecycleRepository(
     private val targets: () -> List<RuntimeTarget>,
     private val ownerOf: (String) -> String?,
     private val scope: CoroutineScope,
-    private val forgetLocally: (String) -> Unit,
+    /** Given each deleted chat and, for one on this device, its folder and runtime; must not block. */
+    private val forgetLocally: (sessionId: String, folder: LocalChatFolder?) -> Unit,
     private val onRestored: (String) -> Unit = {},
     private val onArchived: (String) -> Unit = {},
     private val onChatsChanged: () -> Unit = {},
     private val undoWindowMillis: Long = UNDO_WINDOW_MILLIS,
+    /**
+     * The folder a chat in the chat lists works in, for what the app made there and may have to
+     * clean up (a chat's own worktree). Read before the delete is sent: the lists can drop the chat
+     * as soon as its runtime reports it gone, and the folder with it.
+     */
+    private val directoryOf: (String) -> String? = { null },
 ) {
     private val mutablePendingDeletion = MutableStateFlow<Set<String>>(emptySet())
 
@@ -112,12 +129,33 @@ class ChatLifecycleRepository(
 
     /**
      * Deletes each chat on its runtime right away. The map's values name the owning runtime when the
-     * caller knows it (the Archive screen does); null looks it up via [ownerOf].
+     * caller knows it (the Archive screen does); null looks it up via [ownerOf]. [folders] gives the
+     * folder of a chat the caller already has, which an archived chat needs: it is in no chat list,
+     * so [directoryOf] cannot find it.
      */
-    suspend fun deleteNow(chats: Map<String, String?>): ChatActionResult {
+    suspend fun deleteNow(
+        chats: Map<String, String?>,
+        folders: Map<String, String?> = emptyMap(),
+    ): ChatActionResult {
+        val localFolders = chats.mapValues { (id, runtimeId) -> folderOnThisDevice(id, runtimeId, folders[id]) }
         val result = runOnOwners(chats) { target, id -> target.deleteSession(id) }
-        result.succeeded.forEach(forgetLocally)
+        result.succeeded.forEach { id -> forgetLocally(id, localFolders[id]) }
         return report(ChatAction.DELETE, result)
+    }
+
+    /**
+     * Only a chat on this device can have a folder the app made: a remote server's paths name
+     * folders on that machine, which a cleanup here must never mistake for its own.
+     */
+    private fun folderOnThisDevice(
+        sessionId: String,
+        runtimeId: String?,
+        known: String?,
+    ): LocalChatFolder? {
+        val ownerId = runtimeId ?: ownerOf(sessionId)
+        val owner = targets().firstOrNull { it.id == ownerId && it.type == RuntimeType.LOCAL } ?: return null
+        val directory = (known ?: directoryOf(sessionId))?.takeIf(String::isNotBlank) ?: return null
+        return LocalChatFolder(directory, owner)
     }
 
     suspend fun archive(chats: Map<String, String?>): ChatActionResult {

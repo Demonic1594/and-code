@@ -278,6 +278,7 @@ internal fun ChatRoute(
             onSelectVariant = chatViewModel::selectVariant,
             onToggleFastMode = chatViewModel::setFastMode,
             onToggleUltracode = chatViewModel::setUltracode,
+            onToggleWorktree = chatViewModel::setWorktreeEnabled,
             onAttach = actions.onAttach,
             onRemoveAttachment = chatViewModel::removeAttachment,
             onImageAttachment = { bitmap ->

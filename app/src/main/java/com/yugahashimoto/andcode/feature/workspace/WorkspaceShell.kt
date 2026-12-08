@@ -146,7 +146,7 @@ class WorkspaceShell(
          * and a save's temp file. `:/` makes the add cover the whole repository, as a bare `-A` does,
          * even when the workspace is a subfolder of it.
          */
-        private const val COMMIT_PATHSPEC = "':/' ':(exclude,glob)**/.andcode-attachments/**' ':(exclude,glob)**/*.andcode-save'"
+        internal const val COMMIT_PATHSPEC = "':/' ':(exclude,glob)**/.andcode-attachments/**' ':(exclude,glob)**/*.andcode-save'"
 
         /** POSIX single-quoting: safe for any text, including quotes and newlines. */
         internal fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"

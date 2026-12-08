@@ -152,6 +152,8 @@ fun ChatHomeScreen(
     onToggleFastMode: (Boolean) -> Unit = {},
     /** Turns Claude Code's ultracode on or off; offered only while [ChatUiState.ultracodeAvailable]. */
     onToggleUltracode: (Boolean) -> Unit = {},
+    /** Starts the new chat in its own worktree or not; offered only while [ChatUiState.worktreeAvailable]. */
+    onToggleWorktree: (Boolean) -> Unit = {},
     attachments: List<PromptAttachment> = emptyList(),
     onAttach: () -> Unit = {},
     onRemoveAttachment: (Int) -> Unit = {},
@@ -663,6 +665,7 @@ fun ChatHomeScreen(
                             selectedWorkspacePath = state.selectedWorkspacePath,
                             canSwitchProject = state.sessionId == null && workspaces.size > 1,
                             onSelectWorkspace = onSelectWorkspace,
+                            isWorktree = isWorktreeChat(state),
                         )
                     },
                     navigationIcon = {
@@ -1162,6 +1165,9 @@ fun ChatHomeScreen(
                         ultracodeAvailable = state.ultracodeAvailable,
                         ultracodeEnabled = state.ultracodeEnabled,
                         onToggleUltracode = onToggleUltracode,
+                        worktreeAvailable = state.worktreeAvailable && state.sessionId == null,
+                        worktreeEnabled = state.worktreeEnabled,
+                        onToggleWorktree = onToggleWorktree,
                         attachments = state.attachments,
                         onAttach = onAttach,
                         onRemoveAttachment = onRemoveAttachment,

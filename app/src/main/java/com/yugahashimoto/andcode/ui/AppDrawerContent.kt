@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.api.PullRequestStatus
 import com.yugahashimoto.andcode.feature.chat.RenameChatDialog
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
 import com.yugahashimoto.andcode.ui.components.HapticEvent
@@ -81,8 +82,13 @@ data class DrawerAgent(
     val agent: LocalAgent,
 )
 
+// A chat in its own worktree is grouped with the other chats of its project.
 private fun DrawerRecentSession.projectKey(): String =
-    directory?.trimEnd('/')?.takeIf { it.isNotBlank() && it != "/root" && it != "/workspace" }.orEmpty()
+    directory
+        ?.let(ChatWorktreePaths::projectOrSelf)
+        ?.trimEnd('/')
+        ?.takeIf { it.isNotBlank() && it != "/root" && it != "/workspace" }
+        .orEmpty()
 
 private fun DrawerRecentSession.projectLabel(defaultLabel: String): String =
     projectKey().substringAfterLast('/').takeIf { it.isNotBlank() } ?: defaultLabel

@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import com.yugahashimoto.andcode.feature.workspace.WorkspaceFolders
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
 import com.yugahashimoto.andcode.ui.components.SessionStatus
@@ -57,10 +59,18 @@ internal fun resolveChatProjectLabel(
         } else {
             state.selectedWorkspacePath?.takeIf { it.isNotBlank() }
         } ?: return null
-    val normalized = WorkspaceFolders.normalize(activePath)
+    // A chat in its own worktree names its project, then the worktree: the folder alone ("fix-login-x7k2")
+    // would not say which project it is a copy of.
+    val worktreeName = ChatWorktreePaths.nameOf(activePath)
+    val normalized = WorkspaceFolders.normalize(ChatWorktreePaths.projectOrSelf(activePath))
     val matched = workspaces.firstOrNull { WorkspaceFolders.normalize(it.path) == normalized }
-    return matched?.name?.takeIf { it.isNotBlank() } ?: WorkspaceFolders.displayName(normalized)
+    val projectName = matched?.name?.takeIf { it.isNotBlank() } ?: WorkspaceFolders.displayName(normalized)
+    return if (worktreeName != null) "$projectName/$worktreeName" else projectName
 }
+
+/** Whether the open chat works in its own worktree, for the branch icon beside its project. */
+internal fun isWorktreeChat(state: ChatUiState): Boolean =
+    state.sessionId != null && state.sessionDirectory?.let(ChatWorktreePaths::projectOf) != null
 
 /**
  * Whether the chat's run needs the user, is working, or is idle, for the dot in the top bar. An
@@ -88,6 +98,7 @@ internal fun ChatTopBarTitle(
     selectedWorkspacePath: String?,
     canSwitchProject: Boolean,
     onSelectWorkspace: (String) -> Unit,
+    isWorktree: Boolean = false,
 ) {
     Column {
         Text(
@@ -130,6 +141,7 @@ internal fun ChatTopBarTitle(
                         selectedWorkspacePath = selectedWorkspacePath,
                         canSwitchProject = canSwitchProject,
                         onSelectWorkspace = onSelectWorkspace,
+                        isWorktree = isWorktree,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                 }
@@ -146,6 +158,7 @@ private fun ChatProjectLabel(
     canSwitchProject: Boolean,
     onSelectWorkspace: (String) -> Unit,
     modifier: Modifier = Modifier,
+    isWorktree: Boolean = false,
 ) {
     var projectMenuExpanded by remember { mutableStateOf(false) }
     LaunchedEffect(canSwitchProject) {
@@ -168,8 +181,8 @@ private fun ChatProjectLabel(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(
-                imageVector = Icons.Default.Folder,
-                contentDescription = stringResource(R.string.cd_folder),
+                imageVector = if (isWorktree) Icons.Outlined.AccountTree else Icons.Default.Folder,
+                contentDescription = stringResource(if (isWorktree) R.string.cd_worktree else R.string.cd_folder),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(12.dp),
             )

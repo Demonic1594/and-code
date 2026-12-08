@@ -759,6 +759,7 @@
     <string name="subagent_parent_untitled">主会话</string>
     <!-- Content descriptions -->
     <string name="cd_folder">文件夹</string>
+    <string name="cd_worktree">工作树</string>
     <string name="cd_expand_dropdown">展开下拉菜单</string>
     <string name="cd_expand_collapse">展开或折叠</string>
     <string name="cd_search">搜索</string>
@@ -1899,6 +1900,7 @@
     <string name="restore_files_banner_body">消息没有变化。“撤销”会将文件恢复为原来的样子。</string>
     <string name="restore_files_keep">保留</string>
     <string name="restore_files_failed">无法恢复这些文件。</string>
+    <string name="chat_worktree_failed">无法创建聊天的工作树：%1$s</string>
     <string name="restore_files_refused">未做任何更改：恢复会覆盖快照不保存的 %1$s。请先将其移到别处，然后重试。</string>
     <string name="restore_files_refused_unknown">未做任何更改：恢复会覆盖一个快照不保存的文件。</string>
     <string name="chat_menu_open_github">在 GitHub 上打开</string>
@@ -1937,6 +1939,8 @@
     <string name="cd_share_server_live">端口 %1$d 已共享</string>
     <string name="run_settings_ultracode">Ultracode</string>
     <string name="run_settings_ultracode_description">Claude 会规划工作，并用多个智能体来执行。更周密，但速度更慢，也会更快用完你的额度。从你的下一条普通消息开始生效；接下来发送的斜杠命令或技能仍使用之前的设置。</string>
+    <string name="run_settings_worktree">独立工作树</string>
+    <string name="run_settings_worktree_description">在项目副本的独立分支（andcode/…）上开始此聊天，因此不会改动其他聊天正在处理的文件。删除聊天时，如果副本中没有未提交的更改，副本也会一并删除。</string>
     <string name="chat_retry_attempt_of">正在自动重试 · 第 %1$d 次（共 %2$d 次）</string>
     <string name="chat_retry_reason_rate_limited">模型提供商正在对此账户限速。</string>
     <string name="chat_retry_reason_overloaded">模型过载。</string>

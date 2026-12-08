@@ -29,6 +29,7 @@ import com.yugahashimoto.andcode.data.repository.AgentCatalogCache
 import com.yugahashimoto.andcode.data.repository.AndroidRuntimeActivityMessages
 import com.yugahashimoto.andcode.data.repository.AndroidRuntimeCatalogMessages
 import com.yugahashimoto.andcode.data.repository.ChatLifecycleRepository
+import com.yugahashimoto.andcode.data.repository.LocalChatFolder
 import com.yugahashimoto.andcode.data.repository.MessageSearchRepository
 import com.yugahashimoto.andcode.data.repository.PriceCatalogRepository
 import com.yugahashimoto.andcode.data.repository.ProviderCatalogCache
@@ -61,6 +62,8 @@ import com.yugahashimoto.andcode.feature.settings.AppAgentSettingsStore
 import com.yugahashimoto.andcode.feature.support.GitHubStarCoordinator
 import com.yugahashimoto.andcode.feature.support.GitHubStarService
 import com.yugahashimoto.andcode.feature.wakeword.VoskModelStore
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktrees
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.LocalRuntimeStatus
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
@@ -261,6 +264,11 @@ class AndCodeApplication : Application() {
 
     lateinit var commandRunner: LocalRuntimeCommandRunner
         private set
+
+    /** Makes and removes the git worktrees chats can start in; see [ChatWorktrees]. */
+    val chatWorktrees: ChatWorktrees by lazy {
+        ChatWorktrees { command, timeout -> commandRunner.runShell(command, timeout) }
+    }
 
     /**
      * Restore points for agents without checkpoints of their own. One for the whole app, so its lock
@@ -836,16 +844,19 @@ class AndCodeApplication : Application() {
                 targets = { runtimeRegistry.targets.value },
                 ownerOf = { id -> catalogRepository.allSessions.value.firstOrNull { it.session.id == id }?.runtimeId },
                 scope = applicationScope,
-                forgetLocally = { id ->
+                forgetLocally = { id, folder ->
                     preferences.forgetSession(id)
                     drafts.clear(id)
                     activityRepository.markSessionRead(id)
                     messageSearch.forget(id)
+                    folder?.let { removeChatWorktree(id, it) }
                 },
                 onRestored = { id -> preferences.markSessionRestored(id) },
                 // The restore time only matters while a chat is out of the archive.
                 onArchived = { id -> preferences.clearSessionRestored(id) },
                 onChatsChanged = catalogRepository::refreshSessionsOnly,
+                // A worktree the app made goes with its chat; see removeChatWorktree.
+                directoryOf = { id -> catalogRepository.allSessions.value.firstOrNull { it.session.id == id }?.session?.directory },
             )
         SessionAutoArchiver(
             registry = runtimeRegistry,
@@ -1078,6 +1089,26 @@ class AndCodeApplication : Application() {
             localRuntimeController.tryStart()
         }
         return result
+    }
+
+    /**
+     * Deleting a chat that worked in its own worktree removes the worktree too, when nothing in it
+     * is uncommitted: the way Claude Code cleans up a worktree session that changed nothing. One
+     * with work in it stays, for the user to keep or throw away, and so does one another chat of the
+     * same runtime still uses (ChatWorktrees.removeUnlessShared). That runtime is asked now rather
+     * than the cached chat lists read: those still hold chats deleted a moment ago, while a chat
+     * waiting out its Undo is still on the runtime, so its folder stays.
+     */
+    private fun removeChatWorktree(
+        sessionId: String,
+        folder: LocalChatFolder,
+    ) {
+        if (ChatWorktreePaths.projectOf(folder.directory) == null) return
+        applicationScope.launch {
+            chatWorktrees.removeUnlessShared(sessionId, folder.directory) {
+                folder.owner.listSessions() + folder.owner.listArchivedSessions()
+            }
+        }
     }
 
     /**

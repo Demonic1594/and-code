@@ -34,6 +34,27 @@ class RunSettingsTest {
         selectedSystemPromptId = selectedSystemPromptId,
     )
 
+    private fun RunSettings.withWorktree(
+        available: Boolean,
+        enabled: Boolean,
+    ) = RunSettings(
+        agents = agents,
+        selectedAgentId = selectedAgentId,
+        agentsLoading = agentsLoading,
+        permissionMode = permissionMode,
+        supportsAutoAccept = supportsAutoAccept,
+        autoAccept = autoAccept,
+        thinkingOptions = thinkingOptions,
+        selectedThinking = selectedThinking,
+        fastModeAvailable = fastModeAvailable,
+        fastModeEnabled = fastModeEnabled,
+        fastModeDescription = fastModeDescription,
+        systemPromptPresets = systemPromptPresets,
+        selectedSystemPromptId = selectedSystemPromptId,
+        worktreeAvailable = available,
+        worktreeEnabled = enabled,
+    )
+
     private val claudeMode =
         PermissionModeSelection(selectedId = "default", selectedLabelRes = 0, options = emptyList(), onSelect = {})
 
@@ -48,6 +69,7 @@ class RunSettingsTest {
         assertTrue(settings(fastModeAvailable = true, fastModeEnabled = true).hasOverrides)
         assertTrue(settings(autoAccept = true).hasOverrides)
         assertTrue(settings(selectedSystemPromptId = "debug").hasOverrides)
+        assertTrue(settings().withWorktree(available = true, enabled = true).hasOverrides)
     }
 
     @Test
@@ -62,5 +84,7 @@ class RunSettingsTest {
         assertFalse(settings(thinkingOptions = emptyList(), selectedThinking = "high").hasOverrides)
         // A preset id that was deleted in Settings falls back to no preset.
         assertFalse(settings(selectedSystemPromptId = "gone").hasOverrides)
+        // A worktree choice kept from an earlier chat does nothing where git cannot run.
+        assertFalse(settings().withWorktree(available = false, enabled = true).hasOverrides)
     }
 }

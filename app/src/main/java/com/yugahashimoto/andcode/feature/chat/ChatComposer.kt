@@ -126,6 +126,9 @@ internal fun ChatComposer(
     onToggleFastMode: (Boolean) -> Unit,
     ultracodeAvailable: Boolean = false,
     ultracodeEnabled: Boolean = false,
+    worktreeAvailable: Boolean = false,
+    worktreeEnabled: Boolean = false,
+    onToggleWorktree: (Boolean) -> Unit = {},
     onToggleUltracode: (Boolean) -> Unit = {},
     attachments: List<PromptAttachment>,
     onAttach: () -> Unit,
@@ -610,6 +613,8 @@ internal fun ChatComposer(
                 selectedSystemPromptId = selectedSystemPromptId,
                 ultracodeAvailable = ultracodeAvailable,
                 ultracodeEnabled = ultracodeEnabled,
+                worktreeAvailable = worktreeAvailable,
+                worktreeEnabled = worktreeEnabled,
             )
         if (showRunSettings) {
             RunSettingsSheet(
@@ -623,6 +628,7 @@ internal fun ChatComposer(
                         onToggleFastMode = onToggleFastMode,
                         onSelectSystemPrompt = onSelectSystemPrompt,
                         onToggleUltracode = onToggleUltracode,
+                        onToggleWorktree = onToggleWorktree,
                     ),
                 onDismiss = { showRunSettings = false },
             )
