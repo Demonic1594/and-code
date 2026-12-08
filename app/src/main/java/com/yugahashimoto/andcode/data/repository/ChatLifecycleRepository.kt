@@ -35,6 +35,15 @@ data class ChatActionResult(
     val failed: Map<String, String> = emptyMap(),
 )
 
+/**
+ * The folder a deleted chat worked in on this device, and the runtime that owned the chat, for what
+ * the app made there and may have to clean up (the chat's own worktree).
+ */
+data class LocalChatFolder(
+    val directory: String,
+    val owner: RuntimeTarget,
+)
+
 /** Which action a [ChatActionResult] reports, for the message shown afterwards. */
 enum class ChatAction { DELETE, ARCHIVE, RESTORE, RENAME }
 
@@ -60,8 +69,8 @@ class ChatLifecycleRepository(
     private val targets: () -> List<RuntimeTarget>,
     private val ownerOf: (String) -> String?,
     private val scope: CoroutineScope,
-    /** Given each deleted chat and the folder [directoryOf] read for it; must not block. */
-    private val forgetLocally: (sessionId: String, directory: String?) -> Unit,
+    /** Given each deleted chat and, for one on this device, its folder and runtime; must not block. */
+    private val forgetLocally: (sessionId: String, folder: LocalChatFolder?) -> Unit,
     private val onRestored: (String) -> Unit = {},
     private val onArchived: (String) -> Unit = {},
     private val onChatsChanged: () -> Unit = {},
@@ -128,9 +137,9 @@ class ChatLifecycleRepository(
         chats: Map<String, String?>,
         folders: Map<String, String?> = emptyMap(),
     ): ChatActionResult {
-        val directories = chats.mapValues { (id, runtimeId) -> folderOnThisDevice(id, runtimeId, folders[id]) }
+        val localFolders = chats.mapValues { (id, runtimeId) -> folderOnThisDevice(id, runtimeId, folders[id]) }
         val result = runOnOwners(chats) { target, id -> target.deleteSession(id) }
-        result.succeeded.forEach { id -> forgetLocally(id, directories[id]) }
+        result.succeeded.forEach { id -> forgetLocally(id, localFolders[id]) }
         return report(ChatAction.DELETE, result)
     }
 
@@ -142,10 +151,11 @@ class ChatLifecycleRepository(
         sessionId: String,
         runtimeId: String?,
         known: String?,
-    ): String? {
-        val owner = runtimeId ?: ownerOf(sessionId)
-        if (targets().none { it.id == owner && it.type == RuntimeType.LOCAL }) return null
-        return known ?: directoryOf(sessionId)
+    ): LocalChatFolder? {
+        val ownerId = runtimeId ?: ownerOf(sessionId)
+        val owner = targets().firstOrNull { it.id == ownerId && it.type == RuntimeType.LOCAL } ?: return null
+        val directory = (known ?: directoryOf(sessionId))?.takeIf(String::isNotBlank) ?: return null
+        return LocalChatFolder(directory, owner)
     }
 
     suspend fun archive(chats: Map<String, String?>): ChatActionResult {

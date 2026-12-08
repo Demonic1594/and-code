@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.feature.workspace
 
+import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeCommandResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -192,6 +193,55 @@ class ChatWorktreesTest {
         }
 
     @Test
+    fun `a deleted chat's worktree goes when its runtime lists no other chat there`() =
+        runBlocking {
+            val worktree = worktrees.create(repo.path, "alone-nnnn").getOrThrow()
+            val chats = listOf(chat("deleted", worktree.path), chat("other", repo.path), chat("archived", "${repo.path}/sub"))
+
+            assertEquals(ChatWorktreeRemoval.REMOVED, worktrees.removeUnlessShared("deleted", worktree.path) { chats })
+            assertFalse(File(worktree.path).exists())
+        }
+
+    @Test
+    fun `a worktree another chat of the runtime still works in stays`() =
+        runBlocking {
+            val worktree = worktrees.create(repo.path, "forked-pppp").getOrThrow()
+            // A fork works in its parent's folder; the runtime may report it with a trailing slash.
+            val chats = listOf(chat("fork", worktree.path + "/"))
+
+            assertEquals(ChatWorktreeRemoval.IN_USE, worktrees.removeUnlessShared("parent", worktree.path) { chats })
+            assertTrue(File(worktree.path).isDirectory)
+        }
+
+    @Test
+    fun `a worktree stays when its runtime cannot list its chats`() =
+        runBlocking {
+            val worktree = worktrees.create(repo.path, "unknown-qqqq").getOrThrow()
+
+            assertEquals(
+                ChatWorktreeRemoval.IN_USE,
+                worktrees.removeUnlessShared("deleted", worktree.path) { error("not running") },
+            )
+            assertTrue(File(worktree.path).isDirectory)
+        }
+
+    @Test
+    fun `a folder that is no chat worktree is not even asked about`() =
+        runBlocking {
+            var asked = false
+
+            val removal =
+                worktrees.removeUnlessShared("deleted", repo.path) {
+                    asked = true
+                    emptyList()
+                }
+
+            assertEquals(ChatWorktreeRemoval.NOT_REMOVED, removal)
+            assertFalse(asked)
+            assertTrue(commands.isEmpty())
+        }
+
+    @Test
     fun `nothing outside a project's chat worktrees is ever removed`() =
         runBlocking {
             assertEquals(ChatWorktreeRemoval.NOT_REMOVED, worktrees.removeIfClean(repo.path))
@@ -212,6 +262,11 @@ class ChatWorktreesTest {
             assertEquals(ChatWorktreeRemoval.NOT_REMOVED, worktrees.removeIfClean(impostor.path))
             assertTrue(impostor.isDirectory)
         }
+
+    private fun chat(
+        id: String,
+        directory: String,
+    ) = OpenCodeSession(id = id, directory = directory)
 
     private fun git(
         arguments: String,

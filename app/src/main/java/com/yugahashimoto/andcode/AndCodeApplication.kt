@@ -29,6 +29,7 @@ import com.yugahashimoto.andcode.data.repository.AgentCatalogCache
 import com.yugahashimoto.andcode.data.repository.AndroidRuntimeActivityMessages
 import com.yugahashimoto.andcode.data.repository.AndroidRuntimeCatalogMessages
 import com.yugahashimoto.andcode.data.repository.ChatLifecycleRepository
+import com.yugahashimoto.andcode.data.repository.LocalChatFolder
 import com.yugahashimoto.andcode.data.repository.MessageSearchRepository
 import com.yugahashimoto.andcode.data.repository.PriceCatalogRepository
 import com.yugahashimoto.andcode.data.repository.ProviderCatalogCache
@@ -63,12 +64,10 @@ import com.yugahashimoto.andcode.feature.support.GitHubStarService
 import com.yugahashimoto.andcode.feature.wakeword.VoskModelStore
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktrees
-import com.yugahashimoto.andcode.feature.workspace.WorkspaceFolders
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.LocalRuntimeStatus
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
-import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionManager
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
 import com.yugahashimoto.andcode.runtime.local.AgentMcpConfig
@@ -845,12 +844,12 @@ class AndCodeApplication : Application() {
                 targets = { runtimeRegistry.targets.value },
                 ownerOf = { id -> catalogRepository.allSessions.value.firstOrNull { it.session.id == id }?.runtimeId },
                 scope = applicationScope,
-                forgetLocally = { id, directory ->
+                forgetLocally = { id, folder ->
                     preferences.forgetSession(id)
                     drafts.clear(id)
                     activityRepository.markSessionRead(id)
                     messageSearch.forget(id)
-                    directory?.let { removeChatWorktree(id, it) }
+                    folder?.let { removeChatWorktree(id, it) }
                 },
                 onRestored = { id -> preferences.markSessionRestored(id) },
                 // The restore time only matters while a chat is out of the archive.
@@ -1095,28 +1094,20 @@ class AndCodeApplication : Application() {
     /**
      * Deleting a chat that worked in its own worktree removes the worktree too, when nothing in it
      * is uncommitted: the way Claude Code cleans up a worktree session that changed nothing. One
-     * with work in it stays, for the user to keep or throw away (ChatWorktrees.removeIfClean), and so
-     * does one another chat still uses: a fork works in its parent's folder.
+     * with work in it stays, for the user to keep or throw away, and so does one another chat of the
+     * same runtime still uses (ChatWorktrees.removeUnlessShared). That runtime is asked now rather
+     * than the cached chat lists read: those still hold chats deleted a moment ago, while a chat
+     * waiting out its Undo is still on the runtime, so its folder stays.
      */
     private fun removeChatWorktree(
         sessionId: String,
-        directory: String,
+        folder: LocalChatFolder,
     ) {
-        if (ChatWorktreePaths.projectOf(directory) == null) return
+        if (ChatWorktreePaths.projectOf(folder.directory) == null) return
         applicationScope.launch {
-            val folder = WorkspaceFolders.normalize(directory)
-            // Asked of the runtimes on this device now, not read from the cached chat lists: those
-            // still hold chats deleted a moment ago (a chat and its fork deleted together). A chat
-            // waiting out its Undo is still there, so its folder stays. Any runtime that cannot say
-            // leaves the folder too: removing one a chat still uses is the worse mistake.
-            val listed =
-                runtimeRegistry.targets.value
-                    .filter { it.type == RuntimeType.LOCAL }
-                    .map { target -> runCatching { target.listSessions() + target.listArchivedSessions() } }
-            if (listed.any { it.isFailure }) return@launch
-            val shared =
-                listed.flatMap { it.getOrThrow() }.any { it.id != sessionId && it.directory?.let(WorkspaceFolders::normalize) == folder }
-            if (!shared) chatWorktrees.removeIfClean(directory)
+            chatWorktrees.removeUnlessShared(sessionId, folder.directory) {
+                folder.owner.listSessions() + folder.owner.listArchivedSessions()
+            }
         }
     }
 

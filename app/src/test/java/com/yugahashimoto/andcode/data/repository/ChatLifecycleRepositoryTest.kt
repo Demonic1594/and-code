@@ -98,12 +98,16 @@ class ChatLifecycleRepositoryTest {
                         ),
                 )
             val deleted = mutableListOf<Pair<String, String?>>()
+            val owners = mutableSetOf<String?>()
             val lifecycle =
                 ChatLifecycleRepository(
                     targets = { listOf(target) },
                     ownerOf = { "claude" },
                     scope = backgroundScope,
-                    forgetLocally = { id, directory -> deleted += id to directory },
+                    forgetLocally = { id, folder ->
+                        deleted += id to folder?.directory
+                        owners += folder?.owner?.id
+                    },
                     // Read from the runtime's own list, which the delete empties, as the chat lists may.
                     directoryOf = { id -> target.active.firstOrNull { it.id == id }?.directory },
                 )
@@ -115,6 +119,8 @@ class ChatLifecycleRepositoryTest {
                 setOf("a" to "/workspace/app/.andcode/worktrees/fix-ab12", "b" to "/workspace/app"),
                 deleted.toSet(),
             )
+            // The runtime that owned them comes with the folders: the one to ask who still uses one.
+            assertEquals(setOf<String?>("claude"), owners)
         }
 
     @Test
@@ -127,7 +133,7 @@ class ChatLifecycleRepositoryTest {
                     targets = { listOf(target) },
                     ownerOf = { null },
                     scope = backgroundScope,
-                    forgetLocally = { id, directory -> deleted += id to directory },
+                    forgetLocally = { id, folder -> deleted += id to folder?.directory },
                     // An archived chat is in no chat list.
                     directoryOf = { null },
                 )
@@ -147,7 +153,7 @@ class ChatLifecycleRepositoryTest {
                     targets = { listOf(target) },
                     ownerOf = { "server" },
                     scope = backgroundScope,
-                    forgetLocally = { id, directory -> deleted += id to directory },
+                    forgetLocally = { id, folder -> deleted += id to folder?.directory },
                     directoryOf = { "/workspace/app/.andcode/worktrees/fix-ab12" },
                 )
 

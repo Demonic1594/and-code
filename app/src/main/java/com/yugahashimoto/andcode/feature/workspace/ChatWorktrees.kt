@@ -1,7 +1,9 @@
 package com.yugahashimoto.andcode.feature.workspace
 
+import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.feature.workspace.WorkspaceShell.Companion.quote
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeCommandResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,6 +26,12 @@ enum class ChatWorktreeRemoval {
 
     /** Not one of the app's chat worktrees, or git refused; nothing was touched. */
     NOT_REMOVED,
+
+    /**
+     * Another chat still works in the folder (a fork works in its parent's), or which chats do could
+     * not be found out; nothing was touched.
+     */
+    IN_USE,
 }
 
 /**
@@ -176,6 +184,29 @@ class ChatWorktrees(
                 else -> ChatWorktreeRemoval.NOT_REMOVED
             }
         }
+    }
+
+    /**
+     * Removes [path], the worktree of the deleted chat [sessionId], as [removeIfClean] does, unless
+     * another chat still works there: [chatsOfOwner] lists the chats of the runtime that owned the
+     * deleted one, archived ones included, as that runtime has them now. Only that runtime is asked,
+     * because only its forks can share the folder, and one that is not installed elsewhere then holds
+     * nothing up. When the list cannot be had the worktree stays: removing one a chat still uses is
+     * the worse mistake.
+     */
+    suspend fun removeUnlessShared(
+        sessionId: String,
+        path: String,
+        chatsOfOwner: suspend () -> List<OpenCodeSession>,
+    ): ChatWorktreeRemoval {
+        if (ChatWorktreePaths.projectOf(path) == null) return ChatWorktreeRemoval.NOT_REMOVED
+        val chats =
+            runCatching { chatsOfOwner() }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull() ?: return ChatWorktreeRemoval.IN_USE
+        val folder = WorkspaceFolders.normalize(path)
+        val shared = chats.any { it.id != sessionId && it.directory?.let(WorkspaceFolders::normalize) == folder }
+        return if (shared) ChatWorktreeRemoval.IN_USE else removeIfClean(path)
     }
 
     internal companion object {
