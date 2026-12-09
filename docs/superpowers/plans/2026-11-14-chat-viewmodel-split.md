@@ -1,10 +1,10 @@
 # Splitting ChatViewModel.kt (2026-11-14)
 
 Status: **first half done** (steps 1 to 13 below); what is left is listed at the end, where
-transient recovery, the subagent view, held prompts, the stream cache and the turn end are now done
-too, and the send path's two polls are one.
+transient recovery, the subagent view, held prompts, the stream cache, the turn end and session
+opening are now done too, and the send path's two polls are one.
 `ChatViewModel.kt` was 3,985 lines, more than twice the next largest file. The first half took it
-to 2,319; with the features added since, it is 2,349 now.
+to 2,319; with the features added and the pieces moved since, it is 2,268 now.
 Every chat feature lands in it and most PRs conflict there. The Nov 9 checkup
 (`2026-11-09-app-checkup.md`, "Left on purpose") left it until a change needed it; this is that
 change. It is a refactor with no change for the user: the screens keep the same API, the state
@@ -183,10 +183,14 @@ In rough order, least entangled first. Each needs its own review.
    view model and is passed in; the drain order and the restore and rewind gates are as they were
    (#76, #114). It went ahead of session opening, which resets it. The file went from 2,631 lines
    to 2,493.
-4. **Session opening** (`openSession`, `newSession`, about 200 lines). Both reset most of the other
-   pieces. Since 5a and 5b every piece they reset is one call into the helper that holds it, so
-   nothing blocks the move any more; what is left of them is the order of those calls and the
-   loading of the transcript.
+4. **Session opening.** Done in #164: the state each one leaves the chat in (`openingChat` and
+   `startingNewChat`, pure) and loading the transcript (`ChatHistory`) moved to
+   `ChatSessionOpening.kt` (143 lines), with a focused test. `openSession` and `newSession` stay in
+   the view model, for the same reason as `handleEvent` (5b): they reset every other piece, each
+   with one call into the helper that holds it, so what is left of them is the order of those
+   calls, kept as it was. After a load, checking the model against the catalogue, refreshing the
+   context meter and sending the held prompts run in the same order as before, through
+   `onLoaded`. The file went from 2,349 lines to 2,268.
 5. **The stream cache and event handling**, in two steps:
    - **5a. The stream cache.** Done in #161: `streamedParts`, `messageRoles`,
      `transcriptGeneration`, applying a streamed part or delta, adopting the replies on screen after
@@ -220,4 +224,5 @@ In rough order, least entangled first. Each needs its own review.
 `LargeClass` and `TooManyFunctions` stay in the baseline for `ChatViewModel` until most of that is
 done; `LongMethod` and `CyclomaticComplexMethod` for `send` and `sendSlashCommand` go with 7
 (`sendSlashCommand`'s `CyclomaticComplexMethod` already went with the folded poll). `handleEvent`'s
-stay: it remains the dispatcher (5b).
+stay: it remains the dispatcher (5b). `openSession`'s `LongMethod` and `CyclomaticComplexMethod`
+went with 4.
