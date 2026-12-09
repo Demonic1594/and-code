@@ -41,7 +41,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -108,26 +107,6 @@ internal const val RESYNC_AFTER_AWAY_MS = 10_000L
  * warning down and returns to [STALL_CHECK_INTERVAL_MS], and the card's own button probes now.
  */
 internal const val STALL_RECHECK_INTERVAL_MS = 300_000L
-
-private data class QueuedPrompt(
-    val text: String,
-    val attachments: List<PromptAttachment>,
-    val imagePreviews: List<Bitmap>,
-    /**
-     * The chat it was written in; null while that chat is new and has no session yet. Only the open
-     * chat's prompts are sent, so one queued in another chat never lands here.
-     */
-    val sessionId: String?,
-    /** The chat generation it was queued in, so a new chat's prompts follow only that chat's session. */
-    val chatGeneration: Long,
-    /** False for a review from the diff screen, which must not touch the composer when it goes out. */
-    val fromComposer: Boolean = true,
-    /** For a retry, the model and agent its prompt went to; null goes with the picker's. */
-    val model: OpenCodeModelReference? = null,
-    val agent: String? = null,
-    /** Names it for the actions on the queue above the composer. */
-    val id: String = UUID.randomUUID().toString(),
-)
 
 class ChatViewModel(
     private val backend: OpenCodeBackend? = null,
@@ -293,7 +272,7 @@ class ChatViewModel(
     private val transientRecovery = ChatTransientRecovery(backend, viewModelScope, _uiState, ::restoreConnection)
 
     private val restorePoints =
-        RestorePoints(viewModelScope, _uiState, turnSnapshots, restoreFailedMessage, restoreRefusedMessage) { drainHeldPrompts() }
+        RestorePoints(viewModelScope, _uiState, turnSnapshots, restoreFailedMessage, restoreRefusedMessage) { heldPrompts.drainHeld() }
 
     private val rewind =
         ChatRewind(
@@ -302,7 +281,7 @@ class ChatViewModel(
             uiState = _uiState,
             rewindNothingMessage = rewindNothingMessage,
             reportError = { reportError(it) },
-            onSettled = { drainHeldPrompts() },
+            onSettled = { heldPrompts.drainHeld() },
         )
 
     private val messageEdit =
@@ -339,8 +318,17 @@ class ChatViewModel(
      */
     private val pendingInterrupts = mutableSetOf<String>()
 
-    private val messageQueue = MutableStateFlow<List<QueuedPrompt>>(emptyList())
-    private val offlineMessageQueue = MutableStateFlow<List<QueuedPrompt>>(emptyList())
+    // Typed: the restore points drain it and it reads theirs, which the compiler cannot infer round.
+    private val heldPrompts: ChatHeldPrompts =
+        ChatHeldPrompts(
+            scope = viewModelScope,
+            uiState = _uiState,
+            sendBehavior = _sendBehavior,
+            restoreInFlight = { restorePoints.inFlight },
+            // With its own attachments: the composer, where the user may be writing the next message,
+            // is left alone.
+            send = { prompt, sendNow -> send(prompt.text, fromComposer = prompt.fromComposer, sendNow = sendNow, held = prompt) },
+        )
 
     private var eventJob: Job? = null
     private val streamedParts = mutableMapOf<String, LinkedHashMap<String, ChatPart>>()
@@ -422,15 +410,7 @@ class ChatViewModel(
         if (backend != null) {
             // The open chat's held prompts, for the queue above the composer: the queue itself is shared by
             // every chat this view model has shown.
-            viewModelScope.launch {
-                combine(messageQueue, _uiState.map { it.sessionId }.distinctUntilChanged()) { queue, sessionId ->
-                    // An image is in both lists (its preview pairs with it), so only attachments count.
-                    queue.filter { it.sessionId == sessionId }.map { QueuedPromptView(it.id, it.text, it.attachments.size) }
-                }.distinctUntilChanged().collect { held ->
-                    val canInterrupt = (backend as? RuntimeTarget)?.capabilities?.forcesQueue != true
-                    _uiState.update { it.copy(queuedPrompts = held, canSendQueuedNow = canInterrupt) }
-                }
-            }
+            heldPrompts.followOpenChat { (backend as? RuntimeTarget)?.capabilities?.forcesQueue != true }
             viewModelScope.launch {
                 // Only real transitions are reported, so merely opening an idle chat is not
                 // mistaken for a run that just ended.
@@ -815,7 +795,7 @@ class ChatViewModel(
         if (switchingSession) pendingInterrupts.clear()
         // A side question belongs to the chat it was asked in.
         if (switchingSession) sideQuestions.dismiss()
-        dropNewChatPrompts()
+        heldPrompts.dropNewChatPrompts()
         // The composer is moving to another chat, so a preset chosen for the one it is leaving -
         // which never got a session to record it on - stops applying here.
         _uiState.update { it.copy(chatGeneration = it.chatGeneration + 1, draftSystemPrompt = null) }
@@ -894,7 +874,7 @@ class ChatViewModel(
                         // chat's idle handler, so its held prompts go out now that it is reopened:
                         // after the selection above came back from this chat's own transcript, so
                         // a held prompt does not go out under the model of the chat just left.
-                        if (_uiState.value.isConnected && !_uiState.value.isRunning) drainHeldPrompts()
+                        if (_uiState.value.isConnected && !_uiState.value.isRunning) heldPrompts.drainHeld()
                     }
                 }
                 .onFailure { error ->
@@ -979,7 +959,7 @@ class ChatViewModel(
     fun selectSystemPrompt(presetId: String?) = systemPrompt.selectSystemPrompt(presetId)
 
     fun newSession() {
-        dropNewChatPrompts()
+        heldPrompts.dropNewChatPrompts()
         streamedParts.clear()
         transcriptGeneration++
         messageRoles.clear()
@@ -1114,16 +1094,6 @@ class ChatViewModel(
 
     /** Takes a rewind back: the files return to how the chat left them, and so do the messages. */
     fun undoRewind() = rewind.undoRewind()
-
-    /** Sends what queued up while a rewind or file restore was landing, now that things are settled. */
-    private fun drainHeldPrompts() {
-        val state = _uiState.value
-        if (state.isConnected && offlineMessageQueue.value.any { it.sessionId == state.sessionId }) {
-            drainOfflineQueue()
-        } else if (!state.isRunning) {
-            drainQueue()
-        }
-    }
 
     /**
      * Forks the active session into a new chat that ends with [messageId], and opens it.
@@ -1333,19 +1303,18 @@ class ChatViewModel(
         }
 
         if (!_uiState.value.isConnected) {
-            offlineMessageQueue.update {
-                it +
-                    QueuedPrompt(
-                        outgoingText,
-                        modelAttachments,
-                        pendingPreviews,
-                        _uiState.value.sessionId,
-                        _uiState.value.chatGeneration,
-                        fromComposer,
-                        model = held?.model,
-                        agent = held?.agent,
-                    )
-            }
+            heldPrompts.holdOffline(
+                QueuedPrompt(
+                    outgoingText,
+                    modelAttachments,
+                    pendingPreviews,
+                    _uiState.value.sessionId,
+                    _uiState.value.chatGeneration,
+                    fromComposer,
+                    model = held?.model,
+                    agent = held?.agent,
+                ),
+            )
             val userMessage =
                 ChatMessage(
                     isUser = true,
@@ -1373,20 +1342,19 @@ class ChatViewModel(
         // it - interrupting there kills the in-flight one-shot process instead of cancelling a
         // request, which surfaced as a crash. See RuntimeCapabilities.forcesQueue.
         val mustQueue = (currentBackend as? RuntimeTarget)?.capabilities?.forcesQueue == true
-        if (holdsForRunningTurn(queues = mustQueue || !fromComposer, sendNow = sendNow)) {
-            messageQueue.update {
-                it +
-                    QueuedPrompt(
-                        outgoingText,
-                        modelAttachments,
-                        pendingPreviews,
-                        _uiState.value.sessionId,
-                        _uiState.value.chatGeneration,
-                        fromComposer,
-                        model = held?.model,
-                        agent = held?.agent,
-                    )
-            }
+        if (heldPrompts.holdsForRunningTurn(queues = mustQueue || !fromComposer, sendNow = sendNow)) {
+            heldPrompts.hold(
+                QueuedPrompt(
+                    outgoingText,
+                    modelAttachments,
+                    pendingPreviews,
+                    _uiState.value.sessionId,
+                    _uiState.value.chatGeneration,
+                    fromComposer,
+                    model = held?.model,
+                    agent = held?.agent,
+                ),
+            )
             if (usesComposer) _uiState.update { it.copy(attachments = emptyList(), imagePreviews = emptyList()) }
             return
         }
@@ -1597,7 +1565,7 @@ class ChatViewModel(
                             // The idle handler is the usual drainer, but this settle bypassed
                             // it; without draining here, a queued prompt stranded until some
                             // LATER turn happened to end with an idle event.
-                            drainQueue()
+                            heldPrompts.drain()
                         }
                 }
             }.onFailure { error ->
@@ -1646,9 +1614,9 @@ class ChatViewModel(
         val messageIdsBeforeSend = _uiState.value.messages.map { it.id }.toSet()
 
         if (!_uiState.value.isConnected) {
-            offlineMessageQueue.update {
-                it + QueuedPrompt(displayText, emptyList(), emptyList(), _uiState.value.sessionId, _uiState.value.chatGeneration)
-            }
+            heldPrompts.holdOffline(
+                QueuedPrompt(displayText, emptyList(), emptyList(), _uiState.value.sessionId, _uiState.value.chatGeneration),
+            )
             val userMessage =
                 ChatMessage(
                     isUser = true,
@@ -1674,17 +1642,16 @@ class ChatViewModel(
             )
 
         val mustQueue = (currentBackend as? RuntimeTarget)?.capabilities?.forcesQueue == true
-        if (holdsForRunningTurn(queues = mustQueue, sendNow = sendNow)) {
-            messageQueue.update {
-                it +
-                    QueuedPrompt(
-                        displayText,
-                        emptyList(),
-                        emptyList(),
-                        _uiState.value.sessionId,
-                        _uiState.value.chatGeneration,
-                    )
-            }
+        if (heldPrompts.holdsForRunningTurn(queues = mustQueue, sendNow = sendNow)) {
+            heldPrompts.hold(
+                QueuedPrompt(
+                    displayText,
+                    emptyList(),
+                    emptyList(),
+                    _uiState.value.sessionId,
+                    _uiState.value.chatGeneration,
+                ),
+            )
             return
         }
         val interrupting = _uiState.value.isRunning
@@ -1825,7 +1792,7 @@ class ChatViewModel(
                                 )
                             }
                             contextUsage.refresh(targetSessionId)
-                            drainQueue()
+                            heldPrompts.drain()
                         }
                 }
             }.onFailure { error ->
@@ -2179,7 +2146,7 @@ class ChatViewModel(
             OpenCodeEvent.ServerConnected -> {
                 _uiState.update { it.copy(isConnected = true, error = null) }
                 resyncOpenChat()
-                drainOfflineQueue()
+                heldPrompts.drainOffline()
             }
             is OpenCodeEvent.MessageUpdated -> {
                 if (event.info.sessionId != activeSession) return
@@ -2271,7 +2238,7 @@ class ChatViewModel(
                 }
                 // The failed turn owned the queue's turn-end; without this drain the prompts
                 // behind it sat stranded until some later turn happened to end with an idle.
-                drainQueue()
+                heldPrompts.drain()
                 // A provider-fetch failure that arrives as session.error (e.g. issue #306:
                 // "Cannot connect to API: Unable to connect...") left a static red card with
                 // no recovery: only reinstall cleared it. Route transient ones through the
@@ -2336,7 +2303,7 @@ class ChatViewModel(
         contextUsage.refresh(sessionId)
         refreshMessages(sessionId, retainedIds)
         onSessionCreated()
-        drainQueue()
+        heldPrompts.drain()
     }
 
     private fun refreshMessages(
@@ -2396,39 +2363,6 @@ class ChatViewModel(
     }
 
     /**
-     * Sends the open chat's next held prompt. Prompts held for another chat stay held until that chat
-     * is open again and finishes a turn: sending one on the way back in could interrupt a turn the
-     * app has not yet heard is still running.
-     */
-    private fun drainQueue() {
-        // A read-only subagent view cannot send; the queue waits for the parent chat.
-        if (_uiState.value.isReadOnly) return
-        // Held, not dropped: send() refuses while a rewind lands, and the rewind drains after.
-        if (_uiState.value.isRewinding || restorePoints.inFlight) return
-        val queued = messageQueue.value
-        val next = queued.indexOfFirst { it.sessionId == _uiState.value.sessionId }
-        if (next >= 0) {
-            messageQueue.value = queued.filterIndexed { index, _ -> index != next }
-            sendQueued(queued[next])
-        } else if (_uiState.value.isConnected) {
-            // Written offline here while another chat was open when the connection came back.
-            drainOfflineQueue()
-        }
-    }
-
-    private fun drainOfflineQueue() {
-        // A read-only subagent view cannot send; the queue waits for the parent chat.
-        if (_uiState.value.isReadOnly) return
-        if (_uiState.value.isRewinding || restorePoints.inFlight) return
-        val (open, others) = offlineMessageQueue.value.partition { it.sessionId == _uiState.value.sessionId }
-        if (open.isEmpty()) return
-        offlineMessageQueue.value = others
-        _uiState.update { it.copy(offlineQueue = emptyList(), isOfflineQueued = false) }
-        messageQueue.update { it + open.drop(1) }
-        sendQueued(open.first())
-    }
-
-    /**
      * Puts a just-created chat on screen, unless the user has left the new chat it was made for
      * while it was being made (its own worktree can take seconds): then the chat still gets its
      * first message, and the chat now on screen stays as it is. Leaving already dropped that new
@@ -2448,94 +2382,21 @@ class ChatViewModel(
                 )
             }
         }
-        adoptHeldPrompts(session.id, draftGeneration)
+        heldPrompts.adopt(session.id, draftGeneration)
         onSessionCreated()
     }
 
-    /**
-     * A new chat's held prompts were queued before it had an id: they belong to the session it got.
-     * Only that chat's: one started after it, while its session was still being created, keeps its own.
-     */
-    private fun adoptHeldPrompts(
-        sessionId: String,
-        generation: Long,
-    ) {
-        val adopt = { queue: List<QueuedPrompt> ->
-            queue.map { if (it.sessionId == null && it.chatGeneration == generation) it.copy(sessionId = sessionId) else it }
-        }
-        messageQueue.update(adopt)
-        offlineMessageQueue.update(adopt)
-    }
-
-    /** Leaving a new chat that never got a session leaves its held prompts nowhere to go. */
-    private fun dropNewChatPrompts() {
-        messageQueue.update { queue -> queue.filter { it.sessionId != null } }
-        offlineMessageQueue.update { queue -> queue.filter { it.sessionId != null } }
-    }
-
-    /**
-     * Sends one held prompt and leaves the rest of the queue for the next idle.
-     *
-     * Firing a whole queue at once only worked while a send could not interrupt: the first prompt
-     * marks the chat as running, so every prompt after it would now abort the turn the one before it
-     * just started and take its place. See [interruptRunningTurn].
-     */
-    private fun sendQueued(
-        queuedPrompt: QueuedPrompt,
-        sendNow: Boolean = false,
-    ) {
-        // With its own attachments: the composer, where the user may be writing the next message, is
-        // left alone.
-        send(queuedPrompt.text, fromComposer = queuedPrompt.fromComposer, sendNow = sendNow, held = queuedPrompt)
-    }
-
-    /**
-     * Whether a prompt sent now waits for the running turn: with send behaviour "queue", or when
-     * [queues] says this prompt always waits (a runtime that cannot interrupt, a review); never for
-     * a prompt the user chose to send now.
-     */
-    private fun holdsForRunningTurn(
-        queues: Boolean,
-        sendNow: Boolean,
-    ): Boolean = !sendNow && _uiState.value.isRunning && (_sendBehavior.value == "queue" || queues)
-
     /** Drops a held prompt; it is not sent. */
-    fun removeQueuedPrompt(id: String) {
-        messageQueue.update { queue -> queue.filterNot { it.id == id } }
-    }
+    fun removeQueuedPrompt(id: String) = heldPrompts.remove(id)
 
-    /**
-     * Takes a held prompt back into the composer to change it, with its attachments; it joins what
-     * the user is typing rather than replacing it. A review from the diff screen comes back as plain
-     * text and goes out again as an ordinary message. A file that could not go to the model is
-     * already a note in the text, so it comes back as that note, not as a chip.
-     */
-    fun editQueuedPrompt(id: String) {
-        val prompt = messageQueue.value.firstOrNull { it.id == id } ?: return
-        removeQueuedPrompt(id)
-        _uiState.update {
-            // Two taken back before the composer picks the first up both arrive.
-            val pending = it.editDraft.takeIf { _ -> it.editDraftJoinsInput }
-            it.copy(
-                editDraft = listOfNotNull(pending, prompt.text).joinToString("\n\n"),
-                editDraftJoinsInput = true,
-                attachments = it.attachments + prompt.attachments,
-                imagePreviews = it.imagePreviews + prompt.imagePreviews,
-            )
-        }
-    }
+    /** Takes a held prompt back into the composer to change it; see [ChatHeldPrompts.edit]. */
+    fun editQueuedPrompt(id: String) = heldPrompts.edit(id)
 
     /**
      * Sends a held prompt at once, stopping the running turn as the "interrupt" send behaviour does.
      * Not for a runtime that cannot interrupt a turn, whose prompts always wait.
      */
-    fun sendQueuedPromptNow(id: String) {
-        if (!_uiState.value.canSendQueuedNow) return
-        val prompt = messageQueue.value.firstOrNull { it.id == id } ?: return
-        if (_uiState.value.isRewinding || restorePoints.inFlight) return
-        removeQueuedPrompt(id)
-        sendQueued(prompt, sendNow = true)
-    }
+    fun sendQueuedPromptNow(id: String) = heldPrompts.sendNow(id)
 
     /**
      * Drops this ViewModel's heavy state when the store will never call [onCleared] for it.
@@ -2607,7 +2468,7 @@ class ChatViewModel(
             }
         if (refreshed) {
             _uiState.update { it.copy(error = null, isConnected = true) }
-            drainOfflineQueue()
+            heldPrompts.drainOffline()
         }
         return refreshed
     }
