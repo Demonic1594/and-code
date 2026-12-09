@@ -1,10 +1,10 @@
 # Splitting ChatViewModel.kt (2026-11-14)
 
 Status: **first half done** (steps 1 to 13 below); what is left is listed at the end, where
-transient recovery, the subagent view and held prompts are now done too, and the send path's two
-polls are one.
+transient recovery, the subagent view, held prompts and the stream cache are now done too, and the
+send path's two polls are one.
 `ChatViewModel.kt` was 3,985 lines, more than twice the next largest file. The first half took it
-to 2,319; with the features added since, it is 2,477 now.
+to 2,319; with the features added since, it is 2,442 now.
 Every chat feature lands in it and most PRs conflict there. The Nov 9 checkup
 (`2026-11-09-app-checkup.md`, "Left on purpose") left it until a change needed it; this is that
 change. It is a refactor with no change for the user: the screens keep the same API, the state
@@ -182,15 +182,23 @@ In rough order, least entangled first. Each needs its own review.
    (#76, #114). It went ahead of session opening, which resets it. The file went from 2,631 lines
    to 2,493.
 4. **Session opening** (`openSession`, `newSession`, about 200 lines). Both reset most of the other
-   pieces. The helpers that hold their own state are one call each now, but the stream cache, the
-   interrupt window and the transcript generation they also reset still live in the view model, so
-   moving it before 5 would mean passing in that many callbacks. Do it with 5 or after.
-5. **The stream cache and event handling** (`streamedParts`, `messageRoles`, `handleEvent`,
-   `handleSessionIdle`, `refreshMessages`, the duplicate-idle window, the interrupt window). This is
-   where the race fixes live; move them together, not one at a time.
+   pieces. The helpers that hold their own state are one call each now, the stream cache included
+   (5a), but the interrupt window and the duplicate-idle window they also reset still live in the
+   view model, so moving it before 5b would mean passing in those too. Do it with 5b or after.
+5. **The stream cache and event handling**, in two steps:
+   - **5a. The stream cache.** Done in #161: `streamedParts`, `messageRoles`,
+     `transcriptGeneration`, applying a streamed part or delta, adopting the replies on screen after
+     a re-read, and `toUiMessage` moved to `ChatStreamCache.kt` (108 lines), with a focused test. It
+     holds data and writes streamed parts into the state; nothing in it decides when. Event
+     handling keeps its guards (the session check, the user's echo, the inline subagent) and calls
+     it at the same points, and every read still snapshots the streamed ids, clears and bumps the
+     generation in the same order as before. The file went from 2,477 lines to 2,442.
+   - **5b. Event handling** (`handleEvent`, `handleSessionIdle`, `refreshMessages`, the
+     duplicate-idle window, the interrupt window). This is where the race fixes live; move them
+     together, not one at a time.
 6. **Live resume, catch-up and stalls** (#25: `resyncOpenChat`, `applyResync`, `maybeCatchUp`,
    `recordProgress`, `checkForStall`, `diagnoseSilentRun` and their loops in `init`). They share the
-   progress clocks with event handling, so they follow 5.
+   progress clocks with event handling, so they follow 5b.
 7. **The send path** (`send`, `sendSlashCommand` and the helpers they share, about 580 lines).
    Their near-identical post-send polls were folded into one in #160, ahead of the move, as a
    change of its own: `followTurn` (with `pollTurn` and `settleFromTranscript`) follows a message
@@ -202,4 +210,4 @@ In rough order, least entangled first. Each needs its own review.
 
 `LargeClass` and `TooManyFunctions` stay in the baseline for `ChatViewModel` until most of that is
 done; `LongMethod` and `CyclomaticComplexMethod` for `send`, `sendSlashCommand` and `handleEvent`
-go with 5 and 7 (`sendSlashCommand`'s `CyclomaticComplexMethod` already went with the folded poll).
+go with 5b and 7 (`sendSlashCommand`'s `CyclomaticComplexMethod` already went with the folded poll).
