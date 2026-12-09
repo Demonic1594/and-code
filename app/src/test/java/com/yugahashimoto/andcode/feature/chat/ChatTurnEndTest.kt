@@ -32,7 +32,9 @@ class ChatTurnEndTest {
     private val streamCache = ChatStreamCache(uiState, isDiscarded = { false })
     private val backend = TranscriptBackend(listOf(message("u1", "user", "fix it")))
     private var clock = 0L
-    private val contextRefreshes = mutableListOf<String>()
+
+    /** What the settle called back, in order. */
+    private val callbacks = mutableListOf<String>()
     private var settles = 0
 
     private fun turnEnd(scope: CoroutineScope = TestScope()) =
@@ -42,8 +44,11 @@ class ChatTurnEndTest {
             uiState = uiState,
             streamCache = streamCache,
             now = { clock },
-            refreshContextUsage = { contextRefreshes += it },
-            onSettled = { settles++ },
+            refreshContextUsage = { callbacks += "context:$it" },
+            onSettled = {
+                settles++
+                callbacks += "settled"
+            },
         )
 
     @Test
@@ -61,8 +66,7 @@ class ChatTurnEndTest {
             assertFalse(settled.messages.any { it.isStreaming })
             assertEquals(emptySet<String>(), streamCache.streamedIds)
             assertTrue(streamCache.transcriptGeneration > generation)
-            assertEquals(listOf("s1"), contextRefreshes)
-            assertEquals(1, settles)
+            assertEquals(listOf("context:s1", "settled"), callbacks)
 
             runCurrent()
 
