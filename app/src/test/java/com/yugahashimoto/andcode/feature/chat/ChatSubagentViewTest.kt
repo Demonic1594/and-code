@@ -43,6 +43,11 @@ class ChatSubagentViewTest {
         assertTrue(view.showInlinePart("text-1", ChatPart.Text("text-1", "parent reply")))
         assertEquals(shown, uiState.value.messages)
 
+        // The subagent's id on a part that carries no run is kept out too, and redraws nothing.
+        assertTrue(view.showInlinePart("toolu-1", ChatPart.Text("toolu-1", "not a run")))
+        assertEquals(shown, uiState.value.messages)
+        assertTrue(uiState.value.isRunning)
+
         assertTrue(view.showInlinePart("toolu-1", toolPart("toolu-1", SubagentState.FINISHED)))
         assertFalse(uiState.value.isRunning)
     }

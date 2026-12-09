@@ -324,7 +324,7 @@ class ChatViewModel(
             scope = viewModelScope,
             uiState = _uiState,
             defaultTitle = subagentDefaultTitle,
-            openSession = { sessionId, title, parent, directory, readOnly -> openSession(sessionId, title, parent, directory, readOnly) },
+            openSession = ::openSession,
             settleIdle = { handleSessionIdle(it) },
         )
 

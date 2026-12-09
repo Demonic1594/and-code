@@ -167,7 +167,7 @@ In rough order, least entangled first. Each needs its own review.
    `restoreConnection` stays in the view model and is passed in as a callback, because it clears
    the stream cache and bumps `transcriptGeneration`, which move with 5. The file went from 2,792
    lines (it grew with the features added after the first half) to 2,735.
-2. **The subagent view.** Done: the inline subagent state, `openSubagentSession`,
+2. **The subagent view.** Done in #158: the inline subagent state, `openSubagentSession`,
    `openSubagent`, `openInlineSubagent`, `openParentSession` and `resolveParentSession` moved to
    `ChatSubagentView.kt` (197 lines), with a focused test. Opening a session stays in the view
    model and is passed in, as is settling the parent's idle held back while a subagent was shown.
