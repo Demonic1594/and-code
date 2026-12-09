@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -34,7 +33,8 @@ class ChatTransientRecoveryTest {
             val recovery = ChatTransientRecovery(backend, backgroundScope, state) { true }
 
             recovery.reportError("Model not found")
-            advanceUntilIdle()
+            advanceTimeBy(TRANSIENT_RECOVERY_DELAY_MS)
+            runCurrent()
 
             assertEquals("Model not found", state.value.error)
             assertEquals(0, backend.probes)
@@ -65,7 +65,10 @@ class ChatTransientRecoveryTest {
             advanceTimeBy(TRANSIENT_RECOVERY_RETRY_DELAY_MS)
             runCurrent()
             assertEquals(2, backend.probes)
-            advanceTimeBy(TRANSIENT_RECOVERY_RETRY_DELAY_MS * 2)
+            advanceTimeBy(TRANSIENT_RECOVERY_RETRY_DELAY_MS * 2 - 1)
+            runCurrent()
+            assertEquals(2, backend.probes)
+            advanceTimeBy(1)
             runCurrent()
 
             assertEquals(3, backend.probes)
@@ -86,10 +89,21 @@ class ChatTransientRecoveryTest {
             runCurrent()
             assertEquals(1, backend.probes)
 
-            // A fresh send or a stream reconnect clears the card: no more probes.
+            // A fresh send or a stream reconnect clears the card. The probe already waiting still
+            // runs once, sees the card gone and ends the recovery.
             state.update { it.copy(error = null) }
-            advanceUntilIdle()
-            assertEquals(1, backend.probes)
+            advanceTimeBy(TRANSIENT_RECOVERY_RETRY_DELAY_MS)
+            runCurrent()
+            assertEquals(2, backend.probes)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(2, backend.probes)
+
+            // The recovery let go of itself, so a later disconnect starts a fresh one.
+            recovery.reportError(lostConnection)
+            advanceTimeBy(TRANSIENT_RECOVERY_DELAY_MS)
+            runCurrent()
+            assertEquals(3, backend.probes)
         }
 
     /** A backend whose health check fails until probe number [healthyAfter]. */

@@ -2,7 +2,8 @@
 
 Status: **first half done** (steps 1 to 13 below); what is left is listed at the end, where
 transient recovery is now done too.
-`ChatViewModel.kt` was 3,985 lines, more than twice the next largest file, and is now 2,319.
+`ChatViewModel.kt` was 3,985 lines, more than twice the next largest file. The first half took it
+to 2,319; with the features added since, it is 2,735 now.
 Every chat feature lands in it and most PRs conflict there. The Nov 9 checkup
 (`2026-11-09-app-checkup.md`, "Left on purpose") left it until a change needed it; this is that
 change. It is a refactor with no change for the user: the screens keep the same API, the state
