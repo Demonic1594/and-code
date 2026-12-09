@@ -241,6 +241,22 @@ class CodexSideQuestionTest {
             assertEquals(JsonPrimitive("priority"), turn["serviceTier"])
         }
 
+    @Test
+    fun `a deleted chat's turn settings are forgotten`() =
+        runTest {
+            val server = FakeServer()
+            val side = CodexSideQuestions()
+            side.rememberTurn("thread-1", "gpt-5.5", "high", "priority")
+            side.forget("thread-1")
+            askIn(side, server)
+            runCurrent()
+
+            val turn = server.calls.single { it.first == "turn/start" }.second
+            assertFalse(turn.containsKey("model"))
+            assertFalse(turn.containsKey("effort"))
+            assertFalse(turn.containsKey("serviceTier"))
+        }
+
     /** An app-server that forks `thread-1` as `fork-1` and starts turn `turn-9` on it, recording every request. */
     private class FakeServer {
         val calls = mutableListOf<Pair<String, JsonObject>>()

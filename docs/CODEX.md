@@ -307,11 +307,11 @@ follows Codex's own `/side`:
    without running anything, and `excludeTurns: true` so the reply does not carry the whole chat
    back (`codexSideForkParams`).
 2. `turn/start` on the fork with the question, and the model, effort and tier the chat's last turn
-   was sent with (none when the chat has had no turn since the app-server started). Every
-   notification whose `threadId` is the fork's
-   goes to its `CodexSideAnswer`, never to the chat's events or message store. The answer is the
-   last completed `agentMessage` (the streamed deltas if none completed), settled by
-   `turn/completed`; a failed turn or a non-retrying `error` fails it.
+   was sent with (none, so Codex's own defaults, when the chat has had no turn since AndCode
+   started). Every notification whose `threadId` is the fork's goes to its `CodexSideAnswer`, never
+   to the chat's events or message store. The answer is the last completed `agentMessage` (the
+   streamed deltas if none completed), settled by `turn/completed`; a failed turn or a non-retrying
+   `error` fails it.
 3. However it ends, `turn/interrupt` if the fork's turn is still running, then `thread/unsubscribe`,
    which unloads an ephemeral thread. Both go only to an app-server that is still running, and the
    fork's notifications stay routed to the question until it is unsubscribed. The fork request is

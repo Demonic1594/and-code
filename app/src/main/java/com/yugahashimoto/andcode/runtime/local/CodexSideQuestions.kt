@@ -69,7 +69,7 @@ internal class CodexSideQuestions(
     /**
      * Records what a turn on [threadId] is sent with. The fork's turn is sent with the same model,
      * effort and tier, rather than whatever the fork would otherwise start with; a chat with no turn
-     * since the app-server started sends none and leaves it to Codex.
+     * since AndCode started sends none and leaves it to Codex's own defaults.
      */
     fun rememberTurn(
         threadId: String,
@@ -78,6 +78,11 @@ internal class CodexSideQuestions(
         serviceTier: String?,
     ) {
         lastTurns[threadId] = TurnSettings(model, effort, serviceTier)
+    }
+
+    /** Drops what [threadId]'s last turn was sent with, once the chat is deleted. */
+    fun forget(threadId: String) {
+        lastTurns -= threadId
     }
 
     /** Whether [threadId] is a side question's fork. */

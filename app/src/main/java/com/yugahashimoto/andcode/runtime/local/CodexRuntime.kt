@@ -465,6 +465,7 @@ class CodexRuntime(
         messageStore.remove(sessionId)
         usageStore.remove(sessionId)
         historyBackfill.forget(sessionId)
+        sideQuestions.forget(sessionId)
         return true
     }
 
