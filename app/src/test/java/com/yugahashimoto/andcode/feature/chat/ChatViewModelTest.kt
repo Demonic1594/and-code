@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -2736,6 +2737,112 @@ class ChatViewModelTest {
             advanceUntilIdle()
             assertEquals(listOf("prompt:first", "prompt:second", "prompt:third"), backend.calls)
         }
+
+    /**
+     * Some runtimes deliver the final message but drop the idle, so the poll that follows every send
+     * settles the turn itself: only once the reply is complete, never while it is still streaming,
+     * and it then sends the next held prompt as the idle would have.
+     */
+    @Test
+    fun `a message whose idle never comes is settled by its poll once the reply is complete`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities())
+            val viewModel = ChatViewModel(backend, backend.events)
+            advanceUntilIdle()
+
+            followTurnWithoutIdle(backend, viewModel, replyCompletes = true) { viewModel.sendMessage("first") }
+
+            assertEquals(listOf("prompt:first", "prompt:held"), backend.calls)
+        }
+
+    @Test
+    fun `a message whose reply is still streaming when its poll times out keeps running`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities())
+            val viewModel = ChatViewModel(backend, backend.events)
+            advanceUntilIdle()
+
+            followTurnWithoutIdle(backend, viewModel, replyCompletes = false) { viewModel.sendMessage("first") }
+
+            assertEquals(listOf("prompt:first"), backend.calls)
+        }
+
+    /** A command is polled the same way as a message: see the tests above. */
+    @Test
+    fun `a command whose idle never comes is settled by its poll once the reply is complete`() =
+        runTest(dispatcher) {
+            val backend = commandBackend()
+            val viewModel = ChatViewModel(backend, backend.events)
+            advanceUntilIdle()
+            viewModel.refreshSlashCatalog()
+            advanceUntilIdle()
+
+            followTurnWithoutIdle(backend, viewModel, replyCompletes = true) { viewModel.sendMessage("/review first") }
+
+            assertEquals(Triple("s1", "review", "first"), backend.executed.single())
+            assertEquals(listOf("prompt:held"), backend.calls)
+        }
+
+    @Test
+    fun `a command whose reply is still streaming when its poll times out keeps running`() =
+        runTest(dispatcher) {
+            val backend = commandBackend()
+            val viewModel = ChatViewModel(backend, backend.events)
+            advanceUntilIdle()
+            viewModel.refreshSlashCatalog()
+            advanceUntilIdle()
+
+            followTurnWithoutIdle(backend, viewModel, replyCompletes = false) { viewModel.sendMessage("/review first") }
+
+            assertEquals(Triple("s1", "review", "first"), backend.executed.single())
+            assertTrue(backend.calls.isEmpty())
+        }
+
+    private fun commandBackend() =
+        FakeRuntimeTargetBackend(RuntimeCapabilities()).apply {
+            commandList = listOf(OpenCodeCommand("review", "Review the change"))
+        }
+
+    /**
+     * Sends a turn with [send] and holds another prompt behind it, then lets the poll find the
+     * reply still streaming. With [replyCompletes] the reply then completes and the next poll
+     * settles the turn; without it, the poll times out on the streaming reply.
+     */
+    private fun TestScope.followTurnWithoutIdle(
+        backend: FakeRuntimeTargetBackend,
+        viewModel: ChatViewModel,
+        replyCompletes: Boolean,
+        send: () -> Unit,
+    ) {
+        viewModel.setSendBehavior("queue")
+        send()
+        runCurrent()
+        viewModel.sendMessage("held")
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isRunning)
+
+        val user = sessionUserMessage("s1", "u1", "first", created = 100)
+        val reply = sessionAssistantMessage("s1", "a1", "Working on it")
+        backend.transcript = listOf(user, reply)
+        advanceTimeBy(RESPONSE_POLL_INTERVAL_MS + 1L)
+        runCurrent()
+        assertEquals("Working on it", viewModel.uiState.value.messages.last().text)
+        assertTrue(viewModel.uiState.value.isRunning)
+
+        if (replyCompletes) {
+            val completed = reply.info.copy(time = OpenCodeTime(created = 1, completed = 200))
+            backend.transcript = listOf(user, reply.copy(info = completed, parts = reply.parts))
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS + 1L)
+            runCurrent()
+            assertEquals("Working on it", viewModel.uiState.value.messages.last { !it.isUser }.text)
+            assertTrue(viewModel.uiState.value.queuedPrompts.isEmpty())
+        } else {
+            advanceTimeBy(RESPONSE_POLL_TIMEOUT_MS)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isRunning)
+            assertEquals(listOf("held"), viewModel.uiState.value.queuedPrompts.map { it.text })
+        }
+    }
 
     /**
      * Runtimes that accept a prompt mid-turn (Claude Code queues it on the process it already has

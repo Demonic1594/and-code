@@ -70,7 +70,7 @@ internal const val STREAM_HEALTHY_POLL_INTERVAL_MS = 30_000L
  */
 private const val DUPLICATE_IDLE_WINDOW_MILLIS = 750L
 
-private const val RESPONSE_POLL_TIMEOUT_MS = 120_000L
+internal const val RESPONSE_POLL_TIMEOUT_MS = 120_000L
 private const val HEALTH_CHECK_ATTEMPTS = 15
 private const val HEALTH_CHECK_DELAY_MS = 2000L
 
@@ -1445,16 +1445,7 @@ class ChatViewModel(
                         ultracode = ultracodeAtSend,
                     ),
                 )
-                runCatching { currentBackend.session(targetSessionId).title }
-                    .onSuccess { title ->
-                        if (title.isNotBlank() && _uiState.value.sessionId == targetSessionId && title != _uiState.value.sessionTitle) {
-                            _uiState.update { it.copy(sessionTitle = title) }
-                            // Local runtimes like Claude Code derive the stand-in title from the
-                            // first prompt inside sendMessage, after the createSession refresh
-                            // above already populated the drawer with the default name.
-                            onSessionCreated()
-                        }
-                    }
+                refreshTitleAfterSend(currentBackend, targetSessionId)
                 if (usesComposer) {
                     _uiState.update {
                         if (it.sessionId == targetSessionId) {
@@ -1470,121 +1461,202 @@ class ChatViewModel(
                     }
                     clearDraft(targetSessionId)
                 }
-                var sessionCompleted = false
+                followTurn(currentBackend, targetSessionId, messageIdsBeforeSend, runGenerationAtSend, pendingPreviewsByFilename)
+            }.onFailure { error -> failSend(error, capturedSessionId, draftGeneration) }
+        }
+    }
 
-                // Every update below is guarded on the chat still being on screen: if the user
-                // switches to another session, this poll must not keep overwriting its transcript
-                // or clearing its running state with data that belongs to the old one.
-                fun isStillActive() = _uiState.value.sessionId == targetSessionId
+    /**
+     * Shows the title the runtime gave the session once the prompt has gone out: OpenCode names a
+     * new chat from its first prompt.
+     */
+    private suspend fun refreshTitleAfterSend(
+        currentBackend: OpenCodeBackend,
+        targetSessionId: String,
+    ) {
+        runCatching { currentBackend.session(targetSessionId).title }
+            .onSuccess { title ->
+                if (title.isNotBlank() && _uiState.value.sessionId == targetSessionId && title != _uiState.value.sessionTitle) {
+                    _uiState.update { it.copy(sessionTitle = title) }
+                    // Local runtimes like Claude Code derive the stand-in title from the
+                    // first prompt inside sendMessage, after the createSession refresh
+                    // above already populated the drawer with the default name.
+                    onSessionCreated()
+                }
+            }
+    }
 
-                // ...and on this turn still owning the composer: a queued prompt drained by the
-                // idle handler starts the next turn on the same session synchronously, and
-                // without the generation check this poller would wake into THAT turn, see turn
-                // 1's completed reply pass `turnFinished`, and settle the new run mid-flight.
-                fun stillOwnsRun() = runGeneration == runGenerationAtSend
-                val trustsIdleEvents =
-                    (currentBackend as? RuntimeTarget)?.capabilities?.reliableIdleEvents == true
-                val pollFinished =
-                    withTimeoutOrNull(RESPONSE_POLL_TIMEOUT_MS) {
-                        while (isStillActive() && stillOwnsRun() && _uiState.value.isRunning) {
-                            delay(
-                                if (streamError == null && trustsIdleEvents) STREAM_HEALTHY_POLL_INTERVAL_MS else RESPONSE_POLL_INTERVAL_MS,
-                            )
-                            // The turn can end while this slept; the idle handler owns the
-                            // transcript then. Another fetch here would merge against a stream
-                            // cache it has already cleared and drop what only this client has.
-                            if (!isStillActive() || !stillOwnsRun() || !_uiState.value.isRunning) return@withTimeoutOrNull
-                            // Snapshotted before the fetch: the idle can clear the stream cache
-                            // while it is in flight, and merging against an empty live view would
-                            // drop what only this client has.
-                            val retainIds = streamedParts.keys.toSet()
-                            runCatching { currentBackend.listMessages(targetSessionId) }
-                                .onSuccess { serverMessages ->
-                                    if (!isStillActive()) return@onSuccess
-                                    val uiMessages =
-                                        mergeReloadedMessages(
-                                            serverMessages.mapNotNull(::toUiMessage),
-                                            _uiState.value.messages,
-                                            pendingPreviewsByFilename,
-                                            retainIds,
-                                        )
-                                    if (uiMessages.isNotEmpty() && uiMessages != _uiState.value.messages) {
-                                        _uiState.update { it.copy(messages = uiMessages) }
-                                    }
-                                    // Completion is read off the transcript. A session object
-                                    // carries no completion time — only assistant messages do — so
-                                    // polling the session never ended the run and the composer sat
-                                    // on the stop button until the 2 minute timeout expired.
-                                    if (turnFinished(serverMessages, messageIdsBeforeSend)) {
-                                        sessionCompleted = true
-                                        _uiState.update { it.copy(isRunning = false, isThinking = false) }
-                                    }
-                                }
-                        }
-                    }
-                closeInterruptWindow(targetSessionId)
-                // Some runtimes deliver the final message but drop session.idle. Do not
-                // leave the UI in the running state when the bounded fallback poll ends.
-                if (isStillActive() && stillOwnsRun() && (sessionCompleted || pollFinished == null)) {
-                    runCatching { currentBackend.listMessages(targetSessionId) }
-                        .onSuccess { serverMessages ->
-                            if (!isStillActive() || !stillOwnsRun()) return@onSuccess
-                            // Settling requires a COMPLETED reply, not merely the presence of
-                            // one: a still-streaming assistant message made `hasResponse`
-                            // trivially true, so every turn longer than the poll timeout was
-                            // force-settled mid-run - isRunning flipped off, the stream cache
-                            // wiped, and the live bubble truncated to its next delta fragment.
-                            val turnDone = turnFinished(serverMessages, messageIdsBeforeSend)
-                            if (!sessionCompleted && !turnDone) return@onSuccess
-                            // Captured before the stream cache is cleared: the final reload must
-                            // keep what this client streamed that the transcript still does not
-                            // carry, not drop it the way it otherwise would.
-                            val retainedIds = streamedParts.keys.toSet()
-                            streamedParts.clear()
-                            transcriptGeneration++
-                            // Re-attach the in-memory previews the same way the polling loop does:
-                            // the final reload otherwise drops them, and a runtime whose attachment
-                            // URLs are not inlineable data URLs would lose the just-sent image the
-                            // moment the send completed.
-                            val uiMessages =
-                                mergeReloadedMessages(
-                                    serverMessages.mapNotNull(::toUiMessage),
-                                    _uiState.value.messages,
-                                    pendingPreviewsByFilename,
-                                    retainedIds,
-                                )
-                            _uiState.update {
-                                it.copy(
-                                    messages = uiMessages,
-                                    isRunning = false,
-                                    isThinking = false,
-                                )
-                            }
-                            // Refresh after the final assistant message is persisted. The
-                            // pre-send refresh only contains the previous turn's tokens.
-                            contextUsage.refresh(targetSessionId)
-                            // The idle handler is the usual drainer, but this settle bypassed
-                            // it; without draining here, a queued prompt stranded until some
-                            // LATER turn happened to end with an idle event.
-                            heldPrompts.drain()
-                        }
+    /**
+     * Follows a turn just sent to [targetSessionId], a message or a command, until it ends.
+     *
+     * The stream and its idle usually end a turn; this polls the transcript beside them, for
+     * runtimes that deliver the final message but drop the idle, and settles the turn itself once
+     * the reply is complete. [previewsByFilename] puts back the in-memory previews of the images the
+     * prompt carried, which a reload would otherwise drop.
+     */
+    private suspend fun followTurn(
+        currentBackend: OpenCodeBackend,
+        targetSessionId: String,
+        messageIdsBeforeSend: Set<String>,
+        runGenerationAtSend: Long,
+        previewsByFilename: Map<String, Bitmap> = emptyMap(),
+    ) {
+        var sessionCompleted = false
+
+        // Every update below is guarded on the chat still being on screen: if the user
+        // switches to another session, this poll must not keep overwriting its transcript
+        // or clearing its running state with data that belongs to the old one.
+        fun isStillActive() = _uiState.value.sessionId == targetSessionId
+
+        // ...and on this turn still owning the composer: a queued prompt drained by the
+        // idle handler starts the next turn on the same session synchronously, and
+        // without the generation check this poller would wake into THAT turn, see turn
+        // 1's completed reply pass `turnFinished`, and settle the new run mid-flight.
+        fun stillOwnsRun() = runGeneration == runGenerationAtSend
+        val trustsIdleEvents =
+            (currentBackend as? RuntimeTarget)?.capabilities?.reliableIdleEvents == true
+        val pollFinished =
+            withTimeoutOrNull(RESPONSE_POLL_TIMEOUT_MS) {
+                while (isStillActive() && stillOwnsRun() && _uiState.value.isRunning) {
+                    delay(
+                        if (streamError == null && trustsIdleEvents) STREAM_HEALTHY_POLL_INTERVAL_MS else RESPONSE_POLL_INTERVAL_MS,
+                    )
+                    // The turn can end while this slept; the idle handler owns the
+                    // transcript then. Another fetch here would merge against a stream
+                    // cache it has already cleared and drop what only this client has.
+                    if (!isStillActive() || !stillOwnsRun() || !_uiState.value.isRunning) return@withTimeoutOrNull
+                    if (pollTurn(currentBackend, targetSessionId, messageIdsBeforeSend, previewsByFilename)) sessionCompleted = true
                 }
-            }.onFailure { error ->
-                capturedSessionId?.let(::closeInterruptWindow)
-                // A new chat that failed before it had a session (its worktree, its createSession) is
-                // no longer on screen once the user has moved on: nothing there is about it.
-                if (capturedSessionId == null && _uiState.value.chatGeneration != draftGeneration) return@onFailure
-                if (capturedSessionId == null || _uiState.value.sessionId == capturedSessionId) {
-                    _uiState.update {
-                        it.copy(
-                            isRunning = false,
-                            isThinking = false,
-                        )
-                    }
-                }
-                reportError(error)
+            }
+        closeInterruptWindow(targetSessionId)
+        // Some runtimes deliver the final message but drop session.idle. Do not
+        // leave the UI in the running state when the bounded fallback poll ends.
+        if (isStillActive() && stillOwnsRun() && (sessionCompleted || pollFinished == null)) {
+            settleFromTranscript(currentBackend, targetSessionId, messageIdsBeforeSend, previewsByFilename, sessionCompleted) {
+                isStillActive() && stillOwnsRun()
             }
         }
+    }
+
+    /**
+     * One poll of [followTurn] while its turn runs: shows the transcript as it stands, and once the
+     * turn's reply is complete ends the run on screen and returns true.
+     */
+    private suspend fun pollTurn(
+        currentBackend: OpenCodeBackend,
+        targetSessionId: String,
+        messageIdsBeforeSend: Set<String>,
+        previewsByFilename: Map<String, Bitmap>,
+    ): Boolean {
+        var finished = false
+        // Snapshotted before the fetch: the idle can clear the stream cache
+        // while it is in flight, and merging against an empty live view would
+        // drop what only this client has.
+        val retainIds = streamedParts.keys.toSet()
+        runCatching { currentBackend.listMessages(targetSessionId) }
+            .onSuccess { serverMessages ->
+                // Still the chat on screen: see followTurn.
+                if (_uiState.value.sessionId != targetSessionId) return@onSuccess
+                val uiMessages =
+                    mergeReloadedMessages(
+                        serverMessages.mapNotNull(::toUiMessage),
+                        _uiState.value.messages,
+                        previewsByFilename,
+                        retainIds,
+                    )
+                if (uiMessages.isNotEmpty() && uiMessages != _uiState.value.messages) {
+                    _uiState.update { it.copy(messages = uiMessages) }
+                }
+                // Completion is read off the transcript. A session object
+                // carries no completion time — only assistant messages do — so
+                // polling the session never ended the run and the composer sat
+                // on the stop button until the 2 minute timeout expired.
+                if (turnFinished(serverMessages, messageIdsBeforeSend)) {
+                    finished = true
+                    _uiState.update { it.copy(isRunning = false, isThinking = false) }
+                }
+            }
+        return finished
+    }
+
+    /**
+     * The settle at the end of [followTurn]: reloads the transcript and ends the turn once its reply
+     * is complete, or the poll already saw it complete ([sessionCompleted]), as long as
+     * [stillCurrent] says the chat and the turn are still the ones on screen.
+     */
+    private suspend fun settleFromTranscript(
+        currentBackend: OpenCodeBackend,
+        targetSessionId: String,
+        messageIdsBeforeSend: Set<String>,
+        previewsByFilename: Map<String, Bitmap>,
+        sessionCompleted: Boolean,
+        stillCurrent: () -> Boolean,
+    ) {
+        runCatching { currentBackend.listMessages(targetSessionId) }
+            .onSuccess { serverMessages ->
+                if (!stillCurrent()) return@onSuccess
+                // Settling requires a COMPLETED reply, not merely the presence of
+                // one: a still-streaming assistant message made `hasResponse`
+                // trivially true, so every turn longer than the poll timeout was
+                // force-settled mid-run - isRunning flipped off, the stream cache
+                // wiped, and the live bubble truncated to its next delta fragment.
+                val turnDone = turnFinished(serverMessages, messageIdsBeforeSend)
+                if (!sessionCompleted && !turnDone) return@onSuccess
+                // Captured before the stream cache is cleared: the final reload must
+                // keep what this client streamed that the transcript still does not
+                // carry, not drop it the way it otherwise would.
+                val retainedIds = streamedParts.keys.toSet()
+                streamedParts.clear()
+                transcriptGeneration++
+                _uiState.update {
+                    it.copy(
+                        // Re-attach the in-memory previews the same way the polling loop does:
+                        // the final reload otherwise drops them, and a runtime whose attachment
+                        // URLs are not inlineable data URLs would lose the just-sent image the
+                        // moment the send completed.
+                        messages =
+                            mergeReloadedMessages(
+                                serverMessages.mapNotNull(::toUiMessage),
+                                it.messages,
+                                previewsByFilename,
+                                retainedIds,
+                            ),
+                        isRunning = false,
+                        isThinking = false,
+                    )
+                }
+                // Refresh after the final assistant message is persisted. The
+                // pre-send refresh only contains the previous turn's tokens.
+                contextUsage.refresh(targetSessionId)
+                // The idle handler is the usual drainer, but this settle bypassed
+                // it; without draining here, a queued prompt stranded until some
+                // LATER turn happened to end with an idle event.
+                heldPrompts.drain()
+            }
+    }
+
+    /**
+     * Ends the turn on screen after its send failed, once it has a session ([capturedSessionId]) or
+     * while its new chat is still the one on screen, and reports why.
+     */
+    private fun failSend(
+        error: Throwable,
+        capturedSessionId: String?,
+        draftGeneration: Long,
+    ) {
+        capturedSessionId?.let(::closeInterruptWindow)
+        // A new chat that failed before it had a session (its worktree, its createSession) is
+        // no longer on screen once the user has moved on: nothing there is about it.
+        if (capturedSessionId == null && _uiState.value.chatGeneration != draftGeneration) return
+        if (capturedSessionId == null || _uiState.value.sessionId == capturedSessionId) {
+            _uiState.update {
+                it.copy(
+                    isRunning = false,
+                    isThinking = false,
+                )
+            }
+        }
+        reportError(error)
     }
 
     /**
@@ -1716,101 +1788,10 @@ class ChatViewModel(
                     }.onFailure { error -> reportError(error) }
                 }
 
-                runCatching { currentBackend.session(targetSessionId).title }
-                    .onSuccess { title ->
-                        if (title.isNotBlank() && _uiState.value.sessionId == targetSessionId && title != _uiState.value.sessionTitle) {
-                            _uiState.update { it.copy(sessionTitle = title) }
-                            // Local runtimes like Claude Code derive the stand-in title from the
-                            // first prompt inside sendMessage, after the createSession refresh
-                            // above already populated the drawer with the default name.
-                            onSessionCreated()
-                        }
-                    }
+                refreshTitleAfterSend(currentBackend, targetSessionId)
                 if (usesComposer) clearDraft(targetSessionId)
-                var sessionCompleted = false
-
-                fun isStillActive() = _uiState.value.sessionId == targetSessionId
-
-                // As in sendMessage: a queued prompt that supersedes this turn must not be
-                // settled by this poller waking into it.
-                fun stillOwnsRun() = runGeneration == runGenerationAtSend
-                val trustsIdleEvents =
-                    (currentBackend as? RuntimeTarget)?.capabilities?.reliableIdleEvents == true
-                val pollFinished =
-                    withTimeoutOrNull(RESPONSE_POLL_TIMEOUT_MS) {
-                        while (isStillActive() && stillOwnsRun() && _uiState.value.isRunning) {
-                            delay(
-                                if (streamError == null && trustsIdleEvents) STREAM_HEALTHY_POLL_INTERVAL_MS else RESPONSE_POLL_INTERVAL_MS,
-                            )
-                            // The turn can end while this slept; the idle handler owns the
-                            // transcript then. Another fetch here would merge against a stream
-                            // cache it has already cleared and drop what only this client has.
-                            if (!isStillActive() || !stillOwnsRun() || !_uiState.value.isRunning) return@withTimeoutOrNull
-                            // Snapshotted before the fetch: the idle can clear the stream cache
-                            // while it is in flight, and merging against an empty live view would
-                            // drop what only this client has.
-                            val retainIds = streamedParts.keys.toSet()
-                            runCatching { currentBackend.listMessages(targetSessionId) }
-                                .onSuccess { serverMessages ->
-                                    if (!isStillActive()) return@onSuccess
-                                    val uiMessages =
-                                        mergeReloadedMessages(
-                                            serverMessages.mapNotNull(::toUiMessage),
-                                            _uiState.value.messages,
-                                            retainIds = retainIds,
-                                        )
-                                    if (uiMessages.isNotEmpty() && uiMessages != _uiState.value.messages) {
-                                        _uiState.update { it.copy(messages = uiMessages) }
-                                    }
-                                    if (turnFinished(serverMessages, messageIdsBeforeSend)) {
-                                        sessionCompleted = true
-                                        _uiState.update { it.copy(isRunning = false, isThinking = false) }
-                                    }
-                                }
-                        }
-                    }
-                closeInterruptWindow(targetSessionId)
-                if (isStillActive() && stillOwnsRun() && (sessionCompleted || pollFinished == null)) {
-                    runCatching { currentBackend.listMessages(targetSessionId) }
-                        .onSuccess { serverMessages ->
-                            if (!isStillActive() || !stillOwnsRun()) return@onSuccess
-                            // A completed reply, not a merely present one - see sendMessage.
-                            val turnDone = turnFinished(serverMessages, messageIdsBeforeSend)
-                            if (!sessionCompleted && !turnDone) return@onSuccess
-                            val retainedIds = streamedParts.keys.toSet()
-                            streamedParts.clear()
-                            transcriptGeneration++
-                            _uiState.update {
-                                it.copy(
-                                    messages =
-                                        mergeReloadedMessages(
-                                            serverMessages.mapNotNull(::toUiMessage),
-                                            it.messages,
-                                            retainIds = retainedIds,
-                                        ),
-                                    isRunning = false,
-                                    isThinking = false,
-                                )
-                            }
-                            contextUsage.refresh(targetSessionId)
-                            heldPrompts.drain()
-                        }
-                }
-            }.onFailure { error ->
-                capturedSessionId?.let(::closeInterruptWindow)
-                // A new chat that failed before it had a session (its worktree, its createSession) is
-                // no longer on screen once the user has moved on: nothing there is about it.
-                if (capturedSessionId == null && _uiState.value.chatGeneration != draftGeneration) return@onFailure
-                if (capturedSessionId == null || _uiState.value.sessionId == capturedSessionId) {
-                    _uiState.update {
-                        it.copy(
-                            isRunning = false,
-                            isThinking = false,
-                        )
-                    }
-                }
-                reportError(error)
-            }
+                followTurn(currentBackend, targetSessionId, messageIdsBeforeSend, runGenerationAtSend)
+            }.onFailure { error -> failSend(error, capturedSessionId, draftGeneration) }
         }
     }
 
