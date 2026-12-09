@@ -23,6 +23,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
@@ -349,6 +350,100 @@ class RuntimeActivityRepositoryTest {
 
             assertEquals(1, target.busyCalls)
             assertEquals(setOf("ses_1"), repository.state.value.activeSessionIds)
+        }
+
+    @Test
+    fun `a session that stops while the runtime is answering stays stopped`() =
+        runTest {
+            // The runtime coming back is noticed apart from the stream, so the stream can deliver an
+            // idle while the runtime is still answering. That answer predates the idle.
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val target = FakeTarget(requireConnected = false)
+            val registry =
+                RuntimeRegistry(
+                    store = FakeStore(selectedRuntimeId = target.id),
+                    localTarget = target,
+                    remoteFactory = { error("unused") },
+                )
+            val repository = RuntimeActivityRepository(registry, TestScope(dispatcher))
+            advanceUntilIdle()
+            target.state.value = RuntimeState.Connected("1.18.3")
+            target.eventFlow.emit(OpenCodeEvent.SessionStatusChanged("ses_child", "busy"))
+            advanceUntilIdle()
+            target.state.value = RuntimeState.Disconnected
+            advanceUntilIdle()
+
+            val answer = CompletableDeferred<Unit>()
+            target.busyGate = answer
+            target.busy = setOf("ses_child")
+            val callsBefore = target.busyCalls
+            target.state.value = RuntimeState.Connected("1.18.3")
+            runCurrent()
+            assertEquals(callsBefore + 1, target.busyCalls)
+
+            target.eventFlow.emit(OpenCodeEvent.SessionIdle("ses_child"))
+            runCurrent()
+            answer.complete(Unit)
+            advanceUntilIdle()
+
+            assertFalse("ses_child" in repository.state.value.activeSessionIds)
+            assertTrue("ses_child" in repository.state.value.completedSessionIds)
+        }
+
+    @Test
+    fun `an abort while the runtime is answering is not undone`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val target = FakeTarget(requireConnected = false)
+            val registry =
+                RuntimeRegistry(
+                    store = FakeStore(selectedRuntimeId = target.id),
+                    localTarget = target,
+                    remoteFactory = { error("unused") },
+                )
+            val repository = RuntimeActivityRepository(registry, TestScope(dispatcher))
+            advanceUntilIdle()
+            repository.markSessionRunning("ses_1")
+
+            val answer = CompletableDeferred<Unit>()
+            target.busyGate = answer
+            target.busy = setOf("ses_1")
+            target.eventFlow.emit(OpenCodeEvent.ServerConnected)
+            runCurrent()
+            repository.markSessionAborted("ses_1")
+            answer.complete(Unit)
+            advanceUntilIdle()
+
+            assertFalse("ses_1" in repository.state.value.activeSessionIds)
+            // Still muted, so the idle the abort brings does not announce a completion.
+            assertTrue("ses_1" in repository.state.value.mutedSessionIds)
+        }
+
+    @Test
+    fun `a runtime that never answers holds the stream for the timeout at most`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val target = FakeTarget(requireConnected = false)
+            val registry =
+                RuntimeRegistry(
+                    store = FakeStore(selectedRuntimeId = target.id),
+                    localTarget = target,
+                    remoteFactory = { error("unused") },
+                )
+            val repository = RuntimeActivityRepository(registry, TestScope(dispatcher))
+            advanceUntilIdle()
+            target.busyGate = CompletableDeferred()
+            target.busy = setOf("ses_1")
+
+            target.eventFlow.emit(OpenCodeEvent.ServerConnected)
+            target.eventFlow.emit(OpenCodeEvent.SessionStatusChanged("ses_2", "busy"))
+            advanceTimeBy(4_900L)
+            runCurrent()
+            assertTrue(repository.state.value.activeSessionIds.isEmpty())
+
+            advanceTimeBy(200L)
+            runCurrent()
+            assertEquals(setOf("ses_2"), repository.state.value.activeSessionIds)
         }
 
     @Test
@@ -1428,6 +1523,52 @@ class RuntimeActivityRepositoryTest {
         }
 
     @Test
+    fun `a run the watchdog settled is not marked running again by a reconnect`() =
+        runTest {
+            // A runtime hung on a session keeps calling it running. Marking it so after every
+            // reconnect would hold the wake-lock and announce the same stall again each time.
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val scope = TestScope(dispatcher)
+            val target = FakeTarget(requireConnected = false)
+            val registry =
+                RuntimeRegistry(
+                    store = FakeStore(selectedRuntimeId = target.id),
+                    localTarget = target,
+                    remoteFactory = { error("unused") },
+                )
+            val stalled = mutableListOf<String>()
+            val repository =
+                RuntimeActivityRepository(
+                    registry = registry,
+                    scope = scope,
+                    onSessionStalled = { sessionId, _, _, _ -> stalled += sessionId },
+                    stallThresholdMillis = 1_000L,
+                    stallCheckIntervalMillis = 100L,
+                    stallSettleAfterMillis = 2_000L,
+                    now = { testScheduler.currentTime },
+                )
+            try {
+                advanceTimeBy(200L)
+                runCurrent()
+                repository.markSessionRunning("ses_wedge")
+                advanceTimeBy(3_100L)
+                runCurrent()
+                assertEquals(setOf("ses_wedge"), repository.state.value.settledSessionIds)
+
+                target.busy = setOf("ses_wedge")
+                target.eventFlow.emit(OpenCodeEvent.ServerConnected)
+                runCurrent()
+
+                // Checked at once: the watchdog would settle a wrongly revived run again later.
+                assertEquals(1, target.busyCalls)
+                assertTrue("ses_wedge" !in repository.state.value.activeSessionIds)
+                assertEquals(setOf("ses_wedge"), repository.state.value.mutedSessionIds)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
     fun `a run the runtime cannot reach is settled once the grace elapses`() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
@@ -1704,8 +1845,12 @@ class RuntimeActivityRepositoryTest {
         var busy: Set<String>? = null
         var busyCalls = 0
 
+        /** When set, the runtime answers only once this completes. */
+        var busyGate: CompletableDeferred<Unit>? = null
+
         override suspend fun busySessionIds(directory: String?): Set<String>? {
             busyCalls++
+            busyGate?.await()
             return busy
         }
 

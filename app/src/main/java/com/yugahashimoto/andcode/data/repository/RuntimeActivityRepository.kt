@@ -184,6 +184,15 @@ class RuntimeActivityRepository(
     private val runtimeIdleSessionIds = mutableSetOf<String>()
 
     /**
+     * One set for each refresh of what is running ([restoreBusySessions]) still in flight, which
+     * collects every session stopped meanwhile: an idle or error from the runtime, an abort, a finish
+     * the chat reported or a settle by the watchdog. The runtime's answer predates such a stop, so
+     * the refresh leaves those sessions out. Guarded by [parentLock]. Sets are compared by identity,
+     * since two refreshes in flight can hold equal ones.
+     */
+    private val stopsDuringRefresh = mutableListOf<MutableSet<String>>()
+
+    /**
      * When each running session last produced something. Written from the stream collector and
      * from the chat (via [markSessionRunning]), read by the watchdog, so it is guarded like the
      * parent map above.
@@ -201,6 +210,14 @@ class RuntimeActivityRepository(
      * [activityLock] like the other activity bookkeeping.
      */
     private val stallDetectedAt = mutableMapOf<String, Long>()
+
+    /**
+     * Sessions the watchdog settled as wedged ([settleWedgedSession]) that have shown no life since.
+     * A runtime hung on one keeps calling it running, so a refresh ([restoreBusySessions]) leaves it
+     * out. Otherwise every reconnect would mark it running again, hold the wake-lock again and
+     * announce the same stall again. Cleared by [recordActivity]; guarded by [activityLock].
+     */
+    private val wedgedSessionIds = mutableSetOf<String>()
     private val activityLock = Any()
 
     init {
@@ -474,6 +491,7 @@ class RuntimeActivityRepository(
         sessionId: String,
         diagnosis: StallDiagnosis,
     ) {
+        synchronized(activityLock) { wedgedSessionIds += sessionId }
         markRuntimeIdle(sessionId)
         mutableState.update { current ->
             current.copy(
@@ -496,6 +514,7 @@ class RuntimeActivityRepository(
             reportedStalls -= sessionId
             // Life disproves the stall, so the settle grace starts over with the next one.
             stallDetectedAt -= sessionId
+            wedgedSessionIds -= sessionId
         }
     }
 
@@ -549,6 +568,7 @@ class RuntimeActivityRepository(
 
     fun markSessionAborted(sessionId: String) {
         if (sessionId.isBlank()) return
+        recordStop(sessionId)
         mutableState.update { current ->
             current.copy(
                 activeSessionIds = current.activeSessionIds - sessionId,
@@ -564,6 +584,7 @@ class RuntimeActivityRepository(
         unread: Boolean,
     ) {
         if (sessionId.isBlank()) return
+        recordStop(sessionId)
         mutableState.update { current ->
             current.copy(
                 activeSessionIds = current.activeSessionIds - sessionId,
@@ -737,20 +758,58 @@ class RuntimeActivityRepository(
      * drawer spinner were gone while it worked. This only adds. A session the runtime leaves out is
      * left to its idle event or the stall watchdog, so a failed or partial answer cannot end a run.
      *
-     * Runs on the stream's own collector for a reopened stream, so an idle that follows is handled
-     * after it, not overwritten by it.
+     * The answer is applied after it arrives, while the stream, the chat and the watchdog keep
+     * going. When the runtime comes back this runs off the stream's collector, so a session can
+     * stop while the runtime is answering. Such a session is left out ([stopsDuringRefresh]), and
+     * so is one the watchdog settled as wedged ([wedgedSessionIds]).
      */
     private suspend fun restoreBusySessions(target: RuntimeTarget) {
-        val busy =
-            try {
-                withTimeoutOrNull(BUSY_SESSIONS_TIMEOUT_MILLIS) { target.busySessionIds() }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Exception) {
-                // Not knowing leaves things as the stream has them; this is a refresh, not a check.
-                null
-            } ?: return
-        busy.forEach { sessionId -> handle(target, OpenCodeEvent.SessionStatusChanged(sessionId, "busy")) }
+        val stoppedMeanwhile = mutableSetOf<String>()
+        synchronized(parentLock) { stopsDuringRefresh += stoppedMeanwhile }
+        try {
+            val busy =
+                try {
+                    withTimeoutOrNull(BUSY_SESSIONS_TIMEOUT_MILLIS) { target.busySessionIds() }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    // Not knowing leaves things as the stream has them; this is a refresh, not a check.
+                    null
+                } ?: return
+            val wedged = synchronized(activityLock) { wedgedSessionIds.toSet() }
+            (busy - wedged).forEach { sessionId -> markRestoredRunning(target, sessionId, stoppedMeanwhile) }
+        } finally {
+            synchronized(parentLock) { stopsDuringRefresh.removeAll { it === stoppedMeanwhile } }
+        }
+    }
+
+    /**
+     * What a busy status from the stream does to [sessionId], unless it stopped after the runtime
+     * answered. A stop is recorded before the update that stops the session, and the check runs
+     * inside this update, so a stop that lands at any point wins.
+     */
+    private suspend fun markRestoredRunning(
+        target: RuntimeTarget,
+        sessionId: String,
+        stoppedMeanwhile: Set<String>,
+    ) {
+        fun stopped() = synchronized(parentLock) { sessionId in stoppedMeanwhile }
+        synchronized(parentLock) { if (sessionId !in stoppedMeanwhile) runtimeIdleSessionIds.remove(sessionId) }
+        var restored = false
+        mutableState.update { current ->
+            restored = !stopped()
+            if (!restored) {
+                current
+            } else {
+                current.copy(
+                    activeSessionIds = current.activeSessionIds + sessionId,
+                    completedSessionIds = current.completedSessionIds - sessionId,
+                    settledSessionIds = current.settledSessionIds - sessionId,
+                    mutedSessionIds = current.mutedSessionIds - sessionId,
+                )
+            }
+        }
+        if (restored) activateAncestors(target, sessionId)
     }
 
     /**
@@ -843,6 +902,15 @@ class RuntimeActivityRepository(
 
     private fun markRuntimeIdle(sessionId: String) {
         synchronized(parentLock) { runtimeIdleSessionIds.add(sessionId) }
+        recordStop(sessionId)
+    }
+
+    /**
+     * Notes a stop for every refresh in flight ([stopsDuringRefresh]). Called before the state update
+     * that stops the session, which is what lets [markRestoredRunning] check for it inside its own.
+     */
+    private fun recordStop(sessionId: String) {
+        synchronized(parentLock) { stopsDuringRefresh.forEach { it += sessionId } }
     }
 
     private fun markRuntimeRunning(sessionId: String) {
