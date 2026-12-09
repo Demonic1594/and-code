@@ -60,6 +60,19 @@ class ChatStreamCacheTest {
     }
 
     @Test
+    fun `adopting a reply replaces its streamed copy instead of merging into it`() {
+        cache.showPart("a1", "p1", ChatPart.Text("p1", "streamed"))
+        cache.showPart("a1", "p2", ChatPart.Text("p2", "only streamed"))
+        val onScreen = ChatMessage(id = "a1", isUser = false, parts = listOf(ChatPart.Text("p1", "caught up")))
+        uiState.value = ChatUiState(messages = listOf(onScreen))
+
+        cache.adopt(listOf(onScreen))
+        cache.showDelta(delta("!"))
+
+        assertEquals(listOf(ChatPart.Text("p1", "caught up!")), uiState.value.messages.single().parts)
+    }
+
+    @Test
     fun `a transcript message teaches its role, and a dropped one is left out`() {
         val prompt = cache.toUiMessage(message("u1", role = "user"))
         discarded += "u2"
