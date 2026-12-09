@@ -327,6 +327,23 @@ class ChatViewModel(
             send = { prompt, sendNow -> send(prompt.text, fromComposer = prompt.fromComposer, sendNow = sendNow, held = prompt) },
         )
 
+    private val history =
+        ChatHistory(
+            scope = viewModelScope,
+            uiState = _uiState,
+            streamCache = streamCache,
+            onLoaded = { sessionId ->
+                // A transcript can name a model its provider no longer offers.
+                revalidateModelSelection()
+                contextUsage.refresh(sessionId)
+                // A turn that ended while another chat was on screen never reached this
+                // chat's idle handler, so its held prompts go out now that it is reopened:
+                // after the load selected this chat's own model from its transcript, so
+                // a held prompt does not go out under the model of the chat just left.
+                if (_uiState.value.isConnected && !_uiState.value.isRunning) heldPrompts.drainHeld()
+            },
+        )
+
     private var eventJob: Job? = null
 
     private val connectionMonitor =
@@ -780,37 +797,7 @@ class ChatViewModel(
         // offered again rather than staying suppressed by a stale dismissal.
         questions.forgetDismissals()
         pullRequestBadges.forgetDismissals()
-        _uiState.update {
-            it.copy(
-                sessionId = sessionId,
-                sessionTitle = title,
-                sessionUsage = if (it.sessionId == sessionId) it.sessionUsage else null,
-                parentSession = parent,
-                isReadOnly = readOnly,
-                isLoadingHistory = true,
-                messages = emptyList(),
-                permissions = emptyList(),
-                pendingQuestions = emptyList(),
-                sessionDirectory = directory?.takeIf { dir -> dir.isNotBlank() },
-                rewoundFrom = if (switchingSession) null else it.rewoundFrom,
-                isRewinding = if (switchingSession) false else it.isRewinding,
-                // A restore's Undo belongs to the chat it was made in; offered in another, it would
-                // throw away whatever was done there since.
-                fileRestore = if (switchingSession) null else it.fileRestore,
-                isRestoringFiles = if (switchingSession) false else it.isRestoringFiles,
-                isRunning = if (switchingSession) alreadyRunning else it.isRunning,
-                isThinking = if (switchingSession) alreadyRunning else it.isThinking,
-                // The opened chat's usage is unknown until its first refresh lands; keeping the
-                // previous chat's number here let a >=90% reading fire summarizeSession on a
-                // chat that never earned it.
-                contextTokensUsed = 0L,
-                contextWindow = 0L,
-                // The window sheet describes the chat it was opened on.
-                contextBreakdown = if (switchingSession) ContextBreakdownState.Hidden else it.contextBreakdown,
-                dismissedTodoBarId = null,
-                error = null,
-            )
-        }
+        _uiState.update { it.openingChat(sessionId, title, parent, directory, readOnly, switchingSession, alreadyRunning) }
         if (alreadyRunning) recordProgress()
         if (parent == null) subagentView.resolveParentSession(sessionId)
         rewind.refreshRewind(sessionId)
@@ -819,43 +806,7 @@ class ChatViewModel(
         // quick switch to another chat must not land THIS chat's transcript under THAT one's
         // title (the merge drops the other chat's unmatched bubbles).
         val generation = _uiState.value.chatGeneration
-        viewModelScope.launch {
-            runCatching { currentBackend.listMessages(sessionId) }
-                .onSuccess { messages ->
-                    if (_uiState.value.sessionId != sessionId) return@onSuccess
-                    val selectedModel =
-                        messages.asReversed()
-                            .firstNotNullOfOrNull { it.info.effectiveModel }
-                    _uiState.update { state ->
-                        if (state.chatGeneration != generation) {
-                            state
-                        } else {
-                            state.copy(
-                                isLoadingHistory = false,
-                                messages = mergeReloadedMessages(messages.mapNotNull(streamCache::toUiMessage), state.messages),
-                                selectedProviderId = selectedModel?.providerId ?: state.selectedProviderId,
-                                selectedModelId = selectedModel?.modelId ?: state.selectedModelId,
-                            )
-                        }
-                    }
-                    if (_uiState.value.chatGeneration == generation) {
-                        // A transcript can name a model its provider no longer offers.
-                        revalidateModelSelection()
-                        contextUsage.refresh(sessionId)
-                        // A turn that ended while another chat was on screen never reached this
-                        // chat's idle handler, so its held prompts go out now that it is reopened:
-                        // after the selection above came back from this chat's own transcript, so
-                        // a held prompt does not go out under the model of the chat just left.
-                        if (_uiState.value.isConnected && !_uiState.value.isRunning) heldPrompts.drainHeld()
-                    }
-                }
-                .onFailure { error ->
-                    if (_uiState.value.chatGeneration != generation) return@onFailure
-                    _uiState.update {
-                        it.copy(isLoadingHistory = false, error = error.safeMessage("OpenCode operation failed"))
-                    }
-                }
-        }
+        history.load(currentBackend, sessionId, generation)
     }
 
     /**
@@ -939,39 +890,7 @@ class ChatViewModel(
         turnEnd.forgetInterrupts()
         sideQuestions.dismiss()
         turnEnd.forgetLastSettle()
-        _uiState.update {
-            it.copy(
-                chatGeneration = it.chatGeneration + 1,
-                draftSystemPrompt = null,
-                sessionId = null,
-                sessionTitle = "",
-                sessionUsage = null,
-                parentSession = null,
-                isReadOnly = false,
-                // A history load still in flight for the chat being left must not park the new
-                // chat on its spinner: the stale guard drops that load's apply entirely.
-                isLoadingHistory = false,
-                messages = emptyList(),
-                permissions = emptyList(),
-                pendingQuestions = emptyList(),
-                sessionDirectory = null,
-                isRunning = false,
-                isThinking = false,
-                isListening = false,
-                isSpeechProcessing = false,
-                partialText = "",
-                imagePreviews = emptyList(),
-                contextTokensUsed = 0L,
-                contextWindow = 0L,
-                contextBreakdown = ContextBreakdownState.Hidden,
-                dismissedTodoBarId = null,
-                rewoundFrom = null,
-                isRewinding = false,
-                fileRestore = null,
-                isRestoringFiles = false,
-                error = null,
-            )
-        }
+        _uiState.update { it.startingNewChat() }
         checkWorktreeAvailable()
     }
 
