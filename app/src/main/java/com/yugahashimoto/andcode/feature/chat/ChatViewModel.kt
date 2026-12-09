@@ -318,7 +318,8 @@ class ChatViewModel(
      */
     private val pendingInterrupts = mutableSetOf<String>()
 
-    // Typed: the restore points drain it and it reads theirs, which the compiler cannot infer round.
+    // Typed explicitly: the restore points' callback drains it and its restoreInFlight reads them, a
+    // cycle the compiler cannot infer the types through.
     private val heldPrompts: ChatHeldPrompts =
         ChatHeldPrompts(
             scope = viewModelScope,

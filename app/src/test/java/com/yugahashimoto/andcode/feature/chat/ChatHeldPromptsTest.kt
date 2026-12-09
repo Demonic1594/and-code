@@ -58,6 +58,12 @@ class ChatHeldPromptsTest {
         held.drain()
         assertTrue(sent.isEmpty())
 
+        // Sending one at once waits for the restore too.
+        val now = prompt("now", "a")
+        held.hold(now)
+        held.sendNow(now.id)
+        assertTrue(sent.isEmpty())
+
         restoring = false
         held.drain()
         assertEquals(listOf("a1" to false), sent)
@@ -126,32 +132,32 @@ class ChatHeldPromptsTest {
     fun `the queue above the composer shows the open chat's prompts and acts on them`() =
         runTest(UnconfinedTestDispatcher()) {
             var canInterrupt = true
-            val held = heldPrompts(backgroundScope)
-            held.followOpenChat { canInterrupt }
+            val shown = heldPrompts(backgroundScope)
+            shown.followOpenChat { canInterrupt }
             val first = prompt("first", "a")
             val second = prompt("second", "a")
-            held.hold(first)
-            held.hold(prompt("elsewhere", "b"))
-            held.hold(second)
+            shown.hold(first)
+            shown.hold(prompt("elsewhere", "b"))
+            shown.hold(second)
             assertEquals(listOf("first", "second"), uiState.value.queuedPrompts.map { it.text })
 
             uiState.value = uiState.value.copy(editDraft = "typed", editDraftJoinsInput = true)
-            held.edit(first.id)
+            shown.edit(first.id)
             assertEquals("typed\n\nfirst", uiState.value.editDraft)
             assertEquals(listOf("second"), uiState.value.queuedPrompts.map { it.text })
 
-            held.sendNow(second.id)
+            shown.sendNow(second.id)
             assertEquals(listOf("second" to true), sent)
             assertTrue(uiState.value.queuedPrompts.isEmpty())
 
             canInterrupt = false
             val third = prompt("third", "a")
-            held.hold(third)
+            shown.hold(third)
             assertFalse(uiState.value.canSendQueuedNow)
-            held.sendNow(third.id)
+            shown.sendNow(third.id)
             assertEquals(1, sent.size)
 
-            held.remove(third.id)
+            shown.remove(third.id)
             assertTrue(uiState.value.queuedPrompts.isEmpty())
             uiState.value = uiState.value.copy(sessionId = "b")
             assertEquals(listOf("elsewhere"), uiState.value.queuedPrompts.map { it.text })
