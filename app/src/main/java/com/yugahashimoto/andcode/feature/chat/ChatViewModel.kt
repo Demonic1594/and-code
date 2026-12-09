@@ -318,6 +318,16 @@ class ChatViewModel(
     private val modelSelection =
         ModelSelection(_uiState, onCodexFastModeChanged, initialCodexFastMode, onClaudeUltracodeChanged, initialClaudeUltracode)
 
+    private val subagentView =
+        ChatSubagentView(
+            backend = backend,
+            scope = viewModelScope,
+            uiState = _uiState,
+            defaultTitle = subagentDefaultTitle,
+            openSession = ::openSession,
+            settleIdle = { handleSessionIdle(it) },
+        )
+
     /**
      * Sessions whose idles currently belong to a run this chat interrupted rather than to the prompt
      * sent in its place.
@@ -813,7 +823,7 @@ class ChatViewModel(
         transcriptGeneration++
         messageRoles.clear()
         lastIdleSettledSessionId = null
-        inlineSubagentCallId = null
+        subagentView.forgetInline()
         // Opening the chat is an explicit act of attention, so questions the user hid earlier are
         // offered again rather than staying suppressed by a stale dismissal.
         questions.forgetDismissals()
@@ -850,7 +860,7 @@ class ChatViewModel(
             )
         }
         if (alreadyRunning) recordProgress()
-        if (parent == null) resolveParentSession(sessionId)
+        if (parent == null) subagentView.resolveParentSession(sessionId)
         rewind.refreshRewind(sessionId)
         questions.refreshPendingQuestions(sessionId)
         // Captured after the generation bump above: the history fetch below is async, and a
@@ -935,126 +945,30 @@ class ChatViewModel(
         return target.agent == null || target.agent == LocalAgent.OPEN_CODE
     }
 
-    /**
-     * Tool call id of the Claude subagent currently shown inline in read-only mode, or null when
-     * viewing a normal session or an external Codex subagent thread.
-     */
-    private var inlineSubagentCallId: String? = null
-
-    /**
-     * The parent chat's run state while a Claude subagent is shown inline: whether it was running
-     * when the subagent opened, and whether its turn ended meanwhile. The idle is held back until
-     * the parent is shown again, since its work (draining queued prompts, refreshing usage) acts
-     * on the parent and a read-only view would drop a queued prompt.
-     */
-    private var parentRunStateBeforeInline: Pair<Boolean, Boolean>? = null
-    private var parentIdledWhileInline = false
-
     /** Opens a subagent session started by the open chat, remembering the session to return to. */
     fun openSubagentSession(
         sessionId: String,
         title: String = "",
         directory: String? = null,
         readOnly: Boolean = false,
-    ) {
-        val current = _uiState.value
-        val parent = current.sessionId?.let { ParentSessionRef(it, current.sessionTitle, current.sessionDirectory) }
-        openSession(sessionId, title, parent, directory, readOnly = readOnly)
-    }
+    ) = subagentView.openSubagentSession(sessionId, title, directory, readOnly)
 
     /**
      * Opens any [SubagentMeta] card in the shared read-only subagent view: external Codex threads
      * load via [openSubagentSession], while Claude `Task`/`Agent` runs project their grouped parts
      * inline and stay live while the parent turn streams.
      */
-    fun openSubagent(meta: SubagentMeta) {
-        when (meta) {
-            is SubagentMeta.CodexActivity, is SubagentMeta.CodexCollabCall -> {
-                val threadId = meta.targetThreadId ?: return
-                openSubagentSession(
-                    sessionId = threadId,
-                    title = meta.displayTitle ?: threadId,
-                    directory = _uiState.value.sessionDirectory,
-                    readOnly = true,
-                )
-            }
-            is SubagentMeta.ClaudeRun -> openInlineSubagent(meta)
-        }
-    }
+    fun openSubagent(meta: SubagentMeta) = subagentView.openSubagent(meta)
 
     /**
      * Opens a Claude Code subagent's grouped conversation in the shared read-only chat view,
      * showing [SubagentSessionBanner] to return to the parent chat and updating live as child
      * events arrive on the parent session stream.
      */
-    fun openInlineSubagent(meta: SubagentMeta.ClaudeRun) {
-        val current = _uiState.value
-        val parent =
-            current.parentSession
-                ?: current.sessionId?.let { ParentSessionRef(it, current.sessionTitle, current.sessionDirectory) }
-        if (inlineSubagentCallId == null) {
-            parentRunStateBeforeInline = current.isRunning to current.isThinking
-            parentIdledWhileInline = false
-        }
-        inlineSubagentCallId = meta.callId
-        _uiState.update {
-            it.copy(
-                sessionTitle = meta.displayTitle ?: meta.subagentType ?: subagentDefaultTitle,
-                parentSession = parent,
-                isReadOnly = true,
-                isLoadingHistory = false,
-                messages = meta.toChatMessages(),
-                isRunning = meta.state == SubagentState.STARTED,
-                isThinking = false,
-                error = null,
-            )
-        }
-    }
+    fun openInlineSubagent(meta: SubagentMeta.ClaudeRun) = subagentView.openInlineSubagent(meta)
 
     /** Returns from a subagent session to the session that spawned it. */
-    fun openParentSession() {
-        val parent = _uiState.value.parentSession ?: return
-        val wasInline = inlineSubagentCallId != null
-        inlineSubagentCallId = null
-        val savedRunState = parentRunStateBeforeInline
-        val idled = parentIdledWhileInline
-        parentRunStateBeforeInline = null
-        parentIdledWhileInline = false
-        openSession(parent.id, parent.title, directory = parent.directory)
-        if (!wasInline) return
-        if (idled) {
-            handleSessionIdle(parent.id)
-        } else if (savedRunState != null) {
-            // Reopening the same session keeps the subagent view's run state; put the parent's back.
-            _uiState.update { it.copy(isRunning = savedRunState.first, isThinking = savedRunState.second) }
-        }
-    }
-
-    /**
-     * Asks the backend whether the open session is a subagent session. Failures leave the return
-     * affordance hidden rather than surfacing an error the user cannot act on.
-     */
-    private fun resolveParentSession(sessionId: String) {
-        val currentBackend = backend ?: return
-        val isCodexBackend = (currentBackend as? RuntimeTarget)?.agent == LocalAgent.CODEX
-        viewModelScope.launch {
-            val parentId =
-                runCatching { currentBackend.session(sessionId) }.getOrNull()?.parentId
-                    ?: return@launch
-            val parentSession = runCatching { currentBackend.session(parentId) }.getOrNull()
-            val parentTitle = parentSession?.title.orEmpty()
-            _uiState.update { state ->
-                if (state.sessionId != sessionId) {
-                    state
-                } else {
-                    state.copy(
-                        parentSession = ParentSessionRef(parentId, parentTitle, parentSession?.directory),
-                        isReadOnly = state.isReadOnly || isCodexBackend,
-                    )
-                }
-            }
-        }
-    }
+    fun openParentSession() = subagentView.openParentSession()
 
     /**
      * Picks a system-prompt preset for this chat.
@@ -1069,7 +983,7 @@ class ChatViewModel(
         streamedParts.clear()
         transcriptGeneration++
         messageRoles.clear()
-        inlineSubagentCallId = null
+        subagentView.forgetInline()
         questions.forgetDismissals()
         pullRequestBadges.forgetDismissals()
         pendingInterrupts.clear()
@@ -2084,7 +1998,7 @@ class ChatViewModel(
         val currentBackend = backend ?: return
         // A Claude subagent shown inline is drawn from the parent's parts under the parent's id:
         // reloading the parent's transcript here would replace the subagent view with it.
-        if (inlineSubagentCallId != null) return
+        if (subagentView.isInline) return
         lastCatchUpAt = now()
         val generation = ++transcriptGeneration
         resyncJob?.cancel()
@@ -2280,27 +2194,14 @@ class ChatViewModel(
                 if (messageRoles[messageId] == "user") return
                 val partId = part.id ?: messageId
                 val chatPart = part.toChatPart(messageId) ?: return
-                val activeInlineCallId = inlineSubagentCallId
-                if (activeInlineCallId != null) {
-                    if (partId == activeInlineCallId) {
-                        val run = (chatPart as? ChatPart.Tool)?.subagent as? SubagentMeta.ClaudeRun ?: return
-                        _uiState.update {
-                            it.copy(
-                                messages = run.toChatMessages(),
-                                isRunning = run.state == SubagentState.STARTED,
-                                isThinking = false,
-                            )
-                        }
-                    }
-                    return
-                }
+                if (subagentView.showInlinePart(partId, chatPart)) return
                 val messageParts = streamedParts.getOrPut(messageId) { linkedMapOf() }
                 val mergedPart = mergeStreamedPart(messageParts[partId], chatPart)
                 messageParts[partId] = mergedPart
                 updateStreamingMessage(messageId, messageParts.values.toList())
             }
             is OpenCodeEvent.MessagePartDelta -> {
-                if (inlineSubagentCallId != null) return
+                if (subagentView.isInline) return
                 // OpenCode streams both text and reasoning deltas with field="text"; the Claude
                 // bridge uses field="reasoning" for thinking deltas. Anything else carries no
                 // displayable text.
@@ -2348,12 +2249,7 @@ class ChatViewModel(
             }
             is OpenCodeEvent.SessionIdle -> {
                 if (event.sessionId != activeSession) return
-                val activeInlineCallId = inlineSubagentCallId
-                if (activeInlineCallId != null) {
-                    parentIdledWhileInline = true
-                    _uiState.update { it.copy(isRunning = false, isThinking = false) }
-                    return
-                }
+                if (subagentView.holdParentIdle()) return
                 handleSessionIdle(event.sessionId)
             }
             is OpenCodeEvent.SessionError -> {
