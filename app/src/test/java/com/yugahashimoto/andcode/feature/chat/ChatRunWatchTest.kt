@@ -19,12 +19,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** [ChatRunWatch]: re-reading a chat the live stream fell behind on, and probing a run gone quiet. */
@@ -39,7 +39,7 @@ class ChatRunWatchTest {
     /** The sessions whose open questions were re-read, in order. */
     private val questionReads = mutableListOf<String>()
 
-    private fun watch(scope: CoroutineScope = TestScope()): ChatRunWatch {
+    private fun watch(scope: CoroutineScope): ChatRunWatch {
         val turnEnd =
             ChatTurnEnd(
                 backend = backend,
@@ -146,6 +146,46 @@ class ChatRunWatchTest {
 
             assertFalse(uiState.value.isRunning)
             assertEquals(listOf("u1", "a1"), uiState.value.messages.map { it.id })
+        }
+
+    @Test
+    fun `a live stream holds off the re-read and keeps a re-read from settling the turn`() =
+        runTest {
+            backend.transcript = listOf(message("u1", "user", "fix it"), message("a1", "assistant", "done", completed = 5L))
+            val watch = watch(this)
+
+            // Progress has been quiet, but an event for another chat just came down the stream.
+            clock = CATCH_UP_QUIET_MS
+            watch.noteStreamEvent()
+            watch.maybeCatchUp()
+            runCurrent()
+            assertEquals(0, backend.reads)
+
+            // Between two steps of a live turn the newest message is briefly complete too.
+            watch.resyncOpenChat()
+            runCurrent()
+            assertEquals(1, backend.reads)
+            assertTrue(uiState.value.isRunning)
+            assertEquals(listOf("u1", "a1"), uiState.value.messages.map { it.id })
+        }
+
+    @Test
+    fun `a dropped stream is re-read despite recent progress, and blamed for a silent run`() =
+        runTest {
+            val watch = watch(this)
+            watch.streamError = "connection reset"
+
+            clock = CATCH_UP_INTERVAL_MS
+            watch.recordProgress()
+            watch.maybeCatchUp()
+            runCurrent()
+            assertEquals(1, backend.reads)
+
+            clock += STALL_THRESHOLD_MS
+            watch.checkForStall()
+            runCurrent()
+            assertEquals(StallReason.STREAM_DISCONNECTED, uiState.value.stall?.reason)
+            assertEquals("connection reset", uiState.value.stall?.detail)
         }
 
     @Test

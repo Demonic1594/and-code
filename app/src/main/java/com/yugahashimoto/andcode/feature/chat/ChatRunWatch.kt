@@ -51,9 +51,9 @@ internal const val STALL_RECHECK_INTERVAL_MS = 300_000L
 
 /**
  * How [ChatViewModel] keeps up with a running chat when the live stream does not (#25): the clocks of
- * the last progress and the last stream event, re-reading the transcript when the stream has gone
- * quiet or the app comes back on screen, and asking the runtime about a run that has produced nothing
- * for too long. Launches on the view model's scope and writes into its state.
+ * the last progress and the last stream event, re-reading the transcript when the stream reconnects,
+ * has gone quiet or the app comes back on screen, and asking the runtime about a run that has
+ * produced nothing for too long. Launches on the view model's scope and writes into its state.
  *
  * The view model's loops decide when to look; event handling and sending report progress.
  */
@@ -69,9 +69,9 @@ internal class ChatRunWatch(
     /** Re-reads a session's open questions. */
     private val refreshPendingQuestions: (sessionId: String) -> Unit,
 ) {
-    // The three fields below are read and written only from the main thread: every writer is either
-    // a viewModelScope coroutine (main-dispatched) or a UI callback, and [checkForStall] is called
-    // from the watchdog and from the card's button, both of which are on it too.
+    // The fields below are read and written only from the main thread: every writer is either a
+    // coroutine on [scope] (the view model's, main-dispatched) or a UI callback, and [checkForStall]
+    // is called from the watchdog and from the card's button, both of which are on it too.
 
     /** When the running turn last produced something the chat could see. */
     private var lastProgressAt: Long = now()
