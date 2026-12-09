@@ -198,7 +198,7 @@ internal class ChatHeldPrompts(
      *
      * Firing a whole queue at once only worked while a send could not interrupt: the first prompt
      * marks the chat as running, so every prompt after it would now abort the turn the one before it
-     * just started and take its place. See `ChatViewModel.interruptRunningTurn`.
+     * just started and take its place. See [ChatSentTurn.interruptRunningTurn].
      */
     private fun sendQueued(
         queuedPrompt: QueuedPrompt,
