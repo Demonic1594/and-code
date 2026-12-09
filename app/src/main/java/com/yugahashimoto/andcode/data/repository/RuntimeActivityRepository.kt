@@ -785,30 +785,31 @@ class RuntimeActivityRepository(
 
     /**
      * What a busy status from the stream does to [sessionId], unless it stopped after the runtime
-     * answered. A stop is recorded before the update that stops the session, and the check runs
-     * inside this update, so a stop that lands at any point wins.
+     * answered.
+     *
+     * The check and the update run under [parentLock], which a stop is recorded under before its
+     * own update. So a stop is either recorded already and seen here, or recorded after this
+     * update, with its own update following. Either way the stop wins.
      */
     private suspend fun markRestoredRunning(
         target: RuntimeTarget,
         sessionId: String,
         stoppedMeanwhile: Set<String>,
     ) {
-        fun stopped() = synchronized(parentLock) { sessionId in stoppedMeanwhile }
-        synchronized(parentLock) { if (sessionId !in stoppedMeanwhile) runtimeIdleSessionIds.remove(sessionId) }
-        var restored = false
-        mutableState.update { current ->
-            restored = !stopped()
-            if (!restored) {
-                current
-            } else {
-                current.copy(
-                    activeSessionIds = current.activeSessionIds + sessionId,
-                    completedSessionIds = current.completedSessionIds - sessionId,
-                    settledSessionIds = current.settledSessionIds - sessionId,
-                    mutedSessionIds = current.mutedSessionIds - sessionId,
-                )
+        val restored =
+            synchronized(parentLock) {
+                if (sessionId in stoppedMeanwhile) return@synchronized false
+                runtimeIdleSessionIds.remove(sessionId)
+                mutableState.update { current ->
+                    current.copy(
+                        activeSessionIds = current.activeSessionIds + sessionId,
+                        completedSessionIds = current.completedSessionIds - sessionId,
+                        settledSessionIds = current.settledSessionIds - sessionId,
+                        mutedSessionIds = current.mutedSessionIds - sessionId,
+                    )
+                }
+                true
             }
-        }
         if (restored) activateAncestors(target, sessionId)
     }
 
@@ -901,13 +902,16 @@ class RuntimeActivityRepository(
     }
 
     private fun markRuntimeIdle(sessionId: String) {
-        synchronized(parentLock) { runtimeIdleSessionIds.add(sessionId) }
-        recordStop(sessionId)
+        // One step, so a refresh cannot clear the flag between the two (see markRestoredRunning).
+        synchronized(parentLock) {
+            runtimeIdleSessionIds.add(sessionId)
+            recordStop(sessionId)
+        }
     }
 
     /**
      * Notes a stop for every refresh in flight ([stopsDuringRefresh]). Called before the state update
-     * that stops the session, which is what lets [markRestoredRunning] check for it inside its own.
+     * that stops the session, which is what [markRestoredRunning] relies on.
      */
     private fun recordStop(sessionId: String) {
         synchronized(parentLock) { stopsDuringRefresh.forEach { it += sessionId } }
