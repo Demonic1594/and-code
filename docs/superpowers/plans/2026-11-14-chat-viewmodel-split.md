@@ -1,7 +1,9 @@
 # Splitting ChatViewModel.kt (2026-11-14)
 
-Status: **first half done** (steps 1 to 13 below); what is left is listed at the end.
-`ChatViewModel.kt` was 3,985 lines, more than twice the next largest file, and is now 2,319.
+Status: **first half done** (steps 1 to 13 below); what is left is listed at the end, where
+transient recovery is now done too.
+`ChatViewModel.kt` was 3,985 lines, more than twice the next largest file. The first half took it
+to 2,319; with the features added since, it is 2,735 now.
 Every chat feature lands in it and most PRs conflict there. The Nov 9 checkup
 (`2026-11-09-app-checkup.md`, "Left on purpose") left it until a change needed it; this is that
 change. It is a refactor with no change for the user: the screens keep the same API, the state
@@ -160,9 +162,11 @@ The tests passed unchanged after every step (2,374 before, 2,396 after with the 
 
 In rough order, least entangled first. Each needs its own review.
 
-1. **Transient recovery** (`reportError`, `scheduleTransientRecovery`, `stillDisconnected`,
-   `restoreConnection`, about 100 lines). `restoreConnection` clears the stream cache and bumps
-   `transcriptGeneration`, so those need an owner first (see 4).
+1. **Transient recovery.** Done in #156: `reportError`, `scheduleTransientRecovery` and
+   `stillDisconnected` moved to `ChatTransientRecovery.kt` (91 lines), with a focused test.
+   `restoreConnection` stays in the view model and is passed in as a callback, because it clears
+   the stream cache and bumps `transcriptGeneration`, which move with 4. The file went from 2,792
+   lines (it grew with the features added after the first half) to 2,735.
 2. **Session opening** (`openSession`, `newSession`, the parent session, about 230 lines). Both
    reset most of the other pieces; with the helpers now holding their own state, this becomes a
    list of `forget...` calls plus the transcript load.
