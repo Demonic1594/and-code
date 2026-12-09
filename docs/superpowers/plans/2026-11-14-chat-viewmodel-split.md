@@ -4,7 +4,7 @@ Status: **first half done** (steps 1 to 13 below); what is left is listed at the
 transient recovery, the subagent view, held prompts, the stream cache, the turn end and session
 opening are now done too, and the send path's two polls are one.
 `ChatViewModel.kt` was 3,985 lines, more than twice the next largest file. The first half took it
-to 2,319; with the features added since, it is 2,268 now.
+to 2,319; with the features added and the pieces moved since, it is 2,268 now.
 Every chat feature lands in it and most PRs conflict there. The Nov 9 checkup
 (`2026-11-09-app-checkup.md`, "Left on purpose") left it until a change needed it; this is that
 change. It is a refactor with no change for the user: the screens keep the same API, the state

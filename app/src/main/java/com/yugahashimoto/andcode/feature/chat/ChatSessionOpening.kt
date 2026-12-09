@@ -11,8 +11,8 @@ import kotlinx.coroutines.launch
  * The state [ChatViewModel.openSession] shows while [sessionId]'s transcript loads.
  *
  * [switchingSession] is false when the chat already on screen is opened again: it keeps its rewind,
- * its restore, its run state and its context sheet. [alreadyRunning] is whether the opened chat has a
- * run in flight that this client did not start.
+ * its restore, its run state and its context sheet. [alreadyRunning] is whether the opened chat already
+ * has a run in flight as it opens: started elsewhere, or before the user left it.
  */
 internal fun ChatUiState.openingChat(
     sessionId: String,
