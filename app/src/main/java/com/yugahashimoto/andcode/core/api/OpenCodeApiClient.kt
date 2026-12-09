@@ -576,6 +576,15 @@ class OpenCodeApiClient(
             .map { request -> request.copy(directory = request.directory ?: directory) }
 
     /**
+     * `GET /session/status`: the status of every session of [directory]'s instance that is not idle
+     * (`busy`, `retry`), keyed by session id. An idle session is left out, or listed as `idle`.
+     */
+    override suspend fun busySessionIds(directory: String?): Set<String> =
+        get<JsonObject>("session/status", query("directory" to directory))
+            .filterValues { status -> ((status as? JsonObject)?.get("type") as? JsonPrimitive)?.content != "idle" }
+            .keys
+
+    /**
      * `GET /event` is scoped to a single OpenCode instance: the one rooted at the request's
      * `directory` query parameter, which falls back to the server's own working directory. A
      * session created in any other workspace therefore emits nothing on that stream — no reply

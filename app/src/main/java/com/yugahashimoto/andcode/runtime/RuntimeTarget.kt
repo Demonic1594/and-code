@@ -5,11 +5,16 @@ import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeProject
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class RuntimeType {
     LOCAL,
@@ -103,6 +108,63 @@ internal fun mergeSessionLists(sessionLists: List<List<OpenCodeSession>>): List<
         }
     }
     return byId.values.sortedByDescending { it.time.updated ?: it.time.created }
+}
+
+/**
+ * The directories a read across a whole OpenCode runtime asks, since sessions and their state are
+ * scoped to one: the server's own (null) and each known project's worktree.
+ */
+internal suspend fun projectDirectories(listProjects: suspend () -> List<OpenCodeProject>): List<String?> {
+    val projects =
+        try {
+            listProjects()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            // Without the project list, the server's own directory is still worth asking.
+            emptyList()
+        }
+    return buildList {
+        add(null)
+        projects
+            .asSequence()
+            .filterNot { it.id == "global" }
+            .map { it.worktree }
+            .filter { it.isNotBlank() && it != "/" }
+            .forEach(::add)
+    }.distinct()
+}
+
+/** How long a read across projects waits for any one of them before going on without it. */
+internal const val BUSY_READ_TIMEOUT_MILLIS = 3_000L
+
+/**
+ * What [busy] reports as running across [directories], asked all at once. Null when none of them
+ * could say. A project that fails, or takes longer than [BUSY_READ_TIMEOUT_MILLIS], adds nothing,
+ * and the others' answers still count.
+ */
+internal suspend fun busyAcrossDirectories(
+    directories: List<String?>,
+    busy: suspend (String?) -> Set<String>?,
+): Set<String>? {
+    val answers =
+        coroutineScope {
+            directories
+                .map { directory ->
+                    async {
+                        try {
+                            withTimeoutOrNull(BUSY_READ_TIMEOUT_MILLIS) { busy(directory) }
+                        } catch (cancellation: CancellationException) {
+                            throw cancellation
+                        } catch (_: Exception) {
+                            // A project whose instance cannot answer just has nothing to add.
+                            null
+                        }
+                    }
+                }.awaitAll()
+                .filterNotNull()
+        }
+    return if (answers.isEmpty()) null else answers.flatten().toSet()
 }
 
 interface RuntimeTarget : OpenCodeBackend {

@@ -772,6 +772,17 @@ class OpenCodeV2ApiClient(
         pendingForms(directory).map { it.toQuestionRequest(directory) }
 
     /**
+     * `GET /api/session/active`: only the sessions running right now, keyed by session id.
+     *
+     * [reconcile] reads it with no directory and treats the answer as every running session. It is
+     * not known whether the server narrows it by `directory`. Either way a read across projects
+     * comes out right, since it unions the answers and also asks with no directory; at worst it
+     * repeats the same list once per project.
+     */
+    override suspend fun busySessionIds(directory: String?): Set<String> =
+        getData<JsonObject>(ACTIVE_SESSIONS_PATH, query("directory" to directory)).keys
+
+    /**
      * Streams `api/event`. A V2 stream has no `event:` or `id:` lines and no replay, so a reconnect
      * relies on the caller re-reading the transcript. Retry rules match the V1 client.
      */
@@ -1161,6 +1172,7 @@ class OpenCodeV2ApiClient(
         /** V2 ignores any other username, so the Basic auth identity is fixed. */
         internal const val USERNAME = "opencode"
         private const val SESSIONS_PATH = "api/session"
+        private const val ACTIVE_SESSIONS_PATH = "api/session/active"
         private const val EVENT_PATH = "api/event"
         private const val PAGE_LIMIT = "200"
 
