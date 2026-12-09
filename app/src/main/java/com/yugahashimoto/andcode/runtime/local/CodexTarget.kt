@@ -68,6 +68,8 @@ class CodexTarget(
     // ClaudeStreamJsonParser does. questions stays false: item/tool/requestUserInput has no UI wired
     // up (see CodexRuntime.handleServerRequest's else branch). Each turn is a multiplexed RPC call
     // rather than a fresh process, so forcesQueue does not apply the way it does for Antigravity.
+    // sideQuestions is true because a turn can run on an ephemeral fork of the thread beside the
+    // chat's own (CodexRuntime.askAside), the way Codex's /side does.
     override val capabilities =
         RuntimeCapabilities(
             permissions = true,
@@ -77,6 +79,7 @@ class CodexTarget(
             fileEditing = true,
             contextBreakdown = true,
             compact = true,
+            sideQuestions = true,
         )
 
     /** The ChatGPT sign-in [completeProviderOAuth] is waiting on, set by [authorizeProvider]. */
@@ -307,6 +310,11 @@ class CodexTarget(
     private fun resolveKnownModel(modelId: String?): OpenCodeModel? = (modelId ?: knownDefaultModelId)?.let(knownModels::get)
 
     override suspend fun abortSession(sessionId: String): Boolean = withContext(Dispatchers.IO) { runtime.abort(sessionId) }
+
+    override suspend fun askAside(
+        sessionId: String,
+        question: String,
+    ): String = withContext(Dispatchers.IO) { runtime.askAside(sessionId, question) }
 
     override suspend fun contextUsage(sessionId: String): ContextUsage? = runtime.contextUsage(sessionId)
 

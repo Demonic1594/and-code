@@ -297,6 +297,29 @@ Checked on 2026-11-30 against a real `codex-cli 0.170.0` app-server with a mock 
 - `thread/items/list` pages in both directions for `paginated` history threads, without a resume.
 - For `legacy` history threads, and for threads with no turn yet, it answers `-32601`. `thread/read` with `includeTurns` returns a legacy thread's turns, with `startedAt`/`completedAt` in Unix seconds.
 
+## Side questions
+
+`/btw` asks Codex about a chat without adding to it (`CodexRuntime.askAside`, `CodexSideQuestions`). It
+follows Codex's own `/side`:
+
+1. `thread/fork` on the chat's thread with `ephemeral: true` (kept in memory, no rollout file),
+   `sandbox: "read-only"`, `approvalPolicy: "never"`, `developerInstructions` saying to answer
+   without running anything, and `excludeTurns: true` so the reply does not carry the whole chat
+   back (`codexSideForkParams`).
+2. `turn/start` on the fork with the question. Every notification whose `threadId` is the fork's
+   goes to its `CodexSideAnswer`, never to the chat's events or message store. The answer is the
+   last completed `agentMessage` (the streamed deltas if none completed), settled by
+   `turn/completed`; a failed turn or a non-retrying `error` fails it.
+3. However it ends, `turn/interrupt` if the fork's turn is still running, then `thread/unsubscribe`,
+   which unloads an ephemeral thread. Both go only to an app-server that is still running. With no
+   answer after three minutes the sheet says Codex gave no answer; a stopped app-server fails it
+   with the reason.
+
+An approval request from the fork is declined without being shown. Inside PRoot the read-only
+sandbox cannot run commands at all (it needs the bubblewrap setup described under Sandboxing), which
+suits a question that should change nothing. The request shapes follow the v2 protocol source; no
+side question has been run against a live app-server yet.
+
 ## Testing
 
 `CodexJsonRpcClientTest`, `CodexItemParserTest` and `CodexModelsTest` use JSON fixtures taken

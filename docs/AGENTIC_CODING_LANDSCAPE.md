@@ -273,7 +273,7 @@ Ranked by value to a phone user against the cost of building it. The **Status** 
 | 21 | Agent tasks inbox across sessions | GitHub Mobile, Jules | Shipped: Inbox (approvals, running, finished unread, inline reply) |
 | 22 | Preview button for dev servers started by the agent | Replit, Bolt, Lovable | Later |
 | 23 | Issue URL → chat entry point | Copilot, Factory, OpenHands | Shipped: a pasted issue link offers a chip that puts the issue and its comments in the message |
-| 24 | Side questions (`/btw`) answered beside a running turn | Claude Code `/btw`, Codex `/side` | Shipped for Claude Code: a fork of the chat that is never saved, with no tools, answered in a sheet. Codex: next. OpenCode: later |
+| 24 | Side questions (`/btw`) answered beside a running turn | Claude Code `/btw`, Codex `/side` | Shipped for Claude Code (a fork of the chat that is never saved, with no tools) and Codex (an in-memory, read-only fork of the thread), answered in a sheet. OpenCode: later |
 
 ## Round 2: how our new features compare
 
