@@ -1,9 +1,10 @@
 # Splitting ChatViewModel.kt (2026-11-14)
 
 Status: **first half done** (steps 1 to 13 below); what is left is listed at the end, where
-transient recovery, the subagent view and held prompts are now done too.
+transient recovery, the subagent view and held prompts are now done too, and the send path's two
+polls are one.
 `ChatViewModel.kt` was 3,985 lines, more than twice the next largest file. The first half took it
-to 2,319; with the features added since, it is 2,493 now.
+to 2,319; with the features added since, it is 2,477 now.
 Every chat feature lands in it and most PRs conflict there. The Nov 9 checkup
 (`2026-11-09-app-checkup.md`, "Left on purpose") left it until a change needed it; this is that
 change. It is a refactor with no change for the user: the screens keep the same API, the state
@@ -190,11 +191,15 @@ In rough order, least entangled first. Each needs its own review.
 6. **Live resume, catch-up and stalls** (#25: `resyncOpenChat`, `applyResync`, `maybeCatchUp`,
    `recordProgress`, `checkForStall`, `diagnoseSilentRun` and their loops in `init`). They share the
    progress clocks with event handling, so they follow 5.
-7. **The send path** (`send`, `sendSlashCommand`, about 550 lines). The two carry near-identical
-   post-send polls; folding them into one is a real change (the slash command passes no previews
-   and merges inside its state update), so it should be its own PR with its own tests, before the
-   send moves anywhere.
+7. **The send path** (`send`, `sendSlashCommand` and the helpers they share, about 580 lines).
+   Their near-identical post-send polls were folded into one in #160, ahead of the move, as a
+   change of its own: `followTurn` (with `pollTurn` and `settleFromTranscript`) follows a message
+   or a command, and the title refresh and the failure handling are shared too. The message's final
+   settle now merges inside its state update as the command's did, and a command passes no
+   previews, as before. Tests pin the poll for both: a reply completed without an idle settles the
+   turn and sends the next held prompt, and one still streaming when the poll times out leaves the
+   turn running. The file went from 2,493 lines to 2,477. What is left is moving the send itself.
 
 `LargeClass` and `TooManyFunctions` stay in the baseline for `ChatViewModel` until most of that is
 done; `LongMethod` and `CyclomaticComplexMethod` for `send`, `sendSlashCommand` and `handleEvent`
-go with 5 and 7.
+go with 5 and 7 (`sendSlashCommand`'s `CyclomaticComplexMethod` already went with the folded poll).
