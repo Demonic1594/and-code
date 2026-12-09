@@ -292,8 +292,9 @@ interface OpenCodeBackend {
 
     /**
      * Answers [question] about [sessionId]'s conversation without adding to it, where the agent can
-     * ([RuntimeCapabilities.sideQuestions]): the agent sees the chat so far but uses no tools, and
-     * neither the question nor the answer joins the transcript. Works while a turn runs.
+     * ([RuntimeCapabilities.sideQuestions]): the agent sees the chat so far and is kept from changing
+     * anything (no tools for Claude Code; a read-only fork for Codex), and neither the question nor the
+     * answer joins the transcript. Works while a turn runs.
      */
     suspend fun askAside(
         sessionId: String,

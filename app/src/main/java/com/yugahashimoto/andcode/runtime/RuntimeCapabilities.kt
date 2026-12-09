@@ -111,7 +111,7 @@ data class RuntimeCapabilities(
     val compact: Boolean = false,
     /**
      * True when [com.yugahashimoto.andcode.runtime.OpenCodeBackend.askAside] answers a side question
-     * about a chat (`/btw`) without adding it to the chat, while a turn runs too (Claude Code).
+     * about a chat (`/btw`) without adding it to the chat, while a turn runs too (Claude Code, Codex).
      */
     val sideQuestions: Boolean = false,
 )

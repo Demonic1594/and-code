@@ -106,6 +106,7 @@ class CodexRuntime(
     private enum class ApprovalKind { COMMAND, FILE_CHANGE }
 
     private val pendingApprovals = ConcurrentHashMap<String, PendingApproval>()
+    private val sideQuestions = CodexSideQuestions()
 
     private val logins = CodexLoginTracker()
 
@@ -464,6 +465,7 @@ class CodexRuntime(
         messageStore.remove(sessionId)
         usageStore.remove(sessionId)
         historyBackfill.forget(sessionId)
+        sideQuestions.forget(sessionId)
         return true
     }
 
@@ -520,6 +522,7 @@ class CodexRuntime(
         attachments: List<PromptAttachment> = emptyList(),
     ) {
         val params = codexTurnStartParams(sessionId, prompt, model, effort, serviceTier, attachments)
+        sideQuestions.rememberTurn(sessionId, model, effort, serviceTier)
         awaitHistoryBackfill(sessionId)
         runCatching {
             ensureThreadLoaded(sessionId)
@@ -574,6 +577,24 @@ class CodexRuntime(
             Log.w(TAG, "Codex rejected turn/interrupt for $sessionId (turn $turnId)", error)
             false
         }
+    }
+
+    /**
+     * Answers [question] about the chat [sessionId] without touching it, on a fork of its thread (see
+     * [CodexSideQuestions]). The fork is closed only on an app-server that is still running: starting
+     * a new one to unsubscribe a thread the old one held would be pointless.
+     */
+    suspend fun askAside(
+        sessionId: String,
+        question: String,
+    ): String {
+        timeoutsAsFailures { ensureThreadLoaded(sessionId) }
+        return sideQuestions.ask(
+            threadId = sessionId,
+            question = question,
+            call = { method, params -> call(method, params) },
+            callIfRunning = { method, params -> server?.takeIf { it.process.isAlive }?.client?.call(method, params) },
+        )
     }
 
     /** Answers an approval request raised by [handleServerRequest], by this app's own request id. */
@@ -759,6 +780,7 @@ class CodexRuntime(
         // is null, but without this the map entry itself would otherwise sit forever, since nothing
         // else ever removes an entry the user never actually answered).
         pendingApprovals.clear()
+        sideQuestions.failAll(error)
         // A sign-in that was waiting on this process can no longer complete.
         logins.abandon()
         refreshForegroundNeed()
@@ -779,6 +801,8 @@ class CodexRuntime(
             return
         }
         val sessionId = body.string("threadId") ?: return
+        // A side question's fork: its turn is not the chat's and must not show in it.
+        if (sideQuestions.onNotification(sessionId, method, body)) return
         if (method == CodexContextUsage.METHOD) {
             // During a turn it is written out with the transcript when the turn ends. One that comes
             // with no turn of ours in flight (after the end, or for a compaction, which this runtime
@@ -822,6 +846,11 @@ class CodexRuntime(
             }
         // sessionId is derived from body?.string(...), so sessionId != null already implies body is
         // non-null; an explicit `body != null` check here was flagged as always true.
+        if (approvalKind != null && sessionId != null && sideQuestions.isSideThread(sessionId)) {
+            // A side question changes nothing: its fork asks for no approvals, and none is shown.
+            scope.launch { runCatching { client.respond(id, buildJsonObject { put("decision", JsonPrimitive("decline")) }) } }
+            return
+        }
         if (approvalKind != null && sessionId != null) {
             emitApproval(id, sessionId, approvalKind, body)
             return

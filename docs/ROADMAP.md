@@ -24,12 +24,6 @@ Update this file in the same PR that starts, finishes or drops an item.
    entangled first: transient recovery, session opening, held prompts, then the stream cache, live
    resume and the send path together. One PR each.
 
-3. **Side questions for Codex** (Next).
-   `/btw` shipped for Claude Code. Codex's app-server has the piece Codex's own `/side` uses:
-   `thread/fork` with `ephemeral: true`, a read-only sandbox and no approvals, answered on the fork
-   while the chat's turn runs. Its events have to be kept out of the chat's. OpenCode has no fork
-   that leaves nothing behind, so it waits.
-
 ## Before the next release
 
 - **Release notes.** Each release needs `fastlane/metadata/android/*/changelogs/<versionCode>.txt`
@@ -44,6 +38,8 @@ Update this file in the same PR that starts, finishes or drops an item.
   no shell there to run git with).
 - Extend "approve from notification" beyond the cases it covers today.
 - A per-model memory of the thinking level.
+- Side questions (`/btw`) for OpenCode. It has no fork that leaves nothing behind: a forked session
+  shows in the chat list until it is deleted.
 - Device-side test runs for the Git and chat fixes, so they stop depending on a manual check.
 - The Android Gradle plugin and Kotlin language level step (no plan yet). AGP 8.5.2 holds back
   core-ktx 1.16+, Compose 1.9+, Material3 1.4, Lifecycle and SavedState 2.9/1.3+ and
@@ -70,3 +66,4 @@ Update this file in the same PR that starts, finishes or drops an item.
   #141, #144, #150, #151).
 - WebView renderer crashes recovered in the artifact preview and the Guest Browser (#138).
 - Worktree per chat for agents on this device.
+- Side questions (`/btw`) for Claude Code (#154) and Codex (#155).
