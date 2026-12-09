@@ -3,7 +3,7 @@
 Status: **first half done** (steps 1 to 13 below); what is left is listed at the end, where
 transient recovery, the subagent view and held prompts are now done too.
 `ChatViewModel.kt` was 3,985 lines, more than twice the next largest file. The first half took it
-to 2,319; with the features added since, it is 2,492 now.
+to 2,319; with the features added since, it is 2,493 now.
 Every chat feature lands in it and most PRs conflict there. The Nov 9 checkup
 (`2026-11-09-app-checkup.md`, "Left on purpose") left it until a change needed it; this is that
 change. It is a refactor with no change for the user: the screens keep the same API, the state
@@ -179,7 +179,7 @@ In rough order, least entangled first. Each needs its own review.
    collector moved to `ChatHeldPrompts.kt` (207 lines), with a focused test. Sending stays in the
    view model and is passed in; the drain order and the restore and rewind gates are as they were
    (#76, #114). It went ahead of session opening, which resets it. The file went from 2,631 lines
-   to 2,492.
+   to 2,493.
 4. **Session opening** (`openSession`, `newSession`, about 200 lines). Both reset most of the other
    pieces. The helpers that hold their own state are one call each now, but the stream cache, the
    interrupt window and the transcript generation they also reset still live in the view model, so
