@@ -1,9 +1,9 @@
 # Splitting ChatViewModel.kt (2026-11-14)
 
 Status: **first half done** (steps 1 to 13 below); what is left is listed at the end, where
-transient recovery is now done too.
+transient recovery and the subagent view are now done too.
 `ChatViewModel.kt` was 3,985 lines, more than twice the next largest file. The first half took it
-to 2,319; with the features added since, it is 2,735 now.
+to 2,319; with the features added since, it is 2,631 now.
 Every chat feature lands in it and most PRs conflict there. The Nov 9 checkup
 (`2026-11-09-app-checkup.md`, "Left on purpose") left it until a change needed it; this is that
 change. It is a refactor with no change for the user: the screens keep the same API, the state
@@ -165,25 +165,32 @@ In rough order, least entangled first. Each needs its own review.
 1. **Transient recovery.** Done in #156: `reportError`, `scheduleTransientRecovery` and
    `stillDisconnected` moved to `ChatTransientRecovery.kt` (91 lines), with a focused test.
    `restoreConnection` stays in the view model and is passed in as a callback, because it clears
-   the stream cache and bumps `transcriptGeneration`, which move with 4. The file went from 2,792
+   the stream cache and bumps `transcriptGeneration`, which move with 5. The file went from 2,792
    lines (it grew with the features added after the first half) to 2,735.
-2. **Session opening** (`openSession`, `newSession`, the parent session, about 230 lines). Both
-   reset most of the other pieces; with the helpers now holding their own state, this becomes a
-   list of `forget...` calls plus the transcript load.
-3. **Held prompts** (`messageQueue`, `offlineMessageQueue`, the drains, send now / edit / remove and
+2. **The subagent view.** Done: the inline subagent state, `openSubagentSession`,
+   `openSubagent`, `openInlineSubagent`, `openParentSession` and `resolveParentSession` moved to
+   `ChatSubagentView.kt` (197 lines), with a focused test. Opening a session stays in the view
+   model and is passed in, as is settling the parent's idle held back while a subagent was shown.
+   Event handling asks the helper whether a part or an idle belongs to the inline view
+   (`showInlinePart`, `holdParentIdle`), at the same points as before. The file went from 2,735
+   lines to 2,631.
+3. **Session opening** (`openSession`, `newSession`, about 200 lines now that the parent session
+   moved with 2). Both reset most of the other pieces; with the helpers now holding their own
+   state, this becomes a list of `forget...` calls plus the transcript load.
+4. **Held prompts** (`messageQueue`, `offlineMessageQueue`, the drains, send now / edit / remove and
    the queue view collector in `init`, about 150 lines). Keep `holdsForRunningTurn`, the drain
    order and the restore and rewind gates exactly as they are (#76, #114).
-4. **The stream cache and event handling** (`streamedParts`, `messageRoles`, `handleEvent`,
+5. **The stream cache and event handling** (`streamedParts`, `messageRoles`, `handleEvent`,
    `handleSessionIdle`, `refreshMessages`, the duplicate-idle window, the interrupt window). This is
    where the race fixes live; move them together, not one at a time.
-5. **Live resume, catch-up and stalls** (#25: `resyncOpenChat`, `applyResync`, `maybeCatchUp`,
+6. **Live resume, catch-up and stalls** (#25: `resyncOpenChat`, `applyResync`, `maybeCatchUp`,
    `recordProgress`, `checkForStall`, `diagnoseSilentRun` and their loops in `init`). They share the
-   progress clocks with event handling, so they follow 4.
-6. **The send path** (`send`, `sendSlashCommand`, about 550 lines). The two carry near-identical
+   progress clocks with event handling, so they follow 5.
+7. **The send path** (`send`, `sendSlashCommand`, about 550 lines). The two carry near-identical
    post-send polls; folding them into one is a real change (the slash command passes no previews
    and merges inside its state update), so it should be its own PR with its own tests, before the
    send moves anywhere.
 
 `LargeClass` and `TooManyFunctions` stay in the baseline for `ChatViewModel` until most of that is
 done; `LongMethod` and `CyclomaticComplexMethod` for `send`, `sendSlashCommand` and `handleEvent`
-go with 4 and 6.
+go with 5 and 7.
