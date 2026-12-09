@@ -1,10 +1,10 @@
 # Splitting ChatViewModel.kt (2026-11-14)
 
 Status: **first half done** (steps 1 to 13 below); what is left is listed at the end, where
-transient recovery, the subagent view, held prompts, the stream cache, the turn end and session
-opening are now done too, and the send path's two polls are one.
+transient recovery, the subagent view, held prompts, the stream cache, the turn end, session
+opening and live resume are now done too, and the send path's two polls are one.
 `ChatViewModel.kt` was 3,985 lines, more than twice the next largest file. The first half took it
-to 2,319; with the features added and the pieces moved since, it is 2,268 now.
+to 2,319; with the features added and the pieces moved since, it is 2,037 now.
 Every chat feature lands in it and most PRs conflict there. The Nov 9 checkup
 (`2026-11-09-app-checkup.md`, "Left on purpose") left it until a change needed it; this is that
 change. It is a refactor with no change for the user: the screens keep the same API, the state
@@ -126,7 +126,8 @@ detekt CLI step from `.github/workflows/android.yml`, and the baseline is compar
 - **`MutableStateFlow.update` order.** Where one call made several updates (`selectConfiguration`
   then `refreshFastMode` then `refreshUltracode`), the helper makes them in that order.
 - **Live resume (#25).** `resyncOpenChat`, `applyResync`, the foreground collector and the catch-up
-  loop stay in the view model, unchanged.
+  loop stay in the view model, unchanged. (For the first half. 6 later moved the first two to
+  `ChatRunWatch`, unchanged; the collector and the loops stay in `init` and call into it.)
 - **Held prompts per chat (#114, #76).** The queues and their drains stay in the view model.
   `restoreInFlight` and the rewind's `drainHeldPrompts` call keep their timing: the restore job
   still lets go of itself before it drains (`finishRestoreJob`).
@@ -209,9 +210,16 @@ In rough order, least entangled first. Each needs its own review.
      stream cache, permissions, questions, the subagent view, rewind, held prompts, transient
      recovery, the turn end), so moving it would mean passing all of those in, and most branches are
      now a guard and a call. The file went from 2,442 lines to 2,349.
-6. **Live resume, catch-up and stalls** (#25: `resyncOpenChat`, `applyResync`, `maybeCatchUp`,
-   `recordProgress`, `checkForStall`, `diagnoseSilentRun` and their loops in `init`). They share the
-   progress clocks with event handling, so they follow 5b.
+6. **Live resume, catch-up and stalls.** Done in #165: `resyncOpenChat`, `applyResync`,
+   `maybeCatchUp`, `recordProgress`, `checkForStall` and `diagnoseSilentRun` (#25), with the
+   progress, stream and catch-up clocks, `streamError` and the stall and catch-up constants, moved to
+   `ChatRunWatch.kt` (298 lines), with a focused test. They share those clocks, so they moved
+   together. The loops stay in `init` and call into it at the same points: the foreground collector
+   (`onVisibilityChanged`, the old collector body), the catch-up loop (`maybeCatchUp`) and the stall
+   watchdog (`watchForStall`, the old check before each probe). Event handling notes each event
+   (`noteStreamEvent`) and progress, and sending restarts the stall clock, as before; the post-send
+   poll reads `streamError` from it. `checkForStall` stays on the view model for the stall card's
+   button. The file went from 2,268 lines to 2,037.
 7. **The send path** (`send`, `sendSlashCommand` and the helpers they share, about 580 lines).
    Their near-identical post-send polls were folded into one in #160, ahead of the move, as a
    change of its own: `followTurn` (with `pollTurn` and `settleFromTranscript`) follows a message
