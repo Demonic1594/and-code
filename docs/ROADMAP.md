@@ -24,7 +24,7 @@ Update this file in the same PR that starts, finishes or drops an item.
    entangled first: transient recovery, session opening, held prompts, then the stream cache, live
    resume and the send path together. One PR each.
 
-3. **Side questions for Codex** (Idea).
+3. **Side questions for Codex** (Next).
    `/btw` shipped for Claude Code. Codex's app-server has the piece Codex's own `/side` uses:
    `thread/fork` with `ephemeral: true`, a read-only sandbox and no approvals, answered on the fork
    while the chat's turn runs. Its events have to be kept out of the chat's. OpenCode has no fork
