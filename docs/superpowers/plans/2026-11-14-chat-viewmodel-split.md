@@ -198,13 +198,13 @@ In rough order, least entangled first. Each needs its own review.
    - **5b. The turn end.** Done in #162: `handleSessionIdle` (now `settleIdle`),
      `refreshMessages`, the interrupt window and the duplicate-idle window moved together to
      `ChatTurnEnd.kt` (145 lines), with a focused test. Sending still opens the window
-     (`interruptRunningTurn`), and a busy status, a session error, the end of the post-send poll and
-     a failed send still close it, at the same points. `runGeneration` stays with the send path,
-     which is the only reader; the settle never read it. `handleEvent` stays in the view model as
-     the dispatcher: it routes each event to the piece that owns it (the stream cache, permissions,
-     questions, the subagent view, rewind, held prompts, transient recovery, the turn end), so
-     moving it would mean passing all of those in, and each branch is now a guard and a call. The
-     file went from 2,442 lines to 2,349.
+     (`interruptRunningTurn`), and a busy status, a session error, the end of the post-send poll, a
+     failed send and stopping by hand (`abort`) still close it, at the same points. `runGeneration`
+     stays with the send path, which is the only reader; the settle never read it. `handleEvent`
+     stays in the view model as the dispatcher: it routes each event to the piece that owns it (the
+     stream cache, permissions, questions, the subagent view, rewind, held prompts, transient
+     recovery, the turn end), so moving it would mean passing all of those in, and most branches are
+     now a guard and a call. The file went from 2,442 lines to 2,349.
 6. **Live resume, catch-up and stalls** (#25: `resyncOpenChat`, `applyResync`, `maybeCatchUp`,
    `recordProgress`, `checkForStall`, `diagnoseSilentRun` and their loops in `init`). They share the
    progress clocks with event handling, so they follow 5b.
