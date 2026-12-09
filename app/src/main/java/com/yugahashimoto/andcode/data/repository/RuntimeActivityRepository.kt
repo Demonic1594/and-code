@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.io.IOException
@@ -226,11 +227,23 @@ class RuntimeActivityRepository(
                     if (onSessionStalled != null) launch { watchForStalls(target) }
 
                     // Losing the runtime clears in-flight state, but never the unread markers:
-                    // a dropped connection says nothing about what the user has read.
+                    // a dropped connection says nothing about what the user has read. Once it is
+                    // back, what is still running is marked so again.
+                    var cleared = false
                     target.state.collect { runtimeState ->
-                        if (runtimeState is RuntimeState.Connected || runtimeState is RuntimeState.Connecting) return@collect
-                        mutableState.update {
-                            it.copy(activeSessionIds = emptySet(), permissions = emptyList(), currentSteps = emptyMap())
+                        when (runtimeState) {
+                            is RuntimeState.Connected ->
+                                if (cleared) {
+                                    cleared = false
+                                    restoreBusySessions(target)
+                                }
+                            is RuntimeState.Connecting -> Unit
+                            else -> {
+                                cleared = true
+                                mutableState.update {
+                                    it.copy(activeSessionIds = emptySet(), permissions = emptyList(), currentSteps = emptyMap())
+                                }
+                            }
                         }
                     }
                 }
@@ -576,7 +589,10 @@ class RuntimeActivityRepository(
         event: OpenCodeEvent,
     ) {
         when (event) {
-            OpenCodeEvent.ServerConnected -> appendLog(messages.eventConnectedTitle, messages.eventConnectedDetail)
+            OpenCodeEvent.ServerConnected -> {
+                appendLog(messages.eventConnectedTitle, messages.eventConnectedDetail)
+                restoreBusySessions(target)
+            }
             is OpenCodeEvent.SessionCreated -> rememberParent(event.session.id, event.session.parentId)
             is OpenCodeEvent.SessionUpdated -> rememberParent(event.session.id, event.session.parentId)
             is OpenCodeEvent.MessagePartUpdated -> {
@@ -712,6 +728,32 @@ class RuntimeActivityRepository(
     }
 
     /**
+     * Marks running every session the runtime reports as running ([RuntimeTarget.busySessionIds]),
+     * as a busy status from the stream would.
+     *
+     * A reopened stream does not replay the busy statuses sent while it was down, and losing the
+     * runtime clears every running marker, so a session working through one long step (a subagent
+     * on a slow tool call) looked idle until its next event: its card above the composer and its
+     * drawer spinner were gone while it worked. This only adds. A session the runtime leaves out is
+     * left to its idle event or the stall watchdog, so a failed or partial answer cannot end a run.
+     *
+     * Runs on the stream's own collector for a reopened stream, so an idle that follows is handled
+     * after it, not overwritten by it.
+     */
+    private suspend fun restoreBusySessions(target: RuntimeTarget) {
+        val busy =
+            try {
+                withTimeoutOrNull(BUSY_SESSIONS_TIMEOUT_MILLIS) { target.busySessionIds() }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // Not knowing leaves things as the stream has them; this is a refresh, not a check.
+                null
+            } ?: return
+        busy.forEach { sessionId -> handle(target, OpenCodeEvent.SessionStatusChanged(sessionId, "busy")) }
+    }
+
+    /**
      * Marks a session active unless it was settled, and reports the same for every ancestor.
      *
      * A session blocked on the task tool emits nothing while its subagent works, so the runtime
@@ -832,6 +874,9 @@ class RuntimeActivityRepository(
 
     companion object {
         private const val MAX_LOGS = 100
+
+        /** How long a reconnect waits for the runtime to say what is running before going on without. */
+        private const val BUSY_SESSIONS_TIMEOUT_MILLIS = 5_000L
     }
 }
 

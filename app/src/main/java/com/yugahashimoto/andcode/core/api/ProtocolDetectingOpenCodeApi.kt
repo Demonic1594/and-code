@@ -269,6 +269,8 @@ class ProtocolDetectingOpenCodeApi(
 
     override suspend fun pendingQuestions(directory: String?): List<QuestionRequest> = current().pendingQuestions(directory)
 
+    override suspend fun busySessionIds(directory: String?): Set<String>? = current().busySessionIds(directory)
+
     /**
      * Event streams follow the protocol: when a probe changes it (a V1 server upgraded to V2, or
      * the reverse), the running stream is cancelled and restarted on the new client. Without this a

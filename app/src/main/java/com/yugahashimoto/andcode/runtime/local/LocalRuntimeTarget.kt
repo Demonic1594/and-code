@@ -28,8 +28,10 @@ import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
+import com.yugahashimoto.andcode.runtime.busyAcrossDirectories
 import com.yugahashimoto.andcode.runtime.mergeSessionLists
 import com.yugahashimoto.andcode.runtime.mergeWorkspaceRefs
+import com.yugahashimoto.andcode.runtime.projectDirectories
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -180,17 +182,7 @@ class LocalRuntimeTarget(
         unscoped: suspend () -> List<OpenCodeSession>,
         project: suspend (String) -> List<OpenCodeSession>,
     ): List<OpenCodeSession> {
-        val projects = runCatching { backend.listProjects() }.getOrDefault(emptyList())
-        val directories =
-            buildList<String?> {
-                add(null)
-                projects
-                    .asSequence()
-                    .filterNot { it.id == "global" }
-                    .map { it.worktree }
-                    .filter { it.isNotBlank() && it != "/" }
-                    .forEach(::add)
-            }.distinct()
+        val directories = projectDirectories { backend.listProjects() }
         val sessionLists =
             directories.map { scopedDirectory ->
                 runCatching {
@@ -507,6 +499,12 @@ class LocalRuntimeTarget(
     override suspend fun pendingQuestions(directory: String?): List<QuestionRequest> {
         ensureReady(explicitUserAction = false)
         return backend.pendingQuestions(directory)
+    }
+
+    /** Session status is scoped to a directory on the server, so a runtime-wide read asks each project. */
+    override suspend fun busySessionIds(directory: String?): Set<String>? {
+        if (directory != null) return backend.busySessionIds(directory)
+        return busyAcrossDirectories(projectDirectories { backend.listProjects() }, backend::busySessionIds)
     }
 
     override fun events(): Flow<OpenCodeEvent> = backend.events()

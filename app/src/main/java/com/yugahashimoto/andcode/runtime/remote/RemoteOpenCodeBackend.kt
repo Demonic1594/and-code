@@ -207,6 +207,8 @@ class RemoteOpenCodeBackend(
 
     override suspend fun pendingQuestions(directory: String?): List<QuestionRequest> = client.pendingQuestions(directory)
 
+    override suspend fun busySessionIds(directory: String?): Set<String>? = client.busySessionIds(directory)
+
     override suspend fun archiveSession(sessionId: String): OpenCodeSession = client.archiveSession(sessionId)
 
     override suspend fun listArchivedSessions(directory: String?): List<OpenCodeSession> = client.archivedSessions(directory)

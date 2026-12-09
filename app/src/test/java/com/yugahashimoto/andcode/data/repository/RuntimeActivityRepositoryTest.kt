@@ -264,6 +264,94 @@ class RuntimeActivityRepositoryTest {
         }
 
     @Test
+    fun `a subagent still running is marked running again once the runtime is back`() =
+        runTest {
+            // A brief disconnect (the app coming back from the background) clears every running
+            // marker. A subagent busy on one long tool call sends nothing until it finishes, so
+            // without asking the runtime its card above the composer stayed gone while it worked.
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val target = FakeTarget(requireConnected = false)
+            val registry =
+                RuntimeRegistry(
+                    store = FakeStore(selectedRuntimeId = target.id),
+                    localTarget = target,
+                    remoteFactory = { error("unused") },
+                )
+            val repository = RuntimeActivityRepository(registry, TestScope(dispatcher))
+            advanceUntilIdle()
+            target.state.value = RuntimeState.Connected("1.18.3")
+            target.eventFlow.emit(OpenCodeEvent.SessionCreated(OpenCodeSession(id = "ses_parent")))
+            target.eventFlow.emit(OpenCodeEvent.SessionCreated(OpenCodeSession(id = "ses_child", parentId = "ses_parent")))
+            target.eventFlow.emit(OpenCodeEvent.SessionStatusChanged("ses_child", "busy"))
+            advanceUntilIdle()
+            assertEquals(setOf("ses_child", "ses_parent"), repository.state.value.activeSessionIds)
+
+            target.state.value = RuntimeState.Disconnected
+            advanceUntilIdle()
+            assertTrue(repository.state.value.activeSessionIds.isEmpty())
+
+            target.busy = setOf("ses_child", "ses_parent")
+            target.state.value = RuntimeState.Connected("1.18.3")
+            advanceUntilIdle()
+
+            assertEquals(setOf("ses_child", "ses_parent"), repository.state.value.activeSessionIds)
+        }
+
+    @Test
+    fun `a reopened stream marks what the runtime reports as running, and nothing else`() =
+        runTest {
+            // A stream reopened after the app was away does not replay the busy statuses it missed.
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val target = FakeTarget(requireConnected = false)
+            val registry =
+                RuntimeRegistry(
+                    store = FakeStore(selectedRuntimeId = target.id),
+                    localTarget = target,
+                    remoteFactory = { error("unused") },
+                )
+            val repository = RuntimeActivityRepository(registry, TestScope(dispatcher))
+            advanceUntilIdle()
+            repository.markSessionRunning("ses_other")
+            repository.markSessionFinished("ses_child", unread = true)
+
+            target.busy = setOf("ses_child")
+            target.eventFlow.emit(OpenCodeEvent.ServerConnected)
+            advanceUntilIdle()
+
+            // Running again, so no longer an unread finished chat; one the runtime left out is not
+            // settled here (the stall watchdog decides that), so a slow answer cannot end a live run.
+            assertEquals(setOf("ses_other", "ses_child"), repository.state.value.activeSessionIds)
+            assertFalse("ses_child" in repository.state.value.completedSessionIds)
+
+            // A later idle still ends it.
+            target.eventFlow.emit(OpenCodeEvent.SessionIdle("ses_child"))
+            advanceUntilIdle()
+            assertEquals(setOf("ses_other"), repository.state.value.activeSessionIds)
+        }
+
+    @Test
+    fun `a runtime that cannot say what is running changes nothing`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val target = FakeTarget(requireConnected = false)
+            val registry =
+                RuntimeRegistry(
+                    store = FakeStore(selectedRuntimeId = target.id),
+                    localTarget = target,
+                    remoteFactory = { error("unused") },
+                )
+            val repository = RuntimeActivityRepository(registry, TestScope(dispatcher))
+            advanceUntilIdle()
+            repository.markSessionRunning("ses_1")
+
+            target.eventFlow.emit(OpenCodeEvent.ServerConnected)
+            advanceUntilIdle()
+
+            assertEquals(1, target.busyCalls)
+            assertEquals(setOf("ses_1"), repository.state.value.activeSessionIds)
+        }
+
+    @Test
     fun `a chat reports its own run so the drawer works without events`() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
@@ -1611,6 +1699,15 @@ class RuntimeActivityRepositoryTest {
         var pending: List<QuestionRequest> = emptyList()
 
         override suspend fun pendingQuestions(directory: String?): List<QuestionRequest> = pending
+
+        /** What the runtime reports as running; null for a runtime that cannot say. */
+        var busy: Set<String>? = null
+        var busyCalls = 0
+
+        override suspend fun busySessionIds(directory: String?): Set<String>? {
+            busyCalls++
+            return busy
+        }
 
         override suspend fun listProviders(): ProviderCatalog = ProviderCatalog()
 

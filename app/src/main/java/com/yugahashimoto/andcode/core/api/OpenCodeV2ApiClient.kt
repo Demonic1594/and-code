@@ -771,6 +771,10 @@ class OpenCodeV2ApiClient(
     override suspend fun pendingQuestions(directory: String?): List<QuestionRequest> =
         pendingForms(directory).map { it.toQuestionRequest(directory) }
 
+    /** `GET /api/session/active`: only the sessions running right now, keyed by session id. */
+    override suspend fun busySessionIds(directory: String?): Set<String> =
+        getData<JsonObject>(ACTIVE_SESSIONS_PATH, query("directory" to directory)).keys
+
     /**
      * Streams `api/event`. A V2 stream has no `event:` or `id:` lines and no replay, so a reconnect
      * relies on the caller re-reading the transcript. Retry rules match the V1 client.
@@ -1161,6 +1165,7 @@ class OpenCodeV2ApiClient(
         /** V2 ignores any other username, so the Basic auth identity is fixed. */
         internal const val USERNAME = "opencode"
         private const val SESSIONS_PATH = "api/session"
+        private const val ACTIVE_SESSIONS_PATH = "api/session/active"
         private const val EVENT_PATH = "api/event"
         private const val PAGE_LIMIT = "200"
 

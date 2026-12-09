@@ -5,6 +5,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeProject
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -103,6 +104,42 @@ internal fun mergeSessionLists(sessionLists: List<List<OpenCodeSession>>): List<
         }
     }
     return byId.values.sortedByDescending { it.time.updated ?: it.time.created }
+}
+
+/**
+ * The directories a read across a whole OpenCode runtime asks, since sessions and their state are
+ * scoped to one: the server's own (null) and each known project's worktree.
+ */
+internal suspend fun projectDirectories(listProjects: suspend () -> List<OpenCodeProject>): List<String?> {
+    val projects = runCatching { listProjects() }.getOrDefault(emptyList())
+    return buildList {
+        add(null)
+        projects
+            .asSequence()
+            .filterNot { it.id == "global" }
+            .map { it.worktree }
+            .filter { it.isNotBlank() && it != "/" }
+            .forEach(::add)
+    }.distinct()
+}
+
+/** What [busy] reports as running across [directories]; null when none of them could say. */
+internal suspend fun busyAcrossDirectories(
+    directories: List<String?>,
+    busy: suspend (String?) -> Set<String>?,
+): Set<String>? {
+    val answers =
+        directories.mapNotNull { directory ->
+            try {
+                busy(directory)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // A project whose instance cannot answer just has nothing to add.
+                null
+            }
+        }
+    return if (answers.isEmpty()) null else answers.flatten().toSet()
 }
 
 interface RuntimeTarget : OpenCodeBackend {

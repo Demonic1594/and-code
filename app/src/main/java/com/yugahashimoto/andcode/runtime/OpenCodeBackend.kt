@@ -255,6 +255,13 @@ interface OpenCodeBackend {
 
     suspend fun pendingQuestions(directory: String?): List<QuestionRequest> = emptyList()
 
+    /**
+     * The sessions running right now, as the runtime itself reports them: OpenCode's
+     * `GET /session/status` (V2: `GET /api/session/active`) for [directory], or across every project
+     * when it is null. Null when the runtime cannot say, which leaves activity to the event stream.
+     */
+    suspend fun busySessionIds(directory: String? = null): Set<String>? = null
+
     suspend fun archiveSession(sessionId: String): OpenCodeSession = unsupported("session archive")
 
     /**

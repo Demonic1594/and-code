@@ -237,5 +237,8 @@ interface OpenCodeApi {
 
     suspend fun pendingQuestions(directory: String? = null): List<QuestionRequest>
 
+    /** Ids of the sessions running in [directory]'s instance; null from a client that cannot ask. */
+    suspend fun busySessionIds(directory: String? = null): Set<String>? = null
+
     fun events(): Flow<OpenCodeEvent>
 }

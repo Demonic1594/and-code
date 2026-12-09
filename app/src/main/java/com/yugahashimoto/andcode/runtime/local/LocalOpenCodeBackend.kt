@@ -256,6 +256,8 @@ class LocalOpenCodeBackend(
 
     override suspend fun pendingQuestions(directory: String?): List<QuestionRequest> = backend().pendingQuestions(directory)
 
+    override suspend fun busySessionIds(directory: String?): Set<String>? = backend().busySessionIds(directory)
+
     override suspend fun archiveSession(sessionId: String): OpenCodeSession = backend().archiveSession(sessionId)
 
     override suspend fun listArchivedSessions(directory: String?): List<OpenCodeSession> = backend().listArchivedSessions(directory)
