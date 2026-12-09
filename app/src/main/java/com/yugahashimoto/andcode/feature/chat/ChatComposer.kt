@@ -159,6 +159,8 @@ internal fun ChatComposer(
     slashCommands: List<OpenCodeCommand>,
     slashSkills: List<OpenCodeSkill>,
     savedPrompts: List<SavedPrompt>,
+    /** Whether `/btw` is offered: the chat exists and its agent answers side questions. */
+    sideQuestions: Boolean = false,
     onSlashCommandSelect: (SlashSuggestion) -> Unit,
     /** Issues linked in the draft, read from GitHub; each is offered as a chip that puts the issue in. */
     linkedIssues: List<IssueThread>,
@@ -221,7 +223,7 @@ internal fun ChatComposer(
                 .padding(horizontal = 10.dp, vertical = Spacing.sm),
     ) {
         if (showSlashCommands) {
-            val filtered = SlashCommandRegistry.suggestions(input, slashCommands, slashSkills, savedPrompts)
+            val filtered = SlashCommandRegistry.suggestions(input, slashCommands, slashSkills, savedPrompts, sideQuestions)
             if (filtered.isNotEmpty()) {
                 Card(
                     modifier =
@@ -529,20 +531,25 @@ internal fun ChatComposer(
                         }
                     }
                     if (isRunning) {
-                        // A queueing runtime (the "queue" setting, or Antigravity, which always
-                        // queues) keeps the send action mid-turn: the prompt waits behind the running
-                        // turn instead of interrupting it, so a long turn can still be added to.
-                        if (sendBehavior == "queue" || forcesQueue) {
-                            Surface(
-                                shape = AppShapes.pill,
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.status_queued),
-                                    modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xs),
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
+                        val runningSend =
+                            runningSendAction(
+                                sendBehavior = sendBehavior,
+                                forcesQueue = forcesQueue,
+                                sideQuestion = sideQuestions && ChatSideQuestions.questionIn(input) != null,
+                            )
+                        if (runningSend != RunningSendAction.NONE) {
+                            if (runningSend == RunningSendAction.QUEUE) {
+                                Surface(
+                                    shape = AppShapes.pill,
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.status_queued),
+                                        modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
                             }
                             FilledIconButton(
                                 onClick = onSend,
@@ -740,3 +747,32 @@ private fun AttachButton(onClick: () -> Unit) {
         }
     }
 }
+
+/** What the composer's send area offers beside Stop while a turn runs. */
+internal enum class RunningSendAction {
+    /** Stop only: sending would interrupt the turn, which Stop already does. */
+    NONE,
+
+    /** Send, marked Queued: the prompt waits behind the running turn. */
+    QUEUE,
+
+    /** Send, unmarked: a side question is answered beside the turn, which carries on untouched. */
+    SIDE_QUESTION,
+}
+
+/**
+ * The send action mid-turn. A queueing runtime (the "queue" setting, or Antigravity, which always
+ * queues, [forcesQueue]) keeps it: the prompt waits behind the running turn instead of interrupting
+ * it, so a long turn can still be added to. A side question ([sideQuestion]: the draft is `/btw`
+ * where `/btw` asks one) keeps it whatever the setting, since it neither interrupts nor queues.
+ */
+internal fun runningSendAction(
+    sendBehavior: String,
+    forcesQueue: Boolean,
+    sideQuestion: Boolean,
+): RunningSendAction =
+    when {
+        sideQuestion -> RunningSendAction.SIDE_QUESTION
+        sendBehavior == "queue" || forcesQueue -> RunningSendAction.QUEUE
+        else -> RunningSendAction.NONE
+    }

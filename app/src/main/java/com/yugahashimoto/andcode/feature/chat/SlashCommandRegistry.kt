@@ -6,7 +6,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeCommand
 import com.yugahashimoto.andcode.core.api.OpenCodeSkill
 import com.yugahashimoto.andcode.data.settings.SavedPrompt
 
-enum class SlashAction { NEW_CHAT, CLEAR, MODEL, AGENT, ATTACH, HELP }
+enum class SlashAction { NEW_CHAT, CLEAR, MODEL, AGENT, ATTACH, HELP, SIDE_QUESTION }
 
 data class SlashCommand(
     val name: String,
@@ -64,9 +64,16 @@ object SlashCommandRegistry {
             SlashCommand("/agent", R.string.slash_desc_agent, SlashAction.AGENT),
             SlashCommand("/attach", R.string.slash_desc_attach, SlashAction.ATTACH),
             SlashCommand("/help", R.string.slash_desc_help, SlashAction.HELP),
+            SlashCommand(ChatSideQuestions.COMMAND, R.string.slash_desc_btw, SlashAction.SIDE_QUESTION),
         )
 
-    val builtInCommandNames: Set<String> = commands.map { it.name }.toSet()
+    /**
+     * The app's own commands, which a saved prompt cannot take. `/btw` is left out: only an agent
+     * that answers side questions offers it, so elsewhere a saved prompt of that name keeps working,
+     * and where it is offered the saved prompt wins (see [ChatSideQuestions.offered]).
+     */
+    val builtInCommandNames: Set<String> =
+        commands.filter { it.action != SlashAction.SIDE_QUESTION }.map { it.name }.toSet()
 
     /**
      * [text] with a saved prompt's command swapped for the prompt itself, when the message starts with
@@ -106,19 +113,26 @@ object SlashCommandRegistry {
 
     /**
      * Builds the popup list: app commands first, then the user's saved prompts, then the backend's
-     * commands and skills, filtering everything by what the user has typed so far.
+     * commands and skills, filtering everything by what the user has typed so far. `/btw` is listed
+     * only where a side question can be asked ([sideQuestions]), and not where the backend or a saved
+     * prompt has a `/btw` of its own.
      */
     fun suggestions(
         query: String,
         backendCommands: List<OpenCodeCommand>,
         backendSkills: List<OpenCodeSkill>,
         savedPrompts: List<SavedPrompt> = emptyList(),
+        sideQuestions: Boolean = false,
     ): List<SlashSuggestion> {
         val trimmed = query.trim()
 
         fun matches(name: String): Boolean = trimmed.isEmpty() || name.startsWith(trimmed, ignoreCase = true)
 
-        val app = commands.filter { matches(it.name) }.map(SlashSuggestion::App)
+        val offersSideQuestions = ChatSideQuestions.offered(sideQuestions, backendCommands, savedPrompts)
+        val app =
+            commands
+                .filter { matches(it.name) && (it.action != SlashAction.SIDE_QUESTION || offersSideQuestions) }
+                .map(SlashSuggestion::App)
         val saved =
             savedPrompts
                 .filter { it.command != "/" && it.command !in builtInCommandNames && matches(it.command) }

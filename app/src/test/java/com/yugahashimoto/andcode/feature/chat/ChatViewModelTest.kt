@@ -1877,6 +1877,137 @@ class ChatViewModelTest {
             assertEquals(0L, viewModel.uiState.value.contextWindow)
         }
 
+    @Test
+    fun `a side question is answered beside a running turn and never joins the chat`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(sideQuestions = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.sideQuestionsAvailable)
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.isRunning)
+            val gate = CompletableDeferred<Unit>()
+            backend.asideGate = gate
+
+            viewModel.sendMessage("/btw what does loadConfig return?")
+            advanceUntilIdle()
+
+            assertEquals(listOf("s1" to "what does loadConfig return?"), backend.asides)
+            assertEquals(true, viewModel.uiState.value.sideQuestion?.isAnswering)
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals("It returns the parsed config.", viewModel.uiState.value.sideQuestion?.answer)
+            // The turn ran on untouched: nothing sent, aborted or held for it.
+            assertEquals(listOf("prompt:first"), backend.calls)
+            assertTrue(viewModel.uiState.value.isRunning)
+            assertTrue(viewModel.uiState.value.queuedPrompts.isEmpty())
+            assertTrue(viewModel.uiState.value.messages.none { "loadConfig" in it.text })
+
+            viewModel.dismissSideQuestion()
+            assertNull(viewModel.uiState.value.sideQuestion)
+        }
+
+    @Test
+    fun `closing a side question's sheet drops the answer still coming, and so does leaving the chat`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(sideQuestions = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+            backend.asideGate = CompletableDeferred()
+
+            viewModel.sendMessage("/btw one")
+            advanceUntilIdle()
+            viewModel.dismissSideQuestion()
+            backend.asideGate?.complete(Unit)
+            advanceUntilIdle()
+            assertNull(viewModel.uiState.value.sideQuestion)
+
+            backend.asideGate = CompletableDeferred()
+            viewModel.sendMessage("/btw two")
+            advanceUntilIdle()
+            viewModel.newSession()
+            backend.asideGate?.complete(Unit)
+            advanceUntilIdle()
+            assertNull(viewModel.uiState.value.sideQuestion)
+        }
+
+    @Test
+    fun `a side question that fails says why, and btw alone asks nothing`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(sideQuestions = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+            backend.asideFailure = IllegalStateException("Claude Code is signed out")
+
+            viewModel.sendMessage("/btw why?")
+            advanceUntilIdle()
+            assertEquals("Claude Code is signed out", viewModel.uiState.value.sideQuestion?.failure)
+
+            viewModel.sendMessage("/btw")
+            advanceUntilIdle()
+            val usage = viewModel.uiState.value.sideQuestion
+            assertEquals("", usage?.question)
+            assertEquals(false, usage?.isAnswering)
+            assertEquals(1, backend.asides.size)
+            assertEquals(listOf("prompt:first"), backend.calls)
+        }
+
+    @Test
+    fun `btw in a chat that has not started explains, and does not start the chat`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(sideQuestions = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("/btw what is this repo?")
+            advanceUntilIdle()
+
+            val sheet = viewModel.uiState.value.sideQuestion
+            assertNull(sheet?.sessionId)
+            assertEquals("what is this repo?", sheet?.question)
+            assertEquals(false, sheet?.isAnswering)
+            assertTrue(backend.asides.isEmpty())
+            assertTrue(backend.calls.isEmpty())
+            assertNull(viewModel.uiState.value.sessionId)
+        }
+
+    @Test
+    fun `btw goes to the chat as a message where the agent answers no side questions, and runs an agent's own btw`() =
+        runTest(dispatcher) {
+            val plain = FakeRuntimeTargetBackend(RuntimeCapabilities())
+            val plainChat = ChatViewModel(plain)
+            advanceUntilIdle()
+            plainChat.sendMessage("first")
+            advanceUntilIdle()
+            plain.events.tryEmit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+            plainChat.sendMessage("/btw hi")
+            advanceUntilIdle()
+            assertTrue(plain.asides.isEmpty())
+            assertEquals("/btw hi", plain.sentPrompts.last().second.text)
+            assertNull(plainChat.uiState.value.sideQuestion)
+
+            // An OpenCode plugin can bring a /btw of its own, which then runs as the command it is.
+            val withCommand = FakeRuntimeTargetBackend(RuntimeCapabilities(sideQuestions = true))
+            withCommand.commandList = listOf(OpenCodeCommand("btw", "Side chat", "template"))
+            val commandChat = ChatViewModel(withCommand)
+            advanceUntilIdle()
+            commandChat.refreshSlashCatalog()
+            commandChat.sendMessage("first")
+            advanceUntilIdle()
+            withCommand.events.tryEmit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+            commandChat.sendMessage("/btw hi")
+            advanceUntilIdle()
+            assertTrue(withCommand.asides.isEmpty())
+            assertEquals(Triple("s1", "btw", "hi"), withCommand.executed.single())
+        }
+
     /**
      * The runtime gave no reason, so the app says it, in the language the app is set to when it
      * happens: changing it recreates the screen but keeps this view model.
@@ -3865,6 +3996,38 @@ class ChatViewModelTest {
         override suspend fun compactSession(sessionId: String) {
             compactFailure?.let { throw it }
             compacted += sessionId
+        }
+
+        /** The side questions asked, as (chat, question); what they are answered or failed with; and a gate that holds the answer back. */
+        val asides = mutableListOf<Pair<String, String>>()
+        var asideAnswer = "It returns the parsed config."
+        var asideFailure: Exception? = null
+        var asideGate: CompletableDeferred<Unit>? = null
+
+        override suspend fun askAside(
+            sessionId: String,
+            question: String,
+        ): String {
+            asides += sessionId to question
+            asideGate?.await()
+            asideFailure?.let { throw it }
+            return asideAnswer
+        }
+
+        /** The commands the agent advertises, and the ones it was asked to run as (chat, command, arguments). */
+        var commandList: List<OpenCodeCommand> = emptyList()
+        val executed = mutableListOf<Triple<String, String, String>>()
+
+        override suspend fun commands(): List<OpenCodeCommand> = commandList
+
+        override suspend fun skills(): List<com.yugahashimoto.andcode.core.api.OpenCodeSkill> = emptyList()
+
+        override suspend fun executeCommand(
+            sessionId: String,
+            command: String,
+            arguments: String,
+        ) {
+            executed += Triple(sessionId, command, arguments)
         }
 
         override suspend fun connect(): Result<OpenCodeHealth> = Result.success(OpenCodeHealth(true, "test"))

@@ -928,6 +928,14 @@
     <string name="slash_desc_agent">Trocar de agente</string>
     <string name="slash_desc_attach">Anexar um arquivo</string>
     <string name="slash_desc_help">Mostrar a ajuda</string>
+    <string name="slash_desc_btw">Faça uma pergunta à parte sem interromper o agente</string>
+    <string name="side_question_title">Pergunta à parte</string>
+    <string name="side_question_answering">%1$s está respondendo…</string>
+    <string name="side_question_not_saved">Não é adicionada ao chat.</string>
+    <string name="side_question_usage">Digite uma pergunta depois de /btw. O agente responde com o que já está no chat, sem ferramentas e sem parar o trabalho.</string>
+    <string name="side_question_needs_chat">Envie uma mensagem primeiro: uma pergunta à parte é sobre o que já está no chat, e este chat ainda não começou.</string>
+    <string name="side_question_failed">Sem resposta: %1$s</string>
+    <string name="side_question_failed_unknown">%1$s não deu resposta.</string>
 
     <!-- Chat home -->
     <string name="side_panel_files_title">Arquivos</string>

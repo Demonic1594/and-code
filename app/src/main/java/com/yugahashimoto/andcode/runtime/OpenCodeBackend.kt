@@ -290,6 +290,16 @@ interface OpenCodeBackend {
      */
     suspend fun compactSession(sessionId: String): Unit = unsupported("compacting")
 
+    /**
+     * Answers [question] about [sessionId]'s conversation without adding to it, where the agent can
+     * ([RuntimeCapabilities.sideQuestions]): the agent sees the chat so far but uses no tools, and
+     * neither the question nor the answer joins the transcript. Works while a turn runs.
+     */
+    suspend fun askAside(
+        sessionId: String,
+        question: String,
+    ): String = unsupported("side questions")
+
     suspend fun mcpServers(): List<McpServer> = unsupported("MCP servers")
 
     suspend fun addMcpServer(body: JsonObject): McpServer = unsupported("MCP add server")

@@ -944,6 +944,14 @@
     <string name="slash_desc_agent">Сменить агента</string>
     <string name="slash_desc_attach">Прикрепить файл</string>
     <string name="slash_desc_help">Показать справку</string>
+    <string name="slash_desc_btw">Задать вопрос в сторону, не прерывая агента</string>
+    <string name="side_question_title">Вопрос в сторону</string>
+    <string name="side_question_answering">%1$s отвечает…</string>
+    <string name="side_question_not_saved">Не добавляется в чат.</string>
+    <string name="side_question_usage">Введите вопрос после /btw. Агент ответит по тому, что уже есть в чате, без инструментов и не прерывая работу.</string>
+    <string name="side_question_needs_chat">Сначала отправьте сообщение: вопрос в сторону задаётся о том, что уже есть в чате, а этот чат ещё не начат.</string>
+    <string name="side_question_failed">Нет ответа: %1$s</string>
+    <string name="side_question_failed_unknown">%1$s не дал ответа.</string>
 
     <!-- Chat home -->
     <string name="side_panel_files_title">Файлы</string>
