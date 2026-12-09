@@ -231,6 +231,20 @@ class ChatSessionOpeningTest {
             assertEquals(emptyList<String>(), loaded)
         }
 
+    @Test
+    fun `a failed load that comes back after the user moved on leaves the new chat alone`() =
+        runTest {
+            val backend = TranscriptBackend(emptyList(), failure = IllegalStateException("runtime gone"))
+
+            history(this).load(backend, "s1", generation = 0)
+            uiState.update { it.copy(chatGeneration = it.chatGeneration + 1) }
+            runCurrent()
+
+            assertNull(uiState.value.error)
+            assertTrue(uiState.value.isLoadingHistory)
+            assertEquals(emptyList<String>(), loaded)
+        }
+
     private fun message(
         id: String,
         role: String,
