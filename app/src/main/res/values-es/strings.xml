@@ -933,6 +933,7 @@
     <string name="side_question_answering">%1$s está respondiendo…</string>
     <string name="side_question_not_saved">No se añade al chat.</string>
     <string name="side_question_usage">Escribe una pregunta después de /btw. El agente responde con lo que ya hay en el chat, sin herramientas y sin detener su trabajo.</string>
+    <string name="side_question_needs_chat">Envía primero un mensaje: una pregunta aparte trata sobre lo que ya hay en el chat, y este chat aún no ha empezado.</string>
     <string name="side_question_failed">Sin respuesta: %1$s</string>
     <string name="side_question_failed_unknown">%1$s no dio ninguna respuesta.</string>
 

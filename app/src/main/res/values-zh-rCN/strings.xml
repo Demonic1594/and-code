@@ -901,6 +901,7 @@
     <string name="side_question_answering">%1$s 正在回答…</string>
     <string name="side_question_not_saved">不会添加到聊天中。</string>
     <string name="side_question_usage">请在 /btw 后输入问题。智能体会根据目前的聊天内容回答，不使用工具，也不会中断工作。</string>
+    <string name="side_question_needs_chat">请先发送一条消息：顺便一问是针对目前的聊天内容提问的，而这个聊天还没有开始。</string>
     <string name="side_question_failed">无法回答：%1$s</string>
     <string name="side_question_failed_unknown">%1$s 没有给出回答。</string>
 

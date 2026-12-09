@@ -1958,6 +1958,25 @@ class ChatViewModelTest {
         }
 
     @Test
+    fun `btw in a chat that has not started explains, and does not start the chat`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(sideQuestions = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("/btw what is this repo?")
+            advanceUntilIdle()
+
+            val sheet = viewModel.uiState.value.sideQuestion
+            assertNull(sheet?.sessionId)
+            assertEquals("what is this repo?", sheet?.question)
+            assertEquals(false, sheet?.isAnswering)
+            assertTrue(backend.asides.isEmpty())
+            assertTrue(backend.calls.isEmpty())
+            assertNull(viewModel.uiState.value.sessionId)
+        }
+
+    @Test
     fun `btw goes to the chat as a message where the agent answers no side questions, and runs an agent's own btw`() =
         runTest(dispatcher) {
             val plain = FakeRuntimeTargetBackend(RuntimeCapabilities())

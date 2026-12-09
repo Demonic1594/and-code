@@ -918,6 +918,7 @@
     <string name="side_question_answering">%1$s is answering…</string>
     <string name="side_question_not_saved">Not added to the chat.</string>
     <string name="side_question_usage">Type a question after /btw. The agent answers from the chat so far, without tools and without stopping its work.</string>
+    <string name="side_question_needs_chat">Send a message first: a side question asks about the chat so far, and this chat has not started.</string>
     <string name="side_question_failed">No answer: %1$s</string>
     <string name="side_question_failed_unknown">%1$s gave no answer.</string>
 

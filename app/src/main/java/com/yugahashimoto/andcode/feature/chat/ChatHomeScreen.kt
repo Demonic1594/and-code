@@ -1204,7 +1204,12 @@ fun ChatHomeScreen(
                         slashCommands = state.slashCommands,
                         slashSkills = state.slashSkills,
                         savedPrompts = savedPrompts,
-                        sideQuestions = state.sideQuestionsAvailable && state.sessionId != null,
+                        sideQuestions =
+                            ChatSideQuestions.offered(
+                                available = state.sideQuestionsAvailable && state.sessionId != null,
+                                backendCommands = state.slashCommands,
+                                savedPrompts = savedPrompts,
+                            ),
                         onSlashCommandSelect = { suggestion ->
                             // A saved prompt expands to its text, left in the composer to send or tweak.
                             // One that takes arguments ($ARGUMENTS, $1...) completes to its command instead,

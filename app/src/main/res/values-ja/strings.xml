@@ -913,6 +913,7 @@
     <string name="side_question_answering">%1$s が回答中…</string>
     <string name="side_question_not_saved">チャットには追加されません。</string>
     <string name="side_question_usage">/btw の後に質問を入力してください。エージェントは作業を止めず、ツールも使わずに、これまでのチャットの内容から答えます。</string>
+    <string name="side_question_needs_chat">先にメッセージを送ってください。ちょっとした質問はこれまでのチャットについて尋ねるもので、このチャットはまだ始まっていません。</string>
     <string name="side_question_failed">回答できませんでした: %1$s</string>
     <string name="side_question_failed_unknown">%1$s から回答がありませんでした。</string>
 

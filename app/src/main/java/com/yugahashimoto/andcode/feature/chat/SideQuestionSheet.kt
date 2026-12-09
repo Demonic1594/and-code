@@ -63,6 +63,8 @@ internal fun SideQuestionSheet(
                 )
             }
             when {
+                sideQuestion.sessionId == null ->
+                    Text(stringResource(R.string.side_question_needs_chat), style = MaterialTheme.typography.bodyMedium)
                 sideQuestion.question.isEmpty() ->
                     Text(stringResource(R.string.side_question_usage), style = MaterialTheme.typography.bodyMedium)
                 sideQuestion.isAnswering ->

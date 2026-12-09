@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.feature.chat
 
 import com.yugahashimoto.andcode.core.api.OpenCodeCommand
+import com.yugahashimoto.andcode.data.settings.SavedPrompt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -40,8 +41,28 @@ class SideQuestionCommandTest {
     }
 
     @Test
-    fun `a saved prompt cannot take the btw name`() {
-        assertTrue("/btw" in SlashCommandRegistry.builtInCommandNames)
-        assertEquals("/btw hi", SlashCommandRegistry.expandSavedPrompt("/btw hi", emptyList()))
+    fun `a saved prompt named btw keeps working, and wins where side questions are offered`() {
+        val saved = SavedPrompt(id = "1", name = "btw", text = "Summarize: \$ARGUMENTS")
+
+        // Not reserved: agents that answer no side questions never had a /btw to protect.
+        assertFalse("/btw" in SlashCommandRegistry.builtInCommandNames)
+        assertEquals("Summarize: hi", SlashCommandRegistry.expandSavedPrompt("/btw hi", listOf(saved)))
+        assertTrue(ChatSideQuestions.offered(available = true, backendCommands = emptyList()))
+        assertFalse(ChatSideQuestions.offered(available = true, backendCommands = emptyList(), savedPrompts = listOf(saved)))
+
+        val listed = SlashCommandRegistry.suggestions("/b", emptyList(), emptyList(), listOf(saved), sideQuestions = true)
+        assertTrue(listed.none { it is SlashSuggestion.App && it.name == "/btw" })
+        assertTrue(listed.any { it is SlashSuggestion.Saved })
+    }
+
+    @Test
+    fun `mid-turn, a side question keeps the send action whatever the send setting`() {
+        assertEquals(RunningSendAction.NONE, runningSendAction("interrupt", forcesQueue = false, sideQuestion = false))
+        assertEquals(RunningSendAction.QUEUE, runningSendAction("queue", forcesQueue = false, sideQuestion = false))
+        assertEquals(RunningSendAction.QUEUE, runningSendAction("interrupt", forcesQueue = true, sideQuestion = false))
+        // Neither interrupting nor queued, so it is not marked Queued either.
+        assertEquals(RunningSendAction.SIDE_QUESTION, runningSendAction("interrupt", forcesQueue = false, sideQuestion = true))
+        assertEquals(RunningSendAction.SIDE_QUESTION, runningSendAction("queue", forcesQueue = false, sideQuestion = true))
+        assertEquals(RunningSendAction.SIDE_QUESTION, runningSendAction("interrupt", forcesQueue = true, sideQuestion = true))
     }
 }

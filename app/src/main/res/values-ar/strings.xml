@@ -981,6 +981,7 @@
     <string name="side_question_answering">%1$s يجيب…</string>
     <string name="side_question_not_saved">لا يُضاف إلى المحادثة.</string>
     <string name="side_question_usage">اكتب سؤالًا بعد /btw. يجيب الوكيل مما في المحادثة حتى الآن، دون أدوات ودون إيقاف عمله.</string>
+    <string name="side_question_needs_chat">أرسل رسالة أولًا: السؤال الجانبي يتعلق بما في المحادثة حتى الآن، وهذه المحادثة لم تبدأ بعد.</string>
     <string name="side_question_failed">لا توجد إجابة: %1$s</string>
     <string name="side_question_failed_unknown">لم يقدّم %1$s أي إجابة.</string>
 

@@ -580,10 +580,13 @@ class ClaudeCodeTarget(
     override suspend fun askAside(
         sessionId: String,
         question: String,
-    ): String {
-        val record = synchronized(recordsLock) { records[sessionId] } ?: error("Claude Code session not found")
-        return runtime.askAside(sessionId, record.session.directory ?: "/workspace", record.model, question)
-    }
+    ): String =
+        // Off the caller's thread: the runtime's resume lookup takes the lock send() holds while it
+        // starts a process, and side questions are asked from the main thread right after a send.
+        withContext(Dispatchers.IO) {
+            val record = synchronized(recordsLock) { records[sessionId] } ?: error("Claude Code session not found")
+            runtime.askAside(sessionId, record.session.directory ?: "/workspace", record.model, question)
+        }
 
     override suspend fun abortSession(sessionId: String): Boolean {
         withContext(Dispatchers.IO) { runtime.interrupt(sessionId) }
