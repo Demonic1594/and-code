@@ -61,15 +61,6 @@ internal const val RESPONSE_POLL_INTERVAL_MS = 3000L
  */
 internal const val STREAM_HEALTHY_POLL_INTERVAL_MS = 30_000L
 
-/**
- * How long after a settle a second idle for the same session is treated as the HTTP runtime's
- * duplicated run-end emission (status:idle + deprecated idle, one burst) rather than a new run
- * ending. Far below anything a real dispatched turn can complete in; the poll loop and stall
- * watchdog cover the pathological case. Read from the injectable [ChatViewModel] clock so tests
- * on virtual time see a genuinely later idle as later.
- */
-private const val DUPLICATE_IDLE_WINDOW_MILLIS = 750L
-
 internal const val RESPONSE_POLL_TIMEOUT_MS = 120_000L
 private const val HEALTH_CHECK_ATTEMPTS = 15
 private const val HEALTH_CHECK_DELAY_MS = 2000L
@@ -306,19 +297,22 @@ class ChatViewModel(
             uiState = _uiState,
             defaultTitle = subagentDefaultTitle,
             openSession = ::openSession,
-            settleIdle = { handleSessionIdle(it) },
+            settleIdle = { turnEnd.settleIdle(it) },
         )
 
-    /**
-     * Sessions whose idles currently belong to a run this chat interrupted rather than to the prompt
-     * sent in its place.
-     *
-     * OpenCode reports one cancelled run as both `session.status: idle` and the deprecated
-     * `session.idle`, so counting idles would not do; the window instead stays open until the
-     * replacement run reports itself busy, and is closed by [closeInterruptWindow] if that turn ends
-     * without ever getting there.
-     */
-    private val pendingInterrupts = mutableSetOf<String>()
+    private val turnEnd =
+        ChatTurnEnd(
+            backend = backend,
+            scope = viewModelScope,
+            uiState = _uiState,
+            streamCache = streamCache,
+            now = now,
+            refreshContextUsage = { contextUsage.refresh(it) },
+            onSettled = {
+                onSessionCreated()
+                heldPrompts.drain()
+            },
+        )
 
     // Typed explicitly: the restore points' callback drains it and its restoreInFlight reads them, a
     // cycle the compiler cannot infer the types through.
@@ -378,18 +372,6 @@ class ChatViewModel(
      * still arriving.
      */
     private var runGeneration: Long = 0L
-
-    /**
-     * The HTTP runtime ends every run with BOTH `session.status: idle` and the deprecated
-     * `session.idle`, back to back in one event burst; the CLI bridges emit only the latter.
-     * Two full settles for one run end double-drained the queue (firing two prompts per turn
-     * end and killing the first), so an idle for the same session inside this window of the
-     * last settle is treated as the echo it is. The window is far below anything a genuinely
-     * distinct second run can achieve - dispatch plus model round-trip - and the poll loop
-     * recovers the pathological case anyway.
-     */
-    private var lastIdleSettledSessionId: String? = null
-    private var lastIdleSettledAtMillis = 0L
 
     init {
         pullRequestStatuses?.let(pullRequestBadges::track)
@@ -784,7 +766,7 @@ class ChatViewModel(
         // not look idle: a send there would reach the runtime as an interrupt, which on Antigravity
         // kills the one-shot process instead of cancelling anything.
         val alreadyRunning = switchingSession && isSessionRunning(sessionId)
-        if (switchingSession) pendingInterrupts.clear()
+        if (switchingSession) turnEnd.forgetInterrupts()
         // A side question belongs to the chat it was asked in.
         if (switchingSession) sideQuestions.dismiss()
         heldPrompts.dropNewChatPrompts()
@@ -792,7 +774,7 @@ class ChatViewModel(
         // which never got a session to record it on - stops applying here.
         _uiState.update { it.copy(chatGeneration = it.chatGeneration + 1, draftSystemPrompt = null) }
         streamCache.forgetChat()
-        lastIdleSettledSessionId = null
+        turnEnd.forgetLastSettle()
         subagentView.forgetInline()
         // Opening the chat is an explicit act of attention, so questions the user hid earlier are
         // offered again rather than staying suppressed by a stale dismissal.
@@ -954,9 +936,9 @@ class ChatViewModel(
         subagentView.forgetInline()
         questions.forgetDismissals()
         pullRequestBadges.forgetDismissals()
-        pendingInterrupts.clear()
+        turnEnd.forgetInterrupts()
         sideQuestions.dismiss()
-        lastIdleSettledSessionId = null
+        turnEnd.forgetLastSettle()
         _uiState.update {
             it.copy(
                 chatGeneration = it.chatGeneration + 1,
@@ -1517,7 +1499,7 @@ class ChatViewModel(
                     if (pollTurn(currentBackend, targetSessionId, messageIdsBeforeSend, previewsByFilename)) sessionCompleted = true
                 }
             }
-        closeInterruptWindow(targetSessionId)
+        turnEnd.closeInterruptWindow(targetSessionId)
         // Some runtimes deliver the final message but drop session.idle. Do not
         // leave the UI in the running state when the bounded fallback poll ends.
         if (isStillActive() && stillOwnsRun() && (sessionCompleted || pollFinished == null)) {
@@ -1634,7 +1616,7 @@ class ChatViewModel(
         capturedSessionId: String?,
         draftGeneration: Long,
     ) {
-        capturedSessionId?.let(::closeInterruptWindow)
+        capturedSessionId?.let(turnEnd::closeInterruptWindow)
         // A new chat that failed before it had a session (its worktree, its createSession) is
         // no longer on screen once the user has moved on: nothing there is about it.
         if (capturedSessionId == null && _uiState.value.chatGeneration != draftGeneration) return
@@ -1875,7 +1857,7 @@ class ChatViewModel(
         val sessionId = _uiState.value.sessionId ?: return
         // Stopping by hand ends the turn outright, so the idle it produces is the one the chat is
         // waiting for rather than a leftover to skip past.
-        closeInterruptWindow(sessionId)
+        turnEnd.closeInterruptWindow(sessionId)
         viewModelScope.launch {
             onSessionAborted(sessionId)
             runCatching { currentBackend.abortSession(sessionId) }
@@ -1914,7 +1896,7 @@ class ChatViewModel(
         // A backend that had nothing to cancel reports no run aborted and emits no idle for one, so
         // opening the window then would only cost the replacement turn its own end-of-turn idle.
         if (!aborted) return
-        pendingInterrupts += sessionId
+        turnEnd.openInterruptWindow(sessionId)
         // Settling the cancelled run's bubble is normally the idle's job, and that idle is about to
         // be skipped, so it is done here instead rather than leaving it spinning over work that has
         // already stopped.
@@ -1983,7 +1965,7 @@ class ChatViewModel(
         // message is briefly complete too.
         val answered = hasLatestPrompt && messages.lastOrNull()?.info?.role == "assistant"
         if (answered && inspectRun(messages).turnCompleted && now() - lastStreamEventAt >= CATCH_UP_QUIET_MS) {
-            handleSessionIdle(session)
+            turnEnd.settleIdle(session)
         }
     }
 
@@ -2001,14 +1983,6 @@ class ChatViewModel(
         if (now() - lastCatchUpAt < catchUpIntervalMs) return
         catchUpIntervalMs = (catchUpIntervalMs * 2).coerceAtMost(CATCH_UP_MAX_INTERVAL_MS)
         resyncOpenChat()
-    }
-
-    /**
-     * Stops treating [sessionId]'s idles as leftovers of an interrupted run, so a turn that ends
-     * without the replacement run ever reporting busy cannot leave idles ignored for good.
-     */
-    private fun closeInterruptWindow(sessionId: String) {
-        pendingInterrupts -= sessionId
     }
 
     /**
@@ -2086,12 +2060,12 @@ class ChatViewModel(
         when (diagnosis.reason) {
             // The turn is over and the app simply never heard about it; settle it the way the idle
             // that went missing would have.
-            StallReason.COMPLETION_MISSED -> handleSessionIdle(sessionId)
+            StallReason.COMPLETION_MISSED -> turnEnd.settleIdle(sessionId)
             StallReason.PROVIDER_ERROR -> {
                 _uiState.update {
                     it.copy(isRunning = false, isThinking = false, stall = null, error = diagnosis.detail)
                 }
-                refreshMessages(sessionId)
+                turnEnd.refreshMessages(sessionId)
             }
             else -> {
                 val previous = _uiState.value.stall?.reason
@@ -2151,9 +2125,9 @@ class ChatViewModel(
                 // and let a busy status pick up a run that was started from another client.
                 if (event.sessionId != activeSession) return
                 when (event.status) {
-                    "idle" -> handleSessionIdle(event.sessionId)
+                    "idle" -> turnEnd.settleIdle(event.sessionId)
                     "busy", "retry" -> {
-                        closeInterruptWindow(event.sessionId)
+                        turnEnd.closeInterruptWindow(event.sessionId)
                         if (!_uiState.value.isRunning) {
                             _uiState.update { it.copy(isRunning = true) }
                         }
@@ -2181,7 +2155,7 @@ class ChatViewModel(
             is OpenCodeEvent.SessionIdle -> {
                 if (event.sessionId != activeSession) return
                 if (subagentView.holdParentIdle()) return
-                handleSessionIdle(event.sessionId)
+                turnEnd.settleIdle(event.sessionId)
             }
             is OpenCodeEvent.SessionError -> {
                 if (event.sessionId != null && event.sessionId != activeSession) return
@@ -2191,7 +2165,7 @@ class ChatViewModel(
                 // outliving every later turn, and nothing the turn did next ever cleared it.
                 // The abort paths settle their own state; there is nothing to report here.
                 if (event.isAbort) return
-                event.sessionId?.let(::closeInterruptWindow)
+                event.sessionId?.let(turnEnd::closeInterruptWindow)
                 val message = event.message ?: "OpenCode session failed"
                 _uiState.update {
                     it.copy(
@@ -2225,73 +2199,6 @@ class ChatViewModel(
                 }
             }
             is OpenCodeEvent.Unknown -> Unit
-        }
-    }
-
-    private fun handleSessionIdle(sessionId: String) {
-        // An idle answering an interrupt belongs to the run that was just cancelled, not to the
-        // prompt sent in its place; acting on it would park the composer on the send button and
-        // drain another queued prompt over a turn that is only starting.
-        if (sessionId in pendingInterrupts) return
-        // The HTTP runtime reports one run end as BOTH session.status:idle and the deprecated
-        // session.idle, milliseconds apart. The second pass through here settled the turn the
-        // first pass's queue-drain had just started (isRunning flipped off mid-run, the stream
-        // cache wiped) and drained a SECOND prompt over it - so an idle echoing a settle that
-        // just happened for this session is ignored. See [lastIdleSettledAtMillis]. The injected
-        // [now] clock keeps the window testable: a genuinely distinct second run end advances it
-        // by the whole turn, far past the window.
-        val nowMillis = now()
-        if (sessionId == lastIdleSettledSessionId &&
-            nowMillis - lastIdleSettledAtMillis < DUPLICATE_IDLE_WINDOW_MILLIS
-        ) {
-            return
-        }
-        lastIdleSettledSessionId = sessionId
-        lastIdleSettledAtMillis = nowMillis
-        // Captured before the stream cache is cleared: a bubble this client streamed that the
-        // transcript still does not carry (an interrupted turn some runtimes never persist) must
-        // survive the reload below, not vanish with the cache.
-        val retainedIds = streamCache.streamedIds
-        streamCache.clearStreamed()
-        streamCache.nextTranscript()
-        _uiState.update { state ->
-            state.copy(
-                messages =
-                    state.messages.map { message ->
-                        if (message.isStreaming) message.copy(isStreaming = false) else message
-                    },
-                isRunning = false,
-                isThinking = false,
-            )
-        }
-        contextUsage.refresh(sessionId)
-        refreshMessages(sessionId, retainedIds)
-        onSessionCreated()
-        heldPrompts.drain()
-    }
-
-    private fun refreshMessages(
-        sessionId: String,
-        retainIds: Set<String> = emptySet(),
-    ) {
-        val currentBackend = backend ?: return
-        // A settle for chat A can still be fetching when the user opens chat B; the merge below
-        // would otherwise overwrite B's transcript with A's bubbles.
-        val generation = _uiState.value.chatGeneration
-        viewModelScope.launch {
-            runCatching { currentBackend.listMessages(sessionId) }
-                .onSuccess { messages ->
-                    if (_uiState.value.chatGeneration != generation) return@onSuccess
-                    val uiMessages =
-                        mergeReloadedMessages(
-                            messages.mapNotNull(streamCache::toUiMessage),
-                            _uiState.value.messages,
-                            retainIds = retainIds,
-                        )
-                    if (uiMessages.isNotEmpty()) {
-                        _uiState.update { it.copy(messages = uiMessages) }
-                    }
-                }
         }
     }
 
