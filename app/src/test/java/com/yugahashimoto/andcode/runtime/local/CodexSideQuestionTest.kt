@@ -1,10 +1,13 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -172,11 +175,86 @@ class CodexSideQuestionTest {
             assertEquals(listOf("turn/interrupt" to "fork-1", "thread/unsubscribe" to "fork-1"), server.closes)
         }
 
+    @Test
+    fun `the fork's own notifications while it closes stay out of the chat`() =
+        runTest {
+            val server = FakeServer()
+            val side = CodexSideQuestions()
+            val routed = mutableListOf<Boolean>()
+            // The interrupt ends the fork's turn with a notification of its own.
+            server.onClose = { method ->
+                if (method == "turn/interrupt") {
+                    routed += side.onNotification("fork-1", "turn/completed", body("""{"turn":{"id":"turn-9","status":"interrupted"}}"""))
+                }
+            }
+            val asked = askIn(side, server)
+            runCurrent()
+
+            asked.cancel()
+            runCurrent()
+
+            assertEquals(listOf(true), routed)
+            assertFalse(side.isSideThread("fork-1"))
+        }
+
+    @Test
+    fun `a request that times out fails the question instead of leaving it waiting`() =
+        runTest {
+            val server = FakeServer().apply { turnStartTimesOut = true }
+            val side = CodexSideQuestions()
+
+            val failure = askIn(side, server).await().exceptionOrNull()
+
+            assertTrue(failure is CodexSideQuestionTimeout)
+            assertEquals(listOf("thread/unsubscribe" to "fork-1"), server.closes)
+        }
+
+    @Test
+    fun `a question dropped while the fork is being made still closes the fork`() =
+        runTest {
+            val server = FakeServer().apply { forkGate = CompletableDeferred() }
+            val side = CodexSideQuestions()
+            val asked = askIn(side, server)
+            runCurrent()
+
+            asked.cancel()
+            server.forkGate?.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf("thread/fork"), server.calls.map { it.first })
+            assertEquals(listOf("thread/unsubscribe" to "fork-1"), server.closes)
+            assertFalse(side.isSideThread("fork-1"))
+        }
+
+    @Test
+    fun `the fork's turn goes out with what the chat's last turn was sent with`() =
+        runTest {
+            val server = FakeServer()
+            val side = CodexSideQuestions()
+            side.rememberTurn("thread-1", "gpt-5.5", "high", "priority")
+            askIn(side, server)
+            runCurrent()
+
+            val turn = server.calls.single { it.first == "turn/start" }.second
+            assertEquals(JsonPrimitive("gpt-5.5"), turn["model"])
+            assertEquals(JsonPrimitive("high"), turn["effort"])
+            assertEquals(JsonPrimitive("priority"), turn["serviceTier"])
+        }
+
     /** An app-server that forks `thread-1` as `fork-1` and starts turn `turn-9` on it, recording every request. */
     private class FakeServer {
         val calls = mutableListOf<Pair<String, JsonObject>>()
         val closes = mutableListOf<Pair<String, String?>>()
         val closeParams = mutableListOf<JsonObject>()
+
+        /** When set, the fork is answered only once it completes. */
+        var forkGate: CompletableDeferred<Unit>? = null
+
+        /** When true, `turn/start` runs out its own request time limit, as an unanswered request does. */
+        var turnStartTimesOut = false
+
+        /** Runs as each closing request arrives, as the app-server's own notifications would. */
+        var onClose: (String) -> Unit = {}
 
         suspend fun call(
             method: String,
@@ -184,8 +262,14 @@ class CodexSideQuestionTest {
         ): JsonObject {
             calls += method to params
             return when (method) {
-                "thread/fork" -> parse("""{"thread":{"id":"fork-1"}}""")
-                "turn/start" -> parse("""{"turn":{"id":"turn-9"}}""")
+                "thread/fork" -> {
+                    forkGate?.await()
+                    parse("""{"thread":{"id":"fork-1"}}""")
+                }
+                "turn/start" -> {
+                    if (turnStartTimesOut) withTimeout(1) { awaitCancellation() }
+                    parse("""{"turn":{"id":"turn-9"}}""")
+                }
                 else -> error("unexpected $method")
             }
         }
@@ -196,6 +280,7 @@ class CodexSideQuestionTest {
         ) {
             closes += method to (params["threadId"] as? JsonPrimitive)?.content
             closeParams += params
+            onClose(method)
         }
 
         private fun parse(json: String): JsonObject = defaultCodexJson.parseToJsonElement(json).jsonObject

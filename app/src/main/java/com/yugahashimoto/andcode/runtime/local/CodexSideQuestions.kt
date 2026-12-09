@@ -3,6 +3,9 @@ package com.yugahashimoto.andcode.runtime.local
 import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
@@ -60,6 +63,23 @@ internal class CodexSideQuestions(
     /** The questions being answered, by the id of the forked thread each runs on. */
     private val answers = ConcurrentHashMap<String, CodexSideAnswer>()
 
+    /** What each chat's last turn was sent with, by thread id, so its side questions match it. */
+    private val lastTurns = ConcurrentHashMap<String, TurnSettings>()
+
+    /**
+     * Records what a turn on [threadId] is sent with. The fork's turn is sent with the same model,
+     * effort and tier, rather than whatever the fork would otherwise start with; a chat with no turn
+     * since the app-server started sends none and leaves it to Codex.
+     */
+    fun rememberTurn(
+        threadId: String,
+        model: String?,
+        effort: String?,
+        serviceTier: String?,
+    ) {
+        lastTurns[threadId] = TurnSettings(model, effort, serviceTier)
+    }
+
     /** Whether [threadId] is a side question's fork. */
     fun isSideThread(threadId: String): Boolean = answers.containsKey(threadId)
 
@@ -84,33 +104,47 @@ internal class CodexSideQuestions(
      * turn. However the question ends, the fork is closed through [callIfRunning], which reaches only
      * an app-server that is still up: a turn still running is interrupted, then the thread is
      * unsubscribed, which unloads an ephemeral thread for good. Fails with [CodexSideQuestionTimeout]
-     * after [timeoutMillis], with the reason given to [failAll], or with the turn's own error.
+     * after [timeoutMillis] or when a request runs out its own time limit, with the reason given to
+     * [failAll], or with the turn's own error.
      */
     suspend fun ask(
         threadId: String,
         question: String,
         call: CodexCall,
         callIfRunning: CodexNotify,
-    ): String {
-        val fork = call("thread/fork", codexSideForkParams(threadId))
-        val forkId =
-            ((fork["thread"] as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull
-                ?: error("Codex did not return a thread")
-        val answer = CodexSideAnswer()
-        answers[forkId] = answer
-        try {
-            // Not withTimeout: its exception is a cancellation, which the chat passes on rather than
-            // showing, and the sheet would wait for good.
-            return withTimeoutOrNull(timeoutMillis) {
-                val started = call("turn/start", codexTurnStartParams(forkId, question, null, null, null, emptyList()))
-                answer.turnId = ((started["turn"] as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull
-                answer.await()
-            } ?: throw CodexSideQuestionTimeout()
-        } finally {
-            answers -= forkId
-            withContext(NonCancellable) { close(forkId, answer, callIfRunning) }
+    ): String =
+        timeoutsAsFailures {
+            // Not cancellable: a fork made after the question was dropped would never be closed, and
+            // would stay in the app-server's memory. The request has its own time limit.
+            val fork = withContext(NonCancellable) { call("thread/fork", codexSideForkParams(threadId)) }
+            val forkId =
+                ((fork["thread"] as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull
+                    ?: error("Codex did not return a thread")
+            val answer = CodexSideAnswer()
+            answers[forkId] = answer
+            try {
+                currentCoroutineContext().ensureActive()
+                val turn = lastTurns[threadId]
+                // Not withTimeout: its exception is a cancellation, which the chat passes on rather
+                // than showing, and the sheet would wait for good.
+                withTimeoutOrNull(timeoutMillis) {
+                    val params = codexTurnStartParams(forkId, question, turn?.model, turn?.effort, turn?.serviceTier, emptyList())
+                    val started = call("turn/start", params)
+                    answer.turnId = ((started["turn"] as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull
+                    answer.await()
+                } ?: throw CodexSideQuestionTimeout()
+            } finally {
+                // Still registered while it closes: the interrupt ends the fork's turn with notifications
+                // of its own, which must not reach the chat. None come after the unsubscribe.
+                withContext(NonCancellable) {
+                    try {
+                        close(forkId, answer, callIfRunning)
+                    } finally {
+                        answers -= forkId
+                    }
+                }
+            }
         }
-    }
 
     private suspend fun close(
         forkId: String,
@@ -136,6 +170,12 @@ internal class CodexSideQuestions(
         runCatching { block() }.onFailure { Log.w(TAG, "Could not $step side question thread $forkId", it) }
     }
 
+    private data class TurnSettings(
+        val model: String?,
+        val effort: String?,
+        val serviceTier: String?,
+    )
+
     private companion object {
         const val TAG = "CodexSideQuestions"
         const val SIDE_QUESTION_TIMEOUT_MS = 180_000L
@@ -147,6 +187,19 @@ internal class CodexSideQuestions(
  * agent gave no answer, in the app's language.
  */
 internal class CodexSideQuestionTimeout : IllegalStateException()
+
+/**
+ * Runs [block] with a request that timed out inside it failing as [CodexSideQuestionTimeout]. Each
+ * app-server request has its own time limit, and its timeout is a cancellation, which the chat passes
+ * on rather than showing: the sheet would wait for good. A real cancellation still passes.
+ */
+internal suspend fun <T> timeoutsAsFailures(block: suspend () -> T): T =
+    try {
+        block()
+    } catch (timedOut: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        throw CodexSideQuestionTimeout()
+    }
 
 /**
  * The answer to one side question, read from the notifications of its forked thread.

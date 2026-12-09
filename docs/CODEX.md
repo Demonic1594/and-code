@@ -306,19 +306,25 @@ follows Codex's own `/side`:
    `sandbox: "read-only"`, `approvalPolicy: "never"`, `developerInstructions` saying to answer
    without running anything, and `excludeTurns: true` so the reply does not carry the whole chat
    back (`codexSideForkParams`).
-2. `turn/start` on the fork with the question. Every notification whose `threadId` is the fork's
+2. `turn/start` on the fork with the question, and the model, effort and tier the chat's last turn
+   was sent with (none when the chat has had no turn since the app-server started). Every
+   notification whose `threadId` is the fork's
    goes to its `CodexSideAnswer`, never to the chat's events or message store. The answer is the
    last completed `agentMessage` (the streamed deltas if none completed), settled by
    `turn/completed`; a failed turn or a non-retrying `error` fails it.
 3. However it ends, `turn/interrupt` if the fork's turn is still running, then `thread/unsubscribe`,
-   which unloads an ephemeral thread. Both go only to an app-server that is still running. With no
-   answer after three minutes the sheet says Codex gave no answer; a stopped app-server fails it
-   with the reason.
+   which unloads an ephemeral thread. Both go only to an app-server that is still running, and the
+   fork's notifications stay routed to the question until it is unsubscribed. The fork request is
+   not cancelled midway, so a fork made for a dropped question is still closed. With no answer after
+   three minutes, or a request that runs out its own time limit, the sheet says Codex gave no answer;
+   a stopped app-server fails it with the reason.
 
 An approval request from the fork is declined without being shown. Inside PRoot the read-only
-sandbox cannot run commands at all (it needs the bubblewrap setup described under Sandboxing), which
-suits a question that should change nothing. The request shapes follow the v2 protocol source; no
-side question has been run against a live app-server yet.
+sandbox is expected not to run commands at all (it needs the bubblewrap setup described under
+Sandboxing, which is untested there), which suits a question that should change nothing. MCP tools
+are outside Codex's sandbox and the fork keeps the configured MCP servers: only its instructions keep
+it from calling them. The request shapes follow the v2 protocol source (`ephemeral` is not marked
+experimental there); no side question has been run against a live app-server yet.
 
 ## Testing
 

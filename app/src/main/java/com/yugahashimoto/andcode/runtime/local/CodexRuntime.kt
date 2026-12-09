@@ -521,6 +521,7 @@ class CodexRuntime(
         attachments: List<PromptAttachment> = emptyList(),
     ) {
         val params = codexTurnStartParams(sessionId, prompt, model, effort, serviceTier, attachments)
+        sideQuestions.rememberTurn(sessionId, model, effort, serviceTier)
         awaitHistoryBackfill(sessionId)
         runCatching {
             ensureThreadLoaded(sessionId)
@@ -586,12 +587,12 @@ class CodexRuntime(
         sessionId: String,
         question: String,
     ): String {
-        ensureThreadLoaded(sessionId)
+        timeoutsAsFailures { ensureThreadLoaded(sessionId) }
         return sideQuestions.ask(
             threadId = sessionId,
             question = question,
             call = { method, params -> call(method, params) },
-            callIfRunning = { method, params -> server?.client?.call(method, params) },
+            callIfRunning = { method, params -> server?.takeIf { it.process.isAlive }?.client?.call(method, params) },
         )
     }
 

@@ -66,4 +66,4 @@ Update this file in the same PR that starts, finishes or drops an item.
   #141, #144, #150, #151).
 - WebView renderer crashes recovered in the artifact preview and the Guest Browser (#138).
 - Worktree per chat for agents on this device.
-- Side questions (`/btw`) for Claude Code (#154) and Codex.
+- Side questions (`/btw`) for Claude Code (#154) and Codex (#155).
