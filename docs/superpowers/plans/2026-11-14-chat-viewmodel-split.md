@@ -4,7 +4,7 @@ Status: **first half done** (steps 1 to 13 below); what is left is listed at the
 transient recovery, the subagent view and held prompts are now done too, and the send path's two
 polls are one.
 `ChatViewModel.kt` was 3,985 lines, more than twice the next largest file. The first half took it
-to 2,319; with the features added since, it is 2,474 now.
+to 2,319; with the features added since, it is 2,477 now.
 Every chat feature lands in it and most PRs conflict there. The Nov 9 checkup
 (`2026-11-09-app-checkup.md`, "Left on purpose") left it until a change needed it; this is that
 change. It is a refactor with no change for the user: the screens keep the same API, the state
@@ -198,7 +198,7 @@ In rough order, least entangled first. Each needs its own review.
    settle now merges inside its state update as the command's did, and a command passes no
    previews, as before. Tests pin the poll for both: a reply completed without an idle settles the
    turn and sends the next held prompt, and one still streaming when the poll times out leaves the
-   turn running. What is left is moving the send itself.
+   turn running. The file went from 2,493 lines to 2,477. What is left is moving the send itself.
 
 `LargeClass` and `TooManyFunctions` stay in the baseline for `ChatViewModel` until most of that is
 done; `LongMethod` and `CyclomaticComplexMethod` for `send`, `sendSlashCommand` and `handleEvent`

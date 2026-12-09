@@ -1480,14 +1480,16 @@ class ChatViewModel(
                     _uiState.update { it.copy(sessionTitle = title) }
                     // Local runtimes like Claude Code derive the stand-in title from the
                     // first prompt inside sendMessage, after the createSession refresh
-                    // above already populated the drawer with the default name.
+                    // (adoptNewSession, in the caller) already populated the drawer with
+                    // the default name.
                     onSessionCreated()
                 }
             }
     }
 
     /**
-     * Follows a turn just sent to [targetSessionId], a message or a command, until it ends.
+     * Follows a turn just sent to [targetSessionId], a message or a command, until it ends, the poll
+     * times out, or the chat or the turn is no longer the one on screen.
      *
      * The stream and its idle usually end a turn; this polls the transcript beside them, for
      * runtimes that deliver the final message but drop the idle, and settles the turn itself once
@@ -1580,8 +1582,8 @@ class ChatViewModel(
     }
 
     /**
-     * The settle at the end of [followTurn]: reloads the transcript and ends the turn once its reply
-     * is complete, or the poll already saw it complete ([sessionCompleted]), as long as
+     * The settle at the end of [followTurn]: reloads the transcript and ends the turn if its reply is
+     * complete, or the poll already saw it complete ([sessionCompleted]), as long as
      * [stillCurrent] says the chat and the turn are still the ones on screen.
      */
     private suspend fun settleFromTranscript(
@@ -1636,8 +1638,9 @@ class ChatViewModel(
     }
 
     /**
-     * Ends the turn on screen after its send failed, once it has a session ([capturedSessionId]) or
-     * while its new chat is still the one on screen, and reports why.
+     * After a send failed: closes the turn's interrupt window once it has a session
+     * ([capturedSessionId]), ends the running state if the failed turn's chat is still on screen, and
+     * reports the error, unless it was a new chat with no session yet that the user has since left.
      */
     private fun failSend(
         error: Throwable,
