@@ -21,9 +21,9 @@ Update this file in the same PR that starts, finishes or drops an item.
 2. **Finish splitting `ChatViewModel.kt`** (Planned, first half done).
    Thirteen pieces moved into their own files with no change in behaviour, taking the file from
    3,985 lines to 2,319 (`2026-11-14-chat-viewmodel-split.md`), and transient recovery (#156), the
-   subagent view (#158) and held prompts (#159) followed, and the send path's two post-send polls
-   became one (#160). The plan lists what is left: the stream cache with session opening, then live
-   resume and the send path. One PR each.
+   subagent view (#158), held prompts (#159) and the stream cache (#161) followed, and the send
+   path's two post-send polls became one (#160). The plan lists what is left: event handling with
+   session opening, then live resume and the send path. One PR each.
 
 ## Before the next release
 

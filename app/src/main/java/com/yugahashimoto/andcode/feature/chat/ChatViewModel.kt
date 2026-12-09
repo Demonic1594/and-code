@@ -284,8 +284,10 @@ class ChatViewModel(
             onSettled = { heldPrompts.drainHeld() },
         )
 
+    private val streamCache = ChatStreamCache(_uiState, isDiscarded = rewind::isDiscarded)
+
     private val messageEdit =
-        ChatMessageEdit(backend, viewModelScope, _uiState, toUiMessage = { toUiMessage(it) }, reportError = { reportError(it) })
+        ChatMessageEdit(backend, viewModelScope, _uiState, toUiMessage = streamCache::toUiMessage, reportError = { reportError(it) })
 
     private val previews = ChatPreviews(backend, viewModelScope, _uiState, turnSnapshots, restorePoints)
 
@@ -332,10 +334,6 @@ class ChatViewModel(
         )
 
     private var eventJob: Job? = null
-    private val streamedParts = mutableMapOf<String, LinkedHashMap<String, ChatPart>>()
-
-    /** Message id to role, learned from `message.updated`, so user echoes can be skipped. */
-    private val messageRoles = mutableMapOf<String, String>()
 
     private val connectionMonitor =
         ConnectionQualityMonitor(
@@ -368,13 +366,6 @@ class ChatViewModel(
 
     /** Grows while catch-ups find the stream still silent, so a long quiet tool run is not re-read every few seconds. */
     private var catchUpIntervalMs: Long = CATCH_UP_INTERVAL_MS
-
-    /**
-     * Bumped by every read that replaces the transcript, so a re-read that comes back after a
-     * newer one (or after the turn's own end-of-run reload) is dropped instead of rolling the chat
-     * back to an older snapshot.
-     */
-    private var transcriptGeneration: Long = 0L
     private var resyncJob: Job? = null
     private var leftScreenAt: Long? = null
 
@@ -800,9 +791,7 @@ class ChatViewModel(
         // The composer is moving to another chat, so a preset chosen for the one it is leaving -
         // which never got a session to record it on - stops applying here.
         _uiState.update { it.copy(chatGeneration = it.chatGeneration + 1, draftSystemPrompt = null) }
-        streamedParts.clear()
-        transcriptGeneration++
-        messageRoles.clear()
+        streamCache.forgetChat()
         lastIdleSettledSessionId = null
         subagentView.forgetInline()
         // Opening the chat is an explicit act of attention, so questions the user hid earlier are
@@ -861,7 +850,7 @@ class ChatViewModel(
                         } else {
                             state.copy(
                                 isLoadingHistory = false,
-                                messages = mergeReloadedMessages(messages.mapNotNull(::toUiMessage), state.messages),
+                                messages = mergeReloadedMessages(messages.mapNotNull(streamCache::toUiMessage), state.messages),
                                 selectedProviderId = selectedModel?.providerId ?: state.selectedProviderId,
                                 selectedModelId = selectedModel?.modelId ?: state.selectedModelId,
                             )
@@ -961,9 +950,7 @@ class ChatViewModel(
 
     fun newSession() {
         heldPrompts.dropNewChatPrompts()
-        streamedParts.clear()
-        transcriptGeneration++
-        messageRoles.clear()
+        streamCache.forgetChat()
         subagentView.forgetInline()
         questions.forgetDismissals()
         pullRequestBadges.forgetDismissals()
@@ -1554,14 +1541,14 @@ class ChatViewModel(
         // Snapshotted before the fetch: the idle can clear the stream cache
         // while it is in flight, and merging against an empty live view would
         // drop what only this client has.
-        val retainIds = streamedParts.keys.toSet()
+        val retainIds = streamCache.streamedIds
         runCatching { currentBackend.listMessages(targetSessionId) }
             .onSuccess { serverMessages ->
                 // Still the chat on screen: see followTurn.
                 if (_uiState.value.sessionId != targetSessionId) return@onSuccess
                 val uiMessages =
                     mergeReloadedMessages(
-                        serverMessages.mapNotNull(::toUiMessage),
+                        serverMessages.mapNotNull(streamCache::toUiMessage),
                         _uiState.value.messages,
                         previewsByFilename,
                         retainIds,
@@ -1607,9 +1594,9 @@ class ChatViewModel(
                 // Captured before the stream cache is cleared: the final reload must
                 // keep what this client streamed that the transcript still does not
                 // carry, not drop it the way it otherwise would.
-                val retainedIds = streamedParts.keys.toSet()
-                streamedParts.clear()
-                transcriptGeneration++
+                val retainedIds = streamCache.streamedIds
+                streamCache.clearStreamed()
+                streamCache.nextTranscript()
                 _uiState.update {
                     it.copy(
                         // Re-attach the in-memory previews the same way the polling loop does:
@@ -1618,7 +1605,7 @@ class ChatViewModel(
                         // moment the send completed.
                         messages =
                             mergeReloadedMessages(
-                                serverMessages.mapNotNull(::toUiMessage),
+                                serverMessages.mapNotNull(streamCache::toUiMessage),
                                 it.messages,
                                 previewsByFilename,
                                 retainedIds,
@@ -1952,14 +1939,14 @@ class ChatViewModel(
         // reloading the parent's transcript here would replace the subagent view with it.
         if (subagentView.isInline) return
         lastCatchUpAt = now()
-        val generation = ++transcriptGeneration
+        val generation = streamCache.nextTranscript()
         resyncJob?.cancel()
         resyncJob =
             viewModelScope.launch {
                 runCatching { currentBackend.listMessages(session) }
                     .onSuccess { messages ->
                         // Superseded by a session switch, a newer read or the turn's own final reload.
-                        if (_uiState.value.sessionId != session || generation != transcriptGeneration) return@onSuccess
+                        if (_uiState.value.sessionId != session || generation != streamCache.transcriptGeneration) return@onSuccess
                         applyResync(session, messages)
                     }
             }
@@ -1970,8 +1957,8 @@ class ChatViewModel(
         session: String,
         messages: List<OpenCodeMessage>,
     ) {
-        val live = streamedParts.keys.toSet()
-        val reloaded = messages.mapNotNull(::toUiMessage)
+        val live = streamCache.streamedIds
+        val reloaded = messages.mapNotNull(streamCache::toUiMessage)
         // Whether the transcript has caught up with the prompt on screen, rather than ending on the
         // previous turn while a prompt just sent is still on its way.
         val latestPrompt = _uiState.value.messages.lastOrNull { it.isUser }?.text
@@ -1990,9 +1977,7 @@ class ChatViewModel(
         // The stream cache now matches the screen, so the next delta extends what is shown.
         val messagesNow = _uiState.value.messages
         val lastUser = messagesNow.indexOfLast { it.isUser }
-        messagesNow.drop(lastUser + 1).filter { !it.isUser && it.parts.isNotEmpty() }.forEach { message ->
-            streamedParts[message.id] = LinkedHashMap(message.parts.associateBy { it.id })
-        }
+        streamCache.adopt(messagesNow.drop(lastUser + 1).filter { !it.isUser && it.parts.isNotEmpty() })
         // A turn that ended while the stream was silent sent its idle into the void. Only trusted
         // once the stream has been quiet a while: between two steps of a live turn the newest
         // message is briefly complete too.
@@ -2135,7 +2120,7 @@ class ChatViewModel(
             }
             is OpenCodeEvent.MessageUpdated -> {
                 if (event.info.sessionId != activeSession) return
-                messageRoles[event.info.id] = event.info.role
+                streamCache.recordRole(event.info.id, event.info.role)
             }
             is OpenCodeEvent.MessagePartUpdated -> {
                 val part = event.part
@@ -2143,14 +2128,11 @@ class ChatViewModel(
                 val messageId = part.messageId ?: part.id ?: return
                 // The server echoes the user's own prompt back as parts too; rendering those
                 // would duplicate the bubble the composer already added.
-                if (messageRoles[messageId] == "user") return
+                if (streamCache.isUserMessage(messageId)) return
                 val partId = part.id ?: messageId
                 val chatPart = part.toChatPart(messageId) ?: return
                 if (subagentView.showInlinePart(partId, chatPart)) return
-                val messageParts = streamedParts.getOrPut(messageId) { linkedMapOf() }
-                val mergedPart = mergeStreamedPart(messageParts[partId], chatPart)
-                messageParts[partId] = mergedPart
-                updateStreamingMessage(messageId, messageParts.values.toList())
+                streamCache.showPart(messageId, partId, chatPart)
             }
             is OpenCodeEvent.MessagePartDelta -> {
                 if (subagentView.isInline) return
@@ -2159,10 +2141,7 @@ class ChatViewModel(
                 // displayable text.
                 if (event.sessionId != activeSession || (event.field != "text" && event.field != "reasoning")) return
                 connectionMonitor.recordStreamText(event.delta)
-                val messageParts = streamedParts.getOrPut(event.messageId) { linkedMapOf() }
-                val updatedPart = appendStreamedDelta(messageParts[event.partId], event) ?: return
-                messageParts[event.partId] = updatedPart
-                updateStreamingMessage(event.messageId, messageParts.values.toList())
+                streamCache.showDelta(event)
             }
             is OpenCodeEvent.PermissionAsked -> permissions.onPermissionAsked(event, activeSession)
             is OpenCodeEvent.QuestionAsked -> questions.onQuestionAsked(event, activeSession)
@@ -2272,9 +2251,9 @@ class ChatViewModel(
         // Captured before the stream cache is cleared: a bubble this client streamed that the
         // transcript still does not carry (an interrupted turn some runtimes never persist) must
         // survive the reload below, not vanish with the cache.
-        val retainedIds = streamedParts.keys.toSet()
-        streamedParts.clear()
-        transcriptGeneration++
+        val retainedIds = streamCache.streamedIds
+        streamCache.clearStreamed()
+        streamCache.nextTranscript()
         _uiState.update { state ->
             state.copy(
                 messages =
@@ -2305,7 +2284,7 @@ class ChatViewModel(
                     if (_uiState.value.chatGeneration != generation) return@onSuccess
                     val uiMessages =
                         mergeReloadedMessages(
-                            messages.mapNotNull(::toUiMessage),
+                            messages.mapNotNull(streamCache::toUiMessage),
                             _uiState.value.messages,
                             retainIds = retainIds,
                         )
@@ -2314,19 +2293,6 @@ class ChatViewModel(
                     }
                 }
         }
-    }
-
-    private fun updateStreamingMessage(
-        messageId: String,
-        parts: List<ChatPart>,
-    ) {
-        _uiState.update { state -> withStreamedParts(state, messageId, parts) }
-    }
-
-    private fun toUiMessage(message: OpenCodeMessage): ChatMessage? {
-        if (rewind.isDiscarded(message.info.id)) return null
-        messageRoles[message.info.id] = message.info.role
-        return toChatMessage(message)
     }
 
     fun setTTS(textToSpeech: TextToSpeech) = voice.setTTS(textToSpeech)
@@ -2394,8 +2360,7 @@ class ChatViewModel(
      * permanently break it.
      */
     fun release() {
-        streamedParts.clear()
-        messageRoles.clear()
+        streamCache.release()
         _uiState.update {
             it.copy(
                 messages = emptyList(),
@@ -2429,18 +2394,18 @@ class ChatViewModel(
                 runCatching { currentBackend.listMessages(session) }
                     .onSuccess { messages ->
                         if (_uiState.value.chatGeneration != generation) return@onSuccess
-                        val retainedIds = streamedParts.keys.toSet()
+                        val retainedIds = streamCache.streamedIds
                         // Recovery runs while a turn may still be streaming on the server;
                         // clearing the live cache here truncates the bubble exactly as the
                         // reconnect path above does. The retained ids keep the streamed-only
                         // content through the merge either way.
-                        if (!_uiState.value.isRunning) streamedParts.clear()
-                        transcriptGeneration++
+                        if (!_uiState.value.isRunning) streamCache.clearStreamed()
+                        streamCache.nextTranscript()
                         _uiState.update {
                             it.copy(
                                 messages =
                                     mergeReloadedMessages(
-                                        messages.mapNotNull(::toUiMessage),
+                                        messages.mapNotNull(streamCache::toUiMessage),
                                         it.messages,
                                         retainIds = retainedIds,
                                     ),

@@ -1,0 +1,159 @@
+package com.yugahashimoto.andcode.feature.chat
+
+import com.yugahashimoto.andcode.core.api.OpenCodeEvent
+import com.yugahashimoto.andcode.core.api.OpenCodeMessage
+import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
+import com.yugahashimoto.andcode.core.api.OpenCodePart
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** [ChatStreamCache]: the open chat's live stream, kept between transcript reads. */
+class ChatStreamCacheTest {
+    private val uiState = MutableStateFlow(ChatUiState())
+    private val discarded = mutableSetOf<String>()
+    private val cache = ChatStreamCache(uiState, isDiscarded = { it in discarded })
+
+    @Test
+    fun `a streamed part shows as a streaming reply`() {
+        cache.showPart("a1", "p1", ChatPart.Text("p1", "hello"))
+
+        val reply = uiState.value.messages.single()
+        assertEquals("a1", reply.id)
+        assertEquals(listOf(ChatPart.Text("p1", "hello")), reply.parts)
+        assertTrue(reply.isStreaming)
+        assertTrue(uiState.value.isRunning)
+        assertEquals(setOf("a1"), cache.streamedIds)
+    }
+
+    @Test
+    fun `deltas extend their part, and a late blank snapshot keeps their text`() {
+        cache.showDelta(delta("hel"))
+        cache.showDelta(delta("lo"))
+        cache.showPart("a1", "p1", ChatPart.Text("p1", ""))
+
+        assertEquals(listOf(ChatPart.Text("p1", "hello")), uiState.value.messages.single().parts)
+    }
+
+    @Test
+    fun `a delta for a part with no text changes nothing on screen`() {
+        cache.showPart("a1", "p1", ChatPart.Tool("p1", "bash", ToolStatus.RUNNING))
+        val before = uiState.value
+
+        cache.showDelta(delta("x"))
+
+        assertEquals(before, uiState.value)
+    }
+
+    @Test
+    fun `adopted replies are extended by the next delta`() {
+        val onScreen = ChatMessage(id = "a1", isUser = false, parts = listOf(ChatPart.Text("p1", "caught up")))
+        uiState.value = ChatUiState(messages = listOf(onScreen))
+
+        cache.adopt(listOf(onScreen))
+        cache.showDelta(delta(" and more"))
+
+        assertEquals(listOf(ChatPart.Text("p1", "caught up and more")), uiState.value.messages.single().parts)
+    }
+
+    @Test
+    fun `adopting a reply replaces its streamed copy instead of merging into it`() {
+        cache.showPart("a1", "p1", ChatPart.Text("p1", "streamed"))
+        cache.showPart("a1", "p2", ChatPart.Text("p2", "only streamed"))
+        val onScreen = ChatMessage(id = "a1", isUser = false, parts = listOf(ChatPart.Text("p1", "caught up")))
+        uiState.value = ChatUiState(messages = listOf(onScreen))
+
+        cache.adopt(listOf(onScreen))
+        cache.showDelta(delta("!"))
+
+        assertEquals(listOf(ChatPart.Text("p1", "caught up!")), uiState.value.messages.single().parts)
+    }
+
+    @Test
+    fun `a transcript message teaches its role, and a dropped one is left out`() {
+        val prompt = cache.toUiMessage(message("u1", role = "user"))
+        discarded += "u2"
+
+        assertTrue(requireNotNull(prompt).isUser)
+        assertTrue(cache.isUserMessage("u1"))
+        assertNull(cache.toUiMessage(message("u2", role = "user")))
+        assertFalse(cache.isUserMessage("u2"))
+    }
+
+    @Test
+    fun `a role learned from an event marks the user's echo`() {
+        cache.recordRole("u1", "user")
+        cache.recordRole("a1", "assistant")
+
+        assertTrue(cache.isUserMessage("u1"))
+        assertFalse(cache.isUserMessage("a1"))
+    }
+
+    @Test
+    fun `each transcript read gets a newer generation`() {
+        val first = cache.nextTranscript()
+        val second = cache.nextTranscript()
+
+        assertTrue(second > first)
+        assertEquals(second, cache.transcriptGeneration)
+    }
+
+    @Test
+    fun `clearing the streamed parts keeps the roles and the generation`() {
+        cache.showPart("a1", "p1", ChatPart.Text("p1", "hello"))
+        cache.recordRole("u1", "user")
+        val generation = cache.transcriptGeneration
+
+        cache.clearStreamed()
+
+        assertEquals(emptySet<String>(), cache.streamedIds)
+        assertTrue(cache.isUserMessage("u1"))
+        assertEquals(generation, cache.transcriptGeneration)
+    }
+
+    @Test
+    fun `leaving a chat forgets it and makes its reads stale`() {
+        cache.showPart("a1", "p1", ChatPart.Text("p1", "hello"))
+        cache.recordRole("u1", "user")
+        val generation = cache.transcriptGeneration
+
+        cache.forgetChat()
+
+        assertEquals(emptySet<String>(), cache.streamedIds)
+        assertFalse(cache.isUserMessage("u1"))
+        assertTrue(cache.transcriptGeneration > generation)
+    }
+
+    @Test
+    fun `releasing lets go of the parts and roles`() {
+        cache.showPart("a1", "p1", ChatPart.Text("p1", "hello"))
+        cache.recordRole("u1", "user")
+        val generation = cache.transcriptGeneration
+
+        cache.release()
+
+        assertEquals(emptySet<String>(), cache.streamedIds)
+        assertFalse(cache.isUserMessage("u1"))
+        assertEquals(generation, cache.transcriptGeneration)
+    }
+
+    private fun delta(text: String) =
+        OpenCodeEvent.MessagePartDelta(
+            sessionId = "s1",
+            messageId = "a1",
+            partId = "p1",
+            field = "text",
+            delta = text,
+        )
+
+    private fun message(
+        id: String,
+        role: String,
+    ) = OpenCodeMessage(
+        info = OpenCodeMessageInfo(id = id, sessionId = "s1", role = role),
+        parts = listOf(OpenCodePart(id = "$id-p", type = "text", text = "hi")),
+    )
+}
