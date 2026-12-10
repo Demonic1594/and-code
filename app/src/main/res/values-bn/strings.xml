@@ -2095,4 +2095,36 @@
     <string name="context_breakdown_compact_caption">পুরনো বার্তাগুলো সারসংক্ষেপ দিয়ে প্রতিস্থাপন করে, যাতে চ্যাট চালিয়ে যেতে জায়গা থাকে। এটি একটি টার্ন হিসেবে চলে।</string>
     <string name="chat_compact_failed">আলোচনা কম্প্যাক্ট করা যায়নি</string>
     <string name="context_category_in_use">নির্দেশনা, টুল এবং বার্তা</string>
+    <plurals name="item_count">
+        <item quantity="one">%1$dটি আইটেম</item>
+        <item quantity="other">%1$dটি আইটেম</item>
+    </plurals>
+    <plurals name="drawer_time_minutes_ago">
+        <item quantity="one">%1$d মিনিট আগে</item>
+        <item quantity="other">%1$d মিনিট আগে</item>
+    </plurals>
+    <plurals name="drawer_time_hours_ago">
+        <item quantity="one">%1$d ঘণ্টা আগে</item>
+        <item quantity="other">%1$d ঘণ্টা আগে</item>
+    </plurals>
+    <plurals name="drawer_time_days_ago">
+        <item quantity="one">%1$d দিন আগে</item>
+        <item quantity="other">%1$d দিন আগে</item>
+    </plurals>
+    <plurals name="drawer_selected_count">
+        <item quantity="one">%1$dটি নির্বাচিত</item>
+        <item quantity="other">%1$dটি নির্বাচিত</item>
+    </plurals>
+    <plurals name="drawer_delete_selected_body">
+        <item quantity="one">%1$dটি সেশন স্থায়ীভাবে ডিলিট হবে।</item>
+        <item quantity="other">%1$dটি সেশন স্থায়ীভাবে ডিলিট হবে।</item>
+    </plurals>
+    <plurals name="mcp_tools_count">
+        <item quantity="one">%1$dটি টুল</item>
+        <item quantity="other">%1$dটি টুল</item>
+    </plurals>
+    <plurals name="cd_pull_request_expand">
+        <item quantity="one">আরও %1$dটি পুল রিকোয়েস্ট দেখান</item>
+        <item quantity="other">আরও %1$dটি পুল রিকোয়েস্ট দেখান</item>
+    </plurals>
 </resources>
