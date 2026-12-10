@@ -1,0 +1,6 @@
+- New: AndCode LH is also published as a release build signed with its own key, smaller and faster than the debug build. Uninstall a debug-signed AndCode LH first (its chats and settings go with it); the debug-signed APK is still published for existing debug installs.
+- New in chat: an action row under each reply (copy, retry, read aloud, share), rename a chat, your own messages in Markdown, prompts held for the running turn, /btw side questions (Claude Code, Codex), and starting an on-device chat in its own git worktree.
+- New for Claude Code: what fills the context window, retries and model fallback shown, a history of allowed and refused tools, and opt-in checks after edits.
+- New: agents can browse in a hidden browser; you are told when an agent adds or changes a schedule; Codex shows its context meter.
+- Includes upstream AndCode up to v1.2.47: Android device control (opt-in), terminal copy and paste, code block copy, subagent cards and more.
+- Fixes: lower memory use with very large tool output, the app no longer crashes when Android ends a web page's renderer, and the app no longer follows symbolic links planted inside the local runtime.

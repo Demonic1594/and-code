@@ -138,8 +138,8 @@ android {
         applicationId = "com.yugahashimoto.andcode"
         minSdk = 26
         targetSdk = 35
-        versionCode = 73
-        versionName = "1.2.42"
+        versionCode = 74
+        versionName = "1.2.30"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         // Added to the bundled runtime manifest's port when a runtime is installed. Loopback is
         // shared by every app on the device, so a debug build installed next to a release (see
