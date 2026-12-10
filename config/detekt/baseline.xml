@@ -5,8 +5,8 @@
     <ID>ComplexCondition:AndCodeApp.kt$currentRoute != null &amp;&amp; currentRoute != ROUTE_ONBOARDING &amp;&amp; app.settings.onboardingCompleted &amp;&amp; lastCrash == null &amp;&amp; !showDiagnostics &amp;&amp; !showCloneDialog</ID>
     <ID>ComplexCondition:AnsiTerminalEmulator.kt$AnsiTerminalEmulator$remaining &gt; 0 &amp;&amp; lines.size &gt; screenRows &amp;&amp; lines.size &gt; cursorRow + 1 &amp;&amp; lines.last().isBlank</ID>
     <ID>ComplexCondition:ChatScrollState.kt$ChatListViewport$totalItemsCount == 0 || lastIndex == null || lastBottom == null || lastIndex &lt; totalItemsCount - 1</ID>
+    <ID>ComplexCondition:ChatSentTurn.kt$ChatSentTurn$isStillActive() &amp;&amp; stillOwnsRun() &amp;&amp; (sessionCompleted || pollFinished == null)</ID>
     <ID>ComplexCondition:ChatStreaming.kt$(chatPart is ChatPart.Reasoning &amp;&amp; chatPart.text.isBlank()) || (chatPart is ChatPart.Text &amp;&amp; chatPart.text.isBlank())</ID>
-    <ID>ComplexCondition:ChatViewModel.kt$ChatViewModel$isStillActive() &amp;&amp; stillOwnsRun() &amp;&amp; (sessionCompleted || pollFinished == null)</ID>
     <ID>ComplexCondition:ClaudeTranscriptStore.kt$ClaudeTranscriptStore$!isSafeSessionId(filenameId) || filenameId in knownIds || filenameId in forgottenIds || filenameId in activeIds</ID>
     <ID>ComplexCondition:ClaudeTranscriptStore.kt$ClaudeTranscriptStore$discovered.sessionId in knownIds || discovered.sessionId in forgottenIds || discovered.sessionId in activeIds || !seenIds.add(discovered.sessionId)</ID>
     <ID>ComplexCondition:CodeViewerScreen.kt$findOpen &amp;&amp; !state.isLoading &amp;&amp; state.error == null &amp;&amp; !state.isBinary</ID>

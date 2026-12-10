@@ -18,13 +18,6 @@ Update this file in the same PR that starts, finishes or drops an item.
    changelog should also mention upstream's code block copy button, which came in with the #119
    sync.
 
-2. **Finish splitting `ChatViewModel.kt`** (Planned, first half done).
-   Thirteen pieces moved into their own files with no change in behaviour, taking the file from
-   3,985 lines to 2,319 (`2026-11-14-chat-viewmodel-split.md`), and transient recovery (#156), the
-   subagent view (#158), held prompts (#159), the stream cache (#161), the turn end (#162) and
-   session opening (#164) and live resume (#165) followed, and the send path's two post-send polls
-   became one (#160). The plan lists what is left: the send path.
-
 ## Before the next release
 
 - **Release notes.** Each release needs `fastlane/metadata/android/*/changelogs/<versionCode>.txt`
@@ -68,3 +61,5 @@ Update this file in the same PR that starts, finishes or drops an item.
 - WebView renderer crashes recovered in the artifact preview and the Guest Browser (#138).
 - Worktree per chat for agents on this device.
 - Side questions (`/btw`) for Claude Code (#154) and Codex (#155).
+- `ChatViewModel.kt` split into its pieces with no change in behaviour, from 3,985 lines to 1,719
+  (`2026-11-14-chat-viewmodel-split.md`; the first half, then #156, #158 to #162 and #164 to #166).

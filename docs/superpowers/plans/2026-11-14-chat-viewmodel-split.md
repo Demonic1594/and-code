@@ -1,10 +1,10 @@
 # Splitting ChatViewModel.kt (2026-11-14)
 
-Status: **first half done** (steps 1 to 13 below); what is left is listed at the end, where
-transient recovery, the subagent view, held prompts, the stream cache, the turn end, session
-opening and live resume are now done too, and the send path's two polls are one.
+Status: **done**. Steps 1 to 13 below were the first half; the pieces listed at the end followed,
+one PR each: transient recovery, the subagent view, held prompts, the stream cache, the turn end,
+session opening, live resume and the send path.
 `ChatViewModel.kt` was 3,985 lines, more than twice the next largest file. The first half took it
-to 2,319; with the features added and the pieces moved since, it is 2,037 now.
+to 2,319; with the features added and the pieces moved since, it is 1,719 now.
 Every chat feature lands in it and most PRs conflict there. The Nov 9 checkup
 (`2026-11-09-app-checkup.md`, "Left on purpose") left it until a change needed it; this is that
 change. It is a refactor with no change for the user: the screens keep the same API, the state
@@ -134,7 +134,7 @@ detekt CLI step from `.github/workflows/android.yml`, and the baseline is compar
 - **Queued-prompt and status races.** `runGeneration`, the interrupt window and the duplicate-idle
   window stay together in the view model. (For the first half. 5b later moved the two windows to
   `ChatTurnEnd`, together and called at the same points; `runGeneration` stays with the send path,
-  its only reader.)
+  its only reader, and 7 moved it to `ChatSentTurn` with the poll.)
 - **`keepRewind` side effect.** It records the rewound messages as discarded, including when the
   turn number is counted (`sentTurns`). It keeps doing so, from inside the same state update.
 
@@ -227,10 +227,24 @@ In rough order, least entangled first. Each needs its own review.
    settle now merges inside its state update as the command's did, and a command passes no
    previews, as before. Tests pin the poll for both: a reply completed without an idle settles the
    turn and sends the next held prompt, and one still streaming when the poll times out leaves the
-   turn running. The file went from 2,493 lines to 2,477. What is left is moving the send itself.
+   turn running. The file went from 2,493 lines to 2,477.
 
-`LargeClass` and `TooManyFunctions` stay in the baseline for `ChatViewModel` until most of that is
-done; `LongMethod` and `CyclomaticComplexMethod` for `send` and `sendSlashCommand` go with 7
-(`sendSlashCommand`'s `CyclomaticComplexMethod` already went with the folded poll). `handleEvent`'s
-stay: it remains the dispatcher (5b). `openSession`'s `LongMethod` and `CyclomaticComplexMethod`
-went with 4.
+   The move itself is done in #166. What a turn goes through once it is on screen moved to
+   `ChatSentTurn.kt` (321 lines), with `runGeneration`, the poll constants and `turnFinished`:
+   taking the composer's poll and restarting the stall clock (`startTurn`, the same two statements
+   both sends had), stopping the turn it replaces (`interruptRunningTurn`), showing a new chat's
+   title (`refreshTitleAfterSend`), following the turn (`followTurn`) and a failed send
+   (`failSend`). Matching a slash command and naming an attachment's workspace copy moved to
+   `ChatPromptText.kt` (47 lines). Both have focused tests. `send` and `sendSlashCommand` stay in
+   the view model, for the same reason as `openSession` (4) and `handleEvent` (5b): each consults
+   most of the other pieces (side questions, rewind, restore points, model selection, held prompts,
+   the context meter, the new chat's worktree and system prompt, drafts) in an order that is the
+   behaviour, so what is left of them is that order and the prompt they build, unchanged. The file
+   went from 2,037 lines to 1,719.
+
+`LargeClass` and `TooManyFunctions` stay in the baseline for `ChatViewModel`: what is left is the
+coordinators above and the one-line calls the screens make, which are its API. `send`'s and
+`sendSlashCommand`'s `LongMethod` and `ReturnCount` and `send`'s `CyclomaticComplexMethod` stay too,
+for the reason given in 7 (`sendSlashCommand`'s `CyclomaticComplexMethod` went with the folded
+poll), and the poll's `ComplexCondition` moved with it to `ChatSentTurn`. `handleEvent`'s stay: it
+remains the dispatcher (5b). `openSession`'s `LongMethod` and `CyclomaticComplexMethod` went with 4.
