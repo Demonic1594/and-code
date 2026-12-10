@@ -13,11 +13,12 @@ internal const val RESPONSE_POLL_INTERVAL_MS = 3000L
 
 /**
  * Post-send poll cadence while the runtime's event stream is healthy and reports idle on its own
- * ([RuntimeCapabilities.reliableIdleEvents]). The poll is then only a heartbeat against a lost
- * `session.idle`, not the turn's completion path, so a slow read beats re-fetching the whole
- * transcript — base64 attachments included — every 3 seconds of a stream that already carries
- * every update. Any stream failure ([ChatRunWatch.streamError]) or a runtime without the capability drops back
- * to [RESPONSE_POLL_INTERVAL_MS] immediately, including mid-turn.
+ * ([com.yugahashimoto.andcode.runtime.RuntimeCapabilities.reliableIdleEvents]). The poll is then
+ * only a heartbeat against a lost `session.idle`, not the turn's completion path, so a slow read
+ * beats re-fetching the whole transcript — base64 attachments included — every 3 seconds of a
+ * stream that already carries every update. Any stream failure ([ChatRunWatch.streamError]) or a
+ * runtime without the capability drops back to [RESPONSE_POLL_INTERVAL_MS] immediately, including
+ * mid-turn.
  */
 internal const val STREAM_HEALTHY_POLL_INTERVAL_MS = 30_000L
 

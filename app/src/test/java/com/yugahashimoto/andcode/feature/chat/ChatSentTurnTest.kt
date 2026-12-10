@@ -35,7 +35,7 @@ import org.junit.Test
 /** [ChatSentTurn]: following a turn just sent to its end, stopping the one it replaces, and a failed send. */
 class ChatSentTurnTest {
     private val prompt = ChatMessage(id = "u1", isUser = true, parts = listOf(ChatPart.Text("u1-p", "fix it")))
-    private val uiState = MutableStateFlow(ChatUiState(sessionId = "s1", messages = listOf(prompt), isRunning = true))
+    private val uiState = MutableStateFlow(ChatUiState(sessionId = "s1", messages = listOf(prompt), isRunning = true, isThinking = true))
     private val streamCache = ChatStreamCache(uiState, isDiscarded = { false })
     private val backend = FakeTarget()
 
@@ -112,6 +112,28 @@ class ChatSentTurnTest {
             assertTrue(uiState.value.isRunning)
             assertEquals(listOf("u1", "a1"), uiState.value.messages.map { it.id })
             assertEquals(emptyList<String>(), callbacks)
+        }
+
+    @Test
+    fun `a reply that completes only once the poll's time is up still settles the turn`() =
+        runTest {
+            val turn = sentTurn(this)
+            backend.transcript = listOf(message("u1", "user"), message("a1", "assistant"))
+
+            launch { turn.followTurn(backend, "s1", setOf("u1"), turn.startTurn()) }
+            advanceTimeBy(RESPONSE_POLL_TIMEOUT_MS - 1L)
+            val polls = backend.reads
+            assertTrue(uiState.value.isRunning)
+
+            // The reply completes, but no idle comes and the poll times out before it reads again.
+            backend.transcript = listOf(message("u1", "user"), message("a1", "assistant", completed = 2L))
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS)
+            runCurrent()
+
+            // One more read, the settle's rather than another poll's.
+            assertEquals(polls + 1, backend.reads)
+            assertFalse(uiState.value.isRunning)
+            assertEquals(listOf("context:s1", "drain"), callbacks)
         }
 
     @Test
