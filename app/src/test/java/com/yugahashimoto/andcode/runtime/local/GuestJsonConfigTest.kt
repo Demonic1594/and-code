@@ -26,15 +26,55 @@ class GuestJsonConfigTest {
         val config =
             File(rootfs, "root/.claude.json").apply {
                 parentFile.mkdirs()
-                writeText("""{"theme":"dark","mcpServers":{"mine":{"command":"x"}}}""")
+                writeText("""{"theme":"dark","oauthAccount":{"email":"a"},"mcpServers":{"mine":{"command":"x"}}}""")
             }
 
         assertTrue(mergeGuestJsonConfig(rootfs, "root/.claude.json", addServer))
 
         val merged = JSONObject(config.readText())
         assertEquals("dark", merged.getString("theme"))
+        assertEquals("a", merged.getJSONObject("oauthAccount").getString("email"))
         assertTrue(merged.getJSONObject("mcpServers").has("mine"))
         assertTrue(merged.getJSONObject("mcpServers").has("and-code-browser"))
+        assertEquals(listOf(".claude.json"), config.parentFile!!.list()!!.toList())
+    }
+
+    @Test
+    fun `a file that does not parse is left alone`() {
+        val rootfs = tmp.newFolder("rootfs")
+        val broken = """{"oauthAccount":{"email":"a""""
+        val config = File(rootfs, "root/.claude.json").apply { parentFile.mkdirs() }
+        config.writeText(broken)
+
+        assertFalse(mergeGuestJsonConfig(rootfs, "root/.claude.json", addServer))
+
+        assertEquals(broken, config.readText())
+    }
+
+    @Test
+    fun `a missing or blank file starts from an empty object`() {
+        val rootfs = tmp.newFolder("rootfs")
+        File(rootfs, "root").mkdirs()
+        val blank = File(rootfs, "root/blank.json").apply { writeText("  \n") }
+
+        assertTrue(mergeGuestJsonConfig(rootfs, "root/.config/opencode/opencode.json", addServer))
+        assertTrue(mergeGuestJsonConfig(rootfs, "root/blank.json", addServer))
+
+        val created = File(rootfs, "root/.config/opencode/opencode.json")
+        assertTrue(JSONObject(created.readText()).getJSONObject("mcpServers").has("and-code-browser"))
+        assertTrue(JSONObject(blank.readText()).getJSONObject("mcpServers").has("and-code-browser"))
+    }
+
+    @Test
+    fun `a file that already has the change is not rewritten`() {
+        val rootfs = tmp.newFolder("rootfs")
+        File(rootfs, "root/.gemini/config").mkdirs()
+        mergeGuestJsonConfig(rootfs, "root/.gemini/config/mcp_config.json", addServer)
+        val config = File(rootfs, "root/.gemini/config/mcp_config.json")
+        val written = config.readText()
+
+        assertFalse(mergeGuestJsonConfig(rootfs, "root/.gemini/config/mcp_config.json", addServer))
+        assertEquals(written, config.readText())
     }
 
     /** `shared_prefs` holds XML, which used to read as malformed and be overwritten with `{"mcpServers":…}`. */

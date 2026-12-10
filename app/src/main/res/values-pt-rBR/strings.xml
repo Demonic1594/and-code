@@ -25,6 +25,8 @@
     <string name="stop_run">Parar</string>
     <string name="thinking">Pensando…</string>
     <string name="chat_reconnecting">A conexão com o ambiente foi interrompida. Reconectando…</string>
+    <string name="chat_reconnect_stalled">Não foi possível reconectar ao ambiente.</string>
+    <string name="chat_reconnect_retry">Tentar novamente</string>
     <string name="chat_welcome_title">No que vamos trabalhar?</string>
     <string name="chat_welcome_subtitle">Pergunte sobre o código, corrija um bug ou comece algo novo.</string>
     <string name="chat_suggest_explain">Explique como este projeto está estruturado</string>
@@ -632,6 +634,7 @@
     <string name="language_french">Français</string>
     <string name="language_portuguese">Português (Brasil)</string>
     <string name="language_arabic">العربية</string>
+    <string name="language_bengali">বাংলা</string>
     <string name="ui_font_size_row">Tamanho da fonte da interface</string>
     <string name="code_font_size_row">Tamanho da fonte do código</string>
     <string name="section_chat_settings">Chat</string>
@@ -727,6 +730,13 @@
     <string name="mcp_command_hint">Comando (servidor local)</string>
     <string name="mcp_url_hint">URL (servidor remoto)</string>
     <string name="mcp_add_help">Insira um comando para um servidor local ou uma URL para um servidor remoto.</string>
+    <string name="mcp_edit_server">Editar</string>
+    <string name="mcp_edit_title">Editar servidor</string>
+    <string name="mcp_save_server">Salvar</string>
+    <string name="mcp_headers_hint">Cabeçalhos (um por linha, Nome: valor)</string>
+    <string name="mcp_invalid_header">Cada cabeçalho precisa de um nome e um valor, como Authorization: Bearer abc123. Verifique esta linha: %1$s</string>
+    <string name="mcp_remove_confirm_title">Remover %1$s?</string>
+    <string name="mcp_remove_confirm_body">O AndCode o apaga das configurações do OpenCode, então ele não volta após reiniciar.</string>
     <string name="mcp_settings_row">Servidores MCP</string>
     <string name="mcp_missing_program">“%1$s” não está instalado no ambiente Linux, então este servidor não pode iniciar.</string>
     <string name="mcp_missing_node">“%1$s” precisa do Node.js, que não está instalado no ambiente Linux, então este servidor não pode iniciar. Instale pelo terminal: apt install nodejs npm</string>
@@ -2197,4 +2207,31 @@
         <item quantity="one">%1$d ferramenta</item>
         <item quantity="other">%1$d ferramentas</item>
     </plurals>
+    <string name="install_details_show">Mostrar detalhes</string>
+    <string name="install_details_hide">Ocultar detalhes</string>
+    <string name="install_details_package">Pacote %1$d / %2$d</string>
+    <string name="install_details_download">%1$s / %2$s · %3$s/s</string>
+    <string name="install_details_download_unknown_total">%1$s · %2$s/s</string>
+    <string name="install_details_no_log">Ainda sem saída de log</string>
+    <string name="file_actions">Ações do arquivo</string>
+    <string name="file_action_share">Compartilhar</string>
+    <string name="file_action_save">Salvar no dispositivo</string>
+    <string name="file_delete_title">Excluir %1$s?</string>
+    <string name="file_delete_message">O arquivo é removido desta pasta. Não é possível desfazer.</string>
+    <string name="file_saved">Arquivo salvo</string>
+    <string name="file_save_failed">Não foi possível salvar o arquivo</string>
+    <string name="file_share_failed">Não foi possível compartilhar o arquivo</string>
+    <string name="file_unavailable">Este arquivo não pode ser compartilhado nem salvo</string>
+    <string name="agent_remove_button">Remover %1$s</string>
+    <string name="agent_removing">Removendo %1$s…</string>
+    <string name="agent_remove_title">Remover %1$s?</string>
+    <string name="agent_remove_message_keeps_sign_in">%1$s é removido deste dispositivo. O login e as conversas são mantidos, então ao instalar de novo você continua de onde parou.</string>
+    <string name="agent_remove_message_antigravity">O Antigravity e seu ambiente Linux são removidos deste dispositivo, incluindo o login. Os arquivos dos seus espaços de trabalho são mantidos.</string>
+    <string name="agent_remove_confirm">Remover</string>
+    <string name="agent_remove_failed">Não foi possível remover: %1$s</string>
+    <string name="diagnostics_section_device">Dispositivo</string>
+    <string name="diagnostics_model">Modelo</string>
+    <string name="diagnostics_android">Android</string>
+    <string name="diagnostics_share_button">Compartilhar diagnóstico</string>
+    <string name="diagnostics_share_subject">Diagnóstico do AndCode</string>
 </resources>

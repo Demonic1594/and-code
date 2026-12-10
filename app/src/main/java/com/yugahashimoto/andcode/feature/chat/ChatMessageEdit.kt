@@ -91,6 +91,8 @@ internal class ChatMessageEdit(
     ) {
         val messages = currentBackend.listMessages(sessionId)
         uiState.update {
+            // The user may have opened another chat while the read was out.
+            if (it.sessionId != sessionId) return@update it
             it.copy(messages = mergeReloadedMessages(messages.mapNotNull(toUiMessage), it.messages))
         }
     }

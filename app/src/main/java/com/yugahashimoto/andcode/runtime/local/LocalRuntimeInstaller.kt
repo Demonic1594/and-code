@@ -8,6 +8,8 @@ import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.locale.AppLanguage
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -66,6 +68,7 @@ class LocalRuntimeInstaller(
     suspend fun install(
         agents: Set<LocalAgent> = setOf(LocalAgent.OPEN_CODE),
         installFullDevelopmentTools: Boolean = false,
+        installFullDebianDevelopmentTools: Boolean = installFullDevelopmentTools,
         /**
          * Progress, the step to show, and which agent that step belongs to - null for the shared
          * Alpine environment every agent runs in. One install provisions the whole selection, so
@@ -75,11 +78,21 @@ class LocalRuntimeInstaller(
         onProgress: (Float?, String, LocalAgent?) -> Unit = { _, _, _ -> },
     ): InstalledRuntime =
         withContext(Dispatchers.IO) {
+            // A new step must not inherit the previous step's log or byte counters. Steps that do
+            // have details publish them themselves right after this label change.
+            var lastStep: String? = null
+            val report: (Float?, String, LocalAgent?) -> Unit = { progress, step, agent ->
+                if (step != lastStep) {
+                    lastStep = step
+                    InstallDetailsTracker.clear()
+                }
+                onProgress(progress, step, agent)
+            }
             // The shared environment's own steps, which belong to no single agent.
-            val onShared: (Float?, String) -> Unit = { progress, step -> onProgress(progress, step, null) }
-            val onClaude: (Float?, String) -> Unit = { progress, step -> onProgress(progress, step, LocalAgent.CLAUDE_CODE) }
-            val onAntigravity: (Float?, String) -> Unit = { progress, step -> onProgress(progress, step, LocalAgent.ANTIGRAVITY) }
-            val onCodex: (Float?, String) -> Unit = { progress, step -> onProgress(progress, step, LocalAgent.CODEX) }
+            val onShared: (Float?, String) -> Unit = { progress, step -> report(progress, step, null) }
+            val onClaude: (Float?, String) -> Unit = { progress, step -> report(progress, step, LocalAgent.CLAUDE_CODE) }
+            val onAntigravity: (Float?, String) -> Unit = { progress, step -> report(progress, step, LocalAgent.ANTIGRAVITY) }
+            val onCodex: (Float?, String) -> Unit = { progress, step -> report(progress, step, LocalAgent.CODEX) }
             runtimeDirectory.mkdirs()
             onShared(0.02f, text.getString(R.string.install_step_preparing_command_env))
             val existingMetadata = installedMetadata()
@@ -94,6 +107,10 @@ class LocalRuntimeInstaller(
             // adding another agent must not silently remove it by rebuilding a smaller rootfs.
             val includeFullDevelopmentTools =
                 installFullDevelopmentTools || existingMetadata?.fullDevelopmentToolsInstalled == true
+            // The Debian rootfs is a separate environment with its own flag. Reusing the Alpine one
+            // forced the ~430-package toolchain onto users who only added Antigravity.
+            val includeFullDebianDevelopmentTools =
+                includeFullDebianDevelopmentTools(installFullDebianDevelopmentTools, existingMetadata)
             require(requestedAgents.isNotEmpty()) { "At least one agent must be selected" }
             val commandSuite = EmbeddedCommandSuite(context, runtimeDirectory, abi).ensureInstalled()
             val manifest = manifestReader.read()
@@ -154,7 +171,7 @@ class LocalRuntimeInstaller(
                         onAntigravity(0.90f, text.getString(R.string.install_step_preparing_antigravity_rootfs))
                         DebianRootfsInstaller(runtimeDirectory, abi, downloader, httpClient, commandSuite).installInto(
                             File(staging, "antigravity-rootfs"),
-                            installFullDevelopmentTools = includeFullDevelopmentTools,
+                            installFullDevelopmentTools = includeFullDebianDevelopmentTools,
                         ) { progress ->
                             onAntigravity(0.90f + progress * 0.03f, text.getString(R.string.install_step_preparing_antigravity_rootfs))
                         }
@@ -184,8 +201,7 @@ class LocalRuntimeInstaller(
                     // to agy's Debian tool runner as well. The scripts still fail closed when adb
                     // or Pillow is not installed; they are never silently replaced by a fork.
                     installAndroidHelperScripts(antigravityRootfs)
-                    provisionBrowserMcp(antigravityRootfs)
-                    provisionScheduleMcp(antigravityRootfs)
+                    provisionBuiltInMcps(antigravityRootfs)
                 }
                 // Credentials and agent config live under /root inside the rootfs. Activation swaps
                 // the whole environment directory, so without this the user is signed out of every
@@ -193,6 +209,10 @@ class LocalRuntimeInstaller(
                 // configureRootfs so the user's own files win over the fresh ones, and before the
                 // agent context so that lands on top of the carried files.
                 carryOverAlpineHome(File(active, "rootfs"), rootfs)
+                // The carried configs replace the ones configureRootfs wrote, so a built-in server added
+                // since this home was created would be missing (#609). Register them again; the merge
+                // keeps the user's own servers.
+                provisionBuiltInMcps(rootfs)
                 ensureAndCodeAgentContext(rootfs, context, userAgentInstructions())
                 onShared(
                     0.91f,
@@ -223,7 +243,14 @@ class LocalRuntimeInstaller(
                     onCodex(0.935f, text.getString(R.string.install_step_downloading_codex))
                     // Into the staging rootfs like every other agent here, so it is swapped in with the
                     // environment and is not lost when a later install rebuilds the sandbox.
-                    CodexInstaller.install(rootfs, abi, runtimeDirectory, accessCoordinator, httpClient)
+                    CodexInstaller.install(
+                        rootfs,
+                        abi,
+                        runtimeDirectory,
+                        accessCoordinator,
+                        httpClient,
+                        onBytes = InstallDetailsTracker::downloadProgress,
+                    )
                 }
                 if (LocalAgent.ANTIGRAVITY in requestedAgents) {
                     onAntigravity(0.94f, text.getString(R.string.install_step_downloading_antigravity))
@@ -246,7 +273,7 @@ class LocalRuntimeInstaller(
                         abi = abi,
                         components = requestedAgents.map(LocalAgent::id).toSet(),
                         fullDevelopmentToolsInstalled = includeFullDevelopmentTools,
-                        fullDebianDevelopmentToolsInstalled = includeFullDevelopmentTools && antigravityRootfs != null,
+                        fullDebianDevelopmentToolsInstalled = includeFullDebianDevelopmentTools && antigravityRootfs != null,
                     )
                 File(staging, METADATA_FILE).writeText(json.encodeToString(metadata))
                 onShared(0.96f, text.getString(R.string.install_step_activating_runtime))
@@ -275,6 +302,8 @@ class LocalRuntimeInstaller(
             } catch (error: Throwable) {
                 GuestFiles.deleteTree(staging)
                 throw error
+            } finally {
+                InstallDetailsTracker.clear()
             }
         }
 
@@ -373,38 +402,86 @@ class LocalRuntimeInstaller(
         }
     }
 
+    /**
+     * Removes [agent] from the active environment and from the record of installed agents, so a later
+     * install that rebuilds the environment does not bring it back (#602).
+     *
+     * The caller stops the agent's processes first. OpenCode is not removed here: it is the Linux
+     * environment's own agent, and that environment is deleted from the local runtime screen. The
+     * record is changed only once the files are gone, so a removal that fails leaves the agent
+     * installed and recorded as it was.
+     */
+    fun removeAgent(agent: LocalAgent) {
+        require(agent != LocalAgent.OPEN_CODE) { "OpenCode is removed together with the Linux environment" }
+        accessCoordinator.write {
+            val active = File(runtimeDirectory, "environment")
+            val rootfs = File(active, "rootfs")
+            when (agent) {
+                LocalAgent.CLAUDE_CODE -> {
+                    val suite = EmbeddedCommandSuite(context, runtimeDirectory, abi).ensureInstalled()
+                    ClaudeCodeInstaller.uninstallFrom(rootfs, suite, runtimeDirectory)
+                }
+                LocalAgent.CODEX -> CodexInstaller.uninstallFrom(rootfs)
+                LocalAgent.ANTIGRAVITY -> {
+                    // Antigravity has a Debian environment of its own, which nothing else uses.
+                    check(GuestFiles.deleteTree(File(active, "antigravity-rootfs"))) {
+                        "Could not remove the Antigravity environment"
+                    }
+                    AntigravityInstaller.uninstallFrom(rootfs)
+                }
+                LocalAgent.OPEN_CODE -> Unit
+            }
+            val metadataFile = File(runtimeDirectory, METADATA_FILE)
+            val metadata =
+                runCatching { json.decodeFromString<LocalRuntimeMetadata>(metadataFile.readText()) }.getOrNull()
+                    ?: return@write
+            val updated =
+                metadata.without(agent).let {
+                    // The Debian toolchain lived in the environment that was just deleted.
+                    if (agent == LocalAgent.ANTIGRAVITY) it.copy(fullDebianDevelopmentToolsInstalled = false) else it
+                }
+            metadataFile.writeText(json.encodeToString(updated))
+        }
+    }
+
     /** Installs the optional toolchain into the active sandbox without rebuilding the runtime. */
     suspend fun installFullDevelopmentTools(onProgress: (Float?, String, LocalAgent?) -> Unit = { _, _, _ -> }): LocalRuntimeMetadata =
         withContext(Dispatchers.IO) {
-            accessCoordinator.write {
-                val active = File(runtimeDirectory, "environment")
-                val rootfs = File(active, "rootfs")
-                val metadataFile = File(runtimeDirectory, METADATA_FILE)
-                if (!rootfs.isDirectory || !metadataFile.isFile) throw InstallerErrors.Environment.missing()
-                val metadata =
-                    json.decodeFromString<LocalRuntimeMetadata>(metadataFile.readText())
-                if (metadata.hasFullDevelopmentTools()) return@write metadata
+            val isActive: () -> Boolean = currentCoroutineContext().job::isActive
+            InstallDetailsTracker.clear()
+            try {
+                accessCoordinator.write {
+                    val active = File(runtimeDirectory, "environment")
+                    val rootfs = File(active, "rootfs")
+                    val metadataFile = File(runtimeDirectory, METADATA_FILE)
+                    if (!rootfs.isDirectory || !metadataFile.isFile) throw InstallerErrors.Environment.missing()
+                    val metadata =
+                        json.decodeFromString<LocalRuntimeMetadata>(metadataFile.readText())
+                    if (metadata.hasFullDevelopmentTools()) return@write metadata
 
-                val suite = EmbeddedCommandSuite(context, runtimeDirectory, abi).ensureInstalled()
-                onProgress(null, text.getString(R.string.install_step_installing_dev_tools), null)
-                if (!metadata.fullDevelopmentToolsInstalled) installPackages(rootfs, suite, OPTIONAL_DEVELOPMENT_PACKAGES)
-                if (metadata.has(LocalAgent.ANTIGRAVITY) && !metadata.fullDebianDevelopmentToolsInstalled) {
-                    val antigravityRootfs = File(active, "antigravity-rootfs")
-                    if (!antigravityRootfs.isDirectory) throw InstallerErrors.Environment.antigravityMissing()
-                    DebianRootfsInstaller(runtimeDirectory, abi, downloader, httpClient, suite)
-                        .installFullDevelopmentTools(antigravityRootfs)
+                    val suite = EmbeddedCommandSuite(context, runtimeDirectory, abi).ensureInstalled()
+                    onProgress(null, text.getString(R.string.install_step_installing_dev_tools), null)
+                    if (!metadata.fullDevelopmentToolsInstalled) installPackages(rootfs, suite, OPTIONAL_DEVELOPMENT_PACKAGES)
+                    if (metadata.has(LocalAgent.ANTIGRAVITY) && !metadata.fullDebianDevelopmentToolsInstalled) {
+                        val antigravityRootfs = File(active, "antigravity-rootfs")
+                        if (!antigravityRootfs.isDirectory) throw InstallerErrors.Environment.antigravityMissing()
+                        DebianRootfsInstaller(runtimeDirectory, abi, downloader, httpClient, suite)
+                            .installFullDevelopmentTools(antigravityRootfs, isActive = isActive)
+                    }
+
+                    val updated =
+                        metadata.copy(
+                            fullDevelopmentToolsInstalled = true,
+                            fullDebianDevelopmentToolsInstalled = metadata.has(LocalAgent.ANTIGRAVITY),
+                        )
+                    val encoded = json.encodeToString(updated)
+                    File(active, METADATA_FILE).writeText(encoded)
+                    replaceFileAtomically(File(active, METADATA_FILE), metadataFile)
+                    onProgress(1f, text.getString(R.string.install_step_done), null)
+                    updated
                 }
-
-                val updated =
-                    metadata.copy(
-                        fullDevelopmentToolsInstalled = true,
-                        fullDebianDevelopmentToolsInstalled = metadata.has(LocalAgent.ANTIGRAVITY),
-                    )
-                val encoded = json.encodeToString(updated)
-                File(active, METADATA_FILE).writeText(encoded)
-                replaceFileAtomically(File(active, METADATA_FILE), metadataFile)
-                onProgress(1f, text.getString(R.string.install_step_done), null)
-                updated
+            } finally {
+                InstallDetailsTracker.clear()
             }
         }
 
@@ -478,6 +555,7 @@ class LocalRuntimeInstaller(
             url = url,
             destination = destination,
             expectedSha256 = expectedSha256,
+            onBytes = { done, total -> InstallDetailsTracker.downloadProgress(done, total) },
             onProgress = { fraction ->
                 onProgress(
                     fraction?.let {
@@ -529,6 +607,7 @@ class LocalRuntimeInstaller(
                 parentFile?.mkdirs()
                 delete()
             }
+        InstallDetailsTracker.showLog(installLog)
         val process =
             ProcessBuilder(command)
                 .redirectErrorStream(true)
@@ -585,17 +664,18 @@ class LocalRuntimeInstaller(
             Os.symlink("libapk.so.3.0.0", libApk.absolutePath)
         }
         installAndroidHelperScripts(rootfs)
-        provisionBrowserMcp(rootfs)
-        provisionScheduleMcp(rootfs)
-        provisionSettingsMcp(rootfs)
-        provisionAndroidMcp(rootfs)
+        provisionBuiltInMcps(rootfs)
         if (!suite.proot.isFile) throw InstallerErrors.Environment.prootMissing()
     }
 
     /**
-     * Re-seeds the guest MCP servers (browser + schedule + settings) and agent registrations on runtimes that
-     * were installed before the provisioning existed. Idempotent and safe to call on every start.
+     * Re-seeds the guest MCP servers (browser, schedule, settings, Android) and agent registrations on
+     * runtimes that were installed before the provisioning existed. Idempotent and safe to call on
+     * every start. Called on app start as well as on the OpenCode start, because a runtime without
+     * OpenCode never starts the latter (#609). Synchronized so the two calls never interleave their
+     * read-modify-write of the same config file.
      */
+    @Synchronized
     fun provisionGuestCapabilitiesForExistingInstall() {
         val active = File(runtimeDirectory, "environment")
         listOf(File(active, "rootfs"), File(active, "antigravity-rootfs"))
@@ -621,6 +701,14 @@ class LocalRuntimeInstaller(
                 context.assets.open("scripts/and-code-claude-permission-hook.sh").bufferedReader().use { it.readText() }
             ClaudePermissionHooks.installInto(rootfs, script)
         }
+    }
+
+    /** Registers every built-in guest MCP server with every agent in [rootfs]. */
+    private fun provisionBuiltInMcps(rootfs: File) {
+        provisionBrowserMcp(rootfs)
+        provisionScheduleMcp(rootfs)
+        provisionSettingsMcp(rootfs)
+        provisionAndroidMcp(rootfs)
     }
 
     private fun provisionBrowserMcp(rootfs: File) =
@@ -780,37 +868,13 @@ class LocalRuntimeInstaller(
 }
 
 /**
- * Claude Code's `~/.claude.json` keeps a history per project and grows with use, so the cap is far
- * past GuestFiles' default: a heavy user's file must still get AndCode's MCP servers.
+ * Whether a rebuilt Debian (Antigravity) rootfs gets the full toolchain: only when asked for, or
+ * when the current one already has it so a reinstall does not shrink it.
  */
-private const val MAX_AGENT_CONFIG_BYTES = 16L * 1024 * 1024
-
-/**
- * Applies [mutate] to the JSON object in [relativePath] under [rootfs] and writes it back when that
- * changed it; a missing or malformed file starts from an empty object.
- *
- * Through [GuestFiles]: the guest can make the file, or a folder above it, a link to one of this
- * app's own files, which used to be read in here and written back with AndCode's entries merged in.
- * Such a file is skipped instead, left exactly as it is, and false returned, so one agent's linked
- * config does not keep the others from being registered.
- */
-internal fun mergeGuestJsonConfig(
-    rootfs: File,
-    relativePath: String,
-    mutate: (JSONObject) -> Unit,
-): Boolean {
-    try {
-        val root =
-            GuestFiles.readText(rootfs, relativePath, MAX_AGENT_CONFIG_BYTES)?.let { runCatching { JSONObject(it) }.getOrNull() }
-                ?: JSONObject()
-        val before = root.toString()
-        mutate(root)
-        if (root.toString() != before) GuestFiles.write(rootfs, relativePath, root.toString(2) + "\n")
-        return true
-    } catch (refused: GuestPathRefusedException) {
-        return false
-    }
-}
+internal fun includeFullDebianDevelopmentTools(
+    requested: Boolean,
+    existing: LocalRuntimeMetadata?,
+): Boolean = requested || existing?.fullDebianDevelopmentToolsInstalled == true
 
 /**
  * Initializes the base directories and guest configuration files for a fresh Alpine [rootfs],

@@ -143,6 +143,7 @@ fun WorkspaceExplorerScreen(
     onOpenSourceControl: () -> Unit = {},
     onOpenChange: (OpenCodeFileChange) -> Unit = {},
     gitActions: GitActions = GitActions(),
+    fileActions: ExplorerFileActions? = null,
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     // The view model's live branch list and history win over the static ones a caller may pass.
@@ -225,7 +226,7 @@ fun WorkspaceExplorerScreen(
         if (tabManager != null) {
             WorkspaceTabContent(tabManager = tabManager) {
                 when (selectedTab) {
-                    0 -> FilesTab(state, onOpenNode, onNavigateUp)
+                    0 -> FilesTab(state, onOpenNode, onNavigateUp, fileActions)
                     1 -> SearchTab(state, onSearch)
                     2 -> ChangesTab(state, shownBranches, onSwitchBranch, onCreateBranch, shownCommits, onOpenChange, gitActions)
                     else -> PrTab(prTitle, prStatus, prDescription)
@@ -233,7 +234,7 @@ fun WorkspaceExplorerScreen(
             }
         } else {
             when (selectedTab) {
-                0 -> FilesTab(state, onOpenNode, onNavigateUp)
+                0 -> FilesTab(state, onOpenNode, onNavigateUp, fileActions)
                 1 -> SearchTab(state, onSearch)
                 2 -> ChangesTab(state, shownBranches, onSwitchBranch, onCreateBranch, shownCommits, onOpenChange, gitActions)
                 else -> PrTab(prTitle, prStatus, prDescription)
@@ -414,9 +415,12 @@ private fun FilesTab(
     state: WorkspaceExplorerUiState,
     onOpenNode: (OpenCodeFileNode) -> Unit,
     onNavigateUp: () -> Unit,
+    fileActions: ExplorerFileActions? = null,
 ) {
     // The view model lists folders first, then files, each alphabetically.
     val sorted = state.files
+    val actionState = remember { FileActionState() }
+    fileActions?.let { FileActionsHost(it, actionState) }
     val atRoot = state.currentPath == WorkspaceFolders.GUEST_ROOT
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -467,6 +471,12 @@ private fun FilesTab(
                         first = index == 0,
                         last = index == sorted.lastIndex,
                         onClick = { onOpenNode(node) },
+                        onAction =
+                            if (fileActions != null && node.type != "directory") {
+                                { action -> actionState.pending = node to action }
+                            } else {
+                                null
+                            },
                         modifier = Modifier.animateItem(),
                     )
                 }
@@ -487,6 +497,7 @@ private fun FileRow(
     first: Boolean,
     last: Boolean,
     onClick: () -> Unit,
+    onAction: ((FileAction) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val isDirectory = node.type == "directory"
@@ -523,7 +534,13 @@ private fun FileRow(
         Row(
             // At least the 48 dp a clickable Surface reserves: shorter content leaves the row's
             // background and border floating in that space, with a strip of the page between rows.
-            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = Spacing.md, vertical = Spacing.md),
+            // A row with a menu drops its vertical padding: the menu button's own 48 dp touch target
+            // already fills the minimum height, and the padding on top would make file rows taller
+            // than folder rows.
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = Spacing.md, vertical = if (onAction != null) 0.dp else Spacing.md),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
@@ -539,6 +556,7 @@ private fun FileRow(
                 overflow = TextOverflow.Ellipsis,
             )
             if (node.ignored) StatusChip(stringResource(R.string.ignored_label), active = false)
+            onAction?.let { FileActionMenu(it) }
             if (isDirectory) {
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,

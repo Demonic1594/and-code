@@ -8,13 +8,13 @@
   <a href="https://github.com/yuga-hashimoto/and-code/releases/latest"><img src="https://img.shields.io/github/v/release/yuga-hashimoto/and-code?label=upstream%20release" alt="Upstream release" /></a>
 </p>
 
-**Run coding agents locally on Android through a native GUI — no terminal required.**
+**Run Claude Code, OpenAI Codex, OpenCode, and Google Antigravity locally on Android through a native GUI — no terminal or PC required.**
 
-AndCode is a native Android GUI app that brings AI coding agents to your phone. Chat with [OpenCode](https://github.com/sst/opencode), [Claude Code](https://github.com/anthropics/claude-code), [Google Antigravity](https://github.com/google-antigravity/antigravity-cli), and [OpenAI Codex](https://github.com/openai/codex) through a touch-first interface — no terminal, no SSH, no PC required for on-device use. It wraps agent runtimes via PRoot (on-device) or connects remotely to your existing OpenCode server on PC/Mac/Linux.
+AndCode brings official AI coding agents to your phone in a touch-first Kotlin/Jetpack Compose app. Run agents directly on-device via an auto-configured PRoot Linux runtime, or connect remotely to an OpenCode server on your PC/Mac/Linux with mid-conversation handoff.
 
 [Fork releases](https://github.com/Demonic1594/and-code/releases/latest) · [Upstream releases](https://github.com/yuga-hashimoto/and-code/releases/latest) · [Fork features](docs/FEATURES.md) · [Fork notes](docs/FORK.md)
 
-[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) (the translations other than Japanese are upstream's and do not cover this fork's additions)
+[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) (the translations other than Japanese are upstream's and do not cover this fork's additions)
 
 ## About this fork
 
@@ -36,17 +36,15 @@ This repository is a fork of [yuga-hashimoto/and-code](https://github.com/yuga-h
 
 The fork's build installs as **AndCode LH** (`com.yugahashimoto.andcode.heap`) beside an upstream install, with its own data and local runtime port, so the two never collide. Download it from this repository's [Releases](https://github.com/Demonic1594/and-code/releases/latest), build it yourself (see [Building from Source](#building-from-source)), or get one for a pull request with the `build-apk` label or the **PR APK Build** workflow. Features merged since the latest release arrive with the next one. [docs/FORK.md](docs/FORK.md) explains the builds and how releases are made.
 
-> [!IMPORTANT]
-> AndCode is an independent, local-first graphical interface that installs or launches supported third-party command-line tools on the user's own Android device. AndCode itself does not provide or resell the underlying AI services, subscriptions, model access, or account entitlements. Authentication, model access, inference, and provider communication are handled by the applicable official CLI or user-configured provider. AndCode is not affiliated with, endorsed by, sponsored by, or officially supported by OpenCode, Anthropic, Google, or OpenAI. See [Legal & Third-Party Software](#legal--third-party-software) below.
-
 <div align="center">
 
-### Screenshots
-
 <p align="center">
-  <img src="screenshots/demo.gif" width="240" alt="AndCode mobile demo: navigation, model picker, repository chat, image generation, and schedules">
+  <img src="screenshots/demo.gif" width="260" alt="AndCode mobile demo: navigation, model picker, repository chat, image generation, and schedules">
 </p>
 
+<details>
+<summary><strong>View 15 screenshots</strong> (chat, Inbox, review, rewind, artifacts, browser, editor, Git, Usage, storage and more)</summary>
+<br>
 <table>
   <tr>
     <td align="center"><img src="screenshots/fork-chat.jpg" width="180" alt="A chat where the agent fixed a bug, with the changes card under its answer"><br><em>Chat &amp; changes card</em></td>
@@ -74,16 +72,20 @@ The fork's build installs as **AndCode LH** (`com.yugahashimoto.andcode.heap`) b
     <td align="center"><img src="screenshots/fork-settings.jpg" width="180" alt="Settings grouped in cards with icon tiles"><br><em>Settings</em></td>
   </tr>
 </table>
+</details>
 
 <sub>Rendered from the app's own screens with sample data, so they match the current UI. The page inside the browser is not drawn in these renders.</sub>
 
 </div>
+
+> Independent, local-first MIT client — bring your own account or API key. Not affiliated with OpenCode, Anthropic, Google, or OpenAI. No AndCode backend relays your prompts or tokens. See [Legal & Third-Party Software](#legal--third-party-software).
 
 ---
 
 ## Table of Contents
 
 - [About this fork](#about-this-fork)
+- [Why AndCode?](#why-andcode)
 - [Supported Agents](#supported-agents)
 - [Features](#features)
 - [Antigravity](#antigravity)
@@ -101,6 +103,17 @@ The fork's build installs as **AndCode LH** (`com.yugahashimoto.andcode.heap`) b
 - [Contributing](#contributing)
 - [Legal & Third-Party Software](#legal--third-party-software)
 - [License](#license)
+
+## Why AndCode?
+
+| Capability | AndCode | Termux / SSH | Mobile Code Editors (e.g. Acode) |
+|------------|:-------:|:------------:|:--------------------------------:|
+| Touch-first native agent GUI (approvals, diffs, PR badges) | ✓ | — | — |
+| One-tap setup for 4 official CLIs (OpenCode, Claude Code, Codex, Antigravity) | ✓ | Manual | Manual |
+| Inline live preview card with auto-reload & agent-driven browser | ✓ | — | — |
+| Mid-conversation handoff between phone & PC/Mac/Linux | ✓ | — | — |
+| Built-in opt-in Android device control MCP (`and-code-android`) | ✓ | — | — |
+| Cron scheduled prompts, voice/wake word & home widget | ✓ | Manual | — |
 
 ## Supported Agents
 
@@ -129,6 +142,7 @@ On-device agents run inside a Linux environment via PRoot. OpenCode, Claude Code
 - **Session management** — Create, resume, rename, and delete sessions
 - **Scheduled tasks** — Run prompts automatically on a one-time or recurring (cron) schedule, with run history
 - **Agent-managed settings** — Ask any agent to change AndCode's settings (theme, fonts, model picks, voice, auto-archive, ...) or to register an MCP server with all agents, via the built-in `and-code-settings` MCP server. Security-sensitive switches stay user-only
+- **Android device control MCP (opt-in)** — Enable the built-in `and-code-android` MCP server to let agents automate UI interactions (Accessibility), read notifications, or run wireless ADB dev/QA loops directly on-device (off by default)
 - **Dynamic models** — Models, providers, and agents fetched live from your connected agent instance
 - **Real-time streaming** — SSE-based live responses, tool execution, and approval requests
 - **Structured timeline** — Collapsible reasoning, tool calls, and command output
@@ -137,7 +151,7 @@ On-device agents run inside a Linux environment via PRoot. OpenCode, Claude Code
 - **Digital assistant** — Register as Android's default assistant (home gesture / corner swipe)
 - **Home screen widget** — Fire off a prompt straight from the launcher without opening the app first
 - **Secure storage** — Connection credentials encrypted with Android Keystore
-- **Localized UI** — English, Japanese, Chinese (Simplified), Russian, Spanish, French, Portuguese (Brazil), and Arabic, switchable from Settings
+- **Localized UI** — English, Japanese, Chinese (Simplified), Russian, Spanish, French, Portuguese (Brazil), Arabic, and Bengali, switchable from Settings
 
 ### Added in this fork
 
@@ -276,7 +290,7 @@ Pinned versions (updatable via app releases without agent changes; see [`local-r
 
 - Alpine Linux 3.24.1
 - OpenCode 1.19.6
-- Google Antigravity CLI 1.5.25 (Debian Bookworm rootfs)
+- Google Antigravity CLI 1.5.27 (Debian Bookworm rootfs)
 - Architectures: arm64-v8a, x86_64
 
 ## Handoff (Runtime Switching Mid-Conversation)
@@ -343,10 +357,11 @@ This project is tested with BrowserStack.
 
 ## Contributing
 
-Contributions are welcome — code, bug reports, and translations! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for setup and workflow, and [docs/TRANSLATION.md](docs/TRANSLATION.md) if you'd like to help translate the app.
+Contributions are welcome — code, bug reports, device compatibility reports, and translations! Join [GitHub Discussions](https://github.com/yuga-hashimoto/and-code/discussions) to share workflows or ask questions, see [CONTRIBUTING.md](CONTRIBUTING.md) for setup and workflow, and check [docs/TRANSLATION.md](docs/TRANSLATION.md) if you'd like to help translate the app.
 
 ## Legal & Third-Party Software
 
+- **Not affiliated.** AndCode is an independent project. It is not affiliated with, endorsed by, sponsored by, or officially supported by OpenCode, Anthropic, Google, or OpenAI.
 - **Official CLIs run on-device.** OpenCode, Claude Code, Google Antigravity, and OpenAI Codex are the official, unmodified binaries from their respective projects, downloaded from their official distribution channels and executed inside the PRoot Linux environment on your device (or, for OpenCode, on your own PC/Mac/Linux machine). AndCode does not fork, patch, or re-implement their agent logic.
 - **You bring your own account or API access.** AndCode does not sell, resell, or otherwise provide Claude, Antigravity, Codex, OpenCode-model, or GitHub access. You authenticate with your own account or provider configuration, subject to that provider's current terms of service.
 - **AndCode does not relay prompts or tokens through its own servers.** There is no AndCode backend that prompts, files, or OAuth tokens pass through. Requests go directly from the on-device CLI (or your PC's OpenCode server) to the provider you configured. See [docs/AUTHENTICATION_AND_DATA_FLOW.md](docs/AUTHENTICATION_AND_DATA_FLOW.md).

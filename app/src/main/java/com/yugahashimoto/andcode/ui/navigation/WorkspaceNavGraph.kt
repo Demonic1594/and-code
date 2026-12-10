@@ -18,6 +18,7 @@ import com.yugahashimoto.andcode.feature.git.GitViewModel
 import com.yugahashimoto.andcode.feature.workspace.AndroidCodeViewerMessages
 import com.yugahashimoto.andcode.feature.workspace.CodeViewerScreen
 import com.yugahashimoto.andcode.feature.workspace.CodeViewerViewModel
+import com.yugahashimoto.andcode.feature.workspace.ExplorerFileActions
 import com.yugahashimoto.andcode.feature.workspace.GitActions
 import com.yugahashimoto.andcode.feature.workspace.LocalRuntimeManagementScreen
 import com.yugahashimoto.andcode.feature.workspace.LocalRuntimeManagementViewModel
@@ -160,10 +161,21 @@ fun NavGraphBuilder.workspaceNavGraph(
                     key = "workspace-explorer-${runtime.id}-${workspace.id}",
                     factory =
                         ViewModelFactory {
-                            WorkspaceExplorerViewModel(runtime, workspace, localWorkspaceShell(app, runtime))
+                            // Share, save and delete need the file on this device, which is exactly what
+                            // lets a runtime edit files; a remote OpenCode server offers none of them.
+                            WorkspaceExplorerViewModel(
+                                runtime,
+                                workspace,
+                                localWorkspaceShell(app, runtime),
+                                fileActions = runtime.capabilities.fileEditing,
+                            )
                         },
                 )
             val explorerState by explorerViewModel.state.collectAsState()
+            val fileActions =
+                remember(explorerViewModel) {
+                    ExplorerFileActions(localFile = explorerViewModel::localFile, delete = explorerViewModel::delete)
+                }
             WorkspaceExplorerScreen(
                 state = explorerState,
                 onBack = { navController.popBackStack() },
@@ -188,6 +200,7 @@ fun NavGraphBuilder.workspaceNavGraph(
                         navController.navigate(codeViewerRoute(runtime.id, workspace.path, change.displayPath))
                     }
                 },
+                fileActions = fileActions.takeIf { explorerState.fileActions },
                 onSwitchBranch = explorerViewModel::checkout,
                 onCreateBranch = explorerViewModel::createBranch,
                 gitActions =

@@ -25,6 +25,8 @@
     <string name="stop_run">إيقاف</string>
     <string name="thinking">جارٍ التفكير…</string>
     <string name="chat_reconnecting">انقطع الاتصال ببيئة التشغيل. جارٍ إعادة الاتصال…</string>
+    <string name="chat_reconnect_stalled">تعذّرت إعادة الاتصال ببيئة التشغيل.</string>
+    <string name="chat_reconnect_retry">إعادة المحاولة</string>
     <string name="chat_welcome_title">على ماذا نعمل؟</string>
     <string name="chat_welcome_subtitle">اسأل عن الشيفرة، أو أصلح خطأً، أو ابدأ شيئًا جديدًا.</string>
     <string name="chat_suggest_explain">اشرح هيكلة هذا المشروع</string>
@@ -668,6 +670,7 @@
     <string name="language_french">Français</string>
     <string name="language_portuguese">Português (Brasil)</string>
     <string name="language_arabic">العربية</string>
+    <string name="language_bengali">বাংলা</string>
     <string name="ui_font_size_row">حجم خط الواجهة</string>
     <string name="code_font_size_row">حجم خط الكود</string>
     <string name="section_chat_settings">الدردشة</string>
@@ -775,6 +778,13 @@
     <string name="mcp_command_hint">الأمر (خادم محلي)</string>
     <string name="mcp_url_hint">عنوان URL (خادم عن بُعد)</string>
     <string name="mcp_add_help">أدخل أمرًا لخادم محلي أو عنوان URL لخادم عن بُعد.</string>
+    <string name="mcp_edit_server">تعديل</string>
+    <string name="mcp_edit_title">تعديل الخادم</string>
+    <string name="mcp_save_server">حفظ</string>
+    <string name="mcp_headers_hint">الترويسات (واحدة في كل سطر، الاسم: القيمة)</string>
+    <string name="mcp_invalid_header">كل ترويسة تحتاج إلى اسم وقيمة، مثل Authorization: Bearer abc123. تحقق من هذا السطر: %1$s</string>
+    <string name="mcp_remove_confirm_title">إزالة %1$s؟</string>
+    <string name="mcp_remove_confirm_body">يحذفه AndCode من إعدادات OpenCode، فلن يعود بعد إعادة التشغيل.</string>
     <string name="mcp_settings_row">خوادم MCP</string>
     <string name="mcp_missing_program">«%1$s» غير مثبّت في بيئة Linux، لذا لا يمكن تشغيل هذا الخادم.</string>
     <string name="mcp_missing_node">«%1$s» يحتاج إلى Node.js غير المثبّت في بيئة Linux، لذا لا يمكن تشغيل هذا الخادم. ثبّته من الطرفية: apt install nodejs npm</string>
@@ -2319,4 +2329,31 @@
         <item quantity="many">%1$d أداة</item>
         <item quantity="other">%1$d أداة</item>
     </plurals>
+    <string name="install_details_show">إظهار التفاصيل</string>
+    <string name="install_details_hide">إخفاء التفاصيل</string>
+    <string name="install_details_package">الحزمة %1$d / %2$d</string>
+    <string name="install_details_download">%1$s / %2$s · %3$s/ث</string>
+    <string name="install_details_download_unknown_total">%1$s · %2$s/ث</string>
+    <string name="install_details_no_log">لا يوجد ناتج في السجل بعد</string>
+    <string name="file_actions">إجراءات الملف</string>
+    <string name="file_action_share">مشاركة</string>
+    <string name="file_action_save">حفظ على الجهاز</string>
+    <string name="file_delete_title">حذف %1$s؟</string>
+    <string name="file_delete_message">ستتم إزالة الملف من هذا المجلد. لا يمكن التراجع عن ذلك.</string>
+    <string name="file_saved">تم حفظ الملف</string>
+    <string name="file_save_failed">تعذر حفظ الملف</string>
+    <string name="file_share_failed">تعذرت مشاركة الملف</string>
+    <string name="file_unavailable">لا يمكن مشاركة هذا الملف أو حفظه</string>
+    <string name="agent_remove_button">إزالة %1$s</string>
+    <string name="agent_removing">جارٍ إزالة %1$s…</string>
+    <string name="agent_remove_title">إزالة %1$s؟</string>
+    <string name="agent_remove_message_keeps_sign_in">ستتم إزالة %1$s من هذا الجهاز. يُحتفَظ بتسجيل الدخول والمحادثات، لذا يمكنك المتابعة من حيث توقفت عند تثبيته مرة أخرى.</string>
+    <string name="agent_remove_message_antigravity">ستتم إزالة Antigravity وبيئة Linux الخاصة به من هذا الجهاز، بما في ذلك تسجيل الدخول. يُحتفَظ بملفات مساحات العمل.</string>
+    <string name="agent_remove_confirm">إزالة</string>
+    <string name="agent_remove_failed">تعذرت الإزالة: %1$s</string>
+    <string name="diagnostics_section_device">الجهاز</string>
+    <string name="diagnostics_model">الطراز</string>
+    <string name="diagnostics_android">Android</string>
+    <string name="diagnostics_share_button">مشاركة التشخيص</string>
+    <string name="diagnostics_share_subject">تشخيص AndCode</string>
 </resources>

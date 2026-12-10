@@ -73,6 +73,9 @@ internal class RestorePoints(
         offlinePlaceholders += messageId
     }
 
+    /** Whether [messageId] is a message shown while offline, which the runtime has not been sent. */
+    fun isOfflinePlaceholder(messageId: String): Boolean = messageId in offlinePlaceholders
+
     /** How many of the user's messages in [messages] went out: the turn number of the next one. */
     fun sentTurns(messages: List<ChatMessage>): Int = messages.count { it.isUser && it.id !in offlinePlaceholders }
 

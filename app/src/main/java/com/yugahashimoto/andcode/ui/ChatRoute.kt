@@ -341,7 +341,7 @@ internal fun ChatRoute(
                 actions.onStopVoice()
                 chatViewModel.editLastUserMessage()
             },
-            canForkSessions = selectedRuntime?.capabilities?.forkSessions == true,
+            canForkSessions = selectedRuntime != null,
             onForkSession = { messageId ->
                 actions.onStopVoice()
                 chatViewModel.forkSessionAt(messageId)
@@ -367,6 +367,7 @@ internal fun ChatRoute(
             onAllowMcpServer = chatViewModel::allowMcpServer,
             onAbort = chatViewModel::abort,
             onRecheckStall = chatViewModel::checkForStall,
+            onRetryReconnect = chatViewModel::retryReconnect,
             rateLimit = activeRateLimit,
             supportsRateLimits = selectedRuntime?.supportsRateLimits == true,
             canRefreshRateLimits = selectedRuntime?.canRefreshRateLimits == true,

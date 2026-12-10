@@ -32,6 +32,8 @@ internal class ChatTurnEnd(
     private val refreshContextUsage: (sessionId: String) -> Unit,
     /** Runs once a turn has settled: the session list is refreshed, and the next held prompt goes out. */
     private val onSettled: () -> Unit,
+    /** Bubbles of a session's prompts the runtime has not recorded yet; see [ChatUndeliveredPrompts]. */
+    private val unrecordedPromptIds: (sessionId: String) -> Set<String> = { emptySet() },
 ) {
     /**
      * Sessions whose idles currently belong to a run this chat interrupted rather than to the prompt
@@ -126,18 +128,19 @@ internal class ChatTurnEnd(
         // A settle for chat A can still be fetching when the user opens chat B; the merge below
         // would otherwise overwrite B's transcript with A's bubbles.
         val generation = uiState.value.chatGeneration
+        // Snapshotted before the fetch: a prompt sent into the turn that just ended may still be
+        // waiting to be recorded, and must not vanish from the screen until it is.
+        val retainUserIds = unrecordedPromptIds(sessionId)
         scope.launch {
             runCatching { currentBackend.listMessages(sessionId) }
                 .onSuccess { messages ->
                     if (uiState.value.chatGeneration != generation) return@onSuccess
-                    val uiMessages =
-                        mergeReloadedMessages(
-                            messages.mapNotNull(streamCache::toUiMessage),
-                            uiState.value.messages,
-                            retainIds = retainIds,
-                        )
-                    if (uiMessages.isNotEmpty()) {
-                        uiState.update { it.copy(messages = uiMessages) }
+                    val reloaded = messages.mapNotNull(streamCache::toUiMessage)
+                    uiState.update { state ->
+                        if (state.sessionId != sessionId) return@update state
+                        val uiMessages =
+                            mergeReloadedMessages(reloaded, state.messages, retainIds = retainIds, retainUserIds = retainUserIds)
+                        if (uiMessages.isNotEmpty()) state.copy(messages = uiMessages) else state
                     }
                 }
         }

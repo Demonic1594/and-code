@@ -126,6 +126,8 @@ private fun OpenCodeMark() {
 internal fun ChatErrorCard(
     error: String,
     kind: ChatErrorKind,
+    reconnectStalled: Boolean,
+    onRetryReconnect: () -> Unit,
     onOpenLocalSetup: () -> Unit,
     onOpenRemoteSetup: () -> Unit,
     onOpenProviderSettings: (() -> Unit)?,
@@ -171,6 +173,15 @@ internal fun ChatErrorCard(
                     OutlinedButton(onClick = onOpenRemoteSetup) {
                         Text(stringResource(R.string.connect_short_action))
                     }
+                }
+            } else if (kind == ChatErrorKind.TRANSIENT_CONNECTION && reconnectStalled) {
+                Text(
+                    text = stringResource(R.string.chat_reconnect_stalled),
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onRetryReconnect) {
+                    Text(stringResource(R.string.chat_reconnect_retry))
                 }
             } else if (kind == ChatErrorKind.TRANSIENT_CONNECTION) {
                 Row(

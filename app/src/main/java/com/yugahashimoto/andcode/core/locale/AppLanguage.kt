@@ -22,6 +22,7 @@ object AppLanguage {
             "fr",
             "pt-BR",
             "ar",
+            "bn",
         )
 
     /** Built on demand, one for the latest locale; see [current]. */
@@ -37,6 +38,7 @@ object AppLanguage {
             "fr" -> Locale("fr")
             "pt-BR" -> Locale("pt", "BR")
             "ar" -> Locale("ar")
+            "bn" -> Locale("bn")
             else -> Locale.getDefault()
         }
 

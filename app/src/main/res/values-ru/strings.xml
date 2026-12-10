@@ -25,6 +25,8 @@
     <string name="stop_run">Остановить</string>
     <string name="thinking">Размышление…</string>
     <string name="chat_reconnecting">Соединение со средой прервано. Переподключение…</string>
+    <string name="chat_reconnect_stalled">Не удалось переподключиться к среде.</string>
+    <string name="chat_reconnect_retry">Повторить</string>
     <string name="chat_welcome_title">Над чем поработаем?</string>
     <string name="chat_welcome_subtitle">Спросите о коде, исправьте ошибку или начните что-то новое.</string>
     <string name="chat_suggest_explain">Объясни, как устроен этот проект</string>
@@ -644,6 +646,7 @@
     <string name="language_french">Français</string>
     <string name="language_portuguese">Português (Brasil)</string>
     <string name="language_arabic">العربية</string>
+    <string name="language_bengali">বাংলা</string>
     <string name="ui_font_size_row">Размер шрифта интерфейса</string>
     <string name="code_font_size_row">Размер шрифта кода</string>
     <string name="section_chat_settings">Чат</string>
@@ -743,6 +746,13 @@
     <string name="mcp_command_hint">Команда (локальный сервер)</string>
     <string name="mcp_url_hint">URL (удалённый сервер)</string>
     <string name="mcp_add_help">Введите команду для локального сервера или URL для удалённого сервера.</string>
+    <string name="mcp_edit_server">Изменить</string>
+    <string name="mcp_edit_title">Изменить сервер</string>
+    <string name="mcp_save_server">Сохранить</string>
+    <string name="mcp_headers_hint">Заголовки (по одному в строке, Имя: значение)</string>
+    <string name="mcp_invalid_header">У каждого заголовка должны быть имя и значение, например Authorization: Bearer abc123. Проверьте строку: %1$s</string>
+    <string name="mcp_remove_confirm_title">Удалить %1$s?</string>
+    <string name="mcp_remove_confirm_body">AndCode удалит его из настроек OpenCode, и после перезапуска он не вернётся.</string>
     <string name="mcp_settings_row">Серверы MCP</string>
     <string name="mcp_missing_program">«%1$s» не установлен в среде Linux, поэтому этот сервер не может запуститься.</string>
     <string name="mcp_missing_node">«%1$s» требует Node.js, который не установлен в среде Linux, поэтому этот сервер не может запуститься. Установите его из терминала: apt install nodejs npm</string>
@@ -2239,4 +2249,31 @@
         <item quantity="many">%1$d инструментов</item>
         <item quantity="other">%1$d инструментов</item>
     </plurals>
+    <string name="install_details_show">Показать подробности</string>
+    <string name="install_details_hide">Скрыть подробности</string>
+    <string name="install_details_package">Пакет %1$d / %2$d</string>
+    <string name="install_details_download">%1$s / %2$s · %3$s/с</string>
+    <string name="install_details_download_unknown_total">%1$s · %2$s/с</string>
+    <string name="install_details_no_log">Вывода журнала пока нет</string>
+    <string name="file_actions">Действия с файлом</string>
+    <string name="file_action_share">Поделиться</string>
+    <string name="file_action_save">Сохранить на устройство</string>
+    <string name="file_delete_title">Удалить %1$s?</string>
+    <string name="file_delete_message">Файл будет удалён из этой папки. Это нельзя отменить.</string>
+    <string name="file_saved">Файл сохранён</string>
+    <string name="file_save_failed">Не удалось сохранить файл</string>
+    <string name="file_share_failed">Не удалось поделиться файлом</string>
+    <string name="file_unavailable">Этим файлом нельзя поделиться или сохранить его</string>
+    <string name="agent_remove_button">Удалить %1$s</string>
+    <string name="agent_removing">Удаление %1$s…</string>
+    <string name="agent_remove_title">Удалить %1$s?</string>
+    <string name="agent_remove_message_keeps_sign_in">%1$s будет удалён с этого устройства. Вход и чаты сохранятся, поэтому после повторной установки можно продолжить с того же места.</string>
+    <string name="agent_remove_message_antigravity">Antigravity и его среда Linux будут удалены с этого устройства вместе со входом. Файлы в рабочих пространствах сохранятся.</string>
+    <string name="agent_remove_confirm">Удалить</string>
+    <string name="agent_remove_failed">Не удалось удалить: %1$s</string>
+    <string name="diagnostics_section_device">Устройство</string>
+    <string name="diagnostics_model">Модель</string>
+    <string name="diagnostics_android">Android</string>
+    <string name="diagnostics_share_button">Поделиться диагностикой</string>
+    <string name="diagnostics_share_subject">Диагностика AndCode</string>
 </resources>

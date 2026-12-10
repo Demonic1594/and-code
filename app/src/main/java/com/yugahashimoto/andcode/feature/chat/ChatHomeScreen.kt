@@ -211,7 +211,7 @@ fun ChatHomeScreen(
     canEditMessages: Boolean = false,
     /** Removes the last user message (and its reply) and hands its text back via [state]'s edit draft. */
     onEditLastMessage: () -> Unit = {},
-    /** False for a runtime that cannot fork a session server-side, so "Fork session" is hidden. */
+    /** True when an active runtime is selected so the "Fork session" action is offered. */
     canForkSessions: Boolean = false,
     /** Forks the active session at the tapped message id into a new chat. */
     onForkSession: (String) -> Unit = {},
@@ -232,6 +232,8 @@ fun ChatHomeScreen(
     onAbort: () -> Unit,
     /** Probes the quiet run again now, rather than waiting for the next scheduled check. */
     onRecheckStall: () -> Unit = {},
+    /** Starts reconnecting again after the automatic attempts gave up. */
+    onRetryReconnect: () -> Unit = {},
     onMic: () -> Unit,
     onNewChat: () -> Unit,
     onOpenLocalSetup: () -> Unit,
@@ -998,6 +1000,8 @@ fun ChatHomeScreen(
                                     ChatErrorCard(
                                         error = error,
                                         kind = errorKind ?: ChatErrorKind.GENERIC,
+                                        reconnectStalled = state.reconnectStalled,
+                                        onRetryReconnect = onRetryReconnect,
                                         onOpenLocalSetup = onOpenLocalSetup,
                                         onOpenRemoteSetup = onOpenRemoteSetup,
                                         onOpenProviderSettings = onOpenProviderSettings,

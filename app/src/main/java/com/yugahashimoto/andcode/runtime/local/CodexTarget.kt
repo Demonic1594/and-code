@@ -54,7 +54,7 @@ import java.io.File
 class CodexTarget(
     private val runtime: CodexRuntime,
     private val messages: CodexMessages = CodexMessages.Default,
-) : RuntimeTarget {
+) : RuntimeTarget, DeviceWorkspaceFileActions {
     override val id = LocalAgent.CODEX.targetId
     override val displayName = "Codex"
     override val agent = LocalAgent.CODEX
@@ -103,6 +103,8 @@ class CodexTarget(
             workspaceHostDir = File(runtime.runtimeDirectory, "workspace"),
             rootfsHostDir = File(runtime.runtimeDirectory, "environment/rootfs"),
         )
+
+    override val deviceFiles: ClaudeWorkspaceFiles get() = files
 
     override suspend fun connect(): Result<OpenCodeHealth> =
         withContext(Dispatchers.IO) {

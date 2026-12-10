@@ -25,6 +25,8 @@
     <string name="stop_run">停止</string>
     <string name="thinking">考え中…</string>
     <string name="chat_reconnecting">ランタイムとの接続が切れました。再接続しています…</string>
+    <string name="chat_reconnect_stalled">ランタイムに再接続できませんでした。</string>
+    <string name="chat_reconnect_retry">再試行</string>
     <string name="chat_welcome_title">何に取り組みますか？</string>
     <string name="chat_welcome_subtitle">コードについて質問したり、バグを直したり、新しいことを始めたりできます。</string>
     <string name="chat_suggest_explain">このプロジェクトの構成を説明して</string>
@@ -620,6 +622,7 @@
     <string name="language_french">Français</string>
     <string name="language_portuguese">Português (Brasil)</string>
     <string name="language_arabic">العربية</string>
+    <string name="language_bengali">বাংলা</string>
     <string name="ui_font_size_row">UIフォントサイズ</string>
     <string name="code_font_size_row">コードフォントサイズ</string>
     <string name="section_chat_settings">チャット</string>
@@ -709,6 +712,13 @@
     <string name="mcp_command_hint">コマンド（ローカルサーバー）</string>
     <string name="mcp_url_hint">URL（リモートサーバー）</string>
     <string name="mcp_add_help">ローカルサーバーにはコマンドを、リモートサーバーにはURLを入力してください。</string>
+    <string name="mcp_edit_server">編集</string>
+    <string name="mcp_edit_title">サーバーを編集</string>
+    <string name="mcp_save_server">保存</string>
+    <string name="mcp_headers_hint">ヘッダー（1行に1つ、名前: 値）</string>
+    <string name="mcp_invalid_header">ヘッダーには名前と値が必要です（例: Authorization: Bearer abc123）。この行を確認してください: %1$s</string>
+    <string name="mcp_remove_confirm_title">%1$s を削除しますか？</string>
+    <string name="mcp_remove_confirm_body">OpenCodeの設定から削除するので、再起動しても戻りません。</string>
     <string name="mcp_settings_row">MCPサーバー</string>
     <string name="mcp_missing_program">「%1$s」が Linux 環境にインストールされていないため、このサーバーを起動できません。</string>
     <string name="mcp_missing_node">「%1$s」には Node.js が必要ですが、Linux 環境にインストールされていないため、このサーバーを起動できません。ターミナルでインストールしてください: apt install nodejs npm</string>
@@ -2139,4 +2149,31 @@
     <plurals name="subagent_tools_count">
         <item quantity="other">ツール %1$d 件</item>
     </plurals>
+    <string name="install_details_show">詳細を表示</string>
+    <string name="install_details_hide">詳細を非表示</string>
+    <string name="install_details_package">パッケージ %1$d / %2$d</string>
+    <string name="install_details_download">%1$s / %2$s · %3$s/秒</string>
+    <string name="install_details_download_unknown_total">%1$s · %2$s/秒</string>
+    <string name="install_details_no_log">ログ出力はまだありません</string>
+    <string name="file_actions">ファイルの操作</string>
+    <string name="file_action_share">共有</string>
+    <string name="file_action_save">端末に保存</string>
+    <string name="file_delete_title">%1$sを削除しますか？</string>
+    <string name="file_delete_message">ファイルはこのフォルダから削除されます。元に戻せません。</string>
+    <string name="file_saved">ファイルを保存しました</string>
+    <string name="file_save_failed">ファイルを保存できませんでした</string>
+    <string name="file_share_failed">ファイルを共有できませんでした</string>
+    <string name="file_unavailable">このファイルは共有も保存もできません</string>
+    <string name="agent_remove_button">%1$sを削除</string>
+    <string name="agent_removing">%1$sを削除しています…</string>
+    <string name="agent_remove_title">%1$sを削除しますか？</string>
+    <string name="agent_remove_message_keeps_sign_in">%1$sをこの端末から削除します。サインインとチャットは残るので、もう一度インストールすると続きから使えます。</string>
+    <string name="agent_remove_message_antigravity">AntigravityとそのLinux環境をこの端末から削除します。サインインも削除されます。ワークスペースのファイルは残ります。</string>
+    <string name="agent_remove_confirm">削除</string>
+    <string name="agent_remove_failed">削除できませんでした：%1$s</string>
+    <string name="diagnostics_section_device">デバイス</string>
+    <string name="diagnostics_model">機種</string>
+    <string name="diagnostics_android">Android</string>
+    <string name="diagnostics_share_button">診断情報を共有</string>
+    <string name="diagnostics_share_subject">AndCode の診断情報</string>
 </resources>

@@ -15,6 +15,8 @@ class LocalRuntimeProcessLauncher(
     },
     private val githubToken: () -> String? = { null },
     private val beforeStart: (LocalRuntimeInstaller.InstalledRuntime) -> Unit = {},
+    /** Read at each start: on a metered network OpenCode skips its model catalog and LSP downloads. */
+    private val isMeteredNetwork: () -> Boolean = { false },
     private val maxLogBytes: Long = 1_048_576L,
 ) {
     @Volatile
@@ -89,6 +91,7 @@ class LocalRuntimeProcessLauncher(
                     prootTmp = prootTmp,
                     githubToken = githubToken(),
                     serverPassword = serverPassword,
+                    meteredNetwork = isMeteredNetwork(),
                 ),
             )
         }
@@ -430,6 +433,7 @@ internal fun localRuntimeEnvironment(
     prootTmp: File,
     githubToken: String? = null,
     serverPassword: String? = null,
+    meteredNetwork: Boolean = false,
 ): Map<String, String> =
     buildMap {
         putAll(suiteEnvironment)
@@ -448,6 +452,18 @@ internal fun localRuntimeEnvironment(
         put("OPENCODE_CONFIG_DIR", "/root/.config/opencode")
         put("OPENCODE_CONFIG_CONTENT", AND_CODE_OPENCODE_CONFIG_CONTENT)
         put("OPENCODE_DISABLE_AUTOUPDATE", "true")
+        // Only on a metered network: OpenCode then skips downloading models.dev/api.json at start
+        // and uses its cached copy (or the snapshot in the binary). On Wi-Fi the fetch stays on so
+        // newly released models still show up without an OpenCode update.
+        //
+        // The same goes for language servers (#567). OpenCode downloads one the first time a reply
+        // touches a matching file - kotlin-lsp alone is a zip of several hundred MB - and when the
+        // guest has no `unzip` (the default install) the extraction fails, so the next server start
+        // downloads it all over again. Servers already installed keep working.
+        if (meteredNetwork) {
+            put("OPENCODE_DISABLE_MODELS_FETCH", "true")
+            put("OPENCODE_DISABLE_LSP_DOWNLOAD", "true")
+        }
         put("USE_BUILTIN_RIPGREP", "0")
         githubToken?.takeIf(String::isNotBlank)?.let {
             put("OPENCODE_GITHUB_TOKEN", it)
