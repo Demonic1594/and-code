@@ -47,6 +47,7 @@ import com.yugahashimoto.andcode.di.viewModelModule
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsFileReader
 import com.yugahashimoto.andcode.feature.androidcontrol.AndroidControlBridge
 import com.yugahashimoto.andcode.feature.androidcontrol.AppAndroidControlExecutor
+import com.yugahashimoto.andcode.feature.androidcontrol.apkArchivePackageName
 import com.yugahashimoto.andcode.feature.browser.HiddenAgentBrowser
 import com.yugahashimoto.andcode.feature.browser.startAgentBrowser
 import com.yugahashimoto.andcode.feature.chat.InterruptedRunTracker
@@ -142,6 +143,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import okhttp3.Cache
 import okhttp3.OkHttpClient
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
@@ -357,6 +359,10 @@ class AndCodeApplication : Application() {
 
     lateinit var pullRequestStatusRepository: PullRequestStatusRepository
         private set
+    internal lateinit var httpClient: OkHttpClient
+        private set
+    internal lateinit var publicHttpClient: OkHttpClient
+        private set
 
     lateinit var sessionPullRequestDiscovery: SessionPullRequestDiscovery
         private set
@@ -401,7 +407,15 @@ class AndCodeApplication : Application() {
         notifications = RuntimeNotificationHelper(this)
         providerCredentials = LocalProviderCredentialStore(settings)
         customProviders = CustomProviderStore(settings)
-        val httpClient = OkHttpClient()
+        // Keep the shared default client uncached so authenticated requests (GitHub tokens, custom
+        // provider keys) and multi-MB runtime downloads never write secrets or archives to disk.
+        httpClient = OkHttpClient()
+        // Dedicated cached child client (single DiskLruCache owner per process) for public,
+        // unauthenticated metadata endpoints such as GitHub release checks.
+        publicHttpClient =
+            httpClient.newBuilder()
+                .cache(Cache(File(cacheDir, "public-http-cache"), HTTP_CACHE_SIZE_BYTES))
+                .build()
         // The list-price catalog behind the usage page's "≈ at list prices" estimates: seeded
         // from the bundled models.dev snapshot, refreshed from the network at most weekly. The
         // fetch is a plain GET with no identifiers (see PRIVACY.md).
@@ -460,6 +474,9 @@ class AndCodeApplication : Application() {
                 userAgentInstructions = { settings.agentInstructions },
             )
         localRuntimeInstaller = installer
+        // Built-in MCP servers are otherwise only re-registered when OpenCode starts, which never
+        // happens on a runtime without OpenCode (#609). Idempotent, and a failure is ignored.
+        applicationScope.launch { runCatching { installer.provisionGuestCapabilitiesForExistingInstall() } }
         // Guest startup commands (issue #379): read from the workspace on every runtime start,
         // launched detached so they can neither block nor fail the start itself.
         val startupCommandsRunner =
@@ -472,6 +489,7 @@ class AndCodeApplication : Application() {
                 runtimeDirectory = runtimeDirectory,
                 portProbe = LocalRuntimeManager::defaultPortProbe,
                 githubToken = { settings.githubToken },
+                isMeteredNetwork = { isActiveNetworkMetered(this) },
                 beforeStart = { installed ->
                     runCatching { providerCredentials.syncToRuntime(installed.rootfs) }
                     runCatching { customProviders.syncToRuntime(installed.rootfs) }
@@ -627,7 +645,7 @@ class AndCodeApplication : Application() {
             )
         val updateEngine =
             DefaultLocalRuntimeUpdateEngine(
-                releaseClient = LocalRuntimeReleaseClient(httpClient),
+                releaseClient = LocalRuntimeReleaseClient(publicHttpClient),
                 updater = updater,
             )
         localRuntimeManager =
@@ -724,6 +742,9 @@ class AndCodeApplication : Application() {
                                 runtimeRegistry.selected.value?.id == LOCAL_RUNTIME_ID
                         },
                         onDemandStart = ::ensureLocalOpenCodeRunning,
+                        onAfterLocalRestart = { localRuntimeController.tryStart() },
+                        // Saves servers added from the MCP screen, so they survive a restart or update.
+                        mcpConfig = AgentMcpConfig { listOf(File(runtimeDirectory, "environment/rootfs")).filter(File::isDirectory) },
                     ),
                 additionalTargets = listOf(claudeCodeTarget, antigravityTarget, codexTarget),
             )
@@ -961,16 +982,24 @@ class AndCodeApplication : Application() {
             )
         applicationScope.launch { agentSettingsBridge.run(scheduleBridgeActive) }
         // Opt-in Android device control MCP bridge (default OFF, user-only toggle in Settings).
+        val androidControlWorkspace = File(runtimeDirectory, "workspace")
         val androidControlBridge =
             AndroidControlBridge(
-                workspaceDir = File(runtimeDirectory, "workspace"),
+                workspaceDir = androidControlWorkspace,
                 isEnabled = { preferences.state.value.androidDeviceControlEnabled },
                 isApkInstallEnabled = { preferences.state.value.androidApkInstallEnabled },
                 executor =
                     AppAndroidControlExecutor(
                         context = this,
                         adbStateProvider = { adbConnectionManager.state.value },
-                        adbShellRunner = AdbShellRunner { command, timeoutSeconds -> commandRunner.runShell(command, timeoutSeconds) },
+                        // Same runner as the connection manager, so all adb shells share one lock
+                        // (an overlapping shell could kill the adb server another is using), with
+                        // the agents' workspace mounted because the tools take /workspace paths.
+                        adbShellRunner =
+                            AdbShellRunner { command, timeoutSeconds ->
+                                commandRunner.runShell(command, timeoutSeconds, workspaceDirectory = androidControlWorkspace)
+                            },
+                        apkPackageName = { apkGuestPath -> apkArchivePackageName(this, androidControlWorkspace, apkGuestPath) },
                     ),
             )
         applicationScope.launch { androidControlBridge.run(scheduleBridgeActive) }
@@ -1154,6 +1183,7 @@ class AndCodeApplication : Application() {
     private companion object {
         private const val CODEX_KEEPALIVE_STOP_GRACE_MS = 2_000L
         private const val OPENCODE_ON_DEMAND_START_LEASE_TAG = "opencode-on-demand-start"
+        private const val HTTP_CACHE_SIZE_BYTES = 10L * 1024L * 1024L
 
         /** Let the runtime finish booting before the first database-maintenance pass competes for its I/O. */
         private const val OPENCODE_DB_MAINTENANCE_STARTUP_DELAY_MS = 15_000L

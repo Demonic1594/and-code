@@ -32,6 +32,8 @@ import com.yugahashimoto.andcode.runtime.RuntimeCapabilities
 import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
+import com.yugahashimoto.andcode.runtime.local.AntigravityStreamJsonParser
+import com.yugahashimoto.andcode.runtime.local.AntigravitySubagentTranscript
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeCommandResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -50,6 +52,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -432,6 +435,41 @@ class ChatViewModelTest {
             advanceUntilIdle()
 
             assertNull(viewModel.uiState.value.error)
+            assertTrue(viewModel.uiState.value.isConnected)
+        }
+
+    @Test
+    fun `reconnect that runs out of attempts says so and can be retried by hand`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            backend.failCreateSession = true
+            backend.healthFailuresRemaining = Int.MAX_VALUE
+
+            viewModel.sendMessage("Hello")
+            advanceTimeBy(TRANSIENT_RECOVERY_DELAY_MS)
+            runCurrent()
+            // Still inside the automatic attempts: the card keeps showing that it is reconnecting.
+            assertFalse(viewModel.uiState.value.reconnectStalled)
+
+            // #578: once every automatic attempt has failed, the card must stop claiming it is
+            // reconnecting, instead of spinning forever with nothing left running.
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.reconnectStalled)
+            assertEquals(
+                ChatErrorKind.TRANSIENT_CONNECTION,
+                classifyChatError(viewModel.uiState.value.error),
+            )
+
+            backend.healthFailuresRemaining = 0
+            backend.failCreateSession = false
+            viewModel.retryReconnect()
+            assertFalse(viewModel.uiState.value.reconnectStalled)
+            advanceUntilIdle()
+
+            assertNull(viewModel.uiState.value.error)
+            assertFalse(viewModel.uiState.value.reconnectStalled)
             assertTrue(viewModel.uiState.value.isConnected)
         }
 
@@ -897,6 +935,55 @@ class ChatViewModelTest {
 
             assertFalse(viewModel.uiState.value.messages.last().isStreaming)
             assertFalse(viewModel.uiState.value.isRunning)
+        }
+
+    @Test
+    fun `a subagent card that updates after the turn ended keeps the reply and the idle state`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.sendMessage("Hello")
+            advanceUntilIdle()
+
+            // A real Antigravity card, still running when its parent's turn ends.
+            val parser = AntigravityStreamJsonParser("s1", Json { ignoreUnknownKeys = true })
+            val card =
+                javaClass.classLoader!!
+                    .getResourceAsStream("antigravity/subagent-stream.jsonl")!!
+                    .bufferedReader()
+                    .readLines()
+                    .filter(String::isNotBlank)
+                    .dropLast(1)
+                    .map(parser::parse)
+                    .last { it.subagentParts.isNotEmpty() }
+                    .subagentParts
+                    .single()
+            val messageId = card.messageId!!
+            val reply = OpenCodePart(id = "$messageId-text", sessionId = "s1", messageId = messageId, type = "text", text = "Done")
+            backend.events.emit(OpenCodeEvent.MessagePartUpdated(reply))
+            backend.events.emit(OpenCodeEvent.MessagePartUpdated(card))
+            advanceUntilIdle()
+            backend.historyMessages =
+                listOf(
+                    OpenCodeMessage(
+                        info = OpenCodeMessageInfo(id = messageId, sessionId = "s1", role = "assistant", time = OpenCodeTime(1, 1, 1)),
+                        parts = listOf(reply, card),
+                    ),
+                )
+            backend.events.emit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+
+            backend.events.emit(OpenCodeEvent.MessagePartUpdated(AntigravitySubagentTranscript.settled(card, "completed")))
+            advanceUntilIdle()
+
+            val state = viewModel.uiState.value
+            assertFalse("a late card update must not restart the turn", state.isRunning)
+            val message = state.messages.single { it.id == messageId }
+            assertFalse(message.isStreaming)
+            assertEquals("Done", message.text)
+            val subagent = message.parts.filterIsInstance<ChatPart.Tool>().single().subagent as SubagentMeta.ClaudeRun
+            assertEquals(SubagentState.FINISHED, subagent.state)
         }
 
     @Test
@@ -2542,6 +2629,219 @@ class ChatViewModelTest {
             assertEquals(listOf("prompt:first", "abort:s1", "prompt:second"), backend.calls)
             assertTrue(viewModel.uiState.value.isRunning)
         }
+
+    /**
+     * OpenCode 2.x holds a prompt that arrives mid-turn in its inbox and writes it into the
+     * transcript only once the turn in flight ends, which can be minutes later. Every reload before
+     * that erased the bubble, so the send looked lost (#623). It has to stay until the transcript
+     * carries it, and then be shown once, under the runtime's own id.
+     */
+    @Test
+    fun `a prompt the runtime has not recorded yet stays on screen until the transcript carries it`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(abortsBeforeInterrupt = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("first")
+            runCurrent()
+            backend.transcript = listOf(recordedUserMessage("u1", "first"))
+            viewModel.sendMessage("second")
+            runCurrent()
+
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS * 3)
+            runCurrent()
+            assertEquals(listOf("first", "second"), viewModel.uiState.value.messages.filter { it.isUser }.map { it.text })
+
+            backend.transcript = listOf(recordedUserMessage("u1", "first"), recordedUserMessage("u2", "second"))
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS * 2)
+            runCurrent()
+            val users = viewModel.uiState.value.messages.filter { it.isUser }
+            assertEquals(listOf("first", "second"), users.map { it.text })
+            assertEquals(listOf("u1", "u2"), users.map { it.id })
+        }
+
+    /** A runtime that records the waiting prompt under other wording must not leave the bubble behind. */
+    @Test
+    fun `a waiting prompt recorded under other wording is not shown twice`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(abortsBeforeInterrupt = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("first")
+            runCurrent()
+            backend.transcript = listOf(recordedUserMessage("u1", "first"))
+            viewModel.sendMessage("second")
+            runCurrent()
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS * 2)
+            runCurrent()
+
+            backend.transcript = listOf(recordedUserMessage("u1", "first"), recordedUserMessage("u2", "second, expanded"))
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS * 3)
+            runCurrent()
+
+            assertEquals(listOf("first", "second, expanded"), viewModel.uiState.value.messages.filter { it.isUser }.map { it.text })
+        }
+
+    /** A mid-turn prompt that repeats an earlier one must not be erased because the earlier copy is recorded. */
+    @Test
+    fun `a waiting prompt that repeats an earlier prompt stays on screen`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(abortsBeforeInterrupt = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("continue")
+            runCurrent()
+            backend.transcript = listOf(recordedUserMessage("u1", "continue"))
+            viewModel.sendMessage("continue")
+            runCurrent()
+
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS * 3)
+            runCurrent()
+            assertEquals(listOf("continue", "continue"), viewModel.uiState.value.messages.filter { it.isUser }.map { it.text })
+
+            backend.transcript = listOf(recordedUserMessage("u1", "continue"), recordedUserMessage("u2", "continue"))
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS * 2)
+            runCurrent()
+            assertEquals(listOf("u1", "u2"), viewModel.uiState.value.messages.filter { it.isUser }.map { it.id })
+        }
+
+    /** An image sent mid-turn without text is held by the runtime the same way and must stay too. */
+    @Test
+    fun `a waiting image sent without text stays on screen`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(abortsBeforeInterrupt = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("first")
+            runCurrent()
+            backend.transcript = listOf(recordedUserMessage("u1", "first"))
+            viewModel.addAttachment(PromptAttachment("photo.png", "image/png", "data:image/png;base64,AAAA"))
+            viewModel.sendMessage("")
+            runCurrent()
+
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS * 3)
+            runCurrent()
+            val users = viewModel.uiState.value.messages.filter { it.isUser }
+            assertEquals(2, users.size)
+            assertEquals(listOf("photo.png"), users.last().attachments.map { it.filename })
+        }
+
+    /**
+     * A chat reopened after the runtime recorded the waiting prompt under other wording must show
+     * the runtime's copy alone, not the restored bubble beside it.
+     */
+    @Test
+    fun `reopening a chat whose waiting prompt was recorded meanwhile does not show it twice`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(abortsBeforeInterrupt = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("first")
+            runCurrent()
+            backend.transcript = listOf(recordedUserMessage("u1", "first"))
+            viewModel.sendMessage("second")
+            runCurrent()
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS * 2)
+            runCurrent()
+
+            viewModel.openSession("s2")
+            runCurrent()
+            backend.transcript = listOf(recordedUserMessage("u1", "first"), recordedUserMessage("u2", "second, expanded"))
+            viewModel.openSession("s1")
+            runCurrent()
+
+            assertEquals(listOf("first", "second, expanded"), viewModel.uiState.value.messages.filter { it.isUser }.map { it.text })
+        }
+
+    /**
+     * Reopened while a prompt that repeats an earlier one is still waiting, the restored bubble
+     * must not be taken for the earlier, recorded copy and dropped.
+     */
+    @Test
+    fun `reopening a chat keeps a waiting prompt that repeats an earlier prompt`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(abortsBeforeInterrupt = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("continue")
+            runCurrent()
+            backend.transcript = listOf(recordedUserMessage("u1", "continue"))
+            viewModel.sendMessage("continue")
+            runCurrent()
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS * 2)
+            runCurrent()
+
+            viewModel.openSession("s2")
+            runCurrent()
+            viewModel.openSession("s1")
+            runCurrent()
+
+            val users = viewModel.uiState.value.messages.filter { it.isUser }
+            assertEquals(listOf("continue", "continue"), users.map { it.text })
+            assertEquals("u1", users.first().id)
+        }
+
+    /** The same for an image sent without text: it must not be folded into an earlier image-only message. */
+    @Test
+    fun `reopening a chat keeps a waiting image sent without text`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(abortsBeforeInterrupt = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("first")
+            runCurrent()
+            backend.transcript =
+                listOf(
+                    recordedUserMessage("u1", "first"),
+                    OpenCodeMessage(
+                        info = OpenCodeMessageInfo(id = "u2", sessionId = "s1", role = "user"),
+                        parts =
+                            listOf(
+                                OpenCodePart(
+                                    id = "u2-p",
+                                    sessionId = "s1",
+                                    messageId = "u2",
+                                    type = "file",
+                                    mime = "image/png",
+                                    filename = "old.png",
+                                    url = "data:image/png;base64,BBBB",
+                                ),
+                            ),
+                    ),
+                )
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS)
+            runCurrent()
+            viewModel.addAttachment(PromptAttachment("photo.png", "image/png", "data:image/png;base64,AAAA"))
+            viewModel.sendMessage("")
+            runCurrent()
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS * 2)
+            runCurrent()
+
+            viewModel.openSession("s2")
+            runCurrent()
+            viewModel.openSession("s1")
+            runCurrent()
+
+            val users = viewModel.uiState.value.messages.filter { it.isUser }
+            assertEquals(3, users.size)
+            assertEquals(listOf("old.png"), users[1].attachments.map { it.filename })
+            assertEquals(listOf("photo.png"), users[2].attachments.map { it.filename })
+        }
+
+    private fun recordedUserMessage(
+        id: String,
+        text: String,
+    ) = OpenCodeMessage(
+        info = OpenCodeMessageInfo(id = id, sessionId = "s1", role = "user"),
+        parts = listOf(OpenCodePart(id = "$id-p", sessionId = "s1", messageId = id, type = "text", text = text)),
+    )
 
     /**
      * The abort above makes the server report the cancelled run as idle - as both `session.status`

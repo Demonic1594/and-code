@@ -25,6 +25,8 @@
     <string name="stop_run">Stop</string>
     <string name="thinking">Thinking…</string>
     <string name="chat_reconnecting">The connection to the runtime was interrupted. Reconnecting…</string>
+    <string name="chat_reconnect_stalled">Couldn’t reconnect to the runtime.</string>
+    <string name="chat_reconnect_retry">Try again</string>
     <string name="chat_welcome_title">What should we work on?</string>
     <string name="chat_welcome_subtitle">Ask about the code, fix a bug, or start something new.</string>
     <string name="chat_suggest_explain">Explain how this project is structured</string>
@@ -564,6 +566,10 @@
     <string name="remote_copy_command">Copy command</string>
     <string name="remote_command_copied">Copied</string>
     <string name="remote_hint">For the desktop app, add {\"server\":{\"hostname\":\"0.0.0.0\",\"mdns\":true}} to ~/.config/opencode/opencode.json and restart the app.</string>
+    <!-- Placeholder example for the server URL field. Not translatable: it is a literal
+         host:port example, and keeping it in resources rather than a Kotlin literal is also what
+         keeps a real-looking LAN address from reading as hardcoded infrastructure. -->
+    <string name="remote_url_placeholder" translatable="false">192.168.1.10:4096</string>
     <string name="remote_url_invalid">Enter a LAN or Tailscale address such as 192.168.1.10:4096. Addresses outside your local network must use https://.</string>
     <string name="remote_test_connection_button">Test connection</string>
     <string name="remote_save_connection_button">Save this connection</string>
@@ -620,6 +626,7 @@
     <string name="language_french">Français</string>
     <string name="language_portuguese">Português (Brasil)</string>
     <string name="language_arabic">العربية</string>
+    <string name="language_bengali">বাংলা</string>
     <string name="ui_font_size_row">UI font size</string>
     <string name="code_font_size_row">Code font size</string>
     <string name="syntax_theme_row">Syntax theme</string>
@@ -716,6 +723,13 @@
     <string name="mcp_command_hint">Command (local server)</string>
     <string name="mcp_url_hint">URL (remote server)</string>
     <string name="mcp_add_help">Enter a command for a local server or a URL for a remote server.</string>
+    <string name="mcp_edit_server">Edit</string>
+    <string name="mcp_edit_title">Edit server</string>
+    <string name="mcp_save_server">Save</string>
+    <string name="mcp_headers_hint">Headers (one per line, Name: value)</string>
+    <string name="mcp_invalid_header">Each header needs a name and a value, like Authorization: Bearer abc123. Check this line: %1$s</string>
+    <string name="mcp_remove_confirm_title">Remove %1$s?</string>
+    <string name="mcp_remove_confirm_body">AndCode deletes it from OpenCode\'s settings, so it won\'t come back after a restart.</string>
     <string name="mcp_settings_row">MCP servers</string>
     <string name="mcp_missing_program">“%1$s” is not installed in the Linux environment, so this server cannot start.</string>
     <string name="mcp_missing_node">“%1$s” needs Node.js, which is not installed in the Linux environment, so this server cannot start. Install it from the terminal: apt install nodejs npm</string>
@@ -950,6 +964,11 @@
     <string name="tool_copy_block">Copy %1$s</string>
     <string name="action_edit_message">Edit &amp; resend</string>
     <string name="action_fork_session">Fork session</string>
+    <string name="chat_fork_prompt_intro">Continuing from a forked conversation.</string>
+    <string name="chat_fork_prompt_user">User</string>
+    <string name="chat_fork_prompt_assistant">Assistant</string>
+    <string name="chat_fork_prompt_next_request">Next request:</string>
+    <string name="chat_forked_title">%1$s (Fork)</string>
     <string name="attach_file">File</string>
     <string name="attach_camera">Camera</string>
     <string name="attach_gallery">Gallery</string>
@@ -2202,4 +2221,31 @@
         <item quantity="one">%1$d tool</item>
         <item quantity="other">%1$d tools</item>
     </plurals>
+    <string name="install_details_show">Show details</string>
+    <string name="install_details_hide">Hide details</string>
+    <string name="install_details_package">Package %1$d / %2$d</string>
+    <string name="install_details_download">%1$s / %2$s · %3$s/s</string>
+    <string name="install_details_download_unknown_total">%1$s · %2$s/s</string>
+    <string name="install_details_no_log">No log output yet</string>
+    <string name="file_actions">File actions</string>
+    <string name="file_action_share">Share</string>
+    <string name="file_action_save">Save to device</string>
+    <string name="file_delete_title">Delete %1$s?</string>
+    <string name="file_delete_message">The file is removed from this folder. This can\'t be undone.</string>
+    <string name="file_saved">File saved</string>
+    <string name="file_save_failed">Could not save the file</string>
+    <string name="file_share_failed">Could not share the file</string>
+    <string name="file_unavailable">This file can\'t be shared or saved</string>
+    <string name="agent_remove_button">Remove %1$s</string>
+    <string name="agent_removing">Removing %1$s…</string>
+    <string name="agent_remove_title">Remove %1$s?</string>
+    <string name="agent_remove_message_keeps_sign_in">%1$s is removed from this device. Its sign-in and chats are kept, so installing it again picks up where you left off.</string>
+    <string name="agent_remove_message_antigravity">Antigravity and its Linux environment are removed from this device, including its sign-in. Files in your workspaces are kept.</string>
+    <string name="agent_remove_confirm">Remove</string>
+    <string name="agent_remove_failed">Could not remove it: %1$s</string>
+    <string name="diagnostics_section_device">Device</string>
+    <string name="diagnostics_model">Model</string>
+    <string name="diagnostics_android">Android</string>
+    <string name="diagnostics_share_button">Share Diagnostics</string>
+    <string name="diagnostics_share_subject">AndCode diagnostics</string>
 </resources>

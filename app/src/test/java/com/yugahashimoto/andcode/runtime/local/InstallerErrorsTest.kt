@@ -186,6 +186,7 @@ class InstallerErrorsTest {
             mapOf(
                 "values" to "en",
                 "values-ar" to "ar",
+                "values-bn" to "bn",
                 "values-es" to "es",
                 "values-fr" to "fr",
                 "values-ja" to "ja",

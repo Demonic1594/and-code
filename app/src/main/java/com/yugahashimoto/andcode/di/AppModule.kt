@@ -47,7 +47,7 @@ val appModule =
 
         single { appFrom(androidContext()).voskModels }
 
-        single { OkHttpClient() }
+        single<OkHttpClient> { appFrom(androidContext()).httpClient }
 
         single { appFrom(androidContext()).accessCoordinator }
 

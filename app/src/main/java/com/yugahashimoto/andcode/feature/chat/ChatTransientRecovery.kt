@@ -46,21 +46,32 @@ internal class ChatTransientRecovery(
     }
 
     /**
+     * Starts the reconnect loop again after it gave up ([ChatUiState.reconnectStalled]). For the
+     * on-device runtime the first health probe also starts the server if it is down.
+     */
+    fun retry() {
+        if (!stillDisconnected()) return
+        scheduleTransientRecovery(initialDelayMs = 0L)
+    }
+
+    /**
      * Keeps probing the runtime until it is reachable again. The previous implementation ran a
      * single health check five seconds after the failure and then stopped, so a runtime that came
      * back any later was never noticed: the "reconnecting" card stayed up forever even though no
-     * reconnection was happening.
+     * reconnection was happening. After [TRANSIENT_RECOVERY_MAX_ATTEMPTS] failed probes it stops and
+     * sets [ChatUiState.reconnectStalled], so the card can offer [retry] instead.
      */
-    fun scheduleTransientRecovery() {
+    fun scheduleTransientRecovery(initialDelayMs: Long = TRANSIENT_RECOVERY_DELAY_MS) {
         if (recoveringTransiently) return
         recoveringTransiently = true
+        uiState.update { it.copy(reconnectStalled = false) }
         scope.launch {
             try {
-                delay(TRANSIENT_RECOVERY_DELAY_MS)
+                delay(initialDelayMs)
                 val currentBackend = backend ?: return@launch
                 if (!stillDisconnected()) return@launch
                 var backoffMs = TRANSIENT_RECOVERY_RETRY_DELAY_MS
-                repeat(TRANSIENT_RECOVERY_MAX_ATTEMPTS) {
+                repeat(TRANSIENT_RECOVERY_MAX_ATTEMPTS) { attempt ->
                     val recovered =
                         runCatching { currentBackend.health() }.getOrNull()?.healthy == true &&
                             restoreConnection(currentBackend)
@@ -68,6 +79,11 @@ internal class ChatTransientRecovery(
                     // A successful stream reconnect (ServerConnected), a fresh send, or a non
                     // transient error superseding the failure all mean the recovery is over.
                     if (!stillDisconnected()) return@launch
+                    if (attempt == TRANSIENT_RECOVERY_MAX_ATTEMPTS - 1) {
+                        // Out of attempts: say so rather than leave the spinner up for good.
+                        uiState.update { it.copy(reconnectStalled = true) }
+                        return@launch
+                    }
                     delay(backoffMs)
                     backoffMs = (backoffMs * 2).coerceAtMost(TRANSIENT_RECOVERY_MAX_BACKOFF_MS)
                 }

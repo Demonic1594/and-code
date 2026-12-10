@@ -42,6 +42,8 @@ internal class ChatSentTurn(
     private val onSessionAborted: (String) -> Unit,
     private val onSessionCreated: () -> Unit,
     private val reportError: (Throwable) -> Unit,
+    /** Bubbles of a session's prompts the runtime has not recorded yet; see [ChatUndeliveredPrompts]. */
+    private val unrecordedPromptIds: (sessionId: String) -> Set<String> = { emptySet() },
 ) {
     /**
      * Bumped every time this chat dispatches a turn (send, slash command, drained queue entry).
@@ -169,6 +171,7 @@ internal class ChatSentTurn(
                         uiState.value.messages,
                         previewsByFilename,
                         retainIds,
+                        retainUserIds = unrecordedPromptIds(targetSessionId),
                     )
                 if (uiMessages.isNotEmpty() && uiMessages != uiState.value.messages) {
                     uiState.update { it.copy(messages = uiMessages) }
@@ -214,6 +217,7 @@ internal class ChatSentTurn(
                 val retainedIds = streamCache.streamedIds
                 streamCache.clearStreamed()
                 streamCache.nextTranscript()
+                val retainUserIds = unrecordedPromptIds(targetSessionId)
                 uiState.update {
                     it.copy(
                         // Re-attach the in-memory previews the same way the polling loop does:
@@ -226,6 +230,7 @@ internal class ChatSentTurn(
                                 it.messages,
                                 previewsByFilename,
                                 retainedIds,
+                                retainUserIds,
                             ),
                         isRunning = false,
                         isThinking = false,

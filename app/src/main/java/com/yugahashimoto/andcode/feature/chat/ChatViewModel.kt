@@ -211,6 +211,11 @@ class ChatViewModel(
     private val restorePoints =
         RestorePoints(viewModelScope, _uiState, turnSnapshots, restoreFailedMessage, restoreRefusedMessage) { heldPrompts.drainHeld() }
 
+    private val undelivered = ChatUndeliveredPrompts(_uiState, isOfflinePlaceholder = restorePoints::isOfflinePlaceholder)
+
+    /** Guards against a double tap on Fork creating two sessions while the first is in flight. */
+    private var isForking = false
+
     private val rewind =
         ChatRewind(
             backend = backend,
@@ -258,6 +263,7 @@ class ChatViewModel(
                 onSessionCreated()
                 heldPrompts.drain()
             },
+            unrecordedPromptIds = undelivered::pendingIds,
         )
 
     // Typed explicitly: the restore points' callback drains it and its restoreInFlight reads them, a
@@ -288,6 +294,7 @@ class ChatViewModel(
                 // a held prompt does not go out under the model of the chat just left.
                 if (_uiState.value.isConnected && !_uiState.value.isRunning) heldPrompts.drainHeld()
             },
+            undelivered = undelivered,
         )
 
     private var eventJob: Job? = null
@@ -309,6 +316,7 @@ class ChatViewModel(
             now = now,
             isInlineSubagent = { subagentView.isInline },
             refreshPendingQuestions = { questions.refreshPendingQuestions(it) },
+            unrecordedPromptIds = undelivered::pendingIds,
         )
 
     private val sentTurn =
@@ -322,6 +330,7 @@ class ChatViewModel(
             onSessionAborted = onSessionAborted,
             onSessionCreated = onSessionCreated,
             reportError = { reportError(it) },
+            unrecordedPromptIds = undelivered::pendingIds,
         )
 
     init {
@@ -686,6 +695,8 @@ class ChatViewModel(
         parent: ParentSessionRef? = null,
         directory: String? = null,
         readOnly: Boolean = false,
+        /** Put in the composer once the chat is open, as a fork's context carried over. */
+        initialDraft: String? = null,
     ) {
         val currentBackend = backend ?: return
         // A blank id is not a session: loading it would ask the runtime for `session//message` and
@@ -716,7 +727,20 @@ class ChatViewModel(
         // offered again rather than staying suppressed by a stale dismissal.
         questions.forgetDismissals()
         pullRequestBadges.forgetDismissals()
-        _uiState.update { it.openingChat(sessionId, title, parent, directory, readOnly, switchingSession, alreadyRunning) }
+        _uiState.update {
+            it.openingChat(
+                sessionId,
+                title,
+                parent,
+                directory,
+                readOnly,
+                switchingSession,
+                alreadyRunning,
+                // Prompts sent here but not recorded yet would otherwise read as swallowed.
+                unrecordedBubbles = undelivered.bubbles(sessionId),
+                initialDraft = initialDraft,
+            )
+        }
         if (alreadyRunning) runWatch.recordProgress()
         if (parent == null) subagentView.resolveParentSession(sessionId)
         rewind.refreshRewind(sessionId)
@@ -906,19 +930,38 @@ class ChatViewModel(
     /**
      * Forks the active session into a new chat that ends with [messageId], and opens it.
      *
-     * Gated on [com.yugahashimoto.andcode.runtime.RuntimeCapabilities.forkSessions] and an idle,
-     * writable session so the user cannot fork mid-turn or out of a read-only subagent view.
+     * Backends with [com.yugahashimoto.andcode.runtime.RuntimeCapabilities.forkSessions] (OpenCode)
+     * perform a native server-side fork. Other agents (Claude Code, Codex, Antigravity) create a new
+     * session in the same workspace and pre-fill the composer with the transcript up to [messageId],
+     * so the user can carry on from there. Only from an idle, writable session, so the user cannot
+     * fork mid-turn or out of a read-only subagent view. [labels] word the new chat's title and that
+     * draft in the language the app shows.
      */
-    fun forkSessionAt(messageId: String) {
+    fun forkSessionAt(
+        messageId: String,
+        labels: ForkPromptLabels = ForkPromptLabels.English,
+    ) {
         val currentBackend = backend ?: return
         val sessionId = _uiState.value.sessionId ?: return
-        if (_uiState.value.isRunning || _uiState.value.isReadOnly) return
-        if ((currentBackend as? RuntimeTarget)?.capabilities?.forkSessions != true) return
-        val boundary = forkBoundaryAfter(_uiState.value.messages, messageId)
+        if (_uiState.value.isRunning || _uiState.value.isReadOnly || isForking) return
+        val nativeFork = (currentBackend as? RuntimeTarget)?.capabilities?.forkSessions == true
+        val snapshotMessages = _uiState.value.messages
         val generation = _uiState.value.chatGeneration
+        val currentTitle = _uiState.value.sessionTitle
+        val currentDirectory = _uiState.value.sessionDirectory ?: _uiState.value.selectedWorkspacePath
+        isForking = true
         viewModelScope.launch {
-            runCatching { currentBackend.forkSession(sessionId, boundary) }
-                .onSuccess { forked ->
+            try {
+                runCatching {
+                    if (nativeFork) {
+                        currentBackend.forkSession(sessionId, forkBoundaryAfter(snapshotMessages, messageId)) to null
+                    } else {
+                        val contextPrompt = buildForkContextPrompt(snapshotMessages, messageId.takeIf { it.isNotBlank() }, labels)
+                        val created =
+                            currentBackend.createSession(title = formatForkedTitle(currentTitle, labels), directory = currentDirectory)
+                        created to contextPrompt.takeIf(String::isNotBlank)
+                    }
+                }.onSuccess { (forked, draft) ->
                     onSessionCreated()
                     // The user may have opened another chat while the fork was in flight; the new
                     // chat still appears in the list, but it must not replace what they are reading.
@@ -927,12 +970,15 @@ class ChatViewModel(
                         sessionId = forked.id,
                         title = forked.title.orEmpty(),
                         directory = forked.directory,
+                        initialDraft = draft,
                     )
-                }
-                .onFailure { error ->
+                }.onFailure { error ->
                     if (error is CancellationException) throw error
                     reportError(error)
                 }
+            } finally {
+                isForking = false
+            }
         }
     }
 
@@ -1182,6 +1228,10 @@ class ChatViewModel(
             )
         }
         val runGenerationAtSend = sentTurn.startTurn()
+        // A prompt sent into a turn that is still running may be held by the runtime until that
+        // turn ends (see [ChatUndeliveredPrompts]). Other sends are recorded straight away and need
+        // no help, so only these are noted, before any reload under way can erase the bubble.
+        if (interrupting) _uiState.value.sessionId?.let { undelivered.track(it, userMessage.id) }
 
         // Which chat asked, captured here because the coroutine below does not begin until the
         // dispatcher runs it - long enough for another chat to have been started. See
@@ -1248,7 +1298,10 @@ class ChatViewModel(
                     clearDraft(targetSessionId)
                 }
                 sentTurn.followTurn(currentBackend, targetSessionId, messageIdsBeforeSend, runGenerationAtSend, pendingPreviewsByFilename)
-            }.onFailure { error -> sentTurn.failSend(error, capturedSessionId, draftGeneration) }
+            }.onFailure { error ->
+                undelivered.forget(userMessage.id)
+                sentTurn.failSend(error, capturedSessionId, draftGeneration)
+            }
         }
     }
 
@@ -1340,6 +1393,8 @@ class ChatViewModel(
             )
         }
         val runGenerationAtSend = sentTurn.startTurn()
+        // As in sendMessage: a command sent into a running turn may wait in the runtime's inbox.
+        if (interrupting) _uiState.value.sessionId?.let { undelivered.track(it, userMessage.id) }
 
         // As in sendMessage - which chat asked, so a preset is not applied to a different one.
         val draftGeneration = _uiState.value.chatGeneration
@@ -1379,7 +1434,10 @@ class ChatViewModel(
                 sentTurn.refreshTitleAfterSend(currentBackend, targetSessionId)
                 if (usesComposer) clearDraft(targetSessionId)
                 sentTurn.followTurn(currentBackend, targetSessionId, messageIdsBeforeSend, runGenerationAtSend)
-            }.onFailure { error -> sentTurn.failSend(error, capturedSessionId, draftGeneration) }
+            }.onFailure { error ->
+                undelivered.forget(userMessage.id)
+                sentTurn.failSend(error, capturedSessionId, draftGeneration)
+            }
         }
     }
 
@@ -1458,7 +1516,7 @@ class ChatViewModel(
         }
         when (event) {
             OpenCodeEvent.ServerConnected -> {
-                _uiState.update { it.copy(isConnected = true, error = null) }
+                _uiState.update { it.copy(isConnected = true, error = null, reconnectStalled = false) }
                 runWatch.resyncOpenChat()
                 heldPrompts.drainOffline()
             }
@@ -1655,6 +1713,12 @@ class ChatViewModel(
         super.onCleared()
     }
 
+    /**
+     * Starts the reconnect loop again after it gave up ([ChatUiState.reconnectStalled]); the
+     * error card's retry button calls this.
+     */
+    fun retryReconnect() = transientRecovery.retry()
+
     private fun reportError(throwable: Throwable) = transientRecovery.reportError(throwable)
 
     private fun reportError(message: String?) = transientRecovery.reportError(message)
@@ -1678,13 +1742,16 @@ class ChatViewModel(
                         // content through the merge either way.
                         if (!_uiState.value.isRunning) streamCache.clearStreamed()
                         streamCache.nextTranscript()
+                        val retainUserIds = undelivered.pendingIds(session)
                         _uiState.update {
+                            if (it.sessionId != session) return@update it
                             it.copy(
                                 messages =
                                     mergeReloadedMessages(
                                         messages.mapNotNull(streamCache::toUiMessage),
                                         it.messages,
                                         retainIds = retainedIds,
+                                        retainUserIds = retainUserIds,
                                     ),
                             )
                         }
@@ -1694,7 +1761,7 @@ class ChatViewModel(
                 true
             }
         if (refreshed) {
-            _uiState.update { it.copy(error = null, isConnected = true) }
+            _uiState.update { it.copy(error = null, isConnected = true, reconnectStalled = false) }
             heldPrompts.drainOffline()
         }
         return refreshed

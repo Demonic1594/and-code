@@ -71,12 +71,18 @@ private fun ChatMessage.withSendTargetOf(previous: ChatMessage?): ChatMessage =
  * output at all; reloading wholesale dropped the bubble the user had been reading, so anything
  * listed here survives until the transcript produces its own copy under the same id (which then
  * wins, keeping the two from doubling up).
+ *
+ * [retainUserIds] names the user's bubbles for prompts the runtime accepted but has not recorded yet
+ * (see [ChatUndeliveredPrompts]). Matched by id rather than text, so a prompt that repeats an earlier
+ * one ("continue") or carries only an image is kept too. A bubble the transcript's own copy has
+ * replaced is not kept twice.
  */
 internal fun mergeReloadedMessages(
     reloaded: List<ChatMessage>,
     existing: List<ChatMessage>,
     previewsByFilename: Map<String, Bitmap> = emptyMap(),
     retainIds: Set<String> = emptySet(),
+    retainUserIds: Set<String> = emptySet(),
 ): List<ChatMessage> {
     // Nothing persisted yet means nothing to reconcile against: keeping what is on screen is both
     // correct and what callers did with an empty result before this could ever retain anything.
@@ -132,7 +138,38 @@ internal fun mergeReloadedMessages(
                 }
             }
     }
+    retainUnrecordedUserBubbles(merged, existing, reloaded, usedExisting, retainUserIds)
     return merged
+}
+
+/**
+ * Puts back the user bubbles in [retainUserIds] that the reload left out: prompts sent but not
+ * recorded yet. A bubble the reload matched to its own copy ([usedExisting]) is not kept again.
+ */
+private fun retainUnrecordedUserBubbles(
+    merged: MutableList<ChatMessage>,
+    existing: List<ChatMessage>,
+    reloaded: List<ChatMessage>,
+    usedExisting: Set<Int>,
+    retainUserIds: Set<String>,
+) {
+    if (retainUserIds.isEmpty()) return
+    val reloadedIds = reloaded.mapTo(mutableSetOf()) { it.id }
+    existing
+        .withIndex()
+        .filter { (index, message) ->
+            message.isUser && message.id in retainUserIds && index !in usedExisting && message.id !in reloadedIds
+        }
+        .forEach { (_, message) ->
+            // Sent before the reply it is sitting behind finished, so it keeps that place rather
+            // than jumping to the bottom of a timeline it did not take part in yet.
+            val index = merged.indexOfFirst { it.timestamp > message.timestamp }
+            if (index >= 0) {
+                merged.add(index, message)
+            } else {
+                merged.add(message)
+            }
+        }
 }
 
 internal const val MAX_TOOL_OUTPUT_CHARS = 4000

@@ -17,7 +17,7 @@ AndCode es una app Android nativa con GUI que lleva los agentes de programación
 
 [Releases](https://github.com/yuga-hashimoto/and-code/releases/latest)
 
-[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md)
+[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md)
 
 > [!IMPORTANT]
 > AndCode es una interfaz gráfica independiente y local-first que instala o inicia herramientas de línea de comandos de terceros compatibles en el propio dispositivo Android del usuario. AndCode no proporciona ni revende los servicios de IA subyacentes, suscripciones, acceso a modelos ni derechos de cuenta. La autenticación, el acceso a modelos, la inferencia y la comunicación con los proveedores los gestiona la CLI oficial correspondiente o el proveedor configurado por el usuario. AndCode no está afiliado, respaldado, patrocinado ni soportado oficialmente por OpenCode, Anthropic, Google ni OpenAI. Consulta [Legal y software de terceros](#legal-y-software-de-terceros) más abajo.
@@ -210,7 +210,7 @@ Versiones fijadas (actualizables mediante releases de la app sin cambios en el a
 
 - Alpine Linux 3.24.1
 - OpenCode 1.19.6
-- Google Antigravity CLI 1.5.25 (rootfs de Debian Bookworm)
+- Google Antigravity CLI 1.5.27 (rootfs de Debian Bookworm)
 - Arquitecturas: arm64-v8a, x86_64
 
 ## Handoff (cambio de runtime a mitad de conversación)

@@ -424,6 +424,7 @@ fun NavGraphBuilder.settingsNavGraph(
             onBack = { navController.popBackStack() },
             importTerminalSessionsEnabled = preferences().claudeImportTerminalSessionsEnabled,
             onToggleImportTerminalSessions = appPreferences::setClaudeImportTerminalSessionsEnabled,
+            onRemove = claudeActions.onRemove,
         )
     }
 
@@ -502,6 +503,7 @@ fun NavGraphBuilder.settingsNavGraph(
             },
             onOpenProjectInstructions = { onOpenProjectInstructions(LocalAgent.ANTIGRAVITY) },
             onBack = { navController.popBackStack() },
+            onRemove = antigravityActions.onRemove,
         )
     }
 
@@ -537,6 +539,7 @@ fun NavGraphBuilder.settingsNavGraph(
             onOpenMcp = { navController.navigate(ROUTE_SETTINGS_MCP_CODEX) },
             onOpenProjectInstructions = { onOpenProjectInstructions(LocalAgent.CODEX) },
             onBack = { navController.popBackStack() },
+            onRemove = app.codexController::uninstall,
         )
     }
 
@@ -768,6 +771,8 @@ data class ClaudeSettingsActions(
     val onSetCheck: (com.yugahashimoto.andcode.runtime.local.ClaudeChecks.Kind, String) -> Unit = { _, _ -> },
     /** Re-reads install and sign-in state; run when the page opens. */
     val onRefresh: () -> Unit = {},
+    /** Removes Claude Code from the device. */
+    val onRemove: () -> Unit = {},
 )
 
 /** Antigravity actions the settings graph forwards to its agent screen. */
@@ -779,4 +784,6 @@ data class AntigravitySettingsActions(
     val onSubmitCode: (String) -> Unit,
     val onCancelSignIn: () -> Unit,
     val onSignOut: () -> Unit,
+    /** Removes Antigravity and its Linux environment from the device. */
+    val onRemove: () -> Unit = {},
 )

@@ -285,6 +285,12 @@ data class ChatUiState(
     val sideQuestion: SideQuestion? = null,
     val error: String? = null,
     /**
+     * True once the automatic reconnect attempts for a transient [error] have all failed. The card
+     * then stops claiming it is reconnecting and offers a manual retry instead: before this, the
+     * spinner stayed up forever after the loop had quietly given up.
+     */
+    val reconnectStalled: Boolean = false,
+    /**
      * Set by [ChatViewModel.editLastUserMessage] to the text of the message it just removed, so the
      * composer can drop it back into the input for editing. One-shot: the screen clears it with
      * [ChatViewModel.consumeEditDraft] once it has copied the text into its own input state, the

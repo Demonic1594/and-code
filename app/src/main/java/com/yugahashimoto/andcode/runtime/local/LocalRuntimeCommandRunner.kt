@@ -55,6 +55,13 @@ class LocalRuntimeCommandRunner(
      * ones by default, which is what a diagnostic needs (its error is at the end), or the first ones
      * when [keepStart] is set, which is what anything parsed needs (a listing cut from the front
      * starts mid-record and is misread). The result says when output was cut.
+     *
+     * [workspaceDirectory] (the host directory the agents see at `/workspace`) defaults to the one
+     * this runner was built with; pass one when the command reads or writes agent-visible paths and
+     * the runner has none.
+     *
+     * Calls are serialized on this instance, which matters for adb: each shell owns the adb server
+     * it starts, so two overlapping shells could have one kill the server the other is using.
      */
     @Synchronized
     fun runShell(
@@ -62,6 +69,7 @@ class LocalRuntimeCommandRunner(
         timeoutSeconds: Long = this.timeoutSeconds,
         maxOutputCharacters: Int = this.maxOutputCharacters,
         keepStart: Boolean = false,
+        workspaceDirectory: File? = this.workspaceDirectory,
     ): LocalRuntimeCommandResult {
         require(timeoutSeconds > 0L)
         require(maxOutputCharacters > 0)
@@ -80,15 +88,7 @@ class LocalRuntimeCommandRunner(
             val prootTmp = File(runtimeDirectory, "proot-tmp").apply { mkdirs() }
             val outputFile = File.createTempFile("diagnostic-", ".log", File(runtimeDirectory, "logs").apply { mkdirs() })
             try {
-                val command =
-                    prootCommandPrefix(runtime.commandSuite, runtime.rootfs, workspaceDirectory?.takeIf { it.isDirectory }) +
-                        listOf(
-                            "-w",
-                            "/root",
-                            "/bin/sh",
-                            "-lc",
-                            commandText,
-                        )
+                val command = shellCommand(runtime, commandText, workspaceDirectory?.takeIf { it.isDirectory })
                 val process =
                     ProcessBuilder(command)
                         .redirectErrorStream(true)
@@ -116,6 +116,20 @@ class LocalRuntimeCommandRunner(
             }
         }
     }
+
+    internal fun shellCommand(
+        runtime: LocalRuntimeInstaller.InstalledRuntime,
+        commandText: String,
+        workspaceDirectory: File? = null,
+    ): List<String> =
+        prootCommandPrefix(runtime.commandSuite, runtime.rootfs, workspaceDirectory) +
+            listOf(
+                "-w",
+                "/root",
+                "/bin/sh",
+                "-lc",
+                commandText,
+            )
 
     /**
      * Reads only the last [maxOutputCharacters] of the output file. Reading the whole file first -

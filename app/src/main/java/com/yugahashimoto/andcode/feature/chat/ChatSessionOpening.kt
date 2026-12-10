@@ -22,6 +22,10 @@ internal fun ChatUiState.openingChat(
     readOnly: Boolean,
     switchingSession: Boolean,
     alreadyRunning: Boolean,
+    /** The chat's prompts sent but not recorded yet, back on screen until the transcript has them. */
+    unrecordedBubbles: List<ChatMessage> = emptyList(),
+    /** Put in the composer in place of what it holds, as a fork's context does. */
+    initialDraft: String? = null,
 ): ChatUiState {
     val state = this
     return copy(
@@ -31,7 +35,9 @@ internal fun ChatUiState.openingChat(
         parentSession = parent,
         isReadOnly = readOnly,
         isLoadingHistory = true,
-        messages = emptyList(),
+        messages = unrecordedBubbles,
+        editDraft = initialDraft ?: if (switchingSession) null else state.editDraft,
+        editDraftJoinsInput = if (initialDraft != null || switchingSession) false else state.editDraftJoinsInput,
         permissions = emptyList(),
         pendingQuestions = emptyList(),
         sessionDirectory = directory?.takeIf { dir -> dir.isNotBlank() },
@@ -101,6 +107,8 @@ internal class ChatHistory(
     private val streamCache: ChatStreamCache,
     /** Runs once a load is on screen, while the chat it was loaded for is still the one open. */
     private val onLoaded: (sessionId: String) -> Unit,
+    /** Prompts sent but not recorded yet, whose bubbles [openingChat] put back on screen. */
+    private val undelivered: ChatUndeliveredPrompts? = null,
 ) {
     /**
      * Reads [sessionId]'s transcript and shows it, selecting the model its last reply used.
@@ -118,13 +126,22 @@ internal class ChatHistory(
                     val selectedModel =
                         messages.asReversed()
                             .firstNotNullOfOrNull { it.info.effectiveModel }
+                    val reloaded = messages.mapNotNull(streamCache::toUiMessage)
+                    // Restored bubbles of prompts recorded meanwhile are left out of the merge.
+                    undelivered?.pruneRecordedIn(sessionId, reloaded)
+                    val stillWaitingIds = undelivered?.bubbles(sessionId).orEmpty().mapTo(mutableSetOf()) { it.id }
                     uiState.update { state ->
                         if (state.chatGeneration != generation) {
                             state
                         } else {
+                            // Those still waiting are known not to be in the transcript, so they are
+                            // kept out of the merge, where they could be taken for an earlier message
+                            // with the same text (or an earlier image), and go after it: they were
+                            // sent last.
+                            val (stillWaiting, restored) = state.messages.partition { it.id in stillWaitingIds }
                             state.copy(
                                 isLoadingHistory = false,
-                                messages = mergeReloadedMessages(messages.mapNotNull(streamCache::toUiMessage), state.messages),
+                                messages = mergeReloadedMessages(reloaded, restored) + stillWaiting,
                                 selectedProviderId = selectedModel?.providerId ?: state.selectedProviderId,
                                 selectedModelId = selectedModel?.modelId ?: state.selectedModelId,
                             )

@@ -43,6 +43,14 @@ object CodexInstaller {
     /** Both binaries: an install that predates the code-mode host counts as not installed, so it is redone. */
     fun isInstalledIn(rootfs: File): Boolean = INSTALLED_BINARIES.all { GuestFiles.isRegularFile(rootfs, "$BIN_DIR/$it") }
 
+    /** Removes the installed binaries from [rootfs] (#602); `/root/.codex` (sign-in, history) stays. */
+    fun uninstallFrom(rootfs: File) {
+        // Through GuestFiles: the folders above the binaries are the guest's, and a link planted
+        // there must not turn the removal into a delete of whatever it points at.
+        val removed = INSTALLED_BINARIES.map { name -> GuestFiles.deleteTree(rootfs, "$BIN_DIR/$name") }
+        check(removed.all { it }) { "Could not remove the Codex binaries" }
+    }
+
     /**
      * Downloads the release for [abi], verifies it against the npm registry's own recorded SHA-512
      * integrity, and installs the extracted [INSTALLED_BINARIES] into [rootfs].
@@ -54,6 +62,7 @@ object CodexInstaller {
         accessCoordinator: LocalRuntimeAccessCoordinator,
         httpClient: OkHttpClient = OkHttpClient(),
         releaseClient: CodexReleaseClient = CodexReleaseClient(httpClient),
+        onBytes: (done: Long, total: Long?) -> Unit = { _, _ -> },
     ): String =
         withContext(Dispatchers.IO) {
             val targetTriple = TARGET_TRIPLE_BY_ABI[abi] ?: throw InstallerErrors.Codex.unsupportedAbi(abi)
@@ -68,7 +77,7 @@ object CodexInstaller {
                 // Alpine rootfs holds (ClaudeCodeInstaller's package install, LocalRuntimeInstaller's
                 // environment activation) so a concurrent base-runtime update cannot swap or remove
                 // `environment/rootfs` out from under this extraction.
-                downloadTo(httpClient, release.tarballUrl, downloadFile)
+                downloadTo(httpClient, release.tarballUrl, downloadFile, onBytes)
                 verifySha512(downloadFile, release.integrity)
 
                 accessCoordinator.write {
@@ -87,13 +96,32 @@ object CodexInstaller {
         httpClient: OkHttpClient,
         url: String,
         destination: File,
+        onBytes: (Long, Long?) -> Unit,
     ) {
         val request = Request.Builder().url(url).header("User-Agent", "AndCode").get().build()
         httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw InstallerErrors.Codex.downloadHttp(response.code)
             val body = response.body ?: throw InstallerErrors.Codex.downloadEmpty()
-            body.byteStream().use { input ->
-                FileOutputStream(destination).use { output -> input.copyTo(output) }
+            val total = body.contentLength().takeIf { it > 0L }
+            FileOutputStream(destination).use { output -> copyReporting(body.byteStream(), output, total, onBytes) }
+        }
+    }
+
+    private fun copyReporting(
+        input: java.io.InputStream,
+        output: java.io.OutputStream,
+        total: Long?,
+        onBytes: (Long, Long?) -> Unit,
+    ) {
+        val buffer = ByteArray(64 * 1024)
+        var done = 0L
+        input.use {
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                output.write(buffer, 0, count)
+                done += count
+                onBytes(done, total)
             }
         }
     }
@@ -141,10 +169,18 @@ object CodexInstaller {
             TarArchiveInputStream(gzip).use { tar ->
                 var entry = tar.nextEntry
                 while (entry != null && pending.isNotEmpty()) {
-                    val name = entry.name.removePrefix(prefix)
-                    if (entry.isFile && entry.name.startsWith(prefix) && name in pending) {
-                        GuestFiles.write(rootfs, "$BIN_DIR/$name", GuestFiles.EXECUTABLE) { output -> tar.copyTo(output) }
-                        pending -= name
+                    val entryName = entry.name
+                    // The written name is the expected one from [pending], never the archive's own,
+                    // so an entry cannot steer the path (GuestFiles.write refuses links on the way).
+                    val matchedName =
+                        if (entry.isFile && entryName.startsWith(prefix)) {
+                            pending.firstOrNull { it == entryName.removePrefix(prefix) }
+                        } else {
+                            null
+                        }
+                    if (matchedName != null) {
+                        GuestFiles.write(rootfs, "$BIN_DIR/$matchedName", GuestFiles.EXECUTABLE) { output -> tar.copyTo(output) }
+                        pending -= matchedName
                     }
                     entry = tar.nextEntry
                 }

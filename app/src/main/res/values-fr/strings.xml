@@ -25,6 +25,8 @@
     <string name="stop_run">Arrêter</string>
     <string name="thinking">Réflexion…</string>
     <string name="chat_reconnecting">La connexion à l’environnement a été interrompue. Reconnexion…</string>
+    <string name="chat_reconnect_stalled">Impossible de se reconnecter à l’environnement.</string>
+    <string name="chat_reconnect_retry">Réessayer</string>
     <string name="chat_welcome_title">Sur quoi travaille-t-on ?</string>
     <string name="chat_welcome_subtitle">Posez une question sur le code, corrigez un bug ou commencez quelque chose de nouveau.</string>
     <string name="chat_suggest_explain">Explique comment ce projet est structuré</string>
@@ -632,6 +634,7 @@
     <string name="language_french">Français</string>
     <string name="language_portuguese">Português (Brasil)</string>
     <string name="language_arabic">العربية</string>
+    <string name="language_bengali">বাংলা</string>
     <string name="ui_font_size_row">Taille de police de l\'interface</string>
     <string name="code_font_size_row">Taille de police du code</string>
     <string name="section_chat_settings">Discussion</string>
@@ -727,6 +730,13 @@
     <string name="mcp_command_hint">Commande (serveur local)</string>
     <string name="mcp_url_hint">URL (serveur distant)</string>
     <string name="mcp_add_help">Saisissez une commande pour un serveur local ou une URL pour un serveur distant.</string>
+    <string name="mcp_edit_server">Modifier</string>
+    <string name="mcp_edit_title">Modifier le serveur</string>
+    <string name="mcp_save_server">Enregistrer</string>
+    <string name="mcp_headers_hint">En-têtes (un par ligne, Nom : valeur)</string>
+    <string name="mcp_invalid_header">Chaque en-tête doit avoir un nom et une valeur, comme Authorization: Bearer abc123. Vérifiez cette ligne : %1$s</string>
+    <string name="mcp_remove_confirm_title">Supprimer %1$s ?</string>
+    <string name="mcp_remove_confirm_body">AndCode le supprime des paramètres d\'OpenCode : il ne reviendra pas après un redémarrage.</string>
     <string name="mcp_settings_row">Serveurs MCP</string>
     <string name="mcp_missing_program">« %1$s » n’est pas installé dans l’environnement Linux, ce serveur ne peut donc pas démarrer.</string>
     <string name="mcp_missing_node">« %1$s » nécessite Node.js, qui n’est pas installé dans l’environnement Linux : ce serveur ne peut donc pas démarrer. Installez-le depuis le terminal : apt install nodejs npm</string>
@@ -971,6 +981,11 @@
     <string name="action_copied">Copié</string>
     <string name="tool_copy_block">Copier %1$s</string>
     <string name="action_fork_session">Dupliquer la session</string>
+    <string name="chat_fork_prompt_intro">Suite d\'une conversation dupliquée.</string>
+    <string name="chat_fork_prompt_user">Utilisateur</string>
+    <string name="chat_fork_prompt_assistant">Assistant</string>
+    <string name="chat_fork_prompt_next_request">Demande suivante :</string>
+    <string name="chat_forked_title">%1$s (copie)</string>
     <string name="attachment_binary_not_readable">Le modèle ne peut pas lire ces fichiers binaires, ils n’ont donc pas été joints : %1$s</string>
     <string name="queued_messages_header">En file (%1$d)</string>
     <string name="queued_messages_more">+%1$d de plus</string>
@@ -2197,4 +2212,31 @@
         <item quantity="one">%1$d outil</item>
         <item quantity="other">%1$d outils</item>
     </plurals>
+    <string name="install_details_show">Afficher les détails</string>
+    <string name="install_details_hide">Masquer les détails</string>
+    <string name="install_details_package">Paquet %1$d / %2$d</string>
+    <string name="install_details_download">%1$s / %2$s · %3$s/s</string>
+    <string name="install_details_download_unknown_total">%1$s · %2$s/s</string>
+    <string name="install_details_no_log">Aucune sortie de journal pour le moment</string>
+    <string name="file_actions">Actions sur le fichier</string>
+    <string name="file_action_share">Partager</string>
+    <string name="file_action_save">Enregistrer sur l\'appareil</string>
+    <string name="file_delete_title">Supprimer %1$s ?</string>
+    <string name="file_delete_message">Le fichier est supprimé de ce dossier. Cette action est irréversible.</string>
+    <string name="file_saved">Fichier enregistré</string>
+    <string name="file_save_failed">Impossible d\'enregistrer le fichier</string>
+    <string name="file_share_failed">Impossible de partager le fichier</string>
+    <string name="file_unavailable">Ce fichier ne peut être ni partagé ni enregistré</string>
+    <string name="agent_remove_button">Supprimer %1$s</string>
+    <string name="agent_removing">Suppression de %1$s…</string>
+    <string name="agent_remove_title">Supprimer %1$s ?</string>
+    <string name="agent_remove_message_keeps_sign_in">%1$s est supprimé de cet appareil. Sa connexion et ses discussions sont conservées : en le réinstallant, vous reprenez là où vous en étiez.</string>
+    <string name="agent_remove_message_antigravity">Antigravity et son environnement Linux sont supprimés de cet appareil, y compris sa connexion. Les fichiers de vos espaces de travail sont conservés.</string>
+    <string name="agent_remove_confirm">Supprimer</string>
+    <string name="agent_remove_failed">Suppression impossible : %1$s</string>
+    <string name="diagnostics_section_device">Appareil</string>
+    <string name="diagnostics_model">Modèle</string>
+    <string name="diagnostics_android">Android</string>
+    <string name="diagnostics_share_button">Partager les diagnostics</string>
+    <string name="diagnostics_share_subject">Diagnostics AndCode</string>
 </resources>

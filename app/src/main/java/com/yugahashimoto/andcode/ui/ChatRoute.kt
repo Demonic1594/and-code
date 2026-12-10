@@ -31,6 +31,7 @@ import com.yugahashimoto.andcode.feature.chat.QueuedPromptActions
 import com.yugahashimoto.andcode.feature.chat.SessionToolsActions
 import com.yugahashimoto.andcode.feature.chat.SessionToolsUiState
 import com.yugahashimoto.andcode.feature.chat.SubagentInfo
+import com.yugahashimoto.andcode.feature.chat.forkPromptLabels
 import com.yugahashimoto.andcode.feature.git.GitClient
 import com.yugahashimoto.andcode.feature.git.gitHubRepositoryUrl
 import com.yugahashimoto.andcode.feature.settings.SettingsUiState
@@ -341,10 +342,10 @@ internal fun ChatRoute(
                 actions.onStopVoice()
                 chatViewModel.editLastUserMessage()
             },
-            canForkSessions = selectedRuntime?.capabilities?.forkSessions == true,
+            canForkSessions = selectedRuntime != null,
             onForkSession = { messageId ->
                 actions.onStopVoice()
-                chatViewModel.forkSessionAt(messageId)
+                chatViewModel.forkSessionAt(messageId, forkPromptLabels(context))
             },
             onEditDraftConsumed = chatViewModel::consumeEditDraft,
             queueActions =
@@ -367,6 +368,7 @@ internal fun ChatRoute(
             onAllowMcpServer = chatViewModel::allowMcpServer,
             onAbort = chatViewModel::abort,
             onRecheckStall = chatViewModel::checkForStall,
+            onRetryReconnect = chatViewModel::retryReconnect,
             rateLimit = activeRateLimit,
             supportsRateLimits = selectedRuntime?.supportsRateLimits == true,
             canRefreshRateLimits = selectedRuntime?.canRefreshRateLimits == true,

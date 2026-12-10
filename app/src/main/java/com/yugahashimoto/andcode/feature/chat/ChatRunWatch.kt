@@ -68,6 +68,8 @@ internal class ChatRunWatch(
     private val isInlineSubagent: () -> Boolean,
     /** Re-reads a session's open questions. */
     private val refreshPendingQuestions: (sessionId: String) -> Unit,
+    /** Bubbles of a session's prompts the runtime has not recorded yet; see [ChatUndeliveredPrompts]. */
+    private val unrecordedPromptIds: (sessionId: String) -> Set<String> = { emptySet() },
 ) {
     // The fields below are read and written only from the main thread: every writer is either a
     // coroutine on [scope] (the view model's, main-dispatched) or a UI callback, and [checkForStall]
@@ -150,10 +152,11 @@ internal class ChatRunWatch(
         // previous turn while a prompt just sent is still on its way.
         val latestPrompt = uiState.value.messages.lastOrNull { it.isUser }?.text
         val hasLatestPrompt = latestPrompt != null && reloaded.lastOrNull { it.isUser }?.text == latestPrompt
+        val retainUserIds = unrecordedPromptIds(session)
         uiState.update { state ->
             val onScreen = state.messages.associateBy { it.id }
             val merged =
-                mergeReloadedMessages(reloaded, state.messages, retainIds = live)
+                mergeReloadedMessages(reloaded, state.messages, retainIds = live, retainUserIds = retainUserIds)
                     .map { message ->
                         val streamed = onScreen[message.id]?.takeIf { message.id in live }
                         if (streamed == null) message else fresherReply(streamed, message)

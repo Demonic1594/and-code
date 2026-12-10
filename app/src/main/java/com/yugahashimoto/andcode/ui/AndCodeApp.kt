@@ -1515,6 +1515,7 @@ fun AndCodeApp(
                                     onSubmitCode = workspaceViewModel::submitClaudeSignInCode,
                                     onCancelSignIn = workspaceViewModel::cancelClaudeSignIn,
                                     onSignOut = workspaceViewModel::signOutClaude,
+                                    onRemove = workspaceViewModel::uninstallClaudeCode,
                                     // The settings screen edits the default new chats get, so it
                                     // passes no session: handing it the open chat's id would also
                                     // rewrite that chat's own snapshot as a side effect. Per-chat
@@ -1547,6 +1548,7 @@ fun AndCodeApp(
                                     onSubmitCode = app.antigravityController::submitAuthCode,
                                     onCancelSignIn = app.antigravityController::cancelAuth,
                                     onSignOut = app.antigravityController::logout,
+                                    onRemove = app.antigravityController::uninstall,
                                 ),
                             onRequestWakeWordPermission = {
                                 startWakeWordAfterPermission = true

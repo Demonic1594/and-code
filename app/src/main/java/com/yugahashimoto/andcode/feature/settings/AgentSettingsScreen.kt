@@ -115,6 +115,7 @@ fun CodexAgentSettingsScreen(
     onOpenMcp: () -> Unit,
     onOpenProjectInstructions: () -> Unit,
     onBack: () -> Unit,
+    onRemove: () -> Unit = {},
 ) {
     AgentSettingsScaffold(title = stringResource(LocalAgent.CODEX.displayNameRes), onBack = onBack) {
         AgentCardSection {
@@ -136,6 +137,9 @@ fun CodexAgentSettingsScreen(
                     onSignIn = signIn.onOpen,
                     onSignOut = onSignOut,
                 )
+            }
+            if (codex.installed && codex.install !is CodexInstallStatus.Installing) {
+                RemoveAgentSection(LocalAgent.CODEX, codex.removal, onRemove)
             }
         }
         // The same agent-scoped section Claude Code and Antigravity have, so every agent's MCP
@@ -176,6 +180,7 @@ fun AntigravityAgentSettingsScreen(
     onOpenUrl: (String) -> Unit,
     onOpenProjectInstructions: () -> Unit,
     onBack: () -> Unit,
+    onRemove: () -> Unit = {},
 ) {
     AgentSettingsScaffold(title = stringResource(LocalAgent.ANTIGRAVITY.displayNameRes), onBack = onBack) {
         AgentCardSection {
@@ -202,6 +207,9 @@ fun AntigravityAgentSettingsScreen(
                     onOpenUrl = onOpenUrl,
                     showVersion = false,
                 )
+            }
+            if (antigravity.installed && antigravity.install !is AntigravityInstallStatus.Installing) {
+                RemoveAgentSection(LocalAgent.ANTIGRAVITY, antigravity.removal, onRemove)
             }
         }
         SettingsSection(title = stringResource(R.string.settings_agents_section)) {
@@ -235,6 +243,7 @@ fun ClaudeCodeAgentSettingsScreen(
     onOpenChecks: () -> Unit = {},
     importTerminalSessionsEnabled: Boolean = false,
     onToggleImportTerminalSessions: (Boolean) -> Unit = {},
+    onRemove: () -> Unit = {},
 ) {
     AgentSettingsScaffold(title = stringResource(LocalAgent.CLAUDE_CODE.displayNameRes), onBack = onBack) {
         AgentCardSection {
@@ -261,6 +270,9 @@ fun ClaudeCodeAgentSettingsScreen(
                     onOpenUrl = onOpenUrl,
                     showVersion = false,
                 )
+            }
+            if (claude.installed && claude.install !is ClaudeInstallStatus.Installing) {
+                RemoveAgentSection(LocalAgent.CLAUDE_CODE, claude.removal, onRemove)
             }
         }
         SettingsSection(title = stringResource(R.string.settings_agents_section)) {
