@@ -12,8 +12,8 @@ package ID.
 
 | Piece | File | Why |
 |-------|------|-----|
-| Package ID `com.amatsuhara.andcode` | `app/build.gradle.kts` (`forkApplicationId`, set in `androidComponents.onVariants` for the debug build and the fork's release) | Lives side by side with an upstream install (`com.yugahashimoto.andcode`) and keeps its own data, runtime and sign-ins. `defaultConfig` keeps upstream's ID, so upstream's release build and its Firebase config are unchanged. Builds up to v1.2.29 were "AndCode LH", `com.yugahashimoto.andcode.heap`: a separate app that cannot update to this one. |
-| Runtime port offset | `app/build.gradle.kts` (`LOCAL_RUNTIME_PORT_OFFSET`, `1` in `buildTypes.debug`) | Loopback is shared by every app on the device, so two installs both serving OpenCode on `127.0.0.1:4097` collide: the one that starts second reaches the other's server, which rejects its password, and providers and replies never load. A debug build installs its runtime on `4098` instead. The port is recorded when the runtime is installed, so a debug install made before this change keeps `4097` until its runtime is reinstalled. |
+| Package ID `com.amatsuhara.andcode` | `app/build.gradle.kts` (`forkApplicationId`, set in `androidComponents.onVariants` for the debug build and the fork's release) | Lives side by side with an upstream install (`com.yugahashimoto.andcode`) and keeps its own data, runtime and sign-ins. Both are labelled AndCode, in the launcher and in system settings such as accessibility, notification access and the default assistant, so tell them apart by package ID (App info shows it) before granting either one a permission. `defaultConfig` keeps upstream's ID, so upstream's release build and its Firebase config are unchanged. Builds up to v1.2.29 were "AndCode LH", `com.yugahashimoto.andcode.heap`: a separate app that cannot update to this one; a Tasker task that sends `TRIGGER_SCHEDULE` to it needs the new package ID. |
+| Runtime port offset | `app/build.gradle.kts` (`LOCAL_RUNTIME_PORT_OFFSET`, `1` in `buildTypes.debug`, and in `release` with `-Pandcode.lhRelease=true`) | Loopback is shared by every app on the device, so two installs both serving OpenCode on `127.0.0.1:4097` collide: the one that starts second reaches the other's server, which rejects its password, and providers and replies never load. The fork's build installs its runtime on `4098` instead. |
 | Placeholder Firebase config | `app/src/debug/google-services.json` | The google-services Gradle plugin needs a client entry for the exact package name. This file carries a placeholder project with no real keys, so debug builds compile and never report to the upstream Firebase project. |
 | Large heap | `android:largeHeap="true"` in `AndroidManifest.xml` | Upstream adopted this in v1.2.26, so the fork no longer carries its own copy. Listed here so nobody re-adds a duplicate. |
 
@@ -43,7 +43,7 @@ is on `main`, run **Fork release** from the Actions tab. It creates the release 
   upstream's Firebase project. It checks the signature and that the package is
   `com.amatsuhara.andcode` before publishing, and attaches the R8 mapping
   (`andcode-<tag>-mapping.txt`) for reading crash stacks.
-- `andcode-<tag>-debug.apk`, the debug-signed build, for updating an existing debug install.
+- `andcode-<tag>-debug.apk`, the debug-signed build, which updates only other debug-signed builds.
 
 Crash and usage reporting in the signed build uses the placeholder Firebase project, so nothing is
 sent to upstream's Firebase project. Collection stays off until the user opts in; the debug build

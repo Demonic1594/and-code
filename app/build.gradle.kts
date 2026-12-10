@@ -33,7 +33,7 @@ val useSourceNativeLibs = providers.gradleProperty("andcode.sourceNativeLibs").o
 // The fork's signed release (see docs/FORK.md): the release build type takes the debug build's
 // package ID and runtime port, so it installs as forkApplicationId and never collides with an
 // upstream AndCode. Off by default, so upstream's own release build is unchanged. Set with
-// -Pandcode.lhRelease=true.
+// -Pandcode.lhRelease=true (named after the fork's former "AndCode LH" label).
 val isLhRelease = providers.gradleProperty("andcode.lhRelease").orNull.toBoolean()
 
 // The package ID the fork's own builds install as (see docs/FORK.md). defaultConfig keeps upstream's

@@ -142,7 +142,7 @@ jobs:
               if [ "$SIGNED" = "true" ]; then
                 printf '\n**Install:** download `andcode-%s.apk`, signed with the fork'"'"'s release key. It installs as **AndCode** (`com.amatsuhara.andcode`) beside an upstream AndCode, with its own data and local runtime port. AndCode LH (`com.yugahashimoto.andcode.heap`, v1.2.29 and earlier) is a separate app that does not update to it: uninstall it once you no longer need it, which removes its chats and settings. `andcode-%s-debug.apk` is the debug-signed build, which updates only other debug-signed builds. SHA-256s are in the `.sha256` files.\n\n' "$TAG" "$TAG"
               else
-                printf '\n**Install:** download `andcode-%s-debug.apk`. It installs as **AndCode** (`com.amatsuhara.andcode`) beside an upstream AndCode, with its own data and local runtime port. It is debug-signed, so it updates only other builds signed the same way. SHA-256 is in the `.sha256` file.\n\n' "$TAG"
+                printf '\n**Install:** download `andcode-%s-debug.apk`. It installs as **AndCode** (`com.amatsuhara.andcode`) beside an upstream AndCode, with its own data and local runtime port. AndCode LH (`com.yugahashimoto.andcode.heap`, v1.2.29 and earlier) is a separate app that does not update to it. It is debug-signed, so it updates only other builds signed the same way. SHA-256 is in the `.sha256` file.\n\n' "$TAG"
               fi
             } > notes.md
             gh release create "$TAG" --target "${{ github.sha }}" --title "AndCode $TAG" \

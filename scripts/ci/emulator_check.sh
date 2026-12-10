@@ -5,8 +5,10 @@ set -uo pipefail
 
 OUT=build/emulator
 SHOTS="$OUT/screenshots"
-PACKAGE=com.yugahashimoto.andcode
 APK=app/build/outputs/apk/github/debug/app-github-debug.apk
+# Read from the APK: a fork's debug build can install under its own package ID (docs/FORK.md).
+AAPT2="$(ls -d "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"/build-tools/* 2>/dev/null | sort -V | tail -1)/aapt2"
+PACKAGE="$("$AAPT2" dump packagename "$APK" 2>/dev/null || echo com.yugahashimoto.andcode)"
 mkdir -p "$SHOTS"
 
 shot() {
