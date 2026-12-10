@@ -948,6 +948,11 @@
     <string name="status_queued">已排队</string>
     <string name="action_copied">已复制</string>
     <string name="action_fork_session">从此分支会话</string>
+    <string name="chat_fork_prompt_intro">接续之前分支出来的对话。</string>
+    <string name="chat_fork_prompt_user">用户</string>
+    <string name="chat_fork_prompt_assistant">助手</string>
+    <string name="chat_fork_prompt_next_request">下一个请求：</string>
+    <string name="chat_forked_title">%1$s（分支）</string>
     <string name="attachment_binary_not_readable">模型无法读取这些二进制文件，因此未附加：%1$s</string>
     <string name="queued_messages_header">待发送 (%1$d)</string>
     <string name="queued_messages_more">还有 %1$d 条</string>

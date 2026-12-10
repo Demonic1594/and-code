@@ -395,7 +395,7 @@
     <string name="github_connect">GitHub সংযুক্ত করুন</string>
     <string name="github_screen_title">GitHub / Git অপারেশন</string>
     <string name="github_intro">রিপোজিটরি, Git, পুল রিকোয়েস্ট ও Actions ওয়ার্কফ্লো অপারেশনের জন্য GitHub সংযুক্ত করুন।</string>
-    <string name="github_client_id_missing">এই বিল্ডে GitHub ক্লায়েন্ট আইডি নেই, তাই সাইন-ইন শুরু করা যাচ্ছে না। GITHUB_CLIENT_ID সেট করে আবার বিল্ড করুন।</string>
+    <string name="github_client_id_missing">এই বিল্ডে এক-ট্যাপ GitHub সাইন-ইন সেট আপ করা হয়নি। এর বদলে নিচের ব্যক্তিগত অ্যাক্সেস টোকেন দিয়ে সাইন ইন করুন।</string>
     <string name="github_disconnect">GitHub এর সংযোগ বিচ্ছিন্ন করুন</string>
     <string name="github_verification_code">কোড দিন: %1$s</string>
     <string name="github_waiting_for_authorization">অনুমোদনের অপেক্ষায়…</string>
@@ -419,8 +419,8 @@
     <string name="onboarding_welcome_title">%1$s-এ স্বাগতম</string>
     <string name="onboarding_subtitle">কোড লিখুন, ঠিক করুন আর বুঝুন। শুরু করতে শুধু একটি এক্সিকিউশন পথ বেছে নিন।</string>
     <string name="onboarding_feature_agents">Claude Code, Codex, OpenCode বা Antigravity সরাসরি আপনার ফোনে চালান</string>
-    <string name="onboarding_feature_anywhere">নোটিফিকেশন থেকেই টুল কল অনুমোদন করুন</string>
-    <string name="onboarding_feature_review">প্রতিটি উত্তরে কোন কোন ফাইল বদলেছে তা দেখুন</string>
+    <string name="onboarding_feature_anywhere">নোটিফিকেশন থেকেই অনুমোদন করুন, থামান বা উত্তর দিন</string>
+    <string name="onboarding_feature_review">প্রতিটি পরিবর্তন পর্যালোচনা করুন এবং এজেন্টকে মন্তব্য পাঠান</string>
     <string name="onboarding_recommended_badge">প্রস্তাবিত</string>
     <string name="onboarding_android_title">এই Android দিয়ে শুরু করুন</string>
     <string name="onboarding_android_desc">এই ডিভাইসেই সরাসরি একটি কোডিং এজেন্ট চালান।</string>
@@ -502,7 +502,7 @@
     <string name="code_font_size_row">কোড ফন্ট সাইজ</string>
     <string name="syntax_theme_row">সিনট্যাক্স থিম</string>
     <string name="haptics_row">হ্যাপটিক ফিডব্যাক</string>
-    <string name="haptics_row_description">পাঠানো, অনুমোদন, সেভ, পিন ও লং-প্রেসে হালকা ভাইব্রেশন</string>
+    <string name="haptics_row_description">পাঠানো, অনুমোদন ও লং-প্রেসে হালকা ভাইব্রেশন</string>
     <string name="syntax_theme_dialog_title">সিনট্যাক্স থিম বেছে নিন</string>
     <string name="section_chat_settings">চ্যাট</string>
     <string name="tool_call_detail_row">টুল কলের বিস্তারের মাত্রা</string>
@@ -738,6 +738,11 @@
     <string name="tool_copy_block">%1$s কপি করুন</string>
     <string name="action_edit_message">সম্পাদনা করে আবার পাঠান</string>
     <string name="action_fork_session">সেশন ফর্ক করুন</string>
+    <string name="chat_fork_prompt_intro">একটি ফর্ক করা কথোপকথন থেকে চালিয়ে যাওয়া হচ্ছে।</string>
+    <string name="chat_fork_prompt_user">ব্যবহারকারী</string>
+    <string name="chat_fork_prompt_assistant">সহকারী</string>
+    <string name="chat_fork_prompt_next_request">পরবর্তী অনুরোধ:</string>
+    <string name="chat_forked_title">%1$s (ফর্ক)</string>
     <string name="attach_file">ফাইল</string>
     <string name="attach_camera">ক্যামেরা</string>
     <string name="attach_gallery">গ্যালারি</string>
@@ -1167,7 +1172,7 @@
     <string name="message_search_hint">সব চ্যাটে খুঁজুন</string>
     <string name="message_search_include_archived">আর্কাইভ করা সহ</string>
     <string name="message_search_match_count">মিল: %1$d</string>
-    <string name="message_search_no_results_body">কোনো চ্যাটে ওই লেখা নেই। অন্য শব্দ দিয়ে চেষ্টা করুন।</string>
+    <string name="message_search_no_results_body">কোনো চ্যাটে ওই লেখা নেই। কম শব্দ দিয়ে চেষ্টা করুন, অথবা আর্কাইভ করা চ্যাটও অন্তর্ভুক্ত করুন।</string>
     <string name="message_search_no_results_title">কোনো মিল নেই</string>
     <string name="message_search_no_results_try_archived">কোনো চ্যাটে ওই লেখা নেই। অন্য শব্দ দিয়ে চেষ্টা করুন, বা আর্কাইভ করা চ্যাটও অন্তর্ভুক্ত করুন।</string>
     <string name="inbox_empty_body">অনুমোদন, চলমান চ্যাট এবং আপনি না থাকার সময় শেষ হওয়া চ্যাট—সব এজেন্টের—এখানে জমা হয়।</string>

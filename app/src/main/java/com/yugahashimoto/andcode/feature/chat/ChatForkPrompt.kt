@@ -1,16 +1,71 @@
 package com.yugahashimoto.andcode.feature.chat
 
+import android.content.Context
+import com.yugahashimoto.andcode.R
+
 private const val MAX_FORK_CONTEXT_CHARS = 4_000
-private const val FORK_TITLE_SUFFIX = " (Fork)"
 private const val CODE_FENCE = "```"
 
 /** How far the cut may move forward to start on a whole line before it gives up and cuts mid-line. */
 private const val MAX_LINE_SNAP_CHARS = 200
 
-internal fun formatForkedTitle(title: String): String? {
+/** Stands in for the title while [ForkPromptLabels.forkedTitle] is split around it. */
+private const val TITLE_MARK = "\u0000"
+
+/**
+ * The fork's wording a person reads: the new chat's title, and the draft put in its composer for them
+ * to edit and send. Built from the string resources like [IssuePromptLabels]; [English] is for tests
+ * and callers without a [Context]. The `<forked_context>` tags stay English: only the agent reads them.
+ */
+data class ForkPromptLabels(
+    /** The draft's first line, saying the chat continues a forked one. */
+    val intro: String,
+    val user: String,
+    val assistant: String,
+    /** The draft's last line, after which the person types what they want next. */
+    val nextRequest: String,
+    /** The new chat's title made from the forked chat's [title]. */
+    val forkedTitle: (title: String) -> String,
+) {
+    companion object {
+        val English =
+            ForkPromptLabels(
+                intro = "Continuing from a forked conversation.",
+                user = "User",
+                assistant = "Assistant",
+                nextRequest = "Next request:",
+                forkedTitle = { "$it (Fork)" },
+            )
+    }
+}
+
+/** The fork's wording from the string resources, in the language [context] shows. */
+internal fun forkPromptLabels(context: Context): ForkPromptLabels {
+    val res = context.resources
+    return ForkPromptLabels(
+        intro = res.getString(R.string.chat_fork_prompt_intro),
+        user = res.getString(R.string.chat_fork_prompt_user),
+        assistant = res.getString(R.string.chat_fork_prompt_assistant),
+        nextRequest = res.getString(R.string.chat_fork_prompt_next_request),
+        forkedTitle = { res.getString(R.string.chat_forked_title, it) },
+    )
+}
+
+/** The forked chat's title, or null without one; a title that already reads as a fork is kept as it is. */
+internal fun formatForkedTitle(
+    title: String,
+    labels: ForkPromptLabels = ForkPromptLabels.English,
+): String? {
     val trimmed = title.trim()
     if (trimmed.isEmpty()) return null
-    return if (trimmed.endsWith(FORK_TITLE_SUFFIX)) trimmed else "$trimmed$FORK_TITLE_SUFFIX"
+    val parts = labels.forkedTitle(TITLE_MARK).split(TITLE_MARK, limit = 2)
+    val prefix = parts[0]
+    val suffix = parts.getOrElse(1) { "" }
+    val alreadyForked =
+        trimmed.length > prefix.length + suffix.length &&
+            trimmed.startsWith(prefix) &&
+            trimmed.endsWith(suffix)
+    return if (alreadyForked) trimmed else labels.forkedTitle(trimmed)
 }
 
 /**
@@ -24,6 +79,7 @@ internal fun formatForkedTitle(title: String): String? {
 internal fun buildForkContextPrompt(
     messages: List<ChatMessage>,
     targetMessageId: String?,
+    labels: ForkPromptLabels = ForkPromptLabels.English,
 ): String {
     if (messages.isEmpty()) return ""
     val cutoff =
@@ -40,14 +96,14 @@ internal fun buildForkContextPrompt(
             if (body.isEmpty()) {
                 null
             } else {
-                val role = if (msg.isUser) "User" else "Assistant"
+                val role = if (msg.isUser) labels.user else labels.assistant
                 "$role: $body"
             }
         }
     if (entries.isEmpty()) return ""
 
     val body = trimEntriesToBudget(entries, MAX_FORK_CONTEXT_CHARS)
-    return "Continuing from a forked conversation.\n<forked_context>\n$body\n</forked_context>\n\nNext request:\n"
+    return "${labels.intro}\n<forked_context>\n$body\n</forked_context>\n\n${labels.nextRequest}\n"
 }
 
 private fun trimEntriesToBudget(

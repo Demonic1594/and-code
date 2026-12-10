@@ -31,6 +31,7 @@ import com.yugahashimoto.andcode.feature.chat.QueuedPromptActions
 import com.yugahashimoto.andcode.feature.chat.SessionToolsActions
 import com.yugahashimoto.andcode.feature.chat.SessionToolsUiState
 import com.yugahashimoto.andcode.feature.chat.SubagentInfo
+import com.yugahashimoto.andcode.feature.chat.forkPromptLabels
 import com.yugahashimoto.andcode.feature.git.GitClient
 import com.yugahashimoto.andcode.feature.git.gitHubRepositoryUrl
 import com.yugahashimoto.andcode.feature.settings.SettingsUiState
@@ -344,7 +345,7 @@ internal fun ChatRoute(
             canForkSessions = selectedRuntime != null,
             onForkSession = { messageId ->
                 actions.onStopVoice()
-                chatViewModel.forkSessionAt(messageId)
+                chatViewModel.forkSessionAt(messageId, forkPromptLabels(context))
             },
             onEditDraftConsumed = chatViewModel::consumeEditDraft,
             queueActions =

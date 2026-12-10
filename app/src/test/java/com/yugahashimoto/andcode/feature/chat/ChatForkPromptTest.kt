@@ -90,4 +90,39 @@ class ChatForkPromptTest {
         assertEquals("Chat (Fork)", formatForkedTitle("Chat"))
         assertEquals("Chat (Fork)", formatForkedTitle("Chat (Fork)"))
     }
+
+    @Test
+    fun `the draft and the title use the app language, and the tags stay for the agent`() {
+        val japanese =
+            ForkPromptLabels(
+                intro = "分岐した会話の続きです。",
+                user = "ユーザー",
+                assistant = "アシスタント",
+                nextRequest = "次のリクエスト：",
+                forkedTitle = { "$it（分岐）" },
+            )
+        val messages =
+            listOf(
+                ChatMessage(id = "m1", isUser = true, parts = listOf(ChatPart.Text("p1", "質問"))),
+                ChatMessage(id = "m2", isUser = false, parts = listOf(ChatPart.Text("p2", "回答"))),
+            )
+
+        val prompt = buildForkContextPrompt(messages, "m2", japanese)
+
+        assertEquals("分岐した会話の続きです。", prompt.lines().first())
+        assertTrue(prompt.contains("<forked_context>\nユーザー: 質問\n\nアシスタント: 回答\n</forked_context>"))
+        assertTrue(prompt.endsWith("\n\n次のリクエスト：\n"))
+        assertFalse(prompt.contains("User:"))
+        assertEquals("チャット（分岐）", formatForkedTitle("チャット", japanese))
+        assertEquals("チャット（分岐）", formatForkedTitle("チャット（分岐）", japanese))
+    }
+
+    @Test
+    fun `a title format that puts words before the title is recognised as a fork too`() {
+        val prefixed = ForkPromptLabels.English.copy(forkedTitle = { "Fork: $it" })
+
+        assertEquals("Fork: Chat", formatForkedTitle("Chat", prefixed))
+        assertEquals("Fork: Chat", formatForkedTitle("Fork: Chat", prefixed))
+        assertEquals("Fork: Fork:", formatForkedTitle("Fork:", prefixed))
+    }
 }

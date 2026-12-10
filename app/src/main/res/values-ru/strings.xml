@@ -997,6 +997,11 @@
     <string name="action_copied">Скопировано</string>
     <string name="tool_copy_block">Скопировать %1$s</string>
     <string name="action_fork_session">Разветвить сессию</string>
+    <string name="chat_fork_prompt_intro">Продолжение разветвлённого разговора.</string>
+    <string name="chat_fork_prompt_user">Пользователь</string>
+    <string name="chat_fork_prompt_assistant">Помощник</string>
+    <string name="chat_fork_prompt_next_request">Следующий запрос:</string>
+    <string name="chat_forked_title">%1$s (ветвь)</string>
     <string name="attachment_binary_not_readable">Модель не может читать эти двоичные файлы, поэтому они не были прикреплены: %1$s</string>
     <string name="queued_messages_header">В очереди (%1$d)</string>
     <string name="queued_messages_more">ещё %1$d</string>

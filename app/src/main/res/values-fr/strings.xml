@@ -981,6 +981,11 @@
     <string name="action_copied">Copié</string>
     <string name="tool_copy_block">Copier %1$s</string>
     <string name="action_fork_session">Dupliquer la session</string>
+    <string name="chat_fork_prompt_intro">Suite d\'une conversation dupliquée.</string>
+    <string name="chat_fork_prompt_user">Utilisateur</string>
+    <string name="chat_fork_prompt_assistant">Assistant</string>
+    <string name="chat_fork_prompt_next_request">Demande suivante :</string>
+    <string name="chat_forked_title">%1$s (copie)</string>
     <string name="attachment_binary_not_readable">Le modèle ne peut pas lire ces fichiers binaires, ils n’ont donc pas été joints : %1$s</string>
     <string name="queued_messages_header">En file (%1$d)</string>
     <string name="queued_messages_more">+%1$d de plus</string>

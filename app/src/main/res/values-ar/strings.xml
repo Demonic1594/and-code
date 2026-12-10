@@ -1029,6 +1029,11 @@
     <string name="action_copied">تم النسخ</string>
     <string name="tool_copy_block">نسخ %1$s</string>
     <string name="action_fork_session">تفريع الجلسة</string>
+    <string name="chat_fork_prompt_intro">استكمالًا لمحادثة متفرعة.</string>
+    <string name="chat_fork_prompt_user">المستخدم</string>
+    <string name="chat_fork_prompt_assistant">المساعد</string>
+    <string name="chat_fork_prompt_next_request">الطلب التالي:</string>
+    <string name="chat_forked_title">%1$s (تفريع)</string>
     <string name="attachment_binary_not_readable">لا يمكن للنموذج قراءة هذه الملفات الثنائية، لذلك لم يتم إرفاقها: %1$s</string>
     <string name="queued_messages_header">في قائمة الانتظار (%1$d)</string>
     <string name="queued_messages_more">+%1$d أخرى</string>

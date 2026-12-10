@@ -934,9 +934,13 @@ class ChatViewModel(
      * perform a native server-side fork. Other agents (Claude Code, Codex, Antigravity) create a new
      * session in the same workspace and pre-fill the composer with the transcript up to [messageId],
      * so the user can carry on from there. Only from an idle, writable session, so the user cannot
-     * fork mid-turn or out of a read-only subagent view.
+     * fork mid-turn or out of a read-only subagent view. [labels] word the new chat's title and that
+     * draft in the language the app shows.
      */
-    fun forkSessionAt(messageId: String) {
+    fun forkSessionAt(
+        messageId: String,
+        labels: ForkPromptLabels = ForkPromptLabels.English,
+    ) {
         val currentBackend = backend ?: return
         val sessionId = _uiState.value.sessionId ?: return
         if (_uiState.value.isRunning || _uiState.value.isReadOnly || isForking) return
@@ -952,8 +956,9 @@ class ChatViewModel(
                     if (nativeFork) {
                         currentBackend.forkSession(sessionId, forkBoundaryAfter(snapshotMessages, messageId)) to null
                     } else {
-                        val contextPrompt = buildForkContextPrompt(snapshotMessages, messageId.takeIf { it.isNotBlank() })
-                        val created = currentBackend.createSession(title = formatForkedTitle(currentTitle), directory = currentDirectory)
+                        val contextPrompt = buildForkContextPrompt(snapshotMessages, messageId.takeIf { it.isNotBlank() }, labels)
+                        val created =
+                            currentBackend.createSession(title = formatForkedTitle(currentTitle, labels), directory = currentDirectory)
                         created to contextPrompt.takeIf(String::isNotBlank)
                     }
                 }.onSuccess { (forked, draft) ->

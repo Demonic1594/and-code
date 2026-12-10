@@ -981,6 +981,11 @@
     <string name="action_copied">Copiado</string>
     <string name="tool_copy_block">Copiar %1$s</string>
     <string name="action_fork_session">Bifurcar sessão</string>
+    <string name="chat_fork_prompt_intro">Continuando uma conversa bifurcada.</string>
+    <string name="chat_fork_prompt_user">Usuário</string>
+    <string name="chat_fork_prompt_assistant">Assistente</string>
+    <string name="chat_fork_prompt_next_request">Próximo pedido:</string>
+    <string name="chat_forked_title">%1$s (Bifurcação)</string>
     <string name="attachment_binary_not_readable">O modelo não consegue ler estes arquivos binários, então eles não foram anexados: %1$s</string>
     <string name="queued_messages_header">Na fila (%1$d)</string>
     <string name="queued_messages_more">+%1$d mais</string>
