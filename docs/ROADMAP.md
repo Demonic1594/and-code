@@ -13,7 +13,10 @@ Update this file in the same PR that starts, finishes or drops an item.
    `docs/DEVICE_VALIDATION.md` plus the device checks listed in each PR since then (approvals and
    checks, rename, Markdown in your own messages, the context window sheet, held prompts, the code
    block copy button, and the dependency update's Compose 1.8 screens and a local runtime install,
-   whose .deb and tar.xz unpacking no unit test covers). Then run **Fork release**:
+   whose .deb and tar.xz unpacking no unit test covers). Also try what the upstream syncs up to
+   v1.2.47 brought in: Android device control (its accessibility service and notification listener,
+   both opt-in), share, save and delete in the Files view, and removing an installed agent. Then
+   run **Fork release**:
    1.2.30 is the first release that can be signed with the fork's own key (`docs/FORK.md`). The
    version, `ReleaseMetadataTest` and the release notes are ready on `main`: versionCode 74 (above
    the 73 that earlier syncs brought in, so it installs over a build of `main`), notes in
