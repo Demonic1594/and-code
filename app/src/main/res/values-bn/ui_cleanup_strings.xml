@@ -1,25 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="runtime_setup_required_title">কোনো এজেন্ট প্রস্তুত নেই</string>
-    <string name="runtime_setup_required_body">অ্যান্ড্রয়েড রানটাইম ইনস্টল করতে বা আপনার পিসি বা ম্যাকের সঙ্গে সংযোগ যোগ করতে মেনু খুলে সেটিংসে যান।</string>
     <string name="runtime_setup_required_body_compact">এই অ্যান্ড্রয়েড ডিভাইসে একটি এজেন্ট সেট আপ করুন, অথবা OpenCode চলছে এমন পিসি বা ম্যাকের সঙ্গে সংযুক্ত হন।</string>
-    <string name="open_settings_action">মেনু খুলুন</string>
     <string name="setup_this_android_action">এই অ্যান্ড্রয়েড সেট আপ করুন</string>
     <string name="connect_pc_mac_action">পিসি বা ম্যাকের সঙ্গে সংযুক্ত হন</string>
     <string name="setup_short_action">সেট আপ</string>
     <string name="connect_short_action">সংযুক্ত হন</string>
     <string name="chat_model_short_default">মডেল</string>
-    <string name="chat_workspace_short_default">ডিফল্ট</string>
-    <string name="chat_build_subtitle_compact">আপনার এজেন্টকে বাস্তবায়ন, ঠিক করা বা খুঁজে দেখার কাজ দিন।</string>
     <string name="settings_wake_word_row">ওয়েক ওয়ার্ড</string>
-    <string name="settings_wake_word_value">ইনস্টল করা নেই</string>
     <string name="wake_word_active">সক্রিয়</string>
     <string name="wake_word_inactive">বন্ধ</string>
     <string name="setup_step_counter">ধাপ %1$d / %2$d</string>
     <string name="setup_next_action">পরবর্তী</string>
     <string name="setup_back_action">পিছনে</string>
     <string name="setup_skip_action">এখন থাক</string>
-    <string name="setup_download_description">এই ডিভাইসেই OpenCode চালানোর জন্য প্রয়োজনীয় রানটাইম প্রস্তুত করুন।</string>
     <string name="setup_runtime_not_installed">ইনস্টল করা নেই</string>
     <string name="setup_runtime_ready">রানটাইম প্রস্তুত</string>
     <string name="setup_provider_optional_description">চ্যাট শুরু করতে একটি AI প্রোভাইডার সংযুক্ত করুন। এই ধাপটি ঐচ্ছিক — এড়িয়ে গিয়ে পরে সেটিংস থেকে যেকোনো প্রোভাইডার সংযুক্ত করতে পারবেন।</string>
@@ -30,8 +24,6 @@
     <string name="remote_connection_intro">OpenCode চলছে এমন পিসি বা ম্যাকের সংযোগের তথ্য দিন।</string>
     <string name="remote_connection_unhealthy">OpenCode সার্ভার সুস্থ হিসেবে সাড়া দেয়নি।</string>
     <string name="remote_connection_failed">সংযোগ ব্যর্থ হয়েছে।</string>
-    <string name="provider_saved_credentials_title">সেভ করা ক্রেডেনশিয়াল</string>
-    <string name="provider_add_credentials_title">API কী যোগ করুন বা আপডেট করুন</string>
     <string name="voice_settings_intro">ভয়েস ইনপুট ও জোরে পড়ে শোনানো উত্তর কনফিগার করুন।</string>
     <string name="assistant_target_section">অ্যাসিস্ট্যান্টের লক্ষ্য</string>
     <string name="assistant_agent_label">যে এজেন্ট সক্রিয় হবে</string>
@@ -58,7 +50,6 @@
     <string name="tts_voice_id_label">ভয়েস আইডি</string>
     <string name="tts_model_label">মডেল</string>
     <string name="wake_word_section_title">কল করা</string>
-    <string name="wake_word_pack_required">ঐচ্ছিক ওয়েক-ওয়ার্ড প্যাকটি এখনো ইনস্টল করা নেই।</string>
     <string name="wake_word_description">হাত না লাগিয়েই অ্যাসিস্ট্যান্ট চালু করতে আপনার বেছে নেওয়া একটি বাক্য শুনতে থাকবে।</string>
     <string name="wake_word_barge_in">বলার সময়েই বাধা দিন</string>
     <string name="wake_word_barge_in_description">জোরে পড়া উত্তর মাঝপথে থামাতে ওয়েক ওয়ার্ডটি বলুন।</string>

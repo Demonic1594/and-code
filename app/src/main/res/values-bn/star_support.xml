@@ -4,7 +4,6 @@
     <string name="github_star_prompt_body">AndCode ওপেন সোর্স। কাজে লাগলে একটি GitHub Star দিয়েই এর বিকাশে সমর্থন জানাতে পারেন।</string>
     <string name="github_star_second_prompt_title">AndCode কাজে লেগেছে?</string>
     <string name="github_star_second_prompt_body">প্রথম কাজটি ভালোভাবে হলে, একটি GitHub Star দিয়ে AndCode-কে সমর্থন করার কথা ভাবুন।</string>
-    <string name="github_star_count">%1$dটি GitHub Star</string>
     <string name="github_star_action">GitHub-এ Star দিন</string>
     <string name="github_star_later">পরে দেখব</string>
     <string name="github_star_not_now">এখন নয়</string>

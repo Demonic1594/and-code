@@ -20,6 +20,7 @@ class IssuePromptLocalesTest {
         mapOf(
             "values" to "en",
             "values-ar" to "ar",
+            "values-bn" to "bn",
             "values-es" to "es",
             "values-fr" to "fr",
             "values-ja" to "ja",
@@ -103,6 +104,7 @@ class IssuePromptLocalesTest {
             mapOf(
                 "values" to setOf("one", "other"),
                 "values-ar" to setOf("zero", "one", "two", "few", "many", "other"),
+                "values-bn" to setOf("one", "other"),
                 "values-es" to setOf("one", "many", "other"),
                 "values-fr" to setOf("one", "many", "other"),
                 "values-ja" to setOf("other"),
