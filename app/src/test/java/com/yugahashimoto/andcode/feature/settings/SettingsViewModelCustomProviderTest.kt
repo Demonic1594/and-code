@@ -299,11 +299,19 @@ class SettingsViewModelCustomProviderTest {
 
         private val plainPreferences = mutableMapOf<String, MemoryPreferences>()
 
-        // The app lock's switches are kept in plain preferences, beside the encrypted store.
+        // The app lock's switches are kept in plain preferences, beside the encrypted store. Only that
+        // file is served: the encrypted store must keep failing to open here, so the repository falls
+        // back to its in-memory settings instead of wrapping these preferences with a cipher that the
+        // JVM's stubbed Android classes cannot run.
         override fun getSharedPreferences(
             name: String,
             mode: Int,
-        ): SharedPreferences = plainPreferences.getOrPut(name) { MemoryPreferences() }
+        ): SharedPreferences =
+            if (name == APP_LOCK_PREFS) {
+                plainPreferences.getOrPut(name) { MemoryPreferences() }
+            } else {
+                super.getSharedPreferences(name, mode)
+            }
     }
 
     /** Just enough of [SharedPreferences] for the plain store the settings repository opens. */
@@ -512,6 +520,8 @@ class SettingsViewModelCustomProviderTest {
     }
 
     private companion object {
+        /** The plain preferences file holding the app lock's switches in [SecureSettingsRepository]. */
+        const val APP_LOCK_PREFS = "andcode_app_lock"
         const val PROVIDER_ID = "freepi"
         const val OPENCODE_ID = "opencode"
         const val PROVIDER_NAME = "Freepi"
