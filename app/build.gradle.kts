@@ -30,11 +30,15 @@ if (!isFdroidBuild) {
 // pinned-mirror path so they do not need an NDK.
 val useSourceNativeLibs = providers.gradleProperty("andcode.sourceNativeLibs").orNull.toBoolean()
 
-// The fork's signed release ("AndCode LH", see docs/FORK.md): the release build type takes the debug
-// build's package suffix, runtime port and launcher label, so it installs as
-// com.yugahashimoto.andcode.heap and never collides with an upstream AndCode. Off by default, so
-// upstream's own release build is unchanged. Set with -Pandcode.lhRelease=true.
+// The fork's signed release (see docs/FORK.md): the release build type takes the debug build's
+// package ID and runtime port, so it installs as forkApplicationId and never collides with an
+// upstream AndCode. Off by default, so upstream's own release build is unchanged. Set with
+// -Pandcode.lhRelease=true.
 val isLhRelease = providers.gradleProperty("andcode.lhRelease").orNull.toBoolean()
+
+// The package ID the fork's own builds install as (see docs/FORK.md). defaultConfig keeps upstream's
+// ID, so upstream's release build and its Firebase config stay as they are.
+val forkApplicationId = "com.amatsuhara.andcode"
 
 val repoRoot = rootProject.projectDir
 val sourceNativeDebsDir = repoRoot.resolve("build/termux-debs")
@@ -198,18 +202,15 @@ android {
     }
 
     buildTypes {
-        // Fork build ("AndCode LH"): debug installs as com.yugahashimoto.andcode.heap so it sits
-        // next to an upstream release instead of replacing it. The matching placeholder
+        // Fork build: debug installs as forkApplicationId (set in androidComponents below) so it
+        // sits next to an upstream release instead of replacing it. The matching placeholder
         // app/src/debug/google-services.json keeps the google-services plugin happy for that
-        // package name, and app/src/debug/res/values/strings.xml gives it its own launcher label.
-        // See docs/FORK.md before changing any of the three.
+        // package name. See docs/FORK.md before changing either.
         debug {
-            applicationIdSuffix = ".heap"
             buildConfigField("int", "LOCAL_RUNTIME_PORT_OFFSET", "1")
         }
         release {
             if (isLhRelease) {
-                applicationIdSuffix = ".heap"
                 buildConfigField("int", "LOCAL_RUNTIME_PORT_OFFSET", "1")
             }
             isMinifyEnabled = true
@@ -266,8 +267,6 @@ android {
     }
     sourceSets {
         getByName("main").jniLibs.srcDir(generatedRuntimeJni)
-        // The "AndCode LH" launcher label lives in the debug source set; the fork's release uses it too.
-        if (isLhRelease) getByName("release").res.srcDir("src/debug/res")
     }
     packaging {
         resources {
@@ -279,6 +278,15 @@ android {
     }
     androidResources {
         noCompress += "tflite"
+    }
+}
+
+// A build type cannot set a whole package ID, only a suffix, so the fork's ID is set per variant.
+androidComponents {
+    onVariants { variant ->
+        if (variant.buildType == "debug" || (isLhRelease && variant.buildType == "release")) {
+            variant.applicationId.set(forkApplicationId)
+        }
     }
 }
 

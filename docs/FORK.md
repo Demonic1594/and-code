@@ -4,16 +4,16 @@ This repository is a fork of [yuga-hashimoto/and-code](https://github.com/yuga-h
 It tracks upstream `main` and carries a small, deliberate set of customizations on top. This
 page is the official list of them, so an upstream sync never drops one by accident.
 
-## The "AndCode LH" debug build
+## The fork's build
 
 The debug build type is the build this fork actually installs and uses day to day. It is a
-supported variant, not a leftover.
+supported variant, not a leftover. It is called AndCode, like upstream's, and is told apart by its
+package ID.
 
 | Piece | File | Why |
 |-------|------|-----|
-| Package suffix `.heap` | `app/build.gradle.kts` (`buildTypes.debug.applicationIdSuffix`) | Installs as `com.yugahashimoto.andcode.heap`, so it lives side by side with an upstream release build and keeps its own data, runtime and sign-ins. |
+| Package ID `com.amatsuhara.andcode` | `app/build.gradle.kts` (`forkApplicationId`, set in `androidComponents.onVariants` for the debug build and the fork's release) | Lives side by side with an upstream install (`com.yugahashimoto.andcode`) and keeps its own data, runtime and sign-ins. `defaultConfig` keeps upstream's ID, so upstream's release build and its Firebase config are unchanged. Builds up to v1.2.29 were "AndCode LH", `com.yugahashimoto.andcode.heap`: a separate app that cannot update to this one. |
 | Runtime port offset | `app/build.gradle.kts` (`LOCAL_RUNTIME_PORT_OFFSET`, `1` in `buildTypes.debug`) | Loopback is shared by every app on the device, so two installs both serving OpenCode on `127.0.0.1:4097` collide: the one that starts second reaches the other's server, which rejects its password, and providers and replies never load. A debug build installs its runtime on `4098` instead. The port is recorded when the runtime is installed, so a debug install made before this change keeps `4097` until its runtime is reinstalled. |
-| Launcher label `AndCode LH` | `app/src/debug/res/values*/strings.xml` | Tells the two installs apart on the home screen and in the recents list. One copy per app language, because each locale's `app_name` in `app/src/main/res` would otherwise win. Debug-only resources are outside the i18n parity check, which only covers `app/src/main/res`. |
 | Placeholder Firebase config | `app/src/debug/google-services.json` | The google-services Gradle plugin needs a client entry for the exact package name. This file carries a placeholder project with no real keys, so debug builds compile and never report to the upstream Firebase project. |
 | Large heap | `android:largeHeap="true"` in `AndroidManifest.xml` | Upstream adopted this in v1.2.26, so the fork no longer carries its own copy. Listed here so nobody re-adds a duplicate. |
 
@@ -25,7 +25,7 @@ adb install -r app/build/outputs/apk/github/debug/app-github-debug.apk
 ```
 
 CI (`.github/workflows/android.yml`) builds `assembleGithubDebug` on every PR. To get an
-installable "AndCode LH" APK attached to a PR, add the `build-apk` label (or run the
+installable APK of the fork's build attached to a PR, add the `build-apk` label (or run the
 `pr-apk-build.yml` workflow by hand); it uploads `and-code-debug-apk` and links it in a comment.
 
 ## Releases
@@ -35,15 +35,15 @@ Bump `versionName` and `versionCode` in `app/build.gradle.kts`, `.release-versio
 is on `main`, run **Fork release** from the Actions tab. It creates the release for the tag in
 `.release-version` and attaches:
 
-- `and-code-lh-<tag>.apk`, the release build signed with the fork's own key. It is built with
-  `-Pandcode.lhRelease=true`, which gives the release build type the debug build's `.heap` package
-  suffix, runtime port offset and "AndCode LH" label, and turns off the Crashlytics mapping upload.
+- `andcode-<tag>.apk`, the release build signed with the fork's own key. It is built with
+  `-Pandcode.lhRelease=true`, which gives the release build type the debug build's package ID and
+  runtime port offset, and turns off the Crashlytics mapping upload.
   The job copies the placeholder `app/src/debug/google-services.json` to
   `app/src/githubRelease/` in its own checkout (never committed), so this build never reports to
   upstream's Firebase project. It checks the signature and that the package is
-  `com.yugahashimoto.andcode.heap` before publishing, and attaches the R8 mapping
-  (`and-code-lh-<tag>-mapping.txt`) for reading crash stacks.
-- `and-code-lh-<tag>-debug.apk`, the debug-signed build, for updating an existing debug install.
+  `com.amatsuhara.andcode` before publishing, and attaches the R8 mapping
+  (`andcode-<tag>-mapping.txt`) for reading crash stacks.
+- `andcode-<tag>-debug.apk`, the debug-signed build, for updating an existing debug install.
 
 Crash and usage reporting in the signed build uses the placeholder Firebase project, so nothing is
 sent to upstream's Firebase project. Collection stays off until the user opts in; the debug build
@@ -94,7 +94,7 @@ When resolving conflicts, keep the fork's version of `.release-version`, `versio
 `versionName` in `app/build.gradle.kts`, `ReleaseMetadataTest` and the fastlane changelogs: the
 fork numbers its own releases. Check those files after every sync, not only when they conflict:
 where the fork has not touched one since the last sync, git takes upstream's version silently. After
-the merge, also check that the three debug-variant files above are
+the merge, also check that the fork's build pieces above are
 still present and that `AndroidManifest.xml` declares `largeHeap` exactly once.
 
 The fork maintains only `README.md` and `README.ja.md`. The other translations come from upstream

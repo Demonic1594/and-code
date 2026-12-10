@@ -17,7 +17,9 @@ Update this file in the same PR that starts, finishes or drops an item.
    v1.2.47 brought in: Android device control (its accessibility service and notification listener,
    both opt-in), share, save and delete in the Files view, and removing an installed agent. Then
    run **Fork release**:
-   1.2.30 is the first release that can be signed with the fork's own key (`docs/FORK.md`). The
+   1.2.30 is the first release that can be signed with the fork's own key, and the first under the
+   fork's package ID `com.amatsuhara.andcode` named AndCode, so do the device check on a fresh
+   install of that build: AndCode LH cannot update to it (`docs/FORK.md`). The
    version, `ReleaseMetadataTest` and the release notes are ready on `main`: versionCode 74 (above
    the 73 that earlier syncs brought in, so it installs over a build of `main`), notes in
    `fastlane/metadata/android/*/changelogs/74.txt`.

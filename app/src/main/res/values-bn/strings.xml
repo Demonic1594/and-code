@@ -1362,7 +1362,7 @@
     <string name="diagnostics_android">Android</string>
     <string name="diagnostics_share_button">ডায়াগনস্টিকস শেয়ার করুন</string>
     <string name="diagnostics_share_subject">AndCode ডায়াগনস্টিকস</string>
-    <!-- Strings added by the AndCode LH fork: machine-translated with DeepL and post-edited; corrections are welcome. -->
+    <!-- Strings added by the Demonic1594/and-code fork: machine-translated with DeepL and post-edited; corrections are welcome. -->
     <string name="permission_risk_read_only">পড়ে</string>
     <string name="permission_risk_writing">ফাইল সম্পাদনা করে</string>
     <string name="permission_risk_executing">একটি কমান্ড চালায়</string>
