@@ -34,7 +34,7 @@ This repository is a fork of [yuga-hashimoto/and-code](https://github.com/yuga-h
 - **Privacy and automation** — an app lock behind the phone's fingerprint, face or screen lock, and schedules that Tasker or other apps can run
 - **Chat quality of life** — search inside messages, find in chat, pinned and renamed chats, `@` file mentions, prompts held while a reply runs (with Send behavior set to Queue), saved prompts with arguments, restore files to any message, a real delete and an Archive, full Markdown in answers and your own messages (nested lists, task boxes, tables, footnotes), share as Markdown, paste images, and live-run notifications you can reply from
 
-The fork's build installs as **AndCode LH** (`com.yugahashimoto.andcode.heap`) beside an upstream install, with its own data and local runtime port, so the two never collide. Download it from this repository's [Releases](https://github.com/Demonic1594/and-code/releases/latest), build it yourself (see [Building from Source](#building-from-source)), or get one for a pull request with the `build-apk` label or the **PR APK Build** workflow. Features merged since the latest release arrive with the next one. [docs/FORK.md](docs/FORK.md) explains the builds and how releases are made.
+The fork's build installs as **AndCode** with its own package ID (`com.amatsuhara.andcode`) beside an upstream install, with its own data and local runtime port, so the two never collide. Download it from this repository's [Releases](https://github.com/Demonic1594/and-code/releases/latest), build it yourself (see [Building from Source](#building-from-source)), or get one for a pull request with the `build-apk` label or the **PR APK Build** workflow. Features merged since the latest release arrive with the next one. [docs/FORK.md](docs/FORK.md) explains the builds and how releases are made.
 
 <div align="center">
 
@@ -283,7 +283,7 @@ The setup process (triggered from Workspaces):
 4. Validates SHA-256 checksums for both
 5. Extracts to a private app directory
 6. Installs Git, bash, curl, ripgrep, and CA certificates inside Alpine
-7. Starts the agent server on `127.0.0.1:4097` (`4098` in AndCode LH, so it does not collide with an upstream install)
+7. Starts the agent server on `127.0.0.1:4097` (`4098` in the fork's build, so it does not collide with an upstream install)
 8. Switches the app to the local runtime
 
 Pinned versions (updatable via app releases without agent changes; see [`local-runtime-manifest.json`](app/src/main/assets/local-runtime-manifest.json)):
