@@ -5,6 +5,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageError
 import com.yugahashimoto.andcode.core.api.OpenCodePart
 import com.yugahashimoto.andcode.core.api.PromptAttachment
+import com.yugahashimoto.andcode.runtime.local.AgentMessages
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -190,6 +191,7 @@ internal fun OpenCodePart.toChatPart(messageId: String): ChatPart? {
             }
         }
         "tool" -> {
+            agentMessage(stateMap)?.let { return ChatPart.Text(partId, it) }
             val inputText = formatToolInput(stateMap["input"])
             val rawOutput = stateMap["output"]?.jsonPrimitiveOrNull()
             val truncated = rawOutput != null && rawOutput.length > MAX_TOOL_OUTPUT_CHARS
@@ -303,6 +305,16 @@ internal fun List<ChatPart>.withMessageError(
 }
 
 private fun JsonElement.jsonPrimitiveOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull ?: (this as? JsonPrimitive)?.content
+
+/**
+ * The text of the agent's mid-turn message to the user ([AgentMessages]), shown as the agent's own
+ * words where it sent them rather than as a tool card. A call that failed stays a tool card, so its
+ * error shows.
+ */
+private fun OpenCodePart.agentMessage(state: Map<String, JsonElement>): String? {
+    val message = AgentMessages.messageText(tool, state["input"]) ?: return null
+    return message.takeIf { parseToolStatus(state["status"]?.jsonPrimitiveOrNull()) != ToolStatus.ERROR }
+}
 
 internal fun parseToolStatus(value: String?): ToolStatus =
     when (value) {

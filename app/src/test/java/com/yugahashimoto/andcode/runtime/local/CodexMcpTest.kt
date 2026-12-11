@@ -91,19 +91,22 @@ class CodexMcpTest {
     }
 
     @Test
-    fun `the shared file and watch tools are registered as command-line overrides`() {
+    fun `the shared file, chat and watch tools are registered as command-line overrides`() {
         assertEquals(
             listOf(
                 "mcp_servers.and-code-files.command=\"/usr/local/bin/andcode-files-mcp.py\"",
                 "mcp_servers.and-code-files.startup_timeout_sec=30",
                 "mcp_servers.and-code-files.tool_timeout_sec=120",
+                "mcp_servers.and-code-chat.command=\"/usr/local/bin/andcode-chat-mcp.py\"",
+                "mcp_servers.and-code-chat.startup_timeout_sec=30",
+                "mcp_servers.and-code-chat.tool_timeout_sec=30",
                 "mcp_servers.and-code-watch.command=\"/usr/local/bin/andcode-watch-mcp.py\"",
                 "mcp_servers.and-code-watch.startup_timeout_sec=30",
                 "mcp_servers.and-code-watch.tool_timeout_sec=120",
             ),
             CodexMcp.BUILT_IN_OVERRIDES,
         )
-        assertEquals(setOf("and-code-files", "and-code-watch"), CodexMcp.BUILT_IN)
+        assertEquals(setOf("and-code-files", "and-code-chat", "and-code-watch"), CodexMcp.BUILT_IN)
         // The same servers, scripts and timeouts every other agent gets from the installer.
         assertTrue(AgentMcpConfig.BUILT_IN.containsAll(CodexMcp.BUILT_IN))
     }
@@ -126,6 +129,9 @@ class CodexMcpTest {
                 "'-c' 'mcp_servers.and-code-files.command=\"/usr/local/bin/andcode-files-mcp.py\"' " +
                 "'-c' 'mcp_servers.and-code-files.startup_timeout_sec=30' " +
                 "'-c' 'mcp_servers.and-code-files.tool_timeout_sec=120' " +
+                "'-c' 'mcp_servers.and-code-chat.command=\"/usr/local/bin/andcode-chat-mcp.py\"' " +
+                "'-c' 'mcp_servers.and-code-chat.startup_timeout_sec=30' " +
+                "'-c' 'mcp_servers.and-code-chat.tool_timeout_sec=30' " +
                 "'-c' 'mcp_servers.and-code-watch.command=\"/usr/local/bin/andcode-watch-mcp.py\"' " +
                 "'-c' 'mcp_servers.and-code-watch.startup_timeout_sec=30' " +
                 "'-c' 'mcp_servers.and-code-watch.tool_timeout_sec=120' " +
