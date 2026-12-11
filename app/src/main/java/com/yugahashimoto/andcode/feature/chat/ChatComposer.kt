@@ -234,9 +234,15 @@ internal fun ChatComposer(
                 ) {
                     Column(modifier = Modifier.padding(vertical = Spacing.xs)) {
                         filtered.forEach { suggestion ->
+                            val descriptionRes = suggestion.descriptionRes
                             val description =
-                                suggestion.descriptionRes?.let { stringResource(it) }
-                                    ?: suggestion.description
+                                when {
+                                    descriptionRes != null -> stringResource(descriptionRes)
+                                    // Marked so the user can tell the project's prompt from their own of the same kind.
+                                    suggestion is SlashSuggestion.Saved && suggestion.prompt.isFromRepo ->
+                                        stringResource(R.string.slash_saved_from_project, suggestion.description)
+                                    else -> suggestion.description
+                                }
                             DropdownMenuItem(
                                 text = {
                                     Row(
