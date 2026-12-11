@@ -479,7 +479,12 @@ class AndCodeApplication : Application() {
         localRuntimeInstaller = installer
         // Built-in MCP servers are otherwise only re-registered when OpenCode starts, which never
         // happens on a runtime without OpenCode (#609). Idempotent, and a failure is ignored.
-        applicationScope.launch { runCatching { installer.provisionGuestCapabilitiesForExistingInstall() } }
+        applicationScope.launch {
+            runCatching { installer.provisionGuestCapabilitiesForExistingInstall() }
+            // Tools added to the install since this environment was set up (fd, ctags, tgrep, ast-grep...).
+            // Background and best effort: never on a metered network, and a failure waits a day.
+            runCatching { installer.installMissingGuestTools(allowDownload = { !isActiveNetworkMetered(this@AndCodeApplication) }) }
+        }
         // Guest startup commands (issue #379): read from the workspace on every runtime start,
         // launched detached so they can neither block nor fail the start itself.
         val startupCommandsRunner =
@@ -550,6 +555,7 @@ class AndCodeApplication : Application() {
                 claudeMessages,
                 githubToken = { settings.githubToken },
                 permissionHookScript = { claudePermissionHookScript },
+                stopGuestToolUpdate = installer::stopGuestToolUpdate,
             )
         // One store for every agent that can carry a preset, so a prompt the user wrote for Claude
         // Code is the same one OpenCode offers. Claude Code passes it per session on the command

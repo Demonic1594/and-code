@@ -277,6 +277,11 @@ of it:
   `curl` inside the on-device sandbox downloads the release of `microsoft/tgrep` pinned in the app
   from GitHub (`github.com` and the download host it redirects to) and checks it against the
   SHA-256 digest pinned in the app.
+- **Missing runtime tools:** when the app starts on a network that is not metered, an existing
+  runtime that lacks a package or tool this app version installs (for example `fd`,
+  universal-ctags, `ast-grep` or `tgrep`) gets it in the background: `apk` or `apt-get` inside the
+  sandbox download packages from the Alpine or Debian repositories the sandbox is set up with, and
+  `ast-grep` and `tgrep` come from the sources above. A failed attempt is not repeated for a day.
 
 What is sent: unauthenticated HTTPS requests. The lookups AndCode's own HTTP client makes, and the
 Codex download, carry `User-Agent: AndCode`; the OpenCode, Antigravity and `cloudflared` downloads
