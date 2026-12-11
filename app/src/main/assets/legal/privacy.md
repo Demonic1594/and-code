@@ -222,7 +222,8 @@ agent/provider a manual chat message would; nothing about scheduling itself chan
 (see §3). Voice/wake-word processing may similarly run as a foreground service
 (`FOREGROUND_SERVICE_MICROPHONE`) while wake-word detection is enabled.
 
-**Agent watches.** Through the built-in `and-code-watch` server an agent can ask AndCode to tell it
+**Agent watches.** Through the built-in `and-code-watch` server (Codex gets it on its command line
+rather than in its configuration) an agent can ask AndCode to tell it
 when something happens: a GitHub pull request's checks finishing, a merge, a new review or comment,
 a GitHub Actions run ending, new GitHub notifications, a web address answering or changing, a file
 in the workspace changing, or a command started with `andcode-run` ending. The app itself does the

@@ -24,21 +24,33 @@ import kotlinx.serialization.json.contentOrNull
  */
 object CodexMcp {
     /** The built-in servers Codex gets; adding or removing one of these through `codex mcp` is refused. */
-    val BUILT_IN: Set<String> = setOf(LocalRuntimeInstaller.FILES_MCP_NAME)
+    val BUILT_IN: Set<String> = setOf(LocalRuntimeInstaller.FILES_MCP_NAME, LocalRuntimeInstaller.WATCH_MCP_NAME)
 
     /**
      * `mcp_servers.<name>.<key>=<TOML value>` overrides that register [BUILT_IN] with Codex. The
-     * server is the same read-only `and-code-files` script the other agents run; Codex starts it per
-     * thread in the thread's own directory, so relative paths resolve against the chat's project.
-     * The startup allowance is above Codex's 10 s default because Python starts slowly under PRoot;
-     * the tool timeout matches the other agents' (above the server's own 90 s search limit).
+     * servers are the same scripts the other agents run: the read-only `and-code-files`, and
+     * `and-code-watch`, which reaches the app through the shared `/workspace` bridge. Codex starts
+     * them per thread in the thread's own directory, so relative paths resolve against the chat's
+     * project. The startup allowance is above Codex's 10 s default because Python starts slowly under
+     * PRoot; the tool timeouts match the other agents'.
      */
     val BUILT_IN_OVERRIDES: List<String> =
-        LocalRuntimeInstaller.FILES_MCP_NAME.let { name ->
+        listOf(
+            Triple(
+                LocalRuntimeInstaller.FILES_MCP_NAME,
+                LocalRuntimeInstaller.FILES_MCP_BIN,
+                LocalRuntimeInstaller.FILES_MCP_TIMEOUT_MILLIS,
+            ),
+            Triple(
+                LocalRuntimeInstaller.WATCH_MCP_NAME,
+                LocalRuntimeInstaller.WATCH_MCP_BIN,
+                LocalRuntimeInstaller.WATCH_MCP_TIMEOUT_MILLIS,
+            ),
+        ).flatMap { (name, bin, timeoutMillis) ->
             listOf(
-                "mcp_servers.$name.command=${tomlString(LocalRuntimeInstaller.FILES_MCP_BIN)}",
+                "mcp_servers.$name.command=${tomlString(bin)}",
                 "mcp_servers.$name.startup_timeout_sec=$BUILT_IN_STARTUP_TIMEOUT_SECONDS",
-                "mcp_servers.$name.tool_timeout_sec=${LocalRuntimeInstaller.FILES_MCP_TIMEOUT_MILLIS / 1000}",
+                "mcp_servers.$name.tool_timeout_sec=${timeoutMillis / 1000}",
             )
         }
 
