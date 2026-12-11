@@ -21,6 +21,7 @@ class AgentContextAssetTest {
             "andcode-run start",
             "andcode-run list",
             "andcode-run logs",
+            "andcode-run wait",
             "andcode-run stop",
             "VERIFY before telling the user",
             "127.0.0.1",

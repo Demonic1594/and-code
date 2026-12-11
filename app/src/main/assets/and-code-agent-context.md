@@ -18,20 +18,21 @@ Hard rules:
 - ALWAYS start dev servers, watchers, and anything else meant to keep running with `andcode-run start`.
 - NEVER start them with `nohup`, a trailing `&`, `disown`, `setsid`, `screen` or `tmux`.
 - Bind servers to 127.0.0.1 (localhost) unless the user asks for more.
-- After starting, VERIFY before telling the user it works: `andcode-run list` shows it `running`; for a web server, `curl -sI http://localhost:PORT` answers; for a watcher or other process, its log shows it is ready. If it is not running, read `andcode-run logs NAME` and fix the cause.
+- After starting, VERIFY before telling the user it works: `andcode-run wait NAME` returns once its port answers (or `--log TEXT` shows up) and prints the log if it died; then for a web server, `curl -sI http://localhost:PORT` answers. If it is not running, read `andcode-run logs NAME` and fix the cause.
 - If `andcode-run` refuses or fails, tell the user what it said. Do not work around it with the forbidden commands above.
 
 Commands:
 - `andcode-run start NAME [--port PORT] [--dir DIR] [--restart never|on_crash|always] [--max-minutes N] -- COMMAND...`. The default directory is the current one, the default restart is `on_crash`, and the process is stopped after 240 minutes unless `--max-minutes 0` is given. The port is also passed as `$PORT`.
 - `andcode-run list`: every process, its status, URL and uptime.
-- `andcode-run logs NAME [--chars N]`: the end of its output.
+- `andcode-run logs NAME [--chars N] [--grep REGEX]`: the end of its output, or only the matching lines.
+- `andcode-run wait NAME [--port P] [--log TEXT] [--timeout S]`: wait until it is up.
 - `andcode-run stop NAME`, `andcode-run restart NAME`.
 
 Examples:
 ```
 cd /workspace/my-app
 andcode-run start web --port 5173 -- npm run dev -- --host 127.0.0.1 --port 5173
-andcode-run list
+andcode-run wait web
 curl -sI http://localhost:5173 | head -1
 
 andcode-run start site --port 8000 -- python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
