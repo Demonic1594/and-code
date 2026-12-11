@@ -266,6 +266,32 @@ class FilesEditScriptTest {
         assertTrue(main, main.contains("// render() prints the report"))
     }
 
+    @Test
+    fun `an edit through a symlink changes the file it names, and nothing outside the project is written`() {
+        write("AGENTS.md", "rules")
+        java.nio.file.Files.createSymbolicLink(File(project, "CLAUDE.md").toPath(), File(project, "AGENTS.md").toPath())
+
+        tool("files_edit", """{"edits": [{"path": "CLAUDE.md", "old_text": "rules", "new_text": "new rules"}]}""")
+
+        assertTrue(java.nio.file.Files.isSymbolicLink(File(project, "CLAUDE.md").toPath()))
+        assertEquals("new rules\n", read("AGENTS.md"))
+
+        val outside = folder.newFile("outside.txt").apply { writeText("keep\n") }
+        val refused =
+            callTool(
+                "files_edit",
+                """{"edits": [{"path": "${outside.canonicalPath}", "old_text": "keep", "new_text": "changed"}]}""",
+            )
+        assertTrue(refused, refused.startsWith("ERROR ") && refused.contains("is outside the project"))
+        assertEquals("keep\n", outside.readText())
+
+        write(".git/hooks/pre-commit", "exit 0")
+        val hook =
+            callTool("files_edit", """{"edits": [{"path": ".git/hooks/pre-commit", "old_text": "exit 0", "new_text": "exit 1"}]}""")
+        assertTrue(hook, hook.startsWith("ERROR ") && hook.contains("agent or system configuration"))
+        assertEquals("exit 0\n", read(".git/hooks/pre-commit"))
+    }
+
     private fun write(
         path: String,
         vararg lines: String,

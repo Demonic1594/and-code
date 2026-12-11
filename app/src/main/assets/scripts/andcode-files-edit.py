@@ -115,7 +115,9 @@ def _load(path):
 
 
 def _write_atomic(path, text, mode_from=None):
-    path = Path(path)
+    # Through a symlink to the file it names: replacing the link itself would leave its target as it was
+    # (CLAUDE.md -> AGENTS.md would turn into a copy).
+    path = Path(os.path.realpath(path))
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".andcode-edit", dir=str(path.parent))
     try:
@@ -130,9 +132,38 @@ def _write_atomic(path, text, mode_from=None):
         raise
 
 
+# Agent settings, credentials and system folders: an edit there could change what an agent may do or run,
+# which the agent's own edit tools would ask about.
+NEVER_WRITTEN = ("~/.claude", "~/.codex", "~/.gemini", "~/.config", "~/.ssh", "/usr", "/etc", "/bin", "/sbin", "/lib", "/opt")
+
+
+def _write_roots():
+    """Where these tools may write: the folder the agent works in and the git work tree around it."""
+    cwd = Path(os.path.realpath(os.getcwd()))
+    top = S._git_root(cwd)
+    return [cwd] + ([Path(os.path.realpath(top))] if top is not None else [])
+
+
+def _check_writable(change):
+    path = Path(change.path)
+    # A file that is deleted goes itself (a link, not its target); one that is written is its target.
+    real = Path(os.path.realpath(path.parent)) / path.name if change.after is None else Path(os.path.realpath(path))
+    roots = _write_roots()
+    if not any(_inside(real, root) for root in roots):
+        raise S.ToolError(
+            f"{S._show(real)} is outside the project ({', '.join(S._show(r) for r in roots)}); nothing was written. "
+            "Edit it with your own tools."
+        )
+    denied = [Path(os.path.realpath(os.path.expanduser(item))) for item in NEVER_WRITTEN] + [Path("/usr/local/bin")]
+    if ".git" in real.parts or any(_inside(real, item) for item in denied):
+        raise S.ToolError(f"{S._show(real)} is agent or system configuration; nothing was written. Edit it with your own tools.")
+
+
 def _commit(changes):
     """Writes every change, or none: a file changed since it was read stops it, and a failed write rolls back."""
     changes = [c for c in changes if c.after != c.before]
+    for change in changes:
+        _check_writable(change)
     for change in changes:
         if _stamp(change.path) != change.stamp:
             raise S.ToolError(f"{S._show(change.path)} changed after it was read; nothing was written. Call the tool again.")
