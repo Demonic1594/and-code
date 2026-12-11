@@ -194,6 +194,8 @@ data class ChatUiState(
     val isConnected: Boolean = false,
     val isRunning: Boolean = false,
     val isLoadingHistory: Boolean = false,
+    /** The initial transcript read failed or timed out, so the error card offers a retry (#652). */
+    val historyLoadFailed: Boolean = false,
     val isListening: Boolean = false,
     val isSpeechProcessing: Boolean = false,
     val isThinking: Boolean = false,

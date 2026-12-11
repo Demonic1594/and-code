@@ -76,6 +76,7 @@ data class AppPreferences(
     val globalProjectActions: String = "",
     val androidDeviceControlEnabled: Boolean = false,
     val androidApkInstallEnabled: Boolean = false,
+    val androidAgentDisplayEnabled: Boolean = false,
     val promptedMcpOptInIds: Set<String> = emptySet(),
     val localRuntimeIdleStopEnabled: Boolean = true,
     val autoArchiveStaleEnabled: Boolean = false,
@@ -143,6 +144,7 @@ class AppPreferencesRepository(
                 globalProjectActions = settings.globalProjectActions,
                 androidDeviceControlEnabled = settings.androidDeviceControlEnabled,
                 androidApkInstallEnabled = settings.androidApkInstallEnabled,
+                androidAgentDisplayEnabled = settings.androidAgentDisplayEnabled,
                 promptedMcpOptInIds = settings.promptedMcpOptInIds,
                 localRuntimeIdleStopEnabled = settings.localRuntimeIdleStopEnabled,
                 autoArchiveStaleEnabled = settings.autoArchiveStaleEnabled,
@@ -518,6 +520,11 @@ class AppPreferencesRepository(
     fun setAndroidApkInstallEnabled(enabled: Boolean) {
         settings.androidApkInstallEnabled = enabled
         mutableState.update { it.copy(androidApkInstallEnabled = enabled) }
+    }
+
+    fun setAndroidAgentDisplayEnabled(enabled: Boolean) {
+        settings.androidAgentDisplayEnabled = enabled
+        mutableState.update { it.copy(androidAgentDisplayEnabled = enabled) }
     }
 
     fun markMcpOptInPrompted(mcpId: String) {

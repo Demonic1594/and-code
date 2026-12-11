@@ -172,6 +172,7 @@ internal class ChatSentTurn(
                         previewsByFilename,
                         retainIds,
                         retainUserIds = unrecordedPromptIds(targetSessionId),
+                        retainMissingAssistant = true,
                     )
                 if (uiMessages.isNotEmpty() && uiMessages != uiState.value.messages) {
                     uiState.update { it.copy(messages = uiMessages) }
@@ -231,6 +232,7 @@ internal class ChatSentTurn(
                                 previewsByFilename,
                                 retainedIds,
                                 retainUserIds,
+                                retainMissingAssistant = true,
                             ),
                         isRunning = false,
                         isThinking = false,

@@ -514,6 +514,11 @@ fun SettingsScreenV2(
                         checked = androidApkInstallEnabled,
                         onCheckedChange = onToggleAndroidApkInstall,
                     )
+                    SettingsDivider()
+                    AgentDisplaySettingsRow(
+                        androidControlEnabled = androidDeviceControlEnabled,
+                        adbConnected = androidControlStatus.adbConnected,
+                    )
                 }
                 SettingsDivider()
                 SettingsRow(
