@@ -1,0 +1,901 @@
+"""Repository profile tools for the and-code-files MCP server (stdlib only).
+
+Loaded by andcode-files-mcp.py from beside it, never run on its own. It adds:
+
+- ``files_repo_profile``: what a repository is and how to work in it, in one reply:
+  languages, layout, instruction files, build systems, the build, test, lint and
+  run commands its manifests declare, the commands its CI runs, entry points, and
+  the notes agents saved in earlier chats. The derived part is kept on disk and
+  rebuilt only when a manifest, a CI workflow, the top-level layout or the
+  checked-out commit changes, so a new chat starts warm.
+- ``files_repo_note``: save or remove a short note (a command that works, a quirk
+  that took a while to find) that every later chat on the repository sees.
+
+It also keeps the symbol index warm: the classes and functions the server finds
+in each file are cached on disk per work tree, keyed by the file's modification
+time and size (the idea behind Aider's tags cache), so ``files_project_map``,
+``files_outline`` and ``files_find_symbol`` don't re-read unchanged files in a
+later chat. Only repositories with a profile get the cache, and it is refreshed in the
+background when the server starts.
+
+Everything is kept under ~/.local/share/andcode/repos (``ANDCODE_REPO_PROFILES``
+overrides it), never inside the repository, so nothing shows up in git status.
+Work trees of one repository share its profile and notes.
+"""
+
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+PROFILE_FORMAT = 1
+STORE_ENV = "ANDCODE_REPO_PROFILES"
+MAX_NOTES = 30
+MAX_NOTE_CHARS = 300
+MAX_CI_COMMANDS = 16
+MAX_ENTRY_POINTS = 10
+MAX_LAYOUT_ROWS = 18
+WARM_MAX_FILES = 6000
+WARM_BATCH = 150
+
+# Read for the profile's fingerprint and its build-system and command detection.
+MANIFESTS = [
+    "package.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lockb",
+    "bun.lock",
+    "package-lock.json",
+    "deno.json",
+    "deno.jsonc",
+    "tsconfig.json",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "build.gradle",
+    "build.gradle.kts",
+    "app/build.gradle",
+    "app/build.gradle.kts",
+    "gradlew",
+    "gradle/libs.versions.toml",
+    "pom.xml",
+    "mvnw",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "requirements.txt",
+    "requirements-dev.txt",
+    "tox.ini",
+    "noxfile.py",
+    "uv.lock",
+    "poetry.lock",
+    "Cargo.toml",
+    "go.mod",
+    "Makefile",
+    "GNUmakefile",
+    "justfile",
+    "Justfile",
+    "CMakeLists.txt",
+    "meson.build",
+    "pubspec.yaml",
+    "composer.json",
+    "Gemfile",
+    "Rakefile",
+    "mix.exs",
+    "Package.swift",
+    ".tool-versions",
+    ".nvmrc",
+    ".python-version",
+]
+
+INSTRUCTION_FILES = [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    ".cursorrules",
+    ".cursor/rules",
+    ".clinerules",
+    ".github/copilot-instructions.md",
+    "CONTRIBUTING.md",
+    "docs/CONTRIBUTING.md",
+    ".andcode/prompts",
+]
+
+ENTRY_NAMES = {
+    "main.py",
+    "__main__.py",
+    "manage.py",
+    "app.py",
+    "main.go",
+    "main.rs",
+    "main.ts",
+    "main.tsx",
+    "main.js",
+    "index.ts",
+    "index.tsx",
+    "index.js",
+    "server.ts",
+    "server.js",
+    "main.dart",
+    "Program.cs",
+    "main.c",
+    "main.cpp",
+    "Main.kt",
+    "Main.java",
+    "Application.kt",
+    "AndroidManifest.xml",
+}
+
+# What a manifest's own task names usually mean.
+PURPOSES = [
+    ("test", re.compile(r"^(test|tests|unit|e2e|spec|check:test)([:_-].*)?$")),
+    ("lint", re.compile(r"^(lint|eslint|detekt|clippy|vet)([:_-].*)?$")),
+    ("typecheck", re.compile(r"^(typecheck|type-check|types|tsc|check-types|mypy)([:_-].*)?$")),
+    ("format", re.compile(r"^(fmt|format|prettier|spotless)([:_-].*)?$")),
+    ("build", re.compile(r"^(build|compile|assemble|bundle|dist)([:_-].*)?$")),
+    ("run", re.compile(r"^(dev|start|serve|run|preview|watch)([:_-].*)?$")),
+    ("setup", re.compile(r"^(setup|install|bootstrap|deps|init)([:_-].*)?$")),
+    ("check", re.compile(r"^(check|ci|verify|validate|all)([:_-].*)?$")),
+]
+
+# Notes are plain text on the device and read by every later chat: keep credentials out.
+SECRET_PATTERNS = re.compile(
+    r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|"
+    r"xox[abpr]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY|(password|passwd|secret|api[_-]?key|token)\s*[=:]\s*\S{6,})",
+    re.IGNORECASE,
+)
+
+_g = {}
+_lock = threading.Lock()
+_symbol_caches = {}
+_top_of_dir = {}
+
+
+# ----------------------------------------------------------------------------- store
+
+
+def _store():
+    configured = os.environ.get(STORE_ENV)
+    return Path(configured) if configured else Path.home() / ".local" / "share" / "andcode" / "repos"
+
+
+def _digest(text):
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()[:24]
+
+
+def _load_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return default
+
+
+def _save_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, separators=(",", ":"), ensure_ascii=False)
+    os.replace(temporary, path)
+
+
+def _git(top, *args, timeout=15):
+    result = _g["_run"](["git", "-C", str(top), *args], timeout=timeout)
+    if result is None or result[0] != 0:
+        return None
+    return result[1].strip()
+
+
+class Repo:
+    """A work tree, or a plain folder, and where its profile is kept."""
+
+    def __init__(self, path):
+        start = path if path.is_dir() else path.parent
+        top = _git(start, "rev-parse", "--show-toplevel")
+        self.is_git = top is not None
+        self.top = Path(top).resolve() if top else start.resolve()
+        common = _git(self.top, "rev-parse", "--git-common-dir") if self.is_git else None
+        if common:
+            common_path = Path(common)
+            common_path = common_path if common_path.is_absolute() else self.top / common_path
+            # Every work tree of a repository shares its common git dir, so they share one profile.
+            identity = "git:" + str(common_path.resolve())
+        else:
+            identity = "dir:" + str(self.top)
+        self.home = _store() / _digest(identity)
+
+
+# ----------------------------------------------------------------------------- detection
+
+
+def _stat(path):
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return [info.st_mtime_ns, info.st_size]
+
+
+def _workflows(top):
+    folder = top / ".github" / "workflows"
+    try:
+        return sorted(p for p in folder.iterdir() if p.suffix in (".yml", ".yaml") and p.is_file())
+    except OSError:
+        return []
+
+
+def _fingerprint(repo):
+    """What the derived profile depends on; cheap to compute (stats, a directory listing, one git call)."""
+    top = repo.top
+    parts = {name: _stat(top / name) for name in MANIFESTS + INSTRUCTION_FILES}
+    parts = {name: value for name, value in parts.items() if value}
+    # A newer AndCode may detect more, so its first call rebuilds the profile.
+    parts["detector"] = _stat(Path(__file__))
+    for workflow in _workflows(top):
+        parts[_g["_rel"](workflow, top)] = _stat(workflow)
+    try:
+        parts["/"] = sorted(entry.name for entry in top.iterdir())
+    except OSError:
+        parts["/"] = []
+    if repo.is_git:
+        parts["HEAD"] = _git(top, "rev-parse", "HEAD") or ""
+    return _digest(json.dumps(parts, sort_keys=True))
+
+
+def _read(path, limit=400_000):
+    try:
+        if path.stat().st_size > limit:
+            return ""
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _purpose(name):
+    lowered = name.lower()
+    for purpose, pattern in PURPOSES:
+        if pattern.match(lowered):
+            return purpose
+    return None
+
+
+def _add(commands, purpose, command, source):
+    if purpose and not any(c[1] == command for c in commands):
+        commands.append([purpose, command, source])
+
+
+def _node(top, systems, commands):
+    text = _read(top / "package.json")
+    if not text:
+        return
+    try:
+        package = json.loads(text)
+    except ValueError:
+        return
+    if (top / "pnpm-lock.yaml").exists():
+        manager, run = "pnpm", "pnpm run "
+    elif (top / "yarn.lock").exists():
+        manager, run = "yarn", "yarn "
+    elif (top / "bun.lockb").exists() or (top / "bun.lock").exists():
+        manager, run = "bun", "bun run "
+    else:
+        manager, run = "npm", "npm run "
+    label = f"Node ({manager})"
+    if isinstance(package.get("workspaces"), (list, dict)) or (top / "pnpm-workspace.yaml").exists():
+        label += ", workspaces"
+    systems.append(label)
+    _add(commands, "setup", f"{manager} install", "package.json")
+    scripts = package.get("scripts") if isinstance(package.get("scripts"), dict) else {}
+    for name in scripts:
+        if not isinstance(name, str) or name.startswith(("pre", "post")):
+            continue
+        command = "npm test" if manager == "npm" and name == "test" else run + name
+        _add(commands, _purpose(name), command, "package.json")
+
+
+def _gradle(top, systems, commands):
+    names = ["settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts"]
+    if not any((top / n).exists() for n in names):
+        return
+    runner = "./gradlew" if (top / "gradlew").exists() else "gradle"
+    build_text = ""
+    for candidate in [top / n for n in names] + sorted(top.glob("*/build.gradle*")):
+        build_text += _read(candidate, limit=200_000)
+    build_text += _read(top / "gradle" / "libs.versions.toml", limit=200_000)
+    android = "com.android.application" in build_text or "com.android.library" in build_text or "android-application" in build_text
+    systems.append("Gradle" + (" (Android)" if android else "") + (", wrapper" if runner == "./gradlew" else ""))
+    if android:
+        _add(commands, "build", f"{runner} assembleDebug", "Android Gradle plugin; with flavors, add the flavor")
+        _add(commands, "test", f"{runner} test", "runs every variant's unit tests")
+        _add(commands, "lint", f"{runner} lint", "Android lint")
+    else:
+        _add(commands, "build", f"{runner} build", "Gradle")
+        _add(commands, "test", f"{runner} test", "Gradle")
+    if "detekt" in build_text:
+        _add(commands, "lint", f"{runner} detekt", "detekt plugin")
+    if "spotless" in build_text:
+        _add(commands, "format", f"{runner} spotlessApply", "spotless plugin; spotlessCheck to check only")
+    if "ktlint" in build_text and "spotless" not in build_text:
+        _add(commands, "lint", f"{runner} ktlintCheck", "ktlint plugin")
+
+
+def _python(top, systems, commands):
+    pyproject = _read(top / "pyproject.toml")
+    extra = "".join(_read(top / n) for n in ("setup.cfg", "requirements-dev.txt", "requirements.txt", "tox.ini"))
+    if not (pyproject or extra or (top / "setup.py").exists()):
+        return
+    if (top / "uv.lock").exists():
+        prefix, label = "uv run ", "Python (uv)"
+    elif (top / "poetry.lock").exists() or "[tool.poetry" in pyproject:
+        prefix, label = "poetry run ", "Python (Poetry)"
+    else:
+        prefix, label = "", "Python"
+    systems.append(label)
+    both = pyproject + extra
+    if (top / "uv.lock").exists():
+        _add(commands, "setup", "uv sync", "uv.lock")
+    elif (top / "poetry.lock").exists():
+        _add(commands, "setup", "poetry install", "poetry.lock")
+    if "pytest" in both or (top / "conftest.py").exists():
+        _add(commands, "test", prefix + "pytest", "pytest")
+    if (top / "tox.ini").exists():
+        _add(commands, "test", "tox", "tox.ini")
+    if (top / "noxfile.py").exists():
+        _add(commands, "test", "nox", "noxfile.py")
+    if "ruff" in both:
+        _add(commands, "lint", prefix + "ruff check .", "ruff")
+        _add(commands, "format", prefix + "ruff format .", "ruff")
+    elif "flake8" in both:
+        _add(commands, "lint", prefix + "flake8", "flake8")
+    if "black" in both and "ruff" not in both:
+        _add(commands, "format", prefix + "black .", "black")
+    if "mypy" in both:
+        _add(commands, "typecheck", prefix + "mypy .", "mypy")
+    elif "pyright" in both:
+        _add(commands, "typecheck", prefix + "pyright", "pyright")
+
+
+def _simple(top, systems, commands):
+    if (top / "Cargo.toml").exists():
+        systems.append("Cargo")
+        for purpose, command in (("build", "cargo build"), ("test", "cargo test"), ("lint", "cargo clippy"), ("format", "cargo fmt")):
+            _add(commands, purpose, command, "Cargo.toml")
+    if (top / "go.mod").exists():
+        systems.append("Go modules")
+        for purpose, command in (("build", "go build ./..."), ("test", "go test ./..."), ("lint", "go vet ./...")):
+            _add(commands, purpose, command, "go.mod")
+    if (top / "pom.xml").exists():
+        maven = "./mvnw" if (top / "mvnw").exists() else "mvn"
+        systems.append("Maven")
+        _add(commands, "build", f"{maven} -q package -DskipTests", "pom.xml")
+        _add(commands, "test", f"{maven} -q test", "pom.xml")
+    if (top / "CMakeLists.txt").exists():
+        systems.append("CMake")
+        _add(commands, "build", "cmake -B build && cmake --build build", "CMakeLists.txt")
+        _add(commands, "test", "ctest --test-dir build", "CMakeLists.txt")
+    if (top / "meson.build").exists():
+        systems.append("Meson")
+        _add(commands, "build", "meson setup build && meson compile -C build", "meson.build")
+        _add(commands, "test", "meson test -C build", "meson.build")
+    pubspec = _read(top / "pubspec.yaml")
+    if pubspec:
+        tool = "flutter" if re.search(r"^\s*flutter:", pubspec, re.MULTILINE) else "dart"
+        systems.append("Flutter" if tool == "flutter" else "Dart")
+        _add(commands, "test", f"{tool} test", "pubspec.yaml")
+        _add(commands, "lint", f"{tool} analyze", "pubspec.yaml")
+    if (top / "Gemfile").exists():
+        systems.append("Ruby (Bundler)")
+        _add(commands, "setup", "bundle install", "Gemfile")
+        if (top / "spec").is_dir():
+            _add(commands, "test", "bundle exec rspec", "spec/")
+        elif (top / "Rakefile").exists():
+            _add(commands, "test", "bundle exec rake test", "Rakefile")
+    if (top / "mix.exs").exists():
+        systems.append("Elixir (Mix)")
+        _add(commands, "test", "mix test", "mix.exs")
+        _add(commands, "format", "mix format", "mix.exs")
+    if (top / "Package.swift").exists():
+        systems.append("Swift package")
+        _add(commands, "build", "swift build", "Package.swift")
+        _add(commands, "test", "swift test", "Package.swift")
+    for name in ("deno.json", "deno.jsonc"):
+        text = _read(top / name)
+        if not text:
+            continue
+        systems.append("Deno")
+        try:
+            tasks = json.loads(re.sub(r"^\s*//.*$", "", text, flags=re.MULTILINE)).get("tasks") or {}
+        except (ValueError, AttributeError):
+            tasks = {}
+        for task in tasks:
+            _add(commands, _purpose(task), f"deno task {task}", name)
+        break
+    composer = _read(top / "composer.json")
+    if composer:
+        systems.append("PHP (Composer)")
+        try:
+            scripts = json.loads(composer).get("scripts") or {}
+        except (ValueError, AttributeError):
+            scripts = {}
+        for name in scripts:
+            _add(commands, _purpose(name), f"composer run {name}", "composer.json")
+
+
+TARGET = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)\s*:(?!=)", re.MULTILINE)
+JUST_RECIPE = re.compile(r"^@?([A-Za-z0-9][A-Za-z0-9_-]*)(?:\s+[^:=\n]*)?:(?!=)", re.MULTILINE)
+
+
+def _make(top, systems, commands):
+    for name in ("Makefile", "GNUmakefile"):
+        text = _read(top / name)
+        if text:
+            systems.append("Make")
+            for target in dict.fromkeys(TARGET.findall(text)):
+                _add(commands, _purpose(target), f"make {target}", name)
+            break
+    for name in ("justfile", "Justfile"):
+        text = _read(top / name)
+        if text:
+            systems.append("just")
+            for recipe in dict.fromkeys(JUST_RECIPE.findall(text)):
+                _add(commands, _purpose(recipe), f"just {recipe}", name)
+            break
+
+
+SHELL_NOISE = re.compile(
+    r"^(#|echo\b|printf\b|set\b|cat\b|cd\b|export\b|if\b|then\b|else\b|elif\b|fi\b|for\b|while\b|until\b|do\b|done\b|"
+    r"case\b|esac\b|continue\b|break\b|exit\b|return\b|[{}()]|;;|[A-Za-z_][A-Za-z0-9_]*=|mkdir\b|rm\b|ls\b|test\b|sleep\b|sudo\b|cp\b|mv\b|chmod\b|\[)"
+)
+
+
+def _step_commands(block):
+    """The commands of one `run:` step: continued lines joined, heredoc bodies and shell plumbing left out."""
+    joined, heredoc = [], None
+    for line in block:
+        if heredoc is not None:
+            heredoc = None if line.strip().strip("'\"") == heredoc else heredoc
+            continue
+        opened = re.search(r"<<-?\s*['\"]?([A-Za-z_]+)['\"]?", line)
+        if opened:
+            heredoc = opened.group(1)
+        if joined and joined[-1].endswith("\\"):
+            joined[-1] = joined[-1][:-1].rstrip() + " " + line
+        else:
+            joined.append(line)
+    found = []
+    for command in joined:
+        command = " ".join(command.split())
+        if not command or SHELL_NOISE.match(command) or "${{" in command:
+            continue
+        found.append(_g["_shorten"](command, 200))
+    return found[:3]
+
+
+def _ci_commands(top):
+    """The shell commands GitHub Actions runs on changes: the checks a change has to pass."""
+    workflows = []
+    for workflow in _workflows(top):
+        text = _read(workflow, limit=300_000)
+        # Workflows that run on pull requests and pushes first; release and scheduled ones after.
+        workflows.append(("pull_request" not in text and "push" not in text, workflow.name, text))
+    unique = {}
+    for _, name, text in sorted(workflows):
+        lines = text.splitlines()
+        index = 0
+        while index < len(lines):
+            match = re.match(r"^(\s*)(?:-\s+)?run:\s*(.*)$", lines[index])
+            index += 1
+            if not match:
+                continue
+            indent, value = len(match.group(1)), match.group(2).strip()
+            if value and value[0] not in "|>":
+                block = [value]
+            else:
+                block = []
+                while index < len(lines) and (not lines[index].strip() or len(lines[index]) - len(lines[index].lstrip()) > indent):
+                    block.append(lines[index].strip())
+                    index += 1
+            for command in _step_commands(block):
+                unique.setdefault(command, name)
+    return [[command, source] for command, source in unique.items()][:MAX_CI_COMMANDS]
+
+
+def _layout_and_languages(repo):
+    files = _g["list_files"](repo.top)
+    extensions = _g["SOURCE_EXTENSIONS"]
+    languages, folders, top_files, entries, tests = {}, {}, [], [], 0
+    for path in files:
+        rel = _g["_rel"](path, repo.top)
+        parts = rel.split(os.sep)
+        if len(parts) == 1:
+            top_files.append(rel)
+        else:
+            folders[parts[0]] = folders.get(parts[0], 0) + 1
+        language = extensions.get(path.suffix.lower())
+        if language:
+            languages[language] = languages.get(language, 0) + 1
+            if re.search(r"(^|/)(tests?|spec|__tests__|androidTest)(/|$)|(_test|Test|Tests|\.test|\.spec)\.[a-z]+$", rel.replace(os.sep, "/")):
+                tests += 1
+        if path.name in ENTRY_NAMES and len(entries) < 200:
+            entries.append(rel)
+    entries.sort(key=lambda rel: (rel.count(os.sep), "test" in rel.lower(), rel))
+    return {
+        "files": len(files),
+        "languages": sorted(languages.items(), key=lambda item: -item[1])[:8],
+        "test_files": tests,
+        "folders": sorted(folders.items(), key=lambda item: -item[1])[:MAX_LAYOUT_ROWS],
+        "top_files": top_files[:24],
+        "entries": [e for e in entries if "test" not in e.lower()][:MAX_ENTRY_POINTS],
+    }
+
+
+def _package_entries(top):
+    text = _read(top / "package.json")
+    try:
+        package = json.loads(text) if text else {}
+    except ValueError:
+        return []
+    found = []
+    if isinstance(package.get("main"), str):
+        found.append(package["main"])
+    binary = package.get("bin")
+    if isinstance(binary, str):
+        found.append(binary)
+    elif isinstance(binary, dict):
+        found.extend(v for v in binary.values() if isinstance(v, str))
+    return found
+
+
+def _remote(top):
+    url = _git(top, "remote", "get-url", "origin")
+    if not url:
+        return ""
+    # Never keep a token that a clone URL carries.
+    return re.sub(r"^(\w+://)[^/@]+@", r"\1", url)
+
+
+def _derive(repo):
+    top = repo.top
+    systems, commands = [], []
+    for detect in (_node, _gradle, _python, _simple, _make):
+        detect(top, systems, commands)
+    layout = _layout_and_languages(repo)
+    layout["entries"] = list(dict.fromkeys(_package_entries(top) + layout["entries"]))[:MAX_ENTRY_POINTS]
+    order = ["setup", "build", "test", "lint", "typecheck", "format", "run", "check"]
+    commands.sort(key=lambda c: order.index(c[0]))
+    return {
+        "name": top.name,
+        "remote": _remote(top) if repo.is_git else "",
+        "instructions": [name for name in INSTRUCTION_FILES if (top / name).exists()],
+        "systems": systems,
+        "commands": commands,
+        "ci": _ci_commands(top),
+        **layout,
+    }
+
+
+# ----------------------------------------------------------------------------- symbol cache
+
+
+def _top_for(directory):
+    """The work tree a directory is in, found by looking for .git upwards (no git call), or None."""
+    key = str(directory)
+    if key in _top_of_dir:
+        return _top_of_dir[key]
+    found = None
+    current = directory
+    for _ in range(64):
+        if (current / ".git").exists():
+            found = current
+            break
+        if current.parent == current:
+            break
+        current = current.parent
+    _top_of_dir[key] = found
+    return found
+
+
+class SymbolCache:
+    def __init__(self, top):
+        self.top = top
+        home = Repo(top).home
+        self.path = home / "symbols" / (_digest(str(top)) + ".json")
+        # Only repositories an agent has profiled get a cache, so other folders leave nothing on disk.
+        self.enabled = (home / "profile.json").exists()
+        data = _load_json(self.path, {}) if self.enabled else {}
+        self.files = data.get("files", {}) if data.get("format") == PROFILE_FORMAT else {}
+        self.dirty = False
+
+    def lookup(self, path):
+        if not self.enabled:
+            return None
+        entry = self.files.get(_g["_rel"](path, self.top))
+        stamp = _stat(path)
+        if entry and stamp and entry[0] == stamp[0] and entry[1] == stamp[1]:
+            return entry[2]
+        return None
+
+    def store(self, path, symbols):
+        if not self.enabled:
+            return
+        stamp = _stat(path)
+        if stamp:
+            self.files[_g["_rel"](path, self.top)] = [stamp[0], stamp[1], symbols]
+            self.dirty = True
+
+    def prune(self, keep):
+        kept = {k: v for k, v in self.files.items() if k in keep}
+        if len(kept) != len(self.files):
+            self.files = kept
+            self.dirty = True
+
+    def save(self):
+        if self.dirty:
+            try:
+                _save_json(self.path, {"format": PROFILE_FORMAT, "files": self.files})
+                self.dirty = False
+            except OSError:
+                pass
+
+
+def _cache_for(top):
+    cache = _symbol_caches.get(top)
+    if cache is None:
+        cache = _symbol_caches[top] = SymbolCache(top)
+    return cache
+
+
+def _cached_symbols_for(original):
+    def symbols_for(files):
+        extensions = _g["SOURCE_EXTENSIONS"]
+        result, misses = {}, []
+        with _lock:
+            for path in files:
+                if path.suffix.lower() not in extensions:
+                    continue
+                resolved = path.resolve()
+                top = _top_for(resolved.parent)
+                hit = _cache_for(top).lookup(resolved) if top else None
+                if hit is None:
+                    misses.append(path)
+                elif hit:
+                    result[str(resolved)] = [dict(symbol) for symbol in hit]
+        if misses:
+            found = original(misses)
+            with _lock:
+                touched = set()
+                for path in misses:
+                    resolved = path.resolve()
+                    top = _top_for(resolved.parent)
+                    symbols = found.get(str(resolved), [])
+                    if top:
+                        _cache_for(top).store(resolved, symbols)
+                        touched.add(top)
+                    if symbols:
+                        result[str(resolved)] = symbols
+                for top in touched:
+                    _cache_for(top).save()
+        return result
+
+    return symbols_for
+
+
+_warming = set()
+
+
+def _warm(top):
+    """Brings a work tree's symbol cache up to date, a batch at a time, off the request path."""
+    try:
+        files = [p for p in _g["list_files"](top) if p.suffix.lower() in _g["SOURCE_EXTENSIONS"]]
+        if len(files) > WARM_MAX_FILES:
+            return
+        with _lock:
+            cache = _cache_for(top)
+            cache.prune({_g["_rel"](p, top) for p in files})
+            stale = [p for p in files if cache.lookup(p.resolve()) is None]
+            cache.save()
+        for start in range(0, len(stale), WARM_BATCH):
+            _g["symbols_for"](stale[start : start + WARM_BATCH])
+            time.sleep(0.02)
+    except Exception:  # noqa: BLE001 - warming is best effort; the tools still work without it
+        pass
+    finally:
+        _warming.discard(str(top))
+
+
+def _start_warming(top):
+    if str(top) in _warming:
+        return False
+    _warming.add(str(top))
+    threading.Thread(target=_warm, args=(top,), name="andcode-symbol-warm", daemon=True).start()
+    return True
+
+
+def _cached_count(top):
+    with _lock:
+        return len(_cache_for(top).files)
+
+
+# ----------------------------------------------------------------------------- tools
+
+
+def _today():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _profile(repo, refresh):
+    path = repo.home / "profile.json"
+    stored = _load_json(path, {})
+    fingerprint = _fingerprint(repo)
+    if not refresh and stored.get("format") == PROFILE_FORMAT and stored.get("fingerprint") == fingerprint and stored.get("top") == str(repo.top):
+        return stored, "kept from " + stored.get("built", "an earlier chat") + ", still current"
+    started = time.monotonic()
+    profile = {"format": PROFILE_FORMAT, "fingerprint": fingerprint, "top": str(repo.top), "built": _today(), **_derive(repo)}
+    try:
+        _save_json(path, profile)
+    except OSError:
+        pass
+    if not stored:
+        why = "built now"
+    elif refresh:
+        why = "rebuilt now as asked"
+    else:
+        why = "rebuilt now, the repository changed since " + stored.get("built", "last time")
+    return profile, f"{why} ({time.monotonic() - started:.1f} s)"
+
+
+def _notes(repo):
+    data = _load_json(repo.home / "notes.json", {})
+    return data.get("notes", []) if isinstance(data, dict) else []
+
+
+def _render(repo, profile, status, notes, warming):
+    show = _g["_show"]
+    out = [f"Repository profile: {show(repo.top)}" + (" (git)" if repo.is_git else " (not a git repository)") + f", {status}."]
+    if repo.is_git:
+        branch = _git(repo.top, "rev-parse", "--abbrev-ref", "HEAD") or "?"
+        head = _git(repo.top, "log", "-1", "--format=%h %s") or ""
+        out.append(f"Checked out: {branch} at {head[:100]}" + (f"; origin {profile['remote']}" if profile.get("remote") else ""))
+    languages = ", ".join(f"{name} {count}" for name, count in profile.get("languages", []))
+    out.append(f"Files: {profile.get('files', 0)} tracked; source by language: {languages or 'none found'}; {profile.get('test_files', 0)} test files.")
+    folders = ", ".join(f"{name}/ ({count})" for name, count in profile.get("folders", []))
+    if folders:
+        out.append(f"Folders: {folders}")
+    if profile.get("top_files"):
+        out.append("Top-level files: " + ", ".join(profile["top_files"]))
+    if profile.get("instructions"):
+        out.append("Instruction files (read the ones your agent does not load itself): " + ", ".join(profile["instructions"]))
+    if profile.get("systems"):
+        out.append("Build systems: " + "; ".join(profile["systems"]))
+    if profile.get("commands"):
+        out.append("Commands the manifests declare (check them against CI before relying on one):")
+        out.extend(f"  {purpose}: {command}  [{source}]" for purpose, command, source in profile["commands"][:30])
+    if profile.get("ci"):
+        out.append("Commands CI runs (.github/workflows), the checks a change must pass:")
+        out.extend(f"  {command}  [{source}]" for command, source in profile["ci"])
+    if profile.get("entries"):
+        out.append("Entry points: " + ", ".join(profile["entries"]))
+    if notes:
+        out.append("Notes from earlier chats (files_repo_note adds or removes them):")
+        for number, note in enumerate(notes, 1):
+            out.append(f"  {number}. [{note.get('at', '?')}{', ' + note['commit'] if note.get('commit') else ''}] {note.get('text', '')}")
+    else:
+        out.append("No notes yet. When you find a command that works, a required setting or a quirk, save it with files_repo_note.")
+    out.append(f"Symbol index: {warming}.")
+    return "\n".join(out)
+
+
+def tool_repo_profile(args):
+    target = _g["_resolve"](args.get("path"))
+    repo = Repo(target)
+    profile, status = _profile(repo, bool(args.get("refresh")))
+    with _lock:
+        # Its symbol cache may have been opened before this repository had a profile.
+        _symbol_caches.pop(repo.top, None)
+    cached = _cached_count(repo.top) if repo.is_git else 0
+    if not repo.is_git:
+        warming = "kept for git work trees only"
+    elif _start_warming(repo.top):
+        warming = f"{cached} files cached, bringing the rest up to date in the background"
+    else:
+        warming = f"{cached} files cached, update in progress"
+    return _g["_clip"](_render(repo, profile, status, _notes(repo), warming), _g["_int"](args, "max_chars", 12000, low=1000, high=100000))
+
+
+def tool_repo_note(args):
+    repo = Repo(_g["_resolve"](args.get("path")))
+    path = repo.home / "notes.json"
+    add = args.get("add")
+    remove = args.get("remove")
+    if not add and not remove:
+        raise _g["ToolError"]("give add (the note's text) or remove (note numbers from files_repo_profile)")
+    with _lock:
+        notes = _notes(repo)
+        report = []
+        if remove:
+            numbers = remove if isinstance(remove, list) else [remove]
+            try:
+                numbers = sorted({int(n) for n in numbers}, reverse=True)
+            except (TypeError, ValueError) as exc:
+                raise _g["ToolError"]("remove takes note numbers, e.g. [2, 5]") from exc
+            for number in numbers:
+                if not 1 <= number <= len(notes):
+                    raise _g["ToolError"](f"no note {number}; there are {len(notes)}")
+            for number in numbers:
+                notes.pop(number - 1)
+            report.append("removed note " + ", ".join(str(n) for n in sorted(numbers)))
+        if add:
+            text = " ".join(str(add).split())
+            if len(text) > MAX_NOTE_CHARS:
+                raise _g["ToolError"](f"a note is at most {MAX_NOTE_CHARS} characters; this one is {len(text)}")
+            if SECRET_PATTERNS.search(text):
+                raise _g["ToolError"]("that looks like a password, token or key; notes are plain text every later chat reads, so leave it out")
+            if any(note.get("text") == text for note in notes):
+                return "That note is already saved."
+            if len(notes) >= MAX_NOTES:
+                raise _g["ToolError"](f"{MAX_NOTES} notes already; remove ones that no longer hold first")
+            commit = _git(repo.top, "rev-parse", "--short", "HEAD") if repo.is_git else None
+            notes.append({"text": text, "at": _today(), "commit": commit or ""})
+            report.append(f"saved note {len(notes)}")
+        _save_json(path, {"format": PROFILE_FORMAT, "notes": notes})
+    count = f"{len(notes)} note" + ("" if len(notes) == 1 else "s")
+    return "; ".join(report).capitalize() + f". {count} kept for {repo.top.name}."
+
+
+TOOLS = [
+    {
+        "name": "files_repo_profile",
+        "description": (
+            "How to work in this repository: languages, layout, build/test/lint commands from its manifests and CI, "
+            "entry points, and notes saved by earlier chats. Kept between chats, refreshed when the repo changes. "
+            "Call it first in a repo instead of exploring with ls, cat or grep."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Any path in the repository. Default '.'."},
+                "refresh": {"type": "boolean", "description": "Rebuild even if nothing seems changed."},
+                "max_chars": {"type": "integer", "description": "Reply budget. Default 12000."},
+            },
+        },
+        "annotations": {"title": "Repository profile", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "files_repo_note",
+        "description": (
+            "Save or remove a short note in this repo's profile for later chats: a command that works, a needed setting, "
+            "a quirk you had to discover. Not for secrets or task progress."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "add": {"type": "string", "description": f"The note, one line, at most {MAX_NOTE_CHARS} characters."},
+                "remove": {"type": "array", "items": {"type": "integer"}, "description": "Note numbers from files_repo_profile."},
+                "path": {"type": "string", "description": "Any path in the repository. Default '.'."},
+            },
+        },
+        "annotations": {"title": "Repository note", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
+    },
+]
+
+
+def register(server_globals):
+    """Adds the tools, and the symbol cache in front of the server's symbols_for. Returns (tools, handlers)."""
+    _g.clear()
+    _g.update(server_globals)
+    server_globals["symbols_for"] = _cached_symbols_for(server_globals["symbols_for"])
+    _g["symbols_for"] = server_globals["symbols_for"]
+    return TOOLS, {"files_repo_profile": tool_repo_profile, "files_repo_note": tool_repo_note}
+
+
+def warm_on_start():
+    """Refreshes the symbol cache of the repository the server starts in, if it has a profile already."""
+    try:
+        top = _top_for(Path.cwd().resolve())
+        if top and (Repo(top).home / "profile.json").exists():
+            _start_warming(top)
+    except Exception:  # noqa: BLE001 - best effort
+        pass
