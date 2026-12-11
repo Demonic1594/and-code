@@ -91,18 +91,21 @@ class CodexMcpTest {
     }
 
     @Test
-    fun `the shared file tools are registered as command-line overrides`() {
+    fun `the shared file and chat tools are registered as command-line overrides`() {
         assertEquals(
             listOf(
                 "mcp_servers.and-code-files.command=\"/usr/local/bin/andcode-files-mcp.py\"",
                 "mcp_servers.and-code-files.startup_timeout_sec=30",
                 "mcp_servers.and-code-files.tool_timeout_sec=120",
+                "mcp_servers.and-code-chat.command=\"/usr/local/bin/andcode-chat-mcp.py\"",
+                "mcp_servers.and-code-chat.startup_timeout_sec=30",
+                "mcp_servers.and-code-chat.tool_timeout_sec=30",
             ),
             CodexMcp.BUILT_IN_OVERRIDES,
         )
-        assertEquals(setOf("and-code-files"), CodexMcp.BUILT_IN)
-        // The same server, script and timeout every other agent gets from the installer.
-        assertTrue(LocalRuntimeInstaller.FILES_MCP_NAME in AgentMcpConfig.BUILT_IN)
+        assertEquals(setOf("and-code-files", "and-code-chat"), CodexMcp.BUILT_IN)
+        // The same servers, scripts and timeouts every other agent gets from the installer.
+        assertTrue(AgentMcpConfig.BUILT_IN.containsAll(CodexMcp.BUILT_IN))
     }
 
     @Test
@@ -112,7 +115,7 @@ class CodexMcpTest {
         assertEquals(CodexMcp.BUILT_IN_OVERRIDES.size * 2, arguments.size)
         arguments.chunked(2).forEach { (flag, value) ->
             assertEquals("-c", flag)
-            assertTrue(value, value.startsWith("mcp_servers.and-code-files."))
+            assertTrue(value, CodexMcp.BUILT_IN.any { value.startsWith("mcp_servers.$it.") })
         }
     }
 
@@ -123,6 +126,9 @@ class CodexMcpTest {
                 "'-c' 'mcp_servers.and-code-files.command=\"/usr/local/bin/andcode-files-mcp.py\"' " +
                 "'-c' 'mcp_servers.and-code-files.startup_timeout_sec=30' " +
                 "'-c' 'mcp_servers.and-code-files.tool_timeout_sec=120' " +
+                "'-c' 'mcp_servers.and-code-chat.command=\"/usr/local/bin/andcode-chat-mcp.py\"' " +
+                "'-c' 'mcp_servers.and-code-chat.startup_timeout_sec=30' " +
+                "'-c' 'mcp_servers.and-code-chat.tool_timeout_sec=30' " +
                 "mcp list --json 2>/dev/null",
             CodexMcp.LIST_SCRIPT,
         )

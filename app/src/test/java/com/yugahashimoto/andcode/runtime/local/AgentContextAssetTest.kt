@@ -104,6 +104,13 @@ class AgentContextAssetTest {
     }
 
     @Test
+    fun `the mid-turn message tool is named`() {
+        listOf("andcode_message_user", "and-code-chat").forEach { tool ->
+            assertTrue("missing: $tool", text.contains(tool))
+        }
+    }
+
+    @Test
     fun `the text stays within its length budget`() {
         // About 1,000 tokens at four characters a token; the details live in the skills. Growing past
         // this is a decision, not an accident.
