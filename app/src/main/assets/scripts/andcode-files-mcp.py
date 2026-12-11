@@ -970,8 +970,13 @@ def _config_dir_from(start, stop, names, sections):
 
 
 @functools.lru_cache(maxsize=4096)
-def _local_tool(name, start, stop):
-    """A project's own copy of [name] (node_modules/.bin, a virtualenv) before the one on PATH."""
+def _local_tool(name, start, stop, trusted=False):
+    """The installed [name]; with [trusted], a project's own copy (node_modules/.bin, a virtualenv) first.
+
+    A project's own copy is a program the repository ships, so only files_lint, which is not read-only, runs it.
+    """
+    if not trusted:
+        return _which(name)
     for directory in _ancestors(start, stop):
         for sub in ("node_modules/.bin", ".venv/bin", "venv/bin"):
             candidate = directory / sub / name
@@ -1013,9 +1018,12 @@ FLAKE8_FATAL = "E9,F63,F7,F82"
 FLAKE8_SECTIONS = ((".flake8", r"^\[flake8\]"), ("setup.cfg", r"^\[flake8\]"), ("tox.ini", r"^\[flake8\]"))
 
 
-def _flake8_command(exe, files, cwd):
+def _flake8_command(exe, files, cwd, trusted=False):
     cmd = [exe, "--format=%(path)s:%(row)d:%(col)d: %(code)s %(text)s"]
-    if _config_dir(cwd / "x", cwd, sections=FLAKE8_SECTIONS) is None:
+    if not trusted:
+        # A project's flake8 settings can load its own code as local plugins; files_check ignores them.
+        cmd.append("--isolated")
+    if not trusted or _config_dir(cwd / "x", cwd, sections=FLAKE8_SECTIONS) is None:
         cmd.append(f"--select={FLAKE8_FATAL}")
     return cmd + files
 
@@ -1111,7 +1119,8 @@ def _ktlint_command(exe, files, cwd):
     return [exe, "--reporter=plain", *files]
 
 
-# name, file suffixes, what it checks, needs a config (names, sections) to run, command, parser, project-wide.
+# name, file suffixes, what it checks, needs a config (names, sections) to run, command, parser, project-wide,
+# and whether it loads the project's own code (eslint's JavaScript config, mypy's plugins): only files_lint runs those.
 LINTERS = [
     {"name": "ruff", "suffixes": PY_SUFFIXES, "kind": "python", "command": _ruff_command, "parse": _ruff_parse},
     {"name": "flake8", "suffixes": PY_SUFFIXES, "kind": "python", "command": _flake8_command, "parse": _gcc_parse,
@@ -1119,11 +1128,12 @@ LINTERS = [
     {"name": "shellcheck", "suffixes": (".sh", ".bash"), "kind": "shell", "command": _shellcheck_command,
      "parse": _gcc_parse},
     {"name": "eslint", "suffixes": JS_SUFFIXES, "kind": "javascript", "command": _eslint_command,
-     "parse": _eslint_parse, "config": (ESLINT_CONFIGS, (("package.json", r'"eslintConfig"\s*:'),))},
+     "parse": _eslint_parse, "config": (ESLINT_CONFIGS, (("package.json", r'"eslintConfig"\s*:'),)),
+     "runs_project_code": True},
     {"name": "ktlint", "suffixes": (".kt", ".kts"), "kind": "kotlin", "command": _ktlint_command,
      "parse": _gcc_parse},
     {"name": "mypy", "suffixes": PY_SUFFIXES, "kind": "python type-check", "command": _mypy_command,
-     "parse": _mypy_parse,
+     "parse": _mypy_parse, "runs_project_code": True,
      "config": (("mypy.ini", ".mypy.ini"), (("pyproject.toml", r"^\[tool\.mypy\]"), ("setup.cfg", r"^\[mypy\]")))},
     {"name": "pyright", "suffixes": PY_SUFFIXES, "kind": "python type-check", "command": _pyright_command,
      "parse": _pyright_parse,
@@ -1146,9 +1156,20 @@ def _wanted_linters(args):
     return names
 
 
-def _lint(files, base, wanted, deadline):
-    """Runs each installed linter once per project on [files]; returns (problems, notes, ran)."""
+def _file_arg(path, cwd):
+    """[path] relative to [cwd], never read as an option: a file named --output-file=x stays a file."""
+    rel = _rel(path, cwd)
+    return "./" + rel if rel.startswith("-") else rel
+
+
+def _lint(files, base, wanted, deadline, trusted=False):
+    """Runs each installed linter once per project on [files]; returns (problems, notes, ran).
+
+    Without [trusted] (files_check, read-only) it runs only programs on PATH and skips the linters that load
+    the project's own code; files_lint passes [trusted].
+    """
     problems, notes, ran, missing = [], [], {}, {}
+    untrusted_skipped = []
     # The project may have changed since the last call; the caches only serve this one.
     _config_dir_from.cache_clear()
     _local_tool.cache_clear()
@@ -1162,6 +1183,10 @@ def _lint(files, base, wanted, deadline):
             continue
         if linter.get("unless") in present:
             continue
+        if linter.get("runs_project_code") and not trusted:
+            if any("config" not in linter or _config_dir(path, base, *linter["config"]) for path in own):
+                untrusted_skipped.append(linter["name"])
+            continue
         groups = {}
         for path in own:
             if "config" in linter:
@@ -1170,7 +1195,7 @@ def _lint(files, base, wanted, deadline):
                     continue
             else:
                 cwd = base
-            exe = _local_tool(linter["name"], path.parent, base)
+            exe = _local_tool(linter["name"], path.parent, base, trusted)
             if exe is None:
                 missing.setdefault(linter["kind"], linter["name"])
                 continue
@@ -1186,9 +1211,12 @@ def _lint(files, base, wanted, deadline):
                 if remaining < LINT_MIN_SLICE_S:
                     notes.append(f"{linter['name']} skipped: out of time; check fewer files")
                     break
-                rel = [_rel(path, cwd) for path in batch]
+                rel = [_file_arg(path, cwd) for path in batch]
+                command = (
+                    linter["command"](exe, rel, cwd, trusted) if linter["name"] == "flake8" else linter["command"](exe, rel, cwd)
+                )
                 try:
-                    result = _run(linter["command"](exe, rel, cwd), cwd=cwd, timeout=int(min(LINT_TIMEOUT_S, remaining)), env=LINT_ENV)
+                    result = _run(command, cwd=cwd, timeout=int(min(LINT_TIMEOUT_S, remaining)), env=LINT_ENV)
                     if result is None:
                         continue
                     found = linter["parse"](*result, cwd)
@@ -1211,10 +1239,18 @@ def _lint(files, base, wanted, deadline):
                     notes.append(f"{linter['name']}: {elsewhere} more in files not checked here")
     for kind, name in sorted(missing.items()):
         notes.append(f"no {kind} linter installed (for example {name})")
+    if untrusted_skipped:
+        notes.append(
+            f"{', '.join(untrusted_skipped)} not run: files_check runs nothing that loads the project's own code; use files_lint"
+        )
     return problems, notes, ran
 
 
-def tool_check(args):
+def tool_lint(args):
+    return tool_check(args, trusted=True)
+
+
+def tool_check(args, trusted=False):
     started = time.monotonic()
     root = _resolve(args.get("path"))
     wanted = _wanted_linters(args)
@@ -1266,7 +1302,7 @@ def tool_check(args):
     notes = []
     if wanted and lintable:
         base = _git_root(root) or (root if root.is_dir() else root.parent)
-        found, notes, ran = _lint(lintable, base.resolve(), wanted, started + LINT_BUDGET_S)
+        found, notes, ran = _lint(lintable, base.resolve(), wanted, started + LINT_BUDGET_S, trusted)
         if ran:
             head += "; linted with " + ", ".join(f"{name} ({count})" for name, count in ran.items())
         found.sort(key=lambda item: (item[0], item[1], item[2]))
@@ -1322,7 +1358,26 @@ def tool_structural_search(args):
 # ----------------------------------------------------------------------------- MCP plumbing
 
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+# Reads only, but runs programs and code the repository ships, so a client should ask first.
+RUNS_PROJECT_CODE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 PATH_PROP = {"type": "string", "description": "File or directory to work in; relative paths start at the current directory. Default '.'."}
+
+CHECK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "path": PATH_PROP,
+        "paths": {"type": "array", "items": {"type": "string"}, "description": "Specific files or directories."},
+        "changed": {"type": "boolean", "description": "Only files changed or added since the last commit."},
+        "lint": {"type": "boolean", "description": "Run the installed linters too. Default true; false for syntax checks only."},
+        "linters": {
+            "type": "array",
+            "items": {"type": "string", "enum": LINTER_NAMES},
+            "description": "Run only these linters, e.g. ['ruff'] to skip a slow type checker.",
+        },
+        "max_files": {"type": "integer", "description": "Default 2000."},
+        "max_problems": {"type": "integer", "description": "Problems listed in the reply. Default 100."},
+    },
+}
 
 TOOLS = [
     {
@@ -1431,27 +1486,23 @@ TOOLS = [
         "name": "files_check",
         "description": (
             "Check files for syntax errors (Python, JSON, TOML, XML, shell, JavaScript) and leftover merge-conflict "
-            "markers, then run the linters and type checkers that are installed: ruff (or flake8), shellcheck, "
-            "ktlint, and where the project configures them eslint, tsc, mypy and pyright, using the project's own "
-            "settings. Use changed: true after editing to check just the files changed in the git work tree."
+            "markers, then run the linters and type checkers installed on PATH: ruff (or flake8), shellcheck, "
+            "ktlint, and where the project configures them tsc and pyright. Runs nothing from the project itself; "
+            "files_lint also runs eslint, mypy and the project's own copies. Use changed: true after editing to "
+            "check just the files changed in the git work tree."
         ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": PATH_PROP,
-                "paths": {"type": "array", "items": {"type": "string"}, "description": "Specific files or directories."},
-                "changed": {"type": "boolean", "description": "Only files changed or added since the last commit."},
-                "lint": {"type": "boolean", "description": "Run the installed linters too. Default true; false for syntax checks only."},
-                "linters": {
-                    "type": "array",
-                    "items": {"type": "string", "enum": LINTER_NAMES},
-                    "description": "Run only these linters, e.g. ['ruff'] to skip a slow type checker.",
-                },
-                "max_files": {"type": "integer", "description": "Default 2000."},
-                "max_problems": {"type": "integer", "description": "Problems listed in the reply. Default 100."},
-            },
-        },
+        "inputSchema": CHECK_SCHEMA,
         "annotations": {"title": "Check files", **READ_ONLY},
+    },
+    {
+        "name": "files_lint",
+        "description": (
+            "files_check with the linters that run the project's own code: its own copies in node_modules/.bin or a "
+            "virtualenv first, eslint with its JavaScript config, mypy with its plugins, and flake8 with the "
+            "project's settings. Not read-only, as a repository's code runs; use files_check unless you need these."
+        ),
+        "inputSchema": CHECK_SCHEMA,
+        "annotations": {"title": "Lint with the project's tools", **RUNS_PROJECT_CODE},
     },
     {
         "name": "files_structural_search",
@@ -1481,6 +1532,7 @@ HANDLERS = {
     "files_search": tool_search,
     "files_find": tool_find,
     "files_check": tool_check,
+    "files_lint": tool_lint,
     "files_structural_search": tool_structural_search,
 }
 

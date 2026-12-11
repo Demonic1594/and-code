@@ -236,7 +236,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `check runs the installed linters on files that parse, prefers a project's own copy and lists the problems`() {
+    fun `check runs the installed linters on files that parse, lint adds the project's own tools, and lists the problems`() {
         val bin = folder.newFolder("bin")
         // Stand-ins that answer in each linter's machine-readable format, so the test does not
         // depend on what the host has installed.
@@ -274,7 +274,19 @@ class FilesMcpScriptTest {
         write("tools/broken.py", "def broken(:")
         val path = "${bin.absolutePath}:${System.getenv("PATH")}"
 
-        val report = tool("files_check", """{"linters": ["ruff", "shellcheck", "eslint", "tsc"]}""", path = path)
+        // files_check is read-only: it never runs the project's own eslint or one that loads its config.
+        assertEquals(
+            "Checked 1 file(s) (no files with a syntax checker); 0 problem(s)\n" +
+                "eslint not run: files_check runs nothing that loads the project's own code; use files_lint",
+            tool("files_check", """{"paths": ["web/app.ts"], "linters": ["eslint"]}""", path = path),
+        )
+        // A file whose name looks like an option still reaches the linter as a file.
+        write("--output-file=x.py", "import os")
+        val dashed = tool("files_check", """{"paths": ["--output-file=x.py"], "linters": ["ruff"]}""", path = path)
+        assertTrue(dashed, dashed.contains("\n--output-file=x.py:1:8: ruff: F401 unused import"))
+        File(project, "--output-file=x.py").delete()
+
+        val report = tool("files_lint", """{"linters": ["ruff", "shellcheck", "eslint", "tsc"]}""", path = path)
 
         assertEquals(
             listOf(
@@ -350,13 +362,15 @@ class FilesMcpScriptTest {
                 "files_search",
                 "files_find",
                 "files_check",
+                "files_lint",
                 "files_structural_search",
             ),
             names,
         )
         (0 until tools.length()).forEach {
             val annotations = tools.getJSONObject(it).getJSONObject("annotations")
-            assertTrue(annotations.getBoolean("readOnlyHint"))
+            // files_lint runs programs the repository ships, so a client asks before it runs.
+            assertEquals(names[it] != "files_lint", annotations.getBoolean("readOnlyHint"))
             assertFalse(annotations.getBoolean("destructiveHint"))
         }
         val missing = replies[2].getJSONObject("result")
