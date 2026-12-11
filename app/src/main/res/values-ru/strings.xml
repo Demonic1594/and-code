@@ -976,6 +976,7 @@
     <string name="reply_copied">Скопировано</string>
     <string name="reply_copy_too_long">Этот ответ слишком длинный для буфера обмена, поэтому он будет отправлен файлом.</string>
     <string name="reply_action_retry">Повторить</string>
+    <string name="reply_action_undo_changes">Отменить изменения файлов в этом ответе</string>
     <string name="reply_action_read_aloud">Прочитать вслух</string>
     <string name="reply_action_stop_reading">Остановить чтение вслух</string>
     <string name="reply_action_share">Поделиться ответом</string>

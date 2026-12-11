@@ -923,26 +923,31 @@ fun ChatHomeScreen(
                                                     haptics.perform(if (copied) HapticEvent.CONFIRM else HapticEvent.REJECT)
                                                 }
                                                 ReplyActionRow(
-                                                    showRetry =
-                                                        showsRetry(
-                                                            reply,
-                                                            isLatest,
-                                                            state.isRunning,
-                                                            isBusy = state.isRewinding || state.isRestoringFiles,
-                                                        ),
                                                     speaking = replySpeaker.speakingKey == footer.id,
                                                     onCopy = { copyText(replyPlainText(reply.texts)) },
                                                     onCopyMarkdown = { copyText(replyMarkdown(reply.texts)) },
-                                                    onRetry = {
-                                                        // Restoring drops the reply's changes, so it is asked, never assumed.
-                                                        reply.promptMessageId?.let { promptId ->
-                                                            if (reply.changedFiles && !canRewind && canRestoreFiles(promptId)) {
-                                                                retryAsking = reply
-                                                            } else {
-                                                                onRetryReply(promptId, false)
+                                                    onRetry =
+                                                        if (
+                                                            showsRetry(
+                                                                reply,
+                                                                isLatest,
+                                                                state.isRunning,
+                                                                isBusy = state.isRewinding || state.isRestoringFiles,
+                                                            )
+                                                        ) {
+                                                            {
+                                                                // Restoring drops the reply's changes, so it is asked, never assumed.
+                                                                reply.promptMessageId?.let { promptId ->
+                                                                    if (reply.changedFiles && !canRewind && canRestoreFiles(promptId)) {
+                                                                        retryAsking = reply
+                                                                    } else {
+                                                                        onRetryReply(promptId, false)
+                                                                    }
+                                                                }
                                                             }
-                                                        }
-                                                    },
+                                                        } else {
+                                                            null
+                                                        },
                                                     onToggleSpeech = {
                                                         replySpeaker.toggle(
                                                             footer.id,
@@ -960,6 +965,18 @@ fun ChatHomeScreen(
                                                             )
                                                     },
                                                     onDetails = { replyDetailsShown = replyDetails(reply, footer.durationMs) },
+                                                    onUndoChanges =
+                                                        reply.promptMessageId?.takeIf { promptId ->
+                                                            showsUndoChanges(
+                                                                reply,
+                                                                isLatest,
+                                                                state.isRunning,
+                                                                isBusy = state.isRewinding || state.isRestoringFiles,
+                                                                canUndo =
+                                                                    state.fileRestore == null && state.rewoundFrom == null &&
+                                                                        canRestoreFiles(promptId),
+                                                            )
+                                                        }?.let { promptId -> { onRestoreFiles(promptId) } },
                                                 )
                                             }
                                         },

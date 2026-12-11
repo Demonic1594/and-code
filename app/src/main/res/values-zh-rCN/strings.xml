@@ -928,6 +928,7 @@
     <string name="reply_copied">已复制</string>
     <string name="reply_copy_too_long">此回复太长，无法复制到剪贴板，因此将以文件形式分享。</string>
     <string name="reply_action_retry">重试</string>
+    <string name="reply_action_undo_changes">撤销此回复对文件的更改</string>
     <string name="reply_action_read_aloud">朗读</string>
     <string name="reply_action_stop_reading">停止朗读</string>
     <string name="reply_action_share">分享回复</string>

@@ -1446,6 +1446,7 @@
     <string name="reply_copied">কপি হয়েছে</string>
     <string name="reply_copy_too_long">এই উত্তরটি ক্লিপবোর্ডের জন্য খুব দীর্ঘ, তাই এটি একটি ফাইল হিসেবে শেয়ার করা হচ্ছে।</string>
     <string name="reply_action_retry">পুনরায় চেষ্টা করুন</string>
+    <string name="reply_action_undo_changes">এই উত্তরের ফাইল পরিবর্তনগুলো ফিরিয়ে নিন</string>
     <string name="reply_action_read_aloud">উচ্চস্বরে পড়ুন</string>
     <string name="reply_action_stop_reading">উঁচু স্বরে পড়া বন্ধ করুন</string>
     <string name="reply_action_share">উত্তর শেয়ার করুন</string>
