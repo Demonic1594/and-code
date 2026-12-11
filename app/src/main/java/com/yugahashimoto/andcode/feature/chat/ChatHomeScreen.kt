@@ -239,6 +239,8 @@ fun ChatHomeScreen(
     onRecheckStall: () -> Unit = {},
     /** Starts reconnecting again after the automatic attempts gave up. */
     onRetryReconnect: () -> Unit = {},
+    /** Re-runs the history load after it failed or timed out, instead of leaving the spinner (#652). */
+    onRetryHistoryLoad: () -> Unit = {},
     onMic: () -> Unit,
     onNewChat: () -> Unit,
     onOpenLocalSetup: () -> Unit,
@@ -1124,6 +1126,8 @@ fun ChatHomeScreen(
                                         kind = errorKind ?: ChatErrorKind.GENERIC,
                                         reconnectStalled = state.reconnectStalled,
                                         onRetryReconnect = onRetryReconnect,
+                                        historyLoadFailed = state.historyLoadFailed,
+                                        onRetryHistoryLoad = onRetryHistoryLoad,
                                         onOpenLocalSetup = onOpenLocalSetup,
                                         onOpenRemoteSetup = onOpenRemoteSetup,
                                         onOpenProviderSettings = onOpenProviderSettings,

@@ -14,7 +14,7 @@ AndCode brings official AI coding agents to your phone in a touch-first Kotlin/J
 
 [Fork releases](https://github.com/Demonic1594/and-code/releases/latest) · [Upstream releases](https://github.com/yuga-hashimoto/and-code/releases/latest) · [Fork features](docs/FEATURES.md) · [Fork notes](docs/FORK.md)
 
-[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) (the translations other than Japanese are upstream's and do not cover this fork's additions)
+[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md) (the translations other than Japanese are upstream's and do not cover this fork's additions)
 
 ## About this fork
 
@@ -36,11 +36,11 @@ This repository is a fork of [yuga-hashimoto/and-code](https://github.com/yuga-h
 
 The fork's build installs as **AndCode** with its own package ID (`com.amatsuhara.andcode`) beside an upstream install, with its own data and local runtime port, so the two never collide. Download it from this repository's [Releases](https://github.com/Demonic1594/and-code/releases/latest), build it yourself (see [Building from Source](#building-from-source)), or get one for a pull request with the `build-apk` label or the **PR APK Build** workflow. Features merged since the latest release arrive with the next one. [docs/FORK.md](docs/FORK.md) explains the builds and how releases are made.
 
+> Independent, local-first MIT client — bring your own account or API key. Not affiliated with OpenCode, Anthropic, Google, or OpenAI. No AndCode backend relays your prompts or tokens. See [Legal & Third-Party Software](#legal--third-party-software).
+
 <div align="center">
 
-<p align="center">
-  <img src="screenshots/demo.gif" width="260" alt="AndCode mobile demo: navigation, model picker, repository chat, image generation, and schedules">
-</p>
+### Screenshots
 
 <details>
 <summary><strong>View 15 screenshots</strong> (chat, Inbox, review, rewind, artifacts, browser, editor, Git, Usage, storage and more)</summary>
@@ -77,8 +77,6 @@ The fork's build installs as **AndCode** with its own package ID (`com.amatsuhar
 <sub>Rendered from the app's own screens with sample data, so they match the current UI. The page inside the browser is not drawn in these renders.</sub>
 
 </div>
-
-> Independent, local-first MIT client — bring your own account or API key. Not affiliated with OpenCode, Anthropic, Google, or OpenAI. No AndCode backend relays your prompts or tokens. See [Legal & Third-Party Software](#legal--third-party-software).
 
 ---
 
@@ -162,7 +160,7 @@ On-device agents run inside a Linux environment via PRoot. OpenCode, Claude Code
 - **Digital assistant** — Register as Android's default assistant (home gesture / corner swipe)
 - **Home screen widget** — Fire off a prompt straight from the launcher without opening the app first
 - **Secure storage** — Connection credentials encrypted with Android Keystore
-- **Localized UI** — English, Japanese, Chinese (Simplified), Russian, Spanish, French, Portuguese (Brazil), Arabic, and Bengali, switchable from Settings
+- **Localized UI** — Switch between [supported languages](docs/TRANSLATION.md#currently-supported-languages) from Settings
 
 ### Added in this fork
 
