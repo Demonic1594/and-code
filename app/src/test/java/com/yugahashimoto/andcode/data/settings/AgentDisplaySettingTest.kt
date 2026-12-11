@@ -2,7 +2,9 @@ package com.yugahashimoto.andcode.data.settings
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.SharedPreferences
 import com.yugahashimoto.andcode.data.connection.SecureSettingsRepository
+import com.yugahashimoto.andcode.data.security.InMemorySharedPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -23,6 +25,19 @@ class AgentDisplaySettingTest {
         override fun getFilesDir(): File = filesDirectory
 
         override fun deleteSharedPreferences(name: String?): Boolean = true
+
+        private val lockPreferences = InMemorySharedPreferences()
+
+        // The app lock's switches live in plain preferences beside the encrypted store. Only that file
+        // is served, so the encrypted store still falls back to its in-memory settings here.
+        override fun getSharedPreferences(
+            name: String,
+            mode: Int,
+        ): SharedPreferences = if (name == APP_LOCK_PREFS) lockPreferences else super.getSharedPreferences(name, mode)
+    }
+
+    private companion object {
+        const val APP_LOCK_PREFS = "andcode_app_lock"
     }
 
     @Test
