@@ -160,6 +160,16 @@ database and its code are MIT licensed — [anomalyco/models.dev](https://github
 (LICENSE, Copyright (c) 2025 models.dev). Attribution here satisfies the license; the snapshot
 contains no third-party code.
 
+## Loose matching in the file-editing tool (opencode)
+
+`app/src/main/assets/scripts/andcode-files-edit.py` (the `files_edit` tool) finds old text that
+has no exact match by the same chain of strategies as opencode's edit tool: lines with their edge
+whitespace trimmed, whitespace collapsed, indentation ignored, the whole text trimmed, and a block
+known by its first and last lines. The chain and its order are ported to Python from
+[anomalyco/opencode](https://github.com/anomalyco/opencode) (`packages/opencode/src/tool/edit.ts`),
+which is MIT licensed (LICENSE, Copyright (c) 2025 opencode). The full MIT notice is kept at the
+top of the script.
+
 ## Bundled fonts
 
 | Font | Version | License |

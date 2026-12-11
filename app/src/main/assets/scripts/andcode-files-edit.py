@@ -1,0 +1,1029 @@
+"""Editing tools for the AndCode files server (stdlib only).
+
+Loaded by andcode-files-mcp.py beside it, which passes its globals to register(). These are the
+only tools of the server that write files:
+
+- ``files_edit``: several old-text/new-text edits over one or more files in one call. Each edit
+  that does not match exactly is retried with looser matching (trimmed lines, collapsed
+  whitespace, shifted indentation, first and last lines as anchors), and the edits are written
+  all together or not at all.
+- ``files_apply_patch``: a unified diff (as git diff or diff -u write it), placed by its text
+  rather than its line numbers, so a hunk whose numbers or counts are off still applies. New and
+  deleted files included; all or nothing.
+- ``files_structural_replace``: an ast-grep pattern and rewrite, applied here from ast-grep's
+  JSON so the change can be previewed as a diff first.
+- ``files_rename_symbol``: a class, function or method renamed at its definition and at the uses
+  the call graph (andcode-files-graph.py) ties to it, with doubtful uses listed, not changed.
+
+Every tool returns a unified diff of what it changed (or, with dry_run, would change). Before
+writing, each file is checked to be unchanged since it was read, and each is replaced atomically
+(a temporary file renamed over it, keeping its mode); if any write fails, the files already
+written are put back.
+
+The order and kinds of loose matching in files_edit follow opencode's edit tool
+(https://github.com/anomalyco/opencode, packages/opencode/src/tool/edit.ts), itself drawn from
+Cline's and gemini-cli's edit evaluations. This is a Python rewrite with its own scoring, not a
+copy of that code. opencode is MIT licensed:
+
+    Copyright (c) 2025 opencode
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+    and associated documentation files (the "Software"), to deal in the Software without
+    restriction, including without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all copies or
+    substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+    BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+    NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+    DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+"""
+
+import difflib
+import json
+import os
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+S = None  # the files server's globals, set by register()
+
+DEFAULT_DIFF_CHARS = 12000
+MAX_EDIT_BYTES = 4_000_000
+MAX_FILES = 300
+# A block matched by its first and last lines needs this much of its middle to agree (0..1).
+ANCHOR_SIMILARITY = 0.65
+WRITES = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False}
+
+
+class _Server:
+    """The live globals of the files server, so a patched helper there is seen here too."""
+
+    def __init__(self, namespace):
+        self.__dict__["_ns"] = namespace
+
+    def __getattr__(self, name):
+        return self._ns[name]
+
+
+# ----------------------------------------------------------------------------- reading and writing
+
+
+class Change:
+    """One file's content before and after (None for a file that does not exist on that side)."""
+
+    __slots__ = ("after", "before", "notes", "path", "stamp")
+
+    def __init__(self, path, before, stamp):
+        self.path = Path(path)
+        self.before = before
+        self.after = before
+        self.stamp = stamp
+        self.notes = []
+
+
+def _stamp(path):
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def _load(path):
+    """(text, stamp) of [path] with its line endings kept, or (None, None) when it does not exist."""
+    path = Path(path)
+    if not path.exists():
+        return None, None
+    if path.is_dir():
+        raise S.ToolError(f"{S._show(path)} is a directory")
+    stamp = _stamp(path)
+    if stamp[1] > MAX_EDIT_BYTES:
+        raise S.ToolError(f"{S._show(path)} is larger than {MAX_EDIT_BYTES // 1_000_000} MB; edit it with the agent's own tools")
+    data = path.read_bytes()
+    if b"\0" in data[: S.BINARY_SNIFF_BYTES]:
+        raise S.ToolError(f"{S._show(path)} looks binary; it is left alone")
+    try:
+        return data.decode("utf-8"), stamp
+    except UnicodeDecodeError as exc:
+        raise S.ToolError(f"{S._show(path)} is not UTF-8 text; it is left alone") from exc
+
+
+def _write_atomic(path, text, mode_from=None):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".andcode-edit", dir=str(path.parent))
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(text.encode("utf-8"))
+        if mode_from is not None and mode_from.exists():
+            shutil.copymode(mode_from, temp)
+        os.replace(temp, path)
+    except BaseException:
+        if os.path.exists(temp):
+            os.unlink(temp)
+        raise
+
+
+def _commit(changes):
+    """Writes every change, or none: a file changed since it was read stops it, and a failed write rolls back."""
+    changes = [c for c in changes if c.after != c.before]
+    for change in changes:
+        if _stamp(change.path) != change.stamp:
+            raise S.ToolError(f"{S._show(change.path)} changed after it was read; nothing was written. Call the tool again.")
+    done = []
+    try:
+        for change in changes:
+            if change.after is None:
+                os.unlink(change.path)
+            else:
+                _write_atomic(change.path, change.after, change.path)
+            done.append(change)
+    except OSError as exc:
+        failed = []
+        for change in reversed(done):
+            try:
+                if change.before is None:
+                    os.unlink(change.path)
+                else:
+                    _write_atomic(change.path, change.before, change.path)
+            except OSError:
+                failed.append(S._show(change.path))
+        where = S._show(changes[len(done)].path)
+        if failed:
+            raise S.ToolError(f"Writing {where} failed ({exc}); could not restore {', '.join(failed)}") from exc
+        raise S.ToolError(f"Writing {where} failed ({exc}); the {len(done)} file(s) already written were restored") from exc
+    return changes
+
+
+def _label(path):
+    return S._show(path).replace(os.sep, "/")
+
+
+def _diff(change):
+    before = [] if change.before is None else change.before.splitlines(keepends=True)
+    after = [] if change.after is None else change.after.splitlines(keepends=True)
+    name = _label(change.path)
+    lines = list(
+        difflib.unified_diff(
+            before,
+            after,
+            "/dev/null" if change.before is None else f"a/{name}",
+            "/dev/null" if change.after is None else f"b/{name}",
+            n=2,
+        )
+    )
+    return "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n" for line in lines)
+
+
+def _report(header, changes, dry_run, args, extra=()):
+    changed = [c for c in changes if c.after != c.before]
+    max_chars = S._int(args, "max_chars", DEFAULT_DIFF_CHARS, low=500, high=200000)
+    lines = [header]
+    lines += [line for line in extra if line]
+    for change in changed:
+        for note in change.notes:
+            lines.append(f"{_label(change.path)}: {note}")
+    if not changed:
+        lines.append("Nothing to change.")
+        return "\n".join(lines)
+    if dry_run:
+        lines.append("Preview only, nothing written. Call again with dry_run: false to apply.")
+    added = sum(1 for c in changed if c.before is None)
+    deleted = sum(1 for c in changed if c.after is None)
+    summary = f"{len(changed)} file(s)" + (f", {added} new" if added else "") + (f", {deleted} deleted" if deleted else "")
+    lines.append(("Would change " if dry_run else "Changed ") + summary + ":")
+    body = "".join(_diff(c) for c in changed)
+    return "\n".join(lines) + "\n" + S._clip(body, max_chars)
+
+
+def _bool(args, key, default):
+    value = args.get(key, default)
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes")
+    return bool(value)
+
+
+# ----------------------------------------------------------------------------- loose matching
+
+
+def _line_spans(text):
+    """[(start, end)] of each line of [text], end before its line break."""
+    spans = []
+    pos = 0
+    for line in text.splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        spans.append((pos, pos + len(body)))
+        pos += len(line)
+    return spans
+
+
+def _strip_blank_edges(lines):
+    while lines and not lines[0].strip():
+        lines = lines[1:]
+    while lines and not lines[-1].strip():
+        lines = lines[:-1]
+    return lines
+
+
+def _collapse(line):
+    return " ".join(line.split())
+
+
+def _dedent(lines):
+    indents = [len(line) - len(line.lstrip()) for line in lines if line.strip()]
+    cut = min(indents) if indents else 0
+    return [line[cut:].rstrip() if line.strip() else "" for line in lines]
+
+
+def _similar(a, b):
+    if a == b:
+        return 1.0
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+def _block_matches(text, old, compare):
+    """Spans of runs of whole lines in [text] that [compare] says equal the lines of [old]."""
+    want = _strip_blank_edges(old.splitlines())
+    if not want:
+        return []
+    spans = _line_spans(text)
+    lines = [text[s:e] for s, e in spans]
+    size = len(want)
+    found = []
+    for i in range(len(lines) - size + 1):
+        if compare(lines[i : i + size], want):
+            found.append((spans[i][0], spans[i + size - 1][1]))
+    return found
+
+
+def _anchor_matches(text, old):
+    """Blocks whose first and last lines match [old]'s (trimmed) and whose middle is mostly alike."""
+    want = _strip_blank_edges(old.splitlines())
+    if len(want) < 3:
+        return []
+    first, last = want[0].strip(), want[-1].strip()
+    spans = _line_spans(text)
+    lines = [text[s:e] for s, e in spans]
+    scored = []
+    for i, line in enumerate(lines):
+        if line.strip() != first:
+            continue
+        # The closing anchor within a little more than the old block's length.
+        for j in range(i + 2, min(len(lines), i + len(want) * 2 + 2)):
+            if lines[j].strip() != last:
+                continue
+            middle_have = "\n".join(x.strip() for x in lines[i + 1 : j])
+            middle_want = "\n".join(x.strip() for x in want[1:-1])
+            score = _similar(middle_have, middle_want)
+            if score >= ANCHOR_SIMILARITY:
+                scored.append((score, (spans[i][0], spans[j][1])))
+            break
+    if not scored:
+        return []
+    best = max(score for score, _ in scored)
+    return [span for score, span in scored if score == best]
+
+
+# The strategies, loosest last; each returns the spans of [text] it takes to be [old].
+STRATEGIES = (
+    ("exact", lambda text, old: [(m.start(), m.end()) for m in re.finditer(re.escape(old), text)] if old else []),
+    ("trimmed lines", lambda text, old: _block_matches(text, old, lambda have, want: [h.strip() for h in have] == [w.strip() for w in want])),
+    ("collapsed whitespace", lambda text, old: _block_matches(text, old, lambda have, want: [_collapse(h) for h in have] == [_collapse(w) for w in want])),
+    ("shifted indentation", lambda text, old: _block_matches(text, old, lambda have, want: _dedent(have) == _dedent(want))),
+    ("trimmed text", lambda text, old: [(m.start(), m.end()) for m in re.finditer(re.escape(old.strip()), text)] if old.strip() and old.strip() != old else []),
+    ("first and last lines", _anchor_matches),
+)
+
+
+def _indent_of(line):
+    return line[: len(line) - len(line.lstrip())]
+
+
+def _reindent(new, old, matched):
+    """
+    [new] re-indented to fit [matched], the file's text that loosely matched [old]: each indentation
+    [old] used maps to the one the file has on the same line, and any other indentation is shifted
+    as much as the first line was.
+    """
+    old_lines = [line for line in old.splitlines() if line.strip()]
+    have_lines = [line for line in matched.splitlines() if line.strip()]
+    if not old_lines or not have_lines:
+        return new
+    mapping = {}
+    for want, have in zip(old_lines, have_lines):
+        mapping.setdefault(_indent_of(want), _indent_of(have))
+    first_old, first_have = _indent_of(old_lines[0]), _indent_of(have_lines[0])
+    if all(k == v for k, v in mapping.items()):
+        return new
+    out = []
+    for line in new.splitlines(keepends=True):
+        if not line.strip():
+            out.append(line)
+            continue
+        indent = _indent_of(line)
+        if indent in mapping:
+            out.append(mapping[indent] + line[len(indent) :])
+        elif indent.startswith(first_old):
+            out.append(first_have + line[len(first_old) :])
+        else:
+            out.append(first_have + line.lstrip(" \t"))
+    return "".join(out)
+
+
+def _line_no(text, pos):
+    return text.count("\n", 0, pos) + 1
+
+
+def _closest(text, old):
+    first = next((line.strip() for line in old.splitlines() if line.strip()), "")
+    if not first:
+        return ""
+    lines = [line.strip() for line in text.splitlines()]
+    close = difflib.get_close_matches(first, lines, n=1, cutoff=0.6)
+    if not close:
+        return ""
+    number = lines.index(close[0]) + 1
+    return f" The closest line is {number}: {S._shorten(close[0], 160)}"
+
+
+def apply_edit(change, old, new, replace_all):
+    """Applies one old/new edit to [change].after; returns how it matched."""
+    text = change.after
+    where = _label(change.path)
+    if old == new:
+        raise S.ToolError(f"{where}: old_text and new_text are the same")
+    for name, strategy in STRATEGIES:
+        spans = strategy(text, old)
+        # The same span can come from overlapping exact hits of repeated text; keep the first of each start.
+        spans = sorted(set(spans))
+        if not spans:
+            continue
+        if len(spans) > 1 and not replace_all:
+            numbers = ", ".join(str(_line_no(text, s)) for s, _ in spans[:8])
+            raise S.ToolError(
+                f"{where}: old_text matches {len(spans)} places ({name}; lines {numbers}). Add surrounding lines to make it "
+                "unique, or set replace_all."
+            )
+        kept = []
+        for start, end in spans:
+            if not kept or start >= kept[-1][1]:
+                kept.append((start, end))
+        out = []
+        last = 0
+        for start, end in kept:
+            matched = text[start:end]
+            replacement = new
+            if name != "exact":
+                if old.endswith("\n") and replacement.endswith("\n") and not matched.endswith("\n"):
+                    replacement = replacement[:-1]
+                replacement = _reindent(replacement, old, matched)
+            out.append(text[last:start])
+            out.append(replacement)
+            last = end
+        out.append(text[last:])
+        change.after = "".join(out)
+        first_line = _line_no(text, kept[0][0])
+        if name != "exact":
+            change.notes.append(f"old_text matched by {name} at line {first_line}; check the diff")
+        return name, len(kept), first_line
+    raise S.ToolError(f"{where}: old_text not found, even ignoring whitespace and indentation.{_closest(text, old)}")
+
+
+# ----------------------------------------------------------------------------- files_edit
+
+
+def _abs(raw):
+    path = Path(os.path.expanduser(str(raw)))
+    return Path(os.path.normpath(str(path if path.is_absolute() else Path.cwd() / path)))
+
+
+def _changes_for(paths):
+    changes = {}
+    for raw in paths:
+        path = _abs(raw)
+        if str(path) in changes:
+            continue
+        before, stamp = _load(path)
+        changes[str(path)] = Change(path, before, stamp)
+    return changes
+
+
+def tool_edit(args):
+    edits = args.get("edits")
+    if isinstance(edits, dict):
+        edits = [edits]
+    if not isinstance(edits, list) or not edits:
+        raise S.ToolError("edits is required: a list of {path, old_text, new_text}")
+    dry_run = _bool(args, "dry_run", False)
+    for index, edit in enumerate(edits, start=1):
+        if not isinstance(edit, dict) or not edit.get("path") or "new_text" not in edit:
+            raise S.ToolError(f"edit {index} needs path, old_text and new_text")
+    changes = _changes_for([e["path"] for e in edits])
+    if len(changes) > MAX_FILES:
+        raise S.ToolError(f"at most {MAX_FILES} files in one call")
+    order = []
+    for index, edit in enumerate(edits, start=1):
+        path = _abs(edit["path"])
+        change = changes[str(path)]
+        old = edit.get("old_text") or ""
+        new = str(edit.get("new_text") or "")
+        if change.after is None:
+            if old:
+                raise S.ToolError(f"edit {index}: {_label(path)} does not exist; to create it, leave old_text empty")
+            change.after = new
+            change.notes.append("new file")
+        elif not old:
+            raise S.ToolError(f"edit {index}: old_text is empty but {_label(path)} exists; give the text to replace")
+        else:
+            try:
+                apply_edit(change, str(old), new, _bool(edit, "replace_all", False))
+            except S.ToolError as exc:
+                raise S.ToolError(f"edit {index} of {len(edits)} failed, nothing was written. {exc}") from exc
+        if change not in order:
+            order.append(change)
+    if not dry_run:
+        _commit(order)
+    count = len(edits)
+    return _report(f"{count} edit(s) {'checked' if dry_run else 'applied'}.", order, dry_run, args)
+
+
+# ----------------------------------------------------------------------------- files_apply_patch
+
+
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def _patch_path(raw):
+    raw = raw.strip()
+    if "\t" in raw:
+        raw = raw.split("\t", 1)[0]
+    if raw.startswith('"') and raw.endswith('"'):
+        raw = raw[1:-1]
+    return raw
+
+
+def parse_patch(text):
+    """[{old, new, hunks: [{line, before: [...], after: [...]}]}] from a unified diff."""
+    text = re.sub(r"^```[\w-]*\n|\n```\s*$", "", text.strip("\n")) + "\n"
+    files = []
+    current = None
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ "):
+            current = {"old": _patch_path(line[4:]), "new": _patch_path(lines[i + 1][4:]), "hunks": []}
+            files.append(current)
+            i += 2
+            continue
+        if line.startswith("Binary files ") or line.startswith("GIT binary patch"):
+            raise S.ToolError("binary patches can't be applied here")
+        match = _HUNK.match(line)
+        if match:
+            if current is None:
+                raise S.ToolError(f"hunk before any ---/+++ file header: {line}")
+            hunk = {"line": int(match.group(1)), "before": [], "after": [], "eof_before": False, "eof_after": False}
+            current["hunks"].append(hunk)
+            i += 1
+            last = None
+            while i < len(lines):
+                body = lines[i]
+                if body.startswith("\\"):
+                    # "\ No newline at end of file" belongs to the line just before it.
+                    if last in (" ", "-"):
+                        hunk["eof_before"] = True
+                    if last in (" ", "+"):
+                        hunk["eof_after"] = True
+                    i += 1
+                    continue
+                if _HUNK.match(body) or body.startswith("diff ") or (body.startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ ")):
+                    break
+                tag, rest = (body[:1], body[1:]) if body else (" ", "")
+                if tag == " ":
+                    hunk["before"].append(rest)
+                    hunk["after"].append(rest)
+                elif tag == "-":
+                    hunk["before"].append(rest)
+                elif tag == "+":
+                    hunk["after"].append(rest)
+                else:
+                    break
+                last = tag
+                i += 1
+            continue
+        i += 1
+    if not files:
+        raise S.ToolError("no file headers found; the patch needs '--- a/path' and '+++ b/path' lines before its hunks")
+    return files
+
+
+def _strip_prefix(name, strip):
+    if name == "/dev/null":
+        return None
+    parts = name.split("/")
+    return "/".join(parts[strip:]) if strip else name
+
+
+def _inside(path, base):
+    try:
+        path.relative_to(base)
+        return True
+    except ValueError:
+        return False
+
+
+def _find_hunk(lines, before, hint):
+    """The line index where [before] sits in [lines], nearest [hint]; exact first, then ignoring whitespace."""
+    if not before:
+        return min(max(hint, 0), len(lines)), "exact"
+    size = len(before)
+    for name, norm in (("exact", lambda s: s.rstrip("\r")), ("ignoring whitespace", _collapse)):
+        want = [norm(b) for b in before]
+        best = None
+        for start in range(len(lines) - size + 1):
+            if norm(lines[start]) != want[0]:
+                continue
+            if all(norm(lines[start + k]) == want[k] for k in range(1, size)):
+                if best is None or abs(start - hint) < abs(best - hint):
+                    best = start
+        if best is not None:
+            return best, name
+    return None, None
+
+
+def _apply_hunks(change, hunks):
+    text = change.after or ""
+    newline = "\r\n" if "\r\n" in text else "\n"
+    ends_with_newline = text.endswith("\n") or not text
+    lines = text.splitlines()
+    offset = 0
+    for number, hunk in enumerate(hunks, start=1):
+        hint = hunk["line"] - 1 + offset
+        start, how = _find_hunk(lines, hunk["before"], hint)
+        if start is None:
+            first = next((b for b in hunk["before"] if b.strip()), "")
+            raise S.ToolError(
+                f"{_label(change.path)}: hunk {number} (at line {hunk['line']}) does not match the file.{_closest(text, first)}"
+            )
+        if how != "exact":
+            change.notes.append(f"hunk {number} placed {how} at line {start + 1}")
+        elif start != max(hunk["line"] - 1 + offset, 0) and hunk["before"]:
+            change.notes.append(f"hunk {number} found at line {start + 1}, not {hunk['line']}")
+        lines[start : start + len(hunk["before"])] = hunk["after"]
+        offset += len(hunk["after"]) - len(hunk["before"])
+        if start + len(hunk["after"]) >= len(lines):
+            if hunk["eof_after"]:
+                ends_with_newline = False
+            elif hunk["eof_before"]:
+                ends_with_newline = True
+    result = newline.join(lines)
+    if lines and ends_with_newline:
+        result += newline
+    change.after = result
+
+
+def tool_apply_patch(args):
+    patch = args.get("patch")
+    if not patch or not str(patch).strip():
+        raise S.ToolError("patch is required: a unified diff such as `git diff` writes")
+    base = S._resolve(args.get("path"))
+    base = base if base.is_dir() else base.parent
+    dry_run = _bool(args, "dry_run", False)
+    files = parse_patch(str(patch))
+    names = [n for f in files for n in (f["old"], f["new"]) if n != "/dev/null"]
+    strip = 1 if names and all(re.match(r"^[ab]/", n) for n in names) else 0
+    changes = {}
+    order = []
+    for entry in files:
+        old = _strip_prefix(entry["old"], strip)
+        new = _strip_prefix(entry["new"], strip)
+        if old is None and new is None:
+            continue
+        targets = []
+        for name in (old, new):
+            if name is None:
+                continue
+            path = Path(name)
+            path = Path(os.path.normpath(str(path if path.is_absolute() else base / path)))
+            if not _inside(path, base):
+                raise S.ToolError(f"{name} is outside {S._show(base)}; pass path to the folder the patch is for")
+            targets.append(path)
+        source = targets[0]
+        key = str(source)
+        if key not in changes:
+            before, stamp = _load(source)
+            changes[key] = Change(source, before, stamp)
+            order.append(changes[key])
+        change = changes[key]
+        if old is None:
+            if change.after is not None:
+                raise S.ToolError(f"{_label(source)} already exists; the patch creates it")
+            change.after = ""
+            _apply_hunks(change, entry["hunks"])
+            change.notes.append("new file")
+            continue
+        if change.after is None:
+            raise S.ToolError(f"{_label(source)} does not exist")
+        _apply_hunks(change, entry["hunks"])
+        if new is None:
+            if change.after.strip():
+                raise S.ToolError(f"{_label(source)}: the patch deletes it but lines would be left")
+            change.after = None
+            continue
+        if new != old:
+            # A rename: the old path goes, the new one gets the content.
+            dest = targets[1]
+            if dest.exists():
+                raise S.ToolError(f"{_label(dest)} already exists; the patch renames {_label(source)} to it")
+            moved = Change(dest, None, None)
+            moved.after = change.after
+            moved.notes.append(f"renamed from {_label(source)}")
+            change.after = None
+            changes[str(dest)] = moved
+            order.append(moved)
+    if not dry_run:
+        _commit(order)
+    hunks = sum(len(f["hunks"]) for f in files)
+    return _report(f"Patch with {hunks} hunk(s) in {len(files)} file(s) {'checked' if dry_run else 'applied'}.", order, dry_run, args)
+
+
+# ----------------------------------------------------------------------------- files_structural_replace
+
+
+def tool_structural_replace(args):
+    pattern = args.get("pattern")
+    rewrite = args.get("rewrite")
+    language = str(args.get("language") or "").strip()
+    if not pattern or rewrite is None or not language:
+        raise S.ToolError("pattern, rewrite and language are required")
+    root = S._resolve(args.get("path"))
+    dry_run = _bool(args, "dry_run", True)
+    binary = S._which("ast-grep")
+    if binary is None:
+        raise S.ToolError(
+            "ast-grep is not installed in this environment. Install it with `npm install -g @ast-grep/cli` (needs Node.js), "
+            "or use files_edit instead."
+        )
+    base = root if root.is_dir() else root.parent
+    cmd = [binary, "run", "--pattern", str(pattern), "--rewrite", str(rewrite), "--lang", language, "--json=stream"]
+    for glob in S._globs(args.get("glob")):
+        cmd += ["--globs", glob]
+    code, out, err = S._run(cmd + [str(root)], cwd=str(base))
+    if code not in (0, 1) and not out.strip():
+        raise S.ToolError(err.strip() or f"ast-grep exited with {code}")
+    per_file = {}
+    for line in out.splitlines():
+        try:
+            hit = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        offsets = hit.get("replacementOffsets") or (hit.get("range") or {}).get("byteOffset") or {}
+        if "replacement" not in hit or "start" not in offsets:
+            continue
+        path = Path(base, hit.get("file", ""))
+        per_file.setdefault(str(path.resolve()), []).append((offsets["start"], offsets["end"], hit["replacement"], hit.get("text", "")))
+    if not per_file:
+        return f"No matches for the {language} pattern {pattern!r} under {S._show(root)}."
+    expected = args.get("expected_count")
+    total = sum(len(v) for v in per_file.values())
+    if len(per_file) > MAX_FILES:
+        raise S.ToolError(f"{total} matches in {len(per_file)} files; narrow path or glob (at most {MAX_FILES} files)")
+    changes = []
+    skipped = 0
+    applied = 0
+    for key, hits in sorted(per_file.items()):
+        before, stamp = _load(key)
+        if before is None:
+            continue
+        data = before.encode("utf-8")
+        hits.sort()
+        kept = []
+        for start, end, replacement, text in hits:
+            if kept and start < kept[-1][1]:
+                skipped += 1
+                continue
+            if text and data[start:end].decode("utf-8", "replace") != text:
+                raise S.ToolError(f"{_label(key)} changed while ast-grep read it; nothing was written. Call the tool again.")
+            kept.append((start, end, replacement))
+        out_bytes = bytearray()
+        last = 0
+        for start, end, replacement in kept:
+            out_bytes += data[last:start]
+            out_bytes += replacement.encode("utf-8")
+            last = end
+        out_bytes += data[last:]
+        change = Change(key, before, stamp)
+        change.after = out_bytes.decode("utf-8")
+        changes.append(change)
+        applied += len(kept)
+    if expected is not None and int(expected) != applied:
+        raise S.ToolError(f"expected {int(expected)} replacement(s) but the pattern matched {applied}; nothing was written")
+    if not dry_run:
+        _commit(changes)
+    extra = []
+    if skipped:
+        extra.append(f"{skipped} match(es) inside another match were left for a second run.")
+    header = f"{applied} replacement(s) of the {language} pattern {pattern!r} in {len(changes)} file(s)."
+    return _report(header, changes, dry_run, args, extra)
+
+
+# ----------------------------------------------------------------------------- files_rename_symbol
+
+
+_IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
+_JVM_IMPORT = re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)")
+_JS_SPEC = re.compile(r"""(?:\bfrom\s+|\brequire\s*\(\s*|^\s*import\s+)['"]([^'"]+)['"]""")
+_PY_FROM_LINE = re.compile(r"^\s*from\s+(\.*[\w.]*)\s+import\b")
+
+
+def _graph():
+    graph = S.MODULES.get("andcode_files_graph") if "MODULES" in S._ns else None
+    if graph is None:
+        raise S.ToolError("files_rename_symbol needs the call graph tools (andcode-files-graph.py), which are not installed")
+    return graph
+
+
+def _import_names_target(graph, model, path, text, target, root):
+    """True when the import on [text] brings in [target], False when it names something else."""
+    family = graph._family(model["lang"])
+    if family == "jvm":
+        match = _JVM_IMPORT.match(text)
+        if not match:
+            return False
+        package = graph._TARGET_MODELS.get(target.path, {}).get("pkg", "")
+        chain = [p for p in [package] + (target.scope.split(".") if target.scope else []) + [target.name] if p]
+        return match.group(1) == ".".join(chain)
+    if family == "python":
+        match = _PY_FROM_LINE.match(text)
+        if not match:
+            return False
+        return graph._py_module_matches(match.group(1), path, graph._parts_without_suffix(target.path, root), root)
+    if family == "js":
+        match = _JS_SPEC.search(text)
+        return bool(match) and graph._js_spec_matches(match.group(1), path, target.path, root)
+    return False
+
+
+def _overrides(graph, model, symbol, target):
+    """True when [symbol] is a method of a class that extends or implements the target method's class."""
+    if not target.member or not symbol["sc"]:
+        return False
+    cls = target.scope.split(".")[-1]
+    own = symbol["sc"].split(".")[-1]
+    return cls in model.get("sup", {}).get(own, ())
+
+
+def _non_source_mentions(root, name):
+    rg = S._rg()
+    if not rg:
+        return []
+    cmd = [rg, "-l", "-w", "-F", "--no-messages", "--max-filesize", "1M"]
+    for ext in sorted(S.SOURCE_EXTENSIONS):
+        cmd += ["-g", f"!*{ext}"]
+    result = S._run(cmd + ["-e", name, "--", str(root)], cwd=str(root))
+    if result is None or result[0] not in (0, 1):
+        return []
+    return sorted(line for line in result[1].splitlines() if line.strip())
+
+
+def tool_rename_symbol(args):
+    graph = _graph()
+    new_name = str(args.get("new_name") or "").strip()
+    if not _IDENTIFIER.fullmatch(new_name):
+        raise S.ToolError("new_name must be a plain identifier, like renderReport")
+    root = graph._project_root(args)
+    targets, hits = graph.resolve_targets(root, args.get("symbol"), args.get("file"), args.get("line"))
+    target = targets[0]
+    name = target.name
+    if target.kind == "file" or name in ("__init__", "constructor", "init"):
+        raise S.ToolError("rename the class instead of its constructor")
+    if new_name == name:
+        raise S.ToolError("new_name is the current name")
+    level_name = str(args.get("confidence") or "likely").strip().lower()
+    if level_name not in graph.LEVELS:
+        raise S.ToolError("confidence must be exact, likely or possible")
+    min_level = graph.LEVELS[level_name]
+    dry_run = _bool(args, "dry_run", True)
+
+    graph._TARGET_MODELS[target.path] = graph.models_for([target.path]).get(target.path, {})
+    defs = graph.definitions_in(hits, [name]).get(name, [])
+    same_family = [d for d in defs if graph._family(graph._language(d[0]) or "") == graph._family(target.lang)]
+    unique = len(same_family) <= 1
+    target_model = graph._TARGET_MODELS[target.path]
+    for symbol in target_model.get("syms", []):
+        if symbol["n"] == new_name and symbol["sc"] == target.scope:
+            raise S.ToolError(f"{_label(target.path)}:{symbol['s']} already defines {new_name} in the same scope")
+
+    models = graph.models_for(sorted(hits))
+    picks = {}  # path -> [(line, column, level)]
+    doubtful = []
+    quiet = []
+    for path, lines in sorted(hits.items()):
+        model = models.get(path)
+        if not model:
+            continue
+        for number, text, found in lines:
+            for word, column in found:
+                if word != name:
+                    continue
+                level = None
+                defined_here = [s for s in model["syms"] if s["s"] == number and s["n"] == name]
+                if path == target.path and number in target.lines:
+                    level = 3
+                elif defined_here:
+                    if any(_overrides(graph, model, s, target) for s in defined_here):
+                        level = 2
+                    else:
+                        continue
+                elif graph._IMPORT_LINE.search(text):
+                    if _import_names_target(graph, model, path, text, target, root):
+                        level = 3
+                    else:
+                        continue
+                else:
+                    site = graph.classify(model, path, number, text, name, column)
+                    if site is None:
+                        quiet.append((path, number, text))
+                        continue
+                    symbol = graph._enclosing(model, number)
+                    caller = graph.Node(path, symbol, model["lang"])
+                    if symbol is None:
+                        caller.lines = (number,)
+                    level = graph.assess(site, target, model, caller, root, unique)
+                    if level is None:
+                        continue
+                if level >= min_level:
+                    picks.setdefault(path, []).append((number, column, level))
+                else:
+                    doubtful.append((path, number, text, level))
+
+    changes = []
+    counts = {3: 0, 2: 0, 1: 0}
+    for path, spots in sorted(picks.items()):
+        before, stamp = _load(path)
+        lines = before.splitlines(keepends=True)
+        for number, column, level in sorted(spots, key=lambda s: (s[0], -s[1])):
+            line = lines[number - 1]
+            if line[column : column + len(name)] != name:
+                raise S.ToolError(f"{_label(path)}:{number} changed while it was read; nothing was written. Call the tool again.")
+            lines[number - 1] = line[:column] + new_name + line[column + len(name) :]
+            counts[level] += 1
+        change = Change(path, before, stamp)
+        change.after = "".join(lines)
+        changes.append(change)
+    if not dry_run:
+        _commit(changes)
+
+    label = f"{target.scope}.{name}" if target.scope else name
+    total = sum(counts.values())
+    header = (
+        f"Rename {target.kind} {label} ({_label(target.path)}:{target.line}) to {new_name}: {total} occurrence(s) in "
+        f"{len(changes)} file(s) ({counts[3]} exact, {counts[2]} likely" + (f", {counts[1]} possible" if counts[1] else "") + ")."
+    )
+    extra = []
+    if doubtful:
+        extra.append(f"Left alone, below the {level_name} confidence (check these by hand, or call again with confidence: possible):")
+        for path, number, text, _ in doubtful[:20]:
+            extra.append(f"  {_label(path)}:{number}: {S._shorten(text.strip(), 140)}")
+        if len(doubtful) > 20:
+            extra.append(f"  … and {len(doubtful) - 20} more")
+    if quiet:
+        first = ", ".join(f"{_label(p)}:{n}" for p, n, _ in quiet[:5])
+        extra.append(f"{len(quiet)} mention(s) in comments or strings left alone ({first}{', …' if len(quiet) > 5 else ''}).")
+    others = _non_source_mentions(root, name)
+    if others:
+        shown = ", ".join(_label(Path(root, p)) for p in others[:8])
+        extra.append(f"Non-source files that mention {name}, not changed: {shown}{', …' if len(others) > 8 else ''}.")
+    if target.is_class and Path(target.path).stem == name:
+        extra.append(f"The file {_label(target.path)} is named after the class; rename the file yourself if the language needs it (Java does).")
+    return _report(header, changes, dry_run, args, extra)
+
+
+# ----------------------------------------------------------------------------- registration
+
+
+def _tools():
+    path = S.PATH_PROP
+    dry_run_on = {"type": "boolean", "description": "Default true: return the diff without writing. Pass false to write."}
+    dry_run_off = {"type": "boolean", "description": "Return the diff without writing. Default false."}
+    max_chars = {"type": "integer", "description": f"Diff budget in characters. Default {DEFAULT_DIFF_CHARS}."}
+    return [
+        {
+            "name": "files_edit",
+            "description": (
+                "Use instead of several edit calls: many old_text -> new_text edits across files in one call, all written or none. "
+                "Edits to one file apply in order. old_text that misses by whitespace or indentation still matches (new_text is "
+                "re-indented; the reply says so). Empty old_text creates a file. Returns the diff."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "edits": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "path": {"type": "string"},
+                                "old_text": {"type": "string", "description": "Text to replace; must match one place unless replace_all."},
+                                "new_text": {"type": "string"},
+                                "replace_all": {"type": "boolean", "description": "Replace every match. Default false."},
+                            },
+                            "required": ["path", "old_text", "new_text"],
+                        },
+                    },
+                    "dry_run": dry_run_off,
+                    "max_chars": max_chars,
+                },
+                "required": ["edits"],
+            },
+            "annotations": {"title": "Edit files", **WRITES},
+        },
+        {
+            "name": "files_apply_patch",
+            "description": (
+                "Use instead of many edits for a large change: applies a unified diff (git diff format) under path, all files or none. "
+                "Hunks are placed by their text, so wrong line numbers or counts and whitespace differences don't matter. Creates, "
+                "deletes and renames files. Returns the diff as applied."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "patch": {"type": "string"},
+                    "path": {"type": "string", "description": "Folder the patch's paths are relative to. Default '.'."},
+                    "dry_run": dry_run_off,
+                    "max_chars": max_chars,
+                },
+                "required": ["patch"],
+            },
+            "annotations": {"title": "Apply patch", **WRITES},
+        },
+        {
+            "name": "files_structural_replace",
+            "description": (
+                "Use instead of edits for the same code change in many places: an ast-grep pattern and rewrite with $VARS, e.g. "
+                "'Log.d($TAG, $MSG)' -> 'logger.debug($MSG)'. Comments and strings are left alone. Previews a diff by default; "
+                "dry_run: false writes. Needs ast-grep."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string"},
+                    "rewrite": {"type": "string"},
+                    "language": {"type": "string", "description": "e.g. kotlin, java, python, typescript, tsx, go, rust."},
+                    "path": path,
+                    "glob": {"type": "array", "items": {"type": "string"}, "description": "Only files matching these globs (! to exclude)."},
+                    "expected_count": {"type": "integer", "description": "Write only if exactly this many replacements match."},
+                    "dry_run": dry_run_on,
+                    "max_chars": max_chars,
+                },
+                "required": ["pattern", "rewrite", "language"],
+            },
+            "annotations": {"title": "Structural replace", **WRITES},
+        },
+        {
+            "name": "files_rename_symbol",
+            "description": (
+                "Use instead of search and edit to rename a class, function or method: changes its definition and the uses the call "
+                "graph ties to it (imports, packages, receiver types), skipping same-named code; doubtful uses, comments, strings and "
+                "non-source files are listed, not changed. Previews a diff by default; dry_run: false writes."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "symbol": {"type": "string", "description": "'render', 'Report.render' or 'tools.report.render'."},
+                    "new_name": {"type": "string"},
+                    "file": {"type": "string", "description": "File that defines the symbol, when the name has several definitions."},
+                    "line": {"type": "integer", "description": "A line inside the wanted definition."},
+                    "path": path,
+                    "confidence": {
+                        "type": "string",
+                        "enum": ["exact", "likely", "possible"],
+                        "description": "Lowest confidence to rename (as in files_impact). Default likely.",
+                    },
+                    "dry_run": dry_run_on,
+                    "max_chars": max_chars,
+                },
+                "required": ["symbol", "new_name"],
+            },
+            "annotations": {"title": "Rename symbol", **WRITES},
+        },
+    ]
+
+
+def register(namespace):
+    """Called by the files server with its globals(); returns (tool definitions, handlers)."""
+    global S
+    S = _Server(namespace)
+    handlers = {
+        "files_edit": tool_edit,
+        "files_apply_patch": tool_apply_patch,
+        "files_structural_replace": tool_structural_replace,
+        "files_rename_symbol": tool_rename_symbol,
+    }
+    return _tools(), handlers

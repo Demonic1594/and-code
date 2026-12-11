@@ -790,6 +790,7 @@ class LocalRuntimeInstaller(
             "andcode-files-mcp.py" to "andcode-files-mcp.py",
             "andcode-files-graph.py" to "andcode-files-graph.py",
             "andcode-files-tests.py" to "andcode-files-tests.py",
+            "andcode-files-edit.py" to "andcode-files-edit.py",
         ).forEach {
                 (assetName, scriptName) ->
             context.assets.open("scripts/$assetName").use { input -> replaceGuestScript(rootfs, "usr/local/bin/$scriptName", input) }
