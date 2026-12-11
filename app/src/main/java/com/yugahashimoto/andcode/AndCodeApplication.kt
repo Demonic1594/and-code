@@ -552,6 +552,7 @@ class AndCodeApplication : Application() {
                 claudeMessages,
                 githubToken = { settings.githubToken },
                 permissionHookScript = { claudePermissionHookScript },
+                stopGuestToolUpdate = installer::stopGuestToolUpdate,
             )
         // One store for every agent that can carry a preset, so a prompt the user wrote for Claude
         // Code is the same one OpenCode offers. Claude Code passes it per session on the command
