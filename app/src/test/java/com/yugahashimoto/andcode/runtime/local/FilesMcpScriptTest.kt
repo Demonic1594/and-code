@@ -456,6 +456,7 @@ class FilesMcpScriptTest {
                 "files_callees",
                 "files_change_impact",
                 "files_call_path",
+                "files_find_implementations",
                 "files_run_tests",
                 "files_test_results",
                 "files_edit",
@@ -464,6 +465,9 @@ class FilesMcpScriptTest {
                 "files_rename_symbol",
                 "files_read_symbol",
                 "files_read_slices",
+                "files_git_diff",
+                "files_git_history",
+                "files_git_blame",
             ),
             names,
         )

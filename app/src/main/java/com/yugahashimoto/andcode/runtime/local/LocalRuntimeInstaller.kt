@@ -963,6 +963,7 @@ class LocalRuntimeInstaller(
             "andcode-files-tests.py" to "andcode-files-tests.py",
             "andcode-files-edit.py" to "andcode-files-edit.py",
             "andcode-files-read.py" to "andcode-files-read.py",
+            "andcode-files-git.py" to "andcode-files-git.py",
             "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
         ).forEach {
                 (assetName, scriptName) ->

@@ -150,6 +150,14 @@ test enforces the two stay byte-for-byte identical). An artifact absent from the
 a claim that it ships no NOTICE file — only that none of the standard `NOTICE`/`NOTICE.txt` entry
 names were found at the top level of its jar/aar or its nested `classes.jar`.
 
+## Code adapted into the bundled guest scripts
+
+`app/src/main/assets/scripts/andcode-files-git.py` (the `files_git_*` tools) decides which files
+are lockfiles or generated with name patterns adapted from GitHub Linguist's
+`lib/linguist/generated.rb` — [github-linguist/linguist](https://github.com/github-linguist/linguist),
+MIT License, Copyright (c) 2017 GitHub, Inc. The script carries that copyright and permission
+notice in its header.
+
 ## Bundled price catalog (models.dev snapshot)
 
 `app/src/main/assets/pricing/models-dev-snapshot.json` is a filtered snapshot of the
