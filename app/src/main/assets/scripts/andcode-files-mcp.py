@@ -1,0 +1,1212 @@
+#!/usr/bin/env python3
+"""AndCode guest files MCP server (stdlib only).
+
+Read-only code-navigation tools that every agent AndCode hosts gets the same way,
+on top of the read, grep and glob tools each agent already brings:
+
+- ``files_project_map``: a compact map of a project's source files and the
+  classes and functions each defines, so an agent can orient itself without
+  opening every file (in the spirit of Aider's repository map).
+- ``files_outline``: the symbols of one file with their line ranges.
+- ``files_find_symbol``: where a class, function or type is defined.
+- ``files_find_references``: every whole-word use of a name, grouped by file,
+  with the definitions marked.
+- ``files_search``: ripgrep with structured options (globs, file types,
+  context, files-only and count modes) and a byte budget on the reply.
+- ``files_find``: files by name, extension, size or age, honouring .gitignore.
+- ``files_check``: syntax and sanity checks (Python, JSON, TOML, XML, shell,
+  JavaScript, leftover merge-conflict markers), optionally on just the files
+  changed in the git working tree.
+- ``files_structural_search``: syntax-aware search with ast-grep patterns.
+
+The guest image ships ripgrep, fd and universal-ctags. Every tool still works
+without them (ast-grep aside), falling back to plain Python, so an older guest
+or the Debian (Antigravity) environment keeps working.
+
+Speaks MCP over stdio (newline-delimited JSON-RPC) with no third-party deps so
+it runs on the bare runtime rootfs python3 (3.11 or newer).
+"""
+
+import ast
+import fnmatch
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+SERVER_NAME = "and-code-files"
+SERVER_VERSION = "1.0.0"
+
+# Below the agents' 120 s MCP timeout, so a slow search reports instead of being killed.
+COMMAND_TIMEOUT_S = 90
+DEFAULT_MAX_CHARS = 20000
+MAX_PARSE_BYTES = 1_000_000
+BINARY_SNIFF_BYTES = 8192
+
+SKIP_DIRS = {
+    ".git",
+    ".hg",
+    ".svn",
+    "node_modules",
+    "build",
+    "dist",
+    "out",
+    "target",
+    ".gradle",
+    ".idea",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".next",
+    ".cache",
+    ".worktree",
+}
+
+SOURCE_EXTENSIONS = {
+    ".py": "python",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
+    ".java": "java",
+    ".js": "javascript",
+    ".jsx": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+    ".go": "go",
+    ".rs": "rust",
+    ".swift": "swift",
+    ".rb": "ruby",
+    ".php": "php",
+    ".c": "c",
+    ".h": "c",
+    ".cc": "cpp",
+    ".cpp": "cpp",
+    ".hpp": "cpp",
+    ".cs": "csharp",
+    ".dart": "dart",
+    ".scala": "scala",
+    ".sh": "shell",
+    ".bash": "shell",
+}
+
+# What ctags calls the symbols worth showing; locals, imports and variables only add noise.
+SYMBOL_KINDS = {
+    "class",
+    "interface",
+    "object",
+    "function",
+    "method",
+    "enum",
+    "struct",
+    "trait",
+    "typealias",
+    "type",
+    "typedef",
+    "module",
+    "namespace",
+    "constructor",
+    "macro",
+    "implementation",
+    "protocol",
+    "union",
+    "record",
+    "annotation",
+    "subroutine",
+    "func",
+}
+
+CONFLICT_MARKER = re.compile(r"^(<{7}|>{7})( |$)|^={7}$", re.MULTILINE)
+
+
+# ----------------------------------------------------------------------------- helpers
+
+
+class ToolError(RuntimeError):
+    pass
+
+
+def _which(*names):
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def _run(cmd, cwd=None, timeout=COMMAND_TIMEOUT_S, stdin=None):
+    """Runs [cmd]; returns (exit code, stdout, stderr), or None when the program is missing."""
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=cwd,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+        )
+    except FileNotFoundError:
+        return None
+    except subprocess.TimeoutExpired as exc:
+        raise ToolError(f"{Path(cmd[0]).name} took longer than {timeout} s; narrow the path or pattern") from exc
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def _resolve(path):
+    target = Path(os.path.expanduser(str(path or "."))).resolve()
+    if not target.exists():
+        raise ToolError(f"no such file or directory: {path}")
+    return target
+
+
+def _rel(path, base):
+    try:
+        return os.path.relpath(path, base)
+    except ValueError:
+        return str(path)
+
+
+def _show(path):
+    """A path as the agent should pass it back: relative to the current directory when inside it."""
+    resolved = Path(path).resolve()
+    cwd = Path.cwd().resolve()
+    if resolved == cwd or cwd in resolved.parents:
+        return os.path.relpath(resolved, cwd)
+    return str(resolved)
+
+
+def _int(args, key, default, low=1, high=100000):
+    value = args.get(key, default)
+    try:
+        value = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ToolError(f"{key} must be a whole number") from exc
+    return max(low, min(high, value))
+
+
+def _clip(text, max_chars):
+    if len(text) <= max_chars:
+        return text
+    cut = text.rfind("\n", 0, max_chars)
+    cut = cut if cut > 0 else max_chars
+    return text[:cut] + f"\n… cut at {max_chars} characters; narrow the path or raise max_chars"
+
+
+def _is_binary(path):
+    try:
+        with open(path, "rb") as handle:
+            return b"\0" in handle.read(BINARY_SNIFF_BYTES)
+    except OSError:
+        return True
+
+
+def _read_text(path):
+    if os.path.getsize(path) > MAX_PARSE_BYTES or _is_binary(path):
+        return None
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
+def _git_root(path):
+    start = path if path.is_dir() else path.parent
+    result = _run(["git", "-C", str(start), "rev-parse", "--show-toplevel"], timeout=15)
+    if result is None or result[0] != 0:
+        return None
+    return Path(result[1].strip())
+
+
+def list_files(root):
+    """Every file under [root], honouring .gitignore inside a git work tree, sorted."""
+    root = Path(root)
+    if root.is_file():
+        return [root]
+    if _git_root(root) is not None:
+        result = _run(["git", "-C", str(root), "ls-files", "-z", "-co", "--exclude-standard", "--", "."])
+        if result is not None and result[0] == 0:
+            files = [root / name for name in result[1].split("\0") if name]
+            return sorted(path for path in files if path.is_file())
+    found = []
+    for current, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+        found.extend(Path(current, name) for name in names if not name.startswith("."))
+    return sorted(found)
+
+
+def _matches(path, base, globs):
+    if not globs:
+        return True
+    rel = _rel(path, base)
+    return any(fnmatch.fnmatch(rel, g) or fnmatch.fnmatch(path.name, g) for g in globs)
+
+
+def _globs(value):
+    if not value:
+        return []
+    if isinstance(value, str):
+        return [value]
+    return [str(item) for item in value]
+
+
+# ----------------------------------------------------------------------------- symbols
+
+
+def _ctags_symbols(files):
+    """Symbols of [files] from universal-ctags, or None when ctags is missing or cannot do JSON."""
+    ctags = _which("ctags", "universal-ctags")
+    if ctags is None or not files:
+        return None
+    cmd = [ctags, "--output-format=json", "--fields=+nKSe", "--extras=-F", "-f", "-", "-L", "-"]
+    result = _run(cmd, stdin="\n".join(str(f) for f in files) + "\n")
+    if result is None or result[0] != 0 or '"_type"' not in result[1]:
+        return None
+    symbols = {}
+    for line in result[1].splitlines():
+        try:
+            tag = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if tag.get("_type") != "tag":
+            continue
+        name = tag.get("name", "")
+        kind = tag.get("kind", "")
+        if kind not in SYMBOL_KINDS or not name or name.startswith(("<", "__anon", "AnonymousFunction")):
+            continue
+        entry = {
+            "name": name,
+            "kind": kind,
+            "line": int(tag.get("line", 0)),
+            "end": int(tag["end"]) if "end" in tag else None,
+            "scope": tag.get("scope", ""),
+            "signature": tag.get("signature", ""),
+        }
+        symbols.setdefault(str(Path(tag.get("path", "")).resolve()), []).append(entry)
+    return symbols
+
+
+def _python_symbols(text):
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    found = []
+
+    def visit(node, scope):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                kind = "class" if isinstance(child, ast.ClassDef) else ("method" if scope else "function")
+                found.append(
+                    {
+                        "name": child.name,
+                        "kind": kind,
+                        "line": child.lineno,
+                        "end": getattr(child, "end_lineno", None),
+                        "scope": scope,
+                        "signature": "",
+                    }
+                )
+                visit(child, f"{scope}.{child.name}" if scope else child.name)
+
+    visit(tree, "")
+    return found
+
+
+_IDENT = r"([A-Za-z_$][\w$]*)"
+REGEX_SYMBOLS = {
+    "kotlin": [
+        (re.compile(r"^\s*(?:[\w@]+\s+)*?(?:enum\s+|data\s+|sealed\s+|annotation\s+|value\s+|inner\s+)?class\s+" + _IDENT), "class"),
+        (re.compile(r"^\s*(?:[\w@]+\s+)*?(?:fun\s+)?interface\s+" + _IDENT), "interface"),
+        (re.compile(r"^\s*(?:[\w@]+\s+)*?object\s+" + _IDENT), "object"),
+        (re.compile(r"^\s*(?:[\w@]+\s+)*?fun\s+(?:<[^>]*>\s*)?(?:[\w.<>?, ]+\.)?" + _IDENT + r"\s*\("), "function"),
+        (re.compile(r"^\s*(?:[\w@]+\s+)*?typealias\s+" + _IDENT), "typealias"),
+    ],
+    "java": [
+        (re.compile(r"^\s*(?:[\w@]+\s+)*?(?:class|interface|enum|record)\s+" + _IDENT), "class"),
+        (
+            re.compile(
+                r"^\s*(?:(?:public|private|protected|static|final|abstract|synchronized|native|default)\s+)+"
+                r"[\w<>\[\],.? ]+\s+" + _IDENT + r"\s*\("
+            ),
+            "method",
+        ),
+    ],
+    "javascript": [
+        (re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*" + _IDENT), "function"),
+        (re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+" + _IDENT), "class"),
+        (
+            re.compile(r"^\s*(?:export\s+)?(?:const|let|var)\s+" + _IDENT + r"\s*=\s*(?:async\s+)?(?:function|\([^)]*\)\s*=>|\w+\s*=>)"),
+            "function",
+        ),
+    ],
+    "go": [
+        (re.compile(r"^func\s+(?:\([^)]*\)\s*)?" + _IDENT), "function"),
+        (re.compile(r"^type\s+" + _IDENT + r"\s+(?:struct|interface)"), "type"),
+    ],
+    "rust": [
+        (re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:const\s+)?(?:unsafe\s+)?fn\s+" + _IDENT), "function"),
+        (re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|union|mod|type)\s+" + _IDENT), "type"),
+        (re.compile(r"^\s*impl(?:<[^>]*>)?\s+(?:[\w:<>]+\s+for\s+)?" + _IDENT), "implementation"),
+    ],
+    "swift": [
+        (re.compile(r"^\s*(?:[\w@]+\s+)*?(?:class|struct|enum|protocol|extension|actor)\s+" + _IDENT), "class"),
+        (re.compile(r"^\s*(?:[\w@]+\s+)*?func\s+" + _IDENT), "function"),
+    ],
+    "ruby": [
+        (re.compile(r"^\s*(?:class|module)\s+([A-Z][\w:]*)"), "class"),
+        (re.compile(r"^\s*def\s+(?:self\.)?([\w?!=]+)"), "method"),
+    ],
+    "php": [
+        (re.compile(r"^\s*(?:abstract\s+|final\s+)?(?:class|interface|trait|enum)\s+" + _IDENT), "class"),
+        (re.compile(r"^\s*(?:(?:public|private|protected|static|abstract|final)\s+)*function\s+&?" + _IDENT), "function"),
+    ],
+    "shell": [
+        (re.compile(r"^\s*(?:function\s+)?([A-Za-z_][\w:-]*)\s*\(\)\s*\{?"), "function"),
+        (re.compile(r"^\s*function\s+([A-Za-z_][\w:-]*)\s*\{"), "function"),
+    ],
+}
+REGEX_SYMBOLS["typescript"] = REGEX_SYMBOLS["javascript"] + [
+    (re.compile(r"^\s*(?:export\s+)?(?:declare\s+)?interface\s+" + _IDENT), "interface"),
+    (re.compile(r"^\s*(?:export\s+)?(?:declare\s+)?type\s+" + _IDENT + r"\s*(?:<[^>]*>)?\s*="), "type"),
+    (re.compile(r"^\s*(?:export\s+)?(?:declare\s+)?(?:const\s+)?enum\s+" + _IDENT), "enum"),
+]
+JAVA_NOT_METHODS = {"if", "for", "while", "switch", "return", "new", "catch", "synchronized", "throw"}
+
+
+def _regex_symbols(text, language):
+    """Definitions found line by line; nesting comes from indentation, which holds in formatted code."""
+    patterns = REGEX_SYMBOLS.get(language)
+    if not patterns:
+        return []
+    found = []
+    stack = []  # (indent, name) of the enclosing definitions
+    for number, line in enumerate(text.splitlines(), start=1):
+        for pattern, kind in patterns:
+            match = pattern.match(line)
+            if not match or match.group(1) in JAVA_NOT_METHODS:
+                continue
+            indent = len(line) - len(line.lstrip())
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            scope = ".".join(name for _, name in stack)
+            if scope and kind == "function":
+                kind = "method"
+            found.append({"name": match.group(1), "kind": kind, "line": number, "end": None, "scope": scope, "signature": ""})
+            stack.append((indent, match.group(1)))
+            break
+    return found
+
+
+def symbols_for(files):
+    """
+    Maps each source file's resolved path to its symbols. Python's own parser and the line patterns
+    above cover the common languages and stay fast on a phone (universal-ctags' Kotlin parser takes
+    seconds on a large module); ctags covers the rest (C, C++, C#, Scala, Dart...).
+    """
+    sources = [f for f in files if f.suffix.lower() in SOURCE_EXTENSIONS]
+    result = {}
+    for_ctags = []
+    for path in sources:
+        language = SOURCE_EXTENSIONS[path.suffix.lower()]
+        if language != "python" and language not in REGEX_SYMBOLS:
+            for_ctags.append(path)
+            continue
+        text = _read_text(path)
+        if text is None:
+            continue
+        symbols = _python_symbols(text) if language == "python" else _regex_symbols(text, language)
+        if symbols:
+            result[str(path.resolve())] = symbols
+    for key, symbols in (_ctags_symbols(for_ctags) or {}).items():
+        result[key] = _relative_scopes(symbols)
+    return {key: sorted(symbols, key=lambda s: s["line"]) for key, symbols in result.items()}
+
+
+def _relative_scopes(symbols):
+    """Drops the namespace or package every ctags scope in a file starts with, keeping the nesting."""
+    names = {s["name"] for s in symbols}
+    for symbol in symbols:
+        parts = symbol["scope"].split(".") if symbol["scope"] else []
+        while parts and parts[0] not in names:
+            parts.pop(0)
+        symbol["scope"] = ".".join(parts)
+    return symbols
+
+
+def _line_of(path, number, cache):
+    lines = cache.get(path)
+    if lines is None:
+        text = _read_text(path) or ""
+        lines = cache[path] = text.splitlines()
+    if 0 < number <= len(lines):
+        return lines[number - 1].strip()
+    return ""
+
+
+def _shorten(text, limit=140):
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+# ----------------------------------------------------------------------------- tools
+
+
+def tool_project_map(args):
+    root = _resolve(args.get("path"))
+    max_files = _int(args, "max_files", 150, high=2000)
+    max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=500, high=200000)
+    globs = _globs(args.get("include"))
+    base = root if root.is_dir() else root.parent
+    files = [f for f in list_files(root) if f.suffix.lower() in SOURCE_EXTENSIONS and _matches(f, base, globs)]
+    if not files:
+        return f"No source files under {root}."
+    shown = files[:max_files]
+    symbols = symbols_for(shown)
+    cache = {}
+    out = [f"{len(files)} source files under {_show(root)}" + (f" (first {max_files} shown)" if len(files) > max_files else "")]
+    for path in shown:
+        entries = [s for s in symbols.get(str(path.resolve()), []) if s["scope"].count(".") < 1]
+        out.append(_show(path) + ("" if entries else " (no symbols found)"))
+        for symbol in entries:
+            indent = "    " if symbol["scope"] else "  "
+            source = _line_of(path, symbol["line"], cache)
+            out.append(f"{indent}{symbol['line']}: {_shorten(source or symbol['kind'] + ' ' + symbol['name'])}")
+    return _clip("\n".join(out), max_chars)
+
+
+def tool_outline(args):
+    path = _resolve(args.get("path"))
+    if not path.is_file():
+        raise ToolError("path must be a file; use files_project_map for a directory")
+    symbols = symbols_for([path]).get(str(path.resolve()), [])
+    if not symbols:
+        if path.suffix.lower() not in SOURCE_EXTENSIONS:
+            return f"{path.name}: not a source file this tool knows ({', '.join(sorted(SOURCE_EXTENSIONS))})."
+        return f"{path.name}: no classes or functions found."
+    cache = {}
+    out = [f"{_show(path)} ({len(symbols)} symbols)"]
+    for symbol in symbols:
+        depth = symbol["scope"].count(".") + 1 if symbol["scope"] else 0
+        span = f"{symbol['line']}-{symbol['end']}" if symbol["end"] else str(symbol["line"])
+        source = _shorten(_line_of(path, symbol["line"], cache))
+        out.append(f"{'  ' * depth}{symbol['kind']} {symbol['name']}  [{span}]  {source}")
+    return "\n".join(out)
+
+
+def tool_find_symbol(args):
+    name = str(args.get("name") or "").strip()
+    if not name:
+        raise ToolError("name is required")
+    root = _resolve(args.get("path"))
+    exact = args.get("exact", True) is not False
+    kind = str(args.get("kind") or "").strip().lower()
+    max_results = _int(args, "max_results", 50, high=1000)
+    files = [f for f in list_files(root) if f.suffix.lower() in SOURCE_EXTENSIONS]
+    # Only parse files that mention the name at all: on a large project this is most of the speed-up.
+    candidates = [f for f in files if _mentions(f, name)]
+    cache = {}
+    hits = []
+    for key, symbols in symbols_for(candidates).items():
+        for symbol in symbols:
+            matched = symbol["name"] == name if exact else name.lower() in symbol["name"].lower()
+            if matched and (not kind or symbol["kind"] == kind):
+                hits.append((Path(key), symbol))
+    if not hits:
+        return f"No definition of {name!r} found under {root}."
+    hits.sort(key=lambda hit: (str(hit[0]), hit[1]["line"]))
+    out = [f"{len(hits)} definition(s) of {name!r}" + (f", first {max_results} shown" if len(hits) > max_results else "")]
+    for path, symbol in hits[:max_results]:
+        scope = f" in {symbol['scope']}" if symbol["scope"] else ""
+        source = _shorten(_line_of(path, symbol["line"], cache))
+        out.append(f"{_show(path)}:{symbol['line']}: {symbol['kind']} {symbol['name']}{scope}  {source}")
+    return "\n".join(out)
+
+
+def _mentions(path, needle):
+    try:
+        if os.path.getsize(path) > MAX_PARSE_BYTES:
+            return False
+        with open(path, "rb") as handle:
+            return needle.encode() in handle.read()
+    except OSError:
+        return False
+
+
+def _rg():
+    return _which("rg")
+
+
+def _rg_matches(cmd, cwd):
+    """Runs ripgrep with --json and returns [(path, line number, text, is_context)]."""
+    result = _run(cmd, cwd=cwd)
+    if result is None:
+        return None
+    code, out, err = result
+    if code not in (0, 1):
+        raise ToolError(err.strip() or f"ripgrep exited with {code}")
+    matches = []
+    for line in out.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        kind = event.get("type")
+        if kind not in ("match", "context"):
+            continue
+        data = event["data"]
+        text = data.get("lines", {}).get("text")
+        if text is None:
+            continue
+        matches.append((data["path"].get("text", ""), data.get("line_number") or 0, text.rstrip("\n"), kind == "context"))
+    return matches
+
+
+def _python_grep(root, regex, globs, context=0):
+    matches = []
+    base = root if root.is_dir() else root.parent
+    for path in list_files(root):
+        if not _matches(path, base, globs):
+            continue
+        text = _read_text(path)
+        if text is None:
+            continue
+        lines = text.splitlines()
+        wanted = {}
+        for number, line in enumerate(lines, start=1):
+            if regex.search(line):
+                wanted[number] = False
+                for extra in range(max(1, number - context), min(len(lines), number + context) + 1):
+                    wanted.setdefault(extra, True)
+        for number in sorted(wanted):
+            matches.append((str(path), number, lines[number - 1], wanted[number]))
+    return matches
+
+
+DEFINITION_WORDS = r"(?:class|interface|object|fun|def|function|func|fn|struct|enum|trait|type|typealias|protocol|module|record|val|var|const|let)"
+
+
+def tool_find_references(args):
+    name = str(args.get("name") or "").strip()
+    if not name:
+        raise ToolError("name is required")
+    root = _resolve(args.get("path"))
+    max_results = _int(args, "max_results", 200, high=5000)
+    base = root if root.is_dir() else root.parent
+    rg = _rg()
+    if rg:
+        matches = _rg_matches([rg, "--json", "-w", "-F", "-e", name, "--", str(root)], cwd=str(base))
+    else:
+        matches = _python_grep(root, re.compile(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])"), [])
+    matches = [m for m in matches if not m[3]]
+    if not matches:
+        return f"No uses of {name!r} under {root}."
+    definition = re.compile(r"\b" + DEFINITION_WORDS + r"\s+(?:[\w.<>]+\.)?" + re.escape(name) + r"\b")
+    grouped = {}
+    for path, number, text, _ in matches:
+        grouped.setdefault(path, []).append((number, text))
+    out = [f"{len(matches)} use(s) of {name!r} in {len(grouped)} file(s)" + (f", first {max_results} shown" if len(matches) > max_results else "")]
+    shown = 0
+    for path in sorted(grouped):
+        if shown >= max_results:
+            break
+        out.append(_show(Path(base, path)))
+        for number, text in grouped[path]:
+            if shown >= max_results:
+                break
+            mark = " [definition]" if definition.search(text) else ""
+            out.append(f"  {number}:{mark} {_shorten(text.strip())}")
+            shown += 1
+    return "\n".join(out)
+
+
+def tool_search(args):
+    pattern = args.get("pattern")
+    if not pattern:
+        raise ToolError("pattern is required")
+    root = _resolve(args.get("path"))
+    base = root if root.is_dir() else root.parent
+    literal = args.get("literal") is True
+    ignore_case = args.get("ignore_case")
+    globs = _globs(args.get("glob"))
+    file_type = str(args.get("file_type") or "").strip()
+    context = _int(args, "context", 0, low=0, high=20)
+    mode = str(args.get("output") or "content")
+    if mode not in ("content", "files", "count"):
+        raise ToolError("output must be content, files or count")
+    max_results = _int(args, "max_results", 100, high=10000)
+    max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=500, high=200000)
+    rg = _rg()
+    if rg:
+        cmd = [rg, "--json"]
+        if literal:
+            cmd.append("-F")
+        if ignore_case is True:
+            cmd.append("-i")
+        elif ignore_case is None:
+            cmd.append("-S")
+        if args.get("multiline") is True:
+            cmd += ["-U", "--multiline-dotall"]
+        if args.get("hidden") is True:
+            cmd.append("--hidden")
+        if file_type:
+            cmd += ["-t", file_type]
+        for g in globs:
+            cmd += ["-g", g]
+        if context and mode == "content":
+            cmd += ["-C", str(context)]
+        cmd += ["-e", str(pattern), "--", str(root)]
+        matches = _rg_matches(cmd, cwd=str(base))
+    else:
+        flags = re.IGNORECASE if ignore_case is True or (ignore_case is None and str(pattern).islower()) else 0
+        regex = re.compile(re.escape(str(pattern)) if literal else str(pattern), flags)
+        matches = _python_grep(root, regex, globs, context if mode == "content" else 0)
+    # ripgrep searches files in parallel: order them by path (a stable sort keeps each file's lines in order).
+    matches.sort(key=lambda match: match[0])
+    hits = [m for m in matches if not m[3]]
+    if not hits:
+        return f"No matches for {pattern!r} under {root}."
+
+    def show(path):
+        return _show(Path(base, path))
+
+    files = []
+    counts = {}
+    for path, _, _, _ in hits:
+        if path not in counts:
+            files.append(path)
+            counts[path] = 0
+        counts[path] += 1
+    head = f"{len(hits)} match(es) in {len(files)} file(s)"
+    if mode == "files":
+        return _clip("\n".join([head] + [show(p) for p in files[:max_results]]), max_chars)
+    if mode == "count":
+        return _clip("\n".join([head] + [f"{show(p)}: {counts[p]}" for p in files[:max_results]]), max_chars)
+    out = [head + (f", first {max_results} shown" if len(hits) > max_results else "")]
+    current = None
+    shown = 0
+    last = None
+    for path, number, text, is_context in matches:
+        if not is_context:
+            if shown >= max_results:
+                break
+            shown += 1
+        if path != current:
+            out.append(show(path))
+            current, last = path, None
+        if last is not None and number > last + 1:
+            out.append("  --")
+        out.append(f"  {number}{'-' if is_context else ':'} {_shorten(text, 300)}")
+        last = number
+    return _clip("\n".join(out), max_chars)
+
+
+def _parse_age(value):
+    """'30m', '2h', '3d' or a number of minutes into seconds."""
+    if value in (None, ""):
+        return None
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhdw]?)\s*", str(value))
+    if not match:
+        raise ToolError("changed_within must look like 30m, 2h or 7d")
+    unit = {"s": 1, "m": 60, "": 60, "h": 3600, "d": 86400, "w": 604800}[match.group(2)]
+    return float(match.group(1)) * unit
+
+
+def _parse_size(value):
+    if value in (None, ""):
+        return None
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([kmg]?)b?\s*", str(value).lower())
+    if not match:
+        raise ToolError("sizes must look like 500, 20k or 5m")
+    return int(float(match.group(1)) * {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}[match.group(2)])
+
+
+def _human_size(size):
+    for unit in ("B", "K", "M", "G"):
+        if size < 1024 or unit == "G":
+            return f"{size:.0f}{unit}" if unit == "B" else f"{size:.1f}{unit}"
+        size /= 1024
+    return f"{size}G"
+
+
+def tool_find(args):
+    root = _resolve(args.get("path"))
+    if not root.is_dir():
+        raise ToolError("path must be a directory")
+    names = _globs(args.get("name"))
+    extensions = [e.lstrip(".").lower() for e in _globs(args.get("extension"))]
+    kind = str(args.get("type") or "file")
+    if kind not in ("file", "directory", "any"):
+        raise ToolError("type must be file, directory or any")
+    max_depth = args.get("max_depth")
+    max_depth = None if max_depth in (None, "") else _int(args, "max_depth", 1, high=100)
+    age = _parse_age(args.get("changed_within"))
+    min_size = _parse_size(args.get("min_size"))
+    max_size = _parse_size(args.get("max_size"))
+    max_results = _int(args, "max_results", 200, high=10000)
+    now = time.time()
+    candidates = _find_candidates(root, kind, max_depth, args.get("hidden") is True)
+    hits = []
+    for path in candidates:
+        rel = _rel(path, root)
+        if names and not any(fnmatch.fnmatch(path.name, n) or fnmatch.fnmatch(rel, n) for n in names):
+            continue
+        if extensions and path.suffix.lstrip(".").lower() not in extensions:
+            continue
+        try:
+            info = path.stat()
+        except OSError:
+            continue
+        if age is not None and now - info.st_mtime > age:
+            continue
+        is_file = path.is_file()
+        if is_file and min_size is not None and info.st_size < min_size:
+            continue
+        if is_file and max_size is not None and info.st_size > max_size:
+            continue
+        hits.append((_show(path), info, is_file))
+    if not hits:
+        return f"No matching {'entries' if kind == 'any' else kind + 's'} under {root}."
+    hits.sort(key=lambda hit: -hit[1].st_mtime if age is not None else 0)
+    out = [f"{len(hits)} match(es) under {root}" + (f", first {max_results} shown" if len(hits) > max_results else "")]
+    for rel, info, is_file in hits[:max_results]:
+        stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(info.st_mtime))
+        out.append(f"{rel}  {_human_size(info.st_size)}  {stamp}" if is_file else f"{rel}/  {stamp}")
+    return "\n".join(out)
+
+
+def _find_candidates(root, kind, max_depth, hidden):
+    fd = _which("fd", "fdfind")
+    if fd:
+        cmd = [fd, "--color", "never", "--absolute-path"]
+        if kind != "any":
+            cmd += ["--type", "f" if kind == "file" else "d"]
+        if max_depth is not None:
+            cmd += ["--max-depth", str(max_depth)]
+        if hidden:
+            cmd += ["--hidden", "--exclude", ".git"]
+        cmd += [".", str(root)]
+        result = _run(cmd)
+        if result is not None and result[0] == 0:
+            return sorted(Path(line.rstrip("/")) for line in result[1].splitlines() if line)
+    found = []
+    root_depth = len(root.parts)
+    if kind == "file" and max_depth is None and not hidden:
+        return list_files(root)
+    for current, dirs, names in os.walk(root):
+        depth = len(Path(current).parts) - root_depth
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and (hidden or not d.startswith(".")))
+        if max_depth is not None and depth + 1 > max_depth:
+            dirs[:] = []
+        if kind in ("directory", "any"):
+            found.extend(Path(current, d) for d in dirs)
+        if kind in ("file", "any") and (max_depth is None or depth + 1 <= max_depth):
+            found.extend(Path(current, n) for n in names if hidden or not n.startswith("."))
+    return sorted(found)
+
+
+# ----------------------------------------------------------------------------- checks
+
+
+def _check_python(path, text):
+    try:
+        compile(text, str(path), "exec", dont_inherit=True)
+    except SyntaxError as exc:
+        return f"line {exc.lineno}: {exc.msg}"
+    return None
+
+
+def _check_json(path, text):
+    try:
+        json.loads(text)
+    except json.JSONDecodeError as exc:
+        return f"line {exc.lineno}: {exc.msg}"
+    return None
+
+
+def _check_toml(path, text):
+    try:
+        import tomllib
+    except ImportError:
+        return None
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        return str(exc)
+    return None
+
+
+def _check_xml(path, text):
+    import xml.etree.ElementTree as ElementTree
+
+    try:
+        ElementTree.fromstring(text)
+    except ElementTree.ParseError as exc:
+        return f"line {exc.position[0]}: {exc}"
+    return None
+
+
+def _check_command(cmd):
+    def check(path, text):
+        result = _run(cmd + [str(path)], timeout=30)
+        if result is None:
+            return None
+        code, out, err = result
+        if code == 0:
+            return None
+        message = (err or out).strip().splitlines()
+        return _shorten(" ".join(message[:3]) or f"exit {code}", 400)
+
+    return check
+
+
+def _checker_for(path):
+    suffix = path.suffix.lower()
+    if suffix == ".py":
+        return "python", _check_python
+    if suffix == ".json":
+        return "json", _check_json
+    if suffix == ".toml":
+        return "toml", _check_toml
+    if suffix in (".xml", ".svg", ".plist"):
+        return "xml", _check_xml
+    if suffix in (".sh", ".bash"):
+        return "shell", _check_command(["bash", "-n"])
+    if suffix in (".js", ".mjs", ".cjs") and _which("node"):
+        return "javascript", _check_command([_which("node"), "--check"])
+    return None, None
+
+
+def _changed_files(root):
+    git_root = _git_root(root)
+    if git_root is None:
+        raise ToolError("changed: true needs a git work tree")
+    names = set()
+    for cmd in (
+        ["git", "-C", str(git_root), "diff", "--name-only", "-z", "HEAD", "--"],
+        ["git", "-C", str(git_root), "ls-files", "-z", "-o", "--exclude-standard"],
+    ):
+        result = _run(cmd)
+        if result is not None and result[0] == 0:
+            names.update(n for n in result[1].split("\0") if n)
+        elif cmd[3] == "diff":
+            # A repository with no commit yet has no HEAD: everything staged counts as changed.
+            staged = _run(["git", "-C", str(git_root), "ls-files", "-z"])
+            if staged is not None:
+                names.update(n for n in staged[1].split("\0") if n)
+    root_resolved = root.resolve()
+    files = []
+    for name in sorted(names):
+        path = (git_root / name).resolve()
+        if path.is_file() and (path == root_resolved or root_resolved in path.parents):
+            files.append(path)
+    return files
+
+
+def tool_check(args):
+    root = _resolve(args.get("path"))
+    paths = _globs(args.get("paths"))
+    if paths:
+        files = []
+        for item in paths:
+            target = _resolve(root / item if not os.path.isabs(item) and root.is_dir() else item)
+            files.extend(list_files(target))
+    elif args.get("changed") is True:
+        files = _changed_files(root)
+        if not files:
+            return "No changed files in the git work tree."
+    else:
+        files = list_files(root)
+    max_files = _int(args, "max_files", 2000, high=20000)
+    problems = []
+    checked = {}
+    skipped = 0
+    for path in files[:max_files]:
+        text = _read_text(path)
+        if text is None:
+            skipped += 1
+            continue
+        language, checker = _checker_for(path)
+        found = []
+        if checker is not None:
+            checked[language] = checked.get(language, 0) + 1
+            error = checker(path, text)
+            if error:
+                found.append(f"{language} syntax: {error}")
+        for match in CONFLICT_MARKER.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            found.append(f"line {line}: merge-conflict marker {match.group(0).strip()!r}")
+            break
+        for problem in found:
+            problems.append(f"{_show(path)}: {problem}")
+    summary = ", ".join(f"{count} {language}" for language, count in sorted(checked.items())) or "no files with a syntax checker"
+    head = f"Checked {min(len(files), max_files)} file(s) ({summary}); {len(problems)} problem(s)"
+    if skipped:
+        head += f"; {skipped} binary or over-1MB file(s) skipped"
+    if len(files) > max_files:
+        head += f"; {len(files) - max_files} file(s) over max_files not checked"
+    return "\n".join([head] + problems)
+
+
+# ----------------------------------------------------------------------------- ast-grep
+
+
+def tool_structural_search(args):
+    pattern = args.get("pattern")
+    language = str(args.get("language") or "").strip()
+    if not pattern or not language:
+        raise ToolError("pattern and language are required")
+    root = _resolve(args.get("path"))
+    max_results = _int(args, "max_results", 50, high=5000)
+    # Only the ast-grep name: `sg` is also shadow-utils' switch-group command on Linux.
+    binary = _which("ast-grep")
+    if binary is None:
+        raise ToolError(
+            "ast-grep is not installed in this environment. Install it with "
+            "`npm install -g @ast-grep/cli` (needs Node.js), or use files_search instead."
+        )
+    base = root if root.is_dir() else root.parent
+    result = _run([binary, "run", "--pattern", str(pattern), "--lang", language, "--json=stream", str(root)], cwd=str(base))
+    code, out, err = result
+    if code not in (0, 1) and not out.strip():
+        raise ToolError(err.strip() or f"ast-grep exited with {code}")
+    hits = []
+    for line in out.splitlines():
+        try:
+            hit = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        start = hit.get("range", {}).get("start", {})
+        hits.append((hit.get("file", ""), start.get("line", 0) + 1, hit.get("text") or hit.get("lines") or ""))
+    if not hits:
+        return f"No matches for the {language} pattern {pattern!r} under {root}."
+    out_lines = [f"{len(hits)} match(es)" + (f", first {max_results} shown" if len(hits) > max_results else "")]
+    for path, number, text in hits[:max_results]:
+        first = text.strip().splitlines()[0] if text.strip() else ""
+        extra = text.strip().count("\n")
+        shown = _show(Path(base, path))
+        out_lines.append(f"{shown}:{number}: {_shorten(first, 200)}" + (f" (+{extra} lines)" if extra else ""))
+    return "\n".join(out_lines)
+
+
+# ----------------------------------------------------------------------------- MCP plumbing
+
+READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+PATH_PROP = {"type": "string", "description": "File or directory to work in; relative paths start at the current directory. Default '.'."}
+
+TOOLS = [
+    {
+        "name": "files_project_map",
+        "description": (
+            "Compact map of a project: each source file with the classes and functions it defines and their line "
+            "numbers. Honours .gitignore. Start here to orient yourself in an unfamiliar repository instead of "
+            "opening files one by one."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": PATH_PROP,
+                "include": {"type": "array", "items": {"type": "string"}, "description": "Only files matching these globs, e.g. ['app/src/**/*.kt']."},
+                "max_files": {"type": "integer", "description": "Default 150."},
+                "max_chars": {"type": "integer", "description": "Reply budget. Default 20000."},
+            },
+        },
+        "annotations": {"title": "Project map", **READ_ONLY},
+    },
+    {
+        "name": "files_outline",
+        "description": "Classes, functions and methods of one source file, nested, with their line ranges.",
+        "inputSchema": {"type": "object", "properties": {"path": PATH_PROP}, "required": ["path"]},
+        "annotations": {"title": "File outline", **READ_ONLY},
+    },
+    {
+        "name": "files_find_symbol",
+        "description": "Where a class, function, method or type is defined, across the project.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "path": PATH_PROP,
+                "exact": {"type": "boolean", "description": "false matches any symbol containing name (case-insensitive). Default true."},
+                "kind": {"type": "string", "description": "Only this kind, e.g. class, function, method, interface."},
+                "max_results": {"type": "integer", "description": "Default 50."},
+            },
+            "required": ["name"],
+        },
+        "annotations": {"title": "Find definition", **READ_ONLY},
+    },
+    {
+        "name": "files_find_references",
+        "description": (
+            "Every whole-word use of a name, grouped by file, with the lines that look like its definition marked. "
+            "Text-based, so it also finds uses in comments and strings."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "path": PATH_PROP, "max_results": {"type": "integer", "description": "Default 200."}},
+            "required": ["name"],
+        },
+        "annotations": {"title": "Find references", **READ_ONLY},
+    },
+    {
+        "name": "files_search",
+        "description": (
+            "Search file contents with a regular expression (ripgrep syntax), honouring .gitignore. Smart case by "
+            "default. output: content (matching lines, with context), files (names only) or count (per file)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pattern": {"type": "string"},
+                "path": PATH_PROP,
+                "literal": {"type": "boolean", "description": "Treat pattern as plain text."},
+                "ignore_case": {"type": "boolean", "description": "Omit for smart case."},
+                "glob": {"type": "array", "items": {"type": "string"}, "description": "Include (or, with a leading !, exclude) globs."},
+                "file_type": {"type": "string", "description": "ripgrep file type, e.g. py, kotlin, js."},
+                "context": {"type": "integer", "description": "Lines of context around each match (content only)."},
+                "multiline": {"type": "boolean", "description": "Let the pattern span lines."},
+                "hidden": {"type": "boolean", "description": "Also search hidden files."},
+                "output": {"type": "string", "enum": ["content", "files", "count"]},
+                "max_results": {"type": "integer", "description": "Default 100 matches (or files)."},
+                "max_chars": {"type": "integer", "description": "Reply budget. Default 20000."},
+            },
+            "required": ["pattern"],
+        },
+        "annotations": {"title": "Search contents", **READ_ONLY},
+    },
+    {
+        "name": "files_find",
+        "description": (
+            "Find files or directories by name glob, extension, size or modification age, honouring .gitignore. "
+            "Lists size and modified time; with changed_within the newest come first."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": PATH_PROP,
+                "name": {"type": "array", "items": {"type": "string"}, "description": "Name or path globs, e.g. ['*Test.kt']."},
+                "extension": {"type": "array", "items": {"type": "string"}, "description": "e.g. ['kt', 'kts']."},
+                "type": {"type": "string", "enum": ["file", "directory", "any"]},
+                "max_depth": {"type": "integer"},
+                "changed_within": {"type": "string", "description": "Modified within this long, e.g. 30m, 2h, 7d."},
+                "min_size": {"type": "string", "description": "e.g. 100k."},
+                "max_size": {"type": "string", "description": "e.g. 5m."},
+                "hidden": {"type": "boolean"},
+                "max_results": {"type": "integer", "description": "Default 200."},
+            },
+        },
+        "annotations": {"title": "Find files", **READ_ONLY},
+    },
+    {
+        "name": "files_check",
+        "description": (
+            "Check files for syntax errors (Python, JSON, TOML, XML, shell, JavaScript) and leftover merge-conflict "
+            "markers. Use changed: true after editing to check just the files changed in the git work tree."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": PATH_PROP,
+                "paths": {"type": "array", "items": {"type": "string"}, "description": "Specific files or directories."},
+                "changed": {"type": "boolean", "description": "Only files changed or added since the last commit."},
+                "max_files": {"type": "integer", "description": "Default 2000."},
+            },
+        },
+        "annotations": {"title": "Check files", **READ_ONLY},
+    },
+    {
+        "name": "files_structural_search",
+        "description": (
+            "Syntax-aware search with an ast-grep pattern, where $NAME matches one node and $$$ any number, e.g. "
+            "'console.log($$$)' or 'fun $F($$$): Unit'. Ignores formatting, comments and strings. Needs ast-grep."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pattern": {"type": "string"},
+                "language": {"type": "string", "description": "e.g. kotlin, java, python, typescript, tsx, go, rust."},
+                "path": PATH_PROP,
+                "max_results": {"type": "integer", "description": "Default 50."},
+            },
+            "required": ["pattern", "language"],
+        },
+        "annotations": {"title": "Structural search", **READ_ONLY},
+    },
+]
+
+HANDLERS = {
+    "files_project_map": tool_project_map,
+    "files_outline": tool_outline,
+    "files_find_symbol": tool_find_symbol,
+    "files_find_references": tool_find_references,
+    "files_search": tool_search,
+    "files_find": tool_find,
+    "files_check": tool_check,
+    "files_structural_search": tool_structural_search,
+}
+
+
+def respond(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def handle(msg):
+    """The reply to one JSON-RPC message, or None for a notification."""
+    method = msg.get("method")
+    mid = msg.get("id")
+    if method == "initialize":
+        return {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {
+                "protocolVersion": (msg.get("params") or {}).get("protocolVersion", "2024-11-05"),
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+            },
+        }
+    if method in ("notifications/initialized", "initialized") or mid is None:
+        return None
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}
+    if method == "tools/call":
+        params = msg.get("params") or {}
+        name = params.get("name")
+        handler = HANDLERS.get(name)
+        if handler is None:
+            return _tool_reply(mid, f"unknown tool: {name}", True)
+        try:
+            return _tool_reply(mid, handler(params.get("arguments") or {}), False)
+        except ToolError as exc:
+            return _tool_reply(mid, str(exc), True)
+        except Exception as exc:  # noqa: BLE001 - report any failure to the agent
+            return _tool_reply(mid, f"{type(exc).__name__}: {exc}", True)
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
+
+
+def _tool_reply(mid, text, is_error):
+    result = {"content": [{"type": "text", "text": text}]}
+    if is_error:
+        result["isError"] = True
+    return {"jsonrpc": "2.0", "id": mid, "result": result}
+
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        reply = handle(msg)
+        if reply is not None:
+            respond(reply)
+
+
+if __name__ == "__main__":
+    main()

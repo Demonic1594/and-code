@@ -197,6 +197,8 @@ internal class HiddenAgentBrowser(
             active = active,
             poll = { withContext(Dispatchers.IO) { consumeBrowserCommand(selectedAgent(), runtimeDirectory, clock, ::canActOnNow) } },
             onCommand = { command -> withContext(Dispatchers.Main) { handle(command) } },
+            // Read as soon as it is written, not up to a second later.
+            signal = BrowserCommandObserver(runtimeDirectory),
         )
     }
 
@@ -314,6 +316,9 @@ internal class HiddenAgentBrowser(
      * be had, the open waits for the user as it did before.
      */
     private suspend fun openOffScreen(command: BrowserCommand.Open) {
+        // Written with the answer, so the reply reads where the user is as this open saw it, not the
+        // foreground collector's last word (which can lag a moment behind).
+        mutableState.update { it.copy(appOnScreen = foreground.value) }
         val requestId = command.requestId
         val url = command.url
         val own = page?.takeIf { owns(command.ownHidden) }
@@ -624,8 +629,8 @@ internal class HiddenAgentBrowser(
 
     private companion object {
         const val IDLE_CHECK_MILLIS = 15_000L
-        const val FIND_TARGET_ATTEMPTS = 25
-        const val FIND_TARGET_INTERVAL_MILLIS = 200L
+        const val FIND_TARGET_ATTEMPTS = 50
+        const val FIND_TARGET_INTERVAL_MILLIS = 100L
     }
 }
 

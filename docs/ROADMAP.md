@@ -24,6 +24,17 @@ Update this file in the same PR that starts, finishes or drops an item.
    the 73 that earlier syncs brought in, so it installs over a build of `main`), notes in
    `fastlane/metadata/android/*/changelogs/74.txt`.
 
+2. **Agent context: a short summary always, the details on demand** (steps 1 to 3 done:
+   `docs/superpowers/plans/2026-12-11-agent-context-on-demand.md`).
+   `and-code-agent-context.md`, loaded into every turn, is down to about 3,400 characters (budget
+   4,500 in `AgentContextAssetTest`): the hard rules and a line per tool group. The how-to detail is
+   in the Agent Skills `andcode-run`, `andcode-artifacts` and `andcode-browser`, installed into
+   `~/.claude/skills` (Claude Code, OpenCode), `~/.agents/skills` (Codex, OpenCode) and
+   `~/.gemini/config/skills` (Antigravity), with plain guides in `~/.config/and-code/guides` as the
+   fallback. Left: the device check in the plan (each agent lists the skills and loads
+   `andcode-run` for a dev server; which folder Antigravity's version reads), and step 4, a summary
+   line (and a skill where needed) for each of #172 to #182 when they are taken over.
+
 ## Before the next release
 
 - **Release notes.** Each release needs `fastlane/metadata/android/*/changelogs/<versionCode>.txt`
@@ -32,15 +43,22 @@ Update this file in the same PR that starts, finishes or drops an item.
 ## Later ideas (not planned)
 
 - Codex's usage figure and compact action, read from its app-server (harness plan, item 6).
-- From the landscape doc: saved prompts kept as files in the
-  repository, best-of-N attempts, E2E relay pairing and spec-driven templates.
+- From the landscape doc: best-of-N attempts, E2E relay pairing and spec-driven templates.
 - Worktrees for chats on a remote OpenCode server, through OpenCode's own worktree API (the app has
   no shell there to run git with).
 - Extend "approve from notification" beyond the cases it covers today.
-- A per-model memory of the thinking level.
 - Side questions (`/btw`) for OpenCode. It has no fork that leaves nothing behind: a forked session
   shows in the chat list until it is deleted.
 - Device-side test runs for the Git and chat fixes, so they stop depending on a manual check.
+- A Guest Browser that keeps your place (no plan yet; look at how open-source WebView browsers
+  such as Lightning Browser and FOSS Browser keep and restore tabs first, and weigh the trade-offs
+  before building). In this order: the last page back after a restart; recent history (address,
+  title, time) offered as you type in the address field, with a way to clear it; then tabs, with
+  the agent's visible page in a tab of its own, so it never takes over the page you have open. One
+  WebView stays live at a time (as now, beside the agent's page); other tabs keep their address,
+  title and a thumbnail, and load again when you switch to them. The agent's tools drive only the
+  agent's tab. Left out: bookmarks, downloads, private mode, sync and extensions; the ⋮ menu's
+  "open in the phone's browser" covers the rest.
 - The Android Gradle plugin and Kotlin language level step (no plan yet). AGP 8.5.2 holds back
   core-ktx 1.16+, Compose 1.9+, Material3 1.4, Lifecycle and SavedState 2.9/1.3+ and
   navigation-compose 2.9+ (they need AGP 8.6+, some compileSdk 36), and the Kotlin 2.0 language
@@ -65,6 +83,7 @@ Update this file in the same PR that starts, finishes or drops an item.
 - v1.2.29 (#106); signed release setup for 1.2.30 (#107 to #109); upstream syncs (#38, #52, #119,
   #141, #144, #150, #151).
 - WebView renderer crashes recovered in the artifact preview and the Guest Browser (#138).
+- The thinking level remembered per model (#185).
 - Worktree per chat for agents on this device.
 - Side questions (`/btw`) for Claude Code (#154) and Codex (#155).
 - `ChatViewModel.kt` split into its pieces with no change in behaviour, from 3,985 lines to 1,719

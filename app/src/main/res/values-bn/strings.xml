@@ -1691,6 +1691,17 @@
     <string name="saved_prompts_name_invalid">অক্ষর, সংখ্যা, - অথবা _ ব্যবহার করুন</string>
     <string name="saved_prompts_name_taken">%1$s ইতিমধ্যেই ব্যবহার হচ্ছে</string>
     <string name="saved_prompts_text_label">প্রম্পট</string>
+    <string name="slash_saved_from_project">প্রজেক্ট · %1$s</string>
+    <string name="saved_prompts_project_header">%1$s-এ</string>
+    <string name="saved_prompts_project_caption">এই প্রজেক্টের %1$s-এর ফাইল। এগুলো কোডের সাথে রিপোজিটরিতে থাকে, তাই শেয়ার করতে commit করুন।</string>
+    <string name="saved_prompts_project_empty">এই প্রজেক্টে এখনও কোনো সংরক্ষিত প্রম্পট নেই। শেয়ার করতে আপনার একটি এখানে কপি করুন।</string>
+    <string name="saved_prompts_device_header">এই ডিভাইসে</string>
+    <string name="saved_prompts_open_file">%1$s খুলুন</string>
+    <string name="saved_prompts_copy_to_project">প্রজেক্টে কপি করুন</string>
+    <string name="saved_prompts_copied">%1$s-এ কপি হয়েছে। শেয়ার করতে commit করুন।</string>
+    <string name="saved_prompts_copy_exists">%1$s এই প্রজেক্টে আগে থেকেই আছে।</string>
+    <string name="saved_prompts_copy_failed">এই প্রজেক্টে %1$s তৈরি করা যায়নি।</string>
+    <string name="saved_prompts_no_project">আগে এই ফোনের একটি চ্যাটে প্রজেক্ট খুলুন: এর প্রম্পটগুলো এর ফোল্ডারে থাকে।</string>
     <string name="chat_menu_more">আরও অপশন</string>
     <string name="chat_menu_share">চ্যাট শেয়ার করুন</string>
     <string name="chat_menu_copy_markdown">Markdown হিসেবে কপি করুন</string>
