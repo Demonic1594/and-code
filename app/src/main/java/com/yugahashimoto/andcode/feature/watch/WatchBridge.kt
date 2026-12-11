@@ -30,7 +30,8 @@ fun interface WatchSessionResolver {
  * `pending/<id>.json` under `/workspace/.and-code/watch-bridge`, and the app answers in
  * `responses/<id>.json`. Every file in that tree goes through [GuestFiles], since the guest writes it.
  *
- * Operations: `create`, `get`, `list` and `cancel`. Waiting is done by the server, which asks for
+ * Operations: `create`, `get`, `list` and `cancel`, and `autopilotStart`, `autopilotReport` and
+ * `autopilotStatus` for [AutopilotLoop]. Waiting is done by the server, which asks for
  * `get` every few seconds until the watch ends or its window closes, so no request here ever blocks.
  */
 class WatchBridge(
@@ -43,6 +44,8 @@ class WatchBridge(
     /** Called after a watch is added, so the owner can wake its loop or set an alarm. */
     private val onChanged: () -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
+    /** The background PR loop behind `autopilot_*`; null where it is not set up (tests of plain watches). */
+    private val autopilot: AutopilotLoop? = null,
 ) {
     val bridgeDir: File = File(workspaceDir, BRIDGE_RELATIVE_PATH)
 
@@ -108,6 +111,18 @@ class WatchBridge(
                 ok(JSONObject().put("watches", JSONArray(watches.map(AgentWatch::toAgentJson))))
             }
             "cancel" -> cancel(requiredString(args, "watchId"))
+            "autopilotStart" -> autopilotStart(args)
+            "autopilotReport" ->
+                ok(
+                    AutopilotLoop.reply(
+                        autopilot().report(
+                            requiredString(args, "runId"),
+                            requiredString(args, "status"),
+                            optionalString(args, "note"),
+                        ),
+                    ),
+                ).also { onChanged() }
+            "autopilotStatus" -> ok(JSONObject().put("runs", autopilot().list()))
             else -> error("unknown operation: $op")
         }
     }
@@ -153,6 +168,35 @@ class WatchBridge(
         onChanged()
         val data = JSONObject().put("watch", current.toAgentJson())
         if (notes.isNotEmpty()) data.put("notes", JSONArray(notes))
+        return ok(data)
+    }
+
+    private fun autopilot(): AutopilotLoop = requireNotNull(autopilot) { "the autopilot is not available in this AndCode build" }
+
+    private fun autopilotStart(args: JSONObject): JSONObject {
+        val loop = autopilot()
+        val repo = repo(args)
+        val number = positiveNumber(args, "number").toInt()
+        val resolution = sessions.resolve(optionalString(args, "claimedSessionId"))
+        // The loop works by sending fix requests to the chat, so it cannot start without one.
+        val session =
+            requireNotNull(resolution.session) {
+                "The autopilot sends fix requests to this chat, so it has to know which chat this is. " +
+                    (resolution.note ?: "AndCode could not tell")
+            }
+        val run =
+            loop.start(
+                repo = repo,
+                number = number,
+                session = session,
+                maxFixes = optionalLong(args, "maxFixes")?.toInt() ?: AutopilotLoop.DEFAULT_MAX_FIXES,
+                hours = optionalLong(args, "timeoutHours")?.toInt() ?: AutopilotLoop.DEFAULT_HOURS,
+            )
+        onChanged()
+        val data = AutopilotLoop.reply(run)
+        if (!githubConnected()) {
+            data.put("notes", JSONArray(listOf(UNAUTHENTICATED_NOTE)))
+        }
         return ok(data)
     }
 
@@ -359,6 +403,7 @@ class WatchBridge(
 
     companion object {
         const val BRIDGE_RELATIVE_PATH = ".and-code/watch-bridge"
+        private const val UNAUTHENTICATED_NOTE = "GitHub is not connected in AndCode's settings, so only public repositories can be checked"
         private const val PENDING = "$BRIDGE_RELATIVE_PATH/pending"
         private const val RESPONSES = "$BRIDGE_RELATIVE_PATH/responses"
         private const val MAX_REQUEST_BYTES = 256L * 1024

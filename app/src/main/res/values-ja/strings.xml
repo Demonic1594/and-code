@@ -1328,6 +1328,10 @@
     <string name="notification_watch_body_process">処理が終了しました。</string>
     <string name="notification_watch_body_expired">この出来事が起きる前に制限時間が過ぎました。</string>
     <string name="notification_watch_body_failed">AndCodeはこのイベントを確認できなくなりました。</string>
+    <string name="notification_autopilot_green_title">PR #%1$s（%2$s）のチェックがすべて通りました</string>
+    <string name="notification_autopilot_blocked_title">PR #%1$s（%2$s）に対応が必要です</string>
+    <string name="notification_autopilot_waiting_title">AndCode を開くと PR #%1$s（%2$s）の修正を続けられます</string>
+    <string name="notification_autopilot_waiting_text">チェックが失敗しました。AndCode を開くまでエージェントは修正を始められません。</string>
     <string name="notification_schedule_agent_created_title">エージェントがスケジュールを追加しました: %1$s</string>
     <string name="notification_schedule_agent_changed_title">エージェントがスケジュールを変更しました: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">エージェントがスケジュールを削除しました: %1$s</string>

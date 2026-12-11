@@ -1306,6 +1306,10 @@
     <string name="notification_watch_body_process">Le processus s\'est terminé.</string>
     <string name="notification_watch_body_expired">Le délai s\'est écoulé avant que cela ne se produise.</string>
     <string name="notification_watch_body_failed">AndCode ne pouvait plus détecter cet événement.</string>
+    <string name="notification_autopilot_green_title">La PR #%1$s de %2$s a passé toutes les vérifications</string>
+    <string name="notification_autopilot_blocked_title">La PR #%1$s de %2$s a besoin de vous</string>
+    <string name="notification_autopilot_waiting_title">Ouvrez AndCode pour continuer à corriger la PR #%1$s de %2$s</string>
+    <string name="notification_autopilot_waiting_text">Ses vérifications ont échoué et l\'agent ne peut pas commencer la correction tant qu\'AndCode n\'est pas ouvert.</string>
     <string name="notification_schedule_agent_created_title">Un agent a ajouté une planification : %1$s</string>
     <string name="notification_schedule_agent_changed_title">Un agent a modifié une planification : %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Un agent a supprimé une planification : %1$s</string>

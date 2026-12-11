@@ -18,6 +18,10 @@ exiting.
   keep waiting, or carry on with other work and check back with ``watch_list``.
 - When a watch ends the user gets an Android notification, and with ``wake``
   the chat that set it up gets a follow-up message once it is idle.
+- ``autopilot_*`` carries a draft pull request to green in the background:
+  the app waits for its checks, sends this chat a fix request when they fail
+  (up to a set number of times) and tells the user only when every check
+  passed or the run needs them.
 
 Speaks MCP over stdio (newline-delimited JSON-RPC) with no third-party deps so
 it runs on the bare runtime rootfs python3.
@@ -96,6 +100,24 @@ def tool_create(args: dict) -> str:
     else:
         args.pop("claimedSessionId", None)
     return _text(_call("create", args))
+
+
+def tool_autopilot_start(args: dict) -> str:
+    args = dict(args)
+    claimed = os.environ.get(SESSION_ENV, "").strip()
+    if claimed:
+        args["claimedSessionId"] = claimed
+    else:
+        args.pop("claimedSessionId", None)
+    return _text(_call("autopilotStart", args))
+
+
+def tool_autopilot_report(args: dict) -> str:
+    return _text(_call("autopilotReport", args))
+
+
+def tool_autopilot_status(args: dict) -> str:
+    return _text(_call("autopilotStatus", args))
 
 
 def tool_list(args: dict) -> str:
@@ -228,12 +250,54 @@ TOOLS = [
             "required": ["watchId"],
         },
     },
+    {
+        "name": "autopilot_start",
+        "description": (
+            "After pushing a draft PR, hand it to AndCode to carry to green in the background, with the phone "
+            "locked too: it waits for the checks, sends this chat a fix request when they fail, and notifies the "
+            "user only when all pass or it needs them. Use it instead of polling CI yourself; then end your turn."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "owner/name."},
+                "number": {"type": "integer", "description": "Pull request number."},
+                "maxFixes": {"type": "integer", "description": "Fix requests before it stops and asks the user (default 3, at most 10)."},
+                "timeoutHours": {"type": "integer", "description": "Give up after this long (default 6, at most 24)."},
+            },
+            "required": ["repo", "number"],
+        },
+    },
+    {
+        "name": "autopilot_report",
+        "description": (
+            "Answer an autopilot fix request: pushed (after pushing a fix), rerun (after re-running a flaky or "
+            "unrelated failed job), blocked (with a note on what the user must do) or stop."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "runId": {"type": "string"},
+                "status": {"type": "string", "enum": ["pushed", "rerun", "blocked", "stop"]},
+                "note": {"type": "string", "description": "Required with blocked; shown to the user."},
+            },
+            "required": ["runId", "status"],
+        },
+    },
+    {
+        "name": "autopilot_status",
+        "description": "List autopilot runs with their state, fixes used and last check result.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 HANDLERS = {
     "watch_create": tool_create,
     "watch_list": tool_list,
     "watch_cancel": tool_cancel,
+    "autopilot_start": tool_autopilot_start,
+    "autopilot_report": tool_autopilot_report,
+    "autopilot_status": tool_autopilot_status,
 }
 
 
