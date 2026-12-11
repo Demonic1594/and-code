@@ -239,7 +239,7 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 
 `andcode-run` コマンドと同じ常駐プロセス（開発サーバー・ウォッチャー）を、エージェントのネイティブツールとして使えるようにする。プロセスはどちらから起動しても同じ `ProcessSupervisor` が管理し、プロセス画面と通知にも同じように出る。
 
-- `andcode-run-mcp.py` が `/usr/local/bin` に入り、全エージェントのMCP設定へ `and-code-run` サーバーとして登録される（Codex は組み込みMCPの登録方式が別PRで入るため、それまでは `andcode-run` コマンドのみ）
+- `andcode-run-mcp.py` が `/usr/local/bin` に入り、OpenCode・Claude Code・Antigravity のMCP設定へ `and-code-run` サーバーとして登録される。Codex には `and-code-files` と同じく `CodexMcp` の `-c` 上書きで渡す（Codex は PRoot 内で full access で動くので、ブリッジとシェルのログ用フォルダに書き込める）
 - 通信は `andcode-run` と同じ `/workspace/.and-code/run-bridge` のファイルブリッジ（`RunBridge`）。MCP からの要求には `"client": "mcp"` が付き、エラー文はコマンドではなくツール名で次の手順を示す
 - 提供ツール: `run_start` / `run_logs` / `run_list` / `run_stop` / `run_restart` / `run_shell`
 - 準備完了の判定はゲスト側（MCPサーバー）で 127.0.0.1 に対して行う。`wait_for` は `port`（接続を受け付ける）、`http`（`http_path` への GET が 500 未満）、`log`（出力が `log_pattern` に一致）、`none`、`auto`（既定）。プロセスが落ちたら待たずに終了コードと直近の出力を返し、時間切れ（最大100秒）ならプロセスは動かしたまま理由を返す。プロキシ環境変数は使わない
