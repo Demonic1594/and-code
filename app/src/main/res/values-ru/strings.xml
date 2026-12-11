@@ -1813,6 +1813,7 @@
     <string name="chat_action_reason_unsupported">эта версия агента или сервера этого не поддерживает</string>
     <string name="chat_action_reason_not_found">чат не найден у его агента</string>
     <string name="chat_find_open">Найти в чате</string>
+    <string name="chat_show_earlier_messages">Показать более ранние сообщения</string>
     <string name="chat_find_none">Нет совпадений</string>
     <string name="chat_find_position">%1$d из %2$d</string>
     <string name="chat_find_older">Предыдущее совпадение</string>

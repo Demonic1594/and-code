@@ -1786,6 +1786,7 @@
     <string name="chat_action_reason_unsupported">cette version de l\'agent ou du serveur ne le permet pas</string>
     <string name="chat_action_reason_not_found">la discussion est introuvable sur son agent</string>
     <string name="chat_find_open">Rechercher dans la discussion</string>
+    <string name="chat_show_earlier_messages">Afficher les messages précédents</string>
     <string name="chat_find_none">Aucun résultat</string>
     <string name="chat_find_position">%1$d sur %2$d</string>
     <string name="chat_find_older">Résultat précédent</string>

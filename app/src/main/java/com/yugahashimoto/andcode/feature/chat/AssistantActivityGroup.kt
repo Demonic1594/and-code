@@ -115,23 +115,52 @@ data class ActivitySummary(
  *
  * Blank text parts do not split a run: the stream emits an empty text part before the assistant
  * starts writing, and treating it as a separator would break every run into single-step groups.
+ *
+ * A user message closes everything the previous turn had open (its run, its changes card and its
+ * footer), so each turn is grouped on its own ([groupTurn]) and only the ids are made unique across
+ * the whole transcript. [TimelineGrouper] relies on that to regroup only the turn that changed.
  */
-fun groupConversationTimeline(messages: List<ChatMessage>): List<TimelineEntry> {
+fun groupConversationTimeline(messages: List<ChatMessage>): List<TimelineEntry> =
+    transcriptTurns(messages)
+        .flatMap { (from, to) -> groupTurn(messages.subList(from, to), closedByNextPrompt = to < messages.size) }
+        .withUniqueIds()
+
+/**
+ * Where each turn of [messages] starts and ends, as `[from, to)` ranges: a turn starts at a user
+ * message, and whatever comes before the first one is a turn of its own.
+ */
+internal fun transcriptTurns(messages: List<ChatMessage>): List<Pair<Int, Int>> {
+    if (messages.isEmpty()) return emptyList()
+    val turns = mutableListOf<Pair<Int, Int>>()
+    var start = 0
+    for (index in 1 until messages.size) {
+        if (messages[index].isUser) {
+            turns += start to index
+            start = index
+        }
+    }
+    turns += start to messages.size
+    return turns
+}
+
+/**
+ * The rows of one turn: a user message and the assistant messages that answer it, or the assistant
+ * messages that come before the first user message. Ids are left as the parts give them; repeats
+ * across the transcript are suffixed afterwards ([withUniqueIds]).
+ *
+ * [closedByNextPrompt] is whether another user message follows this turn: a turn it cut short still
+ * shows the changes card it would otherwise hold back while running.
+ */
+internal fun groupTurn(
+    messages: List<ChatMessage>,
+    closedByNextPrompt: Boolean,
+): List<TimelineEntry> {
     val entries = mutableListOf<TimelineEntry>()
     val pending = mutableListOf<ChatPart>()
     var lastUserAt: Long? = null
     var turnStartAt: Long? = null
     var turnCompletedAt: Long? = null
     var turnLastId: String? = null
-    // Claude Code reuses tool_use call ids (toolu_…) across retries, so two distinct runs can both
-    // begin with a part of the same id. Tag each group with how many runs have already started with
-    // that first part id so LazyColumn keys stay unique — the first group keeps the bare id so a
-    // growing run's identity stays stable while its steps stream in.
-    val firstIdOccurrences = mutableMapOf<String, Int>()
-    // Same id-reuse risk applies to todowrite calls: without disambiguating repeats, a dismissed
-    // sticky todo bar could stay suppressed for what is actually a new todowrite update that
-    // happened to reuse a prior call's id.
-    val todoIdOccurrences = mutableMapOf<String, Int>()
     // The turn's edits, gathered across all its messages and shown once the turn is over.
     val turnFiles = linkedSetOf<String>()
     var turnPatchMessageId: String? = null
@@ -141,13 +170,14 @@ fun groupConversationTimeline(messages: List<ChatMessage>): List<TimelineEntry> 
     // The reply the turn's footer carries for its action row.
     val reply = ReplyCollector()
 
+    // Claude Code reuses tool_use call ids (toolu_…) across retries, so two distinct runs can both
+    // begin with a part of the same id, and todowrite calls can reuse an id too. Both keep the bare
+    // id here; [withUniqueIds] tags each repeat with how many came before it, so LazyColumn keys stay
+    // unique, the first group keeps the bare id while its steps stream in, and a dismissed sticky
+    // todo bar is not kept hidden for a new todowrite update that reused a prior call's id.
     fun flush() {
         if (pending.isEmpty()) return
-        val firstId = pending.first().id
-        val occurrence = firstIdOccurrences[firstId] ?: 0
-        firstIdOccurrences[firstId] = occurrence + 1
-        val id = if (occurrence == 0) "activity:$firstId" else "activity:$firstId:$occurrence"
-        entries += TimelineEntry.Activity(id, pending.toList())
+        entries += TimelineEntry.Activity("activity:${pending.first().id}", pending.toList())
         pending.clear()
     }
 
@@ -203,10 +233,7 @@ fun groupConversationTimeline(messages: List<ChatMessage>): List<TimelineEntry> 
             when {
                 part is ChatPart.Tool && part.name == "todowrite" && part.todos.isNotEmpty() -> {
                     flush()
-                    val occurrence = todoIdOccurrences[part.id] ?: 0
-                    todoIdOccurrences[part.id] = occurrence + 1
-                    val todoId = if (occurrence == 0) "todo:${part.id}" else "todo:${part.id}:$occurrence"
-                    entries += TimelineEntry.Todo(todoId, part.todos)
+                    entries += TimelineEntry.Todo("todo:${part.id}", part.todos)
                 }
                 part is ChatPart.Tool && part.subagent is SubagentMeta.ClaudeRun -> {
                     flush()
@@ -244,31 +271,36 @@ fun groupConversationTimeline(messages: List<ChatMessage>): List<TimelineEntry> 
         }
     }
     flush()
-    flushTurnChanges(interrupted = false)
+    flushTurnChanges(interrupted = closedByNextPrompt)
     flushTurnFooter()
-    return entries.withUniqueIds()
+    return entries
 }
 
 /**
  * Suffixes any id the transcript repeats so `LazyColumn` keys stay unique.
  *
- * The first occurrence keeps its bare id; each later one gains `:<occurrence>`, matching the
- * scheme the activity and todo groups already use. This repairs transcripts that already store
- * duplicate ids: a turn killed between persisting the user message and advancing the runtime's
- * step counter replays the same user-message id on the next send (see [TimelineEntry.UserMessage]),
- * and two rows sharing one key crashed the chat the moment it was opened. (Only an original id
- * that itself ends in `:<n>` and repeats could still collide — no runtime produces that shape.)
+ * The first occurrence keeps its bare id; each later one gains `:<occurrence>`. This covers rows
+ * that share a part id (retried Claude Code tool runs, reused todowrite ids) and repairs
+ * transcripts that already store duplicate ids: a turn killed between persisting the user message
+ * and advancing the runtime's step counter replays the same user-message id on the next send (see
+ * [TimelineEntry.UserMessage]), and two rows sharing one key crashed the chat the moment it was
+ * opened. (Only an original id that itself ends in `:<n>` and repeats could still collide — no
+ * runtime produces that shape.)
  */
-private fun List<TimelineEntry>.withUniqueIds(): List<TimelineEntry> {
-    val seen = mutableMapOf<String, Int>()
-    return map { entry ->
+internal fun List<TimelineEntry>.withUniqueIds(): List<TimelineEntry> = withUniqueIds(mutableMapOf())
+
+/**
+ * [withUniqueIds] continuing from [seen], the number of times each id has already appeared earlier
+ * in the transcript; [seen] is updated with this list's ids.
+ */
+internal fun List<TimelineEntry>.withUniqueIds(seen: MutableMap<String, Int>): List<TimelineEntry> =
+    map { entry ->
         val occurrence = seen[entry.id] ?: 0
         seen[entry.id] = occurrence + 1
         if (occurrence == 0) entry else entry.repeated(occurrence)
     }
-}
 
-private fun TimelineEntry.repeated(occurrence: Int): TimelineEntry =
+internal fun TimelineEntry.repeated(occurrence: Int): TimelineEntry =
     when (this) {
         is TimelineEntry.UserMessage -> copy(id = "$id:$occurrence")
         is TimelineEntry.Body -> copy(id = "$id:$occurrence")

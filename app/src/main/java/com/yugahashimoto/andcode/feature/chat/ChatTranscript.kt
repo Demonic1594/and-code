@@ -89,17 +89,12 @@ internal fun mergeReloadedMessages(
     // correct and what callers did with an empty result before this could ever retain anything.
     if (reloaded.isEmpty()) return existing
     val usedExisting = mutableSetOf<Int>()
+    val onScreen = ExistingMessages(existing)
     val merged =
         reloaded.map { message ->
             val existingIndex =
-                existing.indices.firstOrNull { it !in usedExisting && existing[it].id == message.id }
-                    ?: existing.indices.firstOrNull { index ->
-                        val candidate = existing[index]
-                        index !in usedExisting &&
-                            message.isUser && candidate.isUser &&
-                            candidate.text == message.text &&
-                            (message.text.isNotBlank() || candidate.attachments.isNotEmpty())
-                    }
+                onScreen.firstById(message.id, usedExisting)
+                    ?: if (message.isUser) onScreen.firstUserByText(message.text, usedExisting) else null
             val previous = existingIndex?.let { index -> existing[index].also { usedExisting += index } }
             val reloadedImages = message.attachments.filter { it.mime.startsWith("image/") }
             val reloadedImageNames = reloadedImages.map { it.filename }.toSet()
@@ -119,7 +114,11 @@ internal fun mergeReloadedMessages(
                 previous?.imagePreviews.orEmpty().ifEmpty {
                     attachments.mapNotNull { previewsByFilename[it.filename] }
                 }
-            message.copy(attachments = attachments, imagePreviews = previews).withSendTargetOf(previous)
+            val updated = message.copy(attachments = attachments, imagePreviews = previews).withSendTargetOf(previous)
+            // The copy on screen when nothing changed: the timeline regroups only turns whose
+            // messages are new instances ([TimelineGrouper]), so a reload that changes nothing
+            // regroups nothing.
+            if (previous != null && updated == previous) previous else updated
         }.toMutableList()
     if (retainIds.isNotEmpty()) {
         val reloadedIds = reloaded.map { it.id }.toSet()
@@ -141,6 +140,44 @@ internal fun mergeReloadedMessages(
     }
     retainUnrecordedUserBubbles(merged, existing, reloaded, usedExisting, retainUserIds)
     return merged
+}
+
+/**
+ * [existing] indexed for [mergeReloadedMessages], so matching a reload of a long chat against what is
+ * on screen takes one pass instead of a scan of the whole screen for every reloaded message. Both
+ * lookups answer what the scans did: the earliest index not in `used`.
+ */
+private class ExistingMessages(
+    private val existing: List<ChatMessage>,
+) {
+    private val byId = HashMap<String, ArrayDeque<Int>>()
+    private val userByText = HashMap<String, ArrayDeque<Int>>()
+
+    init {
+        existing.forEachIndexed { index, message ->
+            byId.getOrPut(message.id) { ArrayDeque() }.addLast(index)
+            if (message.isUser && (message.text.isNotBlank() || message.attachments.isNotEmpty())) {
+                userByText.getOrPut(message.text) { ArrayDeque() }.addLast(index)
+            }
+        }
+    }
+
+    fun firstById(
+        id: String,
+        used: Set<Int>,
+    ): Int? = byId[id]?.firstUnused(used)
+
+    /** A user bubble with [text]; a blank one only when it carries attachments (an image alone). */
+    fun firstUserByText(
+        text: String,
+        used: Set<Int>,
+    ): Int? = userByText[text]?.firstUnused(used)
+
+    // An index once used stays used, so it can be dropped for good: each is looked past only once.
+    private fun ArrayDeque<Int>.firstUnused(used: Set<Int>): Int? {
+        while (isNotEmpty() && first() in used) removeFirst()
+        return firstOrNull()
+    }
 }
 
 /**
