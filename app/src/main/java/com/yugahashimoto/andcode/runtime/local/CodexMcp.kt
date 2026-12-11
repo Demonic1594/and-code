@@ -23,12 +23,36 @@ import kotlinx.serialization.json.contentOrNull
  * on every start and which cannot be removed for good.
  */
 object CodexMcp {
+    /**
+     * The `and-code-files` tools a side question's fork may call: the read-only ones. MCP tools run
+     * outside Codex's sandbox and the fork never asks, so a tool that writes or runs the project's code
+     * (files_lint and any later one) must stay out. FilesMcpScriptTest checks this list against the
+     * tools the script marks read-only.
+     */
+    val SIDE_QUESTION_FILES_TOOLS: List<String> =
+        listOf(
+            "files_project_map",
+            "files_outline",
+            "files_find_symbol",
+            "files_find_references",
+            "files_search",
+            "files_find",
+            "files_check",
+            "files_structural_search",
+            "files_impact",
+            "files_callees",
+            "files_change_impact",
+            "files_call_path",
+        )
+
     /** The built-in servers Codex gets; adding or removing one of these through `codex mcp` is refused. */
     val BUILT_IN: Set<String> = setOf(LocalRuntimeInstaller.FILES_MCP_NAME)
 
     /**
      * `mcp_servers.<name>.<key>=<TOML value>` overrides that register [BUILT_IN] with Codex. The
-     * server is the same read-only `and-code-files` script the other agents run; Codex starts it per
+     * server is the same `and-code-files` script the other agents run (its tools that write or run the
+     * project's code are not marked read-only, so Codex asks before them, and a side question cannot
+     * call them: [SIDE_QUESTION_FILES_TOOLS]); Codex starts it per
      * thread in the thread's own directory, so relative paths resolve against the chat's project.
      * The startup allowance is above Codex's 10 s default because Python starts slowly under PRoot;
      * the tool timeout matches the other agents' (above the server's own 90 s search limit).

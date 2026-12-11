@@ -1107,7 +1107,8 @@ def _eslint_parse(code, out, err, cwd):
 
 def _tsc_command(exe, files, cwd):
     # tsc checks the whole project of a tsconfig; only the checked files' errors are kept.
-    return [exe, "--noEmit", "--pretty", "false", "-p", str(cwd)]
+    # --incremental false: a tsconfig with incremental or composite would otherwise write .tsbuildinfo.
+    return [exe, "--noEmit", "--incremental", "false", "--pretty", "false", "-p", str(cwd)]
 
 
 def _tsc_parse(code, out, err, cwd):

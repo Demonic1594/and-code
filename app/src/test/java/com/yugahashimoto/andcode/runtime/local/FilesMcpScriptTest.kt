@@ -377,6 +377,9 @@ class FilesMcpScriptTest {
             assertEquals(names[it] != "files_lint", annotations.getBoolean("readOnlyHint"))
             assertFalse(annotations.getBoolean("destructiveHint"))
         }
+        // A Codex side question never asks, so it may call exactly the read-only tools.
+        val readOnly = (0 until tools.length()).filter { tools.getJSONObject(it).getJSONObject("annotations").getBoolean("readOnlyHint") }
+        assertEquals(readOnly.map(names::get), CodexMcp.SIDE_QUESTION_FILES_TOOLS)
         val missing = replies[2].getJSONObject("result")
         assertTrue(missing.getBoolean("isError"))
         assertEquals("no such file or directory: missing.kt", missing.getJSONArray("content").getJSONObject(0).getString("text"))

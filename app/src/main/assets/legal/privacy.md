@@ -108,6 +108,9 @@ any page you open would; AndCode does not relay them.
   server cannot change it). Password fields are redacted and password managers are blocked during UI
   snapshots. The files server (`and-code-files`) only reads files inside the runtime to find, search
   and check them for the agent; it does not talk to the AndCode app or send anything off the device.
+  Only when an agent calls `files_lint` does it also run the project's own linters and the code they
+  load (for example a copy in `node_modules/.bin` or a virtualenv, or an ESLint configuration file),
+  which can do whatever the project's code does.
   To answer call-graph questions faster it caches each source file's list of definitions, imports
   and comment positions in `~/.cache/andcode/graph` inside the runtime (not in your project); entries
   unused for 30 days are dropped, and uninstalling the app removes it with the rest of the runtime.
