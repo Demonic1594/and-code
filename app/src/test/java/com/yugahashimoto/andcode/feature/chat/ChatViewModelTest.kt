@@ -3921,6 +3921,169 @@ class ChatViewModelTest {
             assertEquals("high", viewModel.uiState.value.selectedVariant)
         }
 
+    /** A catalogue whose models offer [levels] as their thinking variants. */
+    private fun catalogueOffering(
+        runtimeId: String,
+        vararg models: Pair<Pair<String, String>, List<String>>,
+    ): RuntimeModelCatalogue {
+        val byProvider = models.groupBy({ it.first.first }, { it.first.second to it.second })
+        return RuntimeModelCatalogue(
+            runtimeId = runtimeId,
+            providers =
+                ProviderCatalog(
+                    all =
+                        byProvider.map { (providerId, entries) ->
+                            OpenCodeProvider(
+                                providerId,
+                                models =
+                                    entries.associate { (modelId, levels) ->
+                                        modelId to OpenCodeModel(modelId, variants = levels.associateWith { JsonPrimitive(true) })
+                                    },
+                            )
+                        },
+                    connected = byProvider.keys.toList(),
+                ),
+            isRefreshing = false,
+        )
+    }
+
+    @Test
+    fun `switching back to a model brings back the thinking level picked for it`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val catalogue =
+                catalogueOffering(
+                    backend.id,
+                    ("claude-code" to "sonnet") to listOf("low", "high"),
+                    ("claude-code" to "opus") to listOf("low", "medium", "max"),
+                )
+            val viewModel = ChatViewModel(backend, runtimeCatalogue = { catalogue })
+            advanceUntilIdle()
+
+            viewModel.selectConfiguration("claude-code", "sonnet", agentId = null)
+            viewModel.selectVariant("high")
+            viewModel.selectConfiguration("claude-code", "opus", agentId = null)
+            assertNull(viewModel.uiState.value.selectedVariant)
+            viewModel.selectVariant("max")
+
+            viewModel.selectConfiguration("claude-code", "sonnet", agentId = null)
+            assertEquals("high", viewModel.uiState.value.selectedVariant)
+            viewModel.selectConfiguration("claude-code", "opus", agentId = null)
+            assertEquals("max", viewModel.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `a thinking level is saved per model and Default forgets it`() =
+        runTest(dispatcher) {
+            val saved = mutableListOf<Triple<String, String, String?>>()
+            val viewModel =
+                ChatViewModel(
+                    FakeBackend(),
+                    onThinkingLevelChanged = { providerId, modelId, level -> saved += Triple(providerId, modelId, level) },
+                )
+            advanceUntilIdle()
+
+            viewModel.selectConfiguration("openai", "gpt-6-astra", agentId = null)
+            viewModel.selectVariant("xhigh")
+            viewModel.selectVariant("xhigh")
+            viewModel.selectVariant(null)
+
+            assertEquals(
+                listOf(Triple("openai", "gpt-6-astra", "xhigh"), Triple("openai", "gpt-6-astra", null)),
+                saved,
+            )
+        }
+
+    @Test
+    fun `a model turned back to Default stays at Default when picked again`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val catalogue =
+                catalogueOffering(
+                    backend.id,
+                    ("claude-code" to "sonnet") to listOf("high"),
+                    ("claude-code" to "opus") to listOf("high"),
+                )
+            val viewModel = ChatViewModel(backend, runtimeCatalogue = { catalogue })
+            advanceUntilIdle()
+
+            viewModel.selectConfiguration("claude-code", "sonnet", agentId = null)
+            viewModel.selectVariant("high")
+            viewModel.selectVariant(null)
+            viewModel.selectConfiguration("claude-code", "opus", agentId = null)
+            viewModel.selectConfiguration("claude-code", "sonnet", agentId = null)
+
+            assertNull(viewModel.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `a remembered level the model no longer offers is not sent`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val catalogue = catalogueOffering(backend.id, ("antigravity" to "gemini-3.6-flash") to listOf("low", "medium"))
+            val viewModel =
+                ChatViewModel(
+                    backend,
+                    runtimeCatalogue = { catalogue },
+                    initialThinkingLevels = mapOf("antigravity/gemini-3.6-flash" to "high"),
+                )
+            advanceUntilIdle()
+
+            viewModel.selectConfiguration("antigravity", "gemini-3.6-flash", agentId = null)
+
+            assertNull(viewModel.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `a saved level comes back once the catalogue confirms the model offers it`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            var catalogue: RuntimeModelCatalogue? = null
+            val viewModel =
+                ChatViewModel(
+                    backend,
+                    runtimeCatalogue = { catalogue },
+                    initialThinkingLevels = mapOf("openai/gpt-6-astra" to "high"),
+                )
+            advanceUntilIdle()
+
+            viewModel.selectConfiguration("openai", "gpt-6-astra", agentId = null)
+            assertNull(viewModel.uiState.value.selectedVariant)
+
+            catalogue = catalogueOffering(backend.id, ("openai" to "gpt-6-astra") to listOf("low", "high"))
+            viewModel.revalidateModelSelection()
+
+            assertEquals("high", viewModel.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `opening a chat on another model swaps in that model's level`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.historyMessages = historyWithModel("claude-code", "opus")
+            val catalogue =
+                catalogueOffering(
+                    backend.id,
+                    ("claude-code" to "sonnet") to listOf("low", "high"),
+                    ("claude-code" to "opus") to listOf("low", "max"),
+                )
+            val viewModel =
+                ChatViewModel(
+                    backend,
+                    runtimeCatalogue = { catalogue },
+                    initialThinkingLevels = mapOf("claude-code/opus" to "max"),
+                )
+            advanceUntilIdle()
+            viewModel.selectConfiguration("claude-code", "sonnet", agentId = null)
+            viewModel.selectVariant("high")
+
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+
+            assertEquals("opus", viewModel.uiState.value.selectedModelId)
+            assertEquals("max", viewModel.uiState.value.selectedVariant)
+        }
+
     @Test
     fun `a model with a fast tier shows fast mode off when the user has no choice`() =
         runTest(dispatcher) {
