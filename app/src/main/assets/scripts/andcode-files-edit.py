@@ -782,7 +782,7 @@ def _overrides(graph, model, symbol, target):
 def _non_source_mentions(root, name):
     rg = S._rg()
     if not rg:
-        return []
+        return _non_source_mentions_slow(root, name)
     cmd = [rg, "-l", "-w", "-F", "--no-messages", "--max-filesize", "1M"]
     for ext in sorted(S.SOURCE_EXTENSIONS):
         cmd += ["-g", f"!*{ext}"]
@@ -790,6 +790,24 @@ def _non_source_mentions(root, name):
     if result is None or result[0] not in (0, 1):
         return []
     return sorted(line for line in result[1].splitlines() if line.strip())
+
+
+def _non_source_mentions_slow(root, name, limit=1_000_000):
+    """The same search without ripgrep: whole-word matches in files that are not source code."""
+    word = re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
+    found = []
+    for path in S.list_files(root):
+        if path.suffix in S.SOURCE_EXTENSIONS:
+            continue
+        try:
+            if path.stat().st_size > limit:
+                continue
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if word.search(text):
+            found.append(str(path))
+    return found
 
 
 def tool_rename_symbol(args):
