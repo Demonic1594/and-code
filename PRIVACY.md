@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 2026-12-03_
+_Last updated: 2026-12-11_
 
 This document describes what AndCode stores, what it sends off-device, and to whom. It describes
 the app as implemented in this repository, not aspirational behavior — where something is handled
@@ -89,8 +89,8 @@ any page you open would; AndCode does not relay them.
 
 ## 4. MCP servers and voice services
 
-- **Built-in MCP servers.** AndCode automatically registers four Model Context Protocol (MCP)
-  servers of its own — `and-code-android`, `and-code-browser`, `and-code-schedule`, and `and-code-settings` — in the
+- **Built-in MCP servers.** AndCode automatically registers five Model Context Protocol (MCP)
+  servers of its own — `and-code-android`, `and-code-browser`, `and-code-files`, `and-code-schedule`, and `and-code-settings` — in the
   OpenCode, Claude Code, and Antigravity configurations inside the on-device runtime (not Codex's),
   when it sets up the runtime and when the local runtime starts (Antigravity gets `and-code-settings`
   only at such a start, which a setup without OpenCode may never perform). They are programs that run
@@ -106,7 +106,8 @@ any page you open would; AndCode does not relay them.
   to notifications, capture screenshots, read `logcat`, or install workspace APKs; it is disabled by
   default and only runs if you turn on **Let the agent control this Android device** (the settings
   server cannot change it). Password fields are redacted and password managers are blocked during UI
-  snapshots.
+  snapshots. The files server (`and-code-files`) only reads files inside the runtime to find, search
+  and check them for the agent; it does not talk to the AndCode app or send anything off the device.
 - **Other MCP servers.** If you add an MCP server (local command or remote URL) in **Settings →
   Agents → (agent) → MCP servers**, the agent CLI or OpenCode server it is added to starts or
   contacts it. An agent can also register a server through the built-in settings server, and a CLI
