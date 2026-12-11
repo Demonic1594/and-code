@@ -50,6 +50,20 @@ internal data class HiddenPage(
 }
 
 /**
+ * The visible browser's page an agent opened while the app was in the background: off screen, where
+ * the agent's tools drive it as the visible browser, until the user comes back and it moves onto
+ * their screen as it is.
+ */
+internal data class OffScreenPage(
+    /** The agent request the page last answered. */
+    val requestId: String,
+    val url: String,
+    val title: String = "",
+    /** Its DevTools target: the tools act on this one. */
+    val targetId: String,
+)
+
+/**
  * Which browser the agent works in and how the hidden one stands, in plain Kotlin so it is tested on
  * the JVM. The app keeps one for the whole app (like the Guest Browser), writes it to the guest as
  * [statusJson] and shows [browsingNotice] while the hidden browser is in use.
@@ -71,6 +85,10 @@ internal data class AgentBrowserState(
     val viewedRequestId: String? = null,
     /** The last agent request this state answers, so the tool waiting on it knows its answer has come. */
     val lastRequestId: String? = null,
+    /** The visible browser's page opened while the app was in the background, waiting off screen for the user. */
+    val offScreen: OffScreenPage? = null,
+    /** Whether the app is on the user's screen: away, the visible browser opens off screen. */
+    val appOnScreen: Boolean = true,
 ) {
     /** A fresh hidden page that loads [url] once the app has found it among the DevTools targets. */
     fun startHidden(
@@ -145,6 +163,49 @@ internal data class AgentBrowserState(
     /** The agent opened the Guest Browser on the user's screen. */
     fun visibleOpened(requestId: String): AgentBrowserState = copy(mode = BrowserMode.VISIBLE, lastRequestId = requestId)
 
+    /**
+     * The agent's visible open, with the app in the background, opened [url] off screen as [targetId]:
+     * a page of its own, or the agent's hidden page, which is the visible one from then on.
+     */
+    fun openedOffScreen(
+        requestId: String,
+        url: String,
+        targetId: String,
+    ): AgentBrowserState {
+        val wasHidden = hidden?.targetId == targetId
+        // The hidden page handed over as it is keeps its title until the page says otherwise.
+        val title = hidden?.takeIf { wasHidden && it.url == url }?.title.orEmpty()
+        return copy(
+            mode = BrowserMode.VISIBLE,
+            hidden = if (wasHidden) null else hidden,
+            ended = if (wasHidden) HiddenBrowserEnd.CLOSED_BY_AGENT else ended,
+            offScreen = OffScreenPage(requestId, url, title, targetId),
+            lastRequestId = requestId,
+        )
+    }
+
+    /** The off-screen page moved to [url] titled [title]. */
+    fun offScreenChanged(
+        url: String,
+        title: String,
+    ): AgentBrowserState {
+        val page = offScreen ?: return this
+        if (HiddenPageMarker.isMarker(url)) return this
+        return copy(offScreen = page.copy(url = url, title = title))
+    }
+
+    /**
+     * The user came back and the off-screen page went onto their screen, still known by its target
+     * until the Guest Browser showing it says so itself.
+     */
+    fun offScreenShown(): AgentBrowserState {
+        val page = offScreen ?: return this
+        return copy(offScreen = null, viewedTargetId = page.targetId)
+    }
+
+    /** The off-screen page is gone (Android ended its renderer). */
+    fun offScreenGone(): AgentBrowserState = copy(offScreen = null)
+
     /** The Guest Browser screen is open, showing the handed-over page [viewedTargetId] or one of its own (null). */
     fun guestBrowserShown(viewedTargetId: String?): AgentBrowserState = copy(guestBrowserOpen = true, viewedTargetId = viewedTargetId)
 
@@ -172,9 +233,15 @@ internal data class AgentBrowserState(
         return now - page.lastActivityMs >= IDLE_TIMEOUT_MILLIS
     }
 
-    /** What the user is told while the hidden browser is in use: in the chat, or as a notification in the background. */
-    fun browsingNotice(foreground: Boolean): AgentBrowsingNotice? =
-        hidden?.let { AgentBrowsingNotice(displayHost(it.url), inBackground = !foreground) }
+    /**
+     * What the user is told while the hidden browser is in use: in the chat, or as a notification in the
+     * background. Away from the app, a page waiting off screen for them comes first.
+     */
+    fun browsingNotice(foreground: Boolean): AgentBrowsingNotice? {
+        val waiting = offScreen?.takeIf { !foreground }
+        if (waiting != null) return AgentBrowsingNotice(displayHost(waiting.url), inBackground = true, offScreen = true)
+        return hidden?.let { AgentBrowsingNotice(displayHost(it.url), inBackground = !foreground) }
+    }
 
     /** What andcode-browser-mcp.py reads (read_state there), written to [BROWSER_STATE_PATH]. */
     fun statusJson(now: Long): String =
@@ -195,9 +262,22 @@ internal data class AgentBrowserState(
             )
             put("ended", ended?.id?.let(::JsonPrimitive) ?: JsonNull)
             put("guestBrowserOpen", guestBrowserOpen)
-            put("visibleTargetId", viewedTargetId?.let(::JsonPrimitive) ?: JsonNull)
+            // The page waiting off screen is the visible browser's newest: the tools act on it.
+            put("visibleTargetId", (offScreen?.targetId ?: viewedTargetId)?.let(::JsonPrimitive) ?: JsonNull)
             put("viewedRequestId", viewedRequestId?.let(::JsonPrimitive) ?: JsonNull)
             put("lastRequestId", lastRequestId?.let(::JsonPrimitive) ?: JsonNull)
+            put(
+                "offScreen",
+                offScreen?.let { page ->
+                    buildJsonObject {
+                        put("url", page.url)
+                        put("title", page.title)
+                        put("targetId", page.targetId)
+                        put("requestId", page.requestId)
+                    }
+                } ?: JsonNull,
+            )
+            put("appOnScreen", appOnScreen)
             put("updatedAtMs", now)
         }.toString()
 
@@ -209,10 +289,14 @@ internal data class AgentBrowserState(
     }
 }
 
-/** "Agent is browsing [host]", with View and close; a notification instead while [inBackground]. */
+/**
+ * "Agent is browsing [host]", with View and close; a notification instead while [inBackground]. For a
+ * page the agent opened [offScreen] for the user, "Agent opened [host] for you", with View only.
+ */
 internal data class AgentBrowsingNotice(
     val host: String,
     val inBackground: Boolean,
+    val offScreen: Boolean = false,
 )
 
 /**
