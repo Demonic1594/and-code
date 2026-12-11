@@ -43,6 +43,13 @@ object CodexMcp {
             "files_callees",
             "files_change_impact",
             "files_call_path",
+            "files_find_implementations",
+            "files_read_symbol",
+            "files_read_slices",
+            "files_git_diff",
+            "files_git_history",
+            "files_git_blame",
+            "files_repo_profile",
         )
 
     /** The built-in servers Codex gets; adding or removing one of these through `codex mcp` is refused. */
