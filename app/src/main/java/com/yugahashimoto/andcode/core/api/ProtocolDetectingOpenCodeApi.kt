@@ -131,6 +131,18 @@ class ProtocolDetectingOpenCodeApi(
 
     override suspend fun pathInfo(directory: String?): OpenCodePathInfo = current().pathInfo(directory)
 
+    override suspend fun createWorktree(
+        directory: String,
+        name: String,
+    ): OpenCodeWorktree = current().createWorktree(directory, name)
+
+    override suspend fun removeWorktree(
+        directory: String,
+        worktree: String,
+    ) = current().removeWorktree(directory, worktree)
+
+    override suspend fun worktrees(project: OpenCodeProject): List<String> = current().worktrees(project)
+
     override suspend fun files(
         directory: String,
         path: String,
