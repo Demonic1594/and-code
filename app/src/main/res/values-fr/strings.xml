@@ -2017,6 +2017,7 @@
     <string name="restore_files_refused">Rien n’a été modifié : la restauration écraserait %1$s, que les instantanés ne conservent pas. Déplacez-le puis réessayez.</string>
     <string name="restore_files_refused_unknown">Rien n’a été modifié : la restauration écraserait un fichier que les instantanés ne conservent pas.</string>
     <string name="chat_menu_open_github">Ouvrir sur GitHub</string>
+    <string name="chat_delete_confirm_body">Cette discussion et la copie conservée par l\'agent seront supprimées. Vous aurez quelques secondes pour annuler.</string>
     <string name="section_privacy_settings">Confidentialité</string>
     <string name="app_lock_row">Exiger le déverrouillage à l\'ouverture</string>
     <string name="app_lock_row_description">Demande votre empreinte, votre visage ou le verrouillage de l\'écran à l\'ouverture d\'AndCode, ou après plus de 30 secondes en arrière-plan.</string>

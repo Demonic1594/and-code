@@ -2053,6 +2053,7 @@
     <string name="restore_files_refused">Ничего не изменено: восстановление перезаписало бы %1$s, который не сохраняется в снимках. Переместите его и повторите попытку.</string>
     <string name="restore_files_refused_unknown">Ничего не изменено: восстановление перезаписало бы файл, который не сохраняется в снимках.</string>
     <string name="chat_menu_open_github">Открыть на GitHub</string>
+    <string name="chat_delete_confirm_body">Этот чат и его копия у агента будут удалены. У вас будет несколько секунд, чтобы отменить.</string>
     <string name="section_privacy_settings">Конфиденциальность</string>
     <string name="app_lock_row">Разблокировка при открытии</string>
     <string name="app_lock_row_description">Запрашивать отпечаток пальца, лицо или блокировку экрана при открытии AndCode или после более чем 30 секунд в фоне.</string>
