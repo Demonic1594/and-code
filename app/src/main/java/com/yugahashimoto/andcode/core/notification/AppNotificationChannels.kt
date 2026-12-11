@@ -64,6 +64,13 @@ object AppNotificationChannels {
             descriptionRes = R.string.notification_channel_agent_browsing_description,
             showBadge = false,
         )
+    val AGENT_MESSAGES =
+        ChannelSpec(
+            "andcode_agent_messages",
+            R.string.notification_channel_agent_messages,
+            NotificationManager.IMPORTANCE_DEFAULT,
+            descriptionRes = R.string.notification_channel_agent_messages_description,
+        )
     val AGENT_WATCHES =
         ChannelSpec(
             "andcode_agent_watches",
@@ -94,6 +101,7 @@ object AppNotificationChannels {
             LIVE_RUNS,
             SCHEDULE_AGENT_CHANGES,
             AGENT_BROWSING,
+            AGENT_MESSAGES,
             AGENT_WATCHES,
             SCHEDULE_RUNS,
             LOCAL_RUNTIME,

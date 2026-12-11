@@ -24,29 +24,25 @@ import kotlinx.serialization.json.contentOrNull
  */
 object CodexMcp {
     /** The built-in servers Codex gets; adding or removing one of these through `codex mcp` is refused. */
-    val BUILT_IN: Set<String> = setOf(LocalRuntimeInstaller.FILES_MCP_NAME, LocalRuntimeInstaller.WATCH_MCP_NAME)
+    val BUILT_IN: Set<String> =
+        setOf(LocalRuntimeInstaller.FILES_MCP_NAME, LocalRuntimeInstaller.CHAT_MCP_NAME, LocalRuntimeInstaller.WATCH_MCP_NAME)
 
     /**
-     * `mcp_servers.<name>.<key>=<TOML value>` overrides that register [BUILT_IN] with Codex. The
-     * servers are the same scripts the other agents run: the read-only `and-code-files`, and
-     * `and-code-watch`, which reaches the app through the shared `/workspace` bridge. Codex starts
-     * them per thread in the thread's own directory, so relative paths resolve against the chat's
-     * project. The startup allowance is above Codex's 10 s default because Python starts slowly under
-     * PRoot; the tool timeouts match the other agents'.
+     * `mcp_servers.<name>.<key>=<TOML value>` overrides that register [BUILT_IN] with Codex: the same
+     * read-only `and-code-files` script the other agents run, `and-code-chat`, whose one tool lets
+     * the agent message the user mid-turn, and `and-code-watch`, which reaches the app through the
+     * shared `/workspace` bridge. Codex starts each per thread in the thread's own directory,
+     * so relative paths resolve against the chat's project. The startup allowance is above Codex's
+     * 10 s default because Python starts slowly under PRoot; the tool timeouts match the other agents'.
      */
     val BUILT_IN_OVERRIDES: List<String> =
-        listOf(
-            Triple(
-                LocalRuntimeInstaller.FILES_MCP_NAME,
-                LocalRuntimeInstaller.FILES_MCP_BIN,
-                LocalRuntimeInstaller.FILES_MCP_TIMEOUT_MILLIS,
-            ),
-            Triple(
-                LocalRuntimeInstaller.WATCH_MCP_NAME,
-                LocalRuntimeInstaller.WATCH_MCP_BIN,
-                LocalRuntimeInstaller.WATCH_MCP_TIMEOUT_MILLIS,
-            ),
-        ).flatMap { (name, bin, timeoutMillis) ->
+        with(LocalRuntimeInstaller) {
+            listOf(
+                Triple(FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS),
+                Triple(CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS),
+                Triple(WATCH_MCP_NAME, WATCH_MCP_BIN, WATCH_MCP_TIMEOUT_MILLIS),
+            )
+        }.flatMap { (name, bin, timeoutMillis) ->
             listOf(
                 "mcp_servers.$name.command=${tomlString(bin)}",
                 "mcp_servers.$name.startup_timeout_sec=$BUILT_IN_STARTUP_TIMEOUT_SECONDS",

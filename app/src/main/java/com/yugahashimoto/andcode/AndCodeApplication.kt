@@ -873,6 +873,14 @@ class AndCodeApplication : Application() {
                 unreadStore = settings,
                 messages = AndroidRuntimeActivityMessages(this),
             )
+        applicationScope.launch {
+            activityRepository.agentMessages.collect { message ->
+                // On screen the chat already shows the message where the agent sent it.
+                if (!appForeground.foreground.value) {
+                    with(message) { notifications.notifyAgentMessage(sessionId, chatTitle, text, runtimeId) }
+                }
+            }
+        }
         val drafts = DraftRepository(this)
         messageSearch = MessageSearchRepository(targets = { runtimeRegistry.targets.value })
         usage = UsageRepository(targets = { runtimeRegistry.targets.value })

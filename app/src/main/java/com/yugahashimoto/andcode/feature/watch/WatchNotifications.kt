@@ -40,12 +40,14 @@ class WatchNotifications(
                 WatchStatus.FAILED -> R.string.notification_watch_failed_title
                 else -> R.string.notification_watch_fired_title
             }
+        // The event's summary is English text for the agent; the user gets a line in their language.
+        val body = text.getString(bodyRes(watch))
         val builder =
             NotificationCompat.Builder(context, CHANNEL.id)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(text.getString(title, watch.label))
-                .setContentText(event.summary)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(event.summary))
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setContentIntent(openIntent(watch))
                 .setAutoCancel(true)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
@@ -151,6 +153,22 @@ class WatchNotifications(
         private const val REQUEST_CODE_MASK = 0x0007FFFF
 
         private fun requestCode(watchId: String): Int = NOTIFICATION_ID + 2 * (watchId.hashCode() and REQUEST_CODE_MASK)
+
+        /** What the notification says happened, by how the watch ended and, when it fired, what it watched. */
+        internal fun bodyRes(watch: AgentWatch): Int =
+            when (watch.status) {
+                WatchStatus.EXPIRED -> R.string.notification_watch_body_expired
+                WatchStatus.FAILED -> R.string.notification_watch_body_failed
+                else ->
+                    when (watch.kind) {
+                        WatchKind.GITHUB_PR -> R.string.notification_watch_body_github_pr
+                        WatchKind.GITHUB_RUN -> R.string.notification_watch_body_github_run
+                        WatchKind.GITHUB_NOTIFICATIONS -> R.string.notification_watch_body_github_notifications
+                        WatchKind.URL -> R.string.notification_watch_body_url
+                        WatchKind.FILE -> R.string.notification_watch_body_file
+                        WatchKind.PROCESS -> R.string.notification_watch_body_process
+                    }
+            }
 
         /** A link to github.com itself, built by AndCode from the API's answer; anything else gets no button. */
         internal fun githubLink(url: String?): Uri? {
