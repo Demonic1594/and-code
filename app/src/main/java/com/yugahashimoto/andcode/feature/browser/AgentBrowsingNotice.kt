@@ -91,7 +91,8 @@ internal fun AgentBrowsingBanner(state: AgentBrowsingBannerState) {
  * The same notice as a notification while the app is in the background, on a quiet channel of its
  * own: "Agent is browsing <host>", with View, which opens the page in the Guest Browser, and Close.
  * It goes away as soon as the hidden browser closes or the app is back on screen, where the chat
- * shows the notice instead.
+ * shows the notice instead. A page the agent opened for the user while they were away says so
+ * instead ("Agent opened <host> for you"): opening the app shows it.
  */
 internal class AgentBrowsingNotification(
     private val context: Context,
@@ -102,34 +103,43 @@ internal class AgentBrowsingNotification(
         state: StateFlow<AgentBrowserState>,
         foreground: StateFlow<Boolean>,
     ) {
-        combine(state, foreground) { browser, onScreen -> browser.browsingNotice(onScreen)?.takeIf { it.inBackground }?.host }
+        combine(state, foreground) { browser, onScreen -> browser.browsingNotice(onScreen)?.takeIf { it.inBackground } }
             .distinctUntilChanged()
-            .collect { host -> withContext(Dispatchers.Main) { if (host == null) cancel() else post(host) } }
+            .collect { notice -> withContext(Dispatchers.Main) { if (notice == null) cancel() else post(notice) } }
     }
 
     @SuppressLint("MissingPermission")
-    private fun post(host: String) {
+    private fun post(notice: AgentBrowsingNotice) {
         if (!RuntimeNotificationHelper.canPost(context) || !manager.areNotificationsEnabled()) return
         AppNotificationChannels.ensure(context, CHANNEL)
         // In the language picked now: the Application context keeps the one the process started in.
         val text = AppLanguage.current(context)
-        val view = viewIntent()
-        val notification =
+        val builder =
             NotificationCompat
                 .Builder(context, CHANNEL.id)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(text.getString(R.string.agent_browsing_notice, host))
-                .setContentText(text.getString(R.string.agent_browsing_notification_text))
-                .setContentIntent(view)
-                .setOngoing(true)
                 .setSilent(true)
                 .setOnlyAlertOnce(true)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
+        if (notice.offScreen) {
+            // The app shows the page itself once it is on screen, so this one only opens the app.
+            builder
+                .setContentTitle(text.getString(R.string.agent_browser_opened_notice, notice.host))
+                .setContentText(text.getString(R.string.agent_browser_opened_notification_text))
+                .setContentIntent(openAppIntent())
+                .setAutoCancel(true)
+        } else {
+            val view = viewIntent()
+            builder
+                .setContentTitle(text.getString(R.string.agent_browsing_notice, notice.host))
+                .setContentText(text.getString(R.string.agent_browsing_notification_text))
+                .setContentIntent(view)
+                .setOngoing(true)
                 .addAction(0, text.getString(R.string.agent_browsing_view), view)
                 .addAction(0, text.getString(R.string.agent_browsing_close), closeIntent())
-                .build()
-        runCatching { manager.notify(NOTIFICATION_ID, notification) }
+        }
+        runCatching { manager.notify(NOTIFICATION_ID, builder.build()) }
     }
 
     private fun cancel() {
@@ -145,6 +155,18 @@ internal class AgentBrowsingNotification(
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra(ShortcutDestination.EXTRA, ShortcutDestination.AGENT_BROWSER.id)
             },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    /**
+     * Only the app, not the View way in: that hands over the hidden page, which would take the place of
+     * the page opened for the user if another agent had one open.
+     */
+    private fun openAppIntent(): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            NOTIFICATION_ID + 1,
+            Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
