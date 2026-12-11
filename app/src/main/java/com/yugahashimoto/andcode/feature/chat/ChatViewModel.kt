@@ -19,8 +19,8 @@ import com.yugahashimoto.andcode.data.repository.PullRequestStatusRepository
 import com.yugahashimoto.andcode.data.settings.Draft
 import com.yugahashimoto.andcode.data.settings.DraftStore
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreeException
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktreeMaker
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
-import com.yugahashimoto.andcode.feature.workspace.ChatWorktrees
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import com.yugahashimoto.andcode.runtime.PermissionResponse
@@ -122,10 +122,11 @@ class ChatViewModel(
      */
     private val turnSnapshots: TurnSnapshots? = null,
     /**
-     * Makes the git worktree a new chat asked for (see [ChatUiState.worktreeAvailable]). Only on a
-     * runtime on this device, where the app can run git; null everywhere else, tests included.
+     * Makes the git worktree a new chat asked for (see [ChatUiState.worktreeAvailable]): with git on
+     * a runtime on this device, or through a remote OpenCode server's worktree API. Null for
+     * runtimes that can do neither, tests included.
      */
-    private val worktrees: ChatWorktrees? = null,
+    private val worktrees: ChatWorktreeMaker? = null,
     /** Shown when the new chat's worktree could not be made, with git's reason; localized by the app. */
     private val worktreeFailedMessage: (String) -> String = { reason -> "Could not create the chat's worktree: $reason" },
     /** Shown when putting the files back failed; localized by the app. */
@@ -590,7 +591,11 @@ class ChatViewModel(
             viewModelScope.launch {
                 val available = maker.isRepository(project)
                 _uiState.update {
-                    if (it.sessionId == null && it.selectedWorkspacePath == project) it.copy(worktreeAvailable = available) else it
+                    if (it.sessionId == null && it.selectedWorkspacePath == project) {
+                        it.copy(worktreeAvailable = available, worktreeOnServer = maker.onServer)
+                    } else {
+                        it
+                    }
                 }
             }
     }

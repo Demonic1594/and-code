@@ -135,6 +135,35 @@ internal suspend fun projectDirectories(listProjects: suspend () -> List<OpenCod
     }.distinct()
 }
 
+/**
+ * Records, for [ChatWorktreePaths], the worktrees a server made for each of [projects] through its
+ * worktree API: they live outside the project's folder, so only this tells a chat in one apart from
+ * a project of its own. Asked of every project at once; one that fails or is slow
+ * ([BUSY_READ_TIMEOUT_MILLIS]) adds nothing.
+ */
+internal suspend fun rememberServerWorktrees(
+    projects: List<OpenCodeProject>,
+    worktreesOf: suspend (OpenCodeProject) -> List<String>,
+) {
+    coroutineScope {
+        projects
+            .filter { it.id != "global" && it.worktree.isNotBlank() && it.worktree != "/" }
+            .map { project ->
+                async {
+                    val folders =
+                        try {
+                            withTimeoutOrNull(BUSY_READ_TIMEOUT_MILLIS) { worktreesOf(project) }
+                        } catch (cancellation: CancellationException) {
+                            throw cancellation
+                        } catch (_: Exception) {
+                            null
+                        }
+                    folders.orEmpty().forEach { ChatWorktreePaths.rememberServerWorktree(it, project.worktree) }
+                }
+            }.awaitAll()
+    }
+}
+
 /** How long a read across projects waits for any one of them before going on without it. */
 internal const val BUSY_READ_TIMEOUT_MILLIS = 3_000L
 
