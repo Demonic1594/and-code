@@ -1511,6 +1511,8 @@
     <string name="notification_channel_schedule_agent_changes_description">যখন কোনো এজেন্ট আপনার অনুমতি ছাড়া একটি শিডিউল যোগ, পরিবর্তন বা মুছে ফেলে</string>
     <string name="notification_channel_agent_browsing">এজেন্ট ব্রাউজিং</string>
     <string name="notification_channel_agent_browsing_description">যখন একটি এজেন্ট দৃশ্য থেকে অদৃশ্য অবস্থায় তার লুকানো ব্রাউজারে একটি পৃষ্ঠা ব্রাউজ করছে, অথবা আপনি অনুপস্থিত থাকা অবস্থায় আপনার জন্য একটি পৃষ্ঠা খুলে দিচ্ছে</string>
+    <string name="notification_channel_agent_messages">এজেন্ট বার্তা</string>
+    <string name="notification_channel_agent_messages_description">AndCode পটভূমিতে থাকাকালীন একটি এজেন্ট কাজ চালিয়ে যেতে যেতে আপনাকে যা জানায়</string>
     <string name="notification_schedule_agent_created_title">একজন এজেন্ট একটি শিডিউল যোগ করেছে: %1$s</string>
     <string name="notification_schedule_agent_changed_title">একজন এজেন্ট একটি শিডিউল পরিবর্তন করেছে: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">একজন এজেন্ট একটি শিডিউল মুছে ফেলেছে: %1$s</string>

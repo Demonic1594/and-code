@@ -1293,6 +1293,8 @@
     <string name="notification_channel_schedule_agent_changes_description">Cuando un agente añade, cambia o elimina una programación sin preguntarte</string>
     <string name="notification_channel_agent_browsing">Navegación del agente</string>
     <string name="notification_channel_agent_browsing_description">Mientras un agente navega por una página fuera de tu campo de visión, en su navegador oculto, o te abre una mientras estás ausente</string>
+    <string name="notification_channel_agent_messages">Mensajes del agente</string>
+    <string name="notification_channel_agent_messages_description">Lo que te indica un agente mientras sigue trabajando, cuando AndCode está en segundo plano</string>
     <string name="notification_schedule_agent_created_title">Un agente añadió una programación: %1$s</string>
     <string name="notification_schedule_agent_changed_title">Un agente cambió una programación: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Un agente eliminó una programación: %1$s</string>

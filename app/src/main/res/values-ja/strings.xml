@@ -1314,6 +1314,8 @@
     <string name="notification_channel_schedule_agent_changes_description">エージェントが確認なしでスケジュールを追加・変更・削除したとき</string>
     <string name="notification_channel_agent_browsing">エージェントの閲覧</string>
     <string name="notification_channel_agent_browsing_description">エージェントが、あなたの目の届かないところで、非表示のブラウザでページを閲覧している間、あるいはあなたが席を外している間に、あなたのためにページを開いている間</string>
+    <string name="notification_channel_agent_messages">エージェントからのメッセージ</string>
+    <string name="notification_channel_agent_messages_description">AndCodeがバックグラウンドにある間に、エージェントが作業を続けながら伝えること</string>
     <string name="notification_schedule_agent_created_title">エージェントがスケジュールを追加しました: %1$s</string>
     <string name="notification_schedule_agent_changed_title">エージェントがスケジュールを変更しました: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">エージェントがスケジュールを削除しました: %1$s</string>

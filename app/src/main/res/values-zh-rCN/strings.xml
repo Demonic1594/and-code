@@ -1260,6 +1260,8 @@
     <string name="notification_channel_schedule_agent_changes_description">当智能体未经询问就添加、更改或删除计划时</string>
     <string name="notification_channel_agent_browsing">智能体浏览</string>
     <string name="notification_channel_agent_browsing_description">当一个智能体在你看不见的地方，通过其隐藏的浏览器浏览某个页面，或者在你离开时为你打开一个页面时</string>
+    <string name="notification_channel_agent_messages">智能体消息</string>
+    <string name="notification_channel_agent_messages_description">AndCode 在后台时，智能体在继续工作期间告诉你的内容</string>
     <string name="notification_schedule_agent_created_title">智能体添加了计划：%1$s</string>
     <string name="notification_schedule_agent_changed_title">智能体更改了计划：%1$s</string>
     <string name="notification_schedule_agent_deleted_title">智能体删除了计划：%1$s</string>
