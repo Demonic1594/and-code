@@ -142,6 +142,10 @@
     <string name="notification_approval_title">Требуется подтверждение</string>
     <string name="notification_question_title">Требуется ответ</string>
     <string name="notification_question_body">Агент задаёт вопрос</string>
+    <string name="notification_question_answer">Ответ</string>
+    <string name="notification_question_answer_hint">Введите свой ответ</string>
+    <string name="notification_question_answer_failed">Не удалось отправить ваш ответ. Попробуйте ещё раз или откройте чат.</string>
+    <string name="notification_question_answer_not_option">Выберите один из вариантов или введите его номер.</string>
     <string name="notification_complete_title">Выполнение завершено</string>
     <string name="notification_complete_body">Чат %1$s бездействует</string>
     <string name="permission_chat_confirmation">Этот чат ожидает вашего подтверждения. Выберите, что разрешено агенту:</string>
@@ -2095,6 +2099,7 @@
     <string name="run_settings_ultracode_description">Claude планирует работу и выполняет её с помощью нескольких агентов. Тщательнее, но медленнее и быстрее расходует ваши лимиты. Действует со следующего обычного сообщения; следующая slash-команда или навык ещё используют прежнюю настройку.</string>
     <string name="run_settings_worktree">Отдельный worktree</string>
     <string name="run_settings_worktree_description">Запускает этот чат в копии проекта на собственной ветке (andcode/…), поэтому он не трогает файлы, с которыми работают другие чаты. При удалении чата копия удаляется, если в ней нет незакоммиченных изменений.</string>
+    <string name="run_settings_worktree_server_description">Запускает этот чат в копии проекта на собственной ветке, которую создаёт сервер OpenCode и сам выбирает её имя и место, поэтому чат не трогает файлы, с которыми работают другие чаты. При удалении чата копия удаляется, если в ней нет незакоммиченных или неслитых изменений.</string>
     <string name="chat_retry_attempt_of">Автоматический повтор · попытка %1$d из %2$d</string>
     <string name="chat_retry_reason_rate_limited">Поставщик модели ограничивает частоту запросов этой учётной записи.</string>
     <string name="chat_retry_reason_overloaded">Модель перегружена.</string>

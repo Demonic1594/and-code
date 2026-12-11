@@ -247,7 +247,7 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 - GitHubへのリクエストは`api.github.com`だけで、リダイレクトはたどらない。URL監視はトークンもCookieも付けない。イベントの要約はAndCodeが選んだ項目（状態、チェック名、ログイン名）だけから作り、コメント本文などの第三者の文章は含めない
 - 終了すると専用チャンネル「エージェントの監視」に通知する。`wake`なら、監視を作ったチャットがアイドルになったときに続きのメッセージを送る（Claude Codeは`ANDCODE_ANDROID_SESSION_ID`で自分のチャットを名乗れる。ほかのエージェントは作業中のチャットが1つだけのときに限る）
 - 提供ツール: `watch_create` / `watch_wait`（最長50秒、繰り返し呼ぶ）/ `watch_list` / `watch_cancel`
-- Codexには組み込みMCPサーバー自体がまだ登録されないため対象外（ファイルツールをCodexへ登録する変更が入った後に追加する）
+- Codexには`and-code-files`と同じく`-c mcp_servers.and-code-watch.*`のコマンドライン上書きで渡す（`CodexMcp.BUILT_IN_OVERRIDES`）。同じrootfsと`/workspace`を使うのでブリッジもそのまま動く。Codexは自分のチャットを名乗れないため、`wake`は作業中のチャットが1つだけのときに限る
 
 ### オートパイロット（PRをバックグラウンドでグリーンまで）
 
