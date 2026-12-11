@@ -225,7 +225,12 @@ in the workspace changing, or a command started with `andcode-run` ending. The a
 checking, every 30 seconds or so while it is open or an agent is working, and on an inexact
 `AlarmManager` alarm otherwise (no foreground service is started for it). For the GitHub sources it
 sends requests, with the GitHub token from **Settings → GitHub** when one is stored, to GitHub's API
-(`api.github.com`) only; redirects are not followed, so the token goes nowhere else. For a web
+(`api.github.com`) only; redirects are not followed, so the token goes nowhere else. While the app
+is open or an agent is working, it also asks GitHub's Event Streams service (on the same
+`api.github.com`, with the same token) to push a watched pull request's check, merge, close and
+review events, so it can check at once instead of waiting; this needs Event Streams to be enabled
+for your account, it creates a subscription to that pull request that AndCode deletes when it stops
+listening, and the events are used only as a cue to check. For a web
 address it fetches the address the agent gave, with no token or cookie. Watches are kept in the
 app's private storage for a day after they end, with the details the checks need (repository and
 number, address or file path, and conditional-request tags), never the token. When a watch ends,

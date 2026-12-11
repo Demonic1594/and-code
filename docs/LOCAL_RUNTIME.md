@@ -242,6 +242,7 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 - `andcode-watch-mcp.py` が `/usr/local/bin` に入り、全エージェントのMCP設定へ `and-code-watch` サーバーとして登録される（既存インストールも起動時に補完される）
 - ブリッジは `/workspace/.and-code/watch-bridge`。アプリ側は `WatchBridge`（create/get/list/cancel）、`WatchEngine`（期限の来た監視だけを確認し、間隔・バックオフ・期限切れを管理）、`WatchChecker`／`GitHubWatchChecks`（1回分の確認）、`JsonWatchStore`（`filesDir/agent-watches.json`、終了後1日保持）
 - 確認の間隔は既定でネットワーク系30秒、ローカル系10秒（最短15秒／5秒、GitHub未接続なら120秒）。GitHubは`ETag`／`If-None-Match`と通知の`If-Modified-Since`で条件付きリクエストにし、304はレート制限に数えられない。`X-Poll-Interval`とレート制限のリセット時刻に従う。エラーは間隔の倍々で最大15分まで延ばし、8回続くと失敗で終了する。オフラインのときネットワーク系は待つだけで失敗に数えない
+- アプリが前面にあるか作業中の間、PRの`checks`／`merged`／`closed`／`review`監視はGitHub Event Streams（`gh event listen`の裏側のプレビュー機能。アカウントで有効化が必要）も使う（`GitHubEventStreams`、`OkHttpEventStreamTransport`）。アプリが`POST /event-subscriptions`で購読を作り、SSEを直接受ける（ゲストに`gh`もトークンも渡さない）。イベントは確認のきっかけにだけ使い、接続中はポーリングを5分ごとの予備に落とす。接続が開いたときと切れたときにも1回確認する（GitHubは取りこぼしを再送しないため）。`github.stream.end`の`reconnect`は同じ購読へ再接続、`subscription_ended`と404は作り直し、403（未有効）は6時間ポーリングだけに戻る。アプリが前面から外れると接続を閉じて購読を削除する。会話タブのコメントはイベントが無いので`comment`は従来どおりポーリング
 - アプリが前面にあるか作業中の間は5秒ごとのループで確認し、それ以外は`setAndAllowWhileIdle`の非厳密アラーム（`WatchAlarmReceiver`）で1回ずつ確認する。監視のためにウェイクロックやフォアグラウンドサービスは使わない
 - GitHubへのリクエストは`api.github.com`だけで、リダイレクトはたどらない。URL監視はトークンもCookieも付けない。イベントの要約はAndCodeが選んだ項目（状態、チェック名、ログイン名）だけから作り、コメント本文などの第三者の文章は含めない
 - 終了すると専用チャンネル「エージェントの監視」に通知する。`wake`なら、監視を作ったチャットがアイドルになったときに続きのメッセージを送る（Claude Codeは`ANDCODE_ANDROID_SESSION_ID`で自分のチャットを名乗れる。ほかのエージェントは作業中のチャットが1つだけのときに限る）

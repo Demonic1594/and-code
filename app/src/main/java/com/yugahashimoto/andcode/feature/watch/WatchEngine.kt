@@ -16,6 +16,7 @@ import kotlin.math.min
  * - after an error, the interval doubled for each error in a row, up to [MAX_BACKOFF_MILLIS];
  *   after [MAX_FAILURES] errors in a row the watch is given up as failed;
  * - with no network connection, a network watch is not checked and does not count an error;
+ * - while GitHub pushes a watch's events ([streamed]), only every few minutes, as a backup;
  * - never later than the watch's end, so running out of time is reported on time.
  */
 class WatchEngine(
@@ -23,6 +24,8 @@ class WatchEngine(
     private val checker: WatchChecker,
     private val online: () -> Boolean = { true },
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Watches whose source tells AndCode about changes, so polling them is only a backup. */
+    private val streamed: () -> Set<String> = { emptySet() },
 ) {
     private val inFlight = mutableSetOf<String>()
 
@@ -102,7 +105,7 @@ class WatchEngine(
                 checked.copy(
                     lastNote = result.note,
                     failures = 0,
-                    nextCheckAtMillis = scheduleAfter(watch, now, max(watch.intervalMillis, result.retryAfterMillis ?: 0)),
+                    nextCheckAtMillis = scheduleAfter(watch, now, max(pollInterval(watch), result.retryAfterMillis ?: 0)),
                 )
             is CheckResult.Failed -> {
                 val failures = watch.failures + 1
@@ -143,6 +146,9 @@ class WatchEngine(
                 ),
         )
     }
+
+    private fun pollInterval(watch: AgentWatch): Long =
+        if (watch.id in streamed()) max(watch.intervalMillis, GitHubEventStreams.BACKUP_INTERVAL_MILLIS) else watch.intervalMillis
 
     private fun scheduleAfter(
         watch: AgentWatch,

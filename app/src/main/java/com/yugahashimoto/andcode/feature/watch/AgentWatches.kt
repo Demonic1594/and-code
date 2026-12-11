@@ -26,6 +26,8 @@ import java.io.File
  * How often checks run, and what keeps the phone awake for them:
  * - while AndCode is on screen or an agent is working, a loop runs every [TICK_MILLIS] and checks
  *   whatever is due (each watch has its own interval, 30 seconds for network sources by default);
+ * - for pull requests, GitHub Event Streams can tell the app about a change as it happens while
+ *   the app is in use, and the watch is then checked at once ([GitHubEventStreams]);
  * - otherwise an inexact alarm that may run in Doze wakes the app for one round when the next watch
  *   is due. Android spaces such alarms out (about every 9 to 15 minutes in Doze), so an idle phone
  *   hears about an event later, but never keeps a wake lock or a foreground service for a watch;
@@ -48,6 +50,14 @@ class AgentWatches(
             store = store,
             checker = WatchChecker(OkHttpWatchHttp(httpClient), githubToken, workspaceDir, processes),
             online = ::online,
+            streamed = { streams.streamedIds() },
+        )
+    private val streams =
+        GitHubEventStreams(
+            transport = OkHttpEventStreamTransport(httpClient),
+            token = githubToken,
+            watches = store::all,
+            onChange = ::checkSoon,
         )
     private val notifications = WatchNotifications(context, appLocked)
     private val delivery = WatchDelivery(store, waker)
@@ -67,18 +77,41 @@ class AgentWatches(
     fun start(active: Flow<Boolean>) {
         scope.launch { bridge.run(active) }
         scope.launch { active.pollWhileActive(TICK_MILLIS) { runCatching { runRound() } } }
+        scope.launch { streams.run(active) }
         armAlarm()
     }
 
     /**
      * One round: check what is due, tell the user what ended, tell chats that are free, and arm the
      * alarm for the next round. Rounds never overlap, so a chat is never sent the same outcome twice.
+     * Watches in [dueNow] are checked in this round whatever their next turn was.
      */
-    suspend fun runRound() {
+    suspend fun runRound(dueNow: Set<String> = emptySet()) {
         round.withLock {
+            if (dueNow.isNotEmpty()) markDue(dueNow)
             engine.runDue().forEach { notifications.notify(it) }
             delivery.deliverPending()
             armAlarm()
+        }
+    }
+
+    /** GitHub said these watches' pull request changed: check them now instead of at their next turn. */
+    private suspend fun checkSoon(ids: Set<String>) {
+        if (ids.isNotEmpty()) runCatching { runRound(dueNow = ids) }
+    }
+
+    private fun markDue(ids: Set<String>) {
+        val now = System.currentTimeMillis()
+        store.update { list ->
+            list.map {
+                if (it.id in ids && it.status == WatchStatus.ACTIVE) {
+                    it.copy(
+                        nextCheckAtMillis = minOf(it.nextCheckAtMillis, now),
+                    )
+                } else {
+                    it
+                }
+            }
         }
     }
 
