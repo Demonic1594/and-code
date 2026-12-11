@@ -14,7 +14,7 @@ AndCodeはAIコーディングエージェントをスマートフォンで快�
 
 [フォークのリリース](https://github.com/Demonic1594/and-code/releases/latest) · [アップストリームのリリース](https://github.com/yuga-hashimoto/and-code/releases/latest) · [フォーク独自の機能](docs/FEATURES.md) · [フォークのメモ](docs/FORK.md)
 
-[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md)（日本語と英語以外の翻訳はアップストリームのもので、このフォーク独自の機能は含みません）
+[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md)（日本語と英語以外の翻訳はアップストリームのもので、このフォーク独自の機能は含みません）
 
 ## このフォークについて
 
