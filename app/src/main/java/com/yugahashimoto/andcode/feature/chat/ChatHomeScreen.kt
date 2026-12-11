@@ -88,6 +88,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeModel
 import com.yugahashimoto.andcode.core.api.OpenCodeProvider
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.orderThinkingLevels
+import com.yugahashimoto.andcode.data.settings.RepoPrompts
 import com.yugahashimoto.andcode.data.settings.SavedPrompt
 import com.yugahashimoto.andcode.feature.assistant.SpeechTranscriptAccumulator
 import com.yugahashimoto.andcode.feature.browser.AgentBrowsingBanner
@@ -284,6 +285,8 @@ fun ChatHomeScreen(
     onSaveDraft: (String, String) -> Unit = { _, _ -> },
     /** The user's saved prompts, offered in the slash popup next to the built-in commands. */
     savedPrompts: List<SavedPrompt> = emptyList(),
+    /** Reads the open project's prompt files again; called as the slash popup opens, so edits show up. */
+    onRefreshRepoPrompts: () -> Unit = {},
     /**
      * Opens the find bar on a chat with this text, e.g. from a search result in another screen,
      * as (session id, query); then [onFindRequestConsumed].
@@ -310,6 +313,8 @@ fun ChatHomeScreen(
     rateLimitsRefreshing: Boolean = false,
     onRefreshRateLimits: () -> Unit = {},
 ) {
+    // The project's own prompts (its RepoPrompts folder) first; they win a name clash with the device's.
+    val offeredPrompts = remember(savedPrompts, state.repoPrompts) { RepoPrompts.merge(savedPrompts, state.repoPrompts) }
     ContextBreakdownSheet(
         state = state.contextBreakdown,
         agentName = state.backendName,
@@ -378,6 +383,9 @@ fun ChatHomeScreen(
     val clipboardManager = LocalClipboardManager.current
     val coroutineScope = rememberCoroutineScope()
     var showSlashCommands by remember { mutableStateOf(false) }
+    LaunchedEffect(showSlashCommands) {
+        if (showSlashCommands) onRefreshRepoPrompts()
+    }
     var showSidePanel by remember { mutableStateOf(false) }
     var showRateLimitSheet by remember { mutableStateOf(false) }
     var showChatMenu by remember { mutableStateOf(false) }
@@ -1128,7 +1136,7 @@ fun ChatHomeScreen(
                             val settled = !state.isRewinding && !state.isRestoringFiles
                             if (settled && (input.isNotBlank() || state.attachments.isNotEmpty())) {
                                 haptics.perform(HapticEvent.CONFIRM)
-                                val text = SlashCommandRegistry.expandSavedPrompt(input, savedPrompts)
+                                val text = SlashCommandRegistry.expandSavedPrompt(input, offeredPrompts)
                                 // The composer clears only once the message actually goes out, so a
                                 // cancelled unlock leaves the text where it was.
                                 sendGate {
@@ -1207,12 +1215,12 @@ fun ChatHomeScreen(
                         showSlashCommands = showSlashCommands,
                         slashCommands = state.slashCommands,
                         slashSkills = state.slashSkills,
-                        savedPrompts = savedPrompts,
+                        savedPrompts = offeredPrompts,
                         sideQuestions =
                             ChatSideQuestions.offered(
                                 available = state.sideQuestionsAvailable && state.sessionId != null,
                                 backendCommands = state.slashCommands,
-                                savedPrompts = savedPrompts,
+                                savedPrompts = offeredPrompts,
                             ),
                         onSlashCommandSelect = { suggestion ->
                             // A saved prompt expands to its text, left in the composer to send or tweak.

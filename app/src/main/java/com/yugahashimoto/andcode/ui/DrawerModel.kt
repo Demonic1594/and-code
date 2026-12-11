@@ -41,7 +41,7 @@ internal fun drawerRecentSessions(
                 title = session.title.ifBlank { session.slug ?: session.id },
                 relativeTime = timeLabel(session.time.updated ?: session.time.created),
                 directory = session.directory,
-                isActive = running,
+                isRunning = running,
                 hasUnread = unread,
                 status =
                     when {
@@ -54,6 +54,24 @@ internal fun drawerRecentSessions(
                 pullRequest = pullRequestStatuses[session.id]?.firstOrNull(),
             )
         }
+
+/**
+ * The chat the drawer highlights as the one you are in, or null when there is none.
+ *
+ * Only on the chat screen: elsewhere you are not in a chat. A chat being opened ([openingSessionId],
+ * from the drawer, a notification or a link) counts before the chat screen has loaded it, since
+ * loading waits for its agent to connect and the old chat's id stays in the chat state until then. A
+ * subagent's transcript is not listed, so its parent ([parentSessionId]) stands for it.
+ */
+internal fun drawerCurrentSessionId(
+    onChatScreen: Boolean,
+    openingSessionId: String?,
+    openSessionId: String?,
+    parentSessionId: String?,
+): String? {
+    if (!onChatScreen) return null
+    return openingSessionId ?: parentSessionId ?: openSessionId
+}
 
 /** The launcher shortcuts for the pinned chats among [recentSessions]. */
 internal fun pinnedChatShortcuts(
