@@ -46,10 +46,14 @@ sealed interface SlashSuggestion {
         val isSkill: Boolean = false,
     ) : SlashSuggestion
 
-    /** One of the user's saved prompts: picking it puts [prompt]'s text in the composer. */
+    /**
+     * One of the user's saved prompts, kept on the device or in the open project's files: picking it
+     * puts [prompt]'s text in the composer. A file's own description is shown when it has one.
+     */
     data class Saved(val prompt: SavedPrompt) : SlashSuggestion {
         override val name: String = prompt.command
-        override val description: String = prompt.text.lineSequence().first().take(SAVED_PREVIEW_LENGTH)
+        override val description: String =
+            (prompt.description ?: prompt.text.lineSequence().first()).take(SAVED_PREVIEW_LENGTH)
     }
 }
 
