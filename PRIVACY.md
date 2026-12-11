@@ -108,6 +108,9 @@ any page you open would; AndCode does not relay them.
   server cannot change it). Password fields are redacted and password managers are blocked during UI
   snapshots. The files server (`and-code-files`) only reads files inside the runtime to find, search
   and check them for the agent; it does not talk to the AndCode app or send anything off the device.
+  In projects of 5,000 files or more it also runs `tgrep`'s index server inside the runtime, which
+  listens only on the device's own loopback address (`127.0.0.1`), keeps its index in the runtime's
+  cache folder and stops when the files server stops.
 - **Other MCP servers.** If you add an MCP server (local command or remote URL) in **Settings →
   Agents → (agent) → MCP servers**, the agent CLI or OpenCode server it is added to starts or
   contacts it. An agent can also register a server through the built-in settings server, and a CLI
@@ -267,6 +270,10 @@ of it:
 - **`ast-grep`** (the code search tool behind the files server, installed with the development
   tools): `npm` inside the on-device sandbox downloads the version of `@ast-grep/cli` pinned in the
   app, and its platform package, from the npm registry (`registry.npmjs.org`).
+- **`tgrep`** (the search index behind the files server, installed when the runtime is set up):
+  `curl` inside the on-device sandbox downloads the release of `microsoft/tgrep` pinned in the app
+  from GitHub (`github.com` and the download host it redirects to) and checks it against the
+  SHA-256 digest pinned in the app.
 
 What is sent: unauthenticated HTTPS requests. The lookups AndCode's own HTTP client makes, and the
 Codex download, carry `User-Agent: AndCode`; the OpenCode, Antigravity and `cloudflared` downloads
