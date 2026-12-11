@@ -33,9 +33,10 @@ internal data class AttachmentImportOutcome(
  *
  * On the on-device runtime every attachment is also copied into the chat's workspace so the agent
  * can open it with its own tools, and a type the model cannot take as a file part is sent only by
- * that path; with no usable session folder it still lands in `/workspace`. A remote runtime has no local mount to copy into, so what a model can read as text
- * is rewritten as text and binaries it cannot read are dropped, rather than failing the whole
- * prompt with "media type ... not supported".
+ * that path; with no usable session folder it still lands in `/workspace`. A remote runtime has
+ * no local mount to copy into, so what a model can read as text is rewritten as text and binaries
+ * it cannot read are dropped, rather than failing the whole prompt with "media type ... not
+ * supported".
  */
 internal suspend fun importComposerAttachments(
     context: Context,

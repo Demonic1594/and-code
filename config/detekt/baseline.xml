@@ -98,6 +98,7 @@
     <ID>LargeClass:OpenCodeApiClient.kt$OpenCodeApiClient : OpenCodeApi</ID>
     <ID>LargeClass:OpenCodeV2ApiClient.kt$OpenCodeV2ApiClient : OpenCodeApi</ID>
     <ID>LargeClass:OpenCodeV2ApiClientTest.kt$OpenCodeV2ApiClientTest</ID>
+    <ID>LargeClass:RuntimeActivityRepository.kt$RuntimeActivityRepository</ID>
     <ID>LargeClass:RuntimeActivityRepositoryTest.kt$RuntimeActivityRepositoryTest</ID>
     <ID>LargeClass:SettingsViewModel.kt$SettingsViewModel : ViewModel</ID>
     <ID>LargeClass:TerminalViewModelTest.kt$TerminalViewModelTest</ID>
