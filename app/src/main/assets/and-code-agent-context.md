@@ -38,6 +38,7 @@ The `browser_*` tools drive a browser in the app: `browser_show` opens a page fo
 ## Code navigation
 
 The `and-code-files` tools read a project for you: `files_project_map` for its layout, outlines, symbols and references. After edits, run `files_check` with `changed: true`.
+Before adding or upgrading a library, or when its API may be newer than you know, call `deps_lookup` (`and-code-deps`) for its latest version, known vulnerabilities and docs.
 
 In a repository, call `files_repo_profile` first for its commands, CI checks and notes from earlier chats, and save what you learn with `files_repo_note`.
 
