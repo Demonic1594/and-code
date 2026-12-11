@@ -1,6 +1,6 @@
 # A short agent context, with the details on demand (2026-12-11)
 
-Status: **planned**.
+Status: steps 1 to 3 **done**; step 4 waits for the open PRs to be taken over.
 
 `and-code-agent-context.md` goes into every turn of every agent: AndCode writes it to OpenCode's
 instructions file, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md`
@@ -22,7 +22,7 @@ are in context from the start; the agent reads the body when a task matches the 
 |-------|--------------------------|---------|
 | OpenCode | `~/.config/opencode/skills/<name>/SKILL.md`; also reads `~/.claude/skills` and `~/.agents/skills` | its `skill` tool, on its own |
 | Claude Code | `~/.claude/skills/<name>/SKILL.md` | its `Skill` tool, on its own |
-| Codex | `~/.codex/skills/<name>/SKILL.md` | on its own |
+| Codex | `~/.agents/skills/<name>/SKILL.md`; `$CODEX_HOME/skills` (`~/.codex/skills`) still read, but its source calls it deprecated | on its own |
 | Antigravity | `~/.gemini/config/skills/<name>/` (current docs; older versions used `~/.gemini/antigravity/skills`, and 2.0 pages mention `~/.gemini/antigravity-cli/skills`) | on its own |
 
 Sources: [OpenCode](https://opencode.ai/docs/skills), [Codex](https://developers.openai.com/codex/skills),
@@ -112,14 +112,19 @@ Both rootfs get them: `ensureAndCodeAgentContext` also runs for Antigravity's ow
 `antigravity-rootfs` (`LocalRuntimeInstaller`). Paths:
 
 - `root/.claude/skills/<name>/SKILL.md` (Claude Code; OpenCode reads it too)
-- `root/.codex/skills/<name>/SKILL.md`
+- `root/.agents/skills/<name>/SKILL.md` (Codex; OpenCode reads it too)
 - `root/.gemini/config/skills/<name>/SKILL.md`
 - `root/.config/and-code/guides/<name>.md`, the fallback, with the front matter left out
 
 Not `~/.config/opencode/skills`: OpenCode reads `~/.claude/skills` as well (the app does not set
-`OPENCODE_DISABLE_CLAUDE_CODE*`), and the same skill in both would be listed twice. For the same
-reason, if Codex turns out to need `~/.agents/skills`, OpenCode would list those copies too, and
-step 2 picks one folder that both read instead.
+`OPENCODE_DISABLE_CLAUDE_CODE*`), so a third copy would add nothing.
+
+Checked in step 2: Codex's source (`codex-rs/ext/skills/src/host_roots.rs`) reads
+`$CODEX_HOME/skills` only as a "deprecated user skills location, kept for backward compatibility",
+next to `~/.agents/skills`, so Codex gets the latter. OpenCode registers `~/.claude/skills` and then
+`~/.agents/skills`, and a later skill of the same name overrides the earlier one (its skills docs),
+so the two copies are not listed twice. Which Antigravity folder its downloaded version reads is
+left for the device check.
 
 A skill AndCode no longer ships is removed only while it is still as AndCode wrote it.
 
