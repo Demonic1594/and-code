@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.feature.browser
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -10,6 +11,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -338,6 +340,51 @@ class BrowserCommandWatcherTest {
                 runCurrent()
 
                 assertEquals(listOf<BrowserCommand>(BrowserCommand.Close("r1")), handled)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    /** Woken as a command is written, the loop reads it then, not at its next poll. */
+    @Test
+    fun `a signal reads the command as soon as it is written`() =
+        runTest {
+            val wakeups = Channel<Unit>(Channel.CONFLATED)
+            var stopped = 0
+            val signal =
+                object : BrowserCommandSignal {
+                    override suspend fun awaitCommand(timeoutMillis: Long) {
+                        withTimeoutOrNull(timeoutMillis) { wakeups.receive() }
+                    }
+
+                    override fun stop() {
+                        stopped++
+                    }
+                }
+            val active = MutableStateFlow(true)
+            var pending: BrowserCommand? = null
+            val handled = mutableListOf<BrowserCommand>()
+            val scope = TestScope(StandardTestDispatcher(testScheduler))
+            try {
+                scope.launch {
+                    watchBrowserCommands(
+                        active = active,
+                        intervalMillis = 60_000L,
+                        poll = { pending.also { pending = null } },
+                        onCommand = { handled += it },
+                        signal = signal,
+                    )
+                }
+                runCurrent()
+                pending = BrowserCommand.Close("r1")
+                wakeups.trySend(Unit)
+                runCurrent()
+
+                assertEquals(listOf<BrowserCommand>(BrowserCommand.Close("r1")), handled)
+
+                active.value = false
+                runCurrent()
+                assertEquals("the watch stops with the loop", 1, stopped)
             } finally {
                 scope.cancel()
             }
