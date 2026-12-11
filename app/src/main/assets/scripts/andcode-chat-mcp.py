@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""AndCode guest chat MCP server (stdlib only).
+
+Gives every agent one tool, ``andcode_message_user``, to tell the user something while it keeps
+working: a decision, a blocker, a milestone, a link. Without it an agent can only reach the user by
+ending its turn.
+
+The server itself delivers nothing. Every agent AndCode runs (OpenCode, Claude Code, Codex,
+Antigravity) streams its tool calls to the app, and the app shows this call's ``message`` in the
+chat as the agent's own text, where it was sent, and posts it as a notification while AndCode is in
+the background. So the call only has to succeed, and it returns at once: the turn goes on.
+
+Speaks MCP over stdio (newline-delimited JSON-RPC) with no third-party deps so it runs on the bare
+runtime rootfs python3.
+"""
+
+import json
+import sys
+
+TOOL_NAME = "andcode_message_user"
+MAX_MESSAGE_CHARS = 4000
+
+TOOLS = [
+    {
+        "name": TOOL_NAME,
+        "description": (
+            "Send the user a message now and keep working; your turn does not end. It shows in the"
+            " chat where you send it and, while AndCode is in the background, as a phone notification."
+            " Use it for what the user would want to hear before the turn ends: a decision you made,"
+            " a blocker or a question you will work around for now, a milestone (a PR opened, a"
+            " build passing), or a link to look at. Keep it short and specific (file and line, PR"
+            " number). Do not use it for filler ('running tests...') or for your final answer, which"
+            " stays your last message. The user cannot reply until the turn ends."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "message": {
+                    "type": "string",
+                    "description": f"What to tell the user, in Markdown. At most {MAX_MESSAGE_CHARS} characters.",
+                },
+            },
+            "required": ["message"],
+        },
+        # Codex asks before an MCP call unless the tool is read-only; this one changes nothing.
+        "annotations": {
+            "title": "Message the user",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+]
+
+
+def message_user(args: dict) -> str:
+    message = args.get("message")
+    if not isinstance(message, str) or not message.strip():
+        raise ValueError("message must be a non-empty string")
+    if len(message) > MAX_MESSAGE_CHARS:
+        raise ValueError(f"message is {len(message)} characters; keep it to {MAX_MESSAGE_CHARS}")
+    return "Sent. The user sees it in the chat (and as a notification if AndCode is in the background). Carry on with the task."
+
+
+HANDLERS = {TOOL_NAME: message_user}
+
+
+def respond(obj: dict) -> None:
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def tool_result(mid, text: str, is_error: bool = False) -> None:
+    result = {"content": [{"type": "text", "text": text}]}
+    if is_error:
+        result["isError"] = True
+    respond({"jsonrpc": "2.0", "id": mid, "result": result})
+
+
+def handle(msg: dict) -> None:
+    method = msg.get("method")
+    mid = msg.get("id")
+    if method == "initialize":
+        respond(
+            {
+                "jsonrpc": "2.0",
+                "id": mid,
+                "result": {
+                    "protocolVersion": (msg.get("params") or {}).get("protocolVersion", "2024-11-05"),
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "and-code-chat", "version": "1.0.0"},
+                },
+            }
+        )
+    elif method in ("notifications/initialized", "initialized") or mid is None:
+        return
+    elif method == "ping":
+        respond({"jsonrpc": "2.0", "id": mid, "result": {}})
+    elif method == "tools/list":
+        respond({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
+    elif method == "tools/call":
+        params = msg.get("params") or {}
+        name = params.get("name")
+        handler = HANDLERS.get(name)
+        if handler is None:
+            tool_result(mid, f"unknown tool: {name}", is_error=True)
+            return
+        try:
+            tool_result(mid, handler(params.get("arguments") or {}))
+        except Exception as exc:  # noqa: BLE001 - report any failure to the agent
+            tool_result(mid, f"{type(exc).__name__}: {exc}", is_error=True)
+    else:
+        respond({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
+
+
+def main() -> None:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(msg, dict):
+            handle(msg)
+
+
+if __name__ == "__main__":
+    main()

@@ -24,21 +24,23 @@ import kotlinx.serialization.json.contentOrNull
  */
 object CodexMcp {
     /** The built-in servers Codex gets; adding or removing one of these through `codex mcp` is refused. */
-    val BUILT_IN: Set<String> = setOf(LocalRuntimeInstaller.FILES_MCP_NAME, LocalRuntimeInstaller.RUN_MCP_NAME)
+    val BUILT_IN: Set<String> =
+        setOf(LocalRuntimeInstaller.FILES_MCP_NAME, LocalRuntimeInstaller.CHAT_MCP_NAME, LocalRuntimeInstaller.RUN_MCP_NAME)
 
     /**
-     * `mcp_servers.<name>.<key>=<TOML value>` overrides that register [BUILT_IN] with Codex. The
-     * servers are the same scripts the other agents run: the read-only `and-code-files`, and
-     * `and-code-run`, which reaches the app's kept processes through the run bridge under
-     * /workspace (Codex runs with full access inside PRoot, so it can write there). Codex starts each
-     * per thread in the thread's own directory, so relative paths resolve against the chat's project.
-     * The startup allowance is above Codex's 10 s default because Python starts slowly under PRoot;
-     * the tool timeouts match the other agents' (above each server's own wait limit).
+     * `mcp_servers.<name>.<key>=<TOML value>` overrides that register [BUILT_IN] with Codex: the same
+     * read-only `and-code-files` script the other agents run, `and-code-chat`, whose one tool lets the
+     * agent message the user mid-turn, and `and-code-run`, which reaches the app's kept processes
+     * through the run bridge under /workspace (Codex runs with full access inside PRoot, so it can
+     * write there). Codex starts each per thread in the thread's own directory, so relative paths
+     * resolve against the chat's project. The startup allowance is above Codex's 10 s default because
+     * Python starts slowly under PRoot; the tool timeouts match the other agents'.
      */
     val BUILT_IN_OVERRIDES: List<String> =
         with(LocalRuntimeInstaller) {
             listOf(
                 Triple(FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS),
+                Triple(CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS),
                 Triple(RUN_MCP_NAME, RUN_MCP_BIN, RUN_MCP_TIMEOUT_MILLIS),
             )
         }.flatMap { (name, bin, timeoutMillis) ->
