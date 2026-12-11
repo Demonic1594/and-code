@@ -113,6 +113,9 @@ any page you open would; AndCode does not relay them.
   cache folder and stops when the files server stops. Before each indexed search it writes a small
   hidden marker file (`.andcode-index-sync-…`) at the project's top for a few milliseconds, to check
   that the index has caught up with recent edits, and removes it again.
+  To answer call-graph questions faster it caches each source file's list of definitions, imports
+  and comment positions in `~/.cache/andcode/graph` inside the runtime (not in your project); entries
+  unused for 30 days are dropped, and uninstalling the app removes it with the rest of the runtime.
 - **Other MCP servers.** If you add an MCP server (local command or remote URL) in **Settings →
   Agents → (agent) → MCP servers**, the agent CLI or OpenCode server it is added to starts or
   contacts it. An agent can also register a server through the built-in settings server, and a CLI
