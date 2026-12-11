@@ -2299,6 +2299,8 @@
     <string name="codex_collab_interrupt">إيقاف الوكيل الفرعي</string>
     <string name="codex_collab_list">عرض الوكلاء الفرعيين</string>
     <string name="codex_collab_action_fallback">إجراء الوكيل الفرعي</string>
+    <string name="language_servers_title">استخدام خوادم اللغة المثبتة</string>
+    <string name="language_servers_subtitle">يستعين التنقل في الشيفرة بـ pyright وgopls وrust-analyzer وغيرها المثبتة في مشروعك. يستهلك ذاكرة أكبر أثناء تشغيل أحدها؛ عند الإيقاف تتم مطابقة الأسماء فقط.</string>
     <string name="android_device_control_title">السماح للوكيل بالتحكم في جهاز Android هذا (MCP)</string>
     <string name="android_device_control_subtitle">يفعّل خادم MCP المدمج and-code-android (معلومات الجهاز، الحافظة، تشغيل التطبيقات، أتمتة الواجهة عبر إمكانية الوصول، الإشعارات، وأدوات ADB اللاسلكية). معطّل افتراضيًا.</string>
     <string name="android_accessibility_service_label">التحكم في الواجهة لوكيل AndCode</string>

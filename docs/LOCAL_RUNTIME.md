@@ -227,12 +227,12 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 - サーバーは `/workspace/.and-code/schedule-bridge/pending/<id>.json` へリクエストを書き、アプリ側の`ScheduleBridge`がポーリングして実行し、`responses/<id>.json` へ結果を書き戻す
 - ポーリングは、アプリが前面にあるか、ランタイムが作業中（チャットのセッション実行・スケジュール実行など）の間だけ動く。どちらでもないときは端末がスリープでき、ゲストも止まっているため待機し、前面に戻るか作業が始まった時点で即座に処理する。ゲスト側の応答待ち（90秒）を過ぎた古いリクエストは、実行せず期限切れエラーで破棄する
 - 書き込み系はスケジューリングUIと同じく暗号化リポジトリとアラーム（`ScheduleManager`）を通るため、変更はアプリのスケジュール画面へ即反映される
-- 提供ツール: `schedule_list` / `schedule_get` / `schedule_runs` / `schedule_create` / `schedule_update` / `schedule_delete` / `schedule_set_enabled` / `schedule_run_now`
+- 提供ツール: `schedule_list`（`scheduleId` で1件、`runs: true` で実行履歴）/ `schedule_create` / `schedule_update`（`scheduleId` と `enabled` だけならオン/オフの切り替え）/ `schedule_delete` / `schedule_run_now`。以前の `schedule_get` / `schedule_runs` / `schedule_set_enabled` も一覧には出さずに受け付ける
 - エージェントは `autoAcceptPermissions` を有効（true）にできない。スケジュールごとの自動承認をオンにできるのはスケジュール画面のユーザーだけで、そうしたスケジュールのプロンプト・フォルダ・ランタイム・モデル・エージェントもブリッジからは変えられない（同じリクエストで `false` にした場合を除く。null では不可）。名前・時刻・有効/無効の変更と、自動承認を切ることはできる。なお `autoAcceptPermissions` を省略または null にしたスケジュールはアプリ全体の自動承認設定に従うため、その設定がオンならエージェントが作ったスケジュールも自動承認で動く
-- ブリッジはユーザーに確認せず実行するため、実行内容を増やす変更は事後にユーザーへ知らせる。対象は `create`、実行内容か実行時刻を変える `update`（プロンプト・ランタイム・フォルダ・プロバイダ・モデル・エージェント・cron/`oneTimeAt`）、オフからオンへの切り替え（`update` の `enabled` と `schedule_set_enabled`）、自動承認をオンにしているアプリ設定へ任せる変更（`false` から null）。専用の通知チャンネル「エージェントによるスケジュール変更」に、スケジュール名・ランタイム・フォルダ・次回実行時刻を出し、実行が承認を求めない場合は警告行を付ける。何も確認しないのは、スケジュールの `autoAcceptPermissions`（null ならアプリ全体の設定）がオンのとき、または実行先ランタイムの既定の権限モードがフルアクセス（Claude Code の `bypassPermissions`、Antigravity の `--dangerously-skip-permissions`）のときで、⚠ の警告行を出す。既定の権限モードが「編集を承認」（Claude Code の既定 `acceptEdits` と Bash の事前許可、Antigravity の `--mode accept-edits`。Claude Code の「確認する」も権限フックが未導入なら `acceptEdits` で動く）なら、ファイル編集とコマンドは確認なしで実行されるので、別の文言の控えめな警告行を出す。判定は `ScheduleExecutionService` と同じ `Schedule.autoApproves` と、各ターゲットが `createSession` の隣で公開する `RuntimeTarget.sessionApproval`（権限モードの enum が持つ対応表から決まる）を使うので、警告と実際の動作はずれない。通知をタップするとスケジュール画面でそのスケジュールを開く
+- ブリッジはユーザーに確認せず実行するため、実行内容を増やす変更は事後にユーザーへ知らせる。対象は `create`、実行内容か実行時刻を変える `update`（プロンプト・ランタイム・フォルダ・プロバイダ・モデル・エージェント・cron/`oneTimeAt`）、オフからオンへの切り替え（`schedule_update` の `enabled`）、自動承認をオンにしているアプリ設定へ任せる変更（`false` から null）。専用の通知チャンネル「エージェントによるスケジュール変更」に、スケジュール名・ランタイム・フォルダ・次回実行時刻を出し、実行が承認を求めない場合は警告行を付ける。何も確認しないのは、スケジュールの `autoAcceptPermissions`（null ならアプリ全体の設定）がオンのとき、または実行先ランタイムの既定の権限モードがフルアクセス（Claude Code の `bypassPermissions`、Antigravity の `--dangerously-skip-permissions`）のときで、⚠ の警告行を出す。既定の権限モードが「編集を承認」（Claude Code の既定 `acceptEdits` と Bash の事前許可、Antigravity の `--mode accept-edits`。Claude Code の「確認する」も権限フックが未導入なら `acceptEdits` で動く）なら、ファイル編集とコマンドは確認なしで実行されるので、別の文言の控えめな警告行を出す。判定は `ScheduleExecutionService` と同じ `Schedule.autoApproves` と、各ターゲットが `createSession` の隣で公開する `RuntimeTarget.sessionApproval`（権限モードの enum が持つ対応表から決まる）を使うので、警告と実際の動作はずれない。通知をタップするとスケジュール画面でそのスケジュールを開く
 - 通知が許可されていない（Android 13 以降で POST_NOTIFICATIONS がない）場合も変更そのものは行われる。代わりにスケジュール一覧の該当行に「エージェントが追加」「エージェントが変更」の印が付き、スケジュールに保存される（`Schedule.agentChange`）。ユーザーがそのスケジュールを開くか編集すると消え、そのスケジュールの通知も同時に取り下げる。一覧のスイッチでオン/オフを切り替えただけでは消えない
 - 削除は実行内容を減らすだけだが、元に戻せず印を付ける行も残らないため、音とヘッドアップなしの控えめな通知を出す（タップでスケジュール一覧を開く）。オフへの切り替えと名前の変更は通知しない
-- `create`・`update`・`schedule_set_enabled`・`delete` の応答には `userNotified` が入り、MCPツールの説明にもユーザーへ通知されることを書いてある。エージェントが変更を「気づかれずに行われた」かのように伝えないようにするため。追加・変更は通知が出せなくても一覧の印で伝わるので常に true、削除は通知を実際に出せたときだけ true
+- `create`・`update`（オン/オフの切り替えを含む）・`delete` の応答には `userNotified` が入り、MCPツールの説明にもユーザーへ通知されることを書いてある。エージェントが変更を「気づかれずに行われた」かのように伝えないようにするため。追加・変更は通知が出せなくても一覧の印で伝わるので常に true、削除は通知を実際に出せたときだけ true
 - #129 で「対象外」としていたランタイムの選び方（フルアクセスにしたランタイムへの登録）は、上の警告付き通知でユーザーに見えるようになった。拒否はしない
 
 ## 設定MCPツール
@@ -241,12 +241,12 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 
 - `andcode-settings-mcp.py` が `/usr/local/bin` に入り、全エージェントのMCP設定へ `and-code-settings` サーバーとして登録される（既存インストールも起動時に補完される）
 - サーバーは `/workspace/.and-code/settings-bridge/pending/<id>.json` へリクエストを書き、アプリ側の`AgentSettingsBridge`が実行して `responses/<id>.json` へ書き戻す。ポーリングの条件、期限切れリクエストの破棄はスケジュールブリッジと同じ
-- 設定の項目・型・取り得る値・範囲・既定値は `AgentSettingsCatalog` に宣言されており、`settings_list` で実行時に取得できる。書き込みは入力を検証してから `AppPreferencesRepository` を通すので、画面は即時に追従する。`settings_set_many` は全件を検証してから適用し、1件でも不正なら何も変更しない
+- 設定の項目・型・取り得る値・範囲・既定値は `AgentSettingsCatalog` に宣言されており、`settings_list` で実行時に取得できる。書き込みは入力を検証してから `AppPreferencesRepository` を通すので、画面は即時に追従する。`settings_set` に `values` で複数件を渡すと全件を検証してから適用し、1件でも不正なら何も変更しない
 - カテゴリ: `model`（モデル・エージェント選択、お気に入り、非表示）/ `appearance`（テーマ・フォント・言語）/ `chat` / `sessions`（ピン留め、自動アーカイブ）/ `runtime` / `voice`（TTS・ウェイクワード）/ `security`
-- **エージェントからは読み取り専用**: 権限リクエストの自動承認（`autoAcceptPermissions`）、ゲストブラウザの操作許可（`guestBrowserAgentControlEnabled`）、アナリティクス（`analyticsEnabled`）は、エージェント自身の権限を広げる／ユーザーの同意が前提なので、ユーザーがアプリの設定画面で変更する。マイク権限とサービス起動が要るウェイクワードの有効化（`wakeWordEnabled`）も同様。`settings_list` では `writable: false` と理由が返る
+- **エージェントからは読み取り専用**: 権限リクエストの自動承認（`autoAcceptPermissions`）、ゲストブラウザの操作許可（`guestBrowserAgentControlEnabled`）、アナリティクス（`analyticsEnabled`）は、エージェント自身の権限を広げる／ユーザーの同意が前提なので、ユーザーがアプリの設定画面で変更する。マイク権限とサービス起動が要るウェイクワードの有効化（`wakeWordEnabled`）も同様。言語サーバーの利用（`languageServersEnabled`）も、オンにすると読み取り専用ツールがプロジェクト内のサーバー（`node_modules/.bin` や `.venv/bin`）を確認なしで起動するため同様。`settings_list` では `writable: false` と理由が返る
 - APIキー（TTS）は書き込み専用で、読み取りは設定済みかどうか（`isSet`）しか返さない
 - MCPサーバー管理: `mcp_servers_list` / `mcp_server_add`（ローカルは `command` のargv、リモートは `url`）/ `mcp_server_remove`。3エージェントそれぞれの設定ファイル形式で全rootfs（Alpine・Antigravity）へ書き込む。組み込みの `and-code-*` サーバーは置換・削除できない。環境変数の値とヘッダーは一覧に出さない。反映は各エージェントの次のセッション開始時
-- 提供ツール: `settings_list` / `settings_get` / `settings_set` / `settings_set_many` / `settings_reset` / `settings_update_list` / `mcp_servers_list` / `mcp_server_add` / `mcp_server_remove`
+- 提供ツール: `settings_list`（`key` で1件）/ `settings_set`（`key`+`value`、複数件は `values`、既定値へ戻すのは `reset: true`、リストの追加・削除は `add` / `remove`）/ `mcp_servers_list` / `mcp_server_add` / `mcp_server_remove`。以前の `settings_get` / `settings_set_many` / `settings_reset` / `settings_update_list` も一覧には出さずに受け付ける
 
 ## 組み込みターミナル
 

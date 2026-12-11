@@ -2185,6 +2185,8 @@
     <string name="codex_collab_interrupt">Interrumpir subagente</string>
     <string name="codex_collab_list">Listar subagentes</string>
     <string name="codex_collab_action_fallback">Acción de subagente</string>
+    <string name="language_servers_title">Usar servidores de lenguaje instalados</string>
+    <string name="language_servers_subtitle">La navegación de código consulta pyright, gopls, rust-analyzer y otros ya instalados en tu proyecto. Usa más memoria mientras uno se ejecuta; desactivado solo compara nombres.</string>
     <string name="android_device_control_title">Permitir que el agente controle este dispositivo Android (MCP)</string>
     <string name="android_device_control_subtitle">Activa el servidor MCP integrado and-code-android (información del dispositivo, portapapeles, abrir apps, automatización de interfaz por Accesibilidad, notificaciones y herramientas ADB inalámbricas). Desactivado por defecto.</string>
     <string name="android_accessibility_service_label">Control de interfaz del agente AndCode</string>

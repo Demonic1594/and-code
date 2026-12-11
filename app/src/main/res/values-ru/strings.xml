@@ -2223,6 +2223,8 @@
     <string name="codex_collab_interrupt">Прервать субагента</string>
     <string name="codex_collab_list">Список субагентов</string>
     <string name="codex_collab_action_fallback">Действие субагента</string>
+    <string name="language_servers_title">Использовать установленные языковые серверы</string>
+    <string name="language_servers_subtitle">Навигация по коду обращается к pyright, gopls, rust-analyzer и другим серверам, уже установленным в проекте. Пока сервер работает, расходуется больше памяти; если выключено, сравниваются только имена.</string>
     <string name="android_device_control_title">Разрешить агенту управлять этим Android-устройством (MCP)</string>
     <string name="android_device_control_subtitle">Включает встроенный MCP-сервер and-code-android (данные устройства, буфер обмена, запуск приложений, автоматизация интерфейса через Спецвозможности, уведомления и беспроводной ADB). По умолчанию выключено.</string>
     <string name="android_accessibility_service_label">Управление интерфейсом агента AndCode</string>

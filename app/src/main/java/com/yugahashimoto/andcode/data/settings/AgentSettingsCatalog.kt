@@ -222,6 +222,20 @@ object AgentSettingsCatalog {
                 read = { it.localRuntimeIdleStopEnabled },
             ),
             AgentSettingDescriptor(
+                key = "languageServersEnabled",
+                category = "runtime",
+                description =
+                    "Code navigation (files_find_references, files_find_symbol with at, files_impact) asks a language server " +
+                        "already installed in the project or guest (pyright, typescript-language-server, gopls, rust-analyzer, " +
+                        "clangd...). Started on first use, stopped when idle; off uses name matching only.",
+                type = AgentSettingType.BOOLEAN,
+                read = { it.languageServersEnabled },
+                // The servers may be programs from the project itself (node_modules/.bin, .venv/bin), run by read-only tools.
+                protectedReason =
+                    "Runs language servers installed in the project without asking: only the user can turn it on, " +
+                        "in the AndCode app (Settings > System).",
+            ),
+            AgentSettingDescriptor(
                 key = "ttsEnabled",
                 category = "voice",
                 description = "Read agent replies aloud.",
@@ -412,7 +426,7 @@ object AgentSettingsCatalog {
         raw: Any?,
     ): Any? {
         if (raw == null || raw == JSONObject.NULL) {
-            require(descriptor.nullable) { "${descriptor.key} cannot be null (settings_reset restores the default)" }
+            require(descriptor.nullable) { "${descriptor.key} cannot be null (settings_set with reset: true restores the default)" }
             return null
         }
         return when (descriptor.type) {

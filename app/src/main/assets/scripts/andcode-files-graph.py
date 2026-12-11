@@ -5,8 +5,9 @@ Loaded by ``andcode-files-mcp.py`` from the same folder. It adds:
 - ``files_impact``: what calls a function, method or class, level by level up
   to a depth ("what breaks if I change this"), with the tests that reach it.
 - ``files_callees``: what a function calls, resolved to project definitions.
-- ``files_change_impact``: the functions changed or removed in the git working
-  tree (or since a ref) and everything that calls them, with the tests to run.
+  Without a symbol it covers the functions changed or removed in the git
+  working tree (or since a ref) and everything that calls them, with the tests
+  to run (``files_change_impact``, which still answers as a hidden alias).
 - ``files_call_path``: how one function reaches another through calls.
 
 Built for a phone, where a long first index and a background watcher are both
@@ -25,7 +26,11 @@ costly (Android stops background processes):
 - Replies stay within a character budget.
 
 Without full type resolution, calls through interfaces, overloads and dynamic
-dispatch come back as likely or possible rather than exact.
+dispatch come back as likely or possible rather than exact. When the user turns
+on language servers and one is installed for the language, each target's
+references come from it instead (andcode-files-lsp.py): the callers it confirms
+are exact, same-named code it does not list is dropped, and references name
+matching missed (aliased imports) are added.
 """
 
 import bisect
@@ -42,6 +47,8 @@ DEFAULT_GRAPH_CHARS = 8000
 # Names used more often than this are not traced further: following `get` or `run` drowns the answer.
 MAX_HITS_TO_EXPAND = 400
 MAX_EXPAND_PER_LEVEL = 40
+# Time one walk may spend asking a language server before the rest is matched by name.
+LSP_BUDGET_S = 60
 CACHE_ENV = "ANDCODE_GRAPH_CACHE"
 CACHE_PRUNE_DAYS = 30
 
@@ -978,6 +985,41 @@ class Walk:
         self.not_followed = 0
         self.watch = set()  # keys of removed definitions: a changed start that still uses one is reported
         self.start_uses = []  # (start key, removed key, site)
+        self.servers = set()  # language servers that answered
+        self.server_note = None  # why a language server was not used, when it was asked
+        self.server_time = 0.0
+        self.server_dropped = 0  # same-named uses the language server did not list
+
+    def server_references(self, target, uses=()):
+        """
+        {(path, line): column} of [target]'s references from a language server, or None to match by name.
+        [uses] are the files where its name appears, opened with their current text before asking.
+        """
+        lsp = getattr(S, "LSP", None) if S is not None else None
+        if lsp is None or target.kind == "file" or target.name != target.search_name or not lsp.enabled():
+            return None
+        # A removed definition has no place in the working tree to ask about: its old line may now hold other code.
+        if target.key in self.watch:
+            return None
+        if self.server_time > LSP_BUDGET_S:
+            self.server_note = f"Language server time budget ({LSP_BUDGET_S} s) used up; later levels matched by name."
+            return None
+        column = lsp.column_of(target.path, target.line, target.name)
+        if column is None:
+            return None
+        started = time.monotonic()
+        try:
+            # Every wait inside, starting a server included, ends within what is left of the budget.
+            with lsp.within(LSP_BUDGET_S - self.server_time):
+                refs, server = lsp.references_at(target.path, target.line, column, str(self.root), include_declaration=False, uses=uses)
+        except lsp.LspError as exc:
+            self.server_note = f"Language server not used: {exc}. Callers matched by name."
+            return None
+        finally:
+            self.server_time += time.monotonic() - started
+        self.servers.add(server)
+        root = Path(self.root)
+        return {(path, line): col for path, line, col in refs if root in Path(path).parents}
 
     def start(self, nodes):
         for node in nodes:
@@ -1010,44 +1052,81 @@ class Walk:
             for _, _, found in lines:
                 for name, _ in found:
                     counts[name] = counts.get(name, 0) + 1
-        models = models_for(sorted(hits))
-        found_new = []
+        server_refs = {}
+        files_with = {}
         for path, lines in hits.items():
+            for _, _, found in lines:
+                for name, _ in found:
+                    files_with.setdefault(name, set()).add(path)
+        for nodes in names.values():
+            for target in nodes:
+                refs = self.server_references(target, sorted(files_with.get(target.search_name, ())))
+                if refs is not None:
+                    server_refs[target.key] = refs
+        # References only the language server found (an aliased import, say): visited like grep hits.
+        extra = {}
+        seen = {(path, number) for path, lines in hits.items() for number, _, _ in lines}
+        for target_key, refs in server_refs.items():
+            for (path, number), column in refs.items():
+                if (path, number) not in seen:
+                    extra.setdefault(path, {}).setdefault(number, []).append((target_key, column))
+        models = models_for(sorted(set(hits) | set(extra)))
+        rows = [(path, number, text, found, None) for path, lines in hits.items() for number, text, found in lines]
+        for path, numbers in extra.items():
             model = models.get(path)
             if model is None:
                 continue
-            for number, text, found in lines:
-                for name, column in found:
-                    site = classify(model, path, number, text, name, column)
-                    if site is None:
+            for number, entries in numbers.items():
+                lines = S.LSP._lines(path)
+                text = lines[number - 1] if 0 < number <= len(lines) else ""
+                for target_key, column in entries:
+                    word = re.match(r"[\w$]+", text[column:])
+                    if word:
+                        rows.append((path, number, text, [(word.group(0), column)], target_key))
+        found_new = []
+        for path, number, text, found, only in rows:
+            model = models.get(path)
+            if model is None:
+                continue
+            for name, column in found:
+                site = classify(model, path, number, text, name, column)
+                if site is None:
+                    continue
+                symbol = _enclosing(model, number)
+                caller = Node(path, symbol, model["lang"])
+                if symbol is None:
+                    caller.lines = (number,)
+                targets = [self.nodes[only]] if only else names.get(name, [])
+                for target in targets:
+                    if target.contains(number) and target.path == path:
                         continue
-                    symbol = _enclosing(model, number)
-                    caller = Node(path, symbol, model["lang"])
-                    if symbol is None:
-                        caller.lines = (number,)
-                    for target in names.get(name, []):
-                        if target.contains(number) and target.path == path:
-                            continue
+                    refs = server_refs.get(target.key)
+                    if refs is not None:
+                        # The language server decides: listed means exact, not listed means another symbol.
+                        edge = 3 if (path, number) in refs else None
+                        if edge is None:
+                            self.server_dropped += 1
+                    else:
                         unique = families.get((name, _family(target.lang)), 0) <= 1
                         edge = assess(site, target, model, caller, self.root, unique)
-                        if edge is None:
-                            continue
-                        level = min(edge, self.level[target.key])
-                        if level < self.min_level:
-                            self.hidden += 1
-                            continue
-                        key = caller.key
-                        if key in self.depth and self.depth[key] < depth:
-                            if self.depth[key] == 0 and target.key in self.watch and key != target.key:
-                                self.start_uses.append((key, target.key, site))
-                            continue
-                        if key not in self.nodes:
-                            self.nodes[key] = caller
-                            self.depth[key] = depth
-                            found_new.append(key)
-                        if level > self.level.get(key, 0):
-                            self.level[key] = level
-                            self.via[key] = (target.key, site, edge)
+                    if edge is None:
+                        continue
+                    level = min(edge, self.level[target.key])
+                    if level < self.min_level:
+                        self.hidden += 1
+                        continue
+                    key = caller.key
+                    if key in self.depth and self.depth[key] < depth:
+                        if self.depth[key] == 0 and target.key in self.watch and key != target.key:
+                            self.start_uses.append((key, target.key, site))
+                        continue
+                    if key not in self.nodes:
+                        self.nodes[key] = caller
+                        self.depth[key] = depth
+                        found_new.append(key)
+                    if level > self.level.get(key, 0):
+                        self.level[key] = level
+                        self.via[key] = (target.key, site, edge)
         for name, count in counts.items():
             if count > MAX_HITS_TO_EXPAND:
                 self.too_common.append((name, count))
@@ -1213,6 +1292,11 @@ def _walk_report(walk, root, max_depth, starts, skip=()):
         footer.append(f"Not traced further, too common: {names}.")
     if walk.not_followed:
         footer.append(f"{walk.not_followed} caller(s) not followed further (low confidence or past {MAX_EXPAND_PER_LEVEL} a level).")
+    if walk.servers:
+        dropped = f"; {walk.server_dropped} same-named use(s) it did not list left out" if walk.server_dropped else ""
+        footer.append(f"Checked with {', '.join(sorted(walk.servers))}: its references are exact{dropped}.")
+    if walk.server_note:
+        footer.append(walk.server_note)
     return sections, footer, tests
 
 
@@ -1220,6 +1304,8 @@ def _walk_report(walk, root, max_depth, starts, skip=()):
 
 
 def tool_impact(args):
+    if not str(args.get("symbol") or "").strip():
+        return tool_change_impact(args)
     root = _project_root(args)
     max_depth = S._int(args, "depth", 2, high=5)
     min_level = _level_arg(args, "min_confidence", "likely")
@@ -1507,7 +1593,9 @@ def tool_call_path(args):
             f"  {walk.nodes[key].label} calls {walk.nodes[target_key].label} at {S._show(site['path'])}:{site['line']} ({LEVEL_NAMES[edge]}) — {S._shorten(site['text'].strip(), 90)}"
         )
         key = target_key
-    return "\n".join([f"{source.label} reaches {targets[0].label} in {len(hops)} call(s), confidence {LEVEL_NAMES[lowest]}:"] + hops)
+    notes = [f"Checked with {', '.join(sorted(walk.servers))}."] if walk.servers else []
+    notes += [walk.server_note] if walk.server_note else []
+    return "\n".join([f"{source.label} reaches {targets[0].label} in {len(hops)} call(s), confidence {LEVEL_NAMES[lowest]}:"] + hops + notes)
 
 
 # ----------------------------------------------------------------------------- registration
@@ -1535,29 +1623,32 @@ def _tools():
     return [
         {
             "name": "files_impact",
-            "description": "What breaks if a function, method or class changes: its callers level by level (depth 1 = direct callers), each with "
-            "file:line, the calling function, a confidence label and the call line, plus the tests that reach it. Kotlin, Java, Python, "
-            "JavaScript/TypeScript and Go use imports and packages to drop same-named code; other languages match by name. Read-only; "
-            "no index to build, so it is current after every edit.",
+            "description": "What breaks if code changes: callers level by level, each with file:line, the calling function, a confidence label "
+            "and the call line, plus the tests that reach them. Give symbol for one function, method or class, or leave it out for everything "
+            "changed in git against base (callers of removed code marked will-break). Use instead of grep before changing a signature or "
+            "finishing a change.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "symbol": symbol,
+                    "symbol": {**symbol, "description": symbol["description"] + " Leave out for the uncommitted changes."},
                     "file": file,
                     "line": line,
-                    "depth": {"type": "integer", "description": "Levels of callers to follow, 1-5 (default 2)."},
+                    "base": {
+                        "type": "string",
+                        "description": "Without symbol: git ref to compare the working tree with (default HEAD; e.g. main or HEAD~3).",
+                    },
+                    "depth": {"type": "integer", "description": "Levels of callers to follow, 1-5 (default 2; 1-4 without symbol)."},
                     "min_confidence": confidence,
                     "max_chars": max_chars,
                     "path": path,
                 },
-                "required": ["symbol"],
             },
             "annotations": {"title": "Impact of a change", **read_only},
         },
         {
             "name": "files_callees",
             "description": "What a function or method calls, resolved to their definitions in this project with confidence labels and the call "
-            "line; calls with no definition here (libraries, the standard library) are listed by name. depth 2 or 3 follows those calls too.",
+            "line; library calls are listed by name. depth 2 or 3 follows those calls too. Use instead of reading the body and grepping each call.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1574,26 +1665,9 @@ def _tools():
             "annotations": {"title": "What a function calls", **read_only},
         },
         {
-            "name": "files_change_impact",
-            "description": "The functions and classes changed or removed in the git working tree (staged or not) against a ref, and every "
-            "caller they reach: callers of removed definitions are listed as will-break, followed by the tests to run. Use before "
-            "finishing a change or when reviewing one.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "base": {"type": "string", "description": "Git ref to compare the working tree with (default HEAD; e.g. main or HEAD~3)."},
-                    "depth": {"type": "integer", "description": "Levels of callers to follow, 1-4 (default 2)."},
-                    "min_confidence": confidence,
-                    "max_chars": max_chars,
-                    "path": path,
-                },
-            },
-            "annotations": {"title": "Impact of uncommitted changes", **read_only},
-        },
-        {
             "name": "files_call_path",
             "description": "How one function reaches another: the shortest chain of calls from `from` to `to`, each hop with file:line and "
-            "confidence. Answers 'does this code path run that function?'.",
+            "confidence. Use to answer 'does this code path run that function?' instead of tracing calls by hand.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1619,6 +1693,7 @@ def register(namespace):
     handlers = {
         "files_impact": tool_impact,
         "files_callees": tool_callees,
+        # files_impact without a symbol does this; the old name is still answered, not listed.
         "files_change_impact": tool_change_impact,
         "files_call_path": tool_call_path,
     }

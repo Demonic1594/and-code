@@ -96,6 +96,7 @@ import com.yugahashimoto.andcode.runtime.local.DevServerSharing
 import com.yugahashimoto.andcode.runtime.local.GitCloneRepository
 import com.yugahashimoto.andcode.runtime.local.GitCredentialHelper
 import com.yugahashimoto.andcode.runtime.local.JsonSupervisorStore
+import com.yugahashimoto.andcode.runtime.local.LanguageServerConfig
 import com.yugahashimoto.andcode.runtime.local.LocalProviderCredentialStore
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeAccessCoordinator
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeCommandRunner
@@ -698,6 +699,21 @@ class AndCodeApplication : Application() {
                     if (status !is LocalRuntimeStatus.Ready) return@collect
                     val rootfs = installer.installedRuntime()?.rootfs ?: return@collect
                     applyOpenCodeSystemPrompt(rootfs, systemPromptStore.selectedPrompt())
+                }
+        }
+        // The files MCP server reads this guest file on every call, so the switch needs no agent restart;
+        // writing it again once the runtime is Ready covers a guest filesystem installed after the change.
+        applicationScope.launch(Dispatchers.IO) {
+            combine(
+                localRuntimeManager.state.map { it is LocalRuntimeStatus.Ready }.distinctUntilChanged(),
+                preferences.state.map { it.languageServersEnabled }.distinctUntilChanged(),
+            ) { _, enabled -> enabled }
+                .collect { enabled ->
+                    val environment = File(runtimeDirectory, "environment")
+                    LanguageServerConfig.write(
+                        listOf(File(environment, "rootfs"), File(environment, "antigravity-rootfs")).filter(File::isDirectory),
+                        enabled,
+                    )
                 }
         }
 

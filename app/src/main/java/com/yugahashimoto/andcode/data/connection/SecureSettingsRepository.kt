@@ -497,6 +497,10 @@ class SecureSettingsRepository(context: Context) :
         get() = preferences.getBoolean(KEY_HAPTICS_ENABLED, true)
         set(value) = preferences.edit().putBoolean(KEY_HAPTICS_ENABLED, value).apply()
 
+    var languageServersEnabled: Boolean
+        get() = preferences.getBoolean(KEY_LANGUAGE_SERVERS_ENABLED, false)
+        set(value) = preferences.edit().putBoolean(KEY_LANGUAGE_SERVERS_ENABLED, value).apply()
+
     /**
      * The app lock's switches live in plain app-private preferences, not the encrypted ones: they are
      * not secret, and the encrypted file falls back to memory when the Keystore fails, which would
@@ -763,6 +767,7 @@ class SecureSettingsRepository(context: Context) :
         private const val KEY_SEND_BEHAVIOR = "send_behavior"
         private const val KEY_ENTER_TO_SEND = "enter_to_send"
         private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
+        private const val KEY_LANGUAGE_SERVERS_ENABLED = "language_servers_enabled"
         private const val KEY_AGENT_BROWSER_CONTROL = "agent_browser_control"
         private const val LOCK_PREFS_NAME = "andcode_app_lock"
         private const val KEY_BIOMETRIC_LOCK = "biometric_lock_enabled"
