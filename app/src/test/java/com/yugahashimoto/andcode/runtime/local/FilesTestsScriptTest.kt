@@ -179,12 +179,12 @@ class FilesTestsScriptTest {
     fun `go test JSON and cargo test output are read into failures`() {
         val go =
             listOf(
-                """{"Action":"run","Package":"example.com/m/calc","Test":"TestAdd"}""",
-                """{"Action":"output","Package":"example.com/m/calc","Test":"TestAdd","Output":"=== RUN   TestAdd\n"}""",
-                """{"Action":"output","Package":"example.com/m/calc","Test":"TestAdd","Output":"    calc_test.go:7: Add(1, 2) = -1, want 3\n"}""",
-                """{"Action":"fail","Package":"example.com/m/calc","Test":"TestAdd"}""",
-                """{"Action":"pass","Package":"example.com/m/calc","Test":"TestZero"}""",
-                """{"Action":"fail","Package":"example.com/m/calc"}""",
+                """{"Action":"run","Package":"m/calc","Test":"TestAdd"}""",
+                """{"Action":"output","Package":"m/calc","Test":"TestAdd","Output":"=== RUN   TestAdd\n"}""",
+                """{"Action":"output","Package":"m/calc","Test":"TestAdd","Output":"    calc_test.go:7: Add(1, 2) = -1, want 3\n"}""",
+                """{"Action":"fail","Package":"m/calc","Test":"TestAdd"}""",
+                """{"Action":"pass","Package":"m/calc","Test":"TestZero"}""",
+                """{"Action":"fail","Package":"m/calc"}""",
             )
         val cargo =
             listOf(
@@ -214,10 +214,8 @@ class FilesTestsScriptTest {
             ).lines()
 
         assertEquals("""[1, 1, [["calc.TestAdd", "calc_test.go:7", ["    calc_test.go:7: Add(1, 2) = -1, want 3"]]]]""", printed[0])
-        assertEquals(
-            """[1, 1, [["tests::adds", "src/lib.rs:11", ["thread 'tests::adds' panicked at src/lib.rs:11:9:", "assertion `left == right` failed"]]]]""",
-            printed[1],
-        )
+        val cargoFailure = """["thread 'tests::adds' panicked at src/lib.rs:11:9:", "assertion `left == right` failed"]"""
+        assertEquals("""[1, 1, [["tests::adds", "src/lib.rs:11", $cargoFailure]]]""", printed[1])
     }
 
     @Test
