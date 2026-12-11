@@ -24,6 +24,20 @@ Update this file in the same PR that starts, finishes or drops an item.
    the 73 that earlier syncs brought in, so it installs over a build of `main`), notes in
    `fastlane/metadata/android/*/changelogs/74.txt`.
 
+2. **Agent context: a short summary always, the details on demand** (Idea, no plan yet; to start
+   right after the browser PRs).
+   `and-code-agent-context.md` is loaded into every turn and has a 6,500-character budget
+   (`AgentContextAssetTest`), and each new tool adds to it: the open files-server, watch and
+   message-the-user PRs (#172 to #182) plus the browser ones would take it to about 7,100. Instead,
+   keep in it only a line per tool group (what it is for and when to reach for it), and give the
+   agent the full guide for a group when a task needs it: for example a tool or files it reads on
+   demand, as Claude Code skills load a skill's body only when its one-line description matches.
+   Look at how skills, MCP tool descriptions and nested `AGENTS.md` files do this before planning,
+   and weigh the trade-offs: what the agent might miss if it never asks, how each agent
+   (OpenCode, Claude Code, Codex, Antigravity) can fetch the details, and keeping the summary and
+   the details in step. Then move the existing tool sections over, and give the PRs above a summary
+   line each instead of their own sections.
+
 ## Before the next release
 
 - **Release notes.** Each release needs `fastlane/metadata/android/*/changelogs/<versionCode>.txt`
@@ -41,6 +55,15 @@ Update this file in the same PR that starts, finishes or drops an item.
 - Side questions (`/btw`) for OpenCode. It has no fork that leaves nothing behind: a forked session
   shows in the chat list until it is deleted.
 - Device-side test runs for the Git and chat fixes, so they stop depending on a manual check.
+- A Guest Browser that keeps your place (no plan yet; look at how open-source WebView browsers
+  such as Lightning Browser and FOSS Browser keep and restore tabs first, and weigh the trade-offs
+  before building). In this order: the last page back after a restart; recent history (address,
+  title, time) offered as you type in the address field, with a way to clear it; then tabs, with
+  the agent's visible page in a tab of its own, so it never takes over the page you have open. One
+  WebView stays live at a time (as now, beside the agent's page); other tabs keep their address,
+  title and a thumbnail, and load again when you switch to them. The agent's tools drive only the
+  agent's tab. Left out: bookmarks, downloads, private mode, sync and extensions; the ⋮ menu's
+  "open in the phone's browser" covers the rest.
 - The Android Gradle plugin and Kotlin language level step (no plan yet). AGP 8.5.2 holds back
   core-ktx 1.16+, Compose 1.9+, Material3 1.4, Lifecycle and SavedState 2.9/1.3+ and
   navigation-compose 2.9+ (they need AGP 8.6+, some compileSdk 36), and the Kotlin 2.0 language
