@@ -1357,6 +1357,17 @@
     <string name="notification_watch_body_process">انتهت العملية.</string>
     <string name="notification_watch_body_expired">انتهت المهلة قبل أن يحدث ذلك.</string>
     <string name="notification_watch_body_failed">لم يعد بإمكان AndCode التحقق من حدوث هذا الحدث.</string>
+    <string name="notification_autopilot_green_title">اجتاز طلب الدمج #%1$s في %2$s جميع الفحوصات</string>
+    <string name="notification_autopilot_blocked_title">طلب الدمج #%1$s في %2$s يحتاج إليك</string>
+    <string name="notification_autopilot_waiting_title">افتح AndCode لمواصلة إصلاح طلب الدمج #%1$s في %2$s</string>
+    <string name="notification_autopilot_waiting_text">فشلت الفحوصات، ولا يمكن للوكيل بدء الإصلاح حتى تفتح AndCode.</string>
+    <string name="notification_autopilot_body_green">نجحت كل الفحوصات. لم يدمجه AndCode، لذا فهو جاهز لمراجعتك.</string>
+    <string name="notification_autopilot_body_agent">يقول الوكيل إنه لا يستطيع المتابعة بدونك. افتح المحادثة لمعرفة السبب.</string>
+    <string name="notification_autopilot_body_out_of_fixes">ما زالت فحوصاته تفشل بعد كل الإصلاحات المسموح بها للوكيل.</string>
+    <string name="notification_autopilot_body_out_of_time">انتهت المهلة قبل أن تنجح فحوصاته.</string>
+    <string name="notification_autopilot_body_no_fix">توقف الوكيل دون دفع إصلاح للفحوصات الفاشلة.</string>
+    <string name="notification_autopilot_body_chat">تعذّر على AndCode الوصول إلى المحادثة لبدء إصلاح.</string>
+    <string name="notification_autopilot_body_checks_lost">لم يعد AndCode قادرًا على فحص طلب السحب هذا.</string>
     <string name="notification_schedule_agent_created_title">أضاف وكيل جدولًا: %1$s</string>
     <string name="notification_schedule_agent_changed_title">غيّر وكيل جدولًا: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">حذف وكيل جدولًا: %1$s</string>

@@ -1527,6 +1527,17 @@
     <string name="notification_watch_body_process">প্রক্রিয়াটি শেষ হয়েছে।</string>
     <string name="notification_watch_body_expired">এই ঘটনা ঘটার আগেই সময়সীমা শেষ হয়ে গিয়েছিল।</string>
     <string name="notification_watch_body_failed">AndCode আর এই ইভেন্টটি পরীক্ষা করতে পারল না।</string>
+    <string name="notification_autopilot_green_title">%2$s-এর PR #%1$s সব চেক পাস করেছে</string>
+    <string name="notification_autopilot_blocked_title">%2$s-এর PR #%1$s-এ আপনার মনোযোগ দরকার</string>
+    <string name="notification_autopilot_waiting_title">%2$s-এর PR #%1$s ঠিক করা চালিয়ে যেতে AndCode খুলুন</string>
+    <string name="notification_autopilot_waiting_text">চেক ব্যর্থ হয়েছে, আর AndCode না খোলা পর্যন্ত এজেন্ট সমাধান শুরু করতে পারবে না।</string>
+    <string name="notification_autopilot_body_green">সব চেক পাস করেছে। AndCode এটি মার্জ করেনি, তাই এটি আপনার রিভিউর জন্য প্রস্তুত।</string>
+    <string name="notification_autopilot_body_agent">এজেন্ট বলছে আপনাকে ছাড়া এগোতে পারছে না। কারণ দেখতে চ্যাট খুলুন।</string>
+    <string name="notification_autopilot_body_out_of_fixes">এজেন্টকে দেওয়া সব সংশোধনের পরেও এর চেক এখনো ব্যর্থ হচ্ছে।</string>
+    <string name="notification_autopilot_body_out_of_time">চেক পাস করার আগেই সময়সীমা শেষ হয়ে গেছে।</string>
+    <string name="notification_autopilot_body_no_fix">ব্যর্থ চেকের জন্য কোনো সংশোধন পুশ না করেই এজেন্ট থেমে গেছে।</string>
+    <string name="notification_autopilot_body_chat">সংশোধন শুরু করতে AndCode চ্যাটে পৌঁছাতে পারেনি।</string>
+    <string name="notification_autopilot_body_checks_lost">AndCode আর এই পুল রিকোয়েস্ট চেক করতে পারছে না।</string>
     <string name="notification_schedule_agent_created_title">একজন এজেন্ট একটি শিডিউল যোগ করেছে: %1$s</string>
     <string name="notification_schedule_agent_changed_title">একজন এজেন্ট একটি শিডিউল পরিবর্তন করেছে: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">একজন এজেন্ট একটি শিডিউল মুছে ফেলেছে: %1$s</string>

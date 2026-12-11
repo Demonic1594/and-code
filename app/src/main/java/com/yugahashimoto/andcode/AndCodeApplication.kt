@@ -188,6 +188,9 @@ class AndCodeApplication : Application() {
     lateinit var agentWatches: AgentWatches
         private set
 
+    /** True while an autopilot run may have to wake a local agent, so the local runtime should not stop for being idle. */
+    fun autopilotHoldsLocalRuntime(): Boolean = ::agentWatches.isInitialized && agentWatches.holdsLocalRuntime()
+
     /** Public links to servers on this device, through Cloudflare quick tunnels. */
     lateinit var devServerSharing: DevServerSharing
         private set
@@ -844,7 +847,9 @@ class AndCodeApplication : Application() {
                 onPermissionResolved = notifications::cancelPermission,
                 onSessionIdle = { sessionId, title, runtimeId ->
                     AnalyticsReporter.recordRuntimeSessionCompleted()
-                    notifications.notifySessionComplete(sessionId, title, runtimeId)
+                    // A chat working through an autopilot run reports only its end, not every turn.
+                    val autopilotStep = ::agentWatches.isInitialized && agentWatches.onSessionIdle(sessionId)
+                    if (!autopilotStep) notifications.notifySessionComplete(sessionId, title, runtimeId)
                     githubStarCoordinator.onSessionCompleted()
                     // Idle is the natural moment to prune the event log the run just grew; a
                     // no-op unless the daily interval has elapsed. Gated on the local OpenCode

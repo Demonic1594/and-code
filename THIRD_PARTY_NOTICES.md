@@ -219,6 +219,39 @@ files were licensed CC BY-NC-SA 4.0 (Attribution-**NonCommercial**-ShareAlike) a
 would qualify as NonCommercial. Those files and the `org.tensorflow:tensorflow-lite` dependency
 that ran them have been removed, so that question no longer arises.
 
+## Autopilot fix steps (adapted from OpenHands "iterate")
+
+The steps AndCode's autopilot sends an agent when a pull request's checks fail
+(`app/src/main/java/com/yugahashimoto/andcode/feature/watch/AutopilotLoop.kt`, `fixPrompt`) adapt how
+the "iterate" skill of [OpenHands/extensions](https://github.com/OpenHands/extensions)
+(`skills/iterate/SKILL.md`) tells a failure caused by the branch from a flaky or unrelated one, and
+when to re-run instead of fix. The loop itself (waiting, fix budget, re-run budget, notifications)
+is AndCode's own code. OpenHands/extensions is MIT licensed:
+
+```
+MIT License
+
+Copyright (c) 2025 OpenHands
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Generating a full SBOM
 
 For a machine-readable inventory of every resolved Gradle dependency (including transitive ones not
