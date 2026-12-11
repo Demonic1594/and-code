@@ -2,8 +2,10 @@ package com.yugahashimoto.andcode.feature.chat
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -34,8 +36,8 @@ internal fun ChatOverflowMenu(
     repositoryUrl: String? = null,
     onOpenRepository: (String) -> Unit = {},
     onCopy: () -> Unit,
-    /** Null until the chat exists on its runtime; a new chat has nothing to rename yet. */
-    onRename: (() -> Unit)? = null,
+    /** Rename, archive and delete; none until the chat exists on its runtime. */
+    manage: ChatMenuManageActions = ChatMenuManageActions(),
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         usage?.let {
@@ -98,7 +100,7 @@ internal fun ChatOverflowMenu(
                 modifier = Modifier.testTag("chat-menu-open-github"),
             )
         }
-        onRename?.let { rename ->
+        manage.onRename?.let { rename ->
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.rename_session)) },
                 leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
@@ -115,6 +117,48 @@ internal fun ChatOverflowMenu(
             text = { Text(stringResource(R.string.chat_menu_copy_markdown)) },
             leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
             onClick = onCopy,
+        )
+        ArchiveAndDeleteItems(manage)
+    }
+}
+
+/**
+ * The chat the ⋮ menu may rename, archive or delete. Null for a subagent's view or a read-only
+ * transcript: those actions would act on a thread the parent agent owns, not on the chat in view.
+ */
+internal val ChatUiState.manageableChatId: String?
+    get() = sessionId?.takeIf { parentSession == null && !isReadOnly }
+
+/** What the ⋮ menu can do to the chat itself. Each is null until the chat exists on its runtime. */
+internal data class ChatMenuManageActions(
+    val onRename: (() -> Unit)? = null,
+    val onArchive: (() -> Unit)? = null,
+    /** The caller asks before it deletes. */
+    val onDelete: (() -> Unit)? = null,
+)
+
+/**
+ * Archive and delete close the chat, so they come last, under a line, with delete in the error
+ * color like the drawer's.
+ */
+@Composable
+private fun ArchiveAndDeleteItems(manage: ChatMenuManageActions) {
+    if (manage.onArchive == null && manage.onDelete == null) return
+    HorizontalDivider()
+    manage.onArchive?.let { archive ->
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.drawer_archive_session)) },
+            leadingIcon = { Icon(Icons.Default.Archive, contentDescription = null) },
+            onClick = archive,
+            modifier = Modifier.testTag("chat-menu-archive"),
+        )
+    }
+    manage.onDelete?.let { delete ->
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.delete_session), color = MaterialTheme.colorScheme.error) },
+            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            onClick = delete,
+            modifier = Modifier.testTag("chat-menu-delete"),
         )
     }
 }
