@@ -600,7 +600,7 @@ class LocalRuntimeInstaller(
                 "-lc",
                 "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " +
                     "/sbin/apk --cache-dir /var/cache/apk add ${packages.joinToString(" ")} && " +
-                    "/usr/sbin/update-ca-certificates",
+                    "/usr/sbin/update-ca-certificates" + GuestSearchTools.astGrepStep(packages),
             )
         val installLog =
             File(runtimeDirectory, "logs/tool-install.log").apply {
@@ -689,6 +689,7 @@ class LocalRuntimeInstaller(
                 runCatching { provisionScheduleMcp(rootfs) }
                 runCatching { provisionSettingsMcp(rootfs) }
                 runCatching { provisionAndroidMcp(rootfs) }
+                runCatching { provisionFilesMcp(rootfs) }
                 provisionClaudePermissionHook(rootfs)
             }
     }
@@ -709,6 +710,7 @@ class LocalRuntimeInstaller(
         provisionScheduleMcp(rootfs)
         provisionSettingsMcp(rootfs)
         provisionAndroidMcp(rootfs)
+        provisionFilesMcp(rootfs)
     }
 
     private fun provisionBrowserMcp(rootfs: File) =
@@ -722,6 +724,8 @@ class LocalRuntimeInstaller(
 
     private fun provisionAndroidMcp(rootfs: File) =
         provisionBuiltInMcp(rootfs, ANDROID_MCP_NAME, ANDROID_MCP_BIN, ANDROID_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionFilesMcp(rootfs: File) = provisionBuiltInMcp(rootfs, FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS)
 
     /**
      * Registers a built-in guest MCP server with every agent (OpenCode, Claude Code, Antigravity)
@@ -783,6 +787,7 @@ class LocalRuntimeInstaller(
             "andcode-run.py" to "andcode-run",
             "andcode-settings-mcp.py" to "andcode-settings-mcp.py",
             "andcode-android-mcp.py" to "andcode-android-mcp.py",
+            "andcode-files-mcp.py" to "andcode-files-mcp.py",
         ).forEach {
                 (assetName, scriptName) ->
             context.assets.open("scripts/$assetName").use { input -> replaceGuestScript(rootfs, "usr/local/bin/$scriptName", input) }
@@ -818,6 +823,11 @@ class LocalRuntimeInstaller(
         private const val ANDROID_MCP_NAME = "and-code-android"
         private const val ANDROID_MCP_BIN = "/usr/local/bin/andcode-android-mcp.py"
         private const val ANDROID_MCP_TIMEOUT_MILLIS = 120000
+        private const val FILES_MCP_NAME = "and-code-files"
+        private const val FILES_MCP_BIN = "/usr/local/bin/andcode-files-mcp.py"
+
+        // Above the server's own 90 s limit on a search, so a slow one reports instead of being killed.
+        private const val FILES_MCP_TIMEOUT_MILLIS = 120000
 
         /** Required by OpenCode and AndCode's built-in Git, MCP, and Android-device features. */
         val REQUIRED_RUNTIME_PACKAGES =
@@ -829,6 +839,9 @@ class LocalRuntimeInstaller(
                 "jq",
                 "openssh-client",
                 "ripgrep",
+                // fd and universal-ctags back the and-code-files MCP server's file finding and symbol tools.
+                "fd",
+                "ctags",
                 "ca-certificates",
                 "libstdc++",
                 "android-tools",

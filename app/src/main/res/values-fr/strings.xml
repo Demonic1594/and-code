@@ -2053,6 +2053,7 @@
     <string name="run_settings_ultracode_description">Claude planifie le travail et l\'exécute avec plusieurs agents. Plus rigoureux, mais plus lent, et vos limites s\'épuisent plus vite. S\'applique dès votre prochain message ; une commande slash ou une compétence envoyée ensuite garde l\'ancien réglage.</string>
     <string name="run_settings_worktree">Worktree dédié</string>
     <string name="run_settings_worktree_description">Démarre ce chat dans une copie du projet, sur sa propre branche (andcode/…), pour qu\'il ne touche jamais aux fichiers des autres chats. Supprimer le chat supprime la copie si elle ne contient rien de non commité.</string>
+    <string name="run_settings_worktree_server_description">Démarre ce chat dans une copie du projet, sur sa propre branche, créée par le serveur OpenCode qui choisit son nom et son emplacement, pour qu\'il ne touche jamais aux fichiers des autres chats. Supprimer le chat supprime la copie si elle ne contient rien de non commité ni de non fusionné.</string>
     <string name="chat_retry_attempt_of">Nouvelle tentative automatique · tentative %1$d sur %2$d</string>
     <string name="chat_retry_reason_rate_limited">Le fournisseur du modèle limite le débit de ce compte.</string>
     <string name="chat_retry_reason_overloaded">Le modèle est surchargé.</string>
