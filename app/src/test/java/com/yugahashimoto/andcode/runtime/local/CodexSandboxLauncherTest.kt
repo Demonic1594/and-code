@@ -42,6 +42,24 @@ class CodexSandboxLauncherTest {
         }
     }
 
+    @Test
+    fun `turn command carries the built-in MCP overrides before the subcommand`() {
+        val rootfs = Files.createTempDirectory("codex-turn-mcp").toFile()
+        try {
+            val command = CodexSandboxLauncher.command(mockRuntime(rootfs), "/tmp/ws", listOf("app-server"))
+            val binary = command.indexOf(CodexSandboxLauncher.CODEX_BINARY)
+            val overrides = CodexMcp.builtInConfigArguments()
+            val start = java.util.Collections.indexOfSubList(command, overrides)
+
+            assertTrue(overrides.isNotEmpty())
+            assertTrue("overrides missing from $command", start > binary)
+            assertEquals(command.size - 1, start + overrides.size)
+            assertEquals("app-server", command.last())
+        } finally {
+            rootfs.deleteRecursively()
+        }
+    }
+
     private fun workingDirectoryArg(command: List<String>): String {
         val idx = command.indexOf("-w")
         assertTrue(idx >= 0 && idx + 1 < command.size)

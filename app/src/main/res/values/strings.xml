@@ -131,6 +131,10 @@
     <string name="notification_approval_title">Approval needed</string>
     <string name="notification_question_title">Answer needed</string>
     <string name="notification_question_body">The agent is asking a question</string>
+    <string name="notification_question_answer">Answer</string>
+    <string name="notification_question_answer_hint">Type your answer</string>
+    <string name="notification_question_answer_failed">Couldn\'t send your answer. Try again or open the chat.</string>
+    <string name="notification_question_answer_not_option">Pick one of the options, or type its number.</string>
     <string name="notification_complete_title">Run finished</string>
     <string name="notification_complete_body">Chat %1$s is idle</string>
     <string name="permission_chat_confirmation">This chat is waiting for your approval. Choose what the agent may do:</string>
@@ -2065,6 +2069,7 @@
     <string name="run_settings_ultracode_description">Claude plans the work and runs it with several agents. More thorough, but slower and uses your limits faster. Applies from your next message; a slash command or skill sent next still uses the previous setting.</string>
     <string name="run_settings_worktree">Own worktree</string>
     <string name="run_settings_worktree_description">Starts this chat in a copy of the project on its own branch (andcode/…), so it never touches the files other chats work on. Deleting the chat removes the copy if nothing in it is uncommitted.</string>
+    <string name="run_settings_worktree_server_description">Starts this chat in a copy of the project on its own branch, made by the OpenCode server, which names and places it, so it never touches the files other chats work on. Deleting the chat removes the copy if nothing in it is uncommitted or unmerged.</string>
     <string name="chat_retry_attempt_of">Retrying automatically · attempt %1$d of %2$d</string>
     <string name="chat_retry_reason_rate_limited">The model provider is rate limiting this account.</string>
     <string name="chat_retry_reason_overloaded">The model is overloaded.</string>
