@@ -1572,6 +1572,17 @@
     <string name="saved_prompts_name_invalid">Utilisez des lettres, des chiffres, - ou _</string>
     <string name="saved_prompts_name_taken">%1$s est déjà utilisé</string>
     <string name="saved_prompts_text_label">Invite</string>
+    <string name="slash_saved_from_project">Projet · %1$s</string>
+    <string name="saved_prompts_project_header">Dans %1$s</string>
+    <string name="saved_prompts_project_caption">Fichiers de %1$s dans ce projet. Ils sont conservés dans le dépôt avec le code : faites un commit pour les partager.</string>
+    <string name="saved_prompts_project_empty">Ce projet n\'a pas encore de prompts enregistrés. Copiez-y l\'un des vôtres pour le partager.</string>
+    <string name="saved_prompts_device_header">Sur cet appareil</string>
+    <string name="saved_prompts_open_file">Ouvrir %1$s</string>
+    <string name="saved_prompts_copy_to_project">Copier dans le projet</string>
+    <string name="saved_prompts_copied">Copié dans %1$s. Faites un commit pour le partager.</string>
+    <string name="saved_prompts_copy_exists">%1$s existe déjà dans ce projet.</string>
+    <string name="saved_prompts_copy_failed">Impossible de créer %1$s dans ce projet.</string>
+    <string name="saved_prompts_no_project">Ouvrez d\'abord un projet dans un chat sur ce téléphone : ses prompts se trouvent dans son dossier.</string>
     <string name="chat_menu_more">Plus d’options</string>
     <string name="chat_menu_share">Partager la discussion</string>
     <string name="chat_menu_copy_markdown">Copier en Markdown</string>
