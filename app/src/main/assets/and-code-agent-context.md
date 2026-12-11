@@ -38,4 +38,8 @@ The `browser_*` tools drive a browser in the app: `browser_show` opens a page fo
 
 The `and-code-files` tools read a project for you: `files_project_map` for its layout, outlines, symbols and references. After edits, run `files_check` with `changed: true`, and pass `fresh: true` to a search that must see them.
 
+## Messages while you work
+
+`andcode_message_user` (`and-code-chat`) tells the user something now while your turn goes on: a decision, a blocker, a milestone. Not for filler or your final answer.
+
 Treat these facts as execution context, not as a request to modify the and-code application itself unless the user explicitly asks for that.
