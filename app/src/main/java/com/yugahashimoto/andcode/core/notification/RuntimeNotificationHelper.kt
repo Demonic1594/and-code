@@ -103,10 +103,16 @@ class RuntimeNotificationHelper(private val context: Context) {
         safeNotify(permissionNotificationId(request.id), notification)
     }
 
+    /**
+     * The agent is waiting on an answer. A question with one pick can be answered from the shade
+     * ([QuestionShadeAnswer]): a button per option, a typed answer, or both. [failure] puts it back
+     * after an answer from the shade did not go through, saying why, with its actions still on it.
+     */
     fun notifyQuestion(
         request: QuestionRequest,
         chatTitle: String?,
         runtimeId: String,
+        failure: QuestionAnswerFailure? = null,
     ) {
         if (!canPostNotifications()) return
         val openIntent =
@@ -120,6 +126,17 @@ class RuntimeNotificationHelper(private val context: Context) {
                     ),
             )
         val prompt = request.questions.firstOrNull()?.question?.takeIf(String::isNotBlank)
+        // Answering from the shade would act for whoever holds the phone, past the app lock; with
+        // it on, the notification only opens the (locked) app, as approvals do.
+        val shadePrompt = QuestionShadeAnswer.answerablePrompt(request)?.takeUnless { appLocked() }
+        val layout = shadePrompt?.let(QuestionShadeAnswer::layout)
+        val failureText =
+            when (failure) {
+                QuestionAnswerFailure.NOT_SENT -> text.getString(R.string.notification_question_answer_failed)
+                QuestionAnswerFailure.NOT_AN_OPTION -> text.getString(R.string.notification_question_answer_not_option)
+                null -> null
+            }
+        val notificationId = questionNotificationId(request.id)
         val notification =
             NotificationCompat.Builder(context, AppNotificationChannels.APPROVALS.id)
                 .setSmallIcon(R.drawable.ic_notification)
@@ -127,7 +144,7 @@ class RuntimeNotificationHelper(private val context: Context) {
                     text.getString(R.string.notification_question_title) + " · " +
                         (chatTitle?.takeIf(String::isNotBlank) ?: text.getString(R.string.new_chat)),
                 )
-                .setContentText(prompt ?: text.getString(R.string.notification_question_body))
+                .setContentText(failureText ?: prompt ?: text.getString(R.string.notification_question_body))
                 .setStyle(
                     NotificationCompat.BigTextStyle().bigText(
                         buildString {
@@ -136,16 +153,49 @@ class RuntimeNotificationHelper(private val context: Context) {
                                 append('\n')
                                 append(prompt)
                             }
+                            // Options with no button of their own are listed by number, the way the
+                            // typed answer can name them.
+                            layout?.choices?.forEachIndexed { index, label ->
+                                append('\n')
+                                append(index + 1)
+                                append(". ")
+                                append(label)
+                            }
+                            if (failureText != null) {
+                                append("\n\n")
+                                append(failureText)
+                            }
                         },
                     ),
                 )
                 .setContentIntent(openIntent)
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                // A notice put back after a failed answer should not buzz a second time.
+                .setOnlyAlertOnce(true)
+                .apply {
+                    layout?.buttons?.forEachIndexed { index, label ->
+                        addAction(
+                            0,
+                            label,
+                            NotificationActionReceiver.questionOptionIntent(
+                                context = context,
+                                request = request,
+                                runtimeId = runtimeId,
+                                chatTitle = chatTitle,
+                                answer = label,
+                                requestCode = notificationId + index + 1,
+                            ),
+                        )
+                    }
+                    if (layout?.typed == true) {
+                        addAction(questionAnswerAction(request, runtimeId, chatTitle, layout, notificationId))
+                    }
+                }
                 .lockAware()
                 .build()
 
-        safeNotify(questionNotificationId(request.id), notification)
+        safeNotify(notificationId, notification)
     }
 
     fun notifySessionComplete(
@@ -396,6 +446,29 @@ class RuntimeNotificationHelper(private val context: Context) {
             0,
             text.getString(R.string.notification_reply),
             NotificationActionReceiver.replyIntent(context, sessionId, runtimeId, notificationId),
+        )
+            .addRemoteInput(input)
+            .setAllowGeneratedReplies(false)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+            .build()
+    }
+
+    private fun questionAnswerAction(
+        request: QuestionRequest,
+        runtimeId: String,
+        chatTitle: String?,
+        layout: QuestionShadeLayout,
+        notificationId: Int,
+    ): NotificationCompat.Action {
+        val input =
+            RemoteInput.Builder(NotificationActionReceiver.KEY_REPLY)
+                .setLabel(text.getString(R.string.notification_question_answer_hint))
+                .apply { if (layout.choices.isNotEmpty()) setChoices(layout.choices.toTypedArray<CharSequence>()) }
+                .build()
+        return NotificationCompat.Action.Builder(
+            0,
+            text.getString(R.string.notification_question_answer),
+            NotificationActionReceiver.questionAnswerIntent(context, request, runtimeId, chatTitle, notificationId),
         )
             .addRemoteInput(input)
             .setAllowGeneratedReplies(false)

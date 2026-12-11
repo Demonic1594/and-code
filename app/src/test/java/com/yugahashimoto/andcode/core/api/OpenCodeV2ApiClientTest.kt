@@ -950,6 +950,50 @@ class OpenCodeV2ApiClientTest {
             assertEquals("location%5Bdirectory%5D=%2Fwork", server.takeRequest().path!!.substringAfter("?"))
         }
 
+    @Test
+    fun `worktrees are made, listed and removed for the folder's project`() =
+        runBlocking {
+            server.enqueue(json(REPO_LOCATION))
+            server.enqueue(json("""{"data":{"directory":"/data/wt/fix-ab12","branch":"opencode/fix-ab12"}}"""))
+            server.enqueue(json("""{"data":[{"directory":"/data/wt/fix-ab12","strategy":"git"}]}"""))
+            server.enqueue(json(REPO_LOCATION))
+            server.enqueue(noContent())
+            val client = client()
+
+            val worktree = client.createWorktree("/repo", "fix-ab12")
+            val listed = client.worktrees(OpenCodeProject(id = "prj_1", worktree = "/repo"))
+            client.removeWorktree("/repo", "/data/wt/fix-ab12")
+
+            assertEquals(OpenCodeWorktree("/data/wt/fix-ab12", "fix-ab12", "opencode/fix-ab12"), worktree)
+            assertEquals(listOf("/data/wt/fix-ab12"), listed)
+            assertEquals("location%5Bdirectory%5D=%2Frepo", server.takeRequest().path!!.substringAfter("?"))
+            val create = server.takeRequest()
+            assertEquals("POST", create.method)
+            assertEquals("/api/worktree", create.path)
+            val createBody = Json.parseToJsonElement(create.body.readUtf8()).jsonObject
+            assertEquals("prj_1", createBody.str("projectID"))
+            assertEquals("fix-ab12", createBody.str("name"))
+            assertEquals("/api/worktree?projectID=prj_1", server.takeRequest().path)
+            server.takeRequest()
+            val remove = server.takeRequest()
+            assertEquals("DELETE", remove.method)
+            val removeBody = Json.parseToJsonElement(remove.body.readUtf8()).jsonObject
+            assertEquals("prj_1", removeBody.str("projectID"))
+            assertEquals("/data/wt/fix-ab12", removeBody.str("directory"))
+            assertEquals("false", removeBody.str("force"))
+        }
+
+    @Test
+    fun `a folder outside any project gets no worktree`() =
+        runBlocking {
+            server.enqueue(json("""{"location":{"directory":"/notes"},"data":{"directory":"/notes"}}"""))
+
+            val result = runCatching { client().createWorktree("/notes", "fix-ab12") }
+
+            assertTrue(result.isFailure)
+            assertEquals(1, server.requestCount)
+        }
+
     // ---- files, vcs ----
 
     @Test
@@ -1248,6 +1292,10 @@ class OpenCodeV2ApiClientTest {
         val PROJECT_LIST = """[{"id":"global","worktree":"/work","canonical":"/work"}]"""
 
         val LOCATION = """{"location":{"directory":"/work"},"data":{"directory":"/work","project":{"id":"global","canonical":"/work"}}}"""
+
+        const val REPO_LOCATION =
+            """{"location":{"directory":"/repo"},""" +
+                """"data":{"directory":"/repo","project":{"id":"prj_1","canonical":"/repo"}}}"""
 
         val VCS_INFO = """{"data":{"provider":"git","branch":{"current":"master"}}}"""
 

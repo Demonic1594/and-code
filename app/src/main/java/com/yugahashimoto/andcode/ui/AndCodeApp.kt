@@ -101,6 +101,7 @@ import com.yugahashimoto.andcode.feature.settings.ProjectPromptsState
 import com.yugahashimoto.andcode.feature.settings.SettingsViewModel
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordService
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordSettingsPolicy
+import com.yugahashimoto.andcode.feature.workspace.ServerChatWorktrees
 import com.yugahashimoto.andcode.feature.workspace.WorkspaceViewModel
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.RuntimeState
@@ -333,9 +334,14 @@ fun AndCodeApp(
                                 selectedRuntime?.kind == BackendKind.LOCAL &&
                                     selectedRuntime?.capabilities?.checkpoints != true
                             },
-                        // The app runs git in the guest, so only a chat on this device can start in
-                        // its own worktree.
-                        worktrees = app.chatWorktrees.takeIf { selectedRuntime?.kind == BackendKind.LOCAL },
+                        // The app runs git in the guest for a chat on this device; a remote OpenCode
+                        // server makes the worktree through its own API instead.
+                        worktrees =
+                            when (selectedRuntime?.kind) {
+                                BackendKind.LOCAL -> app.chatWorktrees
+                                BackendKind.REMOTE -> selectedRuntime?.let(::ServerChatWorktrees)
+                                null -> null
+                            },
                         // Read from the application, not this screen's activity, which the view
                         // model outlives; in the language the app is set to at the time.
                         worktreeFailedMessage = { reason -> AppLanguage.current(app).getString(R.string.chat_worktree_failed, reason) },
@@ -399,6 +405,7 @@ fun AndCodeApp(
                         draftRepo = DraftRepository(context.applicationContext),
                         monitorConnectionQuality = true,
                         resolvedPermissionFlow = app.activityRepository.resolvedPermissions,
+                        resolvedQuestionFlow = app.activityRepository.resolvedQuestions,
                         pullRequestStatuses = app.pullRequestStatusRepository,
                         monitorStalls = true,
                         // Every activity event updates this state, so only real transitions of the
