@@ -128,6 +128,7 @@ internal fun ChatComposer(
     ultracodeEnabled: Boolean = false,
     worktreeAvailable: Boolean = false,
     worktreeEnabled: Boolean = false,
+    worktreeOnServer: Boolean = false,
     onToggleWorktree: (Boolean) -> Unit = {},
     onToggleUltracode: (Boolean) -> Unit = {},
     attachments: List<PromptAttachment>,
@@ -622,6 +623,7 @@ internal fun ChatComposer(
                 ultracodeEnabled = ultracodeEnabled,
                 worktreeAvailable = worktreeAvailable,
                 worktreeEnabled = worktreeEnabled,
+                worktreeOnServer = worktreeOnServer,
             )
         if (showRunSettings) {
             RunSettingsSheet(

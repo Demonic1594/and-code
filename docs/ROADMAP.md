@@ -43,8 +43,6 @@ Update this file in the same PR that starts, finishes or drops an item.
 - Codex's usage figure and compact action, read from its app-server (harness plan, item 6).
 - From the landscape doc: saved prompts kept as files in the
   repository, best-of-N attempts, E2E relay pairing and spec-driven templates.
-- Worktrees for chats on a remote OpenCode server, through OpenCode's own worktree API (the app has
-  no shell there to run git with).
 - Extend "approve from notification" beyond the cases it covers today.
 - A per-model memory of the thinking level.
 - Side questions (`/btw`) for OpenCode. It has no fork that leaves nothing behind: a forked session
@@ -84,6 +82,7 @@ Update this file in the same PR that starts, finishes or drops an item.
   #141, #144, #150, #151).
 - WebView renderer crashes recovered in the artifact preview and the Guest Browser (#138).
 - Worktree per chat for agents on this device.
+- Worktree per chat on a remote OpenCode server, through the server's own worktree API.
 - Side questions (`/btw`) for Claude Code (#154) and Codex (#155).
 - `ChatViewModel.kt` split into its pieces with no change in behaviour, from 3,985 lines to 1,719
   (`2026-11-14-chat-viewmodel-split.md`; the first half, then #156, #158 to #162 and #164 to #166).

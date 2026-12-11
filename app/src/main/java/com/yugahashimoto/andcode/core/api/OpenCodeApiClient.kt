@@ -233,6 +233,31 @@ class OpenCodeApiClient(
 
     override suspend fun pathInfo(directory: String?): OpenCodePathInfo = get("path", query("directory" to directory))
 
+    /** `POST /experimental/worktree`, scoped to the project by `directory`; the server picks the folder. */
+    override suspend fun createWorktree(
+        directory: String,
+        name: String,
+    ): OpenCodeWorktree =
+        post(
+            "experimental/worktree",
+            buildJsonObject { put("name", name) },
+            query("directory" to directory),
+        )
+
+    /** `DELETE /experimental/worktree`, which removes the folder and deletes its branch. */
+    override suspend fun removeWorktree(
+        directory: String,
+        worktree: String,
+    ) {
+        val removed: Boolean =
+            deleteWithBody(
+                "experimental/worktree",
+                buildJsonObject { put("directory", worktree) },
+                query("directory" to directory),
+            )
+        check(removed) { "OpenCode did not remove the worktree" }
+    }
+
     override suspend fun files(
         directory: String,
         path: String,
@@ -751,6 +776,19 @@ class OpenCodeApiClient(
             val request =
                 requestBuilder(path, queryParameters)
                     .delete()
+                    .build()
+            execute(request) { stream -> json.decodeFromStream<T>(stream) }
+        }
+
+    private suspend inline fun <reified T> deleteWithBody(
+        path: String,
+        body: JsonObject,
+        queryParameters: List<Pair<String, String>> = emptyList(),
+    ): T =
+        withContext(Dispatchers.IO) {
+            val request =
+                requestBuilder(path, queryParameters)
+                    .delete(body.toString().toRequestBody(JSON_MEDIA_TYPE))
                     .build()
             execute(request) { stream -> json.decodeFromStream<T>(stream) }
         }

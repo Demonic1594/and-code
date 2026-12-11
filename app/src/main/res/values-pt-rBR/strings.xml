@@ -2038,6 +2038,7 @@
     <string name="run_settings_ultracode_description">O Claude planeja o trabalho e o executa com vários agentes. É mais minucioso, mas mais lento e esgota seus limites mais rápido. Vale a partir da sua próxima mensagem; um comando de barra ou uma habilidade enviados em seguida ainda usam a configuração anterior.</string>
     <string name="run_settings_worktree">Worktree próprio</string>
     <string name="run_settings_worktree_description">Inicia este chat em uma cópia do projeto, em uma branch própria (andcode/…), para que ele nunca mexa nos arquivos de outros chats. Excluir o chat remove a cópia se não houver nada sem commit nela.</string>
+    <string name="run_settings_worktree_server_description">Inicia este chat em uma cópia do projeto, em uma branch própria, criada pelo servidor OpenCode, que escolhe o nome e o local, para que ele nunca mexa nos arquivos de outros chats. Excluir o chat remove a cópia se não houver nada sem commit ou sem merge nela.</string>
     <string name="chat_retry_attempt_of">Tentando de novo automaticamente · tentativa %1$d de %2$d</string>
     <string name="chat_retry_reason_rate_limited">O provedor do modelo está limitando a taxa desta conta.</string>
     <string name="chat_retry_reason_overloaded">O modelo está sobrecarregado.</string>
