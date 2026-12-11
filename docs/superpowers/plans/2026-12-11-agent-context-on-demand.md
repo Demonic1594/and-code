@@ -62,7 +62,8 @@ The file keeps what costs most when missed, and stays a summary:
 The `andcode-run` hard rules stay a section of their own under a `## ` heading that names
 `andcode-run`: `runSectionOf` cuts that section out of the bundled file, and
 `GuestRunInstructions.add` (`RunInstructions.kt`) appends it to an instructions file the user has
-taken over. It keeps working, and appends the shorter section that points at the skill.
+taken over. It keeps working, and appends the shorter section, which names the `andcode-run`
+skill in its opening line.
 
 What the parts kept word for word measure today: the runtime facts about 1,050 characters, the
 `andcode-run` rules 1,100, the artifact rules 900, the closing sentence 140; about 3,200 before the
@@ -140,9 +141,10 @@ A skill AndCode no longer ships is removed only while it is still as AndCode wro
 3. **Move the content.** Rewrite `and-code-agent-context.md` to the summary, move the detail into
    the three skills, and lower the budget to 4,500. `AgentContextAssetTest`'s hard-rule checks stay
    on the always-loaded file, except `andcode-run stop`, which moves to a check on the
-   `andcode-run` skill (the summary keeps `list` and `logs` in its verify rule). Update
-   `RunInstructionsTest` for the shorter run section, which still ends before the artifacts one. A
-   new test checks that every skill named in the summary is bundled.
+   `andcode-run` skill (the summary keeps `list` and `logs` in its verify rule).
+   `RunInstructionsTest` needs no change: the shorter run section still starts with its heading
+   and ends before the artifacts one. A new test checks that every skill named in the summary is
+   bundled.
 4. **The open PRs.** When #172 to #182 are taken over, each gets a summary line, plus a skill of its
    own where it has more to say than a line. Lines that belong to one group are merged, and the
    budget is looked at again then.
@@ -151,8 +153,11 @@ A skill AndCode no longer ships is removed only while it is still as AndCode wro
 
 For each agent: it lists the three skills, loads `andcode-run` when asked to start a dev server,
 and still refuses `nohup` with the skill not loaded. For Antigravity, which folder its version
-reads, in its own rootfs. A user edit to a skill survives an app update, and so does a user's
-instructions file with the run section appended.
+reads, in its own rootfs, and whether it also reads `~/.agents/skills` there (it would then list
+each skill twice). A user edit to a skill survives an app update, and so does a user's
+instructions file with the run section appended. The app's own skill lists (Claude Code's command
+catalog, OpenCode's skills) now show the three `andcode-*` skills: expected, but visible to the
+user.
 
 ## Not doing
 

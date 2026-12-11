@@ -11,6 +11,10 @@ internal const val AGENT_SKILLS_ASSET_DIR = "agent-skills"
  * Where each agent looks for the user's own skills, one `<name>/SKILL.md` per skill. An agent
  * reads only a skill's name and description up front and the rest when a task needs it, which is
  * what keeps the always-loaded agent context short.
+ *
+ * When a folder here changes, keep the old one in [isManagedSkillPath] as a legacy folder (never
+ * written to): otherwise its sidecar rows are dropped on read, and the copies AndCode left there
+ * are never removed.
  */
 private val AGENT_SKILL_FOLDERS =
     listOf(

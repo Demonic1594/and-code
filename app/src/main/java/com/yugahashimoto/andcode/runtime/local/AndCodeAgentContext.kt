@@ -75,8 +75,9 @@ internal fun composeAgentContext(
  * -- once the file diverges from that (the user edited it, or created it themselves), it is left
  * alone from then on, even as the bundled blurb or skill changes in later app updates. A skill an
  * earlier version installed and this one no longer ships is removed the same way: only while it
- * still holds what we wrote (see [removeUnshippedSkills]). Null [skills] means they could not be
- * read, and every skill is then left as it is.
+ * still holds what we wrote (see [removeUnshippedSkills]). Null [skills], the default, means they
+ * were not read (or could not be), and every skill is then left as it is; an empty list means this
+ * version ships none, and removes those an earlier one installed.
  *
  * Every path this function touches lives inside the PRoot guest filesystem, which an agent can
  * write arbitrary content into -- including replacing one of these paths (or a parent directory)
@@ -114,7 +115,7 @@ internal fun installAndCodeAgentContext(
     rootfs: File,
     agentContext: ByteArray,
     userInstructions: String = "",
-    skills: List<BundledSkill>? = emptyList(),
+    skills: List<BundledSkill>? = null,
 ) {
     val composedContext = composeAgentContext(agentContext, userInstructions)
 

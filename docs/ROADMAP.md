@@ -26,7 +26,7 @@ Update this file in the same PR that starts, finishes or drops an item.
 
 2. **Agent context: a short summary always, the details on demand** (steps 1 to 3 done:
    `docs/superpowers/plans/2026-12-11-agent-context-on-demand.md`).
-   `and-code-agent-context.md`, loaded into every turn, is down to about 3,200 characters (budget
+   `and-code-agent-context.md`, loaded into every turn, is down to about 3,400 characters (budget
    4,500 in `AgentContextAssetTest`): the hard rules and a line per tool group. The how-to detail is
    in the Agent Skills `andcode-run`, `andcode-artifacts` and `andcode-browser`, installed into
    `~/.claude/skills` (Claude Code, OpenCode), `~/.agents/skills` (Codex, OpenCode) and

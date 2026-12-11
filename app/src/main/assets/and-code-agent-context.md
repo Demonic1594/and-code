@@ -12,12 +12,12 @@ AndCode guides: the skills `andcode-run`, `andcode-artifacts` and `andcode-brows
 
 ## Servers and other long-running commands: use `andcode-run`
 
-A process you start in the background from your shell dies when the phone sleeps; `andcode-run` hands it to the app, which keeps it running and shows it to the user.
+A process you start in the background from your shell dies when the phone sleeps; `andcode-run` hands it to the app, which keeps it running and shows it to the user. The `andcode-run` skill has every command and what each failure means.
 
 - ALWAYS start dev servers, watchers, and anything else meant to keep running with `andcode-run start NAME [--port PORT] -- COMMAND...`.
 - NEVER start them with `nohup`, a trailing `&`, `disown`, `setsid`, `screen` or `tmux`.
 - Bind servers to 127.0.0.1 (localhost) unless the user asks for more.
-- VERIFY before telling the user it works: `andcode-run list` shows it `running`, and a web server answers `curl -sI http://localhost:PORT`. If not, read `andcode-run logs NAME` and fix the cause.
+- VERIFY before telling the user it works: `andcode-run list` shows it `running`; for a web server, `curl -sI http://localhost:PORT` answers; for a watcher or other process, its log shows it is ready. If not, read `andcode-run logs NAME` and fix the cause.
 - If `andcode-run` refuses or fails, tell the user what it said; do not work around it.
 - Short commands that finish on their own (builds, tests, installs) run normally in your shell.
 
@@ -28,7 +28,7 @@ AndCode previews HTML, SVG, Markdown and image files you write, as artifacts the
 - When the user asks for something visual (a page, a game, a chart, a diagram, a report), write it to one of those file types.
 - Make an HTML artifact a SINGLE self-contained file: CSS in `<style>`, JavaScript in `<script>`, images as inline SVG or `data:` URLs.
 - NEVER reference `./style.css`, `app.js` or any other local file from an artifact: nothing but the file itself loads.
-- After writing the file, give the user its path so they can open it from the chat.
+- After writing the file, give the user its path so they can open it from the chat. Do not claim it renders without having written the file.
 
 ## Browser
 
