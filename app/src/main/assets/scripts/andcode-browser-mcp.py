@@ -838,7 +838,11 @@ def _visible_opened(state: dict | None, request_id: str, url: str) -> str:
             "browser_status to see when it is there."
         )
     # The app opens the Guest Browser just after it answers: wait for it, so the next tool finds its page.
-    _await_state(lambda s: bool(s.get("guestBrowserOpen") or s.get("visibleTargetId")), VISIBLE_READY_TIMEOUT)
+    if _await_state(lambda s: bool(s.get("guestBrowserOpen") or s.get("visibleTargetId")), VISIBLE_READY_TIMEOUT) is None:
+        return (
+            f"the app took the request to open {url}, but the Guest Browser is not open yet (the app may be locked, "
+            "or the user just left it); it opens when they are back in the app. Call browser_status to see when it is there."
+        )
     return f"opened {url} in the Guest Browser on the user's screen"
 
 

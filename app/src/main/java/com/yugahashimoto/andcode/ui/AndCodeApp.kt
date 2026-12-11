@@ -864,10 +864,21 @@ fun AndCodeApp(
         }
     }
 
+    // A page the agent opened off screen while the user was away goes to the Guest Browser as it is once
+    // this screen is up again (started, and past the app lock): handed over here, where it is shown at
+    // once, and never while no screen could take it. A state, so no other request can take its place.
+    // Before the requests below, so a View or handoff asked for in the same moment is the one shown.
+    val agentBrowserState by app.agentBrowser.state.collectAsStateWithLifecycle()
+    val offScreenWaiting = agentBrowserState.offScreen != null
+    LaunchedEffect(offScreenWaiting) {
+        if (!offScreenWaiting) return@LaunchedEffect
+        app.agentBrowser.showOffScreenPage()
+        showAgentPage()
+    }
+
     // An in-guest agent asked for something on the user's screen: the Guest Browser at an address or
     // with the hidden page it was working in, a page of this device pinned in the chat, or a handoff.
-    // The app reads its commands (HiddenAgentBrowser) and holds these until the app is on screen; a page
-    // the agent opened off screen while the user was away is handed over already, and only shown here.
+    // The app reads its commands (HiddenAgentBrowser) and holds these until the app is on screen.
     // Taken only while the app is on screen: a request read in the background waits here for the user.
     val agentBrowserRequest by app.agentBrowser.visibleRequests.collectAsStateWithLifecycle()
     LaunchedEffect(agentBrowserRequest) {
@@ -881,7 +892,6 @@ fun AndCodeApp(
                 navController.navigate(guestBrowserRoute(request.url)) { launchSingleTop = true }
             }
             VisibleBrowserRequest.ShowHiddenPage -> viewAgentPage()
-            VisibleBrowserRequest.ShowHandedOverPage -> showAgentPage()
             is VisibleBrowserRequest.Preview -> showPreview(PreviewTarget.Url(request.url))
             is VisibleBrowserRequest.Handoff -> {
                 // A handoff in the hidden browser first brings its page on screen, as View does; one in
@@ -899,7 +909,6 @@ fun AndCodeApp(
         app.agentBrowser.onChatChanged(agentBrowserChat, chatState.sessionId)
         agentBrowserChat = chatState.sessionId
     }
-    val agentBrowserState by app.agentBrowser.state.collectAsState()
     val agentBrowsingHost = agentBrowserState.browsingNotice(foreground = true)?.host
     val agentBrowsing =
         remember(agentBrowsingHost) {

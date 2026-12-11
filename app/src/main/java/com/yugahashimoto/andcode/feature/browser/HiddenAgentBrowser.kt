@@ -49,12 +49,6 @@ internal sealed interface VisibleBrowserRequest {
     /** Show the hidden page in the Guest Browser, as the notice's View does. */
     data object ShowHiddenPage : VisibleBrowserRequest
 
-    /**
-     * Show the page handed over already ([HiddenAgentBrowser.handedOver]) in the Guest Browser: one the
-     * agent opened off screen while the app was in the background, now that the user is back.
-     */
-    data object ShowHandedOverPage : VisibleBrowserRequest
-
     /** Pin [url], a page on this device, in the conversation (browser_preview). */
     data class Preview(
         val url: String,
@@ -142,7 +136,7 @@ internal class HiddenAgentBrowser(
     /**
      * The visible browser's page an agent opened while the app was in the background (a visible open
      * with nobody there to see it): built like the hidden page and driven as the visible browser, off
-     * screen until the user is back and it is handed over ([showOffScreenPage]).
+     * screen until the app's screen is showing again and takes it ([showOffScreenPage]).
      */
     private var offScreen: PageHolder? = null
 
@@ -196,10 +190,7 @@ internal class HiddenAgentBrowser(
             }
         }
         launch(Dispatchers.Main) {
-            foreground.collect { onScreen ->
-                mutableState.update { it.copy(appOnScreen = onScreen) }
-                if (onScreen) showOffScreenPage()
-            }
+            foreground.collect { onScreen -> mutableState.update { it.copy(appOnScreen = onScreen) } }
         }
         launch(Dispatchers.Main) { runtime.distinctUntilChanged().drop(1).collect { endChat() } }
         watchBrowserCommands(
@@ -212,18 +203,24 @@ internal class HiddenAgentBrowser(
     /**
      * A preview or a handoff is only for someone looking at the app: it waits in its file until the app
      * is on screen. An open does not: with the app in the background, a visible one opens off screen
-     * ([openOffScreen]), so the agent can go on working until the user is back.
+     * ([openOffScreen]), so the agent can go on working until the user is back. With agent control off
+     * there is no such page, and a visible open waits in its file as before, where it goes stale.
      */
     private fun canActOnNow(command: BrowserCommand): Boolean =
         when (command) {
-            is BrowserCommand.Close, is BrowserCommand.Open -> true
+            is BrowserCommand.Close -> true
+            is BrowserCommand.Open -> command.mode == BrowserMode.HIDDEN || foreground.value || agentControl.value
             is BrowserCommand.Preview, is BrowserCommand.Handoff -> foreground.value
         }
 
     private suspend fun handle(command: BrowserCommand) {
         when (command) {
             is BrowserCommand.Close ->
-                if (page != null) close(HiddenBrowserEnd.CLOSED_BY_AGENT, command.requestId) else answer(command.requestId)
+                if (page != null) {
+                    close(HiddenBrowserEnd.CLOSED_BY_AGENT, command.requestId)
+                } else {
+                    mutableState.update { it.hiddenEnded(HiddenBrowserEnd.CLOSED_BY_AGENT, command.requestId) }
+                }
             is BrowserCommand.Preview -> mutableVisibleRequests.value = VisibleBrowserRequest.Preview(command.url)
             is BrowserCommand.Handoff ->
                 mutableVisibleRequests.value =
@@ -231,7 +228,9 @@ internal class HiddenAgentBrowser(
             is BrowserCommand.Open ->
                 when {
                     command.mode == BrowserMode.HIDDEN -> openHidden(command.url.orEmpty(), command.requestId)
-                    !foreground.value -> openOffScreen(command)
+                    // Also while a page opened off screen still waits for the app's screen (the app locked):
+                    // that page is the visible browser until then.
+                    !foreground.value || offScreen != null -> openOffScreen(command)
                     command.url == null -> {
                         // Handed over as it is: the Guest Browser takes the page when it opens (handOver).
                         mutableState.update { it.copy(lastRequestId = command.requestId) }
@@ -249,8 +248,6 @@ internal class HiddenAgentBrowser(
 
     /** Whether the hidden page open now is the one [ownHidden] names, the asking agent's own. */
     private fun owns(ownHidden: String?): Boolean = page != null && ownHidden != null && state.value.hidden?.requestId == ownHidden
-
-    private fun answer(requestId: String) = mutableState.update { it.hiddenEnded(HiddenBrowserEnd.CLOSED_BY_AGENT, requestId) }
 
     private suspend fun openHidden(
         url: String,
@@ -347,8 +344,6 @@ internal class HiddenAgentBrowser(
                 }
                 target.view.loadUrl(url)
                 mutableState.update { it.openedOffScreen(requestId, url, target.targetId.orEmpty()) }
-                // The user may have come back while it was being found.
-                if (foreground.value) showOffScreenPage()
             }
         }
     }
@@ -366,8 +361,9 @@ internal class HiddenAgentBrowser(
                 throw cancelled
             }
         if (targetId == null) Log.w(TAG, "The off-screen page could not be found among the DevTools targets")
-        // Agent control may have gone off while it was being found.
-        if (targetId == null || !agentControl.value) {
+        // Agent control may have gone off while it was being found, or its renderer died (the view is
+        // discarded already, and nothing else held it to let go of its hold on the socket).
+        if (targetId == null || !agentControl.value || created.view.getTag(R.id.webview_discarded) == true) {
             created.discard()
             return null
         }
@@ -378,18 +374,15 @@ internal class HiddenAgentBrowser(
 
     /**
      * The user is back: the page opened off screen goes to the Guest Browser as it is, the same WebView,
-     * as View hands over the hidden page, and the app shows it ([VisibleBrowserRequest.ShowHandedOverPage]).
+     * as View hands over the hidden page. Called by the app's screen as it shows the Guest Browser, so
+     * the page is handed over only when a screen is there to take it (not while the app is locked, say);
+     * until then it stays the agent's visible browser, off screen ([AgentBrowserState.offScreen]).
      */
-    private fun showOffScreenPage() {
+    fun showOffScreenPage() {
         val waiting = offScreen ?: return
         offScreen = null
-        val handoff = AgentPageHandoff(waiting.view, waiting.bridge, waiting.targetId, waiting.context)
-        // The socket stays held until the Guest Browser holds it for itself (shown) or lets the page go.
-        debuggingHolds += handoff
-        handedOver = handoff
+        handOverPage(waiting)
         mutableState.update { it.offScreenShown() }
-        mutableHandovers.update { it + 1 }
-        mutableVisibleRequests.value = VisibleBrowserRequest.ShowHandedOverPage
     }
 
     /** The marker page's DevTools target, polled for a few seconds while it loads; null if it never shows. */
@@ -440,11 +433,25 @@ internal class HiddenAgentBrowser(
         val current = page ?: return
         page = null
         mutableVisibleRequests.update { if (it == VisibleBrowserRequest.ShowHiddenPage) null else it }
-        val handoff = AgentPageHandoff(current.view, current.bridge, current.targetId, current.context)
+        handOverPage(current)
+        mutableState.update { it.viewed() }
+    }
+
+    /** Makes [holder]'s page the one the Guest Browser's agent page shows next ([handedOver]). */
+    private fun handOverPage(holder: PageHolder) {
+        // One handed over before and in no screen yet never will be: the screen takes the newest page. It
+        // goes, with its hold on the socket, instead of running on unseen (two pages handed over at once).
+        handedOver?.takeIf { it in debuggingHolds && it.view.parent == null }?.let { unseen ->
+            releaseDebugging(unseen)
+            runCatching { unseen.bridge.detach() }
+            unseen.view.setTag(R.id.webview_discarded, true)
+            unseen.view.stopLoading()
+            unseen.view.destroy()
+        }
+        val handoff = AgentPageHandoff(holder.view, holder.bridge, holder.targetId, holder.context)
         // The socket stays held until the Guest Browser holds it for itself (shown) or lets the page go.
         debuggingHolds += handoff
         handedOver = handoff
-        mutableState.update { it.viewed() }
         mutableHandovers.update { it + 1 }
     }
 

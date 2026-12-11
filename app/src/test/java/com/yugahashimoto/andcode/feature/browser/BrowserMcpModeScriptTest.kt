@@ -324,6 +324,9 @@ class BrowserMcpModeScriptTest {
                 show = {"url": "https://example.com/a"}
                 m.read_state = lambda: {"mode": "visible", "lastRequestId": "r1", "guestBrowserOpen": True, "appOnScreen": True}
                 print(m.tool_show(show))
+                # Answered, but no Guest Browser shows yet (the app locked): not "on the user's screen".
+                m.read_state = lambda: {"mode": "visible", "lastRequestId": "r1", "guestBrowserOpen": False, "appOnScreen": True}
+                print(m.tool_show(show).startswith("the app took the request to open https://example.com/a, but the Guest Browser"))
                 m.read_state = lambda: {
                     "mode": "visible", "lastRequestId": "r1", "appOnScreen": False, "visibleTargetId": "OFF",
                     "offScreen": {"url": "https://example.com/a", "title": "", "targetId": "OFF", "requestId": "r1"},
@@ -344,7 +347,7 @@ class BrowserMcpModeScriptTest {
             )
 
         assertEquals(
-            listOf("opened https://example.com/a in the Guest Browser on the user's screen", "True", "True", "True", "True"),
+            listOf("opened https://example.com/a in the Guest Browser on the user's screen", "True", "True", "True", "True", "True"),
             answers.lines(),
         )
         assertEquals(
