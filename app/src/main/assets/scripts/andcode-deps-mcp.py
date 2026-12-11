@@ -489,7 +489,12 @@ def _load_json(path):
 def _github_repo(url):
     if not url or not isinstance(url, str):
         return None
-    match = re.search(r"github\.com[/:]([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+?)(?:\.git)?(?:[/#?].*)?$", url.strip())
+    # The host must be github.com itself, not a path or another host that merely contains it.
+    match = re.match(
+        r"(?:(?:scm:git:)?(?:git\+)?(?:https?|git|ssh)://(?:[^@/]+@)?(?:www\.)?github\.com[/:]|git@github\.com:)"
+        r"([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+?)(?:\.git)?(?:[/#?].*)?$",
+        url.strip(),
+    )
     return (match.group(1), match.group(2)) if match else None
 
 
@@ -576,7 +581,7 @@ def info_maven(name, used):
         versions = re.findall(r"<version>\s*([^<\s]+)\s*</version>", xml)
         latest, pre = _newest(versions, "maven")
         out = {"latest": latest, "pre": pre, "base": base, "page": f"https://central.sonatype.com/artifact/{group}/{artifact}"}
-        if "dl.google.com" in base:
+        if urllib.parse.urlsplit(base).hostname == "dl.google.com":
             out["page"] = f"https://maven.google.com/web/index.html#{group}:{artifact}"
         if used and versions and used not in versions:
             out["unknown_used"] = True
@@ -626,8 +631,9 @@ def info_go(name, used):
     latest = latest or latest_meta.get("Version")
     out = {"latest": latest, "pre": pre, "page": f"https://pkg.go.dev/{name}", "docs": f"https://pkg.go.dev/{name}@{used or latest}"}
     origin = latest_meta.get("Origin") or {}
-    out["repo"] = origin.get("URL") or (f"https://{name}" if name.startswith("github.com/") else None)
-    subdir = origin.get("Subdir") or ("/".join(name.split("/")[3:]) if name.startswith("github.com/") else "")
+    on_github = name.split("/", 1)[0] == "github.com"
+    out["repo"] = origin.get("URL") or (f"https://{name}" if on_github else None)
+    subdir = origin.get("Subdir") or ("/".join(name.split("/")[3:]) if on_github else "")
     out["repo_dir"] = re.sub(r"/v\d+$", "", subdir) if subdir else None
     out["git_ref"] = (f"{out['repo_dir']}/{used or latest}" if out["repo_dir"] else (used or latest))
     return out

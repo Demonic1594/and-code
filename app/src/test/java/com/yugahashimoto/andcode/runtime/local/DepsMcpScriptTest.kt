@@ -281,6 +281,18 @@ class DepsMcpScriptTest {
     }
 
     @Test
+    fun `only github dot com itself counts as a GitHub repository`() {
+        assertEquals(
+            """[["lodash", "lodash"], ["square", "okhttp"], ["serde-rs", "serde"], null, null]""",
+            python(
+                "print(json.dumps([m._github_repo(u) for u in ['git+https://github.com/lodash/lodash.git', " +
+                    "'scm:git:https://github.com/square/okhttp.git', 'git@github.com:serde-rs/serde.git', " +
+                    "'https://evil.example/github.com/a/b', 'https://notgithub.com/a/b']]))",
+            ),
+        )
+    }
+
+    @Test
     fun `reStructuredText and setext headings become sections`() {
         val rst = "Title\\n=====\\n\\nIntro.\\n\\nUsage\\n-----\\n\\nCall it."
         assertEquals(
