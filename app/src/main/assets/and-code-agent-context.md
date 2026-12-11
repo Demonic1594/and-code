@@ -27,6 +27,7 @@ Commands:
 - `andcode-run list`: every process, its status, URL and uptime.
 - `andcode-run logs NAME [--chars N]`: the end of its output.
 - `andcode-run stop NAME`, `andcode-run restart NAME`.
+- If you have the `run_start`/`run_logs`/`run_list`/`run_stop` tools, use them instead: the same processes, plus readiness waits and log cursors.
 
 Examples:
 ```
@@ -34,10 +35,6 @@ cd /workspace/my-app
 andcode-run start web --port 5173 -- npm run dev -- --host 127.0.0.1 --port 5173
 andcode-run list
 curl -sI http://localhost:5173 | head -1
-
-andcode-run start site --port 8000 -- python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
-andcode-run logs site
-andcode-run stop site
 ```
 
 Failures and what to do:
