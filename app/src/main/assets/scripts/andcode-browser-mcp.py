@@ -51,6 +51,10 @@ HIDDEN_MARKER_PREFIX = "about:blank#andcode-hidden-browser-"
 MODES = ("visible", "hidden")
 # How long browser_show waits for the app to open the hidden browser: it reads requests every second.
 HIDDEN_OPEN_TIMEOUT = 20.0
+# The same for the visible browser: on screen it answers at once, away from the app it builds a page first.
+VISIBLE_OPEN_TIMEOUT = 20.0
+# Once the app has opened the Guest Browser on screen, how long browser_show waits for its page to be there.
+VISIBLE_READY_TIMEOUT = 5.0
 CLOSE_TIMEOUT = 5.0
 # Logged to the page console before each action; the app shows "An agent is controlling this page".
 AGENT_ACTIVITY_MARKER = "andcode:agent-control"
@@ -82,9 +86,25 @@ AMBIGUOUS = (
     "Wait a moment and retry, or close the other page."
 )
 VISIBLE_NOT_OPEN = (
-    "The Guest Browser is not open on the user's screen. Call browser_show with a URL to open it there, or "
-    'with mode "hidden" to browse without taking their screen.'
+    "The Guest Browser is not open on the user's screen. Call browser_show with a URL to open it there (with "
+    "the user away from the app, it opens off screen and you can go on working), or with mode \"hidden\" to "
+    "browse without taking their screen."
 )
+# The user is away: the visible browser's page opened off screen (offScreen in the app's status).
+OFF_SCREEN = (
+    "The user is not in the app right now, so the page opened off screen: the other browser_* tools act on it "
+    "now, and it moves onto the user's screen as it is when they come back (they got a notification)."
+)
+# The app is in front but shows nothing yet (its lock screen, say), and the page waits off screen for it.
+OFF_SCREEN_APP_LOCKED = (
+    "The app is open but not showing its screens yet (it may be locked), so the page waits off screen: the "
+    "other browser_* tools act on it now, and it moves onto the user's screen as it is once the app shows it."
+)
+
+
+def _off_screen_note(state: dict) -> str:
+    """Why the visible browser's page is off screen, by whether the user is in the app."""
+    return OFF_SCREEN_APP_LOCKED if state.get("appOnScreen") else OFF_SCREEN
 HIDDEN_REOPEN = ' Call browser_show with mode "hidden" and a URL to open a new one.'
 HIDDEN_STARTING = "The hidden browser is still starting; retry in a moment."
 # Android ended the hidden page's renderer; the app tears it down and brings nothing back on its own.
@@ -719,16 +739,29 @@ def _write_command(command: dict) -> str:
     return request_id
 
 
-def _await_answer(request_id: str, timeout: float) -> dict | None:
-    """The app's status once it has answered [request_id], or None if it has not within [timeout] seconds."""
+def _await_state(test, timeout: float) -> dict | None:
+    """The app's status once [test] holds for it, or None if it does not within [timeout] seconds."""
     deadline = time.monotonic() + timeout
     while True:
         state = read_state()
-        if state is not None and state.get("lastRequestId") == request_id:
+        if state is not None and test(state):
             return state
         if time.monotonic() >= deadline:
             return None
         time.sleep(0.25)
+
+
+def _await_answer(request_id: str, timeout: float) -> dict | None:
+    """The app's status once it has answered [request_id], or None if it has not within [timeout] seconds."""
+    return _await_state(lambda state: state.get("lastRequestId") == request_id, timeout)
+
+
+def _off_screen_page(state: dict | None, request_id: str) -> dict | None:
+    """The page the app opened off screen for [request_id], with the user away, or None."""
+    page = state.get("offScreen") if state else None
+    if isinstance(page, dict) and page.get("requestId") == request_id and page.get("targetId"):
+        return page
+    return None
 
 
 def _await_load(target_id: str, timeout: float = 5.0) -> None:
@@ -757,8 +790,11 @@ def tool_show(args: dict) -> str:
         command = _with_own_hidden({"action": "open", "mode": "visible"})
         if "hidden" not in command:
             return NOTHING_TO_HAND_OVER
-        _write_command(command)
+        request_id = _write_command(command)
         _last_chosen_mode = "visible"
+        answered = _await_answer(request_id, VISIBLE_OPEN_TIMEOUT)
+        if _off_screen_page(answered, request_id) is not None:
+            return "the hidden page is the visible browser's now, as it is. " + _off_screen_note(answered)
         return (
             "asked the app to show the hidden page to the user in the Guest Browser, as it is: it counts as "
             "the visible browser from then on, and browser_status says when it is on their screen"
@@ -767,10 +803,11 @@ def tool_show(args: dict) -> str:
         return NOT_WEB_URL
     url = url.strip()
     if mode == "visible":
-        # The app closes this agent's hidden page with it, and leaves another agent's alone.
-        _write_command(_with_own_hidden({"action": "open", "mode": mode, "url": url}))
+        # The app closes this agent's hidden page with it (or, with the user away, opens the address in
+        # it off screen), and leaves another agent's alone.
+        request_id = _write_command(_with_own_hidden({"action": "open", "mode": mode, "url": url}))
         _last_chosen_mode = mode
-        return f"requested the app to open {url}"
+        return _visible_opened(_await_answer(request_id, VISIBLE_OPEN_TIMEOUT), request_id, url)
     request_id = _write_command({"action": "open", "mode": mode, "url": url})
     _last_chosen_mode = mode
     _hidden_requests.add(request_id)
@@ -792,6 +829,32 @@ def tool_show(args: dict) -> str:
         f"{urlparse(url).hostname}\" with a View button that brings this page onto their screen as it is. "
         "The other browser_* tools act on this page now; call browser_close when you are done."
     )
+
+
+def _visible_opened(state: dict | None, request_id: str, url: str) -> str:
+    """What browser_show tells the agent once the app has answered its visible open, if it has."""
+    if state is None:
+        return (
+            f"asked the app to open {url}; it has not answered yet (it reads requests while it is on screen or an "
+            "agent is working). Call browser_status in a moment."
+        )
+    page = _off_screen_page(state, request_id)
+    if page is not None:
+        _await_load(page["targetId"])
+        return f"opened {url} in the visible browser. " + _off_screen_note(state)
+    if state.get("appOnScreen") is False:
+        return (
+            f"the user is not in the app, and {url} could not be opened off screen ('Let agents control this "
+            "browser' is off, or the page did not start); it opens on their screen when they come back. Call "
+            "browser_status to see when it is there."
+        )
+    # The app opens the Guest Browser just after it answers: wait for it, so the next tool finds its page.
+    if _await_state(lambda s: bool(s.get("guestBrowserOpen") or s.get("visibleTargetId")), VISIBLE_READY_TIMEOUT) is None:
+        return (
+            f"the app took the request to open {url}, but the Guest Browser is not open yet (the app may be locked, "
+            "or the user just left it); it opens when they are back in the app. Call browser_status to see when it is there."
+        )
+    return f"opened {url} in the Guest Browser on the user's screen"
 
 
 def tool_close(args: dict) -> str:
@@ -929,8 +992,12 @@ def tool_status(args: dict) -> str:
         except CdpError as error:
             return f"active: hidden browser / {error}"
         label = "active: hidden browser (not on the user's screen)"
+    elif state is not None and isinstance(state.get("offScreen"), dict):
+        label = "active: visible browser (off screen until the user comes back to the app)"
     else:
         label = "active: visible browser (the Guest Browser on the user's screen)"
+    if state is not None and state.get("appOnScreen") is False:
+        label += "\nthe user is not in the app right now"
     name = _find_devtools_socket()
     if name is None:
         return f"{label}\nnot connected: {NOT_REACHABLE}"
@@ -1422,7 +1489,9 @@ TOOLS = [
             "app-owned browser the user does not see, so their screen does not change; they see \"Agent is "
             "browsing <host>\" with a View button that brings the page onto their screen as you left it, and "
             "it closes after a few minutes unused. \"visible\" (the default) when the user needs to look, sign "
-            "in, approve or take over: opens the in-app Guest Browser on the user's screen. With mode "
+            "in, approve or take over: opens the in-app Guest Browser on the user's screen; with the user away "
+            "from the app, it opens off screen, where you can go on working, and moves onto their screen when "
+            "they come back. With mode "
             "\"visible\" and no url, the hidden page is handed to the user as it is. The other tools act on the "
             "browser chosen last, never on another page the user has open. Use browser_preview instead when "
             "a page on this device should stay pinned inside the chat."
