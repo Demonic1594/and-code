@@ -425,7 +425,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `the server lists its tools, read-only but for the test runner, and reports bad calls as tool errors`() {
+    fun `the server lists its tools, read-only but for the test runner and the editors, and reports bad calls as tool errors`() {
         val replies =
             serve(
                 """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""",
@@ -458,14 +458,19 @@ class FilesMcpScriptTest {
                 "files_call_path",
                 "files_run_tests",
                 "files_test_results",
+                "files_edit",
+                "files_apply_patch",
+                "files_structural_replace",
+                "files_rename_symbol",
             ),
             names,
         )
+        val writers = setOf("files_edit", "files_apply_patch", "files_structural_replace", "files_rename_symbol")
         (0 until tools.length()).forEach {
             val annotations = tools.getJSONObject(it).getJSONObject("annotations")
-            // files_lint and the test runner run project code, so a client asks before they run.
-            assertEquals(names[it] !in setOf("files_lint", "files_run_tests", "files_test_results"), annotations.getBoolean("readOnlyHint"))
-            assertFalse(annotations.getBoolean("destructiveHint"))
+            // files_lint and the test runner run project code and the editors write files, so none may pass for read-only.
+            assertEquals(names[it] !in setOf("files_lint", "files_run_tests", "files_test_results") + writers, annotations.getBoolean("readOnlyHint"))
+            assertEquals(names[it] in writers, annotations.getBoolean("destructiveHint"))
         }
         // A Codex side question never asks, so it may call exactly the read-only tools.
         val readOnly = (0 until tools.length()).filter { tools.getJSONObject(it).getJSONObject("annotations").getBoolean("readOnlyHint") }

@@ -114,6 +114,8 @@ any page you open would; AndCode does not relay them.
   In git projects of 5,000 files or more it also runs `tgrep`'s index server inside the runtime, which
   listens only on the device's own loopback address (`127.0.0.1`), keeps its index in the runtime's
   cache folder and stops when the files server stops.
+  Its editing tools also write to the project the agent works in when the agent asks: they change,
+  create, delete and rename files there, and never outside that project or in an agent's settings.
   At an agent's request its test runner also runs the project's own test command (for example
   Gradle, pytest, Jest or cargo), which can fetch dependencies from the internet as it would in a
   terminal, and keeps the output of the last 10 runs in `~/.cache/andcode/tests` inside the runtime.
