@@ -316,6 +316,9 @@ internal class HiddenAgentBrowser(
      * be had, the open waits for the user as it did before.
      */
     private suspend fun openOffScreen(command: BrowserCommand.Open) {
+        // Written with the answer, so the reply reads where the user is as this open saw it, not the
+        // foreground collector's last word (which can lag a moment behind).
+        mutableState.update { it.copy(appOnScreen = foreground.value) }
         val requestId = command.requestId
         val url = command.url
         val own = page?.takeIf { owns(command.ownHidden) }

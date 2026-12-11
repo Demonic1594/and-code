@@ -110,6 +110,8 @@ OFF_SCREEN_APP_LOCKED = (
 def _off_screen_note(state: dict) -> str:
     """Why the visible browser's page is off screen, by whether the user is in the app."""
     return OFF_SCREEN_APP_LOCKED if state.get("appOnScreen") else OFF_SCREEN
+
+
 HIDDEN_REOPEN = ' Call browser_show with mode "hidden" and a URL to open a new one.'
 HIDDEN_STARTING = "The hidden browser is still starting; retry in a moment."
 # Android ended the hidden page's renderer; the app tears it down and brings nothing back on its own.
