@@ -510,12 +510,20 @@ class CdpSession:
         return page
 
 
+# Far more than a page has execution contexts; keeps a chatty page from growing the list without end.
+MAX_KEPT_EVENTS = 200
+
+
 class _PageSession:
     def __init__(self, ws: _UnixWs, gone_message: str = PAGE_GONE):
         self.ws = ws
         self._next_id = 0
         # What the agent is told when the renderer dies: the hidden page is not offered back to anyone.
         self.gone_message = gone_message
+        # Events with these method names are kept while waiting for an answer, rather than dropped
+        # (browser_evaluate reads the page's execution contexts this way).
+        self.keep_events: frozenset = frozenset()
+        self.events: list[dict] = []
 
     def call(self, method: str, **params) -> dict:
         # A page whose renderer died never answers: say so at once rather than wait out the timeout.
@@ -532,6 +540,8 @@ class _PageSession:
                     if "error" in msg:
                         raise CdpError(f"{method}: {msg['error']}")
                     return msg.get("result", {})
+                if msg.get("method") in self.keep_events and len(self.events) < MAX_KEPT_EVENTS:
+                    self.events.append(msg)
         except (_WsClosed, BrokenPipeError, ConnectionResetError) as closed:
             raise PageGone(PAGE_CLOSED) from closed
 
@@ -951,8 +961,16 @@ def tool_navigate(args: dict) -> str:
         return NOT_WEB_URL
     page = _session().open_page_session()
     try:
-        page.call("Page.navigate", url=args["url"])
-        return f"navigated to {args['url']}"
+        marker = _mark_document(page)
+        before = _page_state(page)
+        result = page.call("Page.navigate", url=args["url"].strip())
+        if result.get("errorText"):
+            return f"could not open {args['url'].strip()}: {result['errorText']}"
+        # No loader: the page only moved within itself (a #fragment), so there is nothing to wait for.
+        if not result.get("loaderId"):
+            return describe_settled("navigated", _page_state(page), True)
+        state, settled = _await_document(page, marker, before.get("url") if before else None)
+        return describe_settled("navigated", state, settled)
     finally:
         page.close()
 
@@ -1413,6 +1431,395 @@ def tool_info(args: dict) -> str:
         page.close()
 
 
+# How long a navigation, a step back or forward, or a reload is waited for before the tool answers.
+LOAD_WAIT_S = 10.0
+LOAD_POLL_S = 0.2
+# A same-document move (pushState, a #fragment) never brings a new document; once the address has
+# changed and this long has passed, the move counts as done.
+SAME_DOCUMENT_GRACE_S = 0.5
+
+
+def _mark_document(page: "_PageSession") -> str | None:
+    """Tags the current document, so a new one can be told from it; None when the page cannot be tagged."""
+    marker = _new_request_id()
+    try:
+        _evaluate(page, f"window.__andcodeNav = {json.dumps(marker)}; true")
+    except PageGone:
+        raise
+    except CdpError:
+        return None
+    return marker
+
+
+def _page_state(page: "_PageSession", marker: str | None = None) -> dict | None:
+    """The page's address, title and load state; None while no document answers (mid-navigation)."""
+    fresh = "true" if marker is None else f"window.__andcodeNav !== {json.dumps(marker)}"
+    expression = (
+        "JSON.stringify({url: location.href, title: document.title, "
+        f"ready: document.readyState, fresh: {fresh}}})"
+    )
+    try:
+        return json.loads(str(_evaluate(page, expression)))
+    except PageGone:
+        raise
+    except (CdpError, ValueError):
+        return None
+
+
+def _await_document(
+    page: "_PageSession",
+    marker: str | None,
+    before_url: str | None,
+    timeout: float | None = None,
+) -> tuple[dict | None, bool]:
+    """Waits for the page to finish loading the document a navigation brought; (last state, whether it did)."""
+    timeout = LOAD_WAIT_S if timeout is None else timeout
+    start = time.monotonic()
+    state = None
+    while True:
+        state = _page_state(page, marker) or state
+        elapsed = time.monotonic() - start
+        if state is not None and state.get("ready") == "complete":
+            # Untagged (the old page could not be marked): give the navigation a moment to begin first.
+            if state.get("fresh") and (marker is not None or elapsed >= SAME_DOCUMENT_GRACE_S):
+                return state, True
+            if before_url is not None and state.get("url") != before_url and elapsed >= SAME_DOCUMENT_GRACE_S:
+                return state, True
+        if elapsed >= timeout:
+            return state, False
+        time.sleep(LOAD_POLL_S)
+
+
+def describe_settled(verb: str, state: dict | None, settled: bool) -> str:
+    """What a navigation came to: where the page is now, and whether it finished loading."""
+    if state is None:
+        return f"{verb}; the page has not answered yet, call browser_info in a moment"
+    line = f"{verb}: {state.get('title') or '(no title)'} - {state.get('url', '')}"
+    if not settled:
+        line += f" (still loading after {LOAD_WAIT_S:g} s; browser_wait_for can wait for what you need)"
+    return line
+
+
+HISTORY_ACTIONS = ("back", "forward", "reload")
+BAD_HISTORY = "action must be back, forward or reload"
+NO_HISTORY = {"back": "there is no earlier page to go back to", "forward": "there is no later page to go forward to"}
+
+
+def tool_history(args: dict) -> str:
+    action = str(args.get("action") or "").strip().lower()
+    if action not in HISTORY_ACTIONS:
+        return BAD_HISTORY
+    page = _session().open_page_session()
+    try:
+        marker = _mark_document(page)
+        before = _page_state(page)
+        if action == "reload":
+            page.call("Page.reload", ignoreCache=args.get("ignore_cache") is True)
+        else:
+            history = page.call("Page.getNavigationHistory")
+            entries = history.get("entries") or []
+            index = int(history.get("currentIndex", 0)) + (-1 if action == "back" else 1)
+            if not 0 <= index < len(entries):
+                return NO_HISTORY[action]
+            page.call("Page.navigateToHistoryEntry", entryId=entries[index]["id"])
+        verb = {"back": "went back", "forward": "went forward", "reload": "reloaded"}[action]
+        state, settled = _await_document(page, marker, before.get("url") if before else None)
+        return describe_settled(verb, state, settled)
+    finally:
+        page.close()
+
+
+WAIT_DEFAULT_S = 10.0
+WAIT_MAX_S = 60.0
+WAIT_POLL_S = 0.25
+SLEEP_MAX_S = 30.0
+NOTHING_TO_WAIT_FOR = "pass text to wait for, text_gone to wait to disappear, or seconds to just wait"
+BAD_WAIT_TEXT = "text and text_gone must be non-empty strings"
+BAD_WAIT_TIMEOUT = f"timeout_s must be a positive number of seconds, at most {WAIT_MAX_S:g}"
+BAD_SLEEP = f"seconds must be a positive number, at most {SLEEP_MAX_S:g}"
+# Whether each wanted text is on the page as a person sees it (innerText, so hidden text does not count),
+# with runs of white space read as one space on both sides.
+WAIT_JS = r"""(() => {
+  const squash = (s) => String(s).replace(/\s+/g, ' ').trim();
+  const text = squash(document.body ? document.body.innerText : '');
+  const want = %s, gone = %s;
+  return JSON.stringify({ found: want === null || text.includes(squash(want)), gone: gone === null || !text.includes(squash(gone)) });
+})()"""
+
+
+def _positive_seconds(raw: object, limit: float) -> float | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
+        return None
+    return float(raw) if 0 < raw <= limit else None
+
+
+def wait_request(args: dict) -> tuple[str | None, str | None, float, float | None] | str:
+    """(text, text_gone, timeout, seconds) from the arguments, or what is wrong with them."""
+    text, gone = args.get("text"), args.get("text_gone")
+    for value in (text, gone):
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            return BAD_WAIT_TEXT
+    seconds = None
+    if args.get("seconds") is not None:
+        seconds = _positive_seconds(args.get("seconds"), SLEEP_MAX_S)
+        if seconds is None:
+            return BAD_SLEEP
+    if text is None and gone is None and seconds is None:
+        return NOTHING_TO_WAIT_FOR
+    timeout = WAIT_DEFAULT_S
+    if args.get("timeout_s") is not None:
+        timeout = _positive_seconds(args.get("timeout_s"), WAIT_MAX_S)
+        if timeout is None:
+            return BAD_WAIT_TIMEOUT
+    return text, gone, timeout, seconds
+
+
+def _describe_wait(text: str | None, gone: str | None) -> str:
+    parts = []
+    if text is not None:
+        parts.append(f'"{text}" to appear')
+    if gone is not None:
+        parts.append(f'"{gone}" to disappear')
+    return " and ".join(parts)
+
+
+def tool_wait_for(args: dict) -> str:
+    request = wait_request(args)
+    if isinstance(request, str):
+        return request
+    text, gone, timeout, seconds = request
+    if text is None and gone is None:
+        time.sleep(seconds)
+        return f"waited {seconds:g} s"
+    page = _session().open_page_session()
+    try:
+        start = time.monotonic()
+        while True:
+            try:
+                state = json.loads(str(_evaluate(page, WAIT_JS % (json.dumps(text), json.dumps(gone)))))
+            except PageGone:
+                raise
+            except (CdpError, ValueError):
+                # No document answers mid-navigation; the next poll asks the new one.
+                state = None
+            elapsed = time.monotonic() - start
+            if state is not None and state.get("found") and state.get("gone"):
+                return f"done after {elapsed:.1f} s: waited for {_describe_wait(text, gone)}"
+            if elapsed >= timeout:
+                return (
+                    f"timed out after {timeout:g} s waiting for {_describe_wait(text, gone)}; "
+                    "browser_get_text shows what the page says now"
+                )
+            time.sleep(WAIT_POLL_S)
+    finally:
+        page.close()
+
+
+NO_OPTION_CHOICE = "pass value (the option's value attribute) or label (the text the user sees), not both"
+NOT_SELECT = "that element is not a drop-down (<select>); use browser_click for other widgets"
+# Picks an option of a <select> by value or label, through the element's own value setter so pages
+# built on a framework that tracks the value (React) see the change, then fires input and change.
+SELECT_JS = r"""
+if (el.tagName !== 'SELECT') return JSON.stringify({ error: 'not select' });
+if (el.disabled) return JSON.stringify({ error: 'disabled' });
+const want = %s, byValue = %s;
+const options = Array.from(el.options);
+const norm = (s) => String(s).replace(/\s+/g, ' ').trim();
+const shown = (o) => norm(o.label || o.text);
+let match = options.find((o) => (byValue ? o.value === want : shown(o) === norm(want)));
+if (!match && !byValue) match = options.find((o) => shown(o).toLowerCase() === norm(want).toLowerCase());
+if (!match) return JSON.stringify({ error: 'no option', options: options.slice(0, 30).map((o) => shown(o) + ' = ' + o.value) });
+if (match.disabled) return JSON.stringify({ error: 'option disabled' });
+const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value');
+if (setter && setter.set) setter.set.call(el, match.value); else el.value = match.value;
+el.dispatchEvent(new Event('input', { bubbles: true }));
+el.dispatchEvent(new Event('change', { bubbles: true }));
+return JSON.stringify({ label: shown(match), value: match.value });
+"""
+
+
+def describe_selection(data: dict) -> str:
+    error = data.get("error")
+    if error == "not select":
+        return NOT_SELECT
+    if error == "disabled":
+        return "that drop-down is disabled"
+    if error == "option disabled":
+        return "that option is disabled"
+    if error == "no option":
+        options = data.get("options") or []
+        listed = "; ".join(options) if options else "it has none"
+        return f"no option matches; its options (label = value) are: {listed}"
+    return f"selected \"{data.get('label', '')}\" (value \"{data.get('value', '')}\")"
+
+
+def tool_select_option(args: dict) -> str:
+    if args.get("ref") is None:
+        return "pass the handle of the drop-down from browser_read"
+    value, label = args.get("value"), args.get("label")
+    if (value is None) == (label is None):
+        return NO_OPTION_CHOICE
+    want = value if value is not None else label
+    if not isinstance(want, str):
+        return NO_OPTION_CHOICE
+    action = SELECT_JS % (json.dumps(want), "true" if value is not None else "false")
+    expression = ref_expression(args["ref"], action)
+    page = _session().open_page_session()
+    try:
+        result = _evaluate(page, expression)
+    finally:
+        page.close()
+    if result == "stale":
+        return STALE_REF
+    return describe_selection(json.loads(str(result)))
+
+
+TEXT_DEFAULT_CHARS = 4000
+TEXT_MAX_CHARS = 20000
+BAD_TEXT_WINDOW = f"offset must be a whole number from 0, and max_chars from 1 to {TEXT_MAX_CHARS}"
+# The text a person sees on the page, or in the element with a handle: no field values (so never a
+# password), no hidden text, blank lines squeezed.
+TEXT_JS = r"""(() => {
+  const ref = %s;
+  const root = ref === null ? document.body : document.querySelector('[data-andcode-ref="' + ref + '"]');
+  if (!root) return JSON.stringify({ stale: ref !== null });
+  const text = String(root.innerText || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const offset = %d, size = %d;
+  return JSON.stringify({ url: location.href, title: document.title, total: text.length, text: text.slice(offset, offset + size) });
+})()"""
+
+
+def _whole_number(raw: object, low: int, high: int) -> int | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, float) and (not math.isfinite(raw) or raw != int(raw)):
+        return None
+    if not isinstance(raw, (int, float)):
+        return None
+    number = int(raw)
+    return number if low <= number <= high else None
+
+
+def format_text(data: dict, offset: int) -> str:
+    if data.get("stale"):
+        return STALE_REF
+    total = int(data.get("total") or 0)
+    text = data.get("text") or ""
+    end = offset + len(text)
+    header = f"{data.get('title') or '(no title)'} - {data.get('url', '')}"
+    if total == 0:
+        return header + "\n(no visible text)"
+    if offset >= total:
+        return header + f"\n(offset {offset} is past the end: the text is {total} characters)"
+    lines = [header + (f" (characters {offset}-{end} of {total})" if offset or end < total else ""), text]
+    if end < total:
+        lines.append(f"... {total - end} more characters; call again with offset={end}")
+    return "\n".join(lines)
+
+
+def tool_get_text(args: dict) -> str:
+    offset = _whole_number(args.get("offset", 0), 0, 10**9)
+    size = _whole_number(args.get("max_chars", TEXT_DEFAULT_CHARS), 1, TEXT_MAX_CHARS)
+    if offset is None or size is None:
+        return BAD_TEXT_WINDOW
+    ref = None if args.get("ref") is None else _handle(args["ref"])
+    page = _session().open_page_session()
+    try:
+        value = _evaluate(page, TEXT_JS % ("null" if ref is None else str(ref), offset, size))
+    finally:
+        page.close()
+    return format_text(json.loads(str(value)), offset)
+
+
+EVALUATE_MAX_CHARS = 8000
+EVALUATE_TIMEOUT_MS = 8000
+NO_EXPRESSION = "pass the JavaScript expression to run"
+NOT_LOOPBACK_PAGE = (
+    "refused: browser_evaluate runs only on pages served on this device (http://localhost:PORT or "
+    "http://127.0.0.1:PORT), such as your own dev server; this page is {url}. Use browser_read, "
+    "browser_get_text or browser_console on other sites."
+)
+NO_PAGE_CONTEXT = "the page has no script context right now (it is loading); retry in a moment"
+
+
+def _top_frame(page: "_PageSession") -> dict:
+    return (page.call("Page.getFrameTree").get("frameTree") or {}).get("frame") or {}
+
+
+def _main_context(page: "_PageSession", frame_id: object) -> int | None:
+    """The id of the top frame's page script context, when that context's origin is on this device."""
+    page.keep_events = frozenset({"Runtime.executionContextCreated"})
+    page.events.clear()
+    try:
+        # Enabling reports every context that already exists, before its own answer.
+        page.call("Runtime.enable")
+    finally:
+        page.keep_events = frozenset()
+    for event in page.events:
+        context = (event.get("params") or {}).get("context") or {}
+        aux = context.get("auxData") or {}
+        if aux.get("frameId") == frame_id and aux.get("isDefault"):
+            # The context's own origin must be on this device too, whatever the frame said a moment ago.
+            return context.get("id") if is_loopback_url(str(context.get("origin") or "")) else None
+    return None
+
+
+def format_evaluation(result: dict) -> str:
+    """The value a script returned, as JSON where it has one, clipped to EVALUATE_MAX_CHARS."""
+    details = result.get("exceptionDetails")
+    if details:
+        exception = details.get("exception", {})
+        reason = exception.get("description") or details.get("text") or "unknown error"
+        return f"the script threw: {_clip(str(reason), EVALUATE_MAX_CHARS)}"
+    value = result.get("result") or {}
+    if "value" in value:
+        text = json.dumps(value["value"], ensure_ascii=False)
+    elif value.get("type") == "undefined":
+        text = "undefined"
+    else:
+        text = str(value.get("description") or value.get("type") or "")
+    return _clip(text, EVALUATE_MAX_CHARS)
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit] + f"... ({len(text)} chars, clipped)"
+
+
+def tool_evaluate(args: dict) -> str:
+    expression = args.get("expression")
+    if not isinstance(expression, str) or not expression.strip():
+        return NO_EXPRESSION
+    page = _session().open_page_session()
+    try:
+        frame = _top_frame(page)
+        url = str(frame.get("url") or "")
+        if not is_loopback_url(url):
+            return NOT_LOOPBACK_PAGE.format(url=url or "unknown")
+        try:
+            context_id = _main_context(page, frame.get("id"))
+            if context_id is None:
+                return NO_PAGE_CONTEXT
+            # Run in that context only: a navigation away destroys it, so the script fails rather than
+            # landing on another site's page.
+            result = page.call(
+                "Runtime.evaluate",
+                expression=expression,
+                contextId=context_id,
+                returnByValue=True,
+                awaitPromise=True,
+                # Stops a script that never ends (a loop) before the socket gives up on the page.
+                timeout=EVALUATE_TIMEOUT_MS,
+            )
+        finally:
+            try:
+                page.call("Runtime.disable")
+            except (CdpError, OSError):
+                pass
+        return format_evaluation(result)
+    finally:
+        page.close()
+
+
 TOOLS = [
     {
         "name": "browser_show",
@@ -1490,7 +1897,11 @@ TOOLS = [
     },
     {
         "name": "browser_navigate",
-        "description": "Navigate the active browser's page to a URL.",
+        "description": (
+            "Navigate the active browser's page to a URL and wait (up to 10 s) for it to load. Returns the "
+            "page's title and final URL, so a redirect (for example to a sign-in page) shows, or why the "
+            "address could not be opened."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {"url": {"type": "string"}},
@@ -1634,7 +2045,113 @@ TOOLS = [
         "description": "Return the current URL and title of the active browser's page.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "browser_history",
+        "description": (
+            "Go back or forward in the active browser's history, or reload its page, then wait (up to 10 s) "
+            "for it to load and return its title and URL."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": list(HISTORY_ACTIONS)},
+                "ignore_cache": {"type": "boolean", "description": "With reload: fetch everything again."},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "browser_wait_for",
+        "description": (
+            "Wait until text appears on, or disappears from, the active browser's page (as a person sees it), "
+            "or just wait a number of seconds. Use it after a click that loads results, instead of reading "
+            "the page again and again. Returns how long it took, or that it timed out."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Wait for this text to appear."},
+                "text_gone": {"type": "string", "description": "Wait for this text (a spinner's label, say) to go."},
+                "seconds": {"type": "number", "description": f"Just wait this long (max {SLEEP_MAX_S:g})."},
+                "timeout_s": {
+                    "type": "number",
+                    "description": f"Longest wait for text, in seconds (default {WAIT_DEFAULT_S:g}, max {WAIT_MAX_S:g}).",
+                },
+            },
+        },
+    },
+    {
+        "name": "browser_select_option",
+        "description": (
+            "Pick an option of a drop-down (<select>) by its handle from browser_read, by the option's value "
+            "or the label the user sees. Fires the page's change events. When nothing matches, lists the "
+            "options."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ref": {"type": "integer", "description": "The drop-down's handle from browser_read."},
+                "value": {"type": "string", "description": "The option's value attribute."},
+                "label": {"type": "string", "description": "The option's visible text (case-insensitive fallback)."},
+            },
+            "required": ["ref"],
+        },
+    },
+    {
+        "name": "browser_get_text",
+        "description": (
+            "Return the text a person sees on the active browser's page, or inside one element by its handle "
+            "from browser_read: headings, paragraphs, table cells, error messages. Field values are not "
+            f"included. Long pages come in parts (default {TEXT_DEFAULT_CHARS} characters); the reply says "
+            "which offset to ask for next."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ref": {"type": "integer", "description": "Only this element's text (omit for the whole page)."},
+                "offset": {"type": "integer", "description": "Character to start from (default 0)."},
+                "max_chars": {"type": "integer", "description": f"Characters to return (max {TEXT_MAX_CHARS})."},
+            },
+        },
+    },
+    {
+        "name": "browser_evaluate",
+        "description": (
+            "Run a JavaScript expression in the active browser's page and return its value as JSON (promises "
+            "are awaited). Only on pages served on this device (http://localhost:PORT or "
+            "http://127.0.0.1:PORT), such as your own dev server: use it to check app state, the DOM or "
+            "storage while you debug. It must finish within 8 s. It is refused on any other site, where the "
+            "user may be signed in."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "expression": {
+                    "type": "string",
+                    "description": "For example document.querySelectorAll('li').length or (async () => ...)().",
+                },
+            },
+            "required": ["expression"],
+        },
+    },
 ]
+
+# Hints for clients that show or gate tools by what they do (MCP tool annotations).
+READ_ONLY_TOOLS = frozenset(
+    {
+        "browser_status",
+        "browser_read",
+        "browser_console",
+        "browser_screenshot",
+        "browser_info",
+        "browser_wait_for",
+        "browser_get_text",
+    }
+)
+for _tool in TOOLS:
+    _read_only = _tool["name"] in READ_ONLY_TOOLS
+    _tool["annotations"] = {"readOnlyHint": _read_only, "destructiveHint": False, "openWorldHint": True}
+del _tool, _read_only
 
 HANDLERS = {
     "browser_show": tool_show,
@@ -1652,6 +2169,11 @@ HANDLERS = {
     "browser_scroll": tool_scroll,
     "browser_screenshot": tool_screenshot,
     "browser_info": tool_info,
+    "browser_history": tool_history,
+    "browser_wait_for": tool_wait_for,
+    "browser_select_option": tool_select_option,
+    "browser_get_text": tool_get_text,
+    "browser_evaluate": tool_evaluate,
 }
 
 
