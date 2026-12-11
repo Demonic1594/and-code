@@ -280,7 +280,8 @@ class FilesMcpScriptTest {
         val lines = report.lines()
         assertTrue(report, lines.first().startsWith("Checked 9 file(s) (2 json, 2 python, 1 shell); 4 problem(s)"))
         assertTrue(report, lines.contains("app/Merge.kt: line 1: merge-conflict marker '<<<<<<<'"))
-        assertTrue(report, lines.contains("config/bad.json: json syntax: line 1: Illegal trailing comma before end of object"))
+        // The wording of the reason depends on the Python version (3.13 names the trailing comma).
+        assertTrue(report, lines.any { it.startsWith("config/bad.json: json syntax: line 1: ") })
         assertTrue(report, lines.any { it.startsWith("tools/broken.py: python syntax: line 1: ") })
         assertTrue(report, lines.any { it.startsWith("run.sh: shell syntax: ") })
         assertEquals("Checked 1 file(s) (1 python); 0 problem(s)", tool("files_check", """{"paths": ["tools/report.py"]}"""))
