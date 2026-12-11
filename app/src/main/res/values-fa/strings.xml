@@ -211,7 +211,10 @@
     <string name="collapse">جمع کردن</string>
     <string name="diff_label">Diff(تفاوت)</string>
     <string name="close_description">بستن</string>
-    <string name="item_count">%1$d مورد</string>
+    <plurals name="item_count">
+        <item quantity="one">%1$d مورد</item>
+        <item quantity="other">%1$d مورد</item>
+    </plurals>
     <string name="unsupported_abi">ABI(معماری) پشتیبانی نمی‌شود: %1$s</string>
     <string name="todo_timeline_progress">%1$d از %2$d کار انجام شد</string>
     <string name="todo_bar_dismiss">رد کردن فهرست کارها</string>
@@ -405,9 +408,18 @@
     <string name="drawer_undo">واگرد</string>
     <string name="drawer_rename_failed">تغییر نام گفتگو نشد</string>
     <string name="drawer_time_just_now">همین حالا</string>
-    <string name="drawer_time_minutes_ago">%1$d دقیقه پیش</string>
-    <string name="drawer_time_hours_ago">%1$d ساعت پیش</string>
-    <string name="drawer_time_days_ago">%1$d روز پیش</string>
+    <plurals name="drawer_time_minutes_ago">
+        <item quantity="one">%1$d دقیقه پیش</item>
+        <item quantity="other">%1$d دقیقه پیش</item>
+    </plurals>
+    <plurals name="drawer_time_hours_ago">
+        <item quantity="one">%1$d ساعت پیش</item>
+        <item quantity="other">%1$d ساعت پیش</item>
+    </plurals>
+    <plurals name="drawer_time_days_ago">
+        <item quantity="one">%1$d روز پیش</item>
+        <item quantity="other">%1$d روز پیش</item>
+    </plurals>
     <string name="chat_home_title">گفتگو</string>
     <string name="chat_status_needs_approval">منتظر تأیید</string>
     <string name="chat_status_running">در حال اجرا</string>
@@ -635,8 +647,14 @@
     <string name="auto_archive_max_sessions_value_row">حداکثر گفتگوهای فعال</string>
     <string name="auto_archive_max_sessions_dialog_title">حداکثر گفتگوهای فعال</string>
     <string name="drawer_archive_session">بایگانی</string>
-    <string name="drawer_selected_count">%1$d انتخاب شده</string>
-    <string name="drawer_delete_selected_body">%1$d نشست برای همیشه حذف می‌شوند.</string>
+    <plurals name="drawer_selected_count">
+        <item quantity="one">%1$d انتخاب شده</item>
+        <item quantity="other">%1$d انتخاب شده</item>
+    </plurals>
+    <plurals name="drawer_delete_selected_body">
+        <item quantity="one">%1$d نشست برای همیشه حذف می‌شوند.</item>
+        <item quantity="other">%1$d نشست برای همیشه حذف می‌شوند.</item>
+    </plurals>
     <string name="mcp_title">سرورهای MCP(پروتکل زمینه مدل)</string>
     <string name="mcp_add_server">افزودن سرور</string>
     <string name="mcp_no_servers">هیچ سرور MCP(پروتکل زمینه مدل) پیکربندی نشده</string>
@@ -651,7 +669,10 @@
     <string name="mcp_auth_not_removed">احراز هویت حذف نشد</string>
     <string name="mcp_auth_failed_status">احراز هویت نشد: %1$s</string>
     <string name="mcp_remove_server">حذف سرور</string>
-    <string name="mcp_tools_count">%1$d ابزار</string>
+    <plurals name="mcp_tools_count">
+        <item quantity="one">%1$d ابزار</item>
+        <item quantity="other">%1$d ابزار</item>
+    </plurals>
     <string name="mcp_name_hint">نام سرور</string>
     <string name="mcp_command_hint">دستور (سرور محلی)</string>
     <string name="mcp_url_hint">آدرس (سرور راه دور)</string>
@@ -1258,7 +1279,10 @@
     <string name="cd_pull_request_status">pull request(درخواست ادغام) #%1$d، %2$s</string>
     <string name="cd_pull_request_files">pull request(درخواست ادغام) #%1$d، %2$d اضافه‌شده، %3$d حذف‌شده. فایل‌های تغییرکرده را در GitHub باز می‌کند</string>
     <string name="pr_collapse">کمتر</string>
-    <string name="cd_pull_request_expand">نمایش %1$d pull request(درخواست ادغام) بیشتر</string>
+    <plurals name="cd_pull_request_expand">
+        <item quantity="one">نمایش %1$d pull request(درخواست ادغام) بیشتر</item>
+        <item quantity="other">نمایش %1$d pull request(درخواست ادغام) بیشتر</item>
+    </plurals>
     <string name="cd_pull_request_collapse">نمایش pull request(درخواست ادغام) کمتر</string>
     <string name="cd_pull_request_dismiss">پنهان کردن pull request(درخواست ادغام) #%1$d</string>
     <string name="guest_browser_row">مرورگر مهمان</string>
