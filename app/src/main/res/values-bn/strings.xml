@@ -1506,7 +1506,7 @@
     <string name="notification_channel_schedule_agent_changes">এজেন্টদের দ্বারা শিডিউল পরিবর্তন</string>
     <string name="notification_channel_schedule_agent_changes_description">যখন কোনো এজেন্ট আপনার অনুমতি ছাড়া একটি শিডিউল যোগ, পরিবর্তন বা মুছে ফেলে</string>
     <string name="notification_channel_agent_browsing">এজেন্ট ব্রাউজিং</string>
-    <string name="notification_channel_agent_browsing_description">যখন একটি এজেন্ট দৃষ্টির বাইরে একটি পৃষ্ঠা ব্রাউজ করছে, তার লুকানো ব্রাউজারে</string>
+    <string name="notification_channel_agent_browsing_description">যখন একটি এজেন্ট দৃশ্য থেকে অদৃশ্য অবস্থায় তার লুকানো ব্রাউজারে একটি পৃষ্ঠা ব্রাউজ করছে, অথবা আপনি অনুপস্থিত থাকা অবস্থায় আপনার জন্য একটি পৃষ্ঠা খুলে দিচ্ছে</string>
     <string name="notification_schedule_agent_created_title">একজন এজেন্ট একটি শিডিউল যোগ করেছে: %1$s</string>
     <string name="notification_schedule_agent_changed_title">একজন এজেন্ট একটি শিডিউল পরিবর্তন করেছে: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">একজন এজেন্ট একটি শিডিউল মুছে ফেলেছে: %1$s</string>
@@ -1668,6 +1668,8 @@
     <string name="agent_browsing_view">দেখুন</string>
     <string name="agent_browsing_close">ক্লোজ করুন</string>
     <string name="agent_browsing_notification_text">এর লুকানো ব্রাউজারে, চোখের আড়ালে। “দেখুন” পৃষ্ঠাটি যেমন আছে তেমন দেখায়।</string>
+    <string name="agent_browser_opened_notice">এজেন্ট আপনার জন্য %1$s খুলেছে</string>
+    <string name="agent_browser_opened_notification_text">আপনি অ্যাপে ফিরে এলে পৃষ্ঠাটি খুলবে। এখন দেখতে ট্যাপ করুন।</string>
     <string name="legal_license_bsd2">BSD-2-Clause (commonmark-java)</string>
     <string name="drawer_pinned_chats">পিন করা</string>
     <string name="drawer_pin_chats">পিন করুন</string>
@@ -1683,6 +1685,17 @@
     <string name="saved_prompts_name_invalid">অক্ষর, সংখ্যা, - অথবা _ ব্যবহার করুন</string>
     <string name="saved_prompts_name_taken">%1$s ইতিমধ্যেই ব্যবহার হচ্ছে</string>
     <string name="saved_prompts_text_label">প্রম্পট</string>
+    <string name="slash_saved_from_project">প্রজেক্ট · %1$s</string>
+    <string name="saved_prompts_project_header">%1$s-এ</string>
+    <string name="saved_prompts_project_caption">এই প্রজেক্টের %1$s-এর ফাইল। এগুলো কোডের সাথে রিপোজিটরিতে থাকে, তাই শেয়ার করতে commit করুন।</string>
+    <string name="saved_prompts_project_empty">এই প্রজেক্টে এখনও কোনো সংরক্ষিত প্রম্পট নেই। শেয়ার করতে আপনার একটি এখানে কপি করুন।</string>
+    <string name="saved_prompts_device_header">এই ডিভাইসে</string>
+    <string name="saved_prompts_open_file">%1$s খুলুন</string>
+    <string name="saved_prompts_copy_to_project">প্রজেক্টে কপি করুন</string>
+    <string name="saved_prompts_copied">%1$s-এ কপি হয়েছে। শেয়ার করতে commit করুন।</string>
+    <string name="saved_prompts_copy_exists">%1$s এই প্রজেক্টে আগে থেকেই আছে।</string>
+    <string name="saved_prompts_copy_failed">এই প্রজেক্টে %1$s তৈরি করা যায়নি।</string>
+    <string name="saved_prompts_no_project">আগে এই ফোনের একটি চ্যাটে প্রজেক্ট খুলুন: এর প্রম্পটগুলো এর ফোল্ডারে থাকে।</string>
     <string name="chat_menu_more">আরও অপশন</string>
     <string name="chat_menu_share">চ্যাট শেয়ার করুন</string>
     <string name="chat_menu_copy_markdown">Markdown হিসেবে কপি করুন</string>

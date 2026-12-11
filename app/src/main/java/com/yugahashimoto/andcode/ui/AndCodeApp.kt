@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -61,6 +62,7 @@ import com.yugahashimoto.andcode.core.locale.AppLanguage
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
 import com.yugahashimoto.andcode.data.settings.BuiltInMcpOptInCatalog
 import com.yugahashimoto.andcode.data.settings.DraftRepository
+import com.yugahashimoto.andcode.data.settings.RepoPrompts
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsOverlay
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsViewModel
 import com.yugahashimoto.andcode.feature.activity.ActivityViewModel
@@ -94,6 +96,8 @@ import com.yugahashimoto.andcode.feature.settings.CodexSignInActions
 import com.yugahashimoto.andcode.feature.settings.CodexSignInViewModel
 import com.yugahashimoto.andcode.feature.settings.DiagnosticsSheet
 import com.yugahashimoto.andcode.feature.settings.ProjectInstructions
+import com.yugahashimoto.andcode.feature.settings.ProjectPromptFiles
+import com.yugahashimoto.andcode.feature.settings.ProjectPromptsState
 import com.yugahashimoto.andcode.feature.settings.SettingsViewModel
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordService
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordSettingsPolicy
@@ -359,6 +363,8 @@ fun AndCodeApp(
                         initialCodexFastMode = app.settings.codexFastMode,
                         onClaudeUltracodeChanged = app.preferences::setClaudeUltracode,
                         initialClaudeUltracode = app.settings.claudeUltracode,
+                        onThinkingLevelChanged = app.preferences::setThinkingLevel,
+                        initialThinkingLevels = app.preferences.state.value.thinkingLevelsByModel,
                         initialSendBehavior = app.preferences.state.value.sendBehavior,
                         // Read live: a history load can finish before the runtime's catalogue has
                         // settled, and null then means "cannot confirm ownership, leave it alone".
@@ -524,12 +530,18 @@ fun AndCodeApp(
         }
     }
 
-    // View: the hidden page, if one is open, goes to the Guest Browser as it is, in place of any page
-    // handed over before. Only one of the app's WebViews is alive beside the page the agent drives.
-    fun viewAgentPage() {
+    // The page handed over last, in the Guest Browser. Only one of the app's WebViews is alive beside
+    // the page the agent drives.
+    fun showAgentPage() {
         collapseActivePreview()
-        app.agentBrowser.handOver()
         navController.navigate(ROUTE_GUEST_BROWSER_AGENT_PAGE) { launchSingleTop = true }
+    }
+
+    // View: the hidden page, if one is open, goes to the Guest Browser as it is, in place of any page
+    // handed over before.
+    fun viewAgentPage() {
+        app.agentBrowser.handOver()
+        showAgentPage()
     }
 
     val speechManager = remember { SpeechRecognizerManager(context.applicationContext) }
@@ -857,10 +869,22 @@ fun AndCodeApp(
         }
     }
 
+    // A page the agent opened off screen while the user was away goes to the Guest Browser as it is once
+    // this screen is up again (started, and past the app lock): handed over here, where it is shown at
+    // once, and never while no screen could take it. A state, so no other request can take its place.
+    // Before the requests below, so a View or handoff asked for in the same moment is the one shown.
+    // Keyed by the page, so each page opened off screen is shown, also one that follows the last at once.
+    val agentBrowserState by app.agentBrowser.state.collectAsStateWithLifecycle()
+    val offScreenTarget = agentBrowserState.offScreen?.targetId
+    LaunchedEffect(offScreenTarget) {
+        if (offScreenTarget != null && app.agentBrowser.showOffScreenPage()) showAgentPage()
+    }
+
     // An in-guest agent asked for something on the user's screen: the Guest Browser at an address or
     // with the hidden page it was working in, a page of this device pinned in the chat, or a handoff.
     // The app reads its commands (HiddenAgentBrowser) and holds these until the app is on screen.
-    val agentBrowserRequest by app.agentBrowser.visibleRequests.collectAsState()
+    // Taken only while the app is on screen: a request read in the background waits here for the user.
+    val agentBrowserRequest by app.agentBrowser.visibleRequests.collectAsStateWithLifecycle()
     LaunchedEffect(agentBrowserRequest) {
         val request = agentBrowserRequest ?: return@LaunchedEffect
         app.agentBrowser.consumeVisibleRequest(request)
@@ -889,7 +913,6 @@ fun AndCodeApp(
         app.agentBrowser.onChatChanged(agentBrowserChat, chatState.sessionId)
         agentBrowserChat = chatState.sessionId
     }
-    val agentBrowserState by app.agentBrowser.state.collectAsState()
     val agentBrowsingHost = agentBrowserState.browsingNotice(foreground = true)?.host
     val agentBrowsing =
         remember(agentBrowsingHost) {
@@ -1251,6 +1274,13 @@ fun AndCodeApp(
                                 sessionIds.forEach { app.preferences.setSessionPinned(it, pinned) }
                             },
                             onRenameChat = renameChat,
+                            currentSessionId =
+                                drawerCurrentSessionId(
+                                    onChatScreen = currentRoute == ROUTE_CHAT,
+                                    openingSessionId = pendingSession?.first,
+                                    openSessionId = chatState.sessionId,
+                                    parentSessionId = chatState.parentSession?.id,
+                                ),
                             collapsedSections = collapsedSections,
                             onToggleSection = { section -> collapsedSections = toggledSection(collapsedSections, section) },
                         )
@@ -1611,6 +1641,53 @@ fun AndCodeApp(
                                             ?: WorkspaceRef(id = path, name = path.substringAfterLast('/'), path = path)
                                         navController.navigate(codeViewerRoute(runtime.id, path, file))
                                     }
+                                }
+                            },
+                            projectPrompts = {
+                                val runtime = selectedRuntime
+                                val path = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
+                                ProjectPromptsState(
+                                    name = path?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { path },
+                                    prompts = chatState.repoPrompts,
+                                    // Files are made and opened in the shared guest, which an Antigravity
+                                    // chat outside it would never see (ProjectInstructions.readableBy).
+                                    editable =
+                                        path != null &&
+                                            runtime?.capabilities?.fileEditing == true &&
+                                            runtime.agent?.let { ProjectInstructions.readableBy(it, path) } != false,
+                                )
+                            },
+                            onCopyPromptToProject = { prompt ->
+                                val path = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
+                                if (path == null || selectedRuntime?.capabilities?.fileEditing != true) {
+                                    Toast.makeText(context, R.string.saved_prompts_no_project, Toast.LENGTH_LONG).show()
+                                } else {
+                                    drawerScope.launch {
+                                        val file = RepoPrompts.pathFor(prompt.name)
+                                        val message =
+                                            when (ProjectPromptFiles.copy(app.commandRunner, path, prompt)) {
+                                                ProjectPromptFiles.CopyResult.COPIED -> {
+                                                    chatViewModel.refreshRepoPrompts()
+                                                    context.getString(R.string.saved_prompts_copied, file)
+                                                }
+                                                ProjectPromptFiles.CopyResult.EXISTS ->
+                                                    context.getString(R.string.saved_prompts_copy_exists, file)
+                                                ProjectPromptFiles.CopyResult.FAILED ->
+                                                    context.getString(R.string.saved_prompts_copy_failed, file)
+                                            }
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            onOpenProjectPrompt = { prompt ->
+                                val runtime = selectedRuntime
+                                val path = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
+                                val file = prompt.source
+                                if (runtime?.capabilities?.fileEditing == true && path != null && file != null) {
+                                    // The editor edits inside the selected workspace only.
+                                    selectedWorkspace = workspaceState.workspaces.firstOrNull { it.path == path }
+                                        ?: WorkspaceRef(id = path, name = path.substringAfterLast('/'), path = path)
+                                    navController.navigate(codeViewerRoute(runtime.id, path, file))
                                 }
                             },
                         )

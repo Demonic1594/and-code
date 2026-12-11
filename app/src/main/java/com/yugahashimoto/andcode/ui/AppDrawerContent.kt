@@ -64,7 +64,8 @@ data class DrawerRecentSession(
     val title: String,
     val relativeTime: String,
     val directory: String? = null,
-    val isActive: Boolean = false,
+    /** The agent is working in this chat. Not the chat that is open; see `currentSessionId`. */
+    val isRunning: Boolean = false,
     val hasUnread: Boolean = false,
     val status: SessionStatus = SessionStatus.IDLE,
     val hasAttention: Boolean = false,
@@ -142,6 +143,8 @@ fun AppDrawerContent(
     onSetPinned: (Set<String>, Boolean) -> Unit = { _, _ -> },
     /** Session id, the runtime that owns it, and the new name. */
     onRenameChat: (String, String?, String) -> Unit = { _, _, _ -> },
+    /** The chat open on the chat screen, highlighted in the list; see [drawerCurrentSessionId]. */
+    currentSessionId: String? = null,
     modifier: Modifier = Modifier,
 ) {
     var selectedSessionIds by remember { mutableStateOf(setOf<String>()) }
@@ -176,7 +179,8 @@ fun AppDrawerContent(
             title = session.title.ifBlank { session.id },
             status = session.status,
             hasAttention = session.hasAttention,
-            isActive = session.isActive,
+            isRunning = session.isRunning,
+            isCurrent = session.id == currentSessionId,
             hasUnread = session.hasUnread,
             isSelected = session.id in selectedSessionIds,
             selectionMode = selectionMode,

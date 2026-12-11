@@ -1304,7 +1304,7 @@
     <string name="notification_channel_schedule_agent_changes">Расписания, изменённые агентами</string>
     <string name="notification_channel_schedule_agent_changes_description">Когда агент добавляет, изменяет или удаляет расписание, не спрашивая вас</string>
     <string name="notification_channel_agent_browsing">Агент в браузере</string>
-    <string name="notification_channel_agent_browsing_description">Пока агент просматривает страницу в скрытом браузере, не на вашем экране</string>
+    <string name="notification_channel_agent_browsing_description">В то время как агент просматривает страницу вне поля зрения, в своём скрытом браузере, или открывает её для вас, пока вас нет рядом</string>
     <string name="notification_schedule_agent_created_title">Агент добавил расписание: %1$s</string>
     <string name="notification_schedule_agent_changed_title">Агент изменил расписание: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Агент удалил расписание: %1$s</string>
@@ -1558,6 +1558,8 @@
     <string name="agent_browsing_view">Показать</string>
     <string name="agent_browsing_close">Закрыть</string>
     <string name="agent_browsing_notification_text">В скрытом браузере, не на вашем экране. «Показать» откроет страницу как есть.</string>
+    <string name="agent_browser_opened_notice">Агент открыл для вас сайт %1$s</string>
+    <string name="agent_browser_opened_notification_text">Страница откроется, когда вы вернётесь в приложение. Нажмите, чтобы посмотреть её прямо сейчас.</string>
     <string name="setup_step_development_tools">Инструменты разработки</string>
     <string name="setup_development_tools_description">По умолчанию устанавливаются только необходимые компоненты. При желании можно добавить полный набор инструментов.</string>
     <string name="setup_required_tools_description">Linux, выбранные агенты, Git и вспомогательные инструменты AndCode. Они устанавливаются всегда.</string>
@@ -1589,6 +1591,17 @@
     <string name="saved_prompts_name_invalid">Используйте буквы, цифры, - или _</string>
     <string name="saved_prompts_name_taken">%1$s уже используется</string>
     <string name="saved_prompts_text_label">Промпт</string>
+    <string name="slash_saved_from_project">Проект · %1$s</string>
+    <string name="saved_prompts_project_header">В %1$s</string>
+    <string name="saved_prompts_project_caption">Файлы в %1$s этого проекта. Они хранятся в репозитории вместе с кодом, поэтому сделайте коммит, чтобы поделиться ими.</string>
+    <string name="saved_prompts_project_empty">В этом проекте ещё нет сохранённых промптов. Скопируйте сюда один из своих, чтобы поделиться им.</string>
+    <string name="saved_prompts_device_header">На этом устройстве</string>
+    <string name="saved_prompts_open_file">Открыть %1$s</string>
+    <string name="saved_prompts_copy_to_project">Копировать в проект</string>
+    <string name="saved_prompts_copied">Скопировано в %1$s. Сделайте коммит, чтобы поделиться.</string>
+    <string name="saved_prompts_copy_exists">%1$s уже есть в этом проекте.</string>
+    <string name="saved_prompts_copy_failed">Не удалось создать %1$s в этом проекте.</string>
+    <string name="saved_prompts_no_project">Сначала откройте проект в чате на этом телефоне: его промпты хранятся в его папке.</string>
     <string name="chat_menu_more">Ещё</string>
     <string name="chat_menu_share">Поделиться чатом</string>
     <string name="chat_menu_copy_markdown">Копировать как Markdown</string>
