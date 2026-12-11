@@ -56,6 +56,10 @@ internal object QuestionShadeAnswer {
      * The answer typed text stands for: an option named in any case, or an option's number as the
      * notification lists them (from 1), else the text itself where the question takes its own
      * answers. Null when the question only takes its options and the text names none of them.
+     *
+     * A number stands for an option only when the notification lists the options by number (see
+     * [layout]): where they are buttons and the question takes its own answers, "2" is the answer
+     * "2", not the second option.
      */
     fun resolveTyped(
         prompt: QuestionPrompt,
@@ -65,7 +69,9 @@ internal object QuestionShadeAnswer {
         if (text.isEmpty()) return null
         val labels = prompt.options.map { it.label }.filter(String::isNotBlank).distinct()
         labels.firstOrNull { it.trim().equals(text, ignoreCase = true) }?.let { return it }
-        text.toIntOrNull()?.let { number -> labels.getOrNull(number - 1)?.let { return it } }
+        if (layout(prompt).choices.isNotEmpty()) {
+            text.toIntOrNull()?.let { number -> labels.getOrNull(number - 1)?.let { return it } }
+        }
         return text.takeIf { prompt.custom }
     }
 }

@@ -75,6 +75,15 @@ class QuestionShadeAnswerTest {
         assertEquals("feature/login", QuestionShadeAnswer.resolveTyped(prompt, " feature/login "))
     }
 
+    @Test
+    fun `a number is the answer itself when the options are buttons`() {
+        // No numbered list is shown here, so "2" cannot mean the second option.
+        val prompt = prompt(options = listOf("1", "4"))
+        assertEquals("2", QuestionShadeAnswer.resolveTyped(prompt, "2"))
+        assertEquals("4", QuestionShadeAnswer.resolveTyped(prompt, "4"))
+        assertEquals("1", QuestionShadeAnswer.resolveTyped(prompt(options = listOf("Default", "None")), "1"))
+    }
+
     private fun prompt(
         options: List<String> = listOf("src"),
         multiple: Boolean = false,
