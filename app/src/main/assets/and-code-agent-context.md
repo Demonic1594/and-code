@@ -27,7 +27,7 @@ Commands:
 - `andcode-run list`: every process, its status, URL and uptime.
 - `andcode-run logs NAME [--chars N]`: the end of its output.
 - `andcode-run stop NAME`, `andcode-run restart NAME`.
-- If you have the `run_start`/`run_logs`/`run_list`/`run_stop` tools, use them instead: the same processes, plus readiness waits and log cursors.
+- If you have `run_*` tools, use them instead: same processes, plus readiness waits and log cursors; `run_shell` trims long command output.
 
 Examples:
 ```

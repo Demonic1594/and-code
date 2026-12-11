@@ -59,13 +59,13 @@ class RunMcpScriptTest {
     }
 
     @Test
-    fun `the server lists the five run tools`() {
+    fun `the server lists the six run tools`() {
         val names =
             run(
                 "def bridge(op, args): raise AssertionError(op)",
                 "print(','.join(sorted(t['name'] for t in m.TOOLS)))",
             )
-        assertEquals("run_list,run_logs,run_restart,run_start,run_stop", names)
+        assertEquals("run_list,run_logs,run_restart,run_shell,run_start,run_stop", names)
     }
 
     @Test
@@ -259,7 +259,69 @@ class RunMcpScriptTest {
         assertEquals("True Port 5173 is already used by \"web\".\nTrue True", result)
     }
 
+    @Test
+    fun `run_shell keeps the folder and variables, and brings them back after a timeout`() {
+        val result =
+            run(
+                SHELL_SETUP,
+                """
+                def header(text):
+                    return json.loads(text.split('\n--- output ---\n')[0])
+                def out(text):
+                    return text.split('\n--- output ---\n')[1]
+                folder = tempfile.mkdtemp()
+                m.tool_shell({'command': 'export FOO=bar', 'cwd': folder})
+                print(out(m.tool_shell({'command': 'printenv FOO; pwd'})) == 'bar\n' + folder)
+                slow = header(m.tool_shell({'command': 'sleep 30', 'timeout_s': 1}))
+                print(slow['timedOut'], slow['exitCode'], slow['seconds'] < 10)
+                again = m.tool_shell({'command': 'printenv FOO; pwd'})
+                print(out(again) == 'bar\n' + folder, 'new shell' in header(again)['note'])
+                print(header(m.tool_shell({'command': 'false'}))['exitCode'])
+                print(out(m.tool_shell({'command': 'printenv FOO || echo none', 'fresh': True})))
+                """,
+            )
+        assertEquals("True\nTrue None True\nTrue True\n1\nnone", result)
+    }
+
+    @Test
+    fun `run_shell keeps the start, the end and error lines, and saves all of it`() {
+        val result =
+            run(
+                SHELL_SETUP,
+                """
+                text = m.tool_shell({'command': "seq 1 3000 | sed 's/^/compiling /'; echo 'a.kt:3: error: unresolved reference' >&2; seq 3001 6000 | sed 's/^/compiling /'"})
+                head, body = text.split('\n--- output ---\n')
+                head = json.loads(head)
+                lines = body.split('\n')
+                print(lines[0], '|', lines[-1], '|', len(body) <= m.DEFAULT_SHELL_CHARS)
+                print('a.kt:3: error: unresolved reference' in lines, head['trimmed']['lines'], head['trimmed']['errorLinesShown'])
+                print(open(head['fullOutput']).read().count('\n'))
+                """,
+            )
+        assertEquals("compiling 1 | compiling 6000 | True\nTrue 6001 1\n6001", result)
+    }
+
+    @Test
+    fun `run_shell cleans colours and progress bars, folds repeats, and survives exit and syntax errors`() {
+        val result =
+            run(
+                SHELL_SETUP,
+                """
+                def out(text):
+                    return text.split('\n--- output ---\n')[1]
+                print(repr(out(m.tool_shell({'command': r"printf '\033[31mred\033[0m\n10%%\r50%%\rdone\nx\nx\nx\n'"}))))
+                print(m.tool_shell({'command': 'exit 7'}).startswith('{"seconds"'))
+                print(json.loads(m.tool_shell({'command': 'if then'}).split('\n')[0])['exitCode'] != 0)
+                print(out(m.tool_shell({'command': 'echo still here'})))
+                """,
+            )
+        assertEquals("'red\\ndone\\nx  [same line 3 times]'\nTrue\nTrue\nstill here", result)
+    }
+
     private companion object {
+        /** A shell whose logs go to a temporary folder, and a bridge that must not be called. */
+        const val SHELL_SETUP = "import tempfile\nm.SHELL = m.Shell(tempfile.mkdtemp())\ndef bridge(op, args): raise AssertionError(op)"
+
         val script: File =
             listOf("src/main/assets/scripts/andcode-run-mcp.py", "app/src/main/assets/scripts/andcode-run-mcp.py")
                 .map(::File)

@@ -13,6 +13,10 @@ app's Processes screen and in its notification. What the tools add over the comm
   plus a new one, so an agent reads a long-running log without re-reading it. A cursor names one
   start of the process, so after a restart it is recognised as stale.
 - Structured replies: ports with where they came from, URLs, status and exit codes as JSON.
+- run_shell: one-off commands in a shell that stays open for the session (folder and exported
+  variables carry over), with long output trimmed to its start, its end and the error lines between,
+  the whole output kept in a file, and a hard timeout. It runs here, not through the app, because it
+  lasts no longer than the call.
 
 Speaks MCP over stdio (newline-delimited JSON-RPC) with no third-party dependencies, so it runs on
 the bare runtime rootfs python3.
@@ -21,7 +25,11 @@ the bare runtime rootfs python3.
 import json
 import os
 import re
+import select
+import shutil
+import signal
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -324,6 +332,285 @@ def tool_logs(args):
     return _dump(chunk) + "\n--- output ---\n" + text
 
 
+# --- run_shell: one shell that stays open, with trimmed output and a hard timeout -------------
+
+SHELL_DIR = Path("/workspace/.and-code/shell")
+DEFAULT_SHELL_TIMEOUT_S = 60
+MAX_SHELL_TIMEOUT_S = 110
+DEFAULT_SHELL_CHARS = 6000
+MAX_SHELL_CHARS = 50000
+HEAD_LINES = 30
+TAIL_LINES = 60
+MAX_ERROR_LINES = 25
+MAX_LINE_CHARS = 400
+KEEP_SHELL_LOGS = 30
+STOP_GRACE_S = 1.0
+# Escape sequences: colours and cursor moves (CSI), titles and links (OSC), charset switches.
+ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Za-z0-9]|\x1b[=>]")
+ERROR_LINE = re.compile(
+    r"\b(error|errors|fail|failed|failure|failing|fatal|exception|traceback|panic|panicked|segmentation fault"
+    r"|cannot|could not|not found|no such file|denied|undefined|unresolved|aborted|killed)\b|^E\s|^\s*FAIL",
+    re.IGNORECASE,
+)
+# Settings that keep a command from stopping to wait for a person or a pager, and from colouring output.
+QUIET_ENV = {
+    "PAGER": "cat",
+    "GIT_PAGER": "cat",
+    "MANPAGER": "cat",
+    "SYSTEMD_PAGER": "",
+    "GIT_TERMINAL_PROMPT": "0",
+    "GIT_EDITOR": "true",
+    "EDITOR": "true",
+    "DEBIAN_FRONTEND": "noninteractive",
+    "TERM": "dumb",
+    "NO_COLOR": "1",
+    "CI": "1",
+    "PIP_PROGRESS_BAR": "off",
+    "npm_config_progress": "false",
+    "npm_config_fund": "false",
+    "npm_config_audit": "false",
+}
+
+
+def _quote(value):
+    return "'" + str(value).replace("'", "'\"'\"'") + "'"
+
+
+def clean_lines(text):
+    """Lines as a person would see them: no escape codes, a progress bar as its last state, repeats folded."""
+    text = ANSI.sub("", text).replace("\r\n", "\n")
+    lines = []
+    for raw in text.split("\n"):
+        parts = [p for p in raw.split("\r") if p.strip()]
+        line = (parts[-1] if parts else "").rstrip()
+        if len(line) > MAX_LINE_CHARS:
+            line = line[:MAX_LINE_CHARS] + f" [... {len(line) - MAX_LINE_CHARS} more characters]"
+        lines.append(line)
+    while lines and not lines[-1]:
+        lines.pop()
+    folded = []
+    for line in lines:
+        if folded and folded[-1][0] == line:
+            folded[-1][1] += 1
+        else:
+            folded.append([line, 1])
+    return [line if count == 1 else f"{line}  [same line {count} times]" for line, count in folded]
+
+
+def trim_output(text, max_chars, full_log=None):
+    """The start, the end and the error lines between them, within max_chars, plus what was left out."""
+    lines = clean_lines(text)
+    total = len(lines)
+    body = "\n".join(lines)
+    if len(body) <= max_chars and total <= HEAD_LINES + TAIL_LINES + MAX_ERROR_LINES:
+        return body, None
+    head_n, tail_n = HEAD_LINES, TAIL_LINES
+    while True:
+        head_n = min(head_n, total)
+        tail_n = min(tail_n, total - head_n)
+        middle = range(head_n, total - tail_n)
+        errors = [i for i in middle if ERROR_LINE.search(lines[i])]
+        kept_errors = errors[:MAX_ERROR_LINES] if len(errors) <= MAX_ERROR_LINES else errors[: MAX_ERROR_LINES // 3] + errors[-(MAX_ERROR_LINES - MAX_ERROR_LINES // 3) :]
+        omitted = len(middle) - len(kept_errors)
+        where = f"; all of it is in {full_log}" if full_log else ""
+        marker = f"[... {omitted} of {total} lines left out{where} ...]"
+        parts = lines[:head_n]
+        if kept_errors:
+            parts += ["[... error lines from the part left out ...]"]
+            parts += [lines[i] for i in kept_errors]
+        parts += [marker] + lines[total - tail_n :]
+        out = "\n".join(parts)
+        if len(out) <= max_chars or (head_n <= 3 and tail_n <= 6):
+            break
+        head_n, tail_n = max(3, head_n * 2 // 3), max(6, tail_n * 2 // 3)
+    if len(out) > max_chars:
+        out = out[: max_chars // 3] + f"\n{marker}\n" + out[-(max_chars * 2 // 3) :]
+    note = {"lines": total, "shownFirst": head_n, "shownLast": tail_n, "errorLinesShown": len(kept_errors), "errorLinesInGap": len(errors)}
+    return out, note
+
+
+class Shell:
+    """One bash for the life of this server: cd and exported variables carry over between commands.
+
+    Each command is written to a file and sourced, so its own syntax errors or `return` don't break the
+    shell, with stdin from /dev/null so nothing waits for input, and its output going to a log file
+    rather than a pipe. After it, the shell prints a marker with the exit status and folder and saves
+    its exported variables, so a shell that has to be replaced (timeout, `exit`) comes back in the same
+    folder with the same variables.
+    """
+
+    def __init__(self, directory=None):
+        self.dir = Path(directory) if directory else SHELL_DIR
+        self.proc = None
+        self.cwd = None
+        self.count = 0
+        self.tag = f"{os.getpid()}"
+        self.env_file = None
+
+    def _spawn(self):
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.env_file = self.dir / f"{self.tag}.env"
+        bash = shutil.which("bash")
+        argv = [bash, "--noprofile", "--norc"] if bash else ["/bin/sh"]
+        cwd = self.cwd if self.cwd and os.path.isdir(self.cwd) else os.getcwd()
+        self.proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            cwd=cwd,
+            env=dict(os.environ, **QUIET_ENV),
+            start_new_session=True,
+        )
+        self.cwd = cwd
+        restored = self.env_file.exists()
+        if restored:
+            self._send(f". {_quote(self.env_file)} >/dev/null 2>&1\n")
+        return restored
+
+    def _send(self, text):
+        self.proc.stdin.write(text.encode())
+        self.proc.stdin.flush()
+
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def stop(self):
+        if self.proc is None:
+            return
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(self.proc.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                break
+            try:
+                self.proc.wait(timeout=STOP_GRACE_S)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        for stream in (self.proc.stdin, self.proc.stdout):
+            try:
+                stream.close()
+            except OSError:
+                pass
+        self.proc = None
+
+    def forget(self):
+        """A fresh shell: stop this one and drop the saved folder and variables."""
+        self.stop()
+        self.cwd = None
+        if self.env_file and self.env_file.exists():
+            self.env_file.unlink()
+
+    def _prune(self):
+        logs = sorted(self.dir.glob("*.log"), key=lambda p: p.stat().st_mtime)
+        for old in logs[:-KEEP_SHELL_LOGS]:
+            old.unlink(missing_ok=True)
+            old.with_suffix(".sh").unlink(missing_ok=True)
+
+    def run(self, command, timeout, cwd=None):
+        notes = []
+        if not self.alive():
+            if self.proc is not None or self.count:
+                self.stop()
+                restored = self._spawn()
+                notes.append(f"Started a new shell in {self.cwd}" + (" with the earlier exported variables." if restored else "."))
+            else:
+                self._spawn()
+        self.count += 1
+        stem = self.dir / f"{self.tag}-{self.count}"
+        script, log = stem.with_suffix(".sh"), stem.with_suffix(".log")
+        prefix = f"cd -- {_quote(cwd)} || return 1\n" if cwd else ""
+        script.write_text(prefix + command + "\n")
+        token = uuid.uuid4().hex
+        self._send(
+            f". {_quote(script)} </dev/null >{_quote(log)} 2>&1; __andcode_rc=$?;"
+            f" export -p >{_quote(self.env_file)} 2>/dev/null;"
+            f" printf '\\n{token} %s %s\\n' \"$__andcode_rc\" \"$PWD\"\n"
+        )
+        began = time.monotonic()
+        status, ended = self._await(token, timeout)
+        seconds = round(time.monotonic() - began, 1)
+        result = {"seconds": seconds}
+        if status == "done":
+            code, folder = ended
+            self.cwd = folder
+            result.update(exitCode=code, cwd=folder)
+        elif status == "timeout":
+            self.stop()
+            result.update(exitCode=None, timedOut=True, cwd=self.cwd)
+            notes.append(
+                f"Still running after {timeout} s, so it was stopped with everything it started. The next command"
+                f" starts a new shell in {self.cwd} with the exported variables from before this one. Use run_start"
+                " for anything that runs longer or keeps running."
+            )
+        else:
+            try:
+                code = self.proc.wait(timeout=STOP_GRACE_S)
+            except subprocess.TimeoutExpired:
+                code = None
+            self.stop()
+            result.update(exitCode=code, cwd=self.cwd)
+            notes.append(f"The command ended the shell (exit, exec or set -e). The next command starts a new one in {self.cwd}.")
+        try:
+            output = log.read_bytes().decode(errors="replace")
+        except OSError:
+            output = ""
+        self._prune()
+        return result, output, log, notes
+
+    def _await(self, token, timeout):
+        """Wait for the marker line: ("done", (code, folder)), ("timeout", None) or ("died", None)."""
+        fd = self.proc.stdout.fileno()
+        deadline = time.monotonic() + timeout
+        buffer = b""
+        mark = token.encode()
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return "timeout", None
+            ready, _, _ = select.select([fd], [], [], min(left, 0.5))
+            if not ready:
+                if self.proc.poll() is not None:
+                    return "died", None
+                continue
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                return "died", None
+            buffer += chunk
+            at = buffer.find(mark)
+            if at >= 0:
+                end = buffer.find(b"\n", at)
+                if end < 0:
+                    continue
+                fields = buffer[at + len(mark) : end].decode(errors="replace").strip().split(" ", 1)
+                code = int(fields[0]) if fields and fields[0].lstrip("-").isdigit() else None
+                folder = fields[1] if len(fields) > 1 else self.cwd
+                return "done", (code, folder)
+
+
+SHELL = Shell()
+
+
+def tool_shell(args):
+    command = args.get("command")
+    if not isinstance(command, str) or not command.strip():
+        raise ToolError("command is required")
+    timeout = _bounded(args, "timeout_s", DEFAULT_SHELL_TIMEOUT_S, 1, MAX_SHELL_TIMEOUT_S)
+    max_chars = _bounded(args, "max_chars", DEFAULT_SHELL_CHARS, 500, MAX_SHELL_CHARS)
+    cwd = args.get("cwd") or None
+    if args.get("fresh"):
+        SHELL.forget()
+    result, output, log, notes = SHELL.run(command, timeout, cwd)
+    text, trimmed = trim_output(output, max_chars, full_log=str(log))
+    if trimmed:
+        result["trimmed"] = trimmed
+        result["fullOutput"] = str(log)
+    if notes:
+        result["note"] = " ".join(notes)
+    return _dump(result) + "\n--- output ---\n" + text
+
+
 PROCESS_NOTE = (
     " The app keeps it running after your turn, keeps the phone awake and shows it to the user;"
     " a shell background job dies when the phone sleeps."
@@ -404,9 +691,30 @@ TOOLS = [
             "required": ["name"],
         },
     },
+    {
+        "name": "run_shell",
+        "description": (
+            "Use instead of the built-in shell when output may be long (builds, tests, installs, git log): you get"
+            " the start, the end and the error lines, and the full output is saved to a file. The shell stays open,"
+            " so cd and exported variables carry over. Stopped and reported after timeout_s; use run_start for"
+            " anything longer or that keeps running."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "description": "Shell command line. Runs with no input; pagers and prompts are turned off."},
+                "cwd": {"type": "string", "description": "cd here first; it stays the folder for later commands."},
+                "timeout_s": {"type": "integer", "description": f"Stop it after this long, 1-{MAX_SHELL_TIMEOUT_S} (default {DEFAULT_SHELL_TIMEOUT_S})."},
+                "max_chars": {"type": "integer", "description": f"Most output to return, 500-{MAX_SHELL_CHARS} (default {DEFAULT_SHELL_CHARS})."},
+                "fresh": {"type": "boolean", "description": "Start a new shell first, dropping the folder and variables from earlier commands."},
+            },
+            "required": ["command"],
+        },
+    },
 ]
 
 HANDLERS = {
+    "run_shell": tool_shell,
     "run_start": tool_start,
     "run_logs": tool_logs,
     "run_list": tool_list,
@@ -470,6 +778,7 @@ def main():
             respond({"jsonrpc": "2.0", "id": mid, "result": result})
         elif mid is not None:
             respond({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
+    SHELL.stop()
 
 
 if __name__ == "__main__":
