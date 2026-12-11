@@ -1345,6 +1345,10 @@
     <string name="notification_watch_expired_title">Stopped waiting: %1$s</string>
     <string name="notification_watch_failed_title">Watch stopped: %1$s</string>
     <string name="notification_watch_open_link">Open</string>
+    <string name="notification_autopilot_green_title">PR #%1$s in %2$s passed every check</string>
+    <string name="notification_autopilot_blocked_title">PR #%1$s in %2$s needs you</string>
+    <string name="notification_autopilot_waiting_title">Open AndCode to keep fixing PR #%1$s in %2$s</string>
+    <string name="notification_autopilot_waiting_text">Its checks failed, and the agent can\'t start the fix until AndCode is open.</string>
     <string name="notification_schedule_agent_created_title">An agent added a schedule: %1$s</string>
     <string name="notification_schedule_agent_changed_title">An agent changed a schedule: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">An agent deleted a schedule: %1$s</string>

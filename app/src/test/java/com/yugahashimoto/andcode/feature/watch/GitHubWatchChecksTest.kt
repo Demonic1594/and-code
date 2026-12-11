@@ -45,6 +45,23 @@ class GitHubWatchChecksTest {
     }
 
     @Test
+    fun `a checks watch for a commit after the failed one waits until the head moves`() {
+        val afterFailed = pr.copy(target = pr.target + (GitHubWatchChecks.AFTER_SHA to sha))
+        http.on("$api/repos/octo/app/pulls/7", body = prBody())
+
+        val waiting = checker.check(afterFailed)
+        assertTrue(waiting is CheckResult.Waiting)
+        assertEquals("waiting for a commit after aaaaaaa", (waiting as CheckResult.Waiting).note)
+        assertFalse("the old commit's checks are not asked for", http.requests.any { "/commits/" in it.url })
+
+        val next = "b".repeat(40)
+        http.on("$api/repos/octo/app/pulls/7", body = prBody().replace(sha, next))
+        http.on("$api/repos/octo/app/commits/$next/status", body = """{"statuses":[]}""")
+        http.on("$api/repos/octo/app/commits/$next/check-runs", body = runs("build" to "success"))
+        assertEquals("success", (checker.check(afterFailed) as CheckResult.Fired).outcome)
+    }
+
+    @Test
     fun `all green fires success, and the token goes only to the GitHub API`() {
         http.on("$api/repos/octo/app/pulls/7", body = prBody())
         http.on("$api/repos/octo/app/commits/$sha/status", body = """{"statuses":[{"context":"ci/legacy","state":"success"}]}""")

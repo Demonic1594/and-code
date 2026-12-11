@@ -1343,6 +1343,10 @@
     <string name="notification_watch_expired_title">توقف الانتظار: %1$s</string>
     <string name="notification_watch_failed_title">توقفت المراقبة: %1$s</string>
     <string name="notification_watch_open_link">فتح</string>
+    <string name="notification_autopilot_green_title">اجتاز طلب الدمج #%1$s في %2$s جميع الفحوصات</string>
+    <string name="notification_autopilot_blocked_title">طلب الدمج #%1$s في %2$s يحتاج إليك</string>
+    <string name="notification_autopilot_waiting_title">افتح AndCode لمواصلة إصلاح طلب الدمج #%1$s في %2$s</string>
+    <string name="notification_autopilot_waiting_text">فشلت الفحوصات، ولا يمكن للوكيل بدء الإصلاح حتى تفتح AndCode.</string>
     <string name="notification_schedule_agent_created_title">أضاف وكيل جدولًا: %1$s</string>
     <string name="notification_schedule_agent_changed_title">غيّر وكيل جدولًا: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">حذف وكيل جدولًا: %1$s</string>

@@ -1513,6 +1513,10 @@
     <string name="notification_watch_expired_title">অপেক্ষা থামানো হয়েছে: %1$s</string>
     <string name="notification_watch_failed_title">নজরদারি বন্ধ: %1$s</string>
     <string name="notification_watch_open_link">খুলুন</string>
+    <string name="notification_autopilot_green_title">%2$s-এর PR #%1$s সব চেক পাস করেছে</string>
+    <string name="notification_autopilot_blocked_title">%2$s-এর PR #%1$s-এ আপনার মনোযোগ দরকার</string>
+    <string name="notification_autopilot_waiting_title">%2$s-এর PR #%1$s ঠিক করা চালিয়ে যেতে AndCode খুলুন</string>
+    <string name="notification_autopilot_waiting_text">চেক ব্যর্থ হয়েছে, আর AndCode না খোলা পর্যন্ত এজেন্ট সমাধান শুরু করতে পারবে না।</string>
     <string name="notification_schedule_agent_created_title">একজন এজেন্ট একটি শিডিউল যোগ করেছে: %1$s</string>
     <string name="notification_schedule_agent_changed_title">একজন এজেন্ট একটি শিডিউল পরিবর্তন করেছে: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">একজন এজেন্ট একটি শিডিউল মুছে ফেলেছে: %1$s</string>

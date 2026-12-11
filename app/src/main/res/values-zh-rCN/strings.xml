@@ -1262,6 +1262,10 @@
     <string name="notification_watch_expired_title">已停止等待：%1$s</string>
     <string name="notification_watch_failed_title">监视已停止：%1$s</string>
     <string name="notification_watch_open_link">打开</string>
+    <string name="notification_autopilot_green_title">%2$s 的 PR #%1$s 已通过全部检查</string>
+    <string name="notification_autopilot_blocked_title">%2$s 的 PR #%1$s 需要你处理</string>
+    <string name="notification_autopilot_waiting_title">打开 AndCode 以继续修复 %2$s 的 PR #%1$s</string>
+    <string name="notification_autopilot_waiting_text">检查未通过，打开 AndCode 后智能体才能开始修复。</string>
     <string name="notification_schedule_agent_created_title">智能体添加了计划：%1$s</string>
     <string name="notification_schedule_agent_changed_title">智能体更改了计划：%1$s</string>
     <string name="notification_schedule_agent_deleted_title">智能体删除了计划：%1$s</string>

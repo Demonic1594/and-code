@@ -192,6 +192,11 @@ internal fun watchdogIntervalMillis(
  * connected link still has to block this shutdown though - killing the runtime out from under an
  * active debugging session would be as disruptive as freezing a chat run - so it is threaded through
  * as its own condition instead.
+ *
+ * [heldOpen] is true while an autopilot run may still send a local agent a fix request
+ * ([com.yugahashimoto.andcode.feature.watch.AutopilotLoop]). It keeps the runtime up without a
+ * lease, so no wake lock: the watch alarm wakes the phone for each round, and a stopped runtime
+ * would leave the run unable to reach its chat until the user opens AndCode.
  */
 internal fun shouldStopIdleRuntime(
     status: LocalRuntimeStatus,
@@ -200,11 +205,13 @@ internal fun shouldStopIdleRuntime(
     adbConnected: Boolean,
     idleForMillis: Long,
     timeoutMillis: Long,
+    heldOpen: Boolean = false,
 ): Boolean =
     status is LocalRuntimeStatus.Ready &&
         !hasActiveWork &&
         !appInForeground &&
         !adbConnected &&
+        !heldOpen &&
         idleForMillis >= timeoutMillis
 
 internal class RestartBackoff(
@@ -573,11 +580,14 @@ class LocalRuntimeService : Service() {
         val observedGeneration = commandGeneration.get()
         val appInForeground = appForeground.foreground.value
         val adbConnected = app.adbConnectionManager.state.value is AdbConnectionState.Connected
-        val idleNow = status is LocalRuntimeStatus.Ready && !hasActiveWork && !appInForeground && !adbConnected
+        val heldOpen = app.autopilotHoldsLocalRuntime()
+        val idleNow = status is LocalRuntimeStatus.Ready && !hasActiveWork && !appInForeground && !adbConnected && !heldOpen
         val idleForMillis = idleTracker.update(idleNow)
 
         if (!app.settings.localRuntimeIdleStopEnabled) return false
-        if (!shouldStopIdleRuntime(status, hasActiveWork, appInForeground, adbConnected, idleForMillis, IDLE_STOP_TIMEOUT_MILLIS)) {
+        if (
+            !shouldStopIdleRuntime(status, hasActiveWork, appInForeground, adbConnected, idleForMillis, IDLE_STOP_TIMEOUT_MILLIS, heldOpen)
+        ) {
             return false
         }
         val shouldStop =

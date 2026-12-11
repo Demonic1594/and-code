@@ -76,6 +76,12 @@ internal class GitHubWatchChecks(
         memo: MutableMap<String, String>,
     ): CheckResult {
         val short = sha.take(SHORT_SHA)
+        watch.target[AFTER_SHA]?.let { after ->
+            // Waiting for a fix to be pushed: the failed commit's checks are old news.
+            if (sha.startsWith(after) || after.startsWith(sha)) {
+                return CheckResult.Waiting("waiting for a commit after ${after.take(SHORT_SHA)}", memo)
+            }
+        }
         // A new push moves the head: the old commit's checks and their ETags no longer apply.
         val runs =
             fetch("/repos/$repo/commits/$sha/check-runs?per_page=100", "runs", memo, ::checkRunFields, fresh = memo["head:runs"] != sha)
@@ -434,6 +440,9 @@ internal class GitHubWatchChecks(
 
     companion object {
         const val API = "https://api.github.com"
+
+        /** Target key for a checks watch that only counts commits other than this one (the autopilot's failed commit). */
+        const val AFTER_SHA = "after_sha"
         private const val API_VERSION = "2022-11-28"
         private const val NOTIFICATIONS_PAGE = "https://github.com/notifications"
         private const val SHORT_SHA = 7
