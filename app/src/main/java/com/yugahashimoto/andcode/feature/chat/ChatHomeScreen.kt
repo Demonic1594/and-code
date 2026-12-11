@@ -722,27 +722,23 @@ fun ChatHomeScreen(
                                         showChatMenu = false
                                         showArtifacts = true
                                     },
-                                    onRename =
+                                    manage =
                                         state.sessionId?.let { id ->
-                                            {
-                                                showChatMenu = false
-                                                renaming = id to state.sessionTitle
-                                            }
-                                        },
-                                    onArchive =
-                                        state.sessionId?.let { id ->
-                                            {
-                                                showChatMenu = false
-                                                onArchiveChat(id)
-                                            }
-                                        },
-                                    onDelete =
-                                        state.sessionId?.let { id ->
-                                            {
-                                                showChatMenu = false
-                                                confirmingDelete = id
-                                            }
-                                        },
+                                            ChatMenuManageActions(
+                                                onRename = {
+                                                    showChatMenu = false
+                                                    renaming = id to state.sessionTitle
+                                                },
+                                                onArchive = {
+                                                    showChatMenu = false
+                                                    onArchiveChat(id)
+                                                },
+                                                onDelete = {
+                                                    showChatMenu = false
+                                                    confirmingDelete = id
+                                                },
+                                            )
+                                        } ?: ChatMenuManageActions(),
                                     onShare = {
                                         showChatMenu = false
                                         val title = state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) }

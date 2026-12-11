@@ -36,12 +36,8 @@ internal fun ChatOverflowMenu(
     repositoryUrl: String? = null,
     onOpenRepository: (String) -> Unit = {},
     onCopy: () -> Unit,
-    /** Null until the chat exists on its runtime; a new chat has nothing to rename yet. */
-    onRename: (() -> Unit)? = null,
-    /** Null until the chat exists on its runtime, like [onRename]. */
-    onArchive: (() -> Unit)? = null,
-    /** Null until the chat exists on its runtime; the caller asks before it deletes. */
-    onDelete: (() -> Unit)? = null,
+    /** Rename, archive and delete; none until the chat exists on its runtime. */
+    manage: ChatMenuManageActions = ChatMenuManageActions(),
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         usage?.let {
@@ -104,7 +100,7 @@ internal fun ChatOverflowMenu(
                 modifier = Modifier.testTag("chat-menu-open-github"),
             )
         }
-        onRename?.let { rename ->
+        manage.onRename?.let { rename ->
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.rename_session)) },
                 leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
@@ -122,24 +118,40 @@ internal fun ChatOverflowMenu(
             leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
             onClick = onCopy,
         )
-        // Archive and delete close the chat, so they come last, under a line, with delete in the
-        // error color like the drawer's.
-        if (onArchive != null || onDelete != null) HorizontalDivider()
-        onArchive?.let { archive ->
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.drawer_archive_session)) },
-                leadingIcon = { Icon(Icons.Default.Archive, contentDescription = null) },
-                onClick = archive,
-                modifier = Modifier.testTag("chat-menu-archive"),
-            )
-        }
-        onDelete?.let { delete ->
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.delete_session), color = MaterialTheme.colorScheme.error) },
-                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                onClick = delete,
-                modifier = Modifier.testTag("chat-menu-delete"),
-            )
-        }
+        ArchiveAndDeleteItems(manage)
+    }
+}
+
+/** What the ⋮ menu can do to the chat itself. Each is null until the chat exists on its runtime. */
+internal data class ChatMenuManageActions(
+    val onRename: (() -> Unit)? = null,
+    val onArchive: (() -> Unit)? = null,
+    /** The caller asks before it deletes. */
+    val onDelete: (() -> Unit)? = null,
+)
+
+/**
+ * Archive and delete close the chat, so they come last, under a line, with delete in the error
+ * color like the drawer's.
+ */
+@Composable
+private fun ArchiveAndDeleteItems(manage: ChatMenuManageActions) {
+    if (manage.onArchive == null && manage.onDelete == null) return
+    HorizontalDivider()
+    manage.onArchive?.let { archive ->
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.drawer_archive_session)) },
+            leadingIcon = { Icon(Icons.Default.Archive, contentDescription = null) },
+            onClick = archive,
+            modifier = Modifier.testTag("chat-menu-archive"),
+        )
+    }
+    manage.onDelete?.let { delete ->
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.delete_session), color = MaterialTheme.colorScheme.error) },
+            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            onClick = delete,
+            modifier = Modifier.testTag("chat-menu-delete"),
+        )
     }
 }
