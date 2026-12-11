@@ -207,6 +207,28 @@ internal object GuestFiles {
     }
 
     /**
+     * Deletes the folder at [relativePath] under [root] only while it is empty: one `rmdir`, so a
+     * file the guest puts in it meanwhile keeps it. False when it is not there, not empty, not a
+     * folder, or cannot be reached without passing a link.
+     */
+    fun deleteEmptyFolder(
+        root: File,
+        relativePath: String,
+    ): Boolean {
+        val names = components(relativePath)
+        return try {
+            withParent(root, names, create = false) { folder, name ->
+                // Read without following a link, so a link to a folder is not a folder here.
+                val isFolder = attributesOrNull(folder, name)?.isDirectory == true
+                if (isFolder) folder.deleteDirectory(name)
+                isFolder
+            } == true
+        } catch (refused: IOException) {
+            false
+        }
+    }
+
+    /**
      * The regular files directly in [relativeDirectory] under [root] (links, folders and anything
      * else left out), or an empty list when the folder is not there.
      *
