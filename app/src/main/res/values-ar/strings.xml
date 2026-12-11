@@ -1341,6 +1341,8 @@
     <string name="notification_channel_schedule_agent_changes_description">عندما يضيف وكيل جدولًا أو يغيّره أو يحذفه دون أن يسألك</string>
     <string name="notification_channel_agent_browsing">تصفح الوكيل</string>
     <string name="notification_channel_agent_browsing_description">عندما يتصفح أحد الوكلاء صفحةً ما بعيدًا عن الأنظار، في متصفحه المخفي، أو يفتح صفحةً لك أثناء غيابك</string>
+    <string name="notification_channel_agent_messages">رسائل الوكيل</string>
+    <string name="notification_channel_agent_messages_description">ما يخبرك به الوكيل أثناء استمرار عمله، عندما يكون AndCode قيد التشغيل في الخلفية</string>
     <string name="notification_schedule_agent_created_title">أضاف وكيل جدولًا: %1$s</string>
     <string name="notification_schedule_agent_changed_title">غيّر وكيل جدولًا: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">حذف وكيل جدولًا: %1$s</string>
@@ -2125,6 +2127,7 @@
     <string name="restore_files_refused">لم يتغير شيء: الاستعادة ستستبدل %1$s، ولا تحتفظ به اللقطات. انقله إلى مكان آخر ثم أعد المحاولة.</string>
     <string name="restore_files_refused_unknown">لم يتغير شيء: الاستعادة ستستبدل ملفًا لا تحتفظ به اللقطات.</string>
     <string name="chat_menu_open_github">افتح على GitHub</string>
+    <string name="chat_delete_confirm_body">سيتم حذف هذه المحادثة ونسخة الوكيل منها. سيكون أمامك بضع ثوانٍ للتراجع.</string>
     <string name="section_privacy_settings">الخصوصية</string>
     <string name="app_lock_row">يلزم إلغاء القفل للفتح</string>
     <string name="app_lock_row_description">اطلب بصمة الإصبع أو الوجه أو قفل الشاشة عند فتح AndCode، أو بعد بقائه في الخلفية أكثر من 30 ثانية.</string>

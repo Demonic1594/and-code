@@ -64,6 +64,13 @@ object AppNotificationChannels {
             descriptionRes = R.string.notification_channel_agent_browsing_description,
             showBadge = false,
         )
+    val AGENT_MESSAGES =
+        ChannelSpec(
+            "andcode_agent_messages",
+            R.string.notification_channel_agent_messages,
+            NotificationManager.IMPORTANCE_DEFAULT,
+            descriptionRes = R.string.notification_channel_agent_messages_description,
+        )
     val SCHEDULE_RUNS =
         ChannelSpec("andcode_schedule_runs", R.string.notification_channel_schedules, NotificationManager.IMPORTANCE_LOW)
     val LOCAL_RUNTIME =
@@ -87,6 +94,7 @@ object AppNotificationChannels {
             LIVE_RUNS,
             SCHEDULE_AGENT_CHANGES,
             AGENT_BROWSING,
+            AGENT_MESSAGES,
             SCHEDULE_RUNS,
             LOCAL_RUNTIME,
             SUPERVISED_PROCESSES,
