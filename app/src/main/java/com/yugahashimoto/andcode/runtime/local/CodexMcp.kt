@@ -26,8 +26,9 @@ object CodexMcp {
     /**
      * The `and-code-files` tools a side question's fork may call: the read-only ones. MCP tools run
      * outside Codex's sandbox and the fork never asks, so a tool that writes or runs the project's code
-     * (files_lint and any later one) must stay out. FilesMcpScriptTest checks this list against the
-     * tools the script marks read-only.
+     * (files_lint and any later one) must stay out. The search tools write and at once remove a small
+     * marker file at the project's top, to wait for the search index. FilesMcpScriptTest checks this
+     * list against the tools the script marks read-only.
      */
     val SIDE_QUESTION_FILES_TOOLS: List<String> =
         listOf(
