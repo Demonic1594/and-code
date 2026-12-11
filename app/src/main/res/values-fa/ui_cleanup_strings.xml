@@ -1,25 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="runtime_setup_required_title">هیچ عاملی آماده نیست</string>
-    <string name="runtime_setup_required_body">منو و سپس تنظیمات را باز کنید تا runtime(محیط اجرا) Android را نصب کنید یا اتصالی به PC یا Mac خود اضافه کنید.</string>
     <string name="runtime_setup_required_body_compact">یک عامل روی همین دستگاه Android راه‌اندازی کنید، یا به PC یا Macی که OpenCode روی آن اجرا می‌شود وصل شوید.</string>
-    <string name="open_settings_action">باز کردن منو</string>
     <string name="setup_this_android_action">راه‌اندازی همین Android</string>
     <string name="connect_pc_mac_action">اتصال به PC یا Mac</string>
     <string name="setup_short_action">راه‌اندازی</string>
     <string name="connect_short_action">اتصال</string>
     <string name="chat_model_short_default">مدل</string>
-    <string name="chat_workspace_short_default">پیش‌فرض</string>
-    <string name="chat_build_subtitle_compact">از عامل خود بخواهید چیزی را پیاده‌سازی، اصلاح یا بررسی کند.</string>
     <string name="settings_wake_word_row">کلمه بیدارباش</string>
-    <string name="settings_wake_word_value">نصب نشده</string>
     <string name="wake_word_active">فعال</string>
     <string name="wake_word_inactive">غیرفعال</string>
     <string name="setup_step_counter">مرحله %1$d از %2$d</string>
     <string name="setup_next_action">بعدی</string>
     <string name="setup_back_action">قبلی</string>
     <string name="setup_skip_action">فعلاً رد شو</string>
-    <string name="setup_download_description">runtime(محیط اجرا) لازم برای اجرای مستقیم OpenCode روی این دستگاه را آماده کنید.</string>
     <string name="setup_runtime_not_installed">نصب نشده</string>
     <string name="setup_runtime_ready">runtime(محیط اجرا) آماده است</string>
     <string name="setup_provider_optional_description">برای شروع گفتگو یک ارائه‌دهنده هوش مصنوعی وصل کنید. این مرحله اختیاری است و می‌توانید آن را رد کنید و بعداً از تنظیمات هر ارائه‌دهنده‌ای را وصل کنید.</string>
@@ -30,8 +24,6 @@
     <string name="remote_connection_intro">جزئیات اتصال PC یا Macی را که OpenCode روی آن اجرا می‌شود وارد کنید.</string>
     <string name="remote_connection_unhealthy">سرور OpenCode پاسخ سالمی نداد.</string>
     <string name="remote_connection_failed">اتصال ناموفق بود.</string>
-    <string name="provider_saved_credentials_title">اطلاعات ورود ذخیره‌شده</string>
-    <string name="provider_add_credentials_title">افزودن یا به‌روزرسانی کلید API</string>
     <string name="voice_settings_intro">ورودی صوتی و پاسخ‌های گفتاری را پیکربندی کنید.</string>
     <string name="assistant_target_section">مقصد دستیار</string>
     <string name="assistant_agent_label">عاملی که فعال شود</string>
@@ -58,7 +50,6 @@
     <string name="tts_voice_id_label">شناسه صدا</string>
     <string name="tts_model_label">مدل</string>
     <string name="wake_word_section_title">فراخوانی</string>
-    <string name="wake_word_pack_required">بسته اختیاری کلمه بیدارباش هنوز نصب نشده است.</string>
     <string name="wake_word_description">برای شروع دستیار بدون دست، به عبارتی که انتخاب می‌کنید گوش داده شود.</string>
     <string name="wake_word_barge_in">قطع کردن هنگام صحبت</string>
     <string name="wake_word_barge_in_description">با گفتن کلمه بیدارباش، پاسخ گفتاری را قطع کنید.</string>
