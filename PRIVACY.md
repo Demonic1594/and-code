@@ -108,6 +108,9 @@ any page you open would; AndCode does not relay them.
   server cannot change it). Password fields are redacted and password managers are blocked during UI
   snapshots. The files server (`and-code-files`) only reads files inside the runtime to find, search
   and check them for the agent; it does not talk to the AndCode app or send anything off the device.
+  To answer call-graph questions faster it caches each source file's list of definitions, imports
+  and comment positions in `~/.cache/andcode/graph` inside the runtime (not in your project); entries
+  unused for 30 days are dropped, and uninstalling the app removes it with the rest of the runtime.
   The dependency server (`and-code-deps`) looks up a library when an agent asks: it sends that
   package's name and version from the device straight to the package's public registry (npm,
   PyPI, Maven Central, Google Maven, crates.io, the Go module proxy, RubyGems, Packagist, NuGet or
