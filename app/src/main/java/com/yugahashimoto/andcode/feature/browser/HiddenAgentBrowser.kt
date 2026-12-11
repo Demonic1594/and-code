@@ -197,6 +197,8 @@ internal class HiddenAgentBrowser(
             active = active,
             poll = { withContext(Dispatchers.IO) { consumeBrowserCommand(selectedAgent(), runtimeDirectory, clock, ::canActOnNow) } },
             onCommand = { command -> withContext(Dispatchers.Main) { handle(command) } },
+            // Read as soon as it is written, not up to a second later.
+            signal = BrowserCommandObserver(runtimeDirectory),
         )
     }
 
@@ -624,8 +626,8 @@ internal class HiddenAgentBrowser(
 
     private companion object {
         const val IDLE_CHECK_MILLIS = 15_000L
-        const val FIND_TARGET_ATTEMPTS = 25
-        const val FIND_TARGET_INTERVAL_MILLIS = 200L
+        const val FIND_TARGET_ATTEMPTS = 50
+        const val FIND_TARGET_INTERVAL_MILLIS = 100L
     }
 }
 

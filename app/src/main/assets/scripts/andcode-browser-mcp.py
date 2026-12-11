@@ -55,6 +55,11 @@ HIDDEN_OPEN_TIMEOUT = 20.0
 VISIBLE_OPEN_TIMEOUT = 20.0
 # Once the app has opened the Guest Browser on screen, how long browser_show waits for its page to be there.
 VISIBLE_READY_TIMEOUT = 5.0
+# How often the tools look at what the app wrote while they wait for it: a small file, read locally.
+STATE_POLL_S = 0.05
+# How long a tool that loads a page waits for it to finish loading before it answers.
+LOAD_TIMEOUT = 10.0
+LOAD_POLL_S = 0.1
 CLOSE_TIMEOUT = 5.0
 # Logged to the page console before each action; the app shows "An agent is controlling this page".
 AGENT_ACTIVITY_MARKER = "andcode:agent-control"
@@ -186,7 +191,20 @@ def _owned_by_me(pid: str) -> bool:
         return False
 
 
+# The socket that answered last: the app keeps the same one while its process lives, so it is tried
+# before the search below, which on Android tries every process of the app in turn.
+_last_socket: str | None = None
+
+
 def _find_devtools_socket() -> str | None:
+    global _last_socket
+    if _last_socket is not None and _can_connect(_last_socket):
+        return _last_socket
+    _last_socket = _search_devtools_socket()
+    return _last_socket
+
+
+def _search_devtools_socket() -> str | None:
     try:
         with open("/proc/net/unix", encoding="ascii", errors="replace") as fh:
             listed = socket_names_from_proc_net_unix(fh.read())
@@ -748,7 +766,7 @@ def _await_state(test, timeout: float) -> dict | None:
             return state
         if time.monotonic() >= deadline:
             return None
-        time.sleep(0.25)
+        time.sleep(STATE_POLL_S)
 
 
 def _await_answer(request_id: str, timeout: float) -> dict | None:
@@ -765,7 +783,7 @@ def _off_screen_page(state: dict | None, request_id: str) -> dict | None:
 
 
 def _await_load(target_id: str, timeout: float = 5.0) -> None:
-    """Waits a few seconds for the hidden page to leave the blank page it starts on."""
+    """Waits a few seconds for a page the app opened to leave the blank page it starts on, then for it to load."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -774,8 +792,67 @@ def _await_load(target_id: str, timeout: float = 5.0) -> None:
         except (OSError, ValueError, CdpError):
             return
         if any(page.get("id") == target_id and not _is_marker(page) for page in pages):
-            return
-        time.sleep(0.25)
+            break
+        time.sleep(LOAD_POLL_S)
+    else:
+        return
+    _await_page_load()
+
+
+# Marks the document a navigation leaves, which may report "complete" until the new one replaces it.
+MARK_DOCUMENT_JS = "window.__andcodeLeaving = %s"
+# "complete" once the document and its resources have loaded, whether it is still the marked one, and where it is.
+READY_JS = "[document.readyState, window.__andcodeLeaving === %s, location.href]"
+
+
+def mark_document(page: "_PageSession") -> str | None:
+    """Marks the page's document before a navigation away from it; None when it could not be marked."""
+    token = _new_request_id()
+    try:
+        _evaluate(page, MARK_DOCUMENT_JS % json.dumps(token))
+    except PageGone:
+        raise
+    except CdpError:
+        return None
+    return token
+
+
+def wait_for_load(page: "_PageSession", timeout: float, leaving: str | None = None, same_document_url: str | None = None) -> bool:
+    """Whether the page finished loading within [timeout] seconds.
+
+    [leaving] is the mark (mark_document) on the document being left: until another document replaces
+    it, the page has not loaded, unless it is a move within that same document to [same_document_url].
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            ready = _evaluate(page, READY_JS % json.dumps(leaving))
+        except PageGone:
+            raise
+        except CdpError:
+            # Between documents there is no page context to ask: still loading.
+            ready = None
+        if isinstance(ready, list) and len(ready) == 3 and ready[0] == "complete":
+            left = leaving is None or not ready[1]
+            if left or (same_document_url is not None and ready[2] == same_document_url):
+                return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(LOAD_POLL_S)
+
+
+def _await_page_load() -> None:
+    """Waits for the page of the browser chosen now to finish loading, quietly: the next tool says what is wrong."""
+    try:
+        page = _session().open_page_session()
+    except (OSError, ValueError, CdpError):
+        return
+    try:
+        wait_for_load(page, LOAD_TIMEOUT)
+    except (OSError, ValueError, CdpError):
+        pass
+    finally:
+        page.close()
 
 
 def tool_show(args: dict) -> str:
@@ -1016,10 +1093,19 @@ def tool_navigate(args: dict) -> str:
     # can read, and a javascript: one would run in whatever page is open.
     if not is_web_url(args.get("url")):
         return NOT_WEB_URL
+    url = args["url"].strip()
     page = _session().open_page_session()
     try:
-        page.call("Page.navigate", url=args["url"])
-        return f"navigated to {args['url']}"
+        leaving = mark_document(page)
+        result = page.call("Page.navigate", url=url)
+        if result.get("errorText"):
+            return f"could not open {url}: {result['errorText']}"
+        # A link to another part of the same page changes no document: nothing to wait for.
+        if not result.get("loaderId"):
+            return f"navigated to {url}"
+        if wait_for_load(page, LOAD_TIMEOUT, leaving=leaving):
+            return f"navigated to {url} (loaded)"
+        return f"navigated to {url}; it is still loading after {LOAD_TIMEOUT:g} s, so browser_read may see part of it"
     finally:
         page.close()
 
@@ -1559,7 +1645,10 @@ TOOLS = [
     },
     {
         "name": "browser_navigate",
-        "description": "Navigate the active browser's page to a URL.",
+        "description": (
+            "Navigate the active browser's page to a URL. Returns once the page has loaded (up to 10 s), says "
+            "when it is still loading, and passes on why it could not open (an unknown host, say)."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {"url": {"type": "string"}},
