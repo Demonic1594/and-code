@@ -731,7 +731,7 @@ fun ChatHomeScreen(
                                         showArtifacts = true
                                     },
                                     manage =
-                                        state.sessionId?.let { id ->
+                                        state.manageableChatId?.let { id ->
                                             ChatMenuManageActions(
                                                 onRename = {
                                                     showChatMenu = false

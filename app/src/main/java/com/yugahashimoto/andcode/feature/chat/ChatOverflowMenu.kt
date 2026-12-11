@@ -122,6 +122,13 @@ internal fun ChatOverflowMenu(
     }
 }
 
+/**
+ * The chat the ⋮ menu may rename, archive or delete. Null for a subagent's view or a read-only
+ * transcript: those actions would act on a thread the parent agent owns, not on the chat in view.
+ */
+internal val ChatUiState.manageableChatId: String?
+    get() = sessionId?.takeIf { parentSession == null && !isReadOnly }
+
 /** What the ⋮ menu can do to the chat itself. Each is null until the chat exists on its runtime. */
 internal data class ChatMenuManageActions(
     val onRename: (() -> Unit)? = null,
