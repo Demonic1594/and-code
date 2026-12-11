@@ -36,10 +36,12 @@ object CodexMcp {
      * the tool timeouts match the other agents' (above each server's own wait limit).
      */
     val BUILT_IN_OVERRIDES: List<String> =
-        listOf(
-            Triple(LocalRuntimeInstaller.FILES_MCP_NAME, LocalRuntimeInstaller.FILES_MCP_BIN, LocalRuntimeInstaller.FILES_MCP_TIMEOUT_MILLIS),
-            Triple(LocalRuntimeInstaller.RUN_MCP_NAME, LocalRuntimeInstaller.RUN_MCP_BIN, LocalRuntimeInstaller.RUN_MCP_TIMEOUT_MILLIS),
-        ).flatMap { (name, bin, timeoutMillis) ->
+        with(LocalRuntimeInstaller) {
+            listOf(
+                Triple(FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS),
+                Triple(RUN_MCP_NAME, RUN_MCP_BIN, RUN_MCP_TIMEOUT_MILLIS),
+            )
+        }.flatMap { (name, bin, timeoutMillis) ->
             listOf(
                 "mcp_servers.$name.command=${tomlString(bin)}",
                 "mcp_servers.$name.startup_timeout_sec=$BUILT_IN_STARTUP_TIMEOUT_SECONDS",
