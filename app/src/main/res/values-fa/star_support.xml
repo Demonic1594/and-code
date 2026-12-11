@@ -4,7 +4,10 @@
     <string name="github_star_prompt_body">AndCode متن‌باز است. اگر برایتان مفید است، دادن ستاره در GitHub راهی ساده برای حمایت از ادامه توسعه آن است.</string>
     <string name="github_star_second_prompt_title">AndCode به کارتان آمد؟</string>
     <string name="github_star_second_prompt_body">اگر اولین کارتان خوب پیش رفت، لطفاً با دادن ستاره در GitHub از AndCode حمایت کنید.</string>
-    <string name="github_star_count">%1$d ستاره در GitHub</string>
+    <plurals name="github_star_count">
+        <item quantity="one">%1$d ستاره در GitHub</item>
+        <item quantity="other">%1$d ستاره در GitHub</item>
+    </plurals>
     <string name="github_star_action">ستاره در GitHub</string>
     <string name="github_star_later">شاید بعداً</string>
     <string name="github_star_not_now">الان نه</string>
