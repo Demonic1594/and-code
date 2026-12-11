@@ -1516,6 +1516,8 @@
     <string name="notification_channel_schedule_agent_changes_description">যখন কোনো এজেন্ট আপনার অনুমতি ছাড়া একটি শিডিউল যোগ, পরিবর্তন বা মুছে ফেলে</string>
     <string name="notification_channel_agent_browsing">এজেন্ট ব্রাউজিং</string>
     <string name="notification_channel_agent_browsing_description">যখন একটি এজেন্ট দৃশ্য থেকে অদৃশ্য অবস্থায় তার লুকানো ব্রাউজারে একটি পৃষ্ঠা ব্রাউজ করছে, অথবা আপনি অনুপস্থিত থাকা অবস্থায় আপনার জন্য একটি পৃষ্ঠা খুলে দিচ্ছে</string>
+    <string name="notification_channel_agent_messages">এজেন্ট বার্তা</string>
+    <string name="notification_channel_agent_messages_description">AndCode পটভূমিতে থাকাকালীন একটি এজেন্ট কাজ চালিয়ে যেতে যেতে আপনাকে যা জানায়</string>
     <string name="notification_schedule_agent_created_title">একজন এজেন্ট একটি শিডিউল যোগ করেছে: %1$s</string>
     <string name="notification_schedule_agent_changed_title">একজন এজেন্ট একটি শিডিউল পরিবর্তন করেছে: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">একজন এজেন্ট একটি শিডিউল মুছে ফেলেছে: %1$s</string>
@@ -2009,6 +2011,7 @@
     <string name="restore_files_refused">কিছুই পরিবর্তন হয়নি: পুনরুদ্ধার করলে %1$s ওভাররাইট হয়ে যাবে, যা স্ন্যাপশটগুলো সংরক্ষণ করে না। এটিকে একপাশে সরিয়ে রাখুন এবং আবার চেষ্টা করুন।</string>
     <string name="restore_files_refused_unknown">কিছুই পরিবর্তন হয়নি: পুনরুদ্ধার করলে এমন একটি ফাইল ওভাররাইট হবে যা স্ন্যাপশটগুলো সংরক্ষণ করে না।</string>
     <string name="chat_menu_open_github">GitHub-এ খুলুন</string>
+    <string name="chat_delete_confirm_body">এই চ্যাট এবং এজেন্টের নিজের কপি ডিলিট হয়ে যাবে। ফেরাতে আপনি কয়েক সেকেন্ড সময় পাবেন।</string>
     <string name="section_privacy_settings">গোপনীয়তা</string>
     <string name="app_lock_row">খোলার জন্য আনলক প্রয়োজন</string>
     <string name="app_lock_row_description">AndCode খোলার সময়, অথবা ৩০ সেকেন্ডের বেশি ব্যাকগ্রাউন্ডে থাকার পর, আপনার ফিঙ্গারপ্রিন্ট, ফেস বা স্ক্রিন লক চাওয়া হবে।</string>

@@ -74,6 +74,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -305,6 +306,10 @@ fun ChatHomeScreen(
     onDismissSideQuestion: () -> Unit = {},
     /** Gives a chat a new name, from the ⋮ menu: session id, then the name. */
     onRenameChat: (String, String) -> Unit = { _, _ -> },
+    /** Archives a chat from the ⋮ menu, by session id; the caller leaves it once that worked. */
+    onArchiveChat: (String) -> Unit = {},
+    /** Deletes a chat from the ⋮ menu, by session id, once the user confirmed; the caller leaves it. */
+    onDeleteChat: (String) -> Unit = {},
     /** The projects a new chat can start in, for the switcher under the title. */
     workspaces: List<WorkspaceRef> = emptyList(),
     onSelectWorkspace: (String) -> Unit = {},
@@ -394,6 +399,8 @@ fun ChatHomeScreen(
     // The chat and name the dialog opened on, held so a chat switched or renamed meanwhile is not
     // the one the typed name lands on.
     var renaming by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // The chat the ⋮ menu's Delete is asking about.
+    var confirmingDelete by remember { mutableStateOf<String?>(null) }
     // Scanned only while the menu or the sheet is open, not on every streamed token.
     val supervised = LocalSupervisedProcesses.current
     val artifacts =
@@ -725,13 +732,23 @@ fun ChatHomeScreen(
                                         showChatMenu = false
                                         showArtifacts = true
                                     },
-                                    onRename =
-                                        state.sessionId?.let { id ->
-                                            {
-                                                showChatMenu = false
-                                                renaming = id to state.sessionTitle
-                                            }
-                                        },
+                                    manage =
+                                        state.manageableChatId?.let { id ->
+                                            ChatMenuManageActions(
+                                                onRename = {
+                                                    showChatMenu = false
+                                                    renaming = id to state.sessionTitle
+                                                },
+                                                onArchive = {
+                                                    showChatMenu = false
+                                                    onArchiveChat(id)
+                                                },
+                                                onDelete = {
+                                                    showChatMenu = false
+                                                    confirmingDelete = id
+                                                },
+                                            )
+                                        } ?: ChatMenuManageActions(),
                                     onShare = {
                                         showChatMenu = false
                                         val title = state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) }
@@ -1414,6 +1431,28 @@ fun ChatHomeScreen(
             onRename = { newTitle ->
                 renaming = null
                 onRenameChat(sessionId, newTitle)
+            },
+        )
+    }
+
+    confirmingDelete?.let { sessionId ->
+        AlertDialog(
+            onDismissRequest = { confirmingDelete = null },
+            title = { Text(stringResource(R.string.delete_session_title)) },
+            text = { Text(stringResource(R.string.chat_delete_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmingDelete = null
+                        onDeleteChat(sessionId)
+                    },
+                    modifier = Modifier.testTag("chat-delete-confirm"),
+                ) {
+                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingDelete = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }

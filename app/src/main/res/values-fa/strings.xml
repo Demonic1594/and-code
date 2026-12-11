@@ -2249,4 +2249,7 @@
     <string name="saved_prompts_project_empty">این پروژه هنوز پرامپت ذخیره‌شده‌ای ندارد. برای اشتراک‌گذاری، یکی از پرامپت‌های خودتان را در آن کپی کنید.</string>
     <string name="saved_prompts_project_header">در %1$s</string>
     <string name="slash_saved_from_project">پروژه · %1$s</string>
+    <string name="notification_channel_agent_messages">پیام‌های عامل</string>
+    <string name="notification_channel_agent_messages_description">آنچه عامل در حین ادامهٔ کار به شما می‌گوید، وقتی AndCode در پس‌زمینه است</string>
+    <string name="chat_delete_confirm_body">این گفتگو و نسخهٔ خود عامل از آن حذف می‌شود. چند ثانیه فرصت دارید آن را برگردانید.</string>
 </resources>

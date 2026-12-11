@@ -19,6 +19,7 @@ import com.yugahashimoto.andcode.feature.chat.classifyChatError
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
+import com.yugahashimoto.andcode.runtime.local.AgentMessages
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
@@ -70,6 +71,14 @@ data class RuntimeActivityState(
      * event. Read only for chats in [activeSessionIds]; the live run notification shows it.
      */
     val currentSteps: Map<String, String> = emptyMap(),
+)
+
+/** A message an agent sent the user in the middle of its turn ([AgentMessages]). */
+data class AgentMessage(
+    val sessionId: String,
+    val chatTitle: String?,
+    val text: String,
+    val runtimeId: String,
 )
 
 @Suppress("LongParameterList")
@@ -169,6 +178,15 @@ class RuntimeActivityRepository(
     private val mutableResolvedPermissions = MutableSharedFlow<String>(extraBufferCapacity = 64)
     val resolvedPermissions: SharedFlow<String> = mutableResolvedPermissions.asSharedFlow()
 
+    private val mutableAgentMessages = MutableSharedFlow<AgentMessage>(extraBufferCapacity = 16)
+
+    /**
+     * Messages agents send the user mid-turn ([AgentMessages]), once per call and for top-level
+     * chats only: a subagent's message stays in its own transcript. The chat shows each one from
+     * its own event stream; this is for telling the user while they are away.
+     */
+    val agentMessages: SharedFlow<AgentMessage> = mutableAgentMessages.asSharedFlow()
+
     /**
      * Question ids answered outside the chat (from the notification). No runtime sends an event
      * when a question is answered, so this is how an open chat learns to drop its card.
@@ -187,6 +205,9 @@ class RuntimeActivityRepository(
      */
     private val parentIds = mutableMapOf<String, String?>()
     private val parentLock = Any()
+
+    /** Tool calls already reported to [agentMessages], so a call's later updates do not report it again. */
+    private val reportedAgentMessageIds = LinkedHashSet<String>()
 
     /**
      * Sessions the runtime itself reported as no longer running. Subagent events must not
@@ -664,6 +685,7 @@ class RuntimeActivityRepository(
                                     if (step != null) current.currentSteps + (sessionId to step) else current.currentSteps - sessionId,
                             )
                         }
+                        reportAgentMessage(target, sessionId, event.part)
                     }
                     "reasoning" -> appendLog(messages.eventReasoning, null, sessionId)
                 }
@@ -1036,6 +1058,31 @@ class RuntimeActivityRepository(
 
     private fun isRuntimeIdle(sessionId: String): Boolean = synchronized(parentLock) { sessionId in runtimeIdleSessionIds }
 
+    /**
+     * Reports [part] to [agentMessages] when it is the agent's mid-turn message to the user, the
+     * first time one of its updates carries the message. A call that failed reached nobody.
+     */
+    private suspend fun reportAgentMessage(
+        target: RuntimeTarget,
+        sessionId: String,
+        part: OpenCodePart,
+    ) {
+        val message = agentMessage(part) ?: return
+        val callId = part.id ?: part.callID ?: return
+        val first =
+            synchronized(parentLock) {
+                reportedAgentMessageIds.add(callId).also {
+                    if (reportedAgentMessageIds.size > MAX_REPORTED_AGENT_MESSAGES) {
+                        reportedAgentMessageIds.remove(reportedAgentMessageIds.first())
+                    }
+                }
+            }
+        if (!first) return
+        parentResolutionOf(target, sessionId).onSuccess { parentId ->
+            if (parentId == null) mutableAgentMessages.tryEmit(AgentMessage(sessionId, sessionTitle(target, sessionId), message, target.id))
+        }
+    }
+
     private suspend fun sessionTitle(
         target: RuntimeTarget,
         sessionId: String,
@@ -1059,6 +1106,7 @@ class RuntimeActivityRepository(
 
     companion object {
         private const val MAX_LOGS = 100
+        private const val MAX_REPORTED_AGENT_MESSAGES = 256
 
         /** How long a reconnect waits for the runtime to say what is running before going on without. */
         private const val BUSY_SESSIONS_TIMEOUT_MILLIS = 5_000L
@@ -1077,4 +1125,15 @@ internal fun toolStep(part: OpenCodePart): String? {
     if (status == "completed" || status == "error") return null
     val title = (state["title"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotBlank)
     return if (title == null || title == tool) tool else "$tool · $title"
+}
+
+/**
+ * The agent's mid-turn message to the user in [part] ([AgentMessages]), or null for any other part,
+ * for a call whose message has not arrived yet, and for one that failed.
+ */
+internal fun agentMessage(part: OpenCodePart): String? {
+    val state = part.state.orEmpty()
+    val status = (state["status"] as? JsonPrimitive)?.contentOrNull
+    if (status == "error") return null
+    return AgentMessages.messageText(part.tool, state["input"])
 }

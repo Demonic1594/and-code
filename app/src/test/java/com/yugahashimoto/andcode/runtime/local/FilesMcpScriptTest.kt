@@ -247,7 +247,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `the server lists eight read-only tools and reports bad calls as tool errors`() {
+    fun `the server lists twelve read-only tools and reports bad calls as tool errors`() {
         val replies =
             serve(
                 """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""",
@@ -273,6 +273,10 @@ class FilesMcpScriptTest {
                 "files_find",
                 "files_check",
                 "files_structural_search",
+                "files_impact",
+                "files_callees",
+                "files_change_impact",
+                "files_call_path",
             ),
             names,
         )

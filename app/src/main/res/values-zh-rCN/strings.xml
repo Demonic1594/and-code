@@ -1256,6 +1256,8 @@
     <string name="notification_channel_schedule_agent_changes_description">当智能体未经询问就添加、更改或删除计划时</string>
     <string name="notification_channel_agent_browsing">智能体浏览</string>
     <string name="notification_channel_agent_browsing_description">当一个智能体在你看不见的地方，通过其隐藏的浏览器浏览某个页面，或者在你离开时为你打开一个页面时</string>
+    <string name="notification_channel_agent_messages">智能体消息</string>
+    <string name="notification_channel_agent_messages_description">AndCode 在后台时，智能体在继续工作期间告诉你的内容</string>
     <string name="notification_schedule_agent_created_title">智能体添加了计划：%1$s</string>
     <string name="notification_schedule_agent_changed_title">智能体更改了计划：%1$s</string>
     <string name="notification_schedule_agent_deleted_title">智能体删除了计划：%1$s</string>
@@ -1941,6 +1943,7 @@
     <string name="restore_files_refused">未做任何更改：恢复会覆盖快照不保存的 %1$s。请先将其移到别处，然后重试。</string>
     <string name="restore_files_refused_unknown">未做任何更改：恢复会覆盖一个快照不保存的文件。</string>
     <string name="chat_menu_open_github">在 GitHub 上打开</string>
+    <string name="chat_delete_confirm_body">此聊天及代理保存的副本都将被删除。你有几秒钟时间可以撤销。</string>
     <string name="tool_copy_block">复制 %1$s</string>
     <string name="section_privacy_settings">隐私</string>
     <string name="app_lock_row">打开时需要解锁</string>
