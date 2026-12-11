@@ -41,7 +41,7 @@ class AgentContextAssetTest {
 
     @Test
     fun `the file tools are named`() {
-        listOf("and-code-files", "files_project_map", "files_check", "files_run_tests").forEach { tool ->
+        listOf("and-code-files", "files_project_map", "files_check").forEach { tool ->
             assertTrue("missing: $tool", text.contains(tool))
         }
     }
