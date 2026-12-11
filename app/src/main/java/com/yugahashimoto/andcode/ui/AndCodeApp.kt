@@ -1237,6 +1237,13 @@ fun AndCodeApp(
                                 sessionIds.forEach { app.preferences.setSessionPinned(it, pinned) }
                             },
                             onRenameChat = renameChat,
+                            currentSessionId =
+                                drawerCurrentSessionId(
+                                    onChatScreen = currentRoute == ROUTE_CHAT,
+                                    openingSessionId = pendingSession?.first,
+                                    openSessionId = chatState.sessionId,
+                                    parentSessionId = chatState.parentSession?.id,
+                                ),
                             collapsedSections = collapsedSections,
                             onToggleSection = { section -> collapsedSections = toggledSection(collapsedSections, section) },
                         )
