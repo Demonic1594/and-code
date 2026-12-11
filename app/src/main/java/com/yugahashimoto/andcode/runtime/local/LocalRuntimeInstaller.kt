@@ -753,40 +753,74 @@ class LocalRuntimeInstaller(
                     (GuestToolUpdate.Flavor.DEBIAN to File(active, "antigravity-rootfs")).takeIf { metadata.has(LocalAgent.ANTIGRAVITY) },
                 )
             for ((flavor, rootfs) in environments) {
-                if (guestToolUpdateStopped || !rootfs.isDirectory) continue
-                val missing = GuestToolUpdate.missing(rootfs, flavor, abi) ?: continue
-                if (missing.isEmpty) {
-                    attempts.clear(flavor)
-                    continue
-                }
-                val signature = "${BuildConfig.VERSION_CODE}|${missing.describe()}"
-                val now = System.currentTimeMillis()
-                if (!attempts.due(flavor, signature, now) || !allowDownload()) continue
-                // Recorded first, so an app killed mid-install does not start again on the next launch.
-                attempts.record(flavor, signature, now)
-                val suite = runCatching { EmbeddedCommandSuite(context, runtimeDirectory, abi).ensureInstalled() }.getOrNull() ?: return
-                val log = File(runtimeDirectory, "logs/guest-tool-update-${flavor.name.lowercase()}.log")
-                val script = GuestToolUpdate.script(flavor, missing)
-                runCatching {
-                    when (flavor) {
-                        GuestToolUpdate.Flavor.ALPINE -> runAlpineToolUpdate(rootfs, suite, script, log)
-                        GuestToolUpdate.Flavor.DEBIAN ->
-                            DebianRootfsInstaller(runtimeDirectory, abi, downloader, httpClient, suite)
-                                .runToolUpdate(
-                                    rootfs,
-                                    script,
-                                    log,
-                                    isActive = { !guestToolUpdateStopped },
-                                    onStarted = ::trackGuestToolUpdate,
-                                )
-                    }
-                }
-                synchronized(guestToolUpdateLock) { guestToolUpdateProcess = null }
-                // A stopped update did not fail, so the next start may try again at once.
-                if (guestToolUpdateStopped || GuestToolUpdate.missing(rootfs, flavor, abi)?.isEmpty == true) attempts.clear(flavor)
+                if (guestToolUpdateStopped || !updateGuestTools(flavor, rootfs, attempts, allowDownload)) break
             }
         } finally {
             guestToolUpdateRunning.set(false)
+        }
+    }
+
+    /**
+     * Brings one environment's guest tools up to date, as [installMissingGuestTools] describes.
+     * Returns false when the rest should be skipped too, because the bundled commands that run the
+     * guest are not available.
+     */
+    private fun updateGuestTools(
+        flavor: GuestToolUpdate.Flavor,
+        rootfs: File,
+        attempts: GuestToolUpdate.Attempts,
+        allowDownload: () -> Boolean,
+    ): Boolean {
+        val missing = claimGuestToolUpdate(flavor, rootfs, attempts, allowDownload) ?: return true
+        val suite = runCatching { EmbeddedCommandSuite(context, runtimeDirectory, abi).ensureInstalled() }.getOrNull() ?: return false
+        val log = File(runtimeDirectory, "logs/guest-tool-update-${flavor.name.lowercase()}.log")
+        val script = GuestToolUpdate.script(flavor, missing)
+        runCatching {
+            when (flavor) {
+                GuestToolUpdate.Flavor.ALPINE -> runAlpineToolUpdate(rootfs, suite, script, log)
+                GuestToolUpdate.Flavor.DEBIAN ->
+                    DebianRootfsInstaller(runtimeDirectory, abi, downloader, httpClient, suite)
+                        .runToolUpdate(
+                            rootfs,
+                            script,
+                            log,
+                            isActive = { !guestToolUpdateStopped },
+                            onStarted = ::trackGuestToolUpdate,
+                        )
+            }
+        }
+        synchronized(guestToolUpdateLock) { guestToolUpdateProcess = null }
+        // A stopped update did not fail, so the next start may try again at once.
+        if (guestToolUpdateStopped || GuestToolUpdate.missing(rootfs, flavor, abi)?.isEmpty == true) attempts.clear(flavor)
+        return true
+    }
+
+    /**
+     * What [rootfs] still lacks, when an update for it is due now; the attempt is then recorded
+     * first, so an app killed mid-install does not start again on the next launch. Null when
+     * nothing is missing, the record can't be read, the last attempt is too recent or [allowDownload]
+     * says no.
+     */
+    private fun claimGuestToolUpdate(
+        flavor: GuestToolUpdate.Flavor,
+        rootfs: File,
+        attempts: GuestToolUpdate.Attempts,
+        allowDownload: () -> Boolean,
+    ): GuestToolUpdate.Missing? {
+        val missing = if (rootfs.isDirectory) GuestToolUpdate.missing(rootfs, flavor, abi) else null
+        val signature = missing?.let { "${BuildConfig.VERSION_CODE}|${it.describe()}" }
+        val now = System.currentTimeMillis()
+        return when {
+            missing == null || signature == null -> null
+            missing.isEmpty -> {
+                attempts.clear(flavor)
+                null
+            }
+            !attempts.due(flavor, signature, now) || !allowDownload() -> null
+            else -> {
+                attempts.record(flavor, signature, now)
+                missing
+            }
         }
     }
 
