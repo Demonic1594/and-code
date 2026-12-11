@@ -1,0 +1,588 @@
+#!/usr/bin/env python3
+"""AndCode guest checkpoint MCP server (stdlib only).
+
+Lets an agent save the project's files before a risky change and put them back afterwards, in one
+call each, without touching the project's own git history:
+
+- The checkpoints live in the same shadow history the app keeps its per-turn restore points in
+  (``ShadowSnapshots`` on the app side): a separate git directory under the guest's home, one per
+  workspace, pointed at the workspace with ``--work-tree``. Agent checkpoints are held by refs
+  under ``refs/checkpoints/``, so the app's own pruning of ``refs/snapshots/`` never drops them,
+  and the newest ``KEEP_CHECKPOINTS`` are kept.
+- What is saved matches the app's snapshots: dependency and build folders, gitignored files and
+  nested git repositories are left out, and a restore refuses (changing nothing) rather than
+  overwrite an ignored file in its way.
+- Every restore first saves the files as they are, and returns that checkpoint's id, so a restore
+  can itself be undone.
+- A restore can be limited to some paths, so one bad file goes back without losing the rest.
+
+Speaks MCP over stdio (newline-delimited JSON-RPC) with no third-party deps so it runs on the
+bare runtime rootfs python3.
+"""
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+# Keep in step with ShadowSnapshots.ROOT on the app side.
+ROOT = "/root/.local/share/and-code/snapshots"
+# Keep in step with ShadowSnapshots.EXCLUDED: a checkpoint must leave out what the app's do.
+EXCLUDED = [
+    "node_modules/",
+    ".gradle/",
+    "build/",
+    "dist/",
+    "target/",
+    ".venv/",
+    "venv/",
+    "__pycache__/",
+    ".next/",
+    ".nuxt/",
+    ".cache/",
+    ".andcode-attachments/",
+    "*.andcode-save",
+]
+# The file in each history naming its workspace (ShadowSnapshots.WORKSPACE_FILE).
+WORKSPACE_FILE = "andcode-workspace"
+KEEP_CHECKPOINTS = 30
+TURN_SNAPSHOTS_LISTED = 5
+SAVE_TIMEOUT_S = 60
+COMMAND_TIMEOUT_S = 60
+# The checkout itself; a restore cut short here is put back like a refused one.
+RESTORE_TIMEOUT_S = 60
+ROLLBACK_TIMEOUT_S = 60
+# How long one call waits for another agent's checkpoint on the same folder.
+LOCK_WAIT_S = 60
+MAX_DIFF_CHARS = 30_000
+LOCK_RETRIES = 4
+HASH = re.compile(r"^[0-9a-f]{40}$")
+PREFIX = re.compile(r"^[0-9a-f]{7,40}$")
+REFUSED_GIT = (
+    "would be overwritten by checkout",
+    "would be removed by checkout",
+    "would lose untracked files in them",
+)
+
+
+class CheckpointError(RuntimeError):
+    pass
+
+
+def git_dir(root: str, workspace: str) -> str:
+    """One history per workspace, named by a hash of its path, exactly as the app names it."""
+    return f"{root}/" + hashlib.sha256(workspace.encode("utf-8")).hexdigest()[:16]
+
+
+def contains_histories(root: str, workspace: str) -> bool:
+    folder = workspace.rstrip("/")
+    return folder == "" or root == folder or root.startswith(folder + "/")
+
+
+def _git_base(root: str, workspace: str) -> list:
+    return [
+        "git",
+        f"--git-dir={git_dir(root, workspace)}",
+        f"--work-tree={workspace}",
+        "-c",
+        "core.quotepath=off",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "user.name=AndCode",
+        "-c",
+        "user.email=andcode@localhost",
+    ]
+
+
+class History:
+    """The shadow history of one workspace."""
+
+    def __init__(self, root: str, workspace: str):
+        self.root = root
+        self.workspace = workspace
+        self.dir = git_dir(root, workspace)
+
+    def git(self, *args, check=True, input_bytes=None, env=None, timeout=None) -> str:
+        full_env = dict(os.environ)
+        full_env.pop("GIT_DIR", None)
+        full_env.pop("GIT_WORK_TREE", None)
+        full_env.pop("GIT_INDEX_FILE", None)
+        if env:
+            full_env.update(env)
+        for attempt in range(LOCK_RETRIES):
+            result = subprocess.run(
+                _git_base(self.root, self.workspace) + list(args),
+                cwd=self.workspace,
+                input=input_bytes,
+                capture_output=True,
+                timeout=timeout or COMMAND_TIMEOUT_S,
+                env=full_env,
+            )
+            err = result.stderr.decode("utf-8", "replace")
+            # The app may be snapshotting the same folder for another chat: wait for its lock.
+            if result.returncode != 0 and "index.lock" in err and attempt < LOCK_RETRIES - 1:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            break
+        out = result.stdout.decode("utf-8", "replace")
+        if check and result.returncode != 0:
+            raise CheckpointError((err or out).strip() or f"git {args[0]} failed")
+        return out if check else (result.returncode, out, err)
+
+    def ensure(self) -> None:
+        d = Path(self.dir)
+        if not d.is_dir():
+            d.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["git", "init", "-q", "--bare", self.dir], check=True, capture_output=True)
+            subprocess.run(["git", f"--git-dir={self.dir}", "config", "core.bare", "false"], check=True, capture_output=True)
+        # A lock left by a command that was killed at its time limit would fail every later one.
+        lock = d / "index.lock"
+        try:
+            if lock.exists() and time.time() - lock.stat().st_mtime > 60:
+                lock.unlink()
+        except OSError:
+            pass
+        (d / "info").mkdir(exist_ok=True)
+        (d / "info" / "exclude").write_text("\n".join(EXCLUDED + nested_repositories(self.workspace)) + "\n", encoding="utf-8")
+        (d / WORKSPACE_FILE).write_text(self.workspace, encoding="utf-8")
+
+    def stage_all(self, env=None) -> str:
+        """Stages the workspace as it is now and returns its tree."""
+        ignored = self.git("ls-files", "-z", "-ci", "--exclude-standard", env=env)
+        if ignored:
+            # Files tracked before an ignore rule matched them: never write them back later.
+            self.git(
+                "rm",
+                "-q",
+                "-r",
+                "--cached",
+                "--ignore-unmatch",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+                input_bytes=ignored.encode("utf-8"),
+                env=env,
+            )
+        self.git("add", "-A", "--", ":/", env=env, timeout=SAVE_TIMEOUT_S)
+        return self.git("write-tree", env=env).strip()
+
+    def save(self, label: str) -> str:
+        self.ensure()
+        tree = self.stage_all()
+        commit = self.git("commit-tree", tree, "-m", f"checkpoint: {label}").strip()
+        # Named by creation time so pruning keeps the newest even within one second.
+        self.git("update-ref", f"refs/checkpoints/{time.time_ns():020d}-{commit}", commit)
+        self.git("update-ref", "HEAD", commit)
+        self.prune()
+        return commit
+
+    def prune(self) -> None:
+        refs = self.git("for-each-ref", "--sort=-refname", "--format=%(refname)", "refs/checkpoints").split()
+        for ref in refs[KEEP_CHECKPOINTS:]:
+            self.git("update-ref", "-d", ref)
+
+    def entries(self) -> list:
+        """Agent checkpoints and the app's turn-start snapshots, newest first."""
+        if not Path(self.dir).is_dir():
+            return []
+        fmt = "%(objectname)%09%(committerdate:unix)%09%(refname)%09%(contents:subject)"
+        # Checkpoint refs are named by creation time, which orders them even within one second.
+        mine = self.git("for-each-ref", "--sort=-refname", f"--format={fmt}", "refs/checkpoints")
+        app = self.git("for-each-ref", "--sort=-committerdate", f"--format={fmt}", "refs/snapshots")
+        lines = sorted((mine + app).splitlines(), key=lambda line: -int(line.split("\t", 2)[1]) if line.count("\t") >= 3 else 0)
+        items, turns, seen = [], 0, set()
+        for line in lines:
+            parts = line.split("\t", 3)
+            if len(parts) < 4:
+                continue
+            commit, when, ref, subject = parts
+            if commit in seen:
+                # The app adopts a history's HEAD as its first restore point: list it once.
+                continue
+            seen.add(commit)
+            if ref.startswith("refs/checkpoints/"):
+                label = subject[len("checkpoint: ") :] if subject.startswith("checkpoint: ") else subject
+                items.append({"id": commit, "kind": "checkpoint", "label": label, "time": int(when)})
+            else:
+                turns += 1
+                if turns <= TURN_SNAPSHOTS_LISTED:
+                    items.append({"id": commit, "kind": "turn-start", "label": "before a message you were sent", "time": int(when)})
+        return items
+
+    def resolve(self, ident: str) -> str:
+        ident = (ident or "").strip().lower()
+        if not PREFIX.match(ident):
+            raise CheckpointError("id must be a checkpoint id from checkpoint_list (7 to 40 hex characters)")
+        if not Path(self.dir).is_dir():
+            raise CheckpointError("no checkpoints for this folder yet")
+        out = self.git("for-each-ref", "--format=%(objectname)", "refs/checkpoints", "refs/snapshots")
+        matches = sorted({c for c in out.split() if c.startswith(ident)})
+        if not matches:
+            raise CheckpointError(f"no checkpoint {ident} for this folder; see checkpoint_list")
+        if len(matches) > 1:
+            raise CheckpointError(f"{ident} matches more than one checkpoint; give more characters")
+        return matches[0]
+
+    def current_tree(self) -> str:
+        """The workspace's tree now, staged in a throwaway index so the history is left as it is."""
+        self.ensure()
+        with tempfile.TemporaryDirectory(prefix="andcode-checkpoint-") as tmp:
+            index = os.path.join(tmp, "index")
+            source = os.path.join(self.dir, "index")
+            if os.path.exists(source):
+                with open(source, "rb") as src, open(index, "wb") as dst:
+                    dst.write(src.read())
+            return self.stage_all(env={"GIT_INDEX_FILE": index})
+
+    def ignored_in_way(self, target: str, paths: list) -> str:
+        """The first file of [target] that is ignored now and exists: a restore would overwrite it."""
+        listed = self.git("ls-tree", "-r", "-z", target, "--", *paths) if paths else self.git("ls-tree", "-r", "-z", target)
+        names = [entry.split("\t", 1)[1] for entry in listed.split("\0") if "\t" in entry and not entry.startswith("160000 ")]
+        if not names:
+            return ""
+        code, out, _ = self.git("check-ignore", "--no-index", "--stdin", "-z", input_bytes="\0".join(names).encode("utf-8"), check=False)
+        if code not in (0, 1):
+            return ""
+        for name in out.split("\0"):
+            if name and (os.path.lexists(os.path.join(self.workspace, name))):
+                return name
+        return ""
+
+    def restore(self, target: str, paths: list) -> str:
+        before = self.save(f"before restoring {target[:12]}")
+        in_way = self.ignored_in_way(target, paths)
+        if in_way:
+            raise CheckpointError(
+                f"nothing was changed: restoring would overwrite {in_way}, which checkpoints don't keep (ignored or excluded). "
+                "Move it aside, or restore only other paths."
+            )
+        try:
+            if paths:
+                # Restore defaults to no-overlay: files under the paths that the checkpoint lacks are removed.
+                code, out, err = self.git(
+                    "restore", f"--source={target}", "--staged", "--worktree", "--", *literal(paths), check=False, timeout=RESTORE_TIMEOUT_S
+                )
+            else:
+                code, out, err = self.git("checkout", "-q", "--no-overwrite-ignore", "--detach", target, check=False, timeout=RESTORE_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            code, out, err = -1, "", "timed out: the folder may be too big to restore at once; pass paths"
+        if code == 0:
+            # The app's next snapshot stages the folder afresh, so whatever the index holds now is fine.
+            return before
+        # Cut short or refused: put everything back as it was just before.
+        if code == -1:
+            # Only the killed git's own lock: any other is a live one, the app's included.
+            try:
+                (Path(self.dir) / "index.lock").unlink()
+            except OSError:
+                pass
+        try:
+            back = self.git("reset", "-q", "--hard", before, check=False, timeout=ROLLBACK_TIMEOUT_S)[0] == 0
+            if back and code == -1:
+                # A checkout killed midway may have written files its index never recorded. "before"
+                # holds every file that isn't ignored, so an untracked one there came from that checkout.
+                self.git("clean", "-f", "-q", "--", *(literal(paths) or [":/"]), check=False, timeout=ROLLBACK_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            back = False
+        if not back:
+            raise CheckpointError(
+                f"restore failed and putting the files back failed too, so some may have changed: "
+                f"checkpoint_restore {before[:12]} puts back what was there"
+            )
+        message = (err or out).strip()
+        named = next((line.strip() for line in message.splitlines() if line.startswith("\t")), "")
+        if any(r in message for r in REFUSED_GIT):
+            raise CheckpointError(f"nothing was changed: restoring would overwrite {named or 'a file'} that checkpoints don't keep")
+        raise CheckpointError(f"restore failed and the files were put back as they were (checkpoint {before[:12]}): {message}")
+
+
+def literal(paths: list) -> list:
+    """Pathspecs taken as written, so a * or : in a path can't reach past the ignored-file check."""
+    return [":(literal)" + p for p in paths]
+
+
+def nested_repositories(workspace: str) -> list:
+    """Each git repository inside the workspace, as an exclude pattern: their own git keeps them."""
+    pruned = {e.rstrip("/") for e in EXCLUDED if e.endswith("/")}
+    found = []
+    top = os.path.abspath(workspace)
+    for current, dirs, files in os.walk(top):
+        if current != top and (".git" in dirs or ".git" in files):
+            rel = os.path.relpath(current, top)
+            found.append("/" + re.sub(r"([][*?\\!#])", r"\\\1", rel) + "/")
+        dirs[:] = [d for d in dirs if d != ".git" and d not in pruned]
+    return found
+
+
+def find_workspace(requested: str, root: str = "") -> tuple:
+    """The folder whose history holds [requested] (the app's, when it already snapshots a parent of
+    it), and [requested] itself, normalized."""
+    root = root or ROOT
+    folder = os.path.normpath(requested or os.getcwd())
+    if not os.path.isabs(folder):
+        folder = os.path.abspath(folder)
+    best, recorded = "", []
+    try:
+        histories = [h for h in os.listdir(root) if os.path.isfile(os.path.join(root, h, WORKSPACE_FILE))]
+    except OSError:
+        histories = []
+    for history in histories:
+        try:
+            with open(os.path.join(root, history, WORKSPACE_FILE), encoding="utf-8") as f:
+                ws = f.read().strip()
+        except OSError:
+            continue
+        candidate = ws.rstrip("/") or "/"
+        recorded.append(candidate)
+        if (folder == candidate or folder.startswith(candidate + "/")) and len(candidate) > len(best):
+            if git_dir(root, ws) == os.path.join(root, history):
+                best = ws
+    if not best and not requested:
+        holds = [h for h in recorded if h.startswith(folder.rstrip("/") + "/")]
+        if holds:
+            raise CheckpointError(f"{folder} holds other projects' checkpoints; pass dir: the project folder")
+    workspace = best or folder
+    if contains_histories(root, workspace):
+        raise CheckpointError(f"{workspace} holds the checkpoint store itself; pass dir: the project folder")
+    if not os.path.isdir(workspace):
+        raise CheckpointError(f"{workspace} is not a folder")
+    if not os.path.isdir(folder):
+        raise CheckpointError(f"{folder} is not a folder")
+    return workspace, folder
+
+
+class Locked:
+    """One checkpoint operation at a time per workspace, across every agent."""
+
+    def __init__(self, history: History):
+        self.path = history.dir + ".agent-lock"
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self.file = open(self.path, "w")
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:
+                fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    self.file.close()
+                    raise CheckpointError("another checkpoint call on this folder is still running; try again shortly") from None
+                time.sleep(0.2)
+
+    def __exit__(self, *exc):
+        fcntl.flock(self.file, fcntl.LOCK_UN)
+        self.file.close()
+
+
+def _history(args: dict) -> tuple:
+    """The history to use and the asked-for folder relative to its workspace ("" for the workspace)."""
+    workspace, folder = find_workspace(str(args.get("dir") or ""))
+    sub = os.path.relpath(folder, workspace)
+    return History(ROOT, workspace), "" if sub == "." else sub
+
+
+def _paths(args: dict, sub: str = "") -> list:
+    """The paths asked for, relative to the workspace. In a subfolder of it they are read from that
+    subfolder, and with none given the subfolder itself is the limit."""
+    raw = args.get("paths") or []
+    if isinstance(raw, str):
+        raw = [raw]
+    paths = []
+    for p in raw:
+        p = str(p).strip()
+        if not p:
+            continue
+        if os.path.isabs(p):
+            raise CheckpointError(f"paths are relative to the project folder: {p}")
+        if ".." in Path(p).parts:
+            raise CheckpointError(f"paths stay inside the project folder: {p}")
+        paths.append(os.path.normpath(os.path.join(sub, p)) if sub else p)
+    return paths or ([sub] if sub else [])
+
+
+def _age(when: int) -> str:
+    seconds = max(0, int(time.time()) - when)
+    if seconds < 90:
+        return f"{seconds}s ago"
+    if seconds < 5400:
+        return f"{seconds // 60}m ago"
+    if seconds < 129600:
+        return f"{seconds // 3600}h ago"
+    return f"{seconds // 86400}d ago"
+
+
+def tool_save(args: dict) -> dict:
+    history, _ = _history(args)
+    label = str(args.get("label") or "").strip()[:120] or "checkpoint"
+    with Locked(history):
+        commit = history.save(label)
+    return {"id": commit[:12], "label": label, "folder": history.workspace}
+
+
+def tool_list(args: dict) -> dict:
+    history, _ = _history(args)
+    with Locked(history):
+        items = history.entries()
+    return {
+        "folder": history.workspace,
+        "checkpoints": [{"id": i["id"][:12], "kind": i["kind"], "label": i["label"], "age": _age(i["time"])} for i in items],
+    }
+
+
+def tool_diff(args: dict) -> dict:
+    history, sub = _history(args)
+    paths = literal(_paths(args, sub))
+    with Locked(history):
+        target = history.resolve(str(args.get("id") or ""))
+        for attempt in range(2):
+            try:
+                now = history.current_tree()
+                stat = history.git("diff", "--stat=120", "-M", target, now, "--", *paths)
+                patch = "" if args.get("stat_only") else history.git("diff", "--no-color", "-U3", "-M", target, now, "--", *paths)
+                break
+            except CheckpointError:
+                # The app's gc can drop the objects of the throwaway index mid-diff (it only runs
+                # now and then, and holds no lock this server sees): stage them again, once.
+                if attempt:
+                    raise
+    result = {"id": target[:12], "folder": history.workspace, "summary": stat.strip() or "no changes since this checkpoint"}
+    if patch:
+        result["diff"] = patch if len(patch) <= MAX_DIFF_CHARS else patch[:MAX_DIFF_CHARS] + "\n[cut: pass paths or stat_only]"
+    return result
+
+
+def tool_restore(args: dict) -> dict:
+    history, sub = _history(args)
+    paths = _paths(args, sub)
+    with Locked(history):
+        target = history.resolve(str(args.get("id") or ""))
+        undo = history.restore(target, paths)
+    return {
+        "restored": target[:12],
+        "folder": history.workspace,
+        "paths": paths or "all files",
+        "undo": undo[:12],
+        "note": "checkpoint_restore with the undo id puts back what this replaced",
+    }
+
+
+DIR_PROP = {"type": "string", "description": "Project folder (default: current folder)"}
+ID_PROP = {"type": "string", "description": "Id from checkpoint_list or checkpoint_save"}
+PATHS_PROP = {"type": "array", "items": {"type": "string"}, "description": "Only these files or folders, relative to dir"}
+
+TOOLS = [
+    {
+        "name": "checkpoint_save",
+        "description": "Save the project's files before a risky or many-file change, so checkpoint_restore can undo it. "
+        "Use instead of git stash, a commit or copying files: it leaves the repo's git untouched and works outside git.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"label": {"type": "string", "description": "What you are about to try"}, "dir": DIR_PROP},
+        },
+    },
+    {
+        "name": "checkpoint_list",
+        "description": "List checkpoints, newest first, including the restore point taken before the user's last messages.",
+        "inputSchema": {"type": "object", "properties": {"dir": DIR_PROP}},
+    },
+    {
+        "name": "checkpoint_diff",
+        "description": "What changed since a checkpoint, new files included. Use instead of git diff to review your own edits.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": ID_PROP,
+                "paths": PATHS_PROP,
+                "stat_only": {"type": "boolean", "description": "Only the per-file summary"},
+                "dir": DIR_PROP,
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "checkpoint_restore",
+        "description": "Put files back to a checkpoint (all, or only paths); files added since are removed. "
+        "Use instead of git checkout/reset to undo your own change. Returns an undo id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": ID_PROP, "paths": PATHS_PROP, "dir": DIR_PROP},
+            "required": ["id"],
+        },
+    },
+]
+
+HANDLERS = {
+    "checkpoint_save": tool_save,
+    "checkpoint_list": tool_list,
+    "checkpoint_diff": tool_diff,
+    "checkpoint_restore": tool_restore,
+}
+
+
+def respond(obj: dict) -> None:
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def handle(msg: dict):
+    method = msg.get("method")
+    mid = msg.get("id")
+    if method == "initialize":
+        return {
+            "protocolVersion": msg.get("params", {}).get("protocolVersion", "2024-11-05"),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "and-code-checkpoints", "version": "1.0.0"},
+        }
+    if method == "tools/list":
+        return {"tools": TOOLS}
+    if method == "tools/call":
+        params = msg.get("params", {})
+        name = params.get("name")
+        handler = HANDLERS.get(name)
+        if handler is None:
+            return {"content": [{"type": "text", "text": f"unknown tool: {name}"}], "isError": True}
+        try:
+            text = json.dumps(handler(params.get("arguments", {}) or {}), ensure_ascii=False)
+            return {"content": [{"type": "text", "text": text}]}
+        except subprocess.TimeoutExpired:
+            return {"content": [{"type": "text", "text": "timed out: the folder may be too big to checkpoint"}], "isError": True}
+        except Exception as exc:  # noqa: BLE001 - report any failure to the agent
+            return {"content": [{"type": "text", "text": str(exc) or type(exc).__name__}], "isError": True}
+    if mid is not None:
+        raise LookupError(method)
+    return None
+
+
+def main() -> None:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        mid = msg.get("id")
+        try:
+            result = handle(msg)
+        except LookupError:
+            respond({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {msg.get('method')}"}})
+            continue
+        if mid is not None and result is not None:
+            respond({"jsonrpc": "2.0", "id": mid, "result": result})
+
+
+if __name__ == "__main__":
+    main()

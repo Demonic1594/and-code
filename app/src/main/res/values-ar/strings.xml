@@ -1003,6 +1003,7 @@
     <string name="reply_copied">تم النسخ</string>
     <string name="reply_copy_too_long">هذا الرد أطول من أن تتسع له الحافظة، لذا تتم مشاركته كملف بدلاً من ذلك.</string>
     <string name="reply_action_retry">إعادة المحاولة</string>
+    <string name="reply_action_undo_changes">التراجع عن تغييرات الملفات في هذا الرد</string>
     <string name="reply_action_read_aloud">القراءة بصوت عالٍ</string>
     <string name="reply_action_stop_reading">إيقاف القراءة بصوت عالٍ</string>
     <string name="reply_action_share">مشاركة الرد</string>
