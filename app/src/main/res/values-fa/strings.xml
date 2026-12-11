@@ -2233,4 +2233,16 @@
     <string name="context_breakdown_compact_caption">پیام‌های قدیمی‌تر را با یک خلاصه جایگزین می‌کند تا گفتگو جا برای ادامه داشته باشد. مانند یک نوبت اجرا می‌شود.</string>
     <string name="chat_compact_failed">فشرده‌سازی گفتگو ممکن نشد</string>
     <string name="context_category_in_use">دستورالعمل‌ها، ابزارها و پیام‌ها</string>
+    <string name="run_settings_worktree_server_description">این گفتگو را در یک رونوشت از پروژه روی شاخهٔ خودش شروع می‌کند که سرور OpenCode آن را می‌سازد، نام‌گذاری می‌کند و جای آن را تعیین می‌کند، پس هرگز به فایل‌هایی که گفتگوهای دیگر روی آن‌ها کار می‌کنند دست نمی‌زند. حذف گفتگو، اگر چیزی در رونوشت commit یا ادغام‌نشده نباشد، آن را پاک می‌کند.</string>
+    <string name="saved_prompts_copied">در %1$s کپی شد. برای اشتراک‌گذاری، آن را commit کنید.</string>
+    <string name="saved_prompts_copy_exists">%1$s از قبل در این پروژه وجود دارد.</string>
+    <string name="saved_prompts_copy_failed">ساختن %1$s در این پروژه ممکن نشد.</string>
+    <string name="saved_prompts_copy_to_project">کپی در پروژه</string>
+    <string name="saved_prompts_device_header">روی این دستگاه</string>
+    <string name="saved_prompts_no_project">ابتدا یک پروژه را در گفتگویی روی این گوشی باز کنید: پرامپت‌های آن در پوشهٔ خودش نگه داشته می‌شوند.</string>
+    <string name="saved_prompts_open_file">باز کردن %1$s</string>
+    <string name="saved_prompts_project_caption">فایل‌های %1$s در این پروژه. این‌ها همراه کد در مخزن نگه داشته می‌شوند، پس برای اشتراک‌گذاری آن‌ها را commit کنید.</string>
+    <string name="saved_prompts_project_empty">این پروژه هنوز پرامپت ذخیره‌شده‌ای ندارد. برای اشتراک‌گذاری، یکی از پرامپت‌های خودتان را در آن کپی کنید.</string>
+    <string name="saved_prompts_project_header">در %1$s</string>
+    <string name="slash_saved_from_project">پروژه · %1$s</string>
 </resources>
