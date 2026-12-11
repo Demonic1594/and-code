@@ -1560,6 +1560,17 @@
     <string name="saved_prompts_name_invalid">文字、数字、- または _ を使用してください</string>
     <string name="saved_prompts_name_taken">%1$s はすでに使用されています</string>
     <string name="saved_prompts_text_label">プロンプト</string>
+    <string name="slash_saved_from_project">プロジェクト · %1$s</string>
+    <string name="saved_prompts_project_header">%1$s 内</string>
+    <string name="saved_prompts_project_caption">このプロジェクトの %1$s にあるファイルです。コードと一緒にリポジトリに保存されるので、コミットすると共有できます。</string>
+    <string name="saved_prompts_project_empty">このプロジェクトにはまだ保存済みプロンプトがありません。自分のプロンプトをコピーすると共有できます。</string>
+    <string name="saved_prompts_device_header">この端末</string>
+    <string name="saved_prompts_open_file">%1$s を開く</string>
+    <string name="saved_prompts_copy_to_project">プロジェクトにコピー</string>
+    <string name="saved_prompts_copied">%1$s にコピーしました。コミットすると共有できます。</string>
+    <string name="saved_prompts_copy_exists">%1$s はこのプロジェクトに既にあります。</string>
+    <string name="saved_prompts_copy_failed">このプロジェクトに %1$s を作成できませんでした。</string>
+    <string name="saved_prompts_no_project">まずこの端末のチャットでプロジェクトを開いてください。プロンプトはそのフォルダに保存されます。</string>
     <string name="chat_menu_more">その他のオプション</string>
     <string name="chat_menu_share">チャットを共有</string>
     <string name="chat_menu_copy_markdown">Markdownとしてコピー</string>
