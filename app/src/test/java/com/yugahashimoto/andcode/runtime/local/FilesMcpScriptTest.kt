@@ -247,7 +247,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `the server lists eight read-only tools and reports bad calls as tool errors`() {
+    fun `the server lists its tools, all read-only but the repository note, and reports bad calls as tool errors`() {
         val replies =
             serve(
                 """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""",
@@ -273,12 +273,14 @@ class FilesMcpScriptTest {
                 "files_find",
                 "files_check",
                 "files_structural_search",
+                "files_repo_profile",
+                "files_repo_note",
             ),
             names,
         )
         (0 until tools.length()).forEach {
             val annotations = tools.getJSONObject(it).getJSONObject("annotations")
-            assertTrue(annotations.getBoolean("readOnlyHint"))
+            assertEquals(names[it] != "files_repo_note", annotations.getBoolean("readOnlyHint"))
             assertFalse(annotations.getBoolean("destructiveHint"))
         }
         val missing = replies[2].getJSONObject("result")
