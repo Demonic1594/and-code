@@ -1484,7 +1484,7 @@
     <string name="diagnostics_share_button">اشتراک‌گذاری تشخیص‌ها</string>
     <string name="diagnostics_share_subject">تشخیص‌های AndCode</string>
 
-    <!-- Added in the fork and not yet translated into Persian: English text until a translation lands. -->
+    <!-- Added in the fork; machine-translated into Persian at the v1.2.48 sync. Git commands and product names stay in English. -->
     <string name="permission_risk_read_only">خواندن</string>
     <string name="permission_risk_writing">ویرایش فایل‌ها</string>
     <string name="permission_risk_executing">اجرای یک فرمان</string>

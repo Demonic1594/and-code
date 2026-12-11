@@ -107,9 +107,10 @@ unlike the always-visible gallery `docs/TRANSLATION.md` asks of upstream's READM
 when a sync touches that section.
 
 Upstream's app translations do not cover the fork's own strings. Where a language comes from
-upstream without them (Persian, `values-fa/`, as of the v1.2.48 sync), they sit at the end of its
-`strings.xml` in English under a comment saying so, which keeps the i18n check passing until
-someone translates them there. Keys the fork has removed are dropped from such a file too.
+upstream without them, add them at the end of its `strings.xml` under a comment that says where
+they came from; until they are translated, the English text there keeps the i18n check passing.
+Persian (`values-fa/`) got them at the v1.2.48 sync, machine-translated, so a Persian speaker's
+review is welcome. Keys the fork has removed are dropped from such a file too.
 
 ## Fork-only features
 
