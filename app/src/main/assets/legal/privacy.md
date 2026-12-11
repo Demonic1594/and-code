@@ -110,7 +110,9 @@ any page you open would; AndCode does not relay them.
   and check them for the agent; it does not talk to the AndCode app or send anything off the device.
   In git projects of 5,000 files or more it also runs `tgrep`'s index server inside the runtime, which
   listens only on the device's own loopback address (`127.0.0.1`), keeps its index in the runtime's
-  cache folder and stops when the files server stops.
+  cache folder and stops when the files server stops. Before each indexed search it writes a small
+  hidden marker file (`.andcode-index-sync-…`) at the project's top for a few milliseconds, to check
+  that the index has caught up with recent edits, and removes it again.
   To answer call-graph questions faster it caches each source file's list of definitions, imports
   and comment positions in `~/.cache/andcode/graph` inside the runtime (not in your project); entries
   unused for 30 days are dropped, and uninstalling the app removes it with the rest of the runtime.
