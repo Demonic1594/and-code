@@ -1555,6 +1555,17 @@
     <string name="saved_prompts_name_invalid">文字、数字、- または _ を使用してください</string>
     <string name="saved_prompts_name_taken">%1$s はすでに使用されています</string>
     <string name="saved_prompts_text_label">プロンプト</string>
+    <string name="slash_saved_from_project">プロジェクト · %1$s</string>
+    <string name="saved_prompts_project_header">%1$s 内</string>
+    <string name="saved_prompts_project_caption">このプロジェクトの %1$s にあるファイルです。コードと一緒にリポジトリに保存されるので、コミットすると共有できます。</string>
+    <string name="saved_prompts_project_empty">このプロジェクトにはまだ保存済みプロンプトがありません。自分のプロンプトをコピーすると共有できます。</string>
+    <string name="saved_prompts_device_header">この端末</string>
+    <string name="saved_prompts_open_file">%1$s を開く</string>
+    <string name="saved_prompts_copy_to_project">プロジェクトにコピー</string>
+    <string name="saved_prompts_copied">%1$s にコピーしました。コミットすると共有できます。</string>
+    <string name="saved_prompts_copy_exists">%1$s はこのプロジェクトに既にあります。</string>
+    <string name="saved_prompts_copy_failed">このプロジェクトに %1$s を作成できませんでした。</string>
+    <string name="saved_prompts_no_project">まずこの端末のチャットでプロジェクトを開いてください。プロンプトはそのフォルダに保存されます。</string>
     <string name="chat_menu_more">その他のオプション</string>
     <string name="chat_menu_share">チャットを共有</string>
     <string name="chat_menu_copy_markdown">Markdownとしてコピー</string>
@@ -1988,6 +1999,7 @@
     <string name="run_settings_ultracode_description">Claude が作業を計画し、複数のエージェントで実行します。より徹底的ですが、時間がかかり、利用上限を早く消費します。次の通常メッセージから有効になります。次に送るスラッシュコマンドやスキルは以前の設定のままです。</string>
     <string name="run_settings_worktree">専用のワークツリー</string>
     <string name="run_settings_worktree_description">このチャットを、専用のブランチ（andcode/…）上のプロジェクトのコピーで始めます。ほかのチャットが作業中のファイルには触れません。チャットを削除すると、未コミットの変更がなければコピーも削除されます。</string>
+    <string name="run_settings_worktree_server_description">このチャットを、OpenCode サーバーが作成し名前と場所を決める、専用のブランチ上のプロジェクトのコピーで始めます。ほかのチャットが作業中のファイルには触れません。チャットを削除すると、未コミットや未マージの変更がなければコピーも削除されます。</string>
     <string name="chat_retry_attempt_of">自動で再試行中 · %2$d 回中 %1$d 回目</string>
     <string name="chat_retry_reason_rate_limited">モデルプロバイダーがこのアカウントにレート制限をかけています。</string>
     <string name="chat_retry_reason_overloaded">モデルが過負荷です。</string>

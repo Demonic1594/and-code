@@ -14,6 +14,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeSearchMatch
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.OpenCodeTodo
 import com.yugahashimoto.andcode.core.api.OpenCodeVcsInfo
+import com.yugahashimoto.andcode.core.api.OpenCodeWorktree
 import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.core.api.ProviderAuthAuthorization
 import com.yugahashimoto.andcode.core.api.ProviderAuthMethod
@@ -32,6 +33,7 @@ import com.yugahashimoto.andcode.runtime.busyAcrossDirectories
 import com.yugahashimoto.andcode.runtime.mergeSessionLists
 import com.yugahashimoto.andcode.runtime.mergeWorkspaceRefs
 import com.yugahashimoto.andcode.runtime.projectDirectories
+import com.yugahashimoto.andcode.runtime.rememberServerWorktrees
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -95,6 +97,8 @@ class RemoteRuntimeTarget(
         val current = runCatching { backend.pathInfo().directory }.getOrNull()
         val sessions = backend.listSessions()
         val projects = runCatching { backend.listProjects() }.getOrDefault(emptyList())
+        // The server's worktrees sit outside their projects; known, they list with them.
+        rememberServerWorktrees(projects, backend::listWorktrees)
         return mergeWorkspaceRefs(current, sessions, projects)
     }
 
@@ -185,6 +189,18 @@ class RemoteRuntimeTarget(
     override suspend fun listProjects(directory: String?): List<OpenCodeProject> = backend.listProjects(directory)
 
     override suspend fun currentProject(directory: String?): OpenCodeProject = backend.currentProject(directory)
+
+    override suspend fun createWorktree(
+        directory: String,
+        name: String,
+    ): OpenCodeWorktree = backend.createWorktree(directory, name)
+
+    override suspend fun removeWorktree(
+        directory: String,
+        worktree: String,
+    ) = backend.removeWorktree(directory, worktree)
+
+    override suspend fun listWorktrees(project: OpenCodeProject): List<String> = backend.listWorktrees(project)
 
     override suspend fun pathInfo(directory: String?): OpenCodePathInfo = backend.pathInfo(directory)
 

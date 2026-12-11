@@ -334,6 +334,46 @@ class OpenCodeV2ApiClient(
         )
     }
 
+    /**
+     * `POST /api/worktree`, which takes the project's id rather than a folder: the project
+     * [directory] is in, read from its location. A folder in no project cannot have one.
+     */
+    override suspend fun createWorktree(
+        directory: String,
+        name: String,
+    ): OpenCodeWorktree {
+        val projectId = worktreeProjectId(directory)
+        val body =
+            buildJsonObject {
+                put("projectID", projectId)
+                put("name", name)
+            }
+        val info = postData<V2WorktreeInfo>("api/worktree", body)
+        return OpenCodeWorktree(directory = info.directory, name = name, branch = info.branch)
+    }
+
+    /** `DELETE /api/worktree` without `force`, so the server itself refuses one with uncommitted changes. */
+    override suspend fun removeWorktree(
+        directory: String,
+        worktree: String,
+    ) {
+        val body =
+            buildJsonObject {
+                put("projectID", worktreeProjectId(directory))
+                put("directory", worktree)
+                put("force", false)
+            }
+        sendVoid(requestBuilder("api/worktree").delete(jsonBody(body)))
+    }
+
+    /** `GET /api/worktree`: the project's saved worktree inventory. */
+    override suspend fun worktrees(project: OpenCodeProject): List<String> =
+        getData<List<V2WorktreeInfo>>("api/worktree", query("projectID" to project.id)).map { it.directory }
+
+    private suspend fun worktreeProjectId(directory: String): String =
+        getData<V2LocationInfo>("api/location", locationQuery(directory)).project?.id
+            ?: error("$directory is not in an OpenCode project")
+
     override suspend fun files(
         directory: String,
         path: String,
@@ -1698,6 +1738,12 @@ private data class V2OAuthAttempt(
 private data class V2Credential(
     val id: String,
     @SerialName("integrationID") val integrationID: String,
+)
+
+@Serializable
+private data class V2WorktreeInfo(
+    val directory: String,
+    val branch: String? = null,
 )
 
 @Serializable

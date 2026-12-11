@@ -1569,6 +1569,17 @@
     <string name="saved_prompts_name_invalid">Usa letras, números, - o _</string>
     <string name="saved_prompts_name_taken">%1$s ya está en uso</string>
     <string name="saved_prompts_text_label">Prompt</string>
+    <string name="slash_saved_from_project">Proyecto · %1$s</string>
+    <string name="saved_prompts_project_header">En %1$s</string>
+    <string name="saved_prompts_project_caption">Archivos en %1$s de este proyecto. Se guardan en el repositorio junto con el código, así que haz commit para compartirlos.</string>
+    <string name="saved_prompts_project_empty">Este proyecto aún no tiene prompts guardados. Copia uno de los tuyos para compartirlo.</string>
+    <string name="saved_prompts_device_header">En este dispositivo</string>
+    <string name="saved_prompts_open_file">Abrir %1$s</string>
+    <string name="saved_prompts_copy_to_project">Copiar al proyecto</string>
+    <string name="saved_prompts_copied">Copiado en %1$s. Haz commit para compartirlo.</string>
+    <string name="saved_prompts_copy_exists">%1$s ya existe en este proyecto.</string>
+    <string name="saved_prompts_copy_failed">No se pudo crear %1$s en este proyecto.</string>
+    <string name="saved_prompts_no_project">Primero abre un proyecto en un chat de este teléfono: sus prompts viven en su carpeta.</string>
     <string name="chat_menu_more">Más opciones</string>
     <string name="chat_menu_share">Compartir chat</string>
     <string name="chat_menu_copy_markdown">Copiar como Markdown</string>
@@ -2035,6 +2046,7 @@
     <string name="run_settings_ultracode_description">Claude planifica el trabajo y lo lleva a cabo con varios agentes. Es más minucioso, pero más lento y agota tus límites más rápido. Se aplica desde tu próximo mensaje; un comando con barra o una habilidad enviados a continuación aún usan el ajuste anterior.</string>
     <string name="run_settings_worktree">Worktree propio</string>
     <string name="run_settings_worktree_description">Empieza este chat en una copia del proyecto con su propia rama (andcode/…), así nunca toca los archivos con los que trabajan otros chats. Al eliminar el chat se elimina la copia si no tiene cambios sin confirmar.</string>
+    <string name="run_settings_worktree_server_description">Empieza este chat en una copia del proyecto con su propia rama, creada por el servidor de OpenCode, que elige su nombre y su ubicación, así nunca toca los archivos con los que trabajan otros chats. Al eliminar el chat se elimina la copia si no tiene cambios sin confirmar ni sin fusionar.</string>
     <string name="chat_retry_attempt_of">Reintentando automáticamente · intento %1$d de %2$d</string>
     <string name="chat_retry_reason_rate_limited">El proveedor del modelo está limitando la frecuencia de esta cuenta.</string>
     <string name="chat_retry_reason_overloaded">El modelo está sobrecargado.</string>

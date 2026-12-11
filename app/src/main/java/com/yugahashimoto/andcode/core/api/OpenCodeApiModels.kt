@@ -275,6 +275,22 @@ data class OpenCodeProject(
     val id: String,
     val worktree: String,
     val name: String? = null,
+    /**
+     * The git worktrees the server made for this project through its worktree API, which live
+     * outside [worktree]. Only the V1 server lists them here; see [OpenCodeApi.worktrees].
+     */
+    val sandboxes: List<String> = emptyList(),
+)
+
+/**
+ * A git worktree the OpenCode server made for a project ([OpenCodeApi.createWorktree]): its folder,
+ * which the server picks (outside the project), and the branch checked out there when it says.
+ */
+@Serializable
+data class OpenCodeWorktree(
+    val directory: String,
+    val name: String? = null,
+    val branch: String? = null,
 )
 
 @Serializable

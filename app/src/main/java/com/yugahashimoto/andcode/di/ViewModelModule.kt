@@ -39,6 +39,8 @@ val viewModelModule =
                 initialCodexFastMode = settings.codexFastMode,
                 onClaudeUltracodeChanged = preferences::setClaudeUltracode,
                 initialClaudeUltracode = settings.claudeUltracode,
+                onThinkingLevelChanged = preferences::setThinkingLevel,
+                initialThinkingLevels = preferences.state.value.thinkingLevelsByModel,
                 initialSendBehavior = preferences.state.value.sendBehavior,
                 isSessionRunning = { id -> id in app.activityRepository.state.value.activeSessionIds },
                 // Kept in step with ui/AndCodeApp.kt: a chat restored from history validates its model

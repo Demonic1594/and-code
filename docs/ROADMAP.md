@@ -25,14 +25,16 @@ Update this file in the same PR that starts, finishes or drops an item.
    version, `ReleaseMetadataTest` and the release notes are ready on `main`: versionCode 80, as
    upstream's v1.2.49, notes in `fastlane/metadata/android/*/changelogs/80.txt`.
 
-2. **Agent context: a short summary always, the details on demand** (Planned:
+2. **Agent context: a short summary always, the details on demand** (steps 1 to 3 done:
    `docs/superpowers/plans/2026-12-11-agent-context-on-demand.md`).
-   `and-code-agent-context.md` is loaded into every turn and is at 6,484 of its 6,500 characters
-   (`AgentContextAssetTest`); the open PRs #172 to #182 would take it to about 7,100. The plan keeps
-   the hard rules and a line per tool group in it, and moves the how-to detail into Agent Skills
-   (`andcode-run`, `andcode-artifacts`, `andcode-browser`), which the four agents load when a task
-   matches (which folder each bundled version reads is checked in step 2), with plain files as the
-   fallback. Next step: install the skills (step 2 of the plan).
+   `and-code-agent-context.md`, loaded into every turn, is down to about 3,400 characters (budget
+   4,500 in `AgentContextAssetTest`): the hard rules and a line per tool group. The how-to detail is
+   in the Agent Skills `andcode-run`, `andcode-artifacts` and `andcode-browser`, installed into
+   `~/.claude/skills` (Claude Code, OpenCode), `~/.agents/skills` (Codex, OpenCode) and
+   `~/.gemini/config/skills` (Antigravity), with plain guides in `~/.config/and-code/guides` as the
+   fallback. Left: the device check in the plan (each agent lists the skills and loads
+   `andcode-run` for a dev server; which folder Antigravity's version reads), and step 4, a summary
+   line (and a skill where needed) for each of #172 to #182 when they are taken over.
 
 ## Before the next release
 
@@ -42,12 +44,8 @@ Update this file in the same PR that starts, finishes or drops an item.
 ## Later ideas (not planned)
 
 - Codex's usage figure and compact action, read from its app-server (harness plan, item 6).
-- From the landscape doc: saved prompts kept as files in the
-  repository, best-of-N attempts, E2E relay pairing and spec-driven templates.
-- Worktrees for chats on a remote OpenCode server, through OpenCode's own worktree API (the app has
-  no shell there to run git with).
+- From the landscape doc: best-of-N attempts, E2E relay pairing and spec-driven templates.
 - Extend "approve from notification" beyond the cases it covers today.
-- A per-model memory of the thinking level.
 - Side questions (`/btw`) for OpenCode. It has no fork that leaves nothing behind: a forked session
   shows in the chat list until it is deleted.
 - Device-side test runs for the Git and chat fixes, so they stop depending on a manual check.
@@ -84,7 +82,9 @@ Update this file in the same PR that starts, finishes or drops an item.
 - v1.2.29 (#106); signed release setup for the next release (#107 to #109); upstream syncs (#38, #52, #119,
   #141, #144, #150, #151).
 - WebView renderer crashes recovered in the artifact preview and the Guest Browser (#138).
+- The thinking level remembered per model (#185).
 - Worktree per chat for agents on this device.
+- Worktree per chat on a remote OpenCode server, through the server's own worktree API.
 - Side questions (`/btw`) for Claude Code (#154) and Codex (#155).
 - `ChatViewModel.kt` split into its pieces with no change in behaviour, from 3,985 lines to 1,719
   (`2026-11-14-chat-viewmodel-split.md`; the first half, then #156, #158 to #162 and #164 to #166).

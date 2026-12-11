@@ -20,8 +20,8 @@ import com.yugahashimoto.andcode.data.repository.PullRequestStatusRepository
 import com.yugahashimoto.andcode.data.settings.Draft
 import com.yugahashimoto.andcode.data.settings.DraftStore
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreeException
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktreeMaker
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
-import com.yugahashimoto.andcode.feature.workspace.ChatWorktrees
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import com.yugahashimoto.andcode.runtime.PermissionResponse
@@ -130,10 +130,11 @@ class ChatViewModel(
      */
     private val turnSnapshots: TurnSnapshots? = null,
     /**
-     * Makes the git worktree a new chat asked for (see [ChatUiState.worktreeAvailable]). Only on a
-     * runtime on this device, where the app can run git; null everywhere else, tests included.
+     * Makes the git worktree a new chat asked for (see [ChatUiState.worktreeAvailable]): with git on
+     * a runtime on this device, or through a remote OpenCode server's worktree API. Null for
+     * runtimes that can do neither, tests included.
      */
-    private val worktrees: ChatWorktrees? = null,
+    private val worktrees: ChatWorktreeMaker? = null,
     /** Shown when the new chat's worktree could not be made, with git's reason; localized by the app. */
     private val worktreeFailedMessage: (String) -> String = { reason -> "Could not create the chat's worktree: $reason" },
     /** Shown when putting the files back failed; localized by the app. */
@@ -165,6 +166,10 @@ class ChatViewModel(
     private val onClaudeUltracodeChanged: (Boolean) -> Unit = {},
     /** The user's saved Claude Code ultracode choice, read when the ViewModel starts. */
     private val initialClaudeUltracode: Boolean = false,
+    /** Persists the thinking level picked for a model (null = back to that model's default). */
+    private val onThinkingLevelChanged: (providerId: String, modelId: String, level: String?) -> Unit = { _, _, _ -> },
+    /** The user's saved thinking level per model (`provider/model` -> level), read when the ViewModel starts. */
+    private val initialThinkingLevels: Map<String, String> = emptyMap(),
     /**
      * The current price catalog, for the ⋮ usage row's "≈ at list prices" line on turns the
      * runtime priced at nothing. Absent in tests; the app passes the repository's live value.
@@ -247,7 +252,25 @@ class ChatViewModel(
         ChatQuestions(backend, viewModelScope, _uiState, onQuestionResolved, questionAnswerRequiredMessage, questionFailedMessage)
 
     private val modelSelection =
-        ModelSelection(_uiState, onCodexFastModeChanged, initialCodexFastMode, onClaudeUltracodeChanged, initialClaudeUltracode)
+        ModelSelection(
+            uiState = _uiState,
+            onCodexFastModeChanged = onCodexFastModeChanged,
+            initialCodexFastMode = initialCodexFastMode,
+            onClaudeUltracodeChanged = onClaudeUltracodeChanged,
+            initialClaudeUltracode = initialClaudeUltracode,
+            onThinkingLevelChanged = onThinkingLevelChanged,
+            initialThinkingLevels = initialThinkingLevels,
+            offeredThinkingLevels = { providerId, modelId ->
+                runtimeCatalogue()
+                    ?.providers
+                    ?.all
+                    ?.firstOrNull { it.id == providerId }
+                    ?.models
+                    ?.get(modelId)
+                    ?.variants
+                    ?.keys
+            },
+        )
 
     private val subagentView =
         ChatSubagentView(
@@ -358,6 +381,20 @@ class ChatViewModel(
         // as an event, so without this the chat keeps showing a card for a settled request.
         resolvedPermissionFlow?.let(permissions::followResolvedElsewhere)
         if (backend != null) {
+            // The project's own saved prompts follow the folder the chat works in. They are read
+            // only once the backend answers, so opening a chat never starts a runtime just for them.
+            viewModelScope.launch {
+                uiState
+                    .map { (it.sessionDirectory ?: it.selectedWorkspacePath) to it.isConnected }
+                    .distinctUntilChanged()
+                    .collectLatest { (directory, connected) ->
+                        if (directory == null) {
+                            _uiState.update { it.copy(repoPrompts = emptyList()) }
+                        } else if (connected) {
+                            loadRepoPrompts(backend, directory)
+                        }
+                    }
+            }
             // The open chat's held prompts, for the queue above the composer: the queue itself is shared by
             // every chat this view model has shown.
             heldPrompts.followOpenChat { (backend as? RuntimeTarget)?.capabilities?.forcesQueue != true }
@@ -495,6 +532,7 @@ class ChatViewModel(
      */
     fun refreshSlashCatalog() {
         val currentBackend = backend ?: return
+        refreshRepoPrompts()
         viewModelScope.launch {
             runCatching { currentBackend.commands() }
                 .onSuccess { commands ->
@@ -508,6 +546,30 @@ class ChatViewModel(
                         _uiState.update { it.copy(slashSkills = skills) }
                     }
                 }
+        }
+    }
+
+    private var repoPromptsRefresh: Job? = null
+
+    /**
+     * Reads the open project's saved prompts again, for when a file was just added there (the
+     * settings screen's copy to the project) or the slash catalog is refreshed.
+     */
+    fun refreshRepoPrompts() {
+        val currentBackend = backend ?: return
+        val directory = _uiState.value.let { it.sessionDirectory ?: it.selectedWorkspacePath } ?: return
+        repoPromptsRefresh?.cancel()
+        repoPromptsRefresh = viewModelScope.launch { loadRepoPrompts(currentBackend, directory) }
+    }
+
+    private suspend fun loadRepoPrompts(
+        currentBackend: OpenCodeBackend,
+        directory: String,
+    ) {
+        val prompts = ChatRepoPrompts.load(currentBackend, directory)
+        // The chat may have moved to another folder while the files were read.
+        _uiState.update { state ->
+            if ((state.sessionDirectory ?: state.selectedWorkspacePath) == directory) state.copy(repoPrompts = prompts) else state
         }
     }
 
@@ -545,7 +607,11 @@ class ChatViewModel(
             viewModelScope.launch {
                 val available = maker.isRepository(project)
                 _uiState.update {
-                    if (it.sessionId == null && it.selectedWorkspacePath == project) it.copy(worktreeAvailable = available) else it
+                    if (it.sessionId == null && it.selectedWorkspacePath == project) {
+                        it.copy(worktreeAvailable = available, worktreeOnServer = maker.onServer)
+                    } else {
+                        it
+                    }
                 }
             }
     }
@@ -647,9 +713,8 @@ class ChatViewModel(
         draftRepo?.clear(sessionId)
     }
 
-    fun selectVariant(variant: String?) {
-        _uiState.update { it.copy(selectedVariant = variant) }
-    }
+    /** Selects the thinking level for the next prompt and remembers it for the selected model. */
+    fun selectVariant(variant: String?) = modelSelection.selectThinkingLevel(variant)
 
     fun addAttachment(attachment: PromptAttachment) {
         _uiState.update { it.copy(attachments = it.attachments + attachment) }
@@ -823,6 +888,9 @@ class ChatViewModel(
      * a catalogue that belongs to this runtime and is not refreshing proves a model is gone.
      */
     fun revalidateModelSelection() {
+        // Runs whenever the catalogue changes or a transcript picks the chat's model: either can be
+        // what finally confirms the model still offers the level remembered for it.
+        modelSelection.restoreThinkingLevel()
         val state = _uiState.value
         val catalogue = runtimeCatalogue() ?: return
         val corrected =

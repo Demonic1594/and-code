@@ -1530,6 +1530,17 @@
     <string name="saved_prompts_name_invalid">请使用字母、数字、- 或 _</string>
     <string name="saved_prompts_name_taken">%1$s 已被占用</string>
     <string name="saved_prompts_text_label">提示词</string>
+    <string name="slash_saved_from_project">项目 · %1$s</string>
+    <string name="saved_prompts_project_header">在 %1$s 中</string>
+    <string name="saved_prompts_project_caption">此项目 %1$s 中的文件。它们与代码一起保存在仓库中，提交后即可共享。</string>
+    <string name="saved_prompts_project_empty">此项目还没有保存的提示词。将你的提示词复制进来即可共享。</string>
+    <string name="saved_prompts_device_header">此设备上</string>
+    <string name="saved_prompts_open_file">打开 %1$s</string>
+    <string name="saved_prompts_copy_to_project">复制到项目</string>
+    <string name="saved_prompts_copied">已复制到 %1$s。提交后即可共享。</string>
+    <string name="saved_prompts_copy_exists">此项目中已存在 %1$s。</string>
+    <string name="saved_prompts_copy_failed">无法在此项目中创建 %1$s。</string>
+    <string name="saved_prompts_no_project">请先在此手机上的聊天中打开一个项目：提示词保存在它的文件夹中。</string>
     <string name="chat_menu_more">更多选项</string>
     <string name="chat_menu_share">分享聊天</string>
     <string name="chat_menu_copy_markdown">复制为 Markdown</string>
@@ -1963,6 +1974,7 @@
     <string name="run_settings_ultracode_description">Claude 会规划工作，并用多个智能体来执行。更周密，但速度更慢，也会更快用完你的额度。从你的下一条普通消息开始生效；接下来发送的斜杠命令或技能仍使用之前的设置。</string>
     <string name="run_settings_worktree">独立工作树</string>
     <string name="run_settings_worktree_description">在项目副本的独立分支（andcode/…）上开始此聊天，因此不会改动其他聊天正在处理的文件。删除聊天时，如果副本中没有未提交的更改，副本也会一并删除。</string>
+    <string name="run_settings_worktree_server_description">在项目副本的独立分支上开始此聊天，副本由 OpenCode 服务器创建并决定名称和位置，因此不会改动其他聊天正在处理的文件。删除聊天时，如果副本中没有未提交或未合并的更改，副本也会一并删除。</string>
     <string name="chat_retry_attempt_of">正在自动重试 · 第 %1$d 次（共 %2$d 次）</string>
     <string name="chat_retry_reason_rate_limited">模型提供商正在对此账户限速。</string>
     <string name="chat_retry_reason_overloaded">模型过载。</string>

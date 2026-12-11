@@ -438,6 +438,7 @@ internal fun ChatRoute(
             onLoadDraft = { sessionId -> chatViewModel.loadDraft(sessionId)?.text },
             onSaveDraft = { sessionId, text -> chatViewModel.saveDraft(sessionId, text) },
             savedPrompts = preferences.savedPrompts,
+            onRefreshRepoPrompts = chatViewModel::refreshRepoPrompts,
             sessionTools = tools.state,
             sessionToolsActions = tools.actions,
         )

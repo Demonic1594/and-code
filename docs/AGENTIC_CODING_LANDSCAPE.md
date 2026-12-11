@@ -265,7 +265,7 @@ Ranked by value to a phone user against the cost of building it. The **Status** 
 | 13 | AI-written commit message button | Aider | Shipped: in the Git panel, written by Claude Code with no tools |
 | 14 | Ongoing run notification + "needs input" push with reply | Cursor Live Activities, Omnara | Shipped: live run notification with Stop, Reply on finished/failed notices, Allow/Reject on approvals. Reply on question notices: later |
 | 15 | Interactive PTY terminal with an extra-keys row | Termux, Warp | Later |
-| 16 | Worktree per chat for parallel sessions | Conductor, Codex, Cursor | Shipped for agents on this device: **Own worktree** in a new chat's run settings. A remote OpenCode server: later |
+| 16 | Worktree per chat for parallel sessions | Conductor, Codex, Cursor | Shipped: **Own worktree** in a new chat's run settings, for agents on this device and on a remote OpenCode server (through its worktree API) |
 | 17 | Best-of-N attempts with side-by-side diffs | Codex cloud, Cursor | Later |
 | 18 | Inline diff-line comments sent back to the agent | Codex mobile | Shipped: Changes card + review screen with line comments |
 | 19 | E2E relay pairing for remote mode | Happy Coder | Later |
@@ -282,7 +282,7 @@ implement it. "Closed" means the gap was fixed in this fork.
 
 | Our feature | Compared with | What they do that we didn't | Status |
 |---|---|---|---|
-| Saved prompts | Claude Code custom commands, Windsurf workflows | Claude Code passes arguments: `$ARGUMENTS` takes everything typed after the command, `$1`, `$2`… one word each. Windsurf keeps workflows as files in the repo. | Closed: `$ARGUMENTS` and `$1`–`$9`, and arguments are appended when a prompt has no placeholders. Repo-stored prompts: later |
+| Saved prompts | Claude Code custom commands, Windsurf workflows | Claude Code passes arguments: `$ARGUMENTS` takes everything typed after the command, `$1`, `$2`… one word each. Windsurf keeps workflows as files in the repo. | Closed: `$ARGUMENTS` and `$1`–`$9`, and arguments are appended when a prompt has no placeholders. Repo-stored prompts: closed, as `.andcode/prompts/*.md` |
 | Pinned chats | Cline (favourite tasks), ChatGPT (pins, projects) | Cline protects starred tasks from bulk deletion. ChatGPT pins sit beside projects. | Closed: pinned chats are never auto-archived and count toward the cap. Pins are dropped when a chat is deleted. Pinned chats also appear as launcher shortcuts |
 | Chat search | Cline (fuzzy history search, sort by cost), Cursor (titles only, via community tools) | Cline also sorts by cost and tokens. | Ours matches every word against title and folder. Closed: search inside every chat's message text (read through each agent, cached per chat), plus find-in-chat with match navigation |
 | Share / copy chat | Cline (Markdown export), Cursor (community exporters), Amp (shareable threads) | Amp shares a link. | Markdown export is on par. Link sharing needs a server: not planned |
