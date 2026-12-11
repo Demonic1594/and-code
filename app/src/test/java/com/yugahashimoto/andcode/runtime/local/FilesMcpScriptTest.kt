@@ -247,7 +247,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `the server lists twelve read-only tools and reports bad calls as tool errors`() {
+    fun `the server lists its tools, read-only but for the test runner, and reports bad calls as tool errors`() {
         val replies =
             serve(
                 """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""",
@@ -277,12 +277,15 @@ class FilesMcpScriptTest {
                 "files_callees",
                 "files_change_impact",
                 "files_call_path",
+                "files_run_tests",
+                "files_test_results",
             ),
             names,
         )
         (0 until tools.length()).forEach {
             val annotations = tools.getJSONObject(it).getJSONObject("annotations")
-            assertTrue(annotations.getBoolean("readOnlyHint"))
+            // Running tests runs project code, so those two must not pass for read-only.
+            assertEquals(names[it] !in setOf("files_run_tests", "files_test_results"), annotations.getBoolean("readOnlyHint"))
             assertFalse(annotations.getBoolean("destructiveHint"))
         }
         val missing = replies[2].getJSONObject("result")
