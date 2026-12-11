@@ -194,57 +194,74 @@ internal fun SelectionActionBar(
     /** Offered only while one chat is selected; a name is given to one chat at a time. */
     onRename: (() -> Unit)? = null,
 ) {
-    Row(
+    // Two rows. The drawer is 288dp wide, and Cancel plus four 48dp icon buttons already take all of
+    // it, so a count squeezed between them got a width of almost nothing and wrapped one letter per
+    // line. The count and Cancel get a row of their own, the actions the full width of the next,
+    // which keeps every touch target at its full size in every language.
+    Column(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .testTag("drawer-selection-bar"),
     ) {
-        TextButton(onClick = onCancel) {
-            Text(stringResource(R.string.cancel))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = pluralStringResource(R.plurals.drawer_selected_count, selectedCount, selectedCount),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .padding(start = 12.dp)
+                        .testTag("drawer-selected-count"),
+            )
+            TextButton(onClick = onCancel) {
+                Text(stringResource(R.string.cancel), maxLines = 1)
+            }
         }
-        Spacer(Modifier.width(4.dp))
-        Text(
-            text = pluralStringResource(R.plurals.drawer_selected_count, selectedCount, selectedCount),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        onRename?.let { rename ->
-            IconButton(onClick = rename, modifier = Modifier.testTag("drawer-rename-chat")) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            onRename?.let { rename ->
+                IconButton(onClick = rename, modifier = Modifier.testTag("drawer-rename-chat")) {
+                    Icon(
+                        Icons.Default.Edit,
+                        contentDescription = stringResource(R.string.rename_session),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            IconButton(onClick = onTogglePin) {
                 Icon(
-                    Icons.Default.Edit,
-                    contentDescription = stringResource(R.string.rename_session),
+                    if (allPinned) Icons.Outlined.PushPin else Icons.Default.PushPin,
+                    contentDescription =
+                        stringResource(if (allPinned) R.string.drawer_unpin_chats else R.string.drawer_pin_chats),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )
             }
-        }
-        IconButton(onClick = onTogglePin) {
-            Icon(
-                if (allPinned) Icons.Outlined.PushPin else Icons.Default.PushPin,
-                contentDescription =
-                    stringResource(if (allPinned) R.string.drawer_unpin_chats else R.string.drawer_pin_chats),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        IconButton(onClick = onArchive) {
-            Icon(
-                Icons.Default.Archive,
-                contentDescription = stringResource(R.string.drawer_archive_session),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        IconButton(onClick = onDelete) {
-            Icon(
-                Icons.Default.Delete,
-                contentDescription = stringResource(R.string.delete_session),
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(20.dp),
-            )
+            IconButton(onClick = onArchive) {
+                Icon(
+                    Icons.Default.Archive,
+                    contentDescription = stringResource(R.string.drawer_archive_session),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = stringResource(R.string.delete_session),
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
@@ -522,7 +539,10 @@ internal fun DrawerChatRow(
     title: String,
     status: SessionStatus = SessionStatus.IDLE,
     hasAttention: Boolean = false,
-    isActive: Boolean = false,
+    /** The agent is working in this chat; the status dot shows it. */
+    isRunning: Boolean = false,
+    /** The chat open on the chat screen right now. */
+    isCurrent: Boolean = false,
     hasUnread: Boolean = false,
     isSelected: Boolean = false,
     selectionMode: Boolean = false,
@@ -537,11 +557,18 @@ internal fun DrawerChatRow(
     onToggleSelection: () -> Unit = {},
 ) {
     // Two lines per chat, like the session lists of mobile agent clients: the title, then which
-    // agent ran it and when. The open chat gets a soft highlight instead of nothing at all.
+    // agent ran it and when. The open chat gets a soft highlight instead of nothing at all. Only the
+    // open chat: a running chat already has its dot, and shading it too made any chat working in the
+    // background look like the one you were in, while the one you were in went unshaded once idle.
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.sm, vertical = 1.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.sm, vertical = 1.dp)
+                // Outside selection mode, "selected" is the chat you are in, for TalkBack as well.
+                .semantics { selected = if (selectionMode) isSelected else isCurrent },
         shape = AppShapes.md,
-        color = if (isActive || isSelected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+        color = if (isCurrent || isSelected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Row(
@@ -569,7 +596,7 @@ internal fun DrawerChatRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (hasUnread || isActive) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (hasUnread || isRunning || isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
