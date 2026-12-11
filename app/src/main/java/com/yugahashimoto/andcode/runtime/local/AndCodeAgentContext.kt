@@ -10,19 +10,22 @@ internal const val AND_CODE_AGENT_CONTEXT_ASSET = "and-code-agent-context.md"
 private const val RUNTIME_CONTEXT_PATH = "root/.config/and-code/agent-context.md"
 
 /**
- * Records the hash of what AndCode itself last wrote to each path in [AGENT_CONTEXT_PATHS], so a
- * later run can tell "still what we wrote" apart from "the user edited this since". One line per
- * entry, `<relativePath>\t<sha256>`.
+ * Records the hash of what AndCode itself last wrote to each path in [AGENT_CONTEXT_PATHS] and to
+ * each skill and guide (see [skillTargets]), so a later run can tell "still what we wrote" apart
+ * from "the user edited this since". One line per entry, `<relativePath>\t<sha256>`.
  */
 private const val WRITTEN_HASHES_PATH = "root/.config/and-code/agent-context-written.tsv"
 
 /**
  * Size past which the sidecar is ignored rather than read. A legitimate one holds a line per
- * [AGENT_CONTEXT_PATHS] entry -- a short path plus a 64-character hash, a few hundred bytes in
- * total -- so this is already far more room than it can honestly need; it exists only so a
- * guest-planted file cannot make runtime startup read an arbitrary amount into memory.
+ * [AGENT_CONTEXT_PATHS] entry and per installed skill path -- a short path plus a 64-character
+ * hash, a few kilobytes at most -- so this is already far more room than it can honestly need; it
+ * exists only so a guest-planted file cannot make runtime startup read an arbitrary amount into
+ * memory.
  */
 private const val MAX_WRITTEN_HASHES_BYTES = 64L * 1024
+
+private val SHA256_HEX = Regex("[0-9a-f]{64}")
 
 private val AGENT_CONTEXT_PATHS =
     listOf(
@@ -42,7 +45,7 @@ internal fun ensureAndCodeAgentContext(
         context.assets.open(AND_CODE_AGENT_CONTEXT_ASSET).use { input ->
             input.readBytes()
         }
-    installAndCodeAgentContext(rootfs, agentContext, userInstructions)
+    installAndCodeAgentContext(rootfs, agentContext, userInstructions, readBundledSkills(context))
 }
 
 /**
@@ -63,13 +66,18 @@ internal fun composeAgentContext(
 
 /**
  * Writes the AndCode environment blurb into each coding agent's instructions file (OpenCode's
- * instructions file, Claude Code's CLAUDE.md, Gemini's GEMINI.md and Codex's AGENTS.md).
+ * instructions file, Claude Code's CLAUDE.md, Gemini's GEMINI.md and Codex's AGENTS.md), and
+ * [skills] into each agent's skills folder and, as plain guides, into [AGENT_GUIDES_FOLDER].
  *
- * These are the exact files users write their own custom instructions into, and this runs on
- * every runtime start, so it must never clobber content the user has added. A path is only
+ * These are the exact files users write their own custom instructions and skills into, and this
+ * runs on every runtime start, so it must never clobber content the user has added. A path is only
  * (re)written when its current content still matches the hash of what *we* wrote there last time
  * -- once the file diverges from that (the user edited it, or created it themselves), it is left
- * alone from then on, even as the bundled blurb changes in later app updates.
+ * alone from then on, even as the bundled blurb or skill changes in later app updates. A skill an
+ * earlier version installed and this one no longer ships is removed the same way: only while it
+ * still holds what we wrote (see [removeUnshippedSkills]). Null [skills], the default, means they
+ * were not read (or could not be), and every skill is then left as it is; an empty list means this
+ * version ships none, and removes those an earlier one installed.
  *
  * Every path this function touches lives inside the PRoot guest filesystem, which an agent can
  * write arbitrary content into -- including replacing one of these paths (or a parent directory)
@@ -107,9 +115,9 @@ internal fun installAndCodeAgentContext(
     rootfs: File,
     agentContext: ByteArray,
     userInstructions: String = "",
+    skills: List<BundledSkill>? = null,
 ) {
     val composedContext = composeAgentContext(agentContext, userInstructions)
-    val agentContextHash = sha256Hex(composedContext)
 
     // Best-effort: this is only the app's own staging copy of the blurb; nothing below depends on
     // it existing, so a failing write here may not stop the real install. The bytes go down
@@ -122,49 +130,64 @@ internal fun installAndCodeAgentContext(
     }
 
     // A refused or unreadable sidecar degrades to "no recorded hashes" rather than aborting -- see
-    // the safe-to-manage comment below for why that is still correct.
+    // the safe-to-manage comment in installTarget for why that is still correct.
     val writtenHashes = readWrittenHashes(rootfs).toMutableMap()
+    val targets = AGENT_CONTEXT_PATHS.associateWith { composedContext } + skillTargets(skills.orEmpty())
     var hashesChanged = false
-
-    AGENT_CONTEXT_PATHS.forEach { relativePath ->
-        // Best-effort per target: reading or writing this one path can throw (a link, a folder in
-        // its place, a parent replaced with a file, permission errors). That must skip only this
-        // target, not abort the others or runtime startup, which is what the KDoc promises. If the
-        // write below fails partway, writtenHashes is never touched, so this target's hash is not
-        // recorded as successfully written -- a later run will not mistake a failed write for
-        // "still what we wrote".
-        try {
-            // A file too large to read here cannot be the blurb, nor what was last written, so the
-            // refusal skipping it is the same answer the hash comparison would give.
-            val currentHash = GuestFiles.readBytes(rootfs, relativePath)?.let(::sha256Hex)
-            // Safe to (re)write when there is nothing there yet, when it already holds exactly the
-            // current blurb (a no-op either way), or when it still matches the last content we wrote.
-            // Anything else means the user has put their own content in the file since. When the
-            // sidecar could not be read, writtenHashes is empty, so this only stays safe for the
-            // first two cases -- an existing, differing file is (correctly) left alone.
-            val safeToManage =
-                currentHash == null || currentHash == agentContextHash || currentHash == writtenHashes[relativePath]
-            if (!safeToManage) {
-                // The file no longer matches what we last wrote: the user (or the agent, on their
-                // behalf) has customized it since. Leave their content alone.
-                return@forEach
-            }
-            if (currentHash != agentContextHash) {
-                GuestFiles.write(rootfs, relativePath, composedContext)
-            }
-            if (writtenHashes[relativePath] != agentContextHash) {
-                writtenHashes[relativePath] = agentContextHash
-                hashesChanged = true
-            }
-        } catch (e: IOException) {
-            // Skip just this target -- see the comment above.
-        }
+    targets.forEach { (relativePath, content) ->
+        if (installTarget(rootfs, relativePath, content, writtenHashes)) hashesChanged = true
+    }
+    if (skills != null && removeUnshippedSkills(rootfs, targets.keys, writtenHashes, ::sha256Hex)) {
+        hashesChanged = true
     }
 
     // Persisting the sidecar is also best-effort: if the write fails, the files above are already
     // installed correctly, and the sidecar write is simply retried on the next run.
     if (hashesChanged) {
         writeWrittenHashes(rootfs, writtenHashes)
+    }
+}
+
+/**
+ * Puts [content] at [relativePath] unless the file there has become the user's own (see
+ * [installAndCodeAgentContext]), and records its hash in [writtenHashes].
+ *
+ * @return true when [writtenHashes] changed.
+ */
+private fun installTarget(
+    rootfs: File,
+    relativePath: String,
+    content: ByteArray,
+    writtenHashes: MutableMap<String, String>,
+): Boolean {
+    val contentHash = sha256Hex(content)
+    // Best-effort per target: reading or writing this one path can throw (a link, a folder in its
+    // place, a parent replaced with a file, permission errors). That must skip only this target,
+    // not abort the others or runtime startup, which is what the KDoc promises. If the write below
+    // fails partway, writtenHashes is never touched, so this target's hash is not recorded as
+    // successfully written -- a later run will not mistake a failed write for "still what we wrote".
+    return try {
+        // A file too large to read here cannot be the content, nor what was last written, so the
+        // refusal skipping it is the same answer the hash comparison would give.
+        val currentHash = GuestFiles.readBytes(rootfs, relativePath)?.let(::sha256Hex)
+        // Safe to (re)write when there is nothing there yet, when it already holds exactly the
+        // current content (a no-op either way), or when it still matches the last content we wrote.
+        // Anything else means the user has put their own content in the file since. When the
+        // sidecar could not be read, writtenHashes is empty, so this only stays safe for the first
+        // two cases -- an existing, differing file is (correctly) left alone.
+        val safeToManage = currentHash == null || currentHash == contentHash || currentHash == writtenHashes[relativePath]
+        if (!safeToManage) {
+            // The file no longer matches what we last wrote: the user (or the agent, on their
+            // behalf) has customized it since. Leave their content alone.
+            return false
+        }
+        if (currentHash != contentHash) {
+            GuestFiles.write(rootfs, relativePath, content)
+        }
+        writtenHashes.put(relativePath, contentHash) != contentHash
+    } catch (e: IOException) {
+        // Skip just this target -- see the comment above.
+        false
     }
 }
 
@@ -180,9 +203,12 @@ private fun sha256Hex(bytes: ByteArray): String {
  * The file lives in the guest filesystem, where an agent can replace it with something enormous,
  * so anything larger than [MAX_WRITTEN_HASHES_BYTES] is refused outright by [GuestFiles]. That size
  * cap is what actually protects startup here: an `OutOfMemoryError` from reading a huge file whole
- * is an `Error`, not an [IOException], so the catch below would not stop it. Only keys naming a
- * real [AGENT_CONTEXT_PATHS] entry are kept, which bounds the returned map no matter what the file
- * holds.
+ * is an `Error`, not an [IOException], so the catch below would not stop it. Only rows with a
+ * well-formed hash are kept, and only for a real [AGENT_CONTEXT_PATHS] entry or a path shaped like
+ * one [skillTargets] writes (at most [MAX_SKILL_ROWS] of those), which bounds the returned map no
+ * matter what the file holds. The shape check matters beyond size: [removeUnshippedSkills] deletes
+ * by these paths, and one holding `..` would make [GuestFiles] throw an
+ * `IllegalArgumentException` that nothing here catches.
  *
  * Best-effort otherwise: an [IOException] (a link, a transient I/O error, permissions, etc.) must
  * not abort [installAndCodeAgentContext] or the runtime startup that calls it, so it is treated the
@@ -195,14 +221,20 @@ private fun readWrittenHashes(rootfs: File): Map<String, String> {
         } catch (e: IOException) {
             null
         } ?: return emptyMap()
+    var skillRows = 0
     return text
         .lineSequence()
         .mapNotNull { line ->
             val separator = line.indexOf('\t')
             if (separator < 0) return@mapNotNull null
             val path = line.substring(0, separator)
-            if (path !in AGENT_CONTEXT_PATHS) return@mapNotNull null
-            path to line.substring(separator + 1)
+            val hash = line.substring(separator + 1)
+            when {
+                !SHA256_HEX.matches(hash) -> null
+                path in AGENT_CONTEXT_PATHS -> path to hash
+                skillRows < MAX_SKILL_ROWS && isManagedSkillPath(path) -> path.also { skillRows++ } to hash
+                else -> null
+            }
         }.toMap()
 }
 
