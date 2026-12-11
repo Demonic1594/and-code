@@ -177,6 +177,7 @@ known by its first and last lines. The chain and its order are ported to Python 
 [anomalyco/opencode](https://github.com/anomalyco/opencode) (`packages/opencode/src/tool/edit.ts`),
 which is MIT licensed (LICENSE, Copyright (c) 2025 opencode). The full MIT notice is kept at the
 top of the script.
+
 ## Code adapted from androidperf (MIT)
 
 The `dumpsys meminfo` App Summary and `dumpsys gfxinfo` summary parsing in
@@ -207,6 +208,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
 ## Dependency lookup server (adapted from RTFD)
 
 `app/src/main/assets/scripts/andcode-deps-mcp.py`, the built-in `and-code-deps` MCP server, is

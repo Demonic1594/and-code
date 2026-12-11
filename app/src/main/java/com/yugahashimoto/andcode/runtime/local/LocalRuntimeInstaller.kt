@@ -907,9 +907,12 @@ class LocalRuntimeInstaller(
     private fun provisionChatMcp(rootfs: File) = provisionBuiltInMcp(rootfs, CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS)
 
     private fun provisionWatchMcp(rootfs: File) = provisionBuiltInMcp(rootfs, WATCH_MCP_NAME, WATCH_MCP_BIN, WATCH_MCP_TIMEOUT_MILLIS)
+
     private fun provisionRunMcp(rootfs: File) = provisionBuiltInMcp(rootfs, RUN_MCP_NAME, RUN_MCP_BIN, RUN_MCP_TIMEOUT_MILLIS)
+
     private fun provisionCheckpointMcp(rootfs: File) =
         provisionBuiltInMcp(rootfs, CHECKPOINT_MCP_NAME, CHECKPOINT_MCP_BIN, CHECKPOINT_MCP_TIMEOUT_MILLIS)
+
     private fun provisionDepsMcp(rootfs: File) = provisionBuiltInMcp(rootfs, DEPS_MCP_NAME, DEPS_MCP_BIN, DEPS_MCP_TIMEOUT_MILLIS)
 
     /**
