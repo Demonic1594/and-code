@@ -147,6 +147,7 @@ On-device agents run inside a Linux environment via PRoot. OpenCode, Claude Code
 - **Dynamic models** — Models, providers, and agents fetched live from your connected agent instance
 - **Real-time streaming** — SSE-based live responses, tool execution, and approval requests
 - **Structured timeline** — Collapsible reasoning, tool calls, and command output
+- **Repository profile that carries over between chats** — `files_repo_profile` tells an agent how to work in a repository in one call: languages, layout, instruction files, the build, test, lint and run commands its manifests and CI declare, entry points and notes saved in earlier chats (`files_repo_note`). It is kept on the device, rebuilt only when the repository changes, and keeps the symbol index warm, so a new chat skips re-discovering the project
 - **Voice + Wake Word** — Push-to-talk with Android speech recognition + wake word detection
 - **Text-to-speech** — Read responses aloud
 - **Digital assistant** — Register as Android's default assistant (home gesture / corner swipe)

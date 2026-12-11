@@ -1236,5 +1236,36 @@ def main():
             respond(reply)
 
 
+def _load_profile_tools():
+    """
+    Adds files_repo_profile and files_repo_note from andcode-files-profile.py beside this script, when
+    it is there: a repository's commands, layout and saved notes kept between chats, plus an on-disk
+    cache in front of symbols_for. Loaded here, at the end, so main() serves them too.
+    """
+    import importlib.util
+
+    module_path = Path(__file__).with_name("andcode-files-profile.py")
+    if not module_path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("andcode_files_profile", module_path)
+    module = importlib.util.module_from_spec(spec)
+    # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
+    writes_bytecode = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = writes_bytecode
+    tools, handlers = module.register(globals())
+    TOOLS.extend(tools)
+    HANDLERS.update(handlers)
+    return module
+
+
+PROFILE_TOOLS = _load_profile_tools()
+
+
 if __name__ == "__main__":
+    if PROFILE_TOOLS is not None:
+        PROFILE_TOOLS.warm_on_start()
     main()
