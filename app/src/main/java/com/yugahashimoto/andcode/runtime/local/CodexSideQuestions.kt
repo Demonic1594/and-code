@@ -34,7 +34,9 @@ internal const val CODEX_SIDE_QUESTION_INSTRUCTIONS =
  * approval policy keep it from changing anything or asking the user, and the fork's past turns are
  * left out of the response, which would otherwise carry the whole chat back over the pipe. This is
  * the same fork Codex's own `/side` makes. MCP tools run outside the sandbox, so the fork gets only
- * the read-only tools of the built-in files server ([CodexMcp.SIDE_QUESTION_FILES_TOOLS]).
+ * the read-only tools of the built-in files server ([CodexMcp.SIDE_QUESTION_FILES_TOOLS]), and
+ * none of the chat server's: the fork's events never reach the chat, so a message it sent the user
+ * would be acknowledged but never shown.
  */
 internal fun codexSideForkParams(threadId: String): JsonObject =
     buildJsonObject {
@@ -51,6 +53,7 @@ internal fun codexSideForkParams(threadId: String): JsonObject =
                     "mcp_servers.${LocalRuntimeInstaller.FILES_MCP_NAME}.enabled_tools",
                     JsonArray(CodexMcp.SIDE_QUESTION_FILES_TOOLS.map(::JsonPrimitive)),
                 )
+                put("mcp_servers.${LocalRuntimeInstaller.CHAT_MCP_NAME}.enabled", JsonPrimitive(false))
             },
         )
     }
