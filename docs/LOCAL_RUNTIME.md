@@ -235,6 +235,19 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 - `create`・`update`・`schedule_set_enabled`・`delete` の応答には `userNotified` が入り、MCPツールの説明にもユーザーへ通知されることを書いてある。エージェントが変更を「気づかれずに行われた」かのように伝えないようにするため。追加・変更は通知が出せなくても一覧の印で伝わるので常に true、削除は通知を実際に出せたときだけ true
 - #129 で「対象外」としていたランタイムの選び方（フルアクセスにしたランタイムへの登録）は、上の警告付き通知でユーザーに見えるようになった。拒否はしない
 
+## 監視MCPツール
+
+ゲスト内エージェントが、PRのチェック完了・マージ・レビューやコメント、GitHub Actionsの実行終了、GitHubの新しい通知、URLの応答や変化、ワークスペース内ファイルの変化、`andcode-run`のプロセス終了を、自前の`sleep`ループなしで待てるようにする。確認するのはアプリ側で、GitHubトークンはゲストに渡らない。
+
+- `andcode-watch-mcp.py` が `/usr/local/bin` に入り、全エージェントのMCP設定へ `and-code-watch` サーバーとして登録される（既存インストールも起動時に補完される）
+- ブリッジは `/workspace/.and-code/watch-bridge`。アプリ側は `WatchBridge`（create/get/list/cancel）、`WatchEngine`（期限の来た監視だけを確認し、間隔・バックオフ・期限切れを管理）、`WatchChecker`／`GitHubWatchChecks`（1回分の確認）、`JsonWatchStore`（`filesDir/agent-watches.json`、終了後1日保持）
+- 確認の間隔は既定でネットワーク系30秒、ローカル系10秒（最短15秒／5秒、GitHub未接続なら120秒）。GitHubは`ETag`／`If-None-Match`と通知の`If-Modified-Since`で条件付きリクエストにし、304はレート制限に数えられない。`X-Poll-Interval`とレート制限のリセット時刻に従う。エラーは間隔の倍々で最大15分まで延ばし、8回続くと失敗で終了する。オフラインのときネットワーク系は待つだけで失敗に数えない
+- アプリが前面にあるか作業中の間は5秒ごとのループで確認し、それ以外は`setAndAllowWhileIdle`の非厳密アラーム（`WatchAlarmReceiver`）で1回ずつ確認する。監視のためにウェイクロックやフォアグラウンドサービスは使わない
+- GitHubへのリクエストは`api.github.com`だけで、リダイレクトはたどらない。URL監視はトークンもCookieも付けない。イベントの要約はAndCodeが選んだ項目（状態、チェック名、ログイン名）だけから作り、コメント本文などの第三者の文章は含めない
+- 終了すると専用チャンネル「エージェントの監視」に通知する。`wake`なら、監視を作ったチャットがアイドルになったときに続きのメッセージを送る（Claude Codeは`ANDCODE_ANDROID_SESSION_ID`で自分のチャットを名乗れる。ほかのエージェントは作業中のチャットが1つだけのときに限る）
+- 提供ツール: `watch_create` / `watch_wait`（最長50秒、繰り返し呼ぶ）/ `watch_list` / `watch_cancel`
+- Codexには組み込みMCPサーバー自体がまだ登録されないため対象外（ファイルツールをCodexへ登録する変更が入った後に追加する）
+
 ## 設定MCPツール
 
 ゲスト内エージェント（OpenCode・Claude Code・Antigravity）に頼むだけで、AndCode自体の設定変更と、全エージェント共通のMCPサーバー管理ができるようにする。設定はアプリの暗号化設定に保存されておりゲストからは直接読めないため、スケジュールMCPと同じファイルブリッジ方式を取る。

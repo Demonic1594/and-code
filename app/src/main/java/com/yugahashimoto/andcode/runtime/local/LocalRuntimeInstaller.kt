@@ -689,6 +689,7 @@ class LocalRuntimeInstaller(
                 runCatching { provisionScheduleMcp(rootfs) }
                 runCatching { provisionSettingsMcp(rootfs) }
                 runCatching { provisionAndroidMcp(rootfs) }
+                runCatching { provisionWatchMcp(rootfs) }
                 provisionClaudePermissionHook(rootfs)
             }
     }
@@ -709,6 +710,7 @@ class LocalRuntimeInstaller(
         provisionScheduleMcp(rootfs)
         provisionSettingsMcp(rootfs)
         provisionAndroidMcp(rootfs)
+        provisionWatchMcp(rootfs)
     }
 
     private fun provisionBrowserMcp(rootfs: File) =
@@ -722,6 +724,8 @@ class LocalRuntimeInstaller(
 
     private fun provisionAndroidMcp(rootfs: File) =
         provisionBuiltInMcp(rootfs, ANDROID_MCP_NAME, ANDROID_MCP_BIN, ANDROID_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionWatchMcp(rootfs: File) = provisionBuiltInMcp(rootfs, WATCH_MCP_NAME, WATCH_MCP_BIN, WATCH_MCP_TIMEOUT_MILLIS)
 
     /**
      * Registers a built-in guest MCP server with every agent (OpenCode, Claude Code, Antigravity)
@@ -783,6 +787,7 @@ class LocalRuntimeInstaller(
             "andcode-run.py" to "andcode-run",
             "andcode-settings-mcp.py" to "andcode-settings-mcp.py",
             "andcode-android-mcp.py" to "andcode-android-mcp.py",
+            "andcode-watch-mcp.py" to "andcode-watch-mcp.py",
         ).forEach {
                 (assetName, scriptName) ->
             context.assets.open("scripts/$assetName").use { input -> replaceGuestScript(rootfs, "usr/local/bin/$scriptName", input) }
@@ -818,6 +823,11 @@ class LocalRuntimeInstaller(
         private const val ANDROID_MCP_NAME = "and-code-android"
         private const val ANDROID_MCP_BIN = "/usr/local/bin/andcode-android-mcp.py"
         private const val ANDROID_MCP_TIMEOUT_MILLIS = 120000
+        private const val WATCH_MCP_NAME = "and-code-watch"
+        private const val WATCH_MCP_BIN = "/usr/local/bin/andcode-watch-mcp.py"
+
+        // watch_wait blocks for at most 50 s and each bridge call for at most 30 s.
+        private const val WATCH_MCP_TIMEOUT_MILLIS = 120000
 
         /** Required by OpenCode and AndCode's built-in Git, MCP, and Android-device features. */
         val REQUIRED_RUNTIME_PACKAGES =

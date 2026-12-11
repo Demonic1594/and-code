@@ -1310,6 +1310,12 @@
     <string name="notification_channel_schedule_agent_changes_description">エージェントが確認なしでスケジュールを追加・変更・削除したとき</string>
     <string name="notification_channel_agent_browsing">エージェントの閲覧</string>
     <string name="notification_channel_agent_browsing_description">エージェントが非表示のブラウザでページを閲覧している間</string>
+    <string name="notification_channel_agent_watches">エージェントの監視</string>
+    <string name="notification_channel_agent_watches_description">プルリクエストのチェック完了など、エージェントが待っている出来事が起きたとき</string>
+    <string name="notification_watch_fired_title">発生: %1$s</string>
+    <string name="notification_watch_expired_title">待機を終了: %1$s</string>
+    <string name="notification_watch_failed_title">監視を停止: %1$s</string>
+    <string name="notification_watch_open_link">開く</string>
     <string name="notification_schedule_agent_created_title">エージェントがスケジュールを追加しました: %1$s</string>
     <string name="notification_schedule_agent_changed_title">エージェントがスケジュールを変更しました: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">エージェントがスケジュールを削除しました: %1$s</string>

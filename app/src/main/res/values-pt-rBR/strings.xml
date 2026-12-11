@@ -1289,6 +1289,12 @@
     <string name="notification_channel_schedule_agent_changes_description">Quando um agente adiciona, altera ou exclui um agendamento sem perguntar a você</string>
     <string name="notification_channel_agent_browsing">Navegação do agente</string>
     <string name="notification_channel_agent_browsing_description">Enquanto um agente navega por uma página fora da sua vista, no navegador oculto dele</string>
+    <string name="notification_channel_agent_watches">Monitoramentos do agente</string>
+    <string name="notification_channel_agent_watches_description">Quando algo que um agente está esperando acontece, como o fim das verificações de uma pull request</string>
+    <string name="notification_watch_fired_title">Aconteceu: %1$s</string>
+    <string name="notification_watch_expired_title">Parou de esperar: %1$s</string>
+    <string name="notification_watch_failed_title">Monitoramento parado: %1$s</string>
+    <string name="notification_watch_open_link">Abrir</string>
     <string name="notification_schedule_agent_created_title">Um agente adicionou um agendamento: %1$s</string>
     <string name="notification_schedule_agent_changed_title">Um agente alterou um agendamento: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Um agente excluiu um agendamento: %1$s</string>

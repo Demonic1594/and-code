@@ -142,6 +142,7 @@ On-device agents run inside a Linux environment via PRoot. OpenCode, Claude Code
 - **Session management** — Create, resume, rename, and delete sessions
 - **Scheduled tasks** — Run prompts automatically on a one-time or recurring (cron) schedule, with run history
 - **Agent-managed settings** — Ask any agent to change AndCode's settings (theme, fonts, model picks, voice, auto-archive, ...) or to register an MCP server with all agents, via the built-in `and-code-settings` MCP server. Security-sensitive switches stay user-only
+- **Agent watches** — Agents can wait for a pull request's checks, a merge, a review or comment, an Actions run, GitHub notifications, a URL, a workspace file or an `andcode-run` command through the built-in `and-code-watch` MCP server. AndCode does the checking in the background and posts a notification when it happens; the agent can ask for a follow-up message in its chat
 - **Android device control MCP (opt-in)** — Enable the built-in `and-code-android` MCP server to let agents automate UI interactions (Accessibility), read notifications, or run wireless ADB dev/QA loops directly on-device (off by default)
 - **Dynamic models** — Models, providers, and agents fetched live from your connected agent instance
 - **Real-time streaming** — SSE-based live responses, tool execution, and approval requests

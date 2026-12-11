@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 2026-12-03_
+_Last updated: 2026-12-11_
 
 This document describes what AndCode stores, what it sends off-device, and to whom. It describes
 the app as implemented in this repository, not aspirational behavior — where something is handled
@@ -89,14 +89,15 @@ any page you open would; AndCode does not relay them.
 
 ## 4. MCP servers and voice services
 
-- **Built-in MCP servers.** AndCode automatically registers four Model Context Protocol (MCP)
-  servers of its own — `and-code-android`, `and-code-browser`, `and-code-schedule`, and `and-code-settings` — in the
+- **Built-in MCP servers.** AndCode automatically registers five Model Context Protocol (MCP)
+  servers of its own — `and-code-android`, `and-code-browser`, `and-code-schedule`, `and-code-settings`, and
+  `and-code-watch` — in the
   OpenCode, Claude Code, and Antigravity configurations inside the on-device runtime (not Codex's),
   when it sets up the runtime and when the local runtime starts (Antigravity gets `and-code-settings`
   only at such a start, which a setup without OpenCode may never perform). They are programs that run
   inside the sandbox and talk to the AndCode app on your device: through them an agent can open web
-  pages in the in-app browser, manage schedules, change app settings, and register or remove MCP
-  servers. A page opened in the browser is loaded
+  pages in the in-app browser, manage schedules, change app settings, register or remove MCP
+  servers, and ask to be told when something happens (§8). A page opened in the browser is loaded
   from its website. The browser server can also operate pages — navigate, click, type, take
   screenshots, and attach files from your device storage to them — but only if you turn on **Let the
   agent control the Guest Browser** (off by default; the settings server cannot change it). The
@@ -216,6 +217,20 @@ even if the app isn't in the foreground. A scheduled run sends the same prompt d
 agent/provider a manual chat message would; nothing about scheduling itself changes where data goes
 (see §3). Voice/wake-word processing may similarly run as a foreground service
 (`FOREGROUND_SERVICE_MICROPHONE`) while wake-word detection is enabled.
+
+**Agent watches.** Through the built-in `and-code-watch` server an agent can ask AndCode to tell it
+when something happens: a GitHub pull request's checks finishing, a merge, a new review or comment,
+a GitHub Actions run ending, new GitHub notifications, a web address answering or changing, a file
+in the workspace changing, or a command started with `andcode-run` ending. The app itself does the
+checking, every 30 seconds or so while it is open or an agent is working, and on an inexact
+`AlarmManager` alarm otherwise (no foreground service is started for it). For the GitHub sources it
+sends requests, with the GitHub token from **Settings → GitHub** when one is stored, to GitHub's API
+(`api.github.com`) only; redirects are not followed, so the token goes nowhere else. For a web
+address it fetches the address the agent gave, with no token or cookie. Watches are kept in the
+app's private storage for a day after they end, with the details the checks need (repository and
+number, address or file path, and conditional-request tags), never the token. When a watch ends,
+AndCode can post a notification and, if the agent asked, send the chat that set it up a follow-up
+message, which goes to that agent's provider like any chat message (§3).
 
 ## 9. Deleting your data
 

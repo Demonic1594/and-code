@@ -66,6 +66,7 @@ class NamedChannelsTest {
                 "opencode_live_runs",
                 "andcode_schedule_agent_changes",
                 "andcode_agent_browsing",
+                "andcode_agent_watches",
                 "andcode_schedule_runs",
                 "local_opencode_runtime",
                 "andcode_supervised_processes",

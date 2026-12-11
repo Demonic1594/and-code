@@ -1256,6 +1256,12 @@
     <string name="notification_channel_schedule_agent_changes_description">当智能体未经询问就添加、更改或删除计划时</string>
     <string name="notification_channel_agent_browsing">智能体浏览</string>
     <string name="notification_channel_agent_browsing_description">智能体在隐藏的浏览器中浏览网页时</string>
+    <string name="notification_channel_agent_watches">智能体监视</string>
+    <string name="notification_channel_agent_watches_description">当智能体等待的事情发生时，例如拉取请求的检查完成</string>
+    <string name="notification_watch_fired_title">已发生：%1$s</string>
+    <string name="notification_watch_expired_title">已停止等待：%1$s</string>
+    <string name="notification_watch_failed_title">监视已停止：%1$s</string>
+    <string name="notification_watch_open_link">打开</string>
     <string name="notification_schedule_agent_created_title">智能体添加了计划：%1$s</string>
     <string name="notification_schedule_agent_changed_title">智能体更改了计划：%1$s</string>
     <string name="notification_schedule_agent_deleted_title">智能体删除了计划：%1$s</string>

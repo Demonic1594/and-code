@@ -1507,6 +1507,12 @@
     <string name="notification_channel_schedule_agent_changes_description">যখন কোনো এজেন্ট আপনার অনুমতি ছাড়া একটি শিডিউল যোগ, পরিবর্তন বা মুছে ফেলে</string>
     <string name="notification_channel_agent_browsing">এজেন্ট ব্রাউজিং</string>
     <string name="notification_channel_agent_browsing_description">যখন একটি এজেন্ট দৃষ্টির বাইরে একটি পৃষ্ঠা ব্রাউজ করছে, তার লুকানো ব্রাউজারে</string>
+    <string name="notification_channel_agent_watches">এজেন্টের নজরদারি</string>
+    <string name="notification_channel_agent_watches_description">যখন কোনো এজেন্ট যার জন্য অপেক্ষা করছে তা ঘটে, যেমন একটি পুল রিকোয়েস্টের চেক শেষ হওয়া</string>
+    <string name="notification_watch_fired_title">ঘটেছে: %1$s</string>
+    <string name="notification_watch_expired_title">অপেক্ষা থামানো হয়েছে: %1$s</string>
+    <string name="notification_watch_failed_title">নজরদারি বন্ধ: %1$s</string>
+    <string name="notification_watch_open_link">খুলুন</string>
     <string name="notification_schedule_agent_created_title">একজন এজেন্ট একটি শিডিউল যোগ করেছে: %1$s</string>
     <string name="notification_schedule_agent_changed_title">একজন এজেন্ট একটি শিডিউল পরিবর্তন করেছে: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">একজন এজেন্ট একটি শিডিউল মুছে ফেলেছে: %1$s</string>

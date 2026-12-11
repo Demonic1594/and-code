@@ -1289,6 +1289,12 @@
     <string name="notification_channel_schedule_agent_changes_description">Cuando un agente añade, cambia o elimina una programación sin preguntarte</string>
     <string name="notification_channel_agent_browsing">Navegación del agente</string>
     <string name="notification_channel_agent_browsing_description">Mientras un agente navega por una página fuera de la vista, en su navegador oculto</string>
+    <string name="notification_channel_agent_watches">Vigilancias del agente</string>
+    <string name="notification_channel_agent_watches_description">Cuando ocurre algo que un agente está esperando, como que terminen las comprobaciones de una pull request</string>
+    <string name="notification_watch_fired_title">Ocurrió: %1$s</string>
+    <string name="notification_watch_expired_title">Dejó de esperar: %1$s</string>
+    <string name="notification_watch_failed_title">Vigilancia detenida: %1$s</string>
+    <string name="notification_watch_open_link">Abrir</string>
     <string name="notification_schedule_agent_created_title">Un agente añadió una programación: %1$s</string>
     <string name="notification_schedule_agent_changed_title">Un agente cambió una programación: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Un agente eliminó una programación: %1$s</string>

@@ -63,6 +63,10 @@ import com.yugahashimoto.andcode.feature.settings.AppAgentSettingsStore
 import com.yugahashimoto.andcode.feature.support.GitHubStarCoordinator
 import com.yugahashimoto.andcode.feature.support.GitHubStarService
 import com.yugahashimoto.andcode.feature.wakeword.VoskModelStore
+import com.yugahashimoto.andcode.feature.watch.ActiveSessionResolver
+import com.yugahashimoto.andcode.feature.watch.AgentWatches
+import com.yugahashimoto.andcode.feature.watch.ChatWaker
+import com.yugahashimoto.andcode.feature.watch.WatchedProcess
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktrees
 import com.yugahashimoto.andcode.runtime.LocalAgent
@@ -175,6 +179,10 @@ class AndCodeApplication : Application() {
 
     /** Dev servers and other long-running guest commands, kept alive for the agents (`andcode-run`). */
     lateinit var processSupervisor: ProcessSupervisor
+        private set
+
+    /** Events agents asked to be told about (the and-code-watch MCP server); see [AgentWatches]. */
+    lateinit var agentWatches: AgentWatches
         private set
 
     /** Public links to servers on this device, through Cloudflare quick tunnels. */
@@ -953,6 +961,34 @@ class AndCodeApplication : Application() {
                 scope = applicationScope,
             )
         applicationScope.launch { RunBridge(File(runtimeDirectory, "workspace"), processSupervisor).run(scheduleBridgeActive) }
+        // Agents wait for events through the and-code-watch MCP server: the app does the checking (it
+        // holds the GitHub token), on the same activity rule while in use and on an idle alarm otherwise.
+        agentWatches =
+            AgentWatches(
+                context = this,
+                scope = applicationScope,
+                workspaceDir = File(runtimeDirectory, "workspace"),
+                httpClient = httpClient,
+                githubToken = { settings.githubToken },
+                processes = {
+                    processSupervisor.processes.value.map {
+                        WatchedProcess(it.spec.name, it.isActive, it.status.name, it.exitCode)
+                    }
+                },
+                sessions =
+                    ActiveSessionResolver(
+                        activeSessionIds = { activityRepository.state.value.activeSessionIds },
+                        runtimeId = { runtimeRegistry.selected.value?.id },
+                    ),
+                waker =
+                    ChatWaker(
+                        backendFor = { runtimeId -> runtimeId?.let(runtimeRegistry::target) ?: runtimeRegistry.selected.value },
+                        busySessions = { activityRepository.state.value.activeSessionIds },
+                        markRunning = { activityRepository.markSessionRunning(it) },
+                    ),
+                appLocked = { preferences.state.value.biometricLockEnabled },
+            )
+        agentWatches.start(scheduleBridgeActive)
         val cloudflared = CloudflaredInstaller(runtimeDirectory, { installer.installedRuntime()?.rootfs }, abi)
         devServerSharing = DevServerSharing(processSupervisor, cloudflared::ensureInstalled, applicationScope)
         // While anything runs, a foreground service keeps the app awake and offers Stop all.

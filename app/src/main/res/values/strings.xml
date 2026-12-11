@@ -1339,6 +1339,12 @@
     <string name="notification_channel_schedule_agent_changes_description">When an agent adds, changes or deletes a schedule without asking you</string>
     <string name="notification_channel_agent_browsing">Agent browsing</string>
     <string name="notification_channel_agent_browsing_description">While an agent browses a page out of sight, in its hidden browser</string>
+    <string name="notification_channel_agent_watches">Agent watches</string>
+    <string name="notification_channel_agent_watches_description">When something an agent is watching for happens, such as a pull request\'s checks finishing</string>
+    <string name="notification_watch_fired_title">Happened: %1$s</string>
+    <string name="notification_watch_expired_title">Stopped waiting: %1$s</string>
+    <string name="notification_watch_failed_title">Watch stopped: %1$s</string>
+    <string name="notification_watch_open_link">Open</string>
     <string name="notification_schedule_agent_created_title">An agent added a schedule: %1$s</string>
     <string name="notification_schedule_agent_changed_title">An agent changed a schedule: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">An agent deleted a schedule: %1$s</string>
