@@ -940,6 +940,7 @@
     <string name="reply_copied">コピーしました</string>
     <string name="reply_copy_too_long">この返信はクリップボードに収まらないほど長いため、代わりにファイルとして共有します。</string>
     <string name="reply_action_retry">再試行</string>
+    <string name="reply_action_undo_changes">この返信によるファイルの変更を元に戻す</string>
     <string name="reply_action_read_aloud">読み上げ</string>
     <string name="reply_action_stop_reading">読み上げを停止</string>
     <string name="reply_action_share">返信を共有</string>

@@ -691,7 +691,7 @@ class LocalRuntimeInstaller(
     }
 
     /**
-     * Re-seeds the guest MCP servers (browser, schedule, settings, Android, run) and agent registrations on
+     * Re-seeds the guest MCP servers (browser, schedule, settings, Android, run, checkpoints) and agent registrations on
      * runtimes that were installed before the provisioning existed. Idempotent and safe to call on
      * every start. Called on app start as well as on the OpenCode start, because a runtime without
      * OpenCode never starts the latter (#609). Synchronized so the two calls never interleave their
@@ -715,6 +715,7 @@ class LocalRuntimeInstaller(
                 runCatching { provisionChatMcp(rootfs) }
                 runCatching { provisionWatchMcp(rootfs) }
                 runCatching { provisionRunMcp(rootfs) }
+                runCatching { provisionCheckpointMcp(rootfs) }
                 provisionClaudePermissionHook(rootfs)
             }
     }
@@ -884,6 +885,7 @@ class LocalRuntimeInstaller(
         provisionChatMcp(rootfs)
         provisionWatchMcp(rootfs)
         provisionRunMcp(rootfs)
+        provisionCheckpointMcp(rootfs)
     }
 
     private fun provisionBrowserMcp(rootfs: File) =
@@ -904,6 +906,8 @@ class LocalRuntimeInstaller(
 
     private fun provisionWatchMcp(rootfs: File) = provisionBuiltInMcp(rootfs, WATCH_MCP_NAME, WATCH_MCP_BIN, WATCH_MCP_TIMEOUT_MILLIS)
     private fun provisionRunMcp(rootfs: File) = provisionBuiltInMcp(rootfs, RUN_MCP_NAME, RUN_MCP_BIN, RUN_MCP_TIMEOUT_MILLIS)
+    private fun provisionCheckpointMcp(rootfs: File) =
+        provisionBuiltInMcp(rootfs, CHECKPOINT_MCP_NAME, CHECKPOINT_MCP_BIN, CHECKPOINT_MCP_TIMEOUT_MILLIS)
 
     /**
      * Registers a built-in guest MCP server with every agent (OpenCode, Claude Code, Antigravity)
@@ -975,6 +979,7 @@ class LocalRuntimeInstaller(
             "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
             "andcode-watch-mcp.py" to "andcode-watch-mcp.py",
             "andcode-run-mcp.py" to "andcode-run-mcp.py",
+            "andcode-checkpoint-mcp.py" to "andcode-checkpoint-mcp.py",
         ).forEach {
                 (assetName, scriptName) ->
             context.assets.open("scripts/$assetName").use { input -> replaceGuestScript(rootfs, "usr/local/bin/$scriptName", input) }
@@ -1039,6 +1044,14 @@ class LocalRuntimeInstaller(
 
         // Above the server's own 100 s limit on a readiness or log wait, so it answers before the client gives up.
         internal const val RUN_MCP_TIMEOUT_MILLIS = 120000
+
+        private const val CHECKPOINT_MCP_NAME = "and-code-checkpoints"
+        private const val CHECKPOINT_MCP_BIN = "/usr/local/bin/andcode-checkpoint-mcp.py"
+
+        // A restore waits for another agent's call, saves, checks out and, if cut short, puts the
+        // files back, each step under its own limit: usually well inside this, so the answer and its
+        // undo id arrive first.
+        private const val CHECKPOINT_MCP_TIMEOUT_MILLIS = 360000
 
         /** Required by OpenCode and AndCode's built-in Git, MCP, and Android-device features. */
         val REQUIRED_RUNTIME_PACKAGES =

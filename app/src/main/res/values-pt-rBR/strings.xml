@@ -960,6 +960,7 @@
     <string name="reply_copied">Copiado</string>
     <string name="reply_copy_too_long">Esta resposta é longa demais para a área de transferência, então será compartilhada como arquivo.</string>
     <string name="reply_action_retry">Tentar novamente</string>
+    <string name="reply_action_undo_changes">Desfazer as alterações de arquivos desta resposta</string>
     <string name="reply_action_read_aloud">Ler em voz alta</string>
     <string name="reply_action_stop_reading">Parar a leitura em voz alta</string>
     <string name="reply_action_share">Compartilhar resposta</string>
