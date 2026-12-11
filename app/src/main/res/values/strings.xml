@@ -1343,6 +1343,8 @@
     <string name="notification_channel_schedule_agent_changes_description">When an agent adds, changes or deletes a schedule without asking you</string>
     <string name="notification_channel_agent_browsing">Agent browsing</string>
     <string name="notification_channel_agent_browsing_description">While an agent browses a page out of sight, in its hidden browser, or opens one for you while you are away</string>
+    <string name="notification_channel_agent_messages">Agent messages</string>
+    <string name="notification_channel_agent_messages_description">What an agent tells you while it keeps working, when AndCode is in the background</string>
     <string name="notification_schedule_agent_created_title">An agent added a schedule: %1$s</string>
     <string name="notification_schedule_agent_changed_title">An agent changed a schedule: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">An agent deleted a schedule: %1$s</string>
@@ -2033,6 +2035,7 @@
     <string name="restore_files_refused">Nothing was changed: restoring would overwrite %1$s, which the snapshots don’t keep. Move it aside and try again.</string>
     <string name="restore_files_refused_unknown">Nothing was changed: restoring would overwrite a file the snapshots don’t keep.</string>
     <string name="chat_menu_open_github">Open on GitHub</string>
+    <string name="chat_delete_confirm_body">This chat and the agent\'s own copy of it will be deleted. You\'ll have a few seconds to undo.</string>
     <string name="section_privacy_settings">Privacy</string>
     <string name="app_lock_row">Require unlock to open</string>
     <string name="app_lock_row_description">Ask for your fingerprint, face or screen lock when AndCode opens, or after it was in the background for more than 30 seconds.</string>
