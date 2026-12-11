@@ -164,6 +164,13 @@ class RuntimeActivityRepository(
     val resolvedPermissions: SharedFlow<String> = mutableResolvedPermissions.asSharedFlow()
 
     /**
+     * Question ids answered outside the chat (from the notification). No runtime sends an event
+     * when a question is answered, so this is how an open chat learns to drop its card.
+     */
+    private val mutableResolvedQuestions = MutableSharedFlow<String>(extraBufferCapacity = 64)
+    val resolvedQuestions: SharedFlow<String> = mutableResolvedQuestions.asSharedFlow()
+
+    /**
      * Child session id to the session that spawned it, learned from `session.created` /
      * `session.updated` events and resolved through the runtime API when the stream missed the
      * creation (app restart mid-run, reconnected stream). A key present with a null value means
@@ -534,6 +541,10 @@ class RuntimeActivityRepository(
         }
         mutableResolvedPermissions.tryEmit(permissionId)
         onPermissionResolved?.invoke(permissionId)
+    }
+
+    fun resolveQuestion(questionId: String) {
+        mutableResolvedQuestions.tryEmit(questionId)
     }
 
     fun markSessionRead(sessionId: String) {

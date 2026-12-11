@@ -154,6 +154,10 @@
     <string name="notification_approval_title">مطلوب موافقة</string>
     <string name="notification_question_title">مطلوب إجابة</string>
     <string name="notification_question_body">الوكيل يطرح سؤالاً</string>
+    <string name="notification_question_answer">الإجابة</string>
+    <string name="notification_question_answer_hint">اكتب إجابتك</string>
+    <string name="notification_question_answer_failed">تعذر إرسال إجابتك. حاول مرة أخرى أو افتح الدردشة.</string>
+    <string name="notification_question_answer_not_option">اختر أحد الخيارات، أو اكتب رقمه.</string>
     <string name="notification_complete_title">انتهى التنفيذ</string>
     <string name="notification_complete_body">المحادثة %1$s خاملة</string>
     <string name="permission_chat_confirmation">تنتظر هذه المحادثة موافقتك. اختر ما يُسمح للوكيل بفعله:</string>
@@ -1629,6 +1633,17 @@
     <string name="saved_prompts_name_invalid">استخدم الأحرف والأرقام و- أو _</string>
     <string name="saved_prompts_name_taken">%1$s مستخدم بالفعل</string>
     <string name="saved_prompts_text_label">الموجّه</string>
+    <string name="slash_saved_from_project">المشروع · %1$s</string>
+    <string name="saved_prompts_project_header">في %1$s</string>
+    <string name="saved_prompts_project_caption">ملفات في %1$s في هذا المشروع. تُحفظ في المستودع مع الكود، لذا نفّذ commit لمشاركتها.</string>
+    <string name="saved_prompts_project_empty">لا توجد مطالبات محفوظة في هذا المشروع بعد. انسخ إحدى مطالباتك إليه لمشاركتها.</string>
+    <string name="saved_prompts_device_header">على هذا الجهاز</string>
+    <string name="saved_prompts_open_file">فتح %1$s</string>
+    <string name="saved_prompts_copy_to_project">نسخ إلى المشروع</string>
+    <string name="saved_prompts_copied">تم النسخ إلى %1$s. نفّذ commit لمشاركته.</string>
+    <string name="saved_prompts_copy_exists">%1$s موجود بالفعل في هذا المشروع.</string>
+    <string name="saved_prompts_copy_failed">تعذّر إنشاء %1$s في هذا المشروع.</string>
+    <string name="saved_prompts_no_project">افتح مشروعًا في محادثة على هذا الهاتف أولًا: مطالباته محفوظة في مجلده.</string>
     <string name="chat_menu_more">المزيد من الخيارات</string>
     <string name="chat_menu_share">مشاركة المحادثة</string>
     <string name="chat_menu_copy_markdown">نسخ بتنسيق Markdown</string>
@@ -2146,6 +2161,7 @@
     <string name="run_settings_ultracode_description">يخطط Claude للعمل وينفذه بعدة وكلاء. أكثر دقة، لكنه أبطأ ويستنفد حدودك بشكل أسرع. يسري من رسالتك العادية التالية؛ أما أمر الشرطة المائلة أو المهارة التالية فيستخدم الإعداد السابق.</string>
     <string name="run_settings_worktree">شجرة عمل خاصة</string>
     <string name="run_settings_worktree_description">يبدأ هذه المحادثة في نسخة من المشروع على فرع خاص بها (andcode/…)، فلا تلمس أبدًا الملفات التي تعمل عليها المحادثات الأخرى. حذف المحادثة يزيل النسخة إذا لم يكن فيها شيء غير مُثبَّت.</string>
+    <string name="run_settings_worktree_server_description">يبدأ هذه المحادثة في نسخة من المشروع على فرع خاص بها، يُنشئها خادم OpenCode ويختار اسمها ومكانها، فلا تلمس أبدًا الملفات التي تعمل عليها المحادثات الأخرى. حذف المحادثة يزيل النسخة إذا لم يكن فيها شيء غير مُثبَّت أو غير مدموج.</string>
     <string name="chat_retry_attempt_of">إعادة المحاولة تلقائيًا · المحاولة %1$d من %2$d</string>
     <string name="chat_retry_reason_rate_limited">يفرض مزوّد النموذج حدًا لمعدل الطلبات على هذا الحساب.</string>
     <string name="chat_retry_reason_overloaded">النموذج محمَّل فوق طاقته.</string>
