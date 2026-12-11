@@ -54,7 +54,7 @@ Nothing is lost for Claude: 1568 px is its own resize target.
 
 | Item | Size | Why it stays |
 |------|------|--------------|
-| AndCode context blurb in `CLAUDE.md` / `GEMINI.md` / OpenCode instructions | ~250 tokens | Tells the agent it is on Android/PRoot, which prevents wasted turns on systemd, Docker and similar. Cached. |
+| AndCode context blurb in `CLAUDE.md` / `GEMINI.md` / `AGENTS.md` / OpenCode instructions, plus the names and descriptions of its three `andcode-*` skills | ~850 tokens, plus ~60 per skill | Tells the agent it is on Android/PRoot, which prevents wasted turns on systemd, Docker and similar, and holds the rules for servers, artifacts and the browser. The skills' bodies load only when a task needs them. Cached. |
 | Browser + schedule MCP servers (15 tools) | ~1.2k tokens | They power the guest browser and scheduled tasks. Sent once per request and cached. |
 | Codex | – | Already uses persistent app-server threads and `turn/interrupt`; nothing to fix. |
 | OpenCode | – | The server owns its sessions, titles and compaction. AndCode only compacts at 90% context. |
