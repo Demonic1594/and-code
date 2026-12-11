@@ -8,6 +8,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.OpenCodeTime
 import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.core.api.ProviderCatalog
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.RuntimeState
@@ -160,6 +161,31 @@ class ChatLifecycleRepositoryTest {
             lifecycle.deleteNow(mapOf("a" to null), folders = mapOf("a" to "/workspace/app/.andcode/worktrees/fix-ab12"))
 
             assertEquals(listOf("a" to null), deleted)
+        }
+
+    @Test
+    fun `a chat in a worktree the remote server made hands on that folder`() =
+        runTest {
+            val worktree = "/home/me/.local/share/opencode/worktree/p1/fix-ab12"
+            ChatWorktreePaths.rememberServerWorktree(worktree, "/srv/app")
+            try {
+                val target = FakeTarget("server", active = mutableListOf(session("a")), type = RuntimeType.REMOTE)
+                val deleted = mutableListOf<Pair<String, String?>>()
+                val lifecycle =
+                    ChatLifecycleRepository(
+                        targets = { listOf(target) },
+                        ownerOf = { "server" },
+                        scope = backgroundScope,
+                        forgetLocally = { id, folder -> deleted += id to folder?.directory },
+                        directoryOf = { worktree },
+                    )
+
+                lifecycle.deleteNow(mapOf("a" to null))
+
+                assertEquals(listOf("a" to worktree), deleted)
+            } finally {
+                ChatWorktreePaths.clearServerWorktrees()
+            }
         }
 
     @Test

@@ -17,6 +17,7 @@ import com.yugahashimoto.andcode.core.UrlLauncher
 import com.yugahashimoto.andcode.core.notification.AppNotificationChannels
 import com.yugahashimoto.andcode.data.settings.AppPreferences
 import com.yugahashimoto.andcode.data.settings.AppPreferencesRepository
+import com.yugahashimoto.andcode.data.settings.SavedPrompt
 import com.yugahashimoto.andcode.feature.assistant.TtsPreview
 import com.yugahashimoto.andcode.feature.settings.AgentInstructionsScreen
 import com.yugahashimoto.andcode.feature.settings.AgentSettingsScreen
@@ -32,6 +33,7 @@ import com.yugahashimoto.andcode.feature.settings.ModelVisibilityScreen
 import com.yugahashimoto.andcode.feature.settings.OpenCodeAgentSettingsScreen
 import com.yugahashimoto.andcode.feature.settings.OpenCodeAgentSettingsViewModel
 import com.yugahashimoto.andcode.feature.settings.ProjectActionsSettingsScreen
+import com.yugahashimoto.andcode.feature.settings.ProjectPromptsState
 import com.yugahashimoto.andcode.feature.settings.ProviderSettingsScreen
 import com.yugahashimoto.andcode.feature.settings.SavedPromptsScreen
 import com.yugahashimoto.andcode.feature.settings.SettingsScreenV2
@@ -80,6 +82,12 @@ fun NavGraphBuilder.settingsNavGraph(
     onRequestWakeWordPermission: () -> Unit,
     /** Opens the open project's instructions file for this agent in the editor, creating it when missing. */
     onOpenProjectInstructions: (LocalAgent) -> Unit,
+    /** The open project's own saved prompts, listed above the device's (see RepoPrompts). */
+    projectPrompts: () -> ProjectPromptsState = { ProjectPromptsState() },
+    /** Writes a device prompt into the open project as a file. */
+    onCopyPromptToProject: (SavedPrompt) -> Unit = {},
+    /** Opens one of the project's prompt files in the editor. */
+    onOpenProjectPrompt: (SavedPrompt) -> Unit = {},
 ) {
     composable(ROUTE_SETTINGS) {
         val settingsState by settingsViewModel.state.collectAsState()
@@ -456,6 +464,9 @@ fun NavGraphBuilder.settingsNavGraph(
             onSave = appPreferences::saveSavedPrompt,
             onDelete = appPreferences::deleteSavedPrompt,
             onBack = { navController.popBackStack() },
+            project = projectPrompts(),
+            onCopyToProject = onCopyPromptToProject,
+            onOpenProjectPrompt = onOpenProjectPrompt,
         )
     }
 
