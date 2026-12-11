@@ -15,8 +15,10 @@ on top of the read, grep and glob tools each agent already brings:
   context, files-only and count modes) and a byte budget on the reply.
 - ``files_find``: files by name, extension, size or age, honouring .gitignore.
 - ``files_check``: syntax and sanity checks (Python, JSON, TOML, XML, shell,
-  JavaScript, leftover merge-conflict markers), optionally on just the files
-  changed in the git working tree.
+  JavaScript, leftover merge-conflict markers), then whichever linters and type
+  checkers are installed (ruff or flake8, shellcheck, ktlint, and eslint, tsc,
+  mypy and pyright where the project configures them), optionally on just the
+  files changed in the git working tree.
 - ``files_structural_search``: syntax-aware search with ast-grep patterns.
 
 The guest image ships ripgrep, fd and universal-ctags. Every tool still works
@@ -29,6 +31,7 @@ it runs on the bare runtime rootfs python3 (3.11 or newer).
 
 import ast
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -140,12 +143,13 @@ def _which(*names):
     return None
 
 
-def _run(cmd, cwd=None, timeout=COMMAND_TIMEOUT_S, stdin=None):
+def _run(cmd, cwd=None, timeout=COMMAND_TIMEOUT_S, stdin=None, env=None):
     """Runs [cmd]; returns (exit code, stdout, stderr), or None when the program is missing."""
     try:
         proc = subprocess.run(
             cmd,
             cwd=cwd,
+            env={**os.environ, **env} if env else None,
             input=stdin,
             capture_output=True,
             text=True,
@@ -906,8 +910,314 @@ def _changed_files(root):
     return files
 
 
+# ----------------------------------------------------------------------------- linters
+
+# Linters share one time budget, under COMMAND_TIMEOUT_S and the agents' 120 s MCP timeout,
+# so a slow type checker on a phone is reported as skipped instead of killing the reply.
+LINT_BUDGET_S = 75
+LINT_TIMEOUT_S = 60
+LINT_MIN_SLICE_S = 5
+LINT_BATCH = 200
+DEFAULT_MAX_PROBLEMS = 100
+LINT_ENV = {"NO_COLOR": "1", "FORCE_COLOR": "0", "TERM": "dumb"}
+GCC_DIAGNOSTIC = re.compile(r"^(?P<file>[^\s:][^:]*):(?P<line>\d+):(?:(?P<col>\d+):)?\s*(?P<msg>\S.*)$")
+TSC_DIAGNOSTIC = re.compile(r"^(?P<file>[^\s(][^(]*)\((?P<line>\d+),(?P<col>\d+)\): (?P<msg>.+)$")
+ESLINT_CONFIGS = (
+    "eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts",
+    "eslint.config.cts", ".eslintrc", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.json", ".eslintrc.yml",
+    ".eslintrc.yaml",
+)
+PY_SUFFIXES = (".py", ".pyi")
+JS_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+TS_SUFFIXES = (".ts", ".mts", ".cts", ".tsx")
+
+
+class LintFailed(RuntimeError):
+    pass
+
+
+def _ancestors(start, stop):
+    """[start] and its parents up to and including [stop] (or the filesystem root)."""
+    current = start
+    while True:
+        yield current
+        if current == stop or current.parent == current:
+            return
+        current = current.parent
+
+
+def _section_in(path, pattern):
+    try:
+        return path.is_file() and re.search(pattern, path.read_text(errors="replace"), re.MULTILINE) is not None
+    except OSError:
+        return False
+
+
+def _config_dir(path, stop, names=(), sections=()):
+    """The nearest directory above [path] holding one of [names] or a file with one of [sections]."""
+    return _config_dir_from(path.parent, stop, tuple(names), tuple(sections))
+
+
+@functools.lru_cache(maxsize=4096)
+def _config_dir_from(start, stop, names, sections):
+    # Cached per directory for one files_check call: every stat is slow under PRoot.
+    for directory in _ancestors(start, stop):
+        if any((directory / name).is_file() for name in names):
+            return directory
+        if any(_section_in(directory / name, pattern) for name, pattern in sections):
+            return directory
+    return None
+
+
+@functools.lru_cache(maxsize=4096)
+def _local_tool(name, start, stop):
+    """A project's own copy of [name] (node_modules/.bin, a virtualenv) before the one on PATH."""
+    for directory in _ancestors(start, stop):
+        for sub in ("node_modules/.bin", ".venv/bin", "venv/bin"):
+            candidate = directory / sub / name
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+    return _which(name)
+
+
+def _gcc_lines(out, cwd, skip=("note:",)):
+    found = []
+    for line in out.splitlines():
+        match = GCC_DIAGNOSTIC.match(line.strip())
+        if not match or match.group("msg").startswith(skip):
+            continue
+        found.append((cwd / match.group("file"), int(match.group("line")), int(match.group("col") or 0), match.group("msg")))
+    return found
+
+
+def _ruff_command(exe, files, cwd):
+    return [exe, "check", "--output-format=json", "--no-cache", "--no-fix", "--force-exclude", *files]
+
+
+def _ruff_parse(code, out, err, cwd):
+    if code not in (0, 1):
+        raise LintFailed(err or out)
+    found = []
+    for item in json.loads(out or "[]"):
+        location = item.get("location") or {}
+        message = item.get("message") or ""
+        if item.get("code"):
+            message = f"{item['code']} {message}"
+        found.append((cwd / item["filename"], location.get("row") or 0, location.get("column") or 0, message))
+    return found
+
+
+# The fatal subset Aider and GitHub's starter workflow use when a project has no flake8 setup:
+# syntax errors and undefined names, not style.
+FLAKE8_FATAL = "E9,F63,F7,F82"
+FLAKE8_SECTIONS = ((".flake8", r"^\[flake8\]"), ("setup.cfg", r"^\[flake8\]"), ("tox.ini", r"^\[flake8\]"))
+
+
+def _flake8_command(exe, files, cwd):
+    cmd = [exe, "--format=%(path)s:%(row)d:%(col)d: %(code)s %(text)s"]
+    if _config_dir(cwd / "x", cwd, sections=FLAKE8_SECTIONS) is None:
+        cmd.append(f"--select={FLAKE8_FATAL}")
+    return cmd + files
+
+
+def _gcc_parse(code, out, err, cwd):
+    found = _gcc_lines(out, cwd)
+    if code not in (0, 1) or (code == 1 and not found and (err or out).strip()):
+        raise LintFailed(err or out)
+    return found
+
+
+def _mypy_command(exe, files, cwd):
+    cache = Path(os.environ.get("ANDCODE_MYPY_CACHE", "~/.cache/andcode/mypy")).expanduser()
+    cache = cache / re.sub(r"[^\w.-]", "_", str(cwd).strip("/"))[-120:]
+    return [
+        exe, "--no-error-summary", "--show-column-numbers", "--no-color-output", "--no-pretty",
+        "--hide-error-context", "--cache-dir", str(cache), *files,
+    ]
+
+
+def _mypy_parse(code, out, err, cwd):
+    found = _gcc_lines(out, cwd)
+    if code not in (0, 1):
+        raise LintFailed(err or out)
+    return [(path, line, col, re.sub(r"^error:\s*", "", msg)) for path, line, col, msg in found]
+
+
+def _pyright_command(exe, files, cwd):
+    return [exe, "--outputjson", *files]
+
+
+def _pyright_parse(code, out, err, cwd):
+    try:
+        report = json.loads(out)
+    except json.JSONDecodeError as exc:
+        raise LintFailed(err or out) from exc
+    found = []
+    for item in report.get("generalDiagnostics") or []:
+        if item.get("severity") not in ("error", "warning"):
+            continue
+        start = (item.get("range") or {}).get("start") or {}
+        message = item.get("message", "").splitlines()[0] if item.get("message") else ""
+        if item.get("rule"):
+            message += f" ({item['rule']})"
+        if item.get("severity") == "warning":
+            message = "warning: " + message
+        found.append((Path(item["file"]), start.get("line", -1) + 1, start.get("character", -1) + 1, message))
+    return found
+
+
+def _shellcheck_command(exe, files, cwd):
+    return [exe, "--format=gcc", "--severity=warning", *files]
+
+
+def _eslint_command(exe, files, cwd):
+    return [exe, "--format", "json", "--no-error-on-unmatched-pattern", *files]
+
+
+def _eslint_parse(code, out, err, cwd):
+    if code not in (0, 1):
+        raise LintFailed(err or out)
+    found = []
+    for item in json.loads(out or "[]"):
+        for message in item.get("messages") or []:
+            text = message.get("message") or ""
+            if not message.get("ruleId") and text.startswith("File ignored"):
+                continue
+            if message.get("ruleId"):
+                text += f" ({message['ruleId']})"
+            if message.get("severity") == 1:
+                text = "warning: " + text
+            found.append((Path(item["filePath"]), message.get("line") or 0, message.get("column") or 0, text))
+    return found
+
+
+def _tsc_command(exe, files, cwd):
+    # tsc checks the whole project of a tsconfig; only the checked files' errors are kept.
+    return [exe, "--noEmit", "--pretty", "false", "-p", str(cwd)]
+
+
+def _tsc_parse(code, out, err, cwd):
+    found = []
+    for line in out.splitlines():
+        match = TSC_DIAGNOSTIC.match(line)
+        if match:
+            found.append((cwd / match.group("file"), int(match.group("line")), int(match.group("col")), match.group("msg")))
+    if code != 0 and not found:
+        raise LintFailed(err or out)
+    return found
+
+
+def _ktlint_command(exe, files, cwd):
+    return [exe, "--reporter=plain", *files]
+
+
+# name, file suffixes, what it checks, needs a config (names, sections) to run, command, parser, project-wide.
+LINTERS = [
+    {"name": "ruff", "suffixes": PY_SUFFIXES, "kind": "python", "command": _ruff_command, "parse": _ruff_parse},
+    {"name": "flake8", "suffixes": PY_SUFFIXES, "kind": "python", "command": _flake8_command, "parse": _gcc_parse,
+     "unless": "ruff"},
+    {"name": "shellcheck", "suffixes": (".sh", ".bash"), "kind": "shell", "command": _shellcheck_command,
+     "parse": _gcc_parse},
+    {"name": "eslint", "suffixes": JS_SUFFIXES, "kind": "javascript", "command": _eslint_command,
+     "parse": _eslint_parse, "config": (ESLINT_CONFIGS, (("package.json", r'"eslintConfig"\s*:'),))},
+    {"name": "ktlint", "suffixes": (".kt", ".kts"), "kind": "kotlin", "command": _ktlint_command,
+     "parse": _gcc_parse},
+    {"name": "mypy", "suffixes": PY_SUFFIXES, "kind": "python type-check", "command": _mypy_command,
+     "parse": _mypy_parse,
+     "config": (("mypy.ini", ".mypy.ini"), (("pyproject.toml", r"^\[tool\.mypy\]"), ("setup.cfg", r"^\[mypy\]")))},
+    {"name": "pyright", "suffixes": PY_SUFFIXES, "kind": "python type-check", "command": _pyright_command,
+     "parse": _pyright_parse,
+     "config": (("pyrightconfig.json",), (("pyproject.toml", r"^\[tool\.pyright\]"),))},
+    {"name": "tsc", "suffixes": TS_SUFFIXES, "kind": "typescript", "command": _tsc_command, "parse": _tsc_parse,
+     "config": (("tsconfig.json",), ()), "project": True},
+]
+LINTER_NAMES = [linter["name"] for linter in LINTERS]
+
+
+def _wanted_linters(args):
+    if args.get("lint") is False:
+        return []
+    names = _globs(args.get("linters"))
+    if not names:
+        return list(LINTER_NAMES)
+    unknown = [name for name in names if name not in LINTER_NAMES]
+    if unknown:
+        raise ToolError(f"unknown linter(s) {', '.join(unknown)}; choose from {', '.join(LINTER_NAMES)}")
+    return names
+
+
+def _lint(files, base, wanted, deadline):
+    """Runs each installed linter once per project on [files]; returns (problems, notes, ran)."""
+    problems, notes, ran, missing = [], [], {}, {}
+    # The project may have changed since the last call; the caches only serve this one.
+    _config_dir_from.cache_clear()
+    _local_tool.cache_clear()
+    file_set = {path.resolve() for path in files}
+    present = set()
+    for linter in LINTERS:
+        if linter["name"] not in wanted:
+            continue
+        own = [path for path in files if path.suffix.lower() in linter["suffixes"]]
+        if not own:
+            continue
+        if linter.get("unless") in present:
+            continue
+        groups = {}
+        for path in own:
+            if "config" in linter:
+                cwd = _config_dir(path, base, *linter["config"])
+                if cwd is None:
+                    continue
+            else:
+                cwd = base
+            exe = _local_tool(linter["name"], path.parent, base)
+            if exe is None:
+                missing.setdefault(linter["kind"], linter["name"])
+                continue
+            groups.setdefault((exe, cwd), []).append(path)
+        if not groups:
+            continue
+        present.add(linter["name"])
+        missing.pop(linter["kind"], None)
+        for (exe, cwd), paths in sorted(groups.items(), key=lambda item: str(item[0][1])):
+            batches = [paths] if linter.get("project") else [paths[i:i + LINT_BATCH] for i in range(0, len(paths), LINT_BATCH)]
+            for batch in batches:
+                remaining = deadline - time.monotonic()
+                if remaining < LINT_MIN_SLICE_S:
+                    notes.append(f"{linter['name']} skipped: out of time; check fewer files")
+                    break
+                rel = [_rel(path, cwd) for path in batch]
+                try:
+                    result = _run(linter["command"](exe, rel, cwd), cwd=cwd, timeout=int(min(LINT_TIMEOUT_S, remaining)), env=LINT_ENV)
+                    if result is None:
+                        continue
+                    found = linter["parse"](*result, cwd)
+                except ToolError:
+                    notes.append(f"{linter['name']} took too long in {_show(cwd)}; check fewer files")
+                    continue
+                except (LintFailed, OSError, ValueError, KeyError) as exc:
+                    detail = " ".join([line.strip() for line in str(exc).splitlines() if line.strip()][:3]) or "no output"
+                    notes.append(f"{linter['name']} failed in {_show(cwd)}: {_shorten(detail, 300)}")
+                    continue
+                ran[linter["name"]] = ran.get(linter["name"], 0) + len(batch)
+                elsewhere = 0
+                for path, line, col, message in found:
+                    resolved = Path(path).resolve()
+                    if resolved not in file_set:
+                        elsewhere += 1
+                        continue
+                    problems.append((str(_show(resolved)), line, col, linter["name"], message.strip()))
+                if elsewhere:
+                    notes.append(f"{linter['name']}: {elsewhere} more in files not checked here")
+    for kind, name in sorted(missing.items()):
+        notes.append(f"no {kind} linter installed (for example {name})")
+    return problems, notes, ran
+
+
 def tool_check(args):
+    started = time.monotonic()
     root = _resolve(args.get("path"))
+    wanted = _wanted_linters(args)
     paths = _globs(args.get("paths"))
     if paths:
         files = []
@@ -921,9 +1231,11 @@ def tool_check(args):
     else:
         files = list_files(root)
     max_files = _int(args, "max_files", 2000, high=20000)
+    max_problems = _int(args, "max_problems", DEFAULT_MAX_PROBLEMS, low=0, high=5000)
     problems = []
     checked = {}
     skipped = 0
+    lintable = []
     for path in files[:max_files]:
         text = _read_text(path)
         if text is None:
@@ -940,15 +1252,30 @@ def tool_check(args):
             line = text.count("\n", 0, match.start()) + 1
             found.append(f"line {line}: merge-conflict marker {match.group(0).strip()!r}")
             break
+        if not found:
+            # A file that does not parse would only repeat its syntax error in every linter.
+            lintable.append(path.resolve())
         for problem in found:
             problems.append(f"{_show(path)}: {problem}")
     summary = ", ".join(f"{count} {language}" for language, count in sorted(checked.items())) or "no files with a syntax checker"
-    head = f"Checked {min(len(files), max_files)} file(s) ({summary}); {len(problems)} problem(s)"
+    head = f"Checked {min(len(files), max_files)} file(s) ({summary}); {{count}} problem(s)"
     if skipped:
         head += f"; {skipped} binary or over-1MB file(s) skipped"
     if len(files) > max_files:
         head += f"; {len(files) - max_files} file(s) over max_files not checked"
-    return "\n".join([head] + problems)
+    notes = []
+    if wanted and lintable:
+        base = _git_root(root) or (root if root.is_dir() else root.parent)
+        found, notes, ran = _lint(lintable, base.resolve(), wanted, started + LINT_BUDGET_S)
+        if ran:
+            head += "; linted with " + ", ".join(f"{name} ({count})" for name, count in ran.items())
+        found.sort(key=lambda item: (item[0], item[1], item[2]))
+        problems.extend(f"{path}:{line}:{col}: {name}: {message}" for path, line, col, name, message in found)
+    lines = [head.format(count=len(problems))] + problems[:max_problems]
+    if len(problems) > max_problems:
+        lines.append(f"… {len(problems) - max_problems} more problem(s); narrow paths or raise max_problems")
+    lines.extend(notes)
+    return _clip("\n".join(lines), DEFAULT_MAX_CHARS)
 
 
 # ----------------------------------------------------------------------------- ast-grep
@@ -1104,7 +1431,9 @@ TOOLS = [
         "name": "files_check",
         "description": (
             "Check files for syntax errors (Python, JSON, TOML, XML, shell, JavaScript) and leftover merge-conflict "
-            "markers. Use changed: true after editing to check just the files changed in the git work tree."
+            "markers, then run the linters and type checkers that are installed: ruff (or flake8), shellcheck, "
+            "ktlint, and where the project configures them eslint, tsc, mypy and pyright, using the project's own "
+            "settings. Use changed: true after editing to check just the files changed in the git work tree."
         ),
         "inputSchema": {
             "type": "object",
@@ -1112,7 +1441,14 @@ TOOLS = [
                 "path": PATH_PROP,
                 "paths": {"type": "array", "items": {"type": "string"}, "description": "Specific files or directories."},
                 "changed": {"type": "boolean", "description": "Only files changed or added since the last commit."},
+                "lint": {"type": "boolean", "description": "Run the installed linters too. Default true; false for syntax checks only."},
+                "linters": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": LINTER_NAMES},
+                    "description": "Run only these linters, e.g. ['ruff'] to skip a slow type checker.",
+                },
                 "max_files": {"type": "integer", "description": "Default 2000."},
+                "max_problems": {"type": "integer", "description": "Problems listed in the reply. Default 100."},
             },
         },
         "annotations": {"title": "Check files", **READ_ONLY},
