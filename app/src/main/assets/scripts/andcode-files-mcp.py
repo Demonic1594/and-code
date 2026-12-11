@@ -22,7 +22,11 @@ on top of the read, grep and glob tools each agent already brings:
   ``files_call_path``: a call graph worked out on demand, from
   andcode-files-graph.py beside this script (what calls a function, what it
   calls, what the uncommitted changes can break, and how one function reaches
-  another), with a confidence on every edge.
+  another), with a confidence on every edge; ``files_find_implementations``
+  (subtypes and overrides) comes from the same module.
+- ``files_git_diff``, ``files_git_history`` and ``files_git_blame``: compact
+  git inspection from andcode-files-git.py beside this script, with lockfiles
+  and generated files summarised and a character budget.
 
 The guest image ships ripgrep, fd and universal-ctags, and setup adds tgrep when
 its download works. Every tool still works without them (ast-grep aside),
@@ -1365,26 +1369,32 @@ HANDLERS = {
 }
 
 
-def _load_graph_tools():
-    """Adds the call graph tools from andcode-files-graph.py beside this script, when it is there."""
-    module_path = Path(__file__).with_name("andcode-files-graph.py")
-    if not module_path.is_file():
-        return
-    spec = importlib.util.spec_from_file_location("andcode_files_graph", module_path)
-    module = importlib.util.module_from_spec(spec)
-    # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
-    writes_bytecode = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = writes_bytecode
-    tools, handlers = module.register(globals())
-    TOOLS.extend(tools)
-    HANDLERS.update(handlers)
+TOOL_MODULES = (("andcode-files-graph.py", "andcode_files_graph"), ("andcode-files-git.py", "andcode_files_git"))
+MODULES = {}
 
 
-_load_graph_tools()
+def _load_tool_modules():
+    """Adds the tools of each module in TOOL_MODULES that is installed beside this script."""
+    for file_name, module_name in TOOL_MODULES:
+        module_path = Path(__file__).with_name(file_name)
+        if not module_path.is_file():
+            continue
+        spec = importlib.util.spec_from_file_location(module_name, module_path)
+        module = importlib.util.module_from_spec(spec)
+        # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
+        writes_bytecode = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = writes_bytecode
+        MODULES[module_name] = module
+        tools, handlers = module.register(globals())
+        TOOLS.extend(tools)
+        HANDLERS.update(handlers)
+
+
+_load_tool_modules()
 
 
 def respond(obj):

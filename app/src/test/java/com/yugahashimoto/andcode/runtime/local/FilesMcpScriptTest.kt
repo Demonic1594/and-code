@@ -335,7 +335,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `the server lists twelve read-only tools and reports bad calls as tool errors`() {
+    fun `the server lists sixteen read-only tools and reports bad calls as tool errors`() {
         val replies =
             serve(
                 """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""",
@@ -365,6 +365,10 @@ class FilesMcpScriptTest {
                 "files_callees",
                 "files_change_impact",
                 "files_call_path",
+                "files_find_implementations",
+                "files_git_diff",
+                "files_git_history",
+                "files_git_blame",
             ),
             names,
         )
