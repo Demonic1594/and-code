@@ -102,6 +102,14 @@ The fork maintains only `README.md` and `README.ja.md`. The other translations c
 and follow it, so the "update every translation" rule in [`docs/TRANSLATION.md`](TRANSLATION.md)
 does not apply to fork-only README changes. The note after the language links in the two READMEs
 says this on purpose; keep it when a sync touches that line.
+The fork's two READMEs also keep their own screenshot gallery folded into a `<details>` block,
+unlike the always-visible gallery `docs/TRANSLATION.md` asks of upstream's READMEs; keep it folded
+when a sync touches that section.
+
+Upstream's app translations do not cover the fork's own strings. Where a language comes from
+upstream without them (Persian, `values-fa/`, as of the v1.2.48 sync), they sit at the end of its
+`strings.xml` in English under a comment saying so, which keeps the i18n check passing until
+someone translates them there. Keys the fork has removed are dropped from such a file too.
 
 ## Fork-only features
 

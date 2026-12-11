@@ -49,6 +49,7 @@ class RemoteRuntimeTarget(
         get() =
             RuntimeCapabilities(
                 permissions = true,
+                questions = true,
                 providerModelList = true,
                 abortsBeforeInterrupt = true,
                 editMessages = backend.protocol != OpenCodeProtocol.V2,
