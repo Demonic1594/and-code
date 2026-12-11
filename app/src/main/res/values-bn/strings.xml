@@ -91,6 +91,10 @@
     <string name="notification_approval_title">অনুমোদনের প্রয়োজন</string>
     <string name="notification_question_title">উত্তরের প্রয়োজন</string>
     <string name="notification_question_body">এজেন্ট একটি প্রশ্ন করছে</string>
+    <string name="notification_question_answer">উত্তর</string>
+    <string name="notification_question_answer_hint">আপনার উত্তর টাইপ করুন</string>
+    <string name="notification_question_answer_failed">আপনার উত্তর পাঠাতে পারিনি। আবার চেষ্টা করুন অথবা চ্যাট খুলুন।</string>
+    <string name="notification_question_answer_not_option">বিকল্পগুলির একটি নির্বাচন করুন, অথবা তার নম্বর টাইপ করুন।</string>
     <string name="notification_complete_title">রান শেষ হয়েছে</string>
     <string name="notification_complete_body">চ্যাট %1$s নিষ্ক্রিয় আছে</string>
     <string name="permission_chat_confirmation">এই চ্যাটটি আপনার অনুমোদনের জন্য অপেক্ষা করছে। এজেন্ট কী করতে পারে তা বেছে নিন:</string>

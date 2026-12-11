@@ -86,5 +86,6 @@ Update this file in the same PR that starts, finishes or drops an item.
 - Worktree per chat for agents on this device.
 - Worktree per chat on a remote OpenCode server, through the server's own worktree API.
 - Side questions (`/btw`) for Claude Code (#154) and Codex (#155).
+- Answering an agent's question from its notification: option buttons and a typed answer (#186).
 - `ChatViewModel.kt` split into its pieces with no change in behaviour, from 3,985 lines to 1,719
   (`2026-11-14-chat-viewmodel-split.md`; the first half, then #156, #158 to #162 and #164 to #166).

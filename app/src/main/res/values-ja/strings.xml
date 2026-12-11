@@ -126,6 +126,10 @@
     <string name="notification_approval_title">承認が必要です</string>
     <string name="notification_question_title">回答が必要です</string>
     <string name="notification_question_body">エージェントが質問しています</string>
+    <string name="notification_question_answer">回答</string>
+    <string name="notification_question_answer_hint">答えを入力してください</string>
+    <string name="notification_question_answer_failed">回答を送信できませんでした。もう一度試すか、チャットを開いてください。</string>
+    <string name="notification_question_answer_not_option">選択肢から1つ選んでください。または、その番号を入力してください。</string>
     <string name="notification_complete_title">実行が完了しました</string>
     <string name="notification_complete_body">チャット「%1$s」が待機中です</string>
     <string name="permission_chat_confirmation">このチャットは承認待ちです。エージェントに許可する操作を選んでください:</string>

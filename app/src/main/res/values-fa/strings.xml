@@ -124,6 +124,10 @@
     <string name="notification_approval_title">نیاز به تأیید</string>
     <string name="notification_question_title">نیاز به پاسخ</string>
     <string name="notification_question_body">عامل یک سؤال می‌پرسد</string>
+    <string name="notification_question_answer">پاسخ</string>
+    <string name="notification_question_answer_hint">پاسخ خود را تایپ کنید</string>
+    <string name="notification_question_answer_failed">پاسخ شما ارسال نشد. دوباره تلاش کنید یا گفتگو را باز کنید.</string>
+    <string name="notification_question_answer_not_option">یکی از گزینه‌ها را انتخاب کنید یا شماره‌اش را تایپ کنید.</string>
     <string name="notification_complete_title">اجرا تمام شد</string>
     <string name="notification_complete_body">گفتگوی %1$s بیکار است</string>
     <string name="permission_chat_confirmation">این گفتگو منتظر تأیید شماست. انتخاب کنید عامل چه کاری می‌تواند بکند:</string>

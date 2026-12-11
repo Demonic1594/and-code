@@ -7,6 +7,7 @@ import com.yugahashimoto.andcode.core.util.safeMessage
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -228,6 +229,17 @@ internal class ChatQuestions(
                                 .filterNot { it.id in known || it.id in dismissedQuestionIds }
                                 .map(PendingQuestionUi::from),
                 )
+            }
+        }
+    }
+
+    /** Drops the card of a question answered from its notification; see [resolvedElsewhere]. */
+    fun followResolvedElsewhere(resolvedElsewhere: Flow<String>) {
+        scope.launch {
+            resolvedElsewhere.collect { questionId ->
+                uiState.update { state ->
+                    state.copy(pendingQuestions = state.pendingQuestions.filterNot { it.request.id == questionId })
+                }
             }
         }
     }

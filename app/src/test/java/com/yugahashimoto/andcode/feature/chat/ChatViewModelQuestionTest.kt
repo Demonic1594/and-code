@@ -61,6 +61,27 @@ class ChatViewModelQuestionTest {
         }
 
     @Test
+    fun `question answered from the notification removes the chat card`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val resolved = MutableSharedFlow<String>(extraBufferCapacity = 8)
+            val viewModel = ChatViewModel(backend, resolvedQuestionFlow = resolved)
+
+            viewModel.openSession("session-1")
+            advanceUntilIdle()
+            backend.events.emit(OpenCodeEvent.QuestionAsked(request(id = "q-1", sessionId = "session-1")))
+            backend.events.emit(OpenCodeEvent.QuestionAsked(request(id = "q-2", sessionId = "session-1")))
+            advanceUntilIdle()
+            assertEquals(2, viewModel.uiState.value.pendingQuestions.size)
+
+            // No runtime reports an answered question, so the notification's answer arrives here.
+            resolved.emit("q-1")
+            advanceUntilIdle()
+
+            assertEquals(listOf("q-2"), viewModel.uiState.value.pendingQuestions.map { it.request.id })
+        }
+
+    @Test
     fun `single select answer replaces prior selection`() =
         runTest(dispatcher) {
             val backend = FakeBackend()

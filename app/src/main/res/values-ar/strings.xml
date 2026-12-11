@@ -155,6 +155,10 @@
     <string name="notification_approval_title">مطلوب موافقة</string>
     <string name="notification_question_title">مطلوب إجابة</string>
     <string name="notification_question_body">الوكيل يطرح سؤالاً</string>
+    <string name="notification_question_answer">الإجابة</string>
+    <string name="notification_question_answer_hint">اكتب إجابتك</string>
+    <string name="notification_question_answer_failed">تعذر إرسال إجابتك. حاول مرة أخرى أو افتح الدردشة.</string>
+    <string name="notification_question_answer_not_option">اختر أحد الخيارات، أو اكتب رقمه.</string>
     <string name="notification_complete_title">انتهى التنفيذ</string>
     <string name="notification_complete_body">المحادثة %1$s خاملة</string>
     <string name="permission_chat_confirmation">تنتظر هذه المحادثة موافقتك. اختر ما يُسمح للوكيل بفعله:</string>
