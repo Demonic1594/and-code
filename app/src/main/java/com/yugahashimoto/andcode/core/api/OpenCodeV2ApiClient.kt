@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -168,10 +169,14 @@ class OpenCodeV2ApiClient(
         val models = getData<List<V2Model>>("api/model").filter { it.enabled != false }
         val integrations = runCatching { integrations() }.getOrDefault(emptyList())
         // The default is advisory: a server with no usable default must still produce a catalog.
+        // With no default set the server answers `data: null` (its schema is `UndefinedOr(Model)`),
+        // and a default it can't describe must not cost the user the whole list either.
         val defaultModel =
             try {
-                getData<V2Model>("api/model/default")
+                getOptionalData<V2Model>("api/model/default")
             } catch (error: OpenCodeApiException) {
+                null
+            } catch (error: SerializationException) {
                 null
             }
 
@@ -1028,6 +1033,21 @@ class OpenCodeV2ApiClient(
             // A read: a caller's timeout or cancellation ends the HTTP call too.
             executeRead(requestBuilder(path, query).get().build()) { body ->
                 json.decodeFromJsonElement<T>(unwrapData(json.parseToJsonElement(body)))
+            }
+        }
+
+    /**
+     * [getData] for an endpoint whose `data` may be absent: an omitted or `null` `data` is null here,
+     * where [getData] would fail to decode it.
+     */
+    private suspend inline fun <reified T : Any> getOptionalData(
+        path: String,
+        query: List<Pair<String, String>> = emptyList(),
+    ): T? =
+        withContext(Dispatchers.IO) {
+            executeRead(requestBuilder(path, query).get().build()) { body ->
+                val data = (json.parseToJsonElement(body) as? JsonObject)?.get("data")
+                if (data == null || data is JsonNull) null else json.decodeFromJsonElement<T>(data)
             }
         }
 
