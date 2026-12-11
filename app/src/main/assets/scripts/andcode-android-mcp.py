@@ -6,12 +6,14 @@ Exposes opt-in Android device control tools to agents running inside the embedde
 - Phase 2: AccessibilityService & NotificationListener (compact UI hierarchy snapshot with password redaction,
   tap, swipe, text input, global navigation, active notification list/reply/dismiss)
 - Phase 3: Wireless ADB dev/QA tools (capabilities status, logcat, screenshot capture, debug APK install)
+- Finding and waiting for UI elements, built in the guest on top of the UI snapshot
 
 Every call is routed through `/workspace/.and-code/android-bridge`. The AndCode host app enforces
 the user-only `androidDeviceControlEnabled` master toggle (default OFF) before executing anything.
 """
 
 import json
+import math
 import os
 import sys
 import time
@@ -38,8 +40,8 @@ def _write_atomic(file: Path, payload: dict) -> None:
     os.replace(tmp, file)
 
 
-def _call(op: str, args: dict) -> str:
-    """Writes a request for the AndCode app and waits for its reply."""
+def _request(op: str, args: dict, timeout: float = RESPONSE_TIMEOUT_S) -> object:
+    """Writes a request for the AndCode app, waits up to [timeout] seconds for its reply and returns its data."""
     PENDING_DIR.mkdir(parents=True, exist_ok=True)
     request_id = uuid.uuid4().hex
     _write_atomic(
@@ -47,7 +49,7 @@ def _call(op: str, args: dict) -> str:
         {"op": op, "args": args or {}, "createdAtMs": int(time.time() * 1000)},
     )
     response_file = RESPONSES_DIR / f"{request_id}.json"
-    deadline = time.monotonic() + RESPONSE_TIMEOUT_S
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if response_file.is_file():
             payload = json.loads(response_file.read_text(encoding="utf-8"))
@@ -56,10 +58,15 @@ def _call(op: str, args: dict) -> str:
             except OSError:
                 pass
             if payload.get("ok"):
-                return json.dumps(payload.get("data"), ensure_ascii=False, indent=2)
+                return payload.get("data")
             raise BridgeError(payload.get("error") or "the app rejected the request")
         time.sleep(POLL_INTERVAL_S)
-    raise BridgeError(f"no reply from the AndCode app within {RESPONSE_TIMEOUT_S} s")
+    raise BridgeError(f"no reply from the AndCode app within {timeout:g} s")
+
+
+def _call(op: str, args: dict) -> str:
+    """Writes a request for the AndCode app and waits for its reply, returned as JSON text."""
+    return json.dumps(_request(op, args), ensure_ascii=False, indent=2)
 
 
 def _tool(
@@ -331,8 +338,162 @@ TOOL_TABLE = {
     ),
 }
 
-TOOLS = [definition for _, definition in TOOL_TABLE.values()]
+# Finding and waiting are built in the guest on top of uiSnapshot, so they need nothing new from the app
+# and see exactly what android_ui_snapshot shows (password fields redacted, sensitive apps blocked).
+FIND_SNAPSHOT_NODES = 300
+FIND_DEFAULT_LIMIT = 20
+FIND_MAX_LIMIT = 100
+WAIT_DEFAULT_S = 10.0
+WAIT_MAX_S = 60.0
+WAIT_POLL_S = 0.5
+NO_CRITERIA = "pass at least one of text, contentDescription or resourceId"
+BAD_CRITERION = "text, contentDescription and resourceId must be non-empty strings"
+BAD_LIMIT = f"limit must be a whole number from 1 to {FIND_MAX_LIMIT}"
+BAD_WAIT_TIMEOUT = f"timeoutSeconds must be a positive number, at most {WAIT_MAX_S:g}"
+CRITERIA_PROPERTIES = {
+    "text": {"type": "string", "description": "Case-insensitive substring of the element's text."},
+    "contentDescription": {"type": "string", "description": "Case-insensitive substring of its contentDescription."},
+    "resourceId": {"type": "string", "description": "Suffix of its view resource ID, e.g. submit_button."},
+    "clickable": {"type": "boolean", "description": "Only elements that are (true) or are not (false) clickable."},
+}
+
+
+def ui_criteria(args: dict) -> dict:
+    """The matching rules from the arguments; raises ValueError when they say nothing or the wrong thing."""
+    criteria = {}
+    for key in ("text", "contentDescription", "resourceId"):
+        value = args.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(BAD_CRITERION)
+        criteria[key] = value.strip().lower()
+    if not criteria:
+        raise ValueError(NO_CRITERIA)
+    if isinstance(args.get("clickable"), bool):
+        criteria["clickable"] = args["clickable"]
+    return criteria
+
+
+def ui_matches(element: dict, criteria: dict) -> bool:
+    """Whether [element] of a snapshot meets every rule; a password field never matches on text."""
+    if "text" in criteria and (element.get("password") or criteria["text"] not in str(element.get("text") or "").lower()):
+        return False
+    if "contentDescription" in criteria and (
+        element.get("password") or criteria["contentDescription"] not in str(element.get("desc") or "").lower()
+    ):
+        return False
+    if "resourceId" in criteria and not str(element.get("id") or "").lower().endswith(criteria["resourceId"]):
+        return False
+    if "clickable" in criteria and bool(element.get("clickable")) != criteria["clickable"]:
+        return False
+    return True
+
+
+def _snapshot(timeout: float = RESPONSE_TIMEOUT_S) -> dict:
+    data = _request("uiSnapshot", {"maxNodes": FIND_SNAPSHOT_NODES}, timeout)
+    if not isinstance(data, dict):
+        raise BridgeError("the app sent a snapshot this tool cannot read")
+    return data
+
+
+def find_in_snapshot(snapshot: dict, criteria: dict, limit: int) -> dict:
+    matches = [el for el in snapshot.get("elements") or [] if isinstance(el, dict) and ui_matches(el, criteria)]
+    result = {"packageName": snapshot.get("packageName"), "total": len(matches), "matches": matches[:limit]}
+    if snapshot.get("truncated"):
+        result["note"] = f"the screen has more than {FIND_SNAPSHOT_NODES} elements; scroll to reach the rest"
+    return result
+
+
+def _whole_number(raw: object, low: int, high: int, default: int) -> int | None:
+    if raw is None:
+        return default
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw) or raw != int(raw):
+        return None
+    return int(raw) if low <= raw <= high else None
+
+
+def tool_ui_find(args: dict) -> str:
+    criteria = ui_criteria(args)
+    limit = _whole_number(args.get("limit"), 1, FIND_MAX_LIMIT, FIND_DEFAULT_LIMIT)
+    if limit is None:
+        raise ValueError(BAD_LIMIT)
+    return json.dumps(find_in_snapshot(_snapshot(), criteria, limit), ensure_ascii=False, indent=2)
+
+
+def wait_timeout(args: dict) -> float:
+    raw = args.get("timeoutSeconds")
+    if raw is None:
+        return WAIT_DEFAULT_S
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not 0 < raw <= WAIT_MAX_S:
+        raise ValueError(BAD_WAIT_TIMEOUT)
+    return float(raw)
+
+
+def tool_ui_wait_for(args: dict) -> str:
+    criteria = ui_criteria(args)
+    gone = args.get("gone") is True
+    timeout = wait_timeout(args)
+    start = time.monotonic()
+    while True:
+        remaining = timeout - (time.monotonic() - start)
+        # Each snapshot may take as long as the wait has left, and a little more for a slow app.
+        snapshot = _snapshot(max(remaining, 0) + 10)
+        found = find_in_snapshot(snapshot, criteria, 5)
+        elapsed = time.monotonic() - start
+        if (found["total"] == 0) == gone:
+            found["waitedSeconds"] = round(elapsed, 1)
+            return json.dumps(found, ensure_ascii=False, indent=2)
+        if elapsed >= timeout:
+            what = "to disappear" if gone else "to appear"
+            raise BridgeError(
+                f"timed out after {timeout:g} s waiting for the element {what} on {snapshot.get('packageName')}; "
+                "android_ui_snapshot shows the screen as it is now"
+            )
+        time.sleep(WAIT_POLL_S)
+
+
+EXTRA_TOOLS = {
+    "android_ui_find": (
+        tool_ui_find,
+        _tool(
+            "android_ui_find",
+            "Find elements on the active screen by text, contentDescription and/or resourceId (every one given must "
+            "match) instead of reading a whole android_ui_snapshot. Returns each match with its ref, bounds and "
+            "center (tap it with android_ui_tap x/y) and the total number of matches.",
+            dict(
+                CRITERIA_PROPERTIES,
+                limit={
+                    "type": "integer",
+                    "description": f"Max matches to return (default {FIND_DEFAULT_LIMIT}, max {FIND_MAX_LIMIT}).",
+                },
+            ),
+            read_only=True,
+        ),
+    ),
+    "android_ui_wait_for": (
+        tool_ui_wait_for,
+        _tool(
+            "android_ui_wait_for",
+            "Wait until an element matching text, contentDescription and/or resourceId appears on the active "
+            "screen (or, with gone, disappears), e.g. after launching an app or tapping a button that loads. "
+            "Returns the matches and how long it took, or fails after the timeout.",
+            dict(
+                CRITERIA_PROPERTIES,
+                gone={"type": "boolean", "description": "Wait for no element to match instead (a spinner going away)."},
+                timeoutSeconds={
+                    "type": "number",
+                    "description": f"Longest wait in seconds (default {WAIT_DEFAULT_S:g}, max {WAIT_MAX_S:g}).",
+                },
+            ),
+            read_only=True,
+        ),
+    ),
+}
+
+TOOLS = [definition for _, definition in TOOL_TABLE.values()] + [definition for _, definition in EXTRA_TOOLS.values()]
 HANDLERS = {name: (lambda args, op=op: _call(op, args)) for name, (op, _) in TOOL_TABLE.items()}
+HANDLERS.update({name: handler for name, (handler, _) in EXTRA_TOOLS.items()})
 
 
 def respond(obj: dict) -> None:
