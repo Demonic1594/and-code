@@ -154,6 +154,10 @@
     <string name="notification_approval_title">مطلوب موافقة</string>
     <string name="notification_question_title">مطلوب إجابة</string>
     <string name="notification_question_body">الوكيل يطرح سؤالاً</string>
+    <string name="notification_question_answer">الإجابة</string>
+    <string name="notification_question_answer_hint">اكتب إجابتك</string>
+    <string name="notification_question_answer_failed">تعذر إرسال إجابتك. حاول مرة أخرى أو افتح الدردشة.</string>
+    <string name="notification_question_answer_not_option">اختر أحد الخيارات، أو اكتب رقمه.</string>
     <string name="notification_complete_title">انتهى التنفيذ</string>
     <string name="notification_complete_body">المحادثة %1$s خاملة</string>
     <string name="permission_chat_confirmation">تنتظر هذه المحادثة موافقتك. اختر ما يُسمح للوكيل بفعله:</string>
@@ -1336,7 +1340,9 @@
     <string name="notification_channel_schedule_agent_changes">الجداول التي غيّرها الوكلاء</string>
     <string name="notification_channel_schedule_agent_changes_description">عندما يضيف وكيل جدولًا أو يغيّره أو يحذفه دون أن يسألك</string>
     <string name="notification_channel_agent_browsing">تصفح الوكيل</string>
-    <string name="notification_channel_agent_browsing_description">عندما يتصفح وكيل صفحة بعيدًا عن الأنظار، في متصفحه المخفي</string>
+    <string name="notification_channel_agent_browsing_description">عندما يتصفح أحد الوكلاء صفحةً ما بعيدًا عن الأنظار، في متصفحه المخفي، أو يفتح صفحةً لك أثناء غيابك</string>
+    <string name="notification_channel_agent_messages">رسائل الوكيل</string>
+    <string name="notification_channel_agent_messages_description">ما يخبرك به الوكيل أثناء استمرار عمله، عندما يكون AndCode قيد التشغيل في الخلفية</string>
     <string name="notification_schedule_agent_created_title">أضاف وكيل جدولًا: %1$s</string>
     <string name="notification_schedule_agent_changed_title">غيّر وكيل جدولًا: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">حذف وكيل جدولًا: %1$s</string>
@@ -1596,6 +1602,8 @@
     <string name="agent_browsing_view">عرض</string>
     <string name="agent_browsing_close">إغلاق</string>
     <string name="agent_browsing_notification_text">في متصفحه المخفي، بعيدًا عن الأنظار. يعرض لك «عرض» الصفحة كما هي.</string>
+    <string name="agent_browser_opened_notice">قام الوكيل بفتح موقع %1$s من أجلك</string>
+    <string name="agent_browser_opened_notification_text">تُفتح الصفحة عند العودة إلى التطبيق. انقر لرؤيتها الآن.</string>
     <string name="setup_step_development_tools">أدوات التطوير</string>
     <string name="setup_development_tools_description">يتم تثبيت مكونات التشغيل الضرورية فقط افتراضيًا، ويمكنك إضافة مجموعة أدوات التطوير الكاملة.</string>
     <string name="setup_required_tools_description">سيتم دائمًا تثبيت Linux والوكلاء المحددين وGit وأدوات الدعم التي يستخدمها AndCode.</string>
@@ -1627,6 +1635,17 @@
     <string name="saved_prompts_name_invalid">استخدم الأحرف والأرقام و- أو _</string>
     <string name="saved_prompts_name_taken">%1$s مستخدم بالفعل</string>
     <string name="saved_prompts_text_label">الموجّه</string>
+    <string name="slash_saved_from_project">المشروع · %1$s</string>
+    <string name="saved_prompts_project_header">في %1$s</string>
+    <string name="saved_prompts_project_caption">ملفات في %1$s في هذا المشروع. تُحفظ في المستودع مع الكود، لذا نفّذ commit لمشاركتها.</string>
+    <string name="saved_prompts_project_empty">لا توجد مطالبات محفوظة في هذا المشروع بعد. انسخ إحدى مطالباتك إليه لمشاركتها.</string>
+    <string name="saved_prompts_device_header">على هذا الجهاز</string>
+    <string name="saved_prompts_open_file">فتح %1$s</string>
+    <string name="saved_prompts_copy_to_project">نسخ إلى المشروع</string>
+    <string name="saved_prompts_copied">تم النسخ إلى %1$s. نفّذ commit لمشاركته.</string>
+    <string name="saved_prompts_copy_exists">%1$s موجود بالفعل في هذا المشروع.</string>
+    <string name="saved_prompts_copy_failed">تعذّر إنشاء %1$s في هذا المشروع.</string>
+    <string name="saved_prompts_no_project">افتح مشروعًا في محادثة على هذا الهاتف أولًا: مطالباته محفوظة في مجلده.</string>
     <string name="chat_menu_more">المزيد من الخيارات</string>
     <string name="chat_menu_share">مشاركة المحادثة</string>
     <string name="chat_menu_copy_markdown">نسخ بتنسيق Markdown</string>
@@ -2108,6 +2127,7 @@
     <string name="restore_files_refused">لم يتغير شيء: الاستعادة ستستبدل %1$s، ولا تحتفظ به اللقطات. انقله إلى مكان آخر ثم أعد المحاولة.</string>
     <string name="restore_files_refused_unknown">لم يتغير شيء: الاستعادة ستستبدل ملفًا لا تحتفظ به اللقطات.</string>
     <string name="chat_menu_open_github">افتح على GitHub</string>
+    <string name="chat_delete_confirm_body">سيتم حذف هذه المحادثة ونسخة الوكيل منها. سيكون أمامك بضع ثوانٍ للتراجع.</string>
     <string name="section_privacy_settings">الخصوصية</string>
     <string name="app_lock_row">يلزم إلغاء القفل للفتح</string>
     <string name="app_lock_row_description">اطلب بصمة الإصبع أو الوجه أو قفل الشاشة عند فتح AndCode، أو بعد بقائه في الخلفية أكثر من 30 ثانية.</string>
@@ -2144,6 +2164,7 @@
     <string name="run_settings_ultracode_description">يخطط Claude للعمل وينفذه بعدة وكلاء. أكثر دقة، لكنه أبطأ ويستنفد حدودك بشكل أسرع. يسري من رسالتك العادية التالية؛ أما أمر الشرطة المائلة أو المهارة التالية فيستخدم الإعداد السابق.</string>
     <string name="run_settings_worktree">شجرة عمل خاصة</string>
     <string name="run_settings_worktree_description">يبدأ هذه المحادثة في نسخة من المشروع على فرع خاص بها (andcode/…)، فلا تلمس أبدًا الملفات التي تعمل عليها المحادثات الأخرى. حذف المحادثة يزيل النسخة إذا لم يكن فيها شيء غير مُثبَّت.</string>
+    <string name="run_settings_worktree_server_description">يبدأ هذه المحادثة في نسخة من المشروع على فرع خاص بها، يُنشئها خادم OpenCode ويختار اسمها ومكانها، فلا تلمس أبدًا الملفات التي تعمل عليها المحادثات الأخرى. حذف المحادثة يزيل النسخة إذا لم يكن فيها شيء غير مُثبَّت أو غير مدموج.</string>
     <string name="chat_retry_attempt_of">إعادة المحاولة تلقائيًا · المحاولة %1$d من %2$d</string>
     <string name="chat_retry_reason_rate_limited">يفرض مزوّد النموذج حدًا لمعدل الطلبات على هذا الحساب.</string>
     <string name="chat_retry_reason_overloaded">النموذج محمَّل فوق طاقته.</string>

@@ -83,6 +83,35 @@ class ClaudeSystemPromptTest {
     }
 
     @Test
+    fun `a prompt at the 25k limit is kept whole`() {
+        val target = target()
+        val long = "Persona line.\n".repeat(MAX_SYSTEM_PROMPT_LENGTH).take(MAX_SYSTEM_PROMPT_LENGTH)
+
+        val saved = target.saveSystemPromptPreset("Long persona", long)
+
+        assertEquals(25_000, MAX_SYSTEM_PROMPT_LENGTH)
+        assertEquals(long, saved.prompt)
+        assertEquals(long, target.systemPromptPresets.value.last().prompt)
+    }
+
+    /**
+     * Linux's MAX_ARG_STRLEN is 32 pages (128 KiB on 4 KiB pages), counting the closing NUL. The
+     * widest UTF-8 a full-length prompt can reach is three bytes per `Char`: a character outside the
+     * BMP is four bytes but two `Char`s.
+     */
+    @Test
+    fun `the longest prompt still fits in one argv entry`() {
+        val maxArgBytes = 32 * 4096
+        val threeByteChars = "\u20AC".repeat(MAX_SYSTEM_PROMPT_LENGTH)
+        val surrogatePairs = "\uD83D\uDE00".repeat(MAX_SYSTEM_PROMPT_LENGTH / 2)
+
+        for (prompt in listOf(threeByteChars, surrogatePairs)) {
+            val bytes = sanitizeSystemPrompt(prompt).toByteArray(Charsets.UTF_8).size + 1
+            assertTrue("$bytes bytes", bytes <= maxArgBytes)
+        }
+    }
+
+    @Test
     fun `deleting a custom preset removes it`() {
         val target = target()
         val preset = target.saveSystemPromptPreset("Scratch", "Anything goes.")

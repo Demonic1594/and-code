@@ -90,6 +90,10 @@
     <string name="notification_approval_title">অনুমোদনের প্রয়োজন</string>
     <string name="notification_question_title">উত্তরের প্রয়োজন</string>
     <string name="notification_question_body">এজেন্ট একটি প্রশ্ন করছে</string>
+    <string name="notification_question_answer">উত্তর</string>
+    <string name="notification_question_answer_hint">আপনার উত্তর টাইপ করুন</string>
+    <string name="notification_question_answer_failed">আপনার উত্তর পাঠাতে পারিনি। আবার চেষ্টা করুন অথবা চ্যাট খুলুন।</string>
+    <string name="notification_question_answer_not_option">বিকল্পগুলির একটি নির্বাচন করুন, অথবা তার নম্বর টাইপ করুন।</string>
     <string name="notification_complete_title">রান শেষ হয়েছে</string>
     <string name="notification_complete_body">চ্যাট %1$s নিষ্ক্রিয় আছে</string>
     <string name="permission_chat_confirmation">এই চ্যাটটি আপনার অনুমোদনের জন্য অপেক্ষা করছে। এজেন্ট কী করতে পারে তা বেছে নিন:</string>
@@ -1506,7 +1510,9 @@
     <string name="notification_channel_schedule_agent_changes">এজেন্টদের দ্বারা শিডিউল পরিবর্তন</string>
     <string name="notification_channel_schedule_agent_changes_description">যখন কোনো এজেন্ট আপনার অনুমতি ছাড়া একটি শিডিউল যোগ, পরিবর্তন বা মুছে ফেলে</string>
     <string name="notification_channel_agent_browsing">এজেন্ট ব্রাউজিং</string>
-    <string name="notification_channel_agent_browsing_description">যখন একটি এজেন্ট দৃষ্টির বাইরে একটি পৃষ্ঠা ব্রাউজ করছে, তার লুকানো ব্রাউজারে</string>
+    <string name="notification_channel_agent_browsing_description">যখন একটি এজেন্ট দৃশ্য থেকে অদৃশ্য অবস্থায় তার লুকানো ব্রাউজারে একটি পৃষ্ঠা ব্রাউজ করছে, অথবা আপনি অনুপস্থিত থাকা অবস্থায় আপনার জন্য একটি পৃষ্ঠা খুলে দিচ্ছে</string>
+    <string name="notification_channel_agent_messages">এজেন্ট বার্তা</string>
+    <string name="notification_channel_agent_messages_description">AndCode পটভূমিতে থাকাকালীন একটি এজেন্ট কাজ চালিয়ে যেতে যেতে আপনাকে যা জানায়</string>
     <string name="notification_schedule_agent_created_title">একজন এজেন্ট একটি শিডিউল যোগ করেছে: %1$s</string>
     <string name="notification_schedule_agent_changed_title">একজন এজেন্ট একটি শিডিউল পরিবর্তন করেছে: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">একজন এজেন্ট একটি শিডিউল মুছে ফেলেছে: %1$s</string>
@@ -1668,6 +1674,8 @@
     <string name="agent_browsing_view">দেখুন</string>
     <string name="agent_browsing_close">ক্লোজ করুন</string>
     <string name="agent_browsing_notification_text">এর লুকানো ব্রাউজারে, চোখের আড়ালে। “দেখুন” পৃষ্ঠাটি যেমন আছে তেমন দেখায়।</string>
+    <string name="agent_browser_opened_notice">এজেন্ট আপনার জন্য %1$s খুলেছে</string>
+    <string name="agent_browser_opened_notification_text">আপনি অ্যাপে ফিরে এলে পৃষ্ঠাটি খুলবে। এখন দেখতে ট্যাপ করুন।</string>
     <string name="legal_license_bsd2">BSD-2-Clause (commonmark-java)</string>
     <string name="drawer_pinned_chats">পিন করা</string>
     <string name="drawer_pin_chats">পিন করুন</string>
@@ -1683,6 +1691,17 @@
     <string name="saved_prompts_name_invalid">অক্ষর, সংখ্যা, - অথবা _ ব্যবহার করুন</string>
     <string name="saved_prompts_name_taken">%1$s ইতিমধ্যেই ব্যবহার হচ্ছে</string>
     <string name="saved_prompts_text_label">প্রম্পট</string>
+    <string name="slash_saved_from_project">প্রজেক্ট · %1$s</string>
+    <string name="saved_prompts_project_header">%1$s-এ</string>
+    <string name="saved_prompts_project_caption">এই প্রজেক্টের %1$s-এর ফাইল। এগুলো কোডের সাথে রিপোজিটরিতে থাকে, তাই শেয়ার করতে commit করুন।</string>
+    <string name="saved_prompts_project_empty">এই প্রজেক্টে এখনও কোনো সংরক্ষিত প্রম্পট নেই। শেয়ার করতে আপনার একটি এখানে কপি করুন।</string>
+    <string name="saved_prompts_device_header">এই ডিভাইসে</string>
+    <string name="saved_prompts_open_file">%1$s খুলুন</string>
+    <string name="saved_prompts_copy_to_project">প্রজেক্টে কপি করুন</string>
+    <string name="saved_prompts_copied">%1$s-এ কপি হয়েছে। শেয়ার করতে commit করুন।</string>
+    <string name="saved_prompts_copy_exists">%1$s এই প্রজেক্টে আগে থেকেই আছে।</string>
+    <string name="saved_prompts_copy_failed">এই প্রজেক্টে %1$s তৈরি করা যায়নি।</string>
+    <string name="saved_prompts_no_project">আগে এই ফোনের একটি চ্যাটে প্রজেক্ট খুলুন: এর প্রম্পটগুলো এর ফোল্ডারে থাকে।</string>
     <string name="chat_menu_more">আরও অপশন</string>
     <string name="chat_menu_share">চ্যাট শেয়ার করুন</string>
     <string name="chat_menu_copy_markdown">Markdown হিসেবে কপি করুন</string>
@@ -1987,6 +2006,7 @@
     <string name="restore_files_refused">কিছুই পরিবর্তন হয়নি: পুনরুদ্ধার করলে %1$s ওভাররাইট হয়ে যাবে, যা স্ন্যাপশটগুলো সংরক্ষণ করে না। এটিকে একপাশে সরিয়ে রাখুন এবং আবার চেষ্টা করুন।</string>
     <string name="restore_files_refused_unknown">কিছুই পরিবর্তন হয়নি: পুনরুদ্ধার করলে এমন একটি ফাইল ওভাররাইট হবে যা স্ন্যাপশটগুলো সংরক্ষণ করে না।</string>
     <string name="chat_menu_open_github">GitHub-এ খুলুন</string>
+    <string name="chat_delete_confirm_body">এই চ্যাট এবং এজেন্টের নিজের কপি ডিলিট হয়ে যাবে। ফেরাতে আপনি কয়েক সেকেন্ড সময় পাবেন।</string>
     <string name="section_privacy_settings">গোপনীয়তা</string>
     <string name="app_lock_row">খোলার জন্য আনলক প্রয়োজন</string>
     <string name="app_lock_row_description">AndCode খোলার সময়, অথবা ৩০ সেকেন্ডের বেশি ব্যাকগ্রাউন্ডে থাকার পর, আপনার ফিঙ্গারপ্রিন্ট, ফেস বা স্ক্রিন লক চাওয়া হবে।</string>
@@ -2023,6 +2043,7 @@
     <string name="run_settings_ultracode_description">Claude কাজটি পরিকল্পনা করে এবং একাধিক এজেন্টের মাধ্যমে পরিচালনা করে। এটি আরও বিস্তারিতভাবে কাজ করে, তবে ধীর এবং আপনার সীমা দ্রুত ব্যবহার করে। এটি আপনার পরবর্তী বার্তা থেকে প্রয়োগ হবে; পরবর্তী পাঠানো স্ল্যাশ কমান্ড বা স্কিল এখনও পূর্ববর্তী সেটিং ব্যবহার করবে।</string>
     <string name="run_settings_worktree">নিজের ওয়ার্কট্রি</string>
     <string name="run_settings_worktree_description">এই চ্যাটটি প্রজেক্টটির একটি অনুলিপি (andcode/…) নিজস্ব ব্রাঞ্চে শুরু করে, তাই এটি অন্য চ্যাটগুলো যে ফাইলগুলোতে কাজ করে সেগুলো কখনো স্পর্শ করে না। যদি চ্যাটে কোনো অনকমিট করা পরিবর্তন না থাকে, তাহলে চ্যাট মুছে ফেলার সময় সেই অনুলিপিটিও মুছে ফেলা হয়।</string>
+    <string name="run_settings_worktree_server_description">এই চ্যাটটি প্রজেক্টটির একটি অনুলিপিতে নিজস্ব ব্রাঞ্চে শুরু করে, যা OpenCode সার্ভার তৈরি করে এবং তার নাম ও অবস্থান ঠিক করে, তাই এটি অন্য চ্যাটগুলো যে ফাইলগুলোতে কাজ করে সেগুলো কখনো স্পর্শ করে না। যদি অনুলিপিতে কোনো অনকমিট করা বা মার্জ না করা পরিবর্তন না থাকে, তাহলে চ্যাট মুছে ফেলার সময় সেটিও মুছে ফেলা হয়।</string>
     <string name="chat_retry_attempt_of">স্বয়ংক্রিয়ভাবে পুনরায় চেষ্টা · %2$d এর মধ্যে %1$d তম চেষ্টা</string>
     <string name="chat_retry_reason_rate_limited">মডেল প্রদানকারী এই অ্যাকাউন্টে রেট লিমিট করছে।</string>
     <string name="chat_retry_reason_overloaded">মডেলটি অতিরিক্ত লোড হয়েছে।</string>

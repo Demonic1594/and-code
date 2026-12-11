@@ -18,6 +18,11 @@ on top of the read, grep and glob tools each agent already brings:
   JavaScript, leftover merge-conflict markers), optionally on just the files
   changed in the git working tree.
 - ``files_structural_search``: syntax-aware search with ast-grep patterns.
+- ``files_impact``, ``files_callees``, ``files_change_impact`` and
+  ``files_call_path``: a call graph worked out on demand, from
+  andcode-files-graph.py beside this script (what calls a function, what it
+  calls, what the uncommitted changes can break, and how one function reaches
+  another), with a confidence on every edge.
 
 The guest image ships ripgrep, fd and universal-ctags, and setup adds tgrep when
 its download works. Every tool still works without them (ast-grep aside),
@@ -42,6 +47,7 @@ import atexit
 import fcntl
 import fnmatch
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -54,7 +60,7 @@ import time
 from pathlib import Path
 
 SERVER_NAME = "and-code-files"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 
 # Below the agents' 120 s MCP timeout, so a slow search reports instead of being killed.
 COMMAND_TIMEOUT_S = 90
@@ -592,6 +598,9 @@ TGREP_STATUS_TIMEOUT_S = 0.3
 INDEX_MIN_FILES = 5000
 FRESH_HINT = "Searched the index, which can trail edits by a second or so: pass fresh: true right after editing files."
 _TGREP_CHILDREN = []
+# At most this many index servers per files server; an agent rarely works in more projects at once.
+TGREP_MAX_SERVERS = 2
+_NEVER_INDEXED = {Path("/"), Path.home()}
 _TOPS = {}
 _SIZES = {}
 
@@ -720,13 +729,17 @@ def _tgrep_ready(root):
     if not binary or os.environ.get(TGREP_DISABLE_ENV):
         return None
     top, is_git = _top(root)
-    if not _big_enough(top, is_git, _index_min_files()):
+    # Only a git work tree gets an index: a server per searched folder (/, home, a mount) would keep
+    # hundreds of megabytes of memory and storage until the agent ends, so other paths use ripgrep.
+    if not is_git or top in _NEVER_INDEXED or not _big_enough(top, is_git, _index_min_files()):
         return None
-    flags = [] if is_git else ["--no-require-git"]
+    flags = []
     state = _tgrep_state(top, flags)
     index = state / "index"
     status = _tgrep_status(index)
     if status is None:
+        if sum(child.poll() is None for child in _TGREP_CHILDREN) >= TGREP_MAX_SERVERS:
+            return None
         try:
             _tgrep_start(binary, top, state, index, flags)
         except OSError:
@@ -1350,6 +1363,28 @@ HANDLERS = {
     "files_check": tool_check,
     "files_structural_search": tool_structural_search,
 }
+
+
+def _load_graph_tools():
+    """Adds the call graph tools from andcode-files-graph.py beside this script, when it is there."""
+    module_path = Path(__file__).with_name("andcode-files-graph.py")
+    if not module_path.is_file():
+        return
+    spec = importlib.util.spec_from_file_location("andcode_files_graph", module_path)
+    module = importlib.util.module_from_spec(spec)
+    # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
+    writes_bytecode = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = writes_bytecode
+    tools, handlers = module.register(globals())
+    TOOLS.extend(tools)
+    HANDLERS.update(handlers)
+
+
+_load_graph_tools()
 
 
 def respond(obj):

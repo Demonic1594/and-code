@@ -202,8 +202,33 @@ class FilesMcpScriptTest {
     }
 
     @Test
+    fun `a folder outside a git work tree never starts an index server`() {
+        // A stand-in tgrep that only records that it was started, so this runs without the real one.
+        val bin = folder.newFolder("fake-bin")
+        val started = File(bin, "started")
+        File(bin, "tgrep").apply {
+            writeText("#!/bin/sh\necho started >> '${started.canonicalPath}'\n")
+            setExecutable(true)
+        }
+        val cache = folder.newFolder("tgrep-cache-outside")
+        python(
+            "import os",
+            "from pathlib import Path",
+            "os.environ['PATH'] = r'''${bin.canonicalPath}''' + os.pathsep + os.environ['PATH']",
+            "os.environ['ANDCODE_TGREP_CACHE'] = r'''${cache.canonicalPath}'''",
+            "os.environ['ANDCODE_TGREP_MIN_FILES'] = '1'",
+            "print(m._tgrep_ready(Path(r'''${project.canonicalPath}''')))",
+            "print(m._tgrep_ready(Path('/')))",
+        )
+        assertFalse(started.exists())
+        assertTrue(cache.list().isNullOrEmpty())
+    }
+
+    @Test
     fun `with tgrep, a big enough project searches its index and says when to pass fresh`() {
         assumeTrue("needs tgrep", starts("tgrep", "--version"))
+        assumeTrue("needs git", starts("git", "--version"))
+        git("init", "-q")
         val cache = folder.newFolder("tgrep-cache")
         val result =
             JSONObject(
@@ -310,7 +335,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `the server lists eight read-only tools and reports bad calls as tool errors`() {
+    fun `the server lists twelve read-only tools and reports bad calls as tool errors`() {
         val replies =
             serve(
                 """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""",
@@ -336,6 +361,10 @@ class FilesMcpScriptTest {
                 "files_find",
                 "files_check",
                 "files_structural_search",
+                "files_impact",
+                "files_callees",
+                "files_change_impact",
+                "files_call_path",
             ),
             names,
         )

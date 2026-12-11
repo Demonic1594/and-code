@@ -131,6 +131,10 @@
     <string name="notification_approval_title">Approval needed</string>
     <string name="notification_question_title">Answer needed</string>
     <string name="notification_question_body">The agent is asking a question</string>
+    <string name="notification_question_answer">Answer</string>
+    <string name="notification_question_answer_hint">Type your answer</string>
+    <string name="notification_question_answer_failed">Couldn\'t send your answer. Try again or open the chat.</string>
+    <string name="notification_question_answer_not_option">Pick one of the options, or type its number.</string>
     <string name="notification_complete_title">Run finished</string>
     <string name="notification_complete_body">Chat %1$s is idle</string>
     <string name="permission_chat_confirmation">This chat is waiting for your approval. Choose what the agent may do:</string>
@@ -1338,7 +1342,9 @@
     <string name="notification_channel_schedule_agent_changes">Schedules changed by agents</string>
     <string name="notification_channel_schedule_agent_changes_description">When an agent adds, changes or deletes a schedule without asking you</string>
     <string name="notification_channel_agent_browsing">Agent browsing</string>
-    <string name="notification_channel_agent_browsing_description">While an agent browses a page out of sight, in its hidden browser</string>
+    <string name="notification_channel_agent_browsing_description">While an agent browses a page out of sight, in its hidden browser, or opens one for you while you are away</string>
+    <string name="notification_channel_agent_messages">Agent messages</string>
+    <string name="notification_channel_agent_messages_description">What an agent tells you while it keeps working, when AndCode is in the background</string>
     <string name="notification_schedule_agent_created_title">An agent added a schedule: %1$s</string>
     <string name="notification_schedule_agent_changed_title">An agent changed a schedule: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">An agent deleted a schedule: %1$s</string>
@@ -1565,6 +1571,8 @@
     <string name="agent_browsing_view">View</string>
     <string name="agent_browsing_close">Close</string>
     <string name="agent_browsing_notification_text">In its hidden browser, out of sight. View shows you the page as it is.</string>
+    <string name="agent_browser_opened_notice">Agent opened %1$s for you</string>
+    <string name="agent_browser_opened_notification_text">The page opens when you return to the app. Tap to see it now.</string>
     <string name="setup_step_development_tools">Development tools</string>
     <string name="setup_development_tools_description">Install only the runtime by default, or include the complete development toolchain.</string>
     <string name="setup_required_tools_description">Linux, the selected agents, Git, and the support tools used by AndCode. These are always installed.</string>
@@ -1596,6 +1604,17 @@
     <string name="saved_prompts_name_invalid">Use letters, numbers, - or _</string>
     <string name="saved_prompts_name_taken">%1$s is already in use</string>
     <string name="saved_prompts_text_label">Prompt</string>
+    <string name="slash_saved_from_project">Project · %1$s</string>
+    <string name="saved_prompts_project_header">In %1$s</string>
+    <string name="saved_prompts_project_caption">Files in %1$s in this project. They are kept in the repository with the code, so commit them to share them.</string>
+    <string name="saved_prompts_project_empty">This project has no saved prompts yet. Copy one of yours into it to share it.</string>
+    <string name="saved_prompts_device_header">On this device</string>
+    <string name="saved_prompts_open_file">Open %1$s</string>
+    <string name="saved_prompts_copy_to_project">Copy to project</string>
+    <string name="saved_prompts_copied">Copied to %1$s. Commit it to share it.</string>
+    <string name="saved_prompts_copy_exists">%1$s already exists in this project.</string>
+    <string name="saved_prompts_copy_failed">Could not create %1$s in this project.</string>
+    <string name="saved_prompts_no_project">Open a project in a chat on this phone first: its prompts live in its folder.</string>
     <string name="chat_menu_more">More options</string>
     <string name="chat_menu_share">Share chat</string>
     <string name="chat_menu_copy_markdown">Copy as Markdown</string>
@@ -2016,6 +2035,7 @@
     <string name="restore_files_refused">Nothing was changed: restoring would overwrite %1$s, which the snapshots don’t keep. Move it aside and try again.</string>
     <string name="restore_files_refused_unknown">Nothing was changed: restoring would overwrite a file the snapshots don’t keep.</string>
     <string name="chat_menu_open_github">Open on GitHub</string>
+    <string name="chat_delete_confirm_body">This chat and the agent\'s own copy of it will be deleted. You\'ll have a few seconds to undo.</string>
     <string name="section_privacy_settings">Privacy</string>
     <string name="app_lock_row">Require unlock to open</string>
     <string name="app_lock_row_description">Ask for your fingerprint, face or screen lock when AndCode opens, or after it was in the background for more than 30 seconds.</string>
@@ -2052,6 +2072,7 @@
     <string name="run_settings_ultracode_description">Claude plans the work and runs it with several agents. More thorough, but slower and uses your limits faster. Applies from your next message; a slash command or skill sent next still uses the previous setting.</string>
     <string name="run_settings_worktree">Own worktree</string>
     <string name="run_settings_worktree_description">Starts this chat in a copy of the project on its own branch (andcode/…), so it never touches the files other chats work on. Deleting the chat removes the copy if nothing in it is uncommitted.</string>
+    <string name="run_settings_worktree_server_description">Starts this chat in a copy of the project on its own branch, made by the OpenCode server, which names and places it, so it never touches the files other chats work on. Deleting the chat removes the copy if nothing in it is uncommitted or unmerged.</string>
     <string name="chat_retry_attempt_of">Retrying automatically · attempt %1$d of %2$d</string>
     <string name="chat_retry_reason_rate_limited">The model provider is rate limiting this account.</string>
     <string name="chat_retry_reason_overloaded">The model is overloaded.</string>

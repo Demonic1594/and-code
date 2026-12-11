@@ -125,6 +125,10 @@
     <string name="notification_approval_title">需要批准</string>
     <string name="notification_question_title">需要回答</string>
     <string name="notification_question_body">智能体正在提问</string>
+    <string name="notification_question_answer">回答问题</string>
+    <string name="notification_question_answer_hint">请输入答案</string>
+    <string name="notification_question_answer_failed">无法发送您的回答。请重试或打开聊天窗口。</string>
+    <string name="notification_question_answer_not_option">请选择其中一个选项，或输入其编号。</string>
     <string name="notification_complete_title">运行已完成</string>
     <string name="notification_complete_body">聊天 %1$s 处于空闲状态</string>
     <string name="permission_chat_confirmation">此对话正在等待你的批准。请选择允许该智能体执行的操作：</string>
@@ -1255,7 +1259,9 @@
     <string name="notification_channel_schedule_agent_changes">智能体更改的计划</string>
     <string name="notification_channel_schedule_agent_changes_description">当智能体未经询问就添加、更改或删除计划时</string>
     <string name="notification_channel_agent_browsing">智能体浏览</string>
-    <string name="notification_channel_agent_browsing_description">智能体在隐藏的浏览器中浏览网页时</string>
+    <string name="notification_channel_agent_browsing_description">当一个智能体在你看不见的地方，通过其隐藏的浏览器浏览某个页面，或者在你离开时为你打开一个页面时</string>
+    <string name="notification_channel_agent_messages">智能体消息</string>
+    <string name="notification_channel_agent_messages_description">AndCode 在后台时，智能体在继续工作期间告诉你的内容</string>
     <string name="notification_schedule_agent_created_title">智能体添加了计划：%1$s</string>
     <string name="notification_schedule_agent_changed_title">智能体更改了计划：%1$s</string>
     <string name="notification_schedule_agent_deleted_title">智能体删除了计划：%1$s</string>
@@ -1500,6 +1506,8 @@
     <string name="agent_browsing_view">查看</string>
     <string name="agent_browsing_close">关闭</string>
     <string name="agent_browsing_notification_text">在隐藏的浏览器中进行，不占用你的屏幕。点“查看”即可看到当前页面。</string>
+    <string name="agent_browser_opened_notice">智能体已为你打开 %1$s</string>
+    <string name="agent_browser_opened_notification_text">返回应用时，该页面会自动打开。点击此处立即查看。</string>
     <string name="setup_step_development_tools">开发工具</string>
     <string name="setup_development_tools_description">默认只安装运行所需组件，也可以一并安装完整开发工具链。</string>
     <string name="setup_required_tools_description">Linux、所选智能体、Git 以及 AndCode 功能依赖的支持工具，将始终安装。</string>
@@ -1531,6 +1539,17 @@
     <string name="saved_prompts_name_invalid">请使用字母、数字、- 或 _</string>
     <string name="saved_prompts_name_taken">%1$s 已被占用</string>
     <string name="saved_prompts_text_label">提示词</string>
+    <string name="slash_saved_from_project">项目 · %1$s</string>
+    <string name="saved_prompts_project_header">在 %1$s 中</string>
+    <string name="saved_prompts_project_caption">此项目 %1$s 中的文件。它们与代码一起保存在仓库中，提交后即可共享。</string>
+    <string name="saved_prompts_project_empty">此项目还没有保存的提示词。将你的提示词复制进来即可共享。</string>
+    <string name="saved_prompts_device_header">此设备上</string>
+    <string name="saved_prompts_open_file">打开 %1$s</string>
+    <string name="saved_prompts_copy_to_project">复制到项目</string>
+    <string name="saved_prompts_copied">已复制到 %1$s。提交后即可共享。</string>
+    <string name="saved_prompts_copy_exists">此项目中已存在 %1$s。</string>
+    <string name="saved_prompts_copy_failed">无法在此项目中创建 %1$s。</string>
+    <string name="saved_prompts_no_project">请先在此手机上的聊天中打开一个项目：提示词保存在它的文件夹中。</string>
     <string name="chat_menu_more">更多选项</string>
     <string name="chat_menu_share">分享聊天</string>
     <string name="chat_menu_copy_markdown">复制为 Markdown</string>
@@ -1927,6 +1946,7 @@
     <string name="restore_files_refused">未做任何更改：恢复会覆盖快照不保存的 %1$s。请先将其移到别处，然后重试。</string>
     <string name="restore_files_refused_unknown">未做任何更改：恢复会覆盖一个快照不保存的文件。</string>
     <string name="chat_menu_open_github">在 GitHub 上打开</string>
+    <string name="chat_delete_confirm_body">此聊天及代理保存的副本都将被删除。你有几秒钟时间可以撤销。</string>
     <string name="tool_copy_block">复制 %1$s</string>
     <string name="section_privacy_settings">隐私</string>
     <string name="app_lock_row">打开时需要解锁</string>
@@ -1964,6 +1984,7 @@
     <string name="run_settings_ultracode_description">Claude 会规划工作，并用多个智能体来执行。更周密，但速度更慢，也会更快用完你的额度。从你的下一条普通消息开始生效；接下来发送的斜杠命令或技能仍使用之前的设置。</string>
     <string name="run_settings_worktree">独立工作树</string>
     <string name="run_settings_worktree_description">在项目副本的独立分支（andcode/…）上开始此聊天，因此不会改动其他聊天正在处理的文件。删除聊天时，如果副本中没有未提交的更改，副本也会一并删除。</string>
+    <string name="run_settings_worktree_server_description">在项目副本的独立分支上开始此聊天，副本由 OpenCode 服务器创建并决定名称和位置，因此不会改动其他聊天正在处理的文件。删除聊天时，如果副本中没有未提交或未合并的更改，副本也会一并删除。</string>
     <string name="chat_retry_attempt_of">正在自动重试 · 第 %1$d 次（共 %2$d 次）</string>
     <string name="chat_retry_reason_rate_limited">模型提供商正在对此账户限速。</string>
     <string name="chat_retry_reason_overloaded">模型过载。</string>

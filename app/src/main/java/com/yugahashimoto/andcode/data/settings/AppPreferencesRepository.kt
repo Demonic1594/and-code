@@ -47,6 +47,8 @@ data class AppPreferences(
     val codexFastMode: Boolean? = null,
     /** Claude Code ultracode: standing multi-agent workflows on models that support it. */
     val claudeUltracode: Boolean = false,
+    /** The thinking level last picked for each model, keyed `provider/model`; a missing model runs at its default. */
+    val thinkingLevelsByModel: Map<String, String> = emptyMap(),
     /** List-price estimates on the usage page; off also stops the weekly price-list fetch. */
     val estimateAtListPrices: Boolean = true,
     val sendBehavior: String = "interrupt",
@@ -127,6 +129,7 @@ class AppPreferencesRepository(
                 autoExpandReasoning = settings.autoExpandReasoning,
                 codexFastMode = settings.codexFastMode,
                 claudeUltracode = settings.claudeUltracode,
+                thinkingLevelsByModel = ThinkingLevelMemory.decode(settings.thinkingLevelsByModelJson),
                 estimateAtListPrices = settings.estimateAtListPrices,
                 sendBehavior = settings.sendBehavior,
                 enterToSend = settings.enterToSend,
@@ -384,6 +387,18 @@ class AppPreferencesRepository(
     fun setClaudeUltracode(enabled: Boolean) {
         settings.claudeUltracode = enabled
         mutableState.update { it.copy(claudeUltracode = enabled) }
+    }
+
+    /** Remembers [level] as [providerId]'s [modelId] thinking level; null forgets it, back to the model's default. */
+    fun setThinkingLevel(
+        providerId: String,
+        modelId: String,
+        level: String?,
+    ) {
+        val key = ThinkingLevelMemory.key(providerId, modelId)
+        val updated = ThinkingLevelMemory.with(mutableState.value.thinkingLevelsByModel, key, level)
+        settings.thinkingLevelsByModelJson = ThinkingLevelMemory.encode(updated)
+        mutableState.update { it.copy(thinkingLevelsByModel = updated) }
     }
 
     fun setEstimateAtListPrices(enabled: Boolean) {

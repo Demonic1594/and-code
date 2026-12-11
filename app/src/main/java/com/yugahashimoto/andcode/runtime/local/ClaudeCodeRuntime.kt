@@ -827,10 +827,8 @@ class ClaudeCodeRuntime(
             if (supportsForwardSubagentText(version())) add(FORWARD_SUBAGENT_TEXT)
             add("--permission-mode")
             add(permissionMode.cliValue)
-            permissionMode.allowedTools.takeIf(List<String>::isNotEmpty)?.let { tools ->
-                add("--allowedTools")
-                addAll(tools)
-            }
+            add("--allowedTools")
+            addAll(permissionMode.sessionAllowedTools)
             ClaudeModels.cliModel(model)?.let {
                 add("--model")
                 add(it)

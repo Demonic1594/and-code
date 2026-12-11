@@ -137,6 +137,10 @@
     <string name="notification_approval_title">Approbation requise</string>
     <string name="notification_question_title">Réponse requise</string>
     <string name="notification_question_body">L’agent pose une question</string>
+    <string name="notification_question_answer">Réponse</string>
+    <string name="notification_question_answer_hint">Saisissez votre réponse</string>
+    <string name="notification_question_answer_failed">Nous n\'avons pas pu envoyer votre réponse. Veuillez réessayer ou ouvrir la fenêtre de discussion.</string>
+    <string name="notification_question_answer_not_option">Choisissez l\'une des options ou saisissez son numéro.</string>
     <string name="notification_complete_title">Exécution terminée</string>
     <string name="notification_complete_body">Le chat %1$s est inactif</string>
     <string name="permission_chat_confirmation">Cette conversation attend votre approbation. Choisissez ce que l’agent peut faire :</string>
@@ -1288,7 +1292,9 @@
     <string name="notification_channel_schedule_agent_changes">Planifications modifiées par des agents</string>
     <string name="notification_channel_schedule_agent_changes_description">Quand un agent ajoute, modifie ou supprime une planification sans vous demander</string>
     <string name="notification_channel_agent_browsing">Navigation de l\'agent</string>
-    <string name="notification_channel_agent_browsing_description">Pendant qu\'un agent parcourt une page hors de vue, dans son navigateur masqué</string>
+    <string name="notification_channel_agent_browsing_description">Lorsqu\'un agent consulte une page hors de votre champ de vision, dans son navigateur masqué, ou qu\'il en ouvre une pour vous pendant que vous êtes absent</string>
+    <string name="notification_channel_agent_messages">Messages de l\'agent</string>
+    <string name="notification_channel_agent_messages_description">Ce qu\'un agent vous indique pendant qu\'il continue de travailler, lorsque AndCode est en arrière-plan</string>
     <string name="notification_schedule_agent_created_title">Un agent a ajouté une planification : %1$s</string>
     <string name="notification_schedule_agent_changed_title">Un agent a modifié une planification : %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Un agent a supprimé une planification : %1$s</string>
@@ -1539,6 +1545,8 @@
     <string name="agent_browsing_view">Voir</string>
     <string name="agent_browsing_close">Fermer</string>
     <string name="agent_browsing_notification_text">Dans son navigateur masqué, hors de vue. Voir vous montre la page telle quelle.</string>
+    <string name="agent_browser_opened_notice">L\'agent a ouvert le site %1$s pour vous</string>
+    <string name="agent_browser_opened_notification_text">La page s\'ouvre lorsque vous revenez dans l\'application. Appuyez ici pour la consulter dès maintenant.</string>
     <string name="setup_step_development_tools">Outils de développement</string>
     <string name="setup_development_tools_description">Installe uniquement le nécessaire par défaut, ou incluez la chaîne complète d’outils.</string>
     <string name="setup_required_tools_description">Linux, les agents sélectionnés, Git et les outils requis par AndCode. Ils sont toujours installés.</string>
@@ -1570,6 +1578,17 @@
     <string name="saved_prompts_name_invalid">Utilisez des lettres, des chiffres, - ou _</string>
     <string name="saved_prompts_name_taken">%1$s est déjà utilisé</string>
     <string name="saved_prompts_text_label">Invite</string>
+    <string name="slash_saved_from_project">Projet · %1$s</string>
+    <string name="saved_prompts_project_header">Dans %1$s</string>
+    <string name="saved_prompts_project_caption">Fichiers de %1$s dans ce projet. Ils sont conservés dans le dépôt avec le code : faites un commit pour les partager.</string>
+    <string name="saved_prompts_project_empty">Ce projet n\'a pas encore de prompts enregistrés. Copiez-y l\'un des vôtres pour le partager.</string>
+    <string name="saved_prompts_device_header">Sur cet appareil</string>
+    <string name="saved_prompts_open_file">Ouvrir %1$s</string>
+    <string name="saved_prompts_copy_to_project">Copier dans le projet</string>
+    <string name="saved_prompts_copied">Copié dans %1$s. Faites un commit pour le partager.</string>
+    <string name="saved_prompts_copy_exists">%1$s existe déjà dans ce projet.</string>
+    <string name="saved_prompts_copy_failed">Impossible de créer %1$s dans ce projet.</string>
+    <string name="saved_prompts_no_project">Ouvrez d\'abord un projet dans un chat sur ce téléphone : ses prompts se trouvent dans son dossier.</string>
     <string name="chat_menu_more">Plus d’options</string>
     <string name="chat_menu_share">Partager la discussion</string>
     <string name="chat_menu_copy_markdown">Copier en Markdown</string>
@@ -2000,6 +2019,7 @@
     <string name="restore_files_refused">Rien n’a été modifié : la restauration écraserait %1$s, que les instantanés ne conservent pas. Déplacez-le puis réessayez.</string>
     <string name="restore_files_refused_unknown">Rien n’a été modifié : la restauration écraserait un fichier que les instantanés ne conservent pas.</string>
     <string name="chat_menu_open_github">Ouvrir sur GitHub</string>
+    <string name="chat_delete_confirm_body">Cette discussion et la copie conservée par l\'agent seront supprimées. Vous aurez quelques secondes pour annuler.</string>
     <string name="section_privacy_settings">Confidentialité</string>
     <string name="app_lock_row">Exiger le déverrouillage à l\'ouverture</string>
     <string name="app_lock_row_description">Demande votre empreinte, votre visage ou le verrouillage de l\'écran à l\'ouverture d\'AndCode, ou après plus de 30 secondes en arrière-plan.</string>
@@ -2036,6 +2056,7 @@
     <string name="run_settings_ultracode_description">Claude planifie le travail et l\'exécute avec plusieurs agents. Plus rigoureux, mais plus lent, et vos limites s\'épuisent plus vite. S\'applique dès votre prochain message ; une commande slash ou une compétence envoyée ensuite garde l\'ancien réglage.</string>
     <string name="run_settings_worktree">Worktree dédié</string>
     <string name="run_settings_worktree_description">Démarre ce chat dans une copie du projet, sur sa propre branche (andcode/…), pour qu\'il ne touche jamais aux fichiers des autres chats. Supprimer le chat supprime la copie si elle ne contient rien de non commité.</string>
+    <string name="run_settings_worktree_server_description">Démarre ce chat dans une copie du projet, sur sa propre branche, créée par le serveur OpenCode qui choisit son nom et son emplacement, pour qu\'il ne touche jamais aux fichiers des autres chats. Supprimer le chat supprime la copie si elle ne contient rien de non commité ni de non fusionné.</string>
     <string name="chat_retry_attempt_of">Nouvelle tentative automatique · tentative %1$d sur %2$d</string>
     <string name="chat_retry_reason_rate_limited">Le fournisseur du modèle limite le débit de ce compte.</string>
     <string name="chat_retry_reason_overloaded">Le modèle est surchargé.</string>
