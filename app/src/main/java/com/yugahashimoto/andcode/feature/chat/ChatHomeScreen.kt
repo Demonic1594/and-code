@@ -386,9 +386,25 @@ fun ChatHomeScreen(
     var renaming by remember { mutableStateOf<Pair<String, String>?>(null) }
     // Scanned only while the menu or the sheet is open, not on every streamed token.
     val supervised = LocalSupervisedProcesses.current
+    // The window the composer's ring and the Tools panel's bar measure against: the agent's own
+    // report when it gives one, else the model's listed limit.
+    val contextLimit =
+        state.contextWindow.takeIf { it > 0L }
+            ?: providers
+                .firstOrNull { it.id == selectedProviderId }
+                ?.models
+                ?.get(selectedModelId)
+                ?.limit
+                ?.context ?: 0L
     val artifacts =
         remember(shownMessages, supervised, showChatMenu || showArtifacts) {
             if (showChatMenu || showArtifacts) withSupervised(collectArtifacts(shownMessages), supervised) else emptyList()
+        }
+    // The Tools panel counts them once as it opens: it stays open while a turn streams, and the
+    // menu's rule holds there too, no scan per token.
+    val panelArtifactCount =
+        remember(showSidePanel, state.sessionId, supervised) {
+            if (showSidePanel) withSupervised(collectArtifacts(shownMessages), supervised).size else 0
         }
     val haptics = rememberHaptics()
     val sendGate = LocalSendGate.current
@@ -600,6 +616,7 @@ fun ChatHomeScreen(
         if (showSidePanel) {
             sessionToolsActions.onRefreshPreviewAvailability()
             sessionToolsActions.onRefreshProjectActions()
+            sessionToolsActions.onRefreshGit()
         }
     }
 
@@ -1196,12 +1213,7 @@ fun ChatHomeScreen(
                         forcesQueue = forcesQueue,
                         enterToSend = enterToSend,
                         contextTokensUsed = state.contextTokensUsed,
-                        contextLimit =
-                            state.contextWindow.takeIf { it > 0L }
-                                ?: providers
-                                    .firstOrNull { it.id == selectedProviderId }
-                                    ?.models?.get(selectedModelId)
-                                    ?.limit?.context ?: 0L,
+                        contextLimit = contextLimit,
                         tokensPerSecond = state.connectionQuality?.tokensPerSecond ?: 0.0,
                         onOpenContextBreakdown = contextActions.onOpen.takeIf { state.contextBreakdownAvailable },
                         showSlashCommands = showSlashCommands,
@@ -1304,9 +1316,22 @@ fun ChatHomeScreen(
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             SessionToolsPanel(
-                state = sessionTools.copy(usage = state.sessionUsage),
+                state =
+                    sessionTools.copy(
+                        usage = state.sessionUsage,
+                        processes = supervised,
+                        context = SessionContextFill.of(state.contextTokensUsed, contextLimit),
+                        artifactCount = panelArtifactCount,
+                    ),
                 actions = sessionToolsActions,
                 onClose = { showSidePanel = false },
+                chatActions =
+                    SessionToolsChatActions(
+                        onOpenContextBreakdown = contextActions.onOpen.takeIf { state.contextBreakdownAvailable },
+                        // Like the context sheet: only where the agent compacts on request, and not mid-turn.
+                        onCompact = contextActions.onCompact.takeIf { state.compactAvailable && !state.isRunning },
+                        onOpenArtifacts = { showArtifacts = true },
+                    ),
             )
         }
     }
