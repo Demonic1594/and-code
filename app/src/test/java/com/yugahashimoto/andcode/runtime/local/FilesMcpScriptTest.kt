@@ -462,6 +462,8 @@ class FilesMcpScriptTest {
                 "files_apply_patch",
                 "files_structural_replace",
                 "files_rename_symbol",
+                "files_read_symbol",
+                "files_read_slices",
             ),
             names,
         )

@@ -36,6 +36,9 @@ runner, which runs project code, and the editing tools, which write files:
   text, an ast-grep rewrite and a rename across files, from
   andcode-files-edit.py beside this script. Each writes all of its files or
   none and returns the diff; the rewrite and the rename preview by default.
+- ``files_read_symbol`` and ``files_read_slices``: read just a definition
+  (with its doc comment and the imports it uses) or several line ranges in
+  one call, from andcode-files-read.py beside this script.
 
 The guest image ships ripgrep, fd and universal-ctags, and setup adds tgrep when
 its download works. Every tool still works without them (ast-grep aside),
@@ -1767,11 +1770,13 @@ HANDLERS = {
 
 # Tool modules beside this script, each loaded when it is there: the call graph, then the test
 # runner, which asks the call graph for the tests that reach changed code, then the editing tools,
-# whose rename uses the call graph too.
+# whose rename uses the call graph too, then targeted reading, which takes each definition's
+# extent from the call graph's per-file models.
 TOOL_MODULES = (
     ("andcode-files-graph.py", "andcode_files_graph"),
     ("andcode-files-tests.py", "andcode_files_tests"),
     ("andcode-files-edit.py", "andcode_files_edit"),
+    ("andcode-files-read.py", "andcode_files_read"),
 )
 MODULES = {}
 
