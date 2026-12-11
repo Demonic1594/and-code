@@ -405,6 +405,7 @@ fun AndCodeApp(
                         draftRepo = DraftRepository(context.applicationContext),
                         monitorConnectionQuality = true,
                         resolvedPermissionFlow = app.activityRepository.resolvedPermissions,
+                        resolvedQuestionFlow = app.activityRepository.resolvedQuestions,
                         pullRequestStatuses = app.pullRequestStatusRepository,
                         monitorStalls = true,
                         // Every activity event updates this state, so only real transitions of the
