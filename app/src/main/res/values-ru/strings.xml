@@ -142,6 +142,10 @@
     <string name="notification_approval_title">Требуется подтверждение</string>
     <string name="notification_question_title">Требуется ответ</string>
     <string name="notification_question_body">Агент задаёт вопрос</string>
+    <string name="notification_question_answer">Ответ</string>
+    <string name="notification_question_answer_hint">Введите свой ответ</string>
+    <string name="notification_question_answer_failed">Не удалось отправить ваш ответ. Попробуйте ещё раз или откройте чат.</string>
+    <string name="notification_question_answer_not_option">Выберите один из вариантов или введите его номер.</string>
     <string name="notification_complete_title">Выполнение завершено</string>
     <string name="notification_complete_body">Чат %1$s бездействует</string>
     <string name="permission_chat_confirmation">Этот чат ожидает вашего подтверждения. Выберите, что разрешено агенту:</string>

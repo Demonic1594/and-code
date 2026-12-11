@@ -72,6 +72,8 @@ class ChatViewModel(
      */
     private val monitorConnectionQuality: Boolean = false,
     private val resolvedPermissionFlow: Flow<String>? = null,
+    /** Questions answered from their notification, whose cards the chat drops. */
+    private val resolvedQuestionFlow: Flow<String>? = null,
     /** Absent in tests and previews, where the pull request badges stay unresolved. */
     private val pullRequestStatuses: PullRequestStatusRepository? = null,
     /**
@@ -364,6 +366,8 @@ class ChatViewModel(
         // A permission answered from the notification (or the activity screen) never comes back
         // as an event, so without this the chat keeps showing a card for a settled request.
         resolvedPermissionFlow?.let(permissions::followResolvedElsewhere)
+        // Nor does a question answered from its notification.
+        resolvedQuestionFlow?.let(questions::followResolvedElsewhere)
         if (backend != null) {
             // The project's own saved prompts follow the folder the chat works in. They are read
             // only once the backend answers, so opening a chat never starts a runtime just for them.
