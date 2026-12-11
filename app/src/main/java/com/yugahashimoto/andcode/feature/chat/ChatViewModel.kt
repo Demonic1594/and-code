@@ -342,6 +342,20 @@ class ChatViewModel(
         // as an event, so without this the chat keeps showing a card for a settled request.
         resolvedPermissionFlow?.let(permissions::followResolvedElsewhere)
         if (backend != null) {
+            // The project's own saved prompts follow the folder the chat works in. They are read
+            // only once the backend answers, so opening a chat never starts a runtime just for them.
+            viewModelScope.launch {
+                uiState
+                    .map { (it.sessionDirectory ?: it.selectedWorkspacePath) to it.isConnected }
+                    .distinctUntilChanged()
+                    .collectLatest { (directory, connected) ->
+                        if (directory == null) {
+                            _uiState.update { it.copy(repoPrompts = emptyList()) }
+                        } else if (connected) {
+                            loadRepoPrompts(backend, directory)
+                        }
+                    }
+            }
             // The open chat's held prompts, for the queue above the composer: the queue itself is shared by
             // every chat this view model has shown.
             heldPrompts.followOpenChat { (backend as? RuntimeTarget)?.capabilities?.forcesQueue != true }
@@ -479,6 +493,7 @@ class ChatViewModel(
      */
     fun refreshSlashCatalog() {
         val currentBackend = backend ?: return
+        refreshRepoPrompts()
         viewModelScope.launch {
             runCatching { currentBackend.commands() }
                 .onSuccess { commands ->
@@ -492,6 +507,30 @@ class ChatViewModel(
                         _uiState.update { it.copy(slashSkills = skills) }
                     }
                 }
+        }
+    }
+
+    private var repoPromptsRefresh: Job? = null
+
+    /**
+     * Reads the open project's saved prompts again, for when a file was just added there (the
+     * settings screen's copy to the project) or the slash catalog is refreshed.
+     */
+    fun refreshRepoPrompts() {
+        val currentBackend = backend ?: return
+        val directory = _uiState.value.let { it.sessionDirectory ?: it.selectedWorkspacePath } ?: return
+        repoPromptsRefresh?.cancel()
+        repoPromptsRefresh = viewModelScope.launch { loadRepoPrompts(currentBackend, directory) }
+    }
+
+    private suspend fun loadRepoPrompts(
+        currentBackend: OpenCodeBackend,
+        directory: String,
+    ) {
+        val prompts = ChatRepoPrompts.load(currentBackend, directory)
+        // The chat may have moved to another folder while the files were read.
+        _uiState.update { state ->
+            if ((state.sessionDirectory ?: state.selectedWorkspacePath) == directory) state.copy(repoPrompts = prompts) else state
         }
     }
 
