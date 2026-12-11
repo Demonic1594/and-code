@@ -72,12 +72,8 @@ class WatchNotifications(
                 AutopilotState.FIXING -> R.string.notification_autopilot_waiting_title
                 else -> R.string.notification_autopilot_blocked_title
             }
-        val body =
-            if (run.state == AutopilotState.FIXING) {
-                text.getString(R.string.notification_autopilot_waiting_text)
-            } else {
-                run.note ?: run.lastEvent.orEmpty()
-            }
+        // The run's note is English text for the agent; the user gets a line in their language.
+        val body = text.getString(autopilotBodyRes(run))
         val builder =
             NotificationCompat.Builder(context, CHANNEL.id)
                 .setSmallIcon(R.drawable.ic_notification)
@@ -167,6 +163,22 @@ class WatchNotifications(
                         WatchKind.URL -> R.string.notification_watch_body_url
                         WatchKind.FILE -> R.string.notification_watch_body_file
                         WatchKind.PROCESS -> R.string.notification_watch_body_process
+                    }
+            }
+
+        /** What an autopilot notification says, by where the run stands and why it needs the user. */
+        internal fun autopilotBodyRes(run: AutopilotRun): Int =
+            when (run.state) {
+                AutopilotState.GREEN -> R.string.notification_autopilot_body_green
+                AutopilotState.FIXING -> R.string.notification_autopilot_waiting_text
+                else ->
+                    when (run.block) {
+                        AutopilotBlock.AGENT -> R.string.notification_autopilot_body_agent
+                        AutopilotBlock.OUT_OF_FIXES -> R.string.notification_autopilot_body_out_of_fixes
+                        AutopilotBlock.OUT_OF_TIME -> R.string.notification_autopilot_body_out_of_time
+                        AutopilotBlock.NO_FIX -> R.string.notification_autopilot_body_no_fix
+                        AutopilotBlock.CHAT_UNREACHABLE -> R.string.notification_autopilot_body_chat
+                        AutopilotBlock.CHECKS_LOST, null -> R.string.notification_autopilot_body_checks_lost
                     }
             }
 

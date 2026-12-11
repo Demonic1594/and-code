@@ -1334,6 +1334,13 @@
     <string name="notification_autopilot_blocked_title">PR #%1$s（%2$s）に対応が必要です</string>
     <string name="notification_autopilot_waiting_title">AndCode を開くと PR #%1$s（%2$s）の修正を続けられます</string>
     <string name="notification_autopilot_waiting_text">チェックが失敗しました。AndCode を開くまでエージェントは修正を始められません。</string>
+    <string name="notification_autopilot_body_green">すべてのチェックに通りました。AndCodeはマージしていないので、レビューできます。</string>
+    <string name="notification_autopilot_body_agent">エージェントはあなたの対応なしでは先に進めないと言っています。理由はチャットで確認できます。</string>
+    <string name="notification_autopilot_body_out_of_fixes">許可された回数の修正をすべて行っても、チェックがまだ失敗しています。</string>
+    <string name="notification_autopilot_body_out_of_time">チェックが通る前に制限時間が過ぎました。</string>
+    <string name="notification_autopilot_body_no_fix">エージェントは失敗したチェックの修正をプッシュせずに止まりました。</string>
+    <string name="notification_autopilot_body_chat">修正を始めるためにチャットに接続できませんでした。</string>
+    <string name="notification_autopilot_body_checks_lost">AndCodeはこのプルリクエストを確認できなくなりました。</string>
     <string name="notification_schedule_agent_created_title">エージェントがスケジュールを追加しました: %1$s</string>
     <string name="notification_schedule_agent_changed_title">エージェントがスケジュールを変更しました: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">エージェントがスケジュールを削除しました: %1$s</string>

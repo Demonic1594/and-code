@@ -1329,6 +1329,13 @@
     <string name="notification_autopilot_blocked_title">PR #%1$s в %2$s требует вашего внимания</string>
     <string name="notification_autopilot_waiting_title">Откройте AndCode, чтобы продолжить исправление PR #%1$s в %2$s</string>
     <string name="notification_autopilot_waiting_text">Проверки не прошли, и агент не сможет начать исправление, пока AndCode не открыт.</string>
+    <string name="notification_autopilot_body_green">Все проверки пройдены. AndCode не выполнил слияние, так что запрос готов к вашей проверке.</string>
+    <string name="notification_autopilot_body_agent">Агент сообщает, что не может продолжить без вас. Откройте чат, чтобы узнать почему.</string>
+    <string name="notification_autopilot_body_out_of_fixes">Проверки всё ещё не проходят после всех разрешённых агенту исправлений.</string>
+    <string name="notification_autopilot_body_out_of_time">Время истекло до того, как проверки прошли.</string>
+    <string name="notification_autopilot_body_no_fix">Агент остановился, не отправив исправление для упавших проверок.</string>
+    <string name="notification_autopilot_body_chat">AndCode не смог связаться с чатом, чтобы начать исправление.</string>
+    <string name="notification_autopilot_body_checks_lost">AndCode больше не может проверять этот запрос на слияние.</string>
     <string name="notification_schedule_agent_created_title">Агент добавил расписание: %1$s</string>
     <string name="notification_schedule_agent_changed_title">Агент изменил расписание: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Агент удалил расписание: %1$s</string>
