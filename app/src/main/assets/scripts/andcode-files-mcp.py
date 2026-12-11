@@ -1159,16 +1159,13 @@ HANDLERS = {
 }
 
 
-# Optional tool modules beside this script: (file, module name). Each has register(globals()) -> (tools, handlers).
-EXTRA_TOOL_MODULES = (
-    ("andcode-files-graph.py", "andcode_files_graph"),  # call graph, impact, implementations
-    ("andcode-files-git.py", "andcode_files_git"),  # compact git diff, history and blame
-)
+TOOL_MODULES = (("andcode-files-graph.py", "andcode_files_graph"), ("andcode-files-git.py", "andcode_files_git"))
+MODULES = {}
 
 
-def _load_extra_tools():
-    """Adds the tools of each module in EXTRA_TOOL_MODULES that is installed beside this script."""
-    for file_name, module_name in EXTRA_TOOL_MODULES:
+def _load_tool_modules():
+    """Adds the tools of each module in TOOL_MODULES that is installed beside this script."""
+    for file_name, module_name in TOOL_MODULES:
         module_path = Path(__file__).with_name(file_name)
         if not module_path.is_file():
             continue
@@ -1181,12 +1178,13 @@ def _load_extra_tools():
             spec.loader.exec_module(module)
         finally:
             sys.dont_write_bytecode = writes_bytecode
+        MODULES[module_name] = module
         tools, handlers = module.register(globals())
         TOOLS.extend(tools)
         HANDLERS.update(handlers)
 
 
-_load_extra_tools()
+_load_tool_modules()
 
 
 def respond(obj):
