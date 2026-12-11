@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
 /** The git worktree one chat works in: its folder, and the branch checked out there. */
@@ -40,7 +41,10 @@ enum class ChatWorktreeRemoval {
  * The layout follows Claude Code's own `--worktree` (`.claude/worktrees/<name>` on a
  * `worktree-<name>` branch): inside the repository, so the chat's folder sits under its project and
  * lists with it, and hidden from the main checkout through `.git/info/exclude`, so nothing tracked
- * changes. Pure functions only, so the lists and labels can recognise a worktree chat by its folder.
+ * changes. Pure functions of the path, so the lists and labels can recognise a worktree chat by its
+ * folder, with one exception: a remote OpenCode server makes a chat's worktree through its own API
+ * and puts it where it likes, outside the project ([rememberServerWorktree]), so those folders are
+ * recognised from a record of what the server reported instead.
  */
 object ChatWorktreePaths {
     /** The folder under a repository's root that holds the chats' worktrees. */
@@ -55,11 +59,49 @@ object ChatWorktreePaths {
     private const val SUFFIX_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
     private val nonSlugCharacters = Regex("[^a-z0-9]+")
 
+    /** Worktree folder on a remote server to its project's folder there; see [rememberServerWorktree]. */
+    private val serverWorktrees = ConcurrentHashMap<String, String>()
+
     /**
      * The project whose chat worktree [path] is, or null when [path] is not one: exactly one folder
-     * directly under the project's [FOLDER].
+     * directly under the project's [FOLDER], or a worktree a server reported
+     * ([rememberServerWorktree]).
      */
-    fun projectOf(path: String): String? {
+    fun projectOf(path: String): String? = layoutProjectOf(path) ?: serverProjectOf(path)
+
+    /**
+     * Records that the remote server's [path] is a worktree it made of [project], from the
+     * worktree it just made for a chat or the list it keeps of them. Kept for the life of the
+     * process, keyed by folder alone: two servers giving the very same folder to different projects
+     * is not a case worth a key per server.
+     */
+    fun rememberServerWorktree(
+        path: String,
+        project: String,
+    ) {
+        if (path.isBlank() || project.isBlank()) return
+        val folder = WorkspaceFolders.normalize(path)
+        val root = WorkspaceFolders.normalize(project)
+        if (folder == root) return
+        serverWorktrees[folder] = root
+    }
+
+    /** The project of [path] when it is a worktree a server made ([rememberServerWorktree]); null otherwise. */
+    fun serverProjectOf(path: String): String? = serverWorktrees[WorkspaceFolders.normalize(path)]
+
+    /** Forgets [path] as a server's worktree, once it is gone. */
+    fun forgetServerWorktree(path: String) {
+        serverWorktrees.remove(WorkspaceFolders.normalize(path))
+    }
+
+    /** For tests: forgets every server worktree. */
+    internal fun clearServerWorktrees() = serverWorktrees.clear()
+
+    /**
+     * The project whose chat worktree [path] is by the app's own layout alone: what [ChatWorktrees]
+     * made on this device, the only ones it may ever touch.
+     */
+    fun layoutProjectOf(path: String): String? {
         val normalized = WorkspaceFolders.normalize(path)
         val marker = "/$FOLDER/"
         val index = normalized.lastIndexOf(marker)
@@ -99,8 +141,29 @@ object ChatWorktreePaths {
 }
 
 /**
+ * What a new chat's "own worktree" switch needs from wherever its worktree is made: on this device
+ * with git ([ChatWorktrees]), or on a remote OpenCode server through its worktree API
+ * ([ServerChatWorktrees]).
+ */
+interface ChatWorktreeMaker {
+    /** True when the server picks the folder and branch, so the switch describes it that way. */
+    val onServer: Boolean
+        get() = false
+
+    /** Whether a chat starting in [directory] can have its own worktree there. */
+    suspend fun isRepository(directory: String): Boolean
+
+    /** Makes the worktree of the project [directory] is in, named after [slug] where it can be. */
+    suspend fun create(
+        directory: String,
+        slug: String,
+    ): Result<ChatWorktree>
+}
+
+/**
  * Makes and removes chat worktrees with git, run through the on-device runtime's shell like
- * [WorkspaceShell]. Remote runtimes have no such shell, so a chat there cannot ask for one.
+ * [WorkspaceShell]. Remote runtimes have no such shell; a chat on a remote OpenCode server gets
+ * its worktree from the server instead ([ServerChatWorktrees]).
  *
  * [run] executes one shell command (`/bin/sh`) with a timeout; it is blocking and is always called
  * on IO.
@@ -108,12 +171,12 @@ object ChatWorktreePaths {
 class ChatWorktrees(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val run: (command: String, timeoutSeconds: Long) -> LocalRuntimeCommandResult,
-) {
+) : ChatWorktreeMaker {
     /**
      * Whether [directory] is in a git repository with at least one commit: a worktree branches from
      * a commit, so a repository with none cannot have one yet.
      */
-    suspend fun isRepository(directory: String): Boolean =
+    override suspend fun isRepository(directory: String): Boolean =
         withContext(ioDispatcher) {
             runCatching { run("git -C ${quote(directory)} rev-parse --verify -q HEAD", CHECK_TIMEOUT_SECONDS) }
                 .getOrNull()
@@ -130,7 +193,7 @@ class ChatWorktrees(
      * (Claude Code's file, same meaning: `.env` and the like) are copied in, since a fresh checkout
      * has none and the project may not build without them.
      */
-    suspend fun create(
+    override suspend fun create(
         directory: String,
         slug: String,
     ): Result<ChatWorktree> =
@@ -158,7 +221,7 @@ class ChatWorktrees(
      * to refuse the chat the worktree git has already made.
      */
     private fun copyIncludedFiles(path: String) {
-        val root = ChatWorktreePaths.projectOf(path) ?: return
+        val root = ChatWorktreePaths.layoutProjectOf(path) ?: return
         runCatching { run(includeScript(root, path), INCLUDE_TIMEOUT_SECONDS) }
     }
 
@@ -167,11 +230,11 @@ class ChatWorktrees(
      * cleans up a worktree session that made no changes. Attachments the app copied in for the
      * agent do not count as changes; they go with the folder. Its branch is deleted only when merged
      * (`git branch -d`), so commits nobody merged stay reachable. Anything that is not a chat
-     * worktree of the app's ([ChatWorktreePaths.projectOf]) is never touched, and neither is one
+     * worktree of the app's ([ChatWorktreePaths.layoutProjectOf]) is never touched, and neither is one
      * whose repository turns out to be somewhere else.
      */
     suspend fun removeIfClean(path: String): ChatWorktreeRemoval {
-        val project = ChatWorktreePaths.projectOf(path) ?: return ChatWorktreeRemoval.NOT_REMOVED
+        val project = ChatWorktreePaths.layoutProjectOf(path) ?: return ChatWorktreeRemoval.NOT_REMOVED
         return withContext(ioDispatcher) {
             val result =
                 runCatching { run(removeScript(WorkspaceFolders.normalize(path), project), REMOVE_TIMEOUT_SECONDS) }
@@ -199,7 +262,7 @@ class ChatWorktrees(
         path: String,
         chatsOfOwner: suspend () -> List<OpenCodeSession>,
     ): ChatWorktreeRemoval {
-        if (ChatWorktreePaths.projectOf(path) == null) return ChatWorktreeRemoval.NOT_REMOVED
+        if (ChatWorktreePaths.layoutProjectOf(path) == null) return ChatWorktreeRemoval.NOT_REMOVED
         val chats =
             runCatching { chatsOfOwner() }
                 .onFailure { if (it is CancellationException) throw it }
