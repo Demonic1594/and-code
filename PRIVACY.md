@@ -108,6 +108,8 @@ any page you open would; AndCode does not relay them.
   server cannot change it). Password fields are redacted and password managers are blocked during UI
   snapshots. The files server (`and-code-files`) only reads files inside the runtime to find, search
   and check them for the agent; it does not talk to the AndCode app or send anything off the device.
+  Its editing tools also write to the project the agent works in when the agent asks: they change,
+  create, delete and rename files there, and never outside that project or in an agent's settings.
   At an agent's request its test runner also runs the project's own test command (for example
   Gradle, pytest, Jest or cargo), which can fetch dependencies from the internet as it would in a
   terminal, and keeps the output of the last 10 runs in `~/.cache/andcode/tests` inside the runtime.
