@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.feature.androidcontrol
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ClipData
@@ -128,6 +129,21 @@ interface AndroidControlExecutor {
     fun adbScreenshot(outputGuestPath: String): String
 
     fun adbInstallApk(apkGuestPath: String): String
+
+    /**
+     * Runs `adb -s <device> [adbArgs]` with its output written to [outputGuestPath] (a `/workspace`
+     * path) and returns its exit code, 124 on timeout. Backs [AdbDevTools], which builds [adbArgs]
+     * from checked values only.
+     */
+    fun adbToFile(
+        adbArgs: String,
+        outputGuestPath: String,
+        timeoutSeconds: Long,
+    ): Int = error("ADB tools are unavailable")
+
+    fun isKeyguardLocked(): Boolean = false
+
+    fun ownPackageName(): String? = null
 }
 
 /**
@@ -399,6 +415,21 @@ class AppAndroidControlExecutor(
             "was updated during this install."
     }
 
+    override fun adbToFile(
+        adbArgs: String,
+        outputGuestPath: String,
+        timeoutSeconds: Long,
+    ): Int {
+        val target = requireConnectedAdbTarget()
+        val command = "mkdir -p \"\$(dirname '$outputGuestPath')\" && adb -s '$target' $adbArgs > '$outputGuestPath' 2>&1"
+        return runAdbCommand(target, command, timeoutSeconds).exitCode
+    }
+
+    override fun isKeyguardLocked(): Boolean =
+        (context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
+
+    override fun ownPackageName(): String = context.packageName
+
     private fun requireAccessibilityService(): AndCodeAccessibilityService =
         AndCodeAccessibilityService.currentInstance()
             ?: error("AndCode Accessibility Service is not enabled. Enable it in Android Settings -> Accessibility.")
@@ -481,8 +512,10 @@ class AndroidControlBridge(
     private val pollIntervalMillis: Long = POLL_INTERVAL_MILLIS,
     private val staleAfterMillis: Long = STALE_AFTER_MILLIS,
     private val clock: () -> Long = System::currentTimeMillis,
+    sleep: (Long) -> Unit = Thread::sleep,
 ) {
     val bridgeDir: File = File(workspaceDir, BRIDGE_RELATIVE_PATH)
+    private val adbDevTools = AdbDevTools(workspaceDir, executor, clock, sleep)
 
     suspend fun run(active: Flow<Boolean>) {
         active.pollWhileActive(pollIntervalMillis) { runCatching { pollOnce() } }
@@ -551,6 +584,7 @@ class AndroidControlBridge(
             ?: executeUiOp(op, args)
             ?: executeNotificationOp(op, args)
             ?: executeAdbOp(op, args, now)
+            ?: adbDevTools.execute(op, args)
             ?: throw IllegalArgumentException("unknown operation: $op")
     }
 
