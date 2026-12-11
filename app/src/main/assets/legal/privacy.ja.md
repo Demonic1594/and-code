@@ -97,6 +97,9 @@ AndCodeに接続するAIサービス、MCPサーバー、GitHub、または任�
 - **`cloudflared`**（開発サーバーの共有に使うツール。§12を参照）: AndCodeのHTTPクライアントが、GitHubのAPIへ
   `cloudflare/cloudflared`の最新リリースを問い合わせ、端末用のアセットをダウンロードし、GitHubが報告する
   SHA-256ダイジェストと照合します。
+- **`ast-grep`**（ファイルサーバーが使うコード検索ツール。開発ツールと一緒にインストールされます）: 端末内サンドボックス内の
+  `npm`が、アプリに固定されたバージョンの`@ast-grep/cli`とそのプラットフォーム用パッケージを、npmレジストリ
+  （`registry.npmjs.org`）からダウンロードします。
 
 送信される内容: 認証なしのHTTPSリクエストです。AndCode自身のHTTPクライアントが行う問い合わせとCodexのダウンロードには
 `User-Agent: AndCode`が付き、OpenCode、Antigravity、`cloudflared`のダウンロードにはHTTPライブラリ既定の`User-Agent`が使われ、

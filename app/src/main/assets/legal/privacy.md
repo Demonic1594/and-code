@@ -264,6 +264,9 @@ of it:
 - **`cloudflared`** (the tool behind sharing a dev server, §12): AndCode's HTTP client asks GitHub's
   API for the latest release of `cloudflare/cloudflared` and downloads the asset for your device,
   checked against the SHA-256 digest GitHub reports.
+- **`ast-grep`** (the code search tool behind the files server, installed with the development
+  tools): `npm` inside the on-device sandbox downloads the version of `@ast-grep/cli` pinned in the
+  app, and its platform package, from the npm registry (`registry.npmjs.org`).
 
 What is sent: unauthenticated HTTPS requests. The lookups AndCode's own HTTP client makes, and the
 Codex download, carry `User-Agent: AndCode`; the OpenCode, Antigravity and `cloudflared` downloads
