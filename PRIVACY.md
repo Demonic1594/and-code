@@ -119,6 +119,9 @@ any page you open would; AndCode does not relay them.
   At an agent's request its test runner also runs the project's own test command (for example
   Gradle, pytest, Jest or cargo), which can fetch dependencies from the internet as it would in a
   terminal, and keeps the output of the last 10 runs in `~/.cache/andcode/tests` inside the runtime.
+  cache folder and stops when the files server stops. Before each indexed search it writes a small
+  hidden marker file (`.andcode-index-sync-…`) at the project's top for a few milliseconds, to check
+  that the index has caught up with recent edits, and removes it again.
   To answer call-graph questions faster it caches each source file's list of definitions, imports
   and comment positions in `~/.cache/andcode/graph` inside the runtime (not in your project); entries
   unused for 30 days are dropped, and uninstalling the app removes it with the rest of the runtime.

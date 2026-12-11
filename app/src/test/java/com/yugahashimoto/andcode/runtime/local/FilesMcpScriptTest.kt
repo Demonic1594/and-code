@@ -225,7 +225,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `with tgrep, a big enough project searches its index and says when to pass fresh`() {
+    fun `with tgrep, a big enough project searches its index once it has caught up with every edit`() {
         assumeTrue("needs tgrep", starts("tgrep", "--version"))
         assumeTrue("needs git", starts("git", "--version"))
         git("init", "-q")
@@ -236,8 +236,8 @@ class FilesMcpScriptTest {
                     "import json, os, time",
                     "os.chdir(r'''${project.canonicalPath}''')",
                     "os.environ['ANDCODE_TGREP_CACHE'] = r'''${cache.canonicalPath}'''",
-                    "def search(**extra):",
-                    "    args = dict(pattern='Greeter', output='files', **extra)",
+                    "def search(pattern='Greeter', **extra):",
+                    "    args = dict(pattern=pattern, output='files', **extra)",
                     "    request = {'name': 'files_search', 'arguments': args}",
                     "    reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
                     "    return reply['result']['content'][0]['text']",
@@ -248,10 +248,21 @@ class FilesMcpScriptTest {
                     "m._SIZES.clear()",
                     "indexed = search()",
                     "deadline = time.time() + 30",
-                    "while m.FRESH_HINT not in indexed and time.time() < deadline:",
+                    "while m._LAST_SEARCH != 'index' and time.time() < deadline:",
                     "    time.sleep(0.2)",
                     "    indexed = search()",
+                    "used_index = m._LAST_SEARCH",
+                    // A file written just before a search is found in the index, not by reading the files.
+                    "found = []",
+                    "for i in range(5):",
+                    "    with open(f'new{i}.kt', 'w') as f:",
+                    "        f.write(f'val token = 1 // justwritten{i}')",
+                    "    text = search(f'justwritten{i}')",
+                    "    found.append(m._LAST_SEARCH == 'index' and f'new{i}.kt' in text)",
+                    "markers = [n for n in os.listdir('.') if n.startswith('.andcode-index-sync')]",
+                    "raw = search(fresh=False)",
                     "fresh = search(fresh=True)",
+                    "fresh_source = m._LAST_SEARCH",
                     "pids = [child.pid for child in m._TGREP_CHILDREN]",
                     "m._stop_tgrep_servers()",
                     "def alive(pid):",
@@ -260,21 +271,48 @@ class FilesMcpScriptTest {
                     "        return not open(f'/proc/{pid}/stat').read().split(') ')[1].startswith('Z')",
                     "    except OSError:",
                     "        return False",
-                    "print(json.dumps({'small': small, 'started_small': started_small, 'indexed': indexed, 'fresh': fresh,",
-                    "    'servers': len(pids), 'alive': any(alive(pid) for pid in pids)}))",
+                    "print(json.dumps({'small': small, 'started_small': started_small, 'indexed': indexed,",
+                    "    'used_index': used_index, 'found': found, 'markers': markers, 'raw': raw, 'fresh': fresh,",
+                    "    'fresh_source': fresh_source, 'servers': len(pids), 'alive': any(alive(pid) for pid in pids)}))",
                 ),
             )
         val small = result.getString("small")
-        assertFalse(small, small.contains("fresh: true"))
         assertFalse(result.getBoolean("started_small"))
-        assertEquals(
-            small + "\nSearched the index, which can trail edits by a second or so: pass fresh: true right after editing files.",
-            result.getString("indexed"),
-        )
-        assertEquals(small, result.getString("fresh"))
+        assertEquals("index", result.getString("used_index"))
+        // An index that has caught up needs no note in the reply.
+        assertEquals(small, result.getString("indexed"))
+        assertEquals("[true,true,true,true,true]", result.getJSONArray("found").toString())
+        assertEquals(0, result.getJSONArray("markers").length())
+        val raw = result.getString("raw")
+        assertTrue(raw, raw.endsWith("\nSearched the index without waiting for recent edits (fresh: false)."))
+        assertEquals("ripgrep", result.getString("fresh_source"))
         // The index server this process started stops with it, so it never outlives the agent.
         assertEquals(1, result.getInt("servers"))
         assertFalse(result.getBoolean("alive"))
+    }
+
+    @Test
+    fun `an index that never catches up is skipped for the rest of the session, and the marker is removed`() {
+        val result =
+            python(
+                "import json, os, pathlib",
+                "os.chdir(r'''${project.canonicalPath}''')",
+                "top = pathlib.Path(r'''${project.canonicalPath}''')",
+                "native = {'watcher_active': True, 'watch_mode_active': 'native'}",
+                // The index server answers, but the marker never shows (an ignored file, a missed event).
+                "m._tgrep_rpc = lambda *args: {'matches': []}",
+                "os.environ['ANDCODE_TGREP_SYNC_MS'] = '50'",
+                "first = m._index_caught_up(top / 'index', top, native)",
+                "skipped = str(top) in m._UNSYNCABLE",
+                "markers = [n for n in os.listdir('.') if n.startswith('.andcode-index-sync')]",
+                // A server that polls instead of watching can be seconds behind: never trusted.
+                "polling = m._index_caught_up(top / 'index', pathlib.Path('/elsewhere'), {'watcher_active': False})",
+                "m._tgrep_rpc = lambda *args: {'matches': [{'file': 'x'}]}",
+                "m._UNSYNCABLE.clear()",
+                "caught_up = m._index_caught_up(top / 'index', top, native)",
+                "print(json.dumps([first, skipped, markers, polling, caught_up]))",
+            )
+        assertEquals("[false, true, [], false, true]", result)
     }
 
     @Test
