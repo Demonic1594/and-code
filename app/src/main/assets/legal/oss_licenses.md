@@ -160,6 +160,14 @@ database and its code are MIT licensed — [anomalyco/models.dev](https://github
 (LICENSE, Copyright (c) 2025 models.dev). Attribution here satisfies the license; the snapshot
 contains no third-party code.
 
+## Dependency lookup server (adapted from RTFD)
+
+`app/src/main/assets/scripts/andcode-deps-mcp.py`, the built-in `and-code-deps` MCP server, is
+AndCode's own code. Its table of README sections to show when no question is asked
+(`DEFAULT_SECTIONS`) is adapted from the section priority keywords of
+[aserper/RTFD](https://github.com/aserper/RTFD), MIT licensed (Copyright (c) Amit Serper, per its
+`pyproject.toml`). No other RTFD code is included.
+
 ## Bundled fonts
 
 | Font | Version | License |

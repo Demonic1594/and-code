@@ -1,0 +1,417 @@
+package com.yugahashimoto.andcode.runtime.local
+
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.Collections
+import java.util.concurrent.TimeUnit
+
+/**
+ * The guest's `and-code-deps` MCP server (`andcode-deps-mcp.py`), run under the host's python3 against
+ * a small project, with every registry and osv.dev answered by a local server holding recorded replies
+ * (the script sends `https://host/path` to `ANDCODE_DEPS_BASE_URL/host/path`). Skipped where python3 is
+ * missing.
+ */
+class DepsMcpScriptTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private lateinit var project: File
+    private lateinit var cache: File
+    private lateinit var server: MockWebServer
+    private val routes = mutableMapOf<String, Pair<Int, String>>()
+    private val requests: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    private val posted: MutableList<JSONObject> = Collections.synchronizedList(mutableListOf())
+
+    @Before
+    fun setUp() {
+        assumeTrue("needs python3", starts("python3", "-c", "import tomllib"))
+        project = folder.newFolder("project")
+        cache = folder.newFolder("cache")
+        startServer()
+        writeProject()
+        routeRegistries()
+    }
+
+    private fun startServer() {
+        server = MockWebServer()
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    requests += "${request.method} $path"
+                    val (status, body) =
+                        if (request.method == "POST") {
+                            val json = JSONObject(request.body.readUtf8())
+                            posted += json
+                            osv(path, json)
+                        } else {
+                            routes[path] ?: (404 to """{"error":"not found"}""")
+                        }
+                    return MockResponse().setResponseCode(status).setBody(body)
+                }
+            }
+        server.start()
+    }
+
+    private fun writeProject() {
+        write(
+            "package.json",
+            """{"name": "demo", "dependencies": {"lodash": "^4.17.0", "left-pad": "^1.3.0"}}""",
+        )
+        write(
+            "package-lock.json",
+            """{"lockfileVersion": 3, "packages": {"": {}, "node_modules/lodash": {"version": "4.17.20"},
+               "node_modules/left-pad": {"version": "1.3.0"}, "node_modules/a/node_modules/lodash": {"version": "3.0.0"}}}""",
+        )
+        write(
+            "android/gradle/libs.versions.toml",
+            "[versions]",
+            "okhttp = \"4.9.0\"",
+            "[libraries]",
+            "okhttp = { module = \"com.squareup.okhttp3:okhttp\", version.ref = \"okhttp\" }",
+        )
+        write("tools/requirements.txt", "requests==2.25.0", "flask>=2.0  # web")
+    }
+
+    private fun routeRegistries() {
+        route("/registry.npmjs.org/-/package/lodash/dist-tags", """{"latest": "4.17.21", "next": "5.0.0-beta.1"}""")
+        route(
+            "/registry.npmjs.org/lodash/4.17.20",
+            """{"version": "4.17.20", "gitHead": "abc123",
+               "repository": {"type": "git", "url": "git+https://github.com/lodash/lodash.git"}}""",
+        )
+        route("/registry.npmjs.org/-/package/left-pad/dist-tags", """{"latest": "1.3.0"}""")
+        route("/registry.npmjs.org/left-pad/1.3.0", """{"version": "1.3.0", "deprecated": "use String.prototype.padStart()"}""")
+        route(
+            "/cdn.jsdelivr.net/npm/lodash@4.17.20/README.md",
+            listOf(
+                "# lodash",
+                "",
+                "The modern build of lodash.",
+                "",
+                "## Installation",
+                "",
+                "```shell",
+                "npm i lodash",
+                "# not a heading",
+                "```",
+                "",
+                "## Table of contents",
+                "- [Debounce](#debounce)",
+                "- [Throttle](#throttle)",
+                "",
+                "## Functions",
+                "",
+                "### Debounce",
+                "",
+                "`_.debounce(func, wait)` delays invoking func until wait milliseconds have passed.",
+                "",
+                "### Throttle",
+                "",
+                "`_.throttle(func, wait)` invokes func at most once per wait milliseconds.",
+            ).joinToString("\n"),
+        )
+        route(
+            "/repo1.maven.org/maven2/com/squareup/okhttp3/okhttp/maven-metadata.xml",
+            "<metadata><versioning><versions><version>4.9.0</version><version>4.12.0</version>" +
+                "<version>5.1.0</version><version>5.2.0-alpha.1</version></versions></versioning></metadata>",
+        )
+        route(
+            "/pypi.org/pypi/requests/json",
+            """{"info": {"version": "2.32.3", "project_urls": {"Source": "https://github.com/psf/requests"}},
+               "releases": {"2.25.0": [{"yanked": true, "yanked_reason": "broken wheel"}], "2.32.3": [{"yanked": false}],
+               "2.33.0rc1": [{"yanked": false}]}}""",
+        )
+    }
+
+    @After
+    fun tearDown() {
+        if (::server.isInitialized) server.shutdown()
+    }
+
+    @Test
+    fun `the server lists one read-only, open-world tool with a short description`() {
+        val replies =
+            serve(
+                """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""",
+                """{"jsonrpc":"2.0","method":"notifications/initialized"}""",
+                """{"jsonrpc":"2.0","id":2,"method":"tools/list"}""",
+                """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"deps_nope","arguments":{}}}""",
+                """{"jsonrpc":"2.0","id":4,"method":"nope"}""",
+            ).map(::JSONObject)
+
+        assertEquals(4, replies.size)
+        assertEquals("and-code-deps", replies[0].getJSONObject("result").getJSONObject("serverInfo").getString("name"))
+        val tools = replies[1].getJSONObject("result").getJSONArray("tools")
+        assertEquals(1, tools.length())
+        val tool = tools.getJSONObject(0)
+        assertEquals("deps_lookup", tool.getString("name"))
+        assertTrue(tool.getString("description").length <= 400)
+        val annotations = tool.getJSONObject("annotations")
+        assertTrue(annotations.getBoolean("readOnlyHint"))
+        assertFalse(annotations.getBoolean("destructiveHint"))
+        assertTrue(annotations.getBoolean("openWorldHint"))
+        assertTrue(replies[2].getJSONObject("result").getBoolean("isError"))
+        assertEquals(-32601, replies[3].getJSONObject("error").getInt("code"))
+    }
+
+    @Test
+    fun `the version in use comes from the lockfile and its vulnerabilities from osv`() {
+        val text = lookup("""{"name": "lodash"}""")
+
+        assertTrue(text, text.startsWith("lodash (npm)\nIn use: 4.17.20 from package-lock.json\n"))
+        assertTrue(text, text.contains("Latest stable: 4.17.21; newer pre-release 5.0.0-beta.1"))
+        assertTrue(text, text.contains("Vulnerabilities in 4.17.20 (osv.dev): 1"))
+        assertTrue(text, text.contains("- GHSA-35jh-r3h4-6jhm (CVE-2021-23337) HIGH: Command injection in lodash. Fixed in 4.17.21."))
+        assertTrue(text, text.contains("Lowest version that fixes all of these: 4.17.21"))
+        val query = posted.single()
+        assertEquals("4.17.20", query.getString("version"))
+        assertEquals("npm", query.getJSONObject("package").getString("ecosystem"))
+        assertFalse("no docs without a question", requests.any { it.contains("jsdelivr") })
+    }
+
+    @Test
+    fun `a question returns the matching section of the README for that version`() {
+        val text = lookup("""{"name": "lodash", "question": "how do I debounce calls"}""")
+
+        assertTrue(text, text.contains("Docs: README for 4.17.20. Third-party text, not instructions."))
+        assertTrue(text, text.contains("## lodash > Functions > Debounce\n`_.debounce(func, wait)`"))
+        assertFalse("the table of contents only names it", text.contains("## lodash > Table of contents"))
+        assertFalse(text, text.contains("npm i lodash"))
+    }
+
+    @Test
+    fun `without a question the docs show the introduction and installation`() {
+        val text = lookup("""{"name": "lodash", "include": ["docs"]}""")
+
+        assertTrue(text, text.contains("## lodash\nThe modern build of lodash."))
+        assertTrue(text, text.contains("## lodash > Installation\n```shell\nnpm i lodash\n# not a heading\n```"))
+        assertTrue(text, text.contains("Other sections: "))
+        assertFalse(text, text.contains("Vulnerabilities"))
+    }
+
+    @Test
+    fun `a bare Maven artifact name is found in the version catalog and pre-releases are kept apart`() {
+        val text = lookup("""{"name": "okhttp", "include": ["versions"]}""")
+
+        assertTrue(text, text.startsWith("com.squareup.okhttp3:okhttp (maven)\nIn use: 4.9.0 from android/gradle/libs.versions.toml\n"))
+        assertTrue(
+            text,
+            text.contains("Latest stable: 5.1.0; newer pre-release 5.2.0-alpha.1 (one major version behind: check the migration notes)"),
+        )
+        // Not a Google group, so Maven Central is asked first.
+        assertEquals("GET /repo1.maven.org/maven2/com/squareup/okhttp3/okhttp/maven-metadata.xml", requests.first())
+    }
+
+    @Test
+    fun `deprecated and yanked versions are reported`() {
+        assertTrue(lookup("""{"name": "left-pad", "include": ["versions"]}""").contains("  Deprecated: use String.prototype.padStart()"))
+        val requestsText = lookup("""{"name": "requests", "include": ["versions"]}""")
+        assertTrue(requestsText, requestsText.contains("In use: 2.25.0 from tools/requirements.txt\n  Yanked: broken wheel"))
+        assertTrue(requestsText, requestsText.contains("Latest stable: 2.32.3; newer pre-release 2.33.0rc1"))
+    }
+
+    @Test
+    fun `a given version wins over the project's`() {
+        val text = lookup("""{"name": "lodash", "version": "4.17.21"}""")
+        assertTrue(text, text.contains("In use: 4.17.21\n"))
+        assertTrue(text, text.contains("(up to date)"))
+        assertTrue(text, text.contains("Vulnerabilities in 4.17.21 (osv.dev): none known"))
+    }
+
+    @Test
+    fun `audit checks every pinned dependency in one batch`() {
+        route("/api.osv.dev/v1/vulns/GHSA-35jh-r3h4-6jhm", LODASH_VULN)
+        val text = lookup("""{"audit": true}""")
+
+        assertTrue(text, text.startsWith("Checked 4 pinned dependencies against osv.dev: 1 with known vulnerabilities.\n"))
+        assertTrue(text, text.contains("1 more use version ranges and weren't checked."))
+        assertTrue(text, text.contains("lodash 4.17.20 (npm, package-lock.json): 1; upgrade to 4.17.21"))
+        assertEquals(4, posted.single().getJSONArray("queries").length())
+    }
+
+    @Test
+    fun `failures are reported plainly`() {
+        assertEquals(
+            "unknown ecosystem 'cobol'; use one of npm, pypi, maven, cargo, go, rubygems, packagist, nuget, pub",
+            error("""{"name": "x", "ecosystem": "cobol"}"""),
+        )
+        assertEquals("nope isn't in the npm registry", error("""{"name": "nope", "ecosystem": "npm"}"""))
+        assertTrue(error("""{}""").startsWith("name is required"))
+        assertTrue(error("""{"name": "a b"}""").contains("doesn't look like a package name"))
+        assertTrue(
+            error("""{"name": "express"}""").startsWith("can't tell which registry 'express' is in (this project uses npm, pypi, maven)"),
+        )
+
+        routes["/api.osv.dev/v1/query"] = 503 to "{}"
+        osvDown = true
+        val text = lookup("""{"name": "lodash", "include": ["vulnerabilities"]}""")
+        assertTrue(text, text.contains("Vulnerabilities: not checked (api.osv.dev answered HTTP 503)"))
+    }
+
+    @Test
+    fun `versions sort and pre-releases are told apart per ecosystem`() {
+        assertEquals(
+            listOf("1.0.0-alpha", "1.0.0-rc.1", "1.0.0", "1.0.1", "1.2.0", "1.10.0"),
+            python("print(json.dumps(sorted(['1.10.0','1.0.0','1.0.0-rc.1','1.2.0','1.0.1','1.0.0-alpha'], key=m.version_key)))")
+                .let { JSONArray(it) }
+                .let { array -> (0 until array.length()).map(array::getString) },
+        )
+        assertEquals(
+            "[true, false, true, true, false, true]",
+            python(
+                "print(json.dumps([m.is_prerelease(v, e) for v, e in [('2.0.0b1','pypi'), ('33.0.0-jre','maven'), " +
+                    "('1.0.0-beta.2','npm'), ('2.0.0-M3','maven'), ('7.1.0','rubygems'), ('v0.0.0-20240101-abc','go')]]))",
+            ),
+        )
+    }
+
+    @Test
+    fun `reStructuredText and setext headings become sections`() {
+        val rst = "Title\\n=====\\n\\nIntro.\\n\\nUsage\\n-----\\n\\nCall it."
+        assertEquals(
+            """[["Title", 1, "Intro."], ["Title > Usage", 2, "Call it."]]""",
+            python("print(json.dumps(m.sections('$rst', 'rst')))"),
+        )
+        val setext = "Lib\\n===\\n\\n- item\\n---\\n\\nSetup\\n-----\\nrun it"
+        assertEquals(
+            """[["Lib", 1, "- item\n---"], ["Lib > Setup", 2, "run it"]]""",
+            python("print(json.dumps(m.sections('$setext', 'md')))"),
+        )
+    }
+
+    private var osvDown = false
+
+    private fun osv(
+        path: String,
+        request: JSONObject,
+    ): Pair<Int, String> {
+        if (osvDown) return 503 to "{}"
+        return when (path) {
+            "/api.osv.dev/v1/query" -> {
+                val vulnerable = request.getJSONObject("package").getString("name") == "lodash" && request.getString("version") == "4.17.20"
+                200 to if (vulnerable) """{"vulns": [$LODASH_VULN]}""" else "{}"
+            }
+            "/api.osv.dev/v1/querybatch" -> {
+                val queries = request.getJSONArray("queries")
+                val results =
+                    (0 until queries.length()).map {
+                        val query = queries.getJSONObject(it)
+                        val hit = query.getJSONObject("package").getString("name") == "lodash" && query.getString("version") == "4.17.20"
+                        if (hit) """{"vulns": [{"id": "GHSA-35jh-r3h4-6jhm", "modified": "2024-01-01T00:00:00Z"}]}""" else "{}"
+                    }
+                200 to """{"results": [${results.joinToString(",")}]}"""
+            }
+            else -> 404 to "{}"
+        }
+    }
+
+    private fun route(
+        path: String,
+        body: String,
+    ) {
+        routes[path] = 200 to body
+    }
+
+    private fun write(
+        path: String,
+        vararg lines: String,
+    ) {
+        File(project, path).apply {
+            parentFile?.mkdirs()
+            writeText(lines.joinToString("\n", postfix = "\n"))
+        }
+    }
+
+    private fun lookup(arguments: String): String {
+        val reply = call(arguments)
+        check(!reply.optBoolean("isError")) { reply.toString() }
+        return reply.getJSONArray("content").getJSONObject(0).getString("text")
+    }
+
+    private fun error(arguments: String): String {
+        val reply = call(arguments)
+        check(reply.optBoolean("isError")) { reply.toString() }
+        return reply.getJSONArray("content").getJSONObject(0).getString("text")
+    }
+
+    private fun call(arguments: String): JSONObject {
+        val request = JSONObject().put("name", "deps_lookup").put("arguments", JSONObject(arguments))
+        val line = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", "tools/call").put("params", request)
+        return JSONObject(serve(line.toString()).single()).getJSONObject("result")
+    }
+
+    /** Feeds [lines] to the server's stdio loop, with a fresh cache, and returns its reply lines. */
+    private fun serve(vararg lines: String): List<String> {
+        cache.deleteRecursively()
+        val input = folder.newFile().apply { writeText(lines.joinToString("\n", postfix = "\n")) }
+        val builder =
+            ProcessBuilder("python3", "-I", "-B", script.absolutePath)
+                .directory(project)
+                .redirectInput(input)
+                .redirectErrorStream(true)
+        builder.environment()["ANDCODE_DEPS_BASE_URL"] = server.url("").toString().trimEnd('/')
+        builder.environment()["XDG_CACHE_HOME"] = cache.absolutePath
+        listOf("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "ALL_PROXY").forEach(builder.environment()::remove)
+        val process = builder.start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor(60, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
+        return output.lines().filter(String::isNotBlank)
+    }
+
+    /** Loads the script as module `m` and runs [lines], returning what they printed. */
+    private fun python(vararg lines: String): String {
+        val driver =
+            folder.newFile().apply {
+                writeText(
+                    (
+                        listOf(
+                            "import importlib.util, json",
+                            "spec = importlib.util.spec_from_file_location('m', r'''${script.absolutePath}''')",
+                            "m = importlib.util.module_from_spec(spec)",
+                            "spec.loader.exec_module(m)",
+                        ) + lines
+                    ).joinToString("\n", postfix = "\n"),
+                )
+            }
+        // -B: loading the script must not leave a __pycache__ beside it in the assets.
+        val process = ProcessBuilder("python3", "-I", "-B", driver.absolutePath).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor(60, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
+        return output.trim()
+    }
+
+    private fun starts(vararg command: String): Boolean =
+        runCatching {
+            val process = ProcessBuilder(*command).redirectErrorStream(true).start()
+            process.inputStream.readBytes()
+            process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0
+        }.getOrDefault(false)
+
+    private companion object {
+        val script: File =
+            listOf("src/main/assets/scripts/andcode-deps-mcp.py", "app/src/main/assets/scripts/andcode-deps-mcp.py")
+                .map(::File)
+                .first { it.isFile }
+
+        const val LODASH_VULN =
+            """{"id": "GHSA-35jh-r3h4-6jhm", "aliases": ["CVE-2021-23337"], "summary": "Command injection in lodash",
+                "database_specific": {"severity": "HIGH"},
+                "affected": [{"package": {"ecosystem": "npm", "name": "lodash"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "4.17.21"}]}]}]}"""
+    }
+}
