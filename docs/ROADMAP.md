@@ -24,7 +24,8 @@ Update this file in the same PR that starts, finishes or drops an item.
    the 73 that earlier syncs brought in, so it installs over a build of `main`), notes in
    `fastlane/metadata/android/*/changelogs/74.txt`.
 
-2. **Agent context: a short summary always, the details on demand** (Next, after the browser PRs).
+2. **Agent context: a short summary always, the details on demand** (Idea, no plan yet; to start
+   right after the browser PRs).
    `and-code-agent-context.md` is loaded into every turn and has a 6,500-character budget
    (`AgentContextAssetTest`), and each new tool adds to it: the open files-server, watch and
    message-the-user PRs (#172 to #182) plus the browser ones would take it to about 7,100. Instead,

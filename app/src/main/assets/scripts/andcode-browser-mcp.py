@@ -35,6 +35,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -202,8 +203,10 @@ def _find_devtools_socket() -> str | None:
     global _last_socket
     if _last_socket is not None and _can_connect(_last_socket):
         return _last_socket
-    _last_socket = _search_devtools_socket()
-    return _last_socket
+    found = _search_devtools_socket()
+    # Only this app's own socket is kept: another app's could otherwise stay ahead of it once it is there.
+    _last_socket = found if found is not None and _owned_by_me(found[len(DEVTOOLS_PREFIX):]) else None
+    return found
 
 
 def _search_devtools_socket() -> str | None:
@@ -798,9 +801,11 @@ def _await_load(target_id: str, timeout: float = 5.0) -> None:
         time.sleep(LOAD_POLL_S)
     else:
         return
-    _await_page_load()
+    _await_page_load(target_id)
 
 
+# Where WebView shows a page that could not load (an unknown host, say) in place of the page asked for.
+ERROR_PAGE_PREFIX = "chrome-error://"
 # Marks the document a navigation leaves, which may report "complete" until the new one replaces it.
 MARK_DOCUMENT_JS = "window.__andcodeLeaving = %s"
 # "complete" once the document and its resources have loaded, whether it is still the marked one, and where it is.
@@ -819,11 +824,17 @@ def mark_document(page: "_PageSession") -> str | None:
     return token
 
 
-def wait_for_load(page: "_PageSession", timeout: float, leaving: str | None = None, same_document_url: str | None = None) -> bool:
+def wait_for_load(
+    page: "_PageSession",
+    timeout: float,
+    leaving: str | None = None,
+    committed: Callable[[str], bool] | None = None,
+) -> bool:
     """Whether the page finished loading within [timeout] seconds.
 
     [leaving] is the mark (mark_document) on the document being left: until another document replaces
-    it, the page has not loaded, unless it is a move within that same document to [same_document_url].
+    it, the page has not loaded. [committed], given the document's own address, says whether it is the
+    one the page is loading: until then the document reporting "complete" is still the one being left.
     """
     deadline = time.monotonic() + timeout
     while True:
@@ -836,21 +847,42 @@ def wait_for_load(page: "_PageSession", timeout: float, leaving: str | None = No
             ready = None
         if isinstance(ready, list) and len(ready) == 3 and ready[0] == "complete":
             left = leaving is None or not ready[1]
-            if left or (same_document_url is not None and ready[2] == same_document_url):
+            if left and (committed is None or committed(str(ready[2]))):
                 return True
         if time.monotonic() >= deadline:
             return False
         time.sleep(LOAD_POLL_S)
 
 
-def _await_page_load() -> None:
-    """Waits for the page of the browser chosen now to finish loading, quietly: the next tool says what is wrong."""
+def _target_committed(target_id: str) -> Callable[[str], bool]:
+    """Whether a document of the page the app opened is the one it loads now, not the one it starts from.
+
+    The app answers once it has asked the page to load, and DevTools lists the address being loaded from
+    then on, while the page still holds the earlier document (its blank first page, or the page before).
+    The new document is there once its own address is the listed one (a redirect changes both), or the
+    page shows Chromium's error page instead.
+    """
+
+    def committed(href: str) -> bool:
+        if href.startswith(ERROR_PAGE_PREFIX):
+            return True
+        name = _find_devtools_socket()
+        if not name:
+            return False
+        listed = next((page for page in CdpSession(name).list_targets() if page.get("id") == target_id), None)
+        return listed is not None and not _is_marker(listed) and listed.get("url") == href
+
+    return committed
+
+
+def _await_page_load(target_id: str) -> None:
+    """Waits for the page the app opened to finish loading, quietly: the next tool says what is wrong."""
     try:
         page = _session().open_page_session()
     except (OSError, ValueError, CdpError):
         return
     try:
-        wait_for_load(page, LOAD_TIMEOUT)
+        wait_for_load(page, LOAD_TIMEOUT, committed=_target_committed(target_id))
     except (OSError, ValueError, CdpError):
         pass
     finally:

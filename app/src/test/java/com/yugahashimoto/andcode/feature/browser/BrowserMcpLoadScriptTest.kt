@@ -61,9 +61,9 @@ class BrowserMcpLoadScriptTest {
                 print(m.tool_navigate({"url": "https://new.example/"}))
                 m._session = session(Page([("complete", True)], {"frameId": "F"}))
                 print(m.tool_navigate({"url": "https://old.example/#part"}))
-                # A move within the same document counts as loaded once it is at the address it moved to.
-                print(m.wait_for_load(Page([("complete", True)], {}), 0, leaving="t", same_document_url="https://new.example/"))
-                print(m.wait_for_load(Page([("complete", True)], {}), 0, leaving="t"))
+                # Loaded only once the document is the one the page loads, by its own address.
+                print(m.wait_for_load(Page([("complete", False)], {}), 0, committed=lambda href: href == "https://new.example/"))
+                print(m.wait_for_load(Page([("complete", False)], {}), 0, committed=lambda href: False))
                 """.trimIndent(),
             )
 
@@ -75,6 +75,59 @@ class BrowserMcpLoadScriptTest {
                 "navigated to https://old.example/#part",
                 "True",
                 "False",
+            ),
+            answer.lines(),
+        )
+    }
+
+    /**
+     * A page the app opened (the hidden browser, or the visible one off screen): DevTools lists the address
+     * it loads as soon as the app answers, while the document it starts from still says "complete".
+     */
+    @Test
+    fun `browser_show waits for the page the app opened to load the new document`() {
+        val answer =
+            run(
+                """
+                m.LOAD_TIMEOUT = 1
+                m.LOAD_POLL_S = 0
+                marker = m.HIDDEN_MARKER_PREFIX + "1"
+                def opened(looks, listed):
+                    class Page:
+                        def call(self, method, **params):
+                            href = looks.pop(0) if len(looks) > 1 else looks[0]
+                            return {"result": {"value": ["complete", False, href]}}
+                        def close(self):
+                            pass
+                    class Session:
+                        def open_page_session(self):
+                            return Page()
+                    class Targets:
+                        def __init__(self, name):
+                            pass
+                        def list_targets(self):
+                            return [{"id": "T", "url": listed}]
+                    m._session = lambda: Session()
+                    m.CdpSession = Targets
+                m._find_devtools_socket = lambda: "webview_devtools_remote_1"
+                # The blank page it starts on, then the page before, then a page that could not load.
+                for start, end in [
+                    (marker, "https://new.example/"),
+                    ("https://old.example/", "https://new.example/"),
+                    (marker, "chrome-error://chromewebdata/"),
+                ]:
+                    looks = [start, start, end]
+                    opened(looks, "https://new.example/")
+                    m._await_load("T")
+                    print(looks)
+                """.trimIndent(),
+            )
+
+        assertEquals(
+            listOf(
+                "['https://new.example/']",
+                "['https://new.example/']",
+                "['chrome-error://chromewebdata/']",
             ),
             answer.lines(),
         )
@@ -92,6 +145,7 @@ class BrowserMcpLoadScriptTest {
                     tried.append(name)
                     return name in live
                 m._can_connect = can_connect
+                m._owned_by_me = lambda pid: True
                 m._search_devtools_socket = lambda: next(iter(live), None)
                 print(m._find_devtools_socket(), tried)
                 tried.clear()
