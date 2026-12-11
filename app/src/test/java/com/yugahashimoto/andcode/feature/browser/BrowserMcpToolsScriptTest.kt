@@ -306,6 +306,76 @@ class BrowserMcpToolsScriptTest {
     }
 
     @Test
+    fun `browser_check reloads the page and reports errors, failed requests and layout problems in one call`() {
+        val answer =
+            run(
+                """
+                import base64, tempfile
+                report = {
+                    "log": {"url": "http://127.0.0.1:5173/", "doc": "d2", "next": 4, "entries": [
+                        {"kind": "log", "text": "ready"},
+                        {"kind": "warn", "text": "React key missing"},
+                        {"kind": "uncaught", "text": "TypeError: x is undefined", "source": "app.js:12"},
+                        {"kind": "network", "text": "GET /api/items -> 500"}]},
+                    "net": {"url": "http://127.0.0.1:5173/", "doc": "d2", "next": 3, "entries": [
+                        {"id": 1, "kind": "document", "resource": True, "method": "GET", "url": "http://127.0.0.1:5173/", "state": "done", "status": 200},
+                        {"id": 2, "kind": "fetch", "method": "GET", "url": "http://127.0.0.1:5173/api/items", "state": "done",
+                         "status": 500, "statusText": "Internal Server Error", "duration": 33},
+                        {"id": 3, "kind": "fetch", "method": "GET", "url": "http://127.0.0.1:5173/api/slow", "state": "pending"}]},
+                    "layout": {"viewport": {"width": 412, "height": 915}, "pageWidth": 640,
+                        "wide": [{"path": "div#app > table.grid", "left": 8, "right": 640, "width": 632}],
+                        "images": [{"path": "img.logo", "src": "/logo.png"}], "viewportTag": False,
+                        "taps": [{"path": "a.close", "width": 16, "height": 16}], "tapCount": 2, "empty": False, "scanned": 120, "elements": 120}}
+                shot = tempfile.mkdtemp() + "/shot.png"
+                calls = []
+                use(Page({"agentCheck(": json.dumps(report), "document.readyState": [["complete", False, "http://127.0.0.1:5173/"]],
+                          "Page.captureScreenshot": {"data": base64.b64encode(b"png").decode()}}, calls))
+                print(m.tool_check({"settle_ms": 1, "save_path": shot}).replace(shot, "<shot>"))
+                print([c[0] for c in calls if c[0] != "Runtime.evaluate"], open(shot, "rb").read())
+                clean = {"log": {"url": "http://127.0.0.1:5173/", "doc": "d3", "next": 1, "entries": [{"kind": "log", "text": "hi"}]},
+                    "net": {"url": "http://127.0.0.1:5173/", "doc": "d3", "next": 1, "entries": [{"id": 1, "kind": "fetch", "state": "done", "status": 200}]},
+                    "layout": {"viewport": {"width": 412, "height": 915}, "pageWidth": 412, "wide": [], "images": [], "viewportTag": True,
+                        "taps": [], "tapCount": 0, "empty": False, "scanned": 30, "elements": 30}}
+                calls = []
+                use(Page({"agentCheck(": json.dumps(clean)}, calls))
+                print(m.tool_check({"reload": False, "screenshot": False, "settle_ms": 1}))
+                print([c[0] for c in calls if c[0] != "Runtime.evaluate"])
+                use(Page({}))
+                print(m.tool_check({"reload": False, "screenshot": False, "settle_ms": 1}) == m.NO_CHECK, m.tool_check({"target": "tab"}) == m.BAD_TARGET)
+                """.trimIndent(),
+            )
+
+        assertEquals(
+            listOf(
+                "http://127.0.0.1:5173/ (reloaded), screen 412x915 CSS px",
+                "Console: 1 error, 1 warning",
+                "  [uncaught] TypeError: x is undefined (app.js:12)",
+                "  [warn] React key missing",
+                "Requests: 3, 1 failed, 1 still waiting for an answer",
+                "  #2 fetch GET /api/items -> 500 Internal Server Error (33 ms)",
+                "  #3 fetch GET /api/slow -> pending",
+                "Layout:",
+                "  the page is 640 px wide on a 412 px screen, so it scrolls sideways",
+                "    div#app > table.grid reaches 8..640 px (632 px wide)",
+                "  broken image: img.logo (/logo.png)",
+                "  no <meta name=\"viewport\"> tag, so phones show the page zoomed out",
+                "  2 links or buttons are smaller than 24x24 px to tap: a.close 16x16",
+                "Screenshot: <shot>",
+                "next: browser_console since=d2:4, browser_network since=d2:3; browser_inspect for one element",
+                "['Page.reload', 'Page.captureScreenshot'] b'png'",
+                "http://127.0.0.1:5173/ (not reloaded), screen 412x915 CSS px",
+                "Requests: 1",
+                "Layout: fits the screen, no broken images",
+                "No console errors, failed requests or layout problems found.",
+                "next: browser_console since=d3:1, browser_network since=d3:1; browser_inspect for one element",
+                "[]",
+                "True True",
+            ).joinToString("\n"),
+            answer,
+        )
+    }
+
+    @Test
     fun `browser_inspect says where an element is, why it does not show, and which rules style it`() {
         val answer =
             run(

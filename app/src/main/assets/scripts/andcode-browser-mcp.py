@@ -1119,7 +1119,7 @@ def tool_status(args: dict) -> str:
         label += "\nthe user is not in the app right now"
     preview = pinned_preview(state)
     if preview is not None:
-        label += f"\npreview pinned in the chat: {preview.get('url', '')} (browser_console, browser_network and browser_inspect read it with target=\"preview\")"
+        label += f"\npreview pinned in the chat: {preview.get('url', '')} (browser_console, browser_network, browser_inspect and browser_check read it with target=\"preview\")"
     name = _find_devtools_socket()
     if name is None:
         return f"{label}\nnot connected: {NOT_REACHABLE}"
@@ -1678,8 +1678,9 @@ def tool_console(args: dict) -> str:
 
 # ---- The chat's pinned preview ---------------------------------------------------------------
 #
-# browser_console, browser_network and browser_inspect also read the dev server preview pinned in the
-# chat (target="preview"), which the other browser tools never drive. The app names the preview in
+# browser_console, browser_network, browser_inspect and browser_check also read the dev server preview
+# pinned in the chat (target="preview"), which the other browser tools never drive (browser_check only
+# reloads it, as the preview itself does when files change). The app names the preview in
 # the state file ("preview": {"id", "url"}) and sets window.__andcodePreviewId in it; the page whose
 # id matches is the one read, so a Guest Browser tab on the same localhost URL is never taken for it.
 TARGETS = ("browser", "preview")
@@ -2360,6 +2361,135 @@ def tool_screenshot(args: dict) -> str:
         page.close()
 
 
+# ---- browser_check ------------------------------------------------------------------------------
+#
+# One call for the check after an edit: reload, let the page settle, then the console's errors and
+# warnings, failed and unfinished requests, layout problems on this phone-size screen, and a
+# screenshot. Details stay with browser_console, browser_network and browser_inspect.
+PAGE_CHECK_JS = "(() => { const d = window.__andcodeDT; return d && d.agentCheck ? d.agentCheck() : null; })()"
+CHECK_SETTLE_MS = 1500
+CHECK_MAX_SETTLE_MS = 10000
+CHECK_SHOWN = 10
+CHECK_ERROR_KINDS = ("error", "exception", "uncaught", "promise", "failed load")
+NO_CHECK = (
+    "this page has no page agent to check: it is an error page or a file the browser shows itself, "
+    "or it did not load"
+)
+
+
+def _count(number: int, one: str, many: str) -> str:
+    return f"{number} {one if number == 1 else many}"
+
+
+def _log_lines(entries: list[dict]) -> list[str]:
+    lines = []
+    for entry in entries[-CHECK_SHOWN:]:
+        line = f"  [{entry.get('kind', '')}] {entry.get('text', '')}"
+        if entry.get("source"):
+            line += f" ({entry['source']})"
+        lines.append(_clip_line(line))
+    return lines
+
+
+def format_check(data: dict, opened: str, shot: str | None) -> str:
+    log = data.get("log") or {}
+    net = data.get("net") or {}
+    layout = data.get("layout") or {}
+    page_url = str(log.get("url") or net.get("url") or "")
+    view = layout.get("viewport") or {}
+    head = f"{page_url} ({opened})"
+    if view.get("width"):
+        head += f", screen {view['width']}x{view.get('height', 0)} CSS px"
+    lines = [head]
+    problems = 0
+
+    entries = log.get("entries") or []
+    errors = [e for e in entries if e.get("kind") in CHECK_ERROR_KINDS]
+    warnings = [e for e in entries if e.get("kind") == "warn"]
+    if errors or warnings:
+        problems += len(errors) + len(warnings)
+        lines.append(f"Console: {_count(len(errors), 'error', 'errors')}, {_count(len(warnings), 'warning', 'warnings')}")
+        lines.extend(_log_lines(errors + warnings if len(errors) < CHECK_SHOWN else errors))
+
+    requests = net.get("entries") or []
+    failed = [r for r in requests if r.get("state") in ("failed", "aborted") or (r.get("status") or 0) >= 400]
+    pending = [r for r in requests if r.get("state") == "pending" and r.get("kind") != "websocket"]
+    summary = f"Requests: {len(requests)}"
+    if failed or pending:
+        problems += len(failed) + len(pending)
+        summary += f", {len(failed)} failed, {len(pending)} still waiting for an answer"
+    lines.append(summary)
+    for entry in (failed + pending)[:CHECK_SHOWN]:
+        lines.append("  " + format_network_line(entry, page_url))
+
+    if layout.get("error"):
+        lines.append(f"Layout: could not be checked ({layout['error']})")
+    else:
+        found = []
+        width = view.get("width") or 0
+        if layout.get("empty"):
+            found.append("the page shows nothing (no text, images or controls)")
+        if width and (layout.get("pageWidth") or 0) > width + 1:
+            found.append(f"the page is {layout['pageWidth']} px wide on a {width} px screen, so it scrolls sideways")
+            for item in layout.get("wide") or []:
+                found.append(f"  {item['path']} reaches {item['left']}..{item['right']} px ({item['width']} px wide)")
+        for image in layout.get("images") or []:
+            found.append(f"broken image: {image['path']} ({image['src']})")
+        if not layout.get("viewportTag"):
+            found.append('no <meta name="viewport"> tag, so phones show the page zoomed out')
+        if layout.get("tapCount"):
+            examples = ", ".join(f"{t['path']} {t['width']}x{t['height']}" for t in layout.get("taps") or [])
+            found.append(f"{_count(layout['tapCount'], 'link or button is', 'links or buttons are')} smaller than 24x24 px to tap: {examples}")
+        if layout.get("scanned", 0) < layout.get("elements", 0):
+            found.append(f"(checked the first {layout['scanned']} of {layout['elements']} elements)")
+        if [f for f in found if not f.startswith("(")]:
+            problems += 1
+            lines.append("Layout:")
+            lines.extend("  " + f for f in found)
+        else:
+            lines.append("Layout: fits the screen, no broken images" + (" " + found[0] if found else ""))
+
+    if shot:
+        lines.append(f"Screenshot: {shot}")
+    if not problems:
+        lines.append("No console errors, failed requests or layout problems found.")
+    lines.append(
+        f"next: browser_console since={log.get('doc', '')}:{log.get('next', 0)}, "
+        f"browser_network since={net.get('doc', '')}:{net.get('next', 0)}; browser_inspect for one element"
+    )
+    return "\n".join(lines)
+
+
+def tool_check(args: dict) -> str:
+    if bad_target(args):
+        return BAD_TARGET
+    settle = _limit(args.get("settle_ms"), CHECK_SETTLE_MS, CHECK_MAX_SETTLE_MS, "settle_ms")
+    if isinstance(settle, str):
+        return settle
+    page = open_target_session(args)
+    try:
+        opened = "not reloaded"
+        if args.get("reload", True) is not False:
+            leaving = mark_document(page)
+            page.call("Page.reload")
+            loaded = wait_for_load(page, LOAD_TIMEOUT, leaving=leaving)
+            opened = "reloaded" if loaded else f"reloaded, still loading after {LOAD_TIMEOUT:g} s"
+        time.sleep(settle / 1000)
+        value = _evaluate(page, PAGE_CHECK_JS)
+        if value is None:
+            return NO_CHECK
+        shot = None
+        if args.get("screenshot", True) is not False:
+            target = _screenshot_target(args.get("save_path"))
+            result = page.call("Page.captureScreenshot", format="png")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(base64.b64decode(result["data"]))
+            shot = str(target)
+    finally:
+        page.close()
+    return format_check(json.loads(str(value)), opened, shot)
+
+
 def tool_info(args: dict) -> str:
     page = _session().open_page_session()
     try:
@@ -2373,7 +2503,7 @@ def tool_info(args: dict) -> str:
         page.close()
 
 
-# The page browser_console, browser_network and browser_inspect read.
+# The page browser_console, browser_network, browser_inspect and browser_check read.
 TARGET_PROPERTY = {
     "type": "string",
     "enum": list(TARGETS),
@@ -2414,7 +2544,7 @@ TOOLS = [
             "Show a page served on this device (http://localhost:PORT or http://127.0.0.1:PORT) as a live, "
             "interactive preview pinned inside the AndCode chat; it reloads as files change. Any other page "
             "opens with browser_show. Other browser_* tools do not drive the preview; browser_console, "
-            "browser_network and browser_inspect read it with target=\"preview\"."
+            "browser_network, browser_inspect and browser_check read it with target=\"preview\"."
         ),
         "inputSchema": {
             "type": "object",
@@ -2738,6 +2868,26 @@ TOOLS = [
         },
     },
     {
+        "name": "browser_check",
+        "description": (
+            "After editing a web app, check it in one call: reloads the page, waits for it to settle, then "
+            "reports console errors and warnings, failed or unanswered requests, layout problems on this phone "
+            "screen (sideways scrolling and the elements causing it, broken images, no viewport tag, tap "
+            "targets under 24 px) and saves a screenshot. Use this instead of separate browser_console, "
+            "browser_network and browser_screenshot calls; follow up with those or browser_inspect."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": TARGET_PROPERTY,
+                "reload": {"type": "boolean", "description": "Reload first (default true)."},
+                "settle_ms": {"type": "integer", "description": "Wait after loading for late requests, in ms (default 1500, max 10000)."},
+                "screenshot": {"type": "boolean", "description": "Save a screenshot (default true)."},
+                "save_path": {"type": "string", "description": "Where to save the screenshot (PNG)."},
+            },
+        },
+    },
+    {
         "name": "browser_info",
         "description": "Return the current URL and title of the active browser's page.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -2762,6 +2912,7 @@ HANDLERS = {
     "browser_console": tool_console,
     "browser_network": tool_network,
     "browser_inspect": tool_inspect,
+    "browser_check": tool_check,
     "browser_press_key": tool_press_key,
     "browser_scroll": tool_scroll,
     "browser_screenshot": tool_screenshot,

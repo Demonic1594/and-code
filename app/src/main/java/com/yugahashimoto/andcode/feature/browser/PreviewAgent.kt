@@ -41,7 +41,8 @@ internal fun previewIdScript(id: String): String =
 
 /**
  * Lets the agent read the preview on screen while "Let agents control this browser" is on:
- * browser_console, browser_network and browser_inspect with target "preview" (andcode-browser-mcp.py).
+ * browser_console, browser_network, browser_inspect and browser_check with target "preview"
+ * (andcode-browser-mcp.py; browser_check also reloads it).
  * Returns the agent to install in the preview's WebView, or null with agent control off, in which case
  * the preview is as it always was: no page agent, and no DevTools socket held for it.
  *

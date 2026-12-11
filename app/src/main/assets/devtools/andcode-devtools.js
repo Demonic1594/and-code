@@ -1086,6 +1086,69 @@
     return result;
   }
 
+  // What browser_check reports about the page's layout on this screen: whether the page is wider
+  // than the screen and which elements start the overflow (their parent still fits, and no ancestor
+  // clips or scrolls them), broken images, a missing viewport tag, and tap targets under 24 px.
+  var CHECK_MAX_NODES = 4000;
+  var MIN_TAP = 24;
+
+  function clipsSideways(node) {
+    for (var walk = node.parentElement; walk && walk !== document.body && walk !== document.documentElement; walk = walk.parentElement) {
+      var x = getComputedStyle(walk).overflowX;
+      if (x && x !== 'visible') return true;
+    }
+    return false;
+  }
+
+  function agentLayout() {
+    var width = window.innerWidth || document.documentElement.clientWidth || 0;
+    var page = Math.max(document.documentElement.scrollWidth || 0, document.body ? document.body.scrollWidth : 0);
+    var nodes = document.body ? document.body.getElementsByTagName('*') : [];
+    var total = Math.min(nodes.length, CHECK_MAX_NODES);
+    var wide = [];
+    var images = [];
+    var taps = [];
+    var tapCount = 0;
+    for (var i = 0; i < total; i++) {
+      var node = nodes[i];
+      var rect = node.getBoundingClientRect();
+      if (!rect.width && !rect.height) continue;
+      var tag = node.tagName.toLowerCase();
+      if (tag === 'img' && node.complete && node.getAttribute('src') && !node.naturalWidth && images.length < 5) {
+        images.push({ path: cssPath(node), src: agentUrl(node.currentSrc || node.src) });
+      }
+      if (page > width + 1 && wide.length < 5 && (rect.right > width + 1 || rect.left < -1)) {
+        var parent = node.parentElement;
+        var parentRect = parent ? parent.getBoundingClientRect() : null;
+        var parentFits = !parentRect || (parentRect.right <= width + 1 && parentRect.left >= -1);
+        var fixed = getComputedStyle(node).position === 'fixed';
+        if (parentFits && !fixed && !clipsSideways(node)) {
+          wide.push({ path: cssPath(node), left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width) });
+        }
+      }
+      var tappable = tag === 'a' && node.hasAttribute('href') || tag === 'button' || tag === 'select' ||
+        (tag === 'input' && node.type !== 'hidden') || node.getAttribute('role') === 'button';
+      if (tappable && (rect.width < MIN_TAP || rect.height < MIN_TAP) && getComputedStyle(node).visibility !== 'hidden') {
+        tapCount++;
+        if (taps.length < 3) taps.push({ path: cssPath(node), width: Math.round(rect.width), height: Math.round(rect.height) });
+      }
+    }
+    var body = document.body;
+    var empty = !body || (!String(body.innerText || '').trim() && !body.querySelector('img,svg,canvas,video,iframe,input,button'));
+    return {
+      viewport: { width: width, height: window.innerHeight || 0 },
+      pageWidth: page,
+      wide: wide,
+      images: images,
+      viewportTag: !!document.querySelector('meta[name="viewport"]'),
+      taps: taps,
+      tapCount: tapCount,
+      empty: empty,
+      scanned: total,
+      elements: nodes.length,
+    };
+  }
+
   // ---- API for the app --------------------------------------------------------------------------
 
   var evalSeq = 0;
@@ -1187,6 +1250,24 @@
       } catch (e) {
         return JSON.stringify({ error: 'failed', message: String(e && e.message || e) });
       }
+    },
+
+    /**
+     * Everything browser_check reports, as JSON: the whole agent log and request list of this page
+     * (as agentLog and agentNetwork give them) and agentLayout's findings.
+     */
+    agentCheck: function () {
+      var layout;
+      try {
+        layout = agentLayout();
+      } catch (e) {
+        layout = { error: String(e && e.message || e) };
+      }
+      return JSON.stringify({
+        log: JSON.parse(this.agentLog(0, null)),
+        net: JSON.parse(this.agentNetwork(0, null, {})),
+        layout: layout,
+      });
     },
 
     /** Evaluates [code] in the page's global scope, as the console prompt does. */
