@@ -207,6 +207,7 @@ class RuntimeActivityRepositoryTest {
 
             assertEquals(1, target.eventCalls)
             assertTrue(OpenCodeEvent.ServerConnected in received)
+            collector.cancel()
         }
 
     @Test
@@ -609,6 +610,7 @@ class RuntimeActivityRepositoryTest {
 
             assertEquals("notification cancel callback", listOf("perm-1"), cancelled)
             assertEquals("resolvedPermissions subscribers", listOf("perm-1"), observed)
+            collector.cancel()
         }
 
     @Test
@@ -712,9 +714,10 @@ class RuntimeActivityRepositoryTest {
                     remoteFactory = { error("unused") },
                 )
             val repository = RuntimeActivityRepository(registry = registry, scope = TestScope(dispatcher))
-            val reported = mutableListOf<AgentMessage>()
-            backgroundScope.launch { repository.agentMessages.collect { reported += it } }
             advanceUntilIdle()
+            val reported = mutableListOf<AgentMessage>()
+            val collector = launch(dispatcher) { repository.agentMessages.collect { reported += it } }
+            runCurrent()
 
             // OpenCode's updates for one call: pending without input, then running, then completed.
             listOf("pending" to null, "running" to "Opened PR #42.", "completed" to "Opened PR #42.").forEach { (status, message) ->
@@ -725,7 +728,12 @@ class RuntimeActivityRepositoryTest {
             target.eventFlow.emit(OpenCodeEvent.MessagePartUpdated(messageCall("ses_1", "call_3", "error", "Lost")))
             advanceUntilIdle()
 
-            assertEquals(listOf(AgentMessage("ses_1", "Main", "Opened PR #42.", target.id)), reported)
+            assertEquals(
+                "logs: ${repository.state.value.logs.map { it.title to it.detail }}",
+                listOf(AgentMessage("ses_1", "Main", "Opened PR #42.", target.id)),
+                reported,
+            )
+            collector.cancel()
         }
 
     @Test
@@ -741,14 +749,16 @@ class RuntimeActivityRepositoryTest {
                     remoteFactory = { error("unused") },
                 )
             val repository = RuntimeActivityRepository(registry = registry, scope = TestScope(dispatcher))
-            val reported = mutableListOf<AgentMessage>()
-            backgroundScope.launch { repository.agentMessages.collect { reported += it } }
             advanceUntilIdle()
+            val reported = mutableListOf<AgentMessage>()
+            val collector = launch(dispatcher) { repository.agentMessages.collect { reported += it } }
+            runCurrent()
 
             target.eventFlow.emit(OpenCodeEvent.MessagePartUpdated(messageCall("child_1", "call_1", "completed", "Found it.")))
             advanceUntilIdle()
 
             assertTrue(reported.isEmpty())
+            collector.cancel()
         }
 
     private fun messageCall(
