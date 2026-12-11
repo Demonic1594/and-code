@@ -1699,6 +1699,7 @@
     <string name="chat_action_reason_unsupported">该代理或服务器版本不支持此操作</string>
     <string name="chat_action_reason_not_found">在其代理上找不到该聊天</string>
     <string name="chat_find_open">在聊天中查找</string>
+    <string name="chat_show_earlier_messages">显示更早的消息</string>
     <string name="chat_find_none">无匹配项</string>
     <string name="chat_find_position">第 %1$d 个，共 %2$d 个</string>
     <string name="chat_find_older">上一个匹配项</string>
