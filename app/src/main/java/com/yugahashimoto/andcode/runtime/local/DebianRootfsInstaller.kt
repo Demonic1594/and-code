@@ -176,7 +176,7 @@ class DebianRootfsInstaller(
                     "apt-get update -qq && " +
                     "DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends " +
                     "${packages.filterNot { it == "gh" }.joinToString(" ")} && " +
-                    "rm -rf /var/lib/apt/lists/*" + GuestSearchTools.astGrepStep(packages),
+                    "rm -rf /var/lib/apt/lists/*" + GuestSearchTools.astGrepStep(packages) + GuestSearchTools.tgrepStep(),
             )
         val installLog =
             File(runtimeDirectory, "logs/debian-tool-install.log").apply {

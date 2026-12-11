@@ -11,8 +11,8 @@ on top of the read, grep and glob tools each agent already brings:
 - ``files_find_symbol``: where a class, function or type is defined.
 - ``files_find_references``: every whole-word use of a name, grouped by file,
   with the definitions marked.
-- ``files_search``: ripgrep with structured options (globs, file types,
-  context, files-only and count modes) and a byte budget on the reply.
+- ``files_search``: ripgrep-style search with structured options (globs, file
+  types, context, files-only and count modes) and a byte budget on the reply.
 - ``files_find``: files by name, extension, size or age, honouring .gitignore.
 - ``files_check``: syntax and sanity checks (Python, JSON, TOML, XML, shell,
   JavaScript, leftover merge-conflict markers), optionally on just the files
@@ -28,21 +28,36 @@ on top of the read, grep and glob tools each agent already brings:
   andcode-files-tests.py beside this script, and get back a short list of
   failures. Unlike every tool above, these run project code.
 
-The guest image ships ripgrep, fd and universal-ctags. Every tool still works
-without them (ast-grep aside), falling back to plain Python, so an older guest
-or the Debian (Antigravity) environment keeps working.
+The guest image ships ripgrep, fd and universal-ctags, and setup adds tgrep when
+its download works. Every tool still works without them (ast-grep aside),
+falling back to plain Python, so an older guest or the Debian (Antigravity)
+environment keeps working.
+
+In projects of INDEX_MIN_FILES files or more, content searches go to tgrep's
+trigram index when tgrep is installed: the first search starts a ``tgrep serve``
+process for the project (bound to 127.0.0.1, index kept under
+~/.cache/andcode/tgrep, stopped when this server exits) and uses ripgrep until
+that index is ready. The index follows file changes about a second behind, so its
+replies say so and ``fresh: true`` reads the files directly. Smaller projects
+always use ripgrep, which is about as quick there and never behind. The design
+follows tgrep's own agent runtime (scripts/agent/runtime.py in microsoft/tgrep).
 
 Speaks MCP over stdio (newline-delimited JSON-RPC) with no third-party deps so
 it runs on the bare runtime rootfs python3 (3.11 or newer).
 """
 
 import ast
+import atexit
+import fcntl
 import fnmatch
+import hashlib
 import importlib.util
 import json
 import os
 import re
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import time
@@ -575,6 +590,196 @@ def _rg_matches(cmd, cwd):
     return matches
 
 
+# ----------------------------------------------------------------------------- search backend
+
+TGREP_CACHE_ENV = "ANDCODE_TGREP_CACHE"
+TGREP_DISABLE_ENV = "ANDCODE_FILES_NO_TGREP"
+TGREP_MIN_FILES_ENV = "ANDCODE_TGREP_MIN_FILES"
+TGREP_STATUS_TIMEOUT_S = 0.3
+# Below this many files ripgrep takes about 0.2 s inside the sandbox, close to the index, and is never behind
+# an edit; on a 17,000-file project it takes 2.2 s against 0.06 s for the index. Re-reading the files git
+# reports as changed on every indexed search was tried too: it costs as much as ripgrep itself.
+INDEX_MIN_FILES = 5000
+FRESH_HINT = "Searched the index, which can trail edits by a second or so: pass fresh: true right after editing files."
+_TGREP_CHILDREN = []
+# At most this many index servers per files server; an agent rarely works in more projects at once.
+TGREP_MAX_SERVERS = 2
+_NEVER_INDEXED = {Path("/"), Path.home()}
+_TOPS = {}
+_SIZES = {}
+
+
+def _top(root):
+    """(project top, is a git work tree) for [root]; cached, as each git call is slow inside the sandbox."""
+    key = str(root)
+    if key not in _TOPS:
+        git_root = _git_root(root)
+        _TOPS[key] = (git_root, True) if git_root is not None else (root if root.is_dir() else root.parent, False)
+    return _TOPS[key]
+
+
+def _index_min_files():
+    try:
+        return int(os.environ.get(TGREP_MIN_FILES_ENV, INDEX_MIN_FILES))
+    except ValueError:
+        return INDEX_MIN_FILES
+
+
+def _big_enough(top, is_git, minimum):
+    """Whether [top] has at least [minimum] searchable files; counted once per project."""
+    key = (str(top), minimum)
+    if key not in _SIZES:
+        count = None
+        if is_git:
+            result = _run(["git", "-C", str(top), "ls-files", "-z", "-co", "--exclude-standard"])
+            if result is not None and result[0] == 0:
+                count = result[1].count("\0")
+        if count is None:
+            count = 0
+            for _, dirs, names in os.walk(top):
+                dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+                count += len(names)
+                if count >= minimum:
+                    break
+        _SIZES[key] = count >= minimum
+    return _SIZES[key]
+
+
+def _tgrep_state(top, flags):
+    configured = os.environ.get(TGREP_CACHE_ENV)
+    cache = Path(configured) if configured else Path.home() / ".cache" / "andcode" / "tgrep"
+    identity = json.dumps([str(top), flags]).encode()
+    return cache / hashlib.sha256(identity).hexdigest()[:24]
+
+
+def _tgrep_status(index):
+    """The running index server's status, or None when there is none to trust."""
+    try:
+        info = json.loads((index / "serve.json").read_text())
+        pid, port = info.get("pid"), info.get("port")
+        if type(pid) is not int or type(port) is not int or pid <= 0:
+            return None
+        # A stale record can outlive its server while another process reuses the port.
+        os.kill(pid, 0)
+        with socket.create_connection(("127.0.0.1", port), timeout=TGREP_STATUS_TIMEOUT_S) as sock:
+            sock.sendall(b'{"jsonrpc":"2.0","id":1,"method":"status"}\n')
+            with sock.makefile("rb") as stream:
+                reply = json.loads(stream.readline(65536))
+        result = reply.get("result") if isinstance(reply, dict) and reply.get("id") == 1 else None
+        if not isinstance(result, dict) or type(result.get("num_files")) is not int:
+            return None
+        return result
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _die_with_parent():
+    # Runs in the child before exec: ask the kernel to stop the index server if this process dies without
+    # cleaning up, so it never outlives the agent (PR_SET_PDEATHSIG = 1).
+    try:
+        import ctypes
+
+        ctypes.CDLL(None).prctl(1, signal.SIGTERM)
+    except Exception:  # noqa: BLE001 - best effort; the atexit hook still stops it
+        pass
+
+
+def _tgrep_start(binary, top, state, index, flags):
+    """Starts an index server for [top] unless one is already starting; never waits for it."""
+    state.mkdir(parents=True, exist_ok=True)
+    with (state / "start.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        if _tgrep_status(index) is not None:
+            return
+        # The server inherits the lock for its whole life, so other sessions never start a second one.
+        with (state / "serve.log").open("ab") as log:
+            child = subprocess.Popen(
+                [binary, "serve", str(top), "--index-path", str(index), *flags],
+                cwd=str(top),
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=log,
+                pass_fds=(lock.fileno(),),
+                preexec_fn=_die_with_parent,
+            )
+        _TGREP_CHILDREN.append(child)
+
+
+def _stop_tgrep_servers():
+    for child in _TGREP_CHILDREN:
+        if child.poll() is None:
+            child.terminate()
+    for child in _TGREP_CHILDREN:
+        try:
+            child.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            child.kill()
+    _TGREP_CHILDREN.clear()
+
+
+atexit.register(_stop_tgrep_servers)
+
+
+def _tgrep_ready(root):
+    """(tgrep, index, flags) when an index server is ready for [root]'s project; else None.
+
+    Starts the server on the first call for a big enough project, so that call (and any made while the
+    index is still building) goes to ripgrep instead.
+    """
+    binary = _which("tgrep")
+    if not binary or os.environ.get(TGREP_DISABLE_ENV):
+        return None
+    top, is_git = _top(root)
+    # Only a git work tree gets an index: a server per searched folder (/, home, a mount) would keep
+    # hundreds of megabytes of memory and storage until the agent ends, so other paths use ripgrep.
+    if not is_git or top in _NEVER_INDEXED or not _big_enough(top, is_git, _index_min_files()):
+        return None
+    flags = []
+    state = _tgrep_state(top, flags)
+    index = state / "index"
+    status = _tgrep_status(index)
+    if status is None:
+        if sum(child.poll() is None for child in _TGREP_CHILDREN) >= TGREP_MAX_SERVERS:
+            return None
+        try:
+            _tgrep_start(binary, top, state, index, flags)
+        except OSError:
+            pass
+        return None
+    if status.get("indexing") or status.get("index_build_error") or status.get("publication_recovery_required"):
+        return None
+    return binary, index, flags
+
+
+def _grep(root, base, cmd_flags, pattern, fresh):
+    """Matches for [pattern] under [root] as [(path, line, text, is_context)] and a note for the reply.
+
+    Tries tgrep's index (unless [fresh]), then ripgrep, then tgrep reading files directly. Returns (None, "")
+    when none of them is installed, for the caller's plain-Python fallback.
+    """
+    if not fresh:
+        ready = _tgrep_ready(root)
+        if ready is not None:
+            binary, index, flags = ready
+            cmd = [binary, "--index-path", str(index), *flags, "--color", "never", "--json", *cmd_flags]
+            try:
+                matches = _rg_matches(cmd + ["-e", pattern, "--", str(root)], cwd=str(base))
+            except ToolError:
+                matches = None  # let ripgrep run it and report any error in the pattern
+            if matches is not None:
+                return matches, FRESH_HINT
+    rg = _rg()
+    if rg:
+        return _rg_matches([rg, "--json", *cmd_flags, "-e", pattern, "--", str(root)], cwd=str(base)), ""
+    tgrep = _which("tgrep")
+    if tgrep:
+        return _rg_matches([tgrep, "--no-index", "--json", *cmd_flags, "-e", pattern, "--", str(root)], cwd=str(base)), ""
+    return None, ""
+
+
 def _python_grep(root, regex, globs, context=0):
     matches = []
     base = root if root.is_dir() else root.parent
@@ -606,14 +811,12 @@ def tool_find_references(args):
     root = _resolve(args.get("path"))
     max_results = _int(args, "max_results", 200, high=5000)
     base = root if root.is_dir() else root.parent
-    rg = _rg()
-    if rg:
-        matches = _rg_matches([rg, "--json", "-w", "-F", "-e", name, "--", str(root)], cwd=str(base))
-    else:
+    matches, note = _grep(root, base, ["-w", "-F"], name, args.get("fresh") is True)
+    if matches is None:
         matches = _python_grep(root, re.compile(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])"), [])
     matches = [m for m in matches if not m[3]]
     if not matches:
-        return f"No uses of {name!r} under {root}."
+        return f"No uses of {name!r} under {root}." + (f"\n{note}" if note else "")
     definition = re.compile(r"\b" + DEFINITION_WORDS + r"\s+(?:[\w.<>]+\.)?" + re.escape(name) + r"\b")
     grouped = {}
     for path, number, text, _ in matches:
@@ -630,6 +833,8 @@ def tool_find_references(args):
             mark = " [definition]" if definition.search(text) else ""
             out.append(f"  {number}:{mark} {_shorten(text.strip())}")
             shown += 1
+    if note:
+        out.append(note)
     return "\n".join(out)
 
 
@@ -649,28 +854,25 @@ def tool_search(args):
         raise ToolError("output must be content, files or count")
     max_results = _int(args, "max_results", 100, high=10000)
     max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=500, high=200000)
-    rg = _rg()
-    if rg:
-        cmd = [rg, "--json"]
-        if literal:
-            cmd.append("-F")
-        if ignore_case is True:
-            cmd.append("-i")
-        elif ignore_case is None:
-            cmd.append("-S")
-        if args.get("multiline") is True:
-            cmd += ["-U", "--multiline-dotall"]
-        if args.get("hidden") is True:
-            cmd.append("--hidden")
-        if file_type:
-            cmd += ["-t", file_type]
-        for g in globs:
-            cmd += ["-g", g]
-        if context and mode == "content":
-            cmd += ["-C", str(context)]
-        cmd += ["-e", str(pattern), "--", str(root)]
-        matches = _rg_matches(cmd, cwd=str(base))
-    else:
+    cmd = []
+    if literal:
+        cmd.append("-F")
+    if ignore_case is True:
+        cmd.append("-i")
+    elif ignore_case is None:
+        cmd.append("-S")
+    if args.get("multiline") is True:
+        cmd += ["-U", "--multiline-dotall"]
+    if args.get("hidden") is True:
+        cmd.append("--hidden")
+    if file_type:
+        cmd += ["-t", file_type]
+    for g in globs:
+        cmd += ["-g", g]
+    if context and mode == "content":
+        cmd += ["-C", str(context)]
+    matches, note = _grep(root, base, cmd, str(pattern), args.get("fresh") is True)
+    if matches is None:
         flags = re.IGNORECASE if ignore_case is True or (ignore_case is None and str(pattern).islower()) else 0
         regex = re.compile(re.escape(str(pattern)) if literal else str(pattern), flags)
         matches = _python_grep(root, regex, globs, context if mode == "content" else 0)
@@ -678,7 +880,7 @@ def tool_search(args):
     matches.sort(key=lambda match: match[0])
     hits = [m for m in matches if not m[3]]
     if not hits:
-        return f"No matches for {pattern!r} under {root}."
+        return f"No matches for {pattern!r} under {root}." + (f"\n{note}" if note else "")
 
     def show(path):
         return _show(Path(base, path))
@@ -691,10 +893,11 @@ def tool_search(args):
             counts[path] = 0
         counts[path] += 1
     head = f"{len(hits)} match(es) in {len(files)} file(s)"
+    tail = [note] if note else []
     if mode == "files":
-        return _clip("\n".join([head] + [show(p) for p in files[:max_results]]), max_chars)
+        return _clip("\n".join([head] + [show(p) for p in files[:max_results]] + tail), max_chars)
     if mode == "count":
-        return _clip("\n".join([head] + [f"{show(p)}: {counts[p]}" for p in files[:max_results]]), max_chars)
+        return _clip("\n".join([head] + [f"{show(p)}: {counts[p]}" for p in files[:max_results]] + tail), max_chars)
     out = [head + (f", first {max_results} shown" if len(hits) > max_results else "")]
     current = None
     shown = 0
@@ -711,7 +914,7 @@ def tool_search(args):
             out.append("  --")
         out.append(f"  {number}{'-' if is_context else ':'} {_shorten(text, 300)}")
         last = number
-    return _clip("\n".join(out), max_chars)
+    return _clip("\n".join(out + tail), max_chars)
 
 
 def _parse_age(value):
@@ -1056,7 +1259,12 @@ TOOLS = [
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"name": {"type": "string"}, "path": PATH_PROP, "max_results": {"type": "integer", "description": "Default 200."}},
+            "properties": {
+                "name": {"type": "string"},
+                "path": PATH_PROP,
+                "max_results": {"type": "integer", "description": "Default 200."},
+                "fresh": {"type": "boolean", "description": "Read the files directly instead of the search index. Use right after editing files."},
+            },
             "required": ["name"],
         },
         "annotations": {"title": "Find references", **READ_ONLY},
@@ -1065,7 +1273,8 @@ TOOLS = [
         "name": "files_search",
         "description": (
             "Search file contents with a regular expression (ripgrep syntax), honouring .gitignore. Smart case by "
-            "default. output: content (matching lines, with context), files (names only) or count (per file)."
+            "default. output: content (matching lines, with context), files (names only) or count (per file). Uses a "
+            "search index when one is ready; pass fresh: true right after editing files."
         ),
         "inputSchema": {
             "type": "object",
@@ -1082,6 +1291,7 @@ TOOLS = [
                 "output": {"type": "string", "enum": ["content", "files", "count"]},
                 "max_results": {"type": "integer", "description": "Default 100 matches (or files)."},
                 "max_chars": {"type": "integer", "description": "Reply budget. Default 20000."},
+                "fresh": {"type": "boolean", "description": "Read the files directly instead of the search index. Use right after editing files."},
             },
             "required": ["pattern"],
         },
@@ -1235,6 +1445,8 @@ def _tool_reply(mid, text, is_error):
 
 
 def main():
+    # Stop the index servers this process started when the agent stops it (atexit runs on SystemExit).
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     for line in sys.stdin:
         line = line.strip()
         if not line:
