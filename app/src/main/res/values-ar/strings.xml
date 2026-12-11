@@ -1596,6 +1596,8 @@
     <string name="agent_browsing_view">عرض</string>
     <string name="agent_browsing_close">إغلاق</string>
     <string name="agent_browsing_notification_text">في متصفحه المخفي، بعيدًا عن الأنظار. يعرض لك «عرض» الصفحة كما هي.</string>
+    <string name="agent_browser_opened_notice">قام الوكيل بفتح موقع %1$s من أجلك</string>
+    <string name="agent_browser_opened_notification_text">تُفتح الصفحة عند العودة إلى التطبيق. انقر لرؤيتها الآن.</string>
     <string name="setup_step_development_tools">أدوات التطوير</string>
     <string name="setup_development_tools_description">يتم تثبيت مكونات التشغيل الضرورية فقط افتراضيًا، ويمكنك إضافة مجموعة أدوات التطوير الكاملة.</string>
     <string name="setup_required_tools_description">سيتم دائمًا تثبيت Linux والوكلاء المحددين وGit وأدوات الدعم التي يستخدمها AndCode.</string>

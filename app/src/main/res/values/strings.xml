@@ -1565,6 +1565,8 @@
     <string name="agent_browsing_view">View</string>
     <string name="agent_browsing_close">Close</string>
     <string name="agent_browsing_notification_text">In its hidden browser, out of sight. View shows you the page as it is.</string>
+    <string name="agent_browser_opened_notice">Agent opened %1$s for you</string>
+    <string name="agent_browser_opened_notification_text">The page opens when you return to the app. Tap to see it now.</string>
     <string name="setup_step_development_tools">Development tools</string>
     <string name="setup_development_tools_description">Install only the runtime by default, or include the complete development toolchain.</string>
     <string name="setup_required_tools_description">Linux, the selected agents, Git, and the support tools used by AndCode. These are always installed.</string>

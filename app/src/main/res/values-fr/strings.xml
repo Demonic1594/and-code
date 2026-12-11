@@ -1539,6 +1539,8 @@
     <string name="agent_browsing_view">Voir</string>
     <string name="agent_browsing_close">Fermer</string>
     <string name="agent_browsing_notification_text">Dans son navigateur masqué, hors de vue. Voir vous montre la page telle quelle.</string>
+    <string name="agent_browser_opened_notice">L\'agent a ouvert le site %1$s pour vous</string>
+    <string name="agent_browser_opened_notification_text">La page s\'ouvre lorsque vous revenez dans l\'application. Appuyez ici pour la consulter dès maintenant.</string>
     <string name="setup_step_development_tools">Outils de développement</string>
     <string name="setup_development_tools_description">Installe uniquement le nécessaire par défaut, ou incluez la chaîne complète d’outils.</string>
     <string name="setup_required_tools_description">Linux, les agents sélectionnés, Git et les outils requis par AndCode. Ils sont toujours installés.</string>

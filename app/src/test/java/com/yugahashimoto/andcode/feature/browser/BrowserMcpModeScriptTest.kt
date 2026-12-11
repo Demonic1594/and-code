@@ -275,6 +275,7 @@ class BrowserMcpModeScriptTest {
             m.COMMAND_FILE = Path(r'''${home.absolutePath}''')
             m._new_request_id = lambda: "r2"
             m.CLOSE_TIMEOUT = 0
+            m.VISIBLE_OPEN_TIMEOUT = 0
             m._hidden_requests.add("r1")
             open_state = {"mode": "hidden", "hidden": {"state": "ready", "targetId": "HID", "requestId": "r1"}}
             m.read_state = lambda: open_state
@@ -306,6 +307,52 @@ class BrowserMcpModeScriptTest {
         assertEquals("True", run(theirs + "print(m.tool_show({'mode': 'visible'}) == m.NOTHING_TO_HAND_OVER)"))
     }
 
+    /** The visible open waits for the app's answer: on screen, off screen with the user away, or not yet. */
+    @Test
+    fun `browser_show visible says where the page opened`() {
+        val runtime = folder.newFolder("runtime-visible")
+        val home = File(File(runtime, "environment/rootfs"), BROWSER_COMMAND_PATH)
+        val answers =
+            run(
+                """
+                from pathlib import Path
+                m.COMMAND_FILE = Path(r'''${home.absolutePath}''')
+                m._new_request_id = lambda: "r1"
+                m._await_load = lambda target_id: None
+                m.VISIBLE_OPEN_TIMEOUT = 0
+                m.VISIBLE_READY_TIMEOUT = 0
+                show = {"url": "https://example.com/a"}
+                m.read_state = lambda: {"mode": "visible", "lastRequestId": "r1", "guestBrowserOpen": True, "appOnScreen": True}
+                print(m.tool_show(show))
+                m.read_state = lambda: {
+                    "mode": "visible", "lastRequestId": "r1", "appOnScreen": False, "visibleTargetId": "OFF",
+                    "offScreen": {"url": "https://example.com/a", "title": "", "targetId": "OFF", "requestId": "r1"},
+                }
+                print(m.tool_show(show) == "opened https://example.com/a in the visible browser. " + m.OFF_SCREEN)
+                m.read_state = lambda: {"mode": "visible", "lastRequestId": "r1", "appOnScreen": False, "offScreen": None}
+                print(m.tool_show(show).startswith("the user is not in the app, and https://example.com/a could not be opened"))
+                m.read_state = lambda: {"mode": "visible", "lastRequestId": "older"}
+                print(m.tool_show(show).startswith("asked the app to open https://example.com/a; it has not answered yet"))
+                # The agent's hidden page, handed over with the user away, stays off screen as the visible one.
+                m._hidden_requests.add("h1")
+                m.read_state = lambda: {
+                    "mode": "visible", "lastRequestId": "r1", "appOnScreen": False, "hidden": {"requestId": "h1", "targetId": "HID"},
+                    "offScreen": {"url": "https://example.com/a", "title": "", "targetId": "HID", "requestId": "r1"},
+                }
+                print(m.tool_show({"mode": "visible"}).endswith(m.OFF_SCREEN))
+                """.trimIndent(),
+            )
+
+        assertEquals(
+            listOf("opened https://example.com/a in the Guest Browser on the user's screen", "True", "True", "True", "True"),
+            answers.lines(),
+        )
+        assertEquals(
+            BrowserCommand.Open(null, BrowserMode.VISIBLE, "r1", ownHidden = "h1"),
+            consumeBrowserCommand(LocalAgent.CLAUDE_CODE, runtime),
+        )
+    }
+
     @Test
     fun `browser_status says which browser is active and when the user took the page over`() {
         val answers =
@@ -323,6 +370,12 @@ class BrowserMcpModeScriptTest {
                     print(m.tool_status({}))
                     m.read_state = lambda: {"mode": "hidden", "hidden": None, "ended": "idle"}
                     print(m.tool_status({}))
+                    m._last_chosen_mode = "visible"
+                    m.read_state = lambda: {
+                        "mode": "visible", "appOnScreen": False, "visibleTargetId": "HID",
+                        "offScreen": {"url": "https://hidden.example/", "title": "", "targetId": "HID", "requestId": "r2"},
+                    }
+                    print(m.tool_status({}))
                     """.trimIndent(),
             )
 
@@ -336,6 +389,9 @@ class BrowserMcpModeScriptTest {
                     "as the visible browser. The other browser_* tools still act on it while it stays there.",
                 "active: hidden browser / The hidden browser was closed after a few minutes without use. " +
                     "Call browser_show with mode \"hidden\" and a URL to open a new one.",
+                "active: visible browser (off screen until the user comes back to the app)",
+                "the user is not in the app right now",
+                "connected: webview_devtools_remote_1 / page: https://hidden.example/ ()",
             ),
             answers.lines(),
         )

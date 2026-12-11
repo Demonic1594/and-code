@@ -1500,6 +1500,8 @@
     <string name="agent_browsing_view">查看</string>
     <string name="agent_browsing_close">关闭</string>
     <string name="agent_browsing_notification_text">在隐藏的浏览器中进行，不占用你的屏幕。点“查看”即可看到当前页面。</string>
+    <string name="agent_browser_opened_notice">代理已为您打开 %1$s</string>
+    <string name="agent_browser_opened_notification_text">返回应用时，该页面会自动打开。点击此处立即查看。</string>
     <string name="setup_step_development_tools">开发工具</string>
     <string name="setup_development_tools_description">默认只安装运行所需组件，也可以一并安装完整开发工具链。</string>
     <string name="setup_required_tools_description">Linux、所选智能体、Git 以及 AndCode 功能依赖的支持工具，将始终安装。</string>

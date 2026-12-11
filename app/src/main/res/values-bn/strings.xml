@@ -1668,6 +1668,8 @@
     <string name="agent_browsing_view">দেখুন</string>
     <string name="agent_browsing_close">ক্লোজ করুন</string>
     <string name="agent_browsing_notification_text">এর লুকানো ব্রাউজারে, চোখের আড়ালে। “দেখুন” পৃষ্ঠাটি যেমন আছে তেমন দেখায়।</string>
+    <string name="agent_browser_opened_notice">এজেন্ট আপনার জন্য %1$s খুলেছে।</string>
+    <string name="agent_browser_opened_notification_text">আপনি অ্যাপে ফিরে এলে পৃষ্ঠাটি খুলে। এখন দেখতে ট্যাপ করুন।</string>
     <string name="legal_license_bsd2">BSD-2-Clause (commonmark-java)</string>
     <string name="drawer_pinned_chats">পিন করা</string>
     <string name="drawer_pin_chats">পিন করুন</string>
