@@ -600,7 +600,7 @@ class LocalRuntimeInstaller(
                 "-lc",
                 "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " +
                     "/sbin/apk --cache-dir /var/cache/apk add ${packages.joinToString(" ")} && " +
-                    "/usr/sbin/update-ca-certificates" + GuestSearchTools.astGrepStep(packages),
+                    "/usr/sbin/update-ca-certificates" + GuestSearchTools.astGrepStep(packages) + GuestSearchTools.tgrepStep(),
             )
         val installLog =
             File(runtimeDirectory, "logs/tool-install.log").apply {
