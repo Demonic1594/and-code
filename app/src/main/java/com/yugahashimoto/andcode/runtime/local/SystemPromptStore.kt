@@ -25,10 +25,12 @@ private data class SystemPromptState(
  * Claude Code takes the prompt as a single `--append-system-prompt` argv entry, and Linux caps one
  * argument at `MAX_ARG_STRLEN` (128 KiB). A preset pasted past that would not merely fail to apply:
  * it is persisted, so every later Claude process start would fail too until the user found and
- * deleted it. 8000 characters is a long system prompt and, even as four-byte UTF-8, a quarter of
- * the limit. The editor stops at the same number, so this is the backstop rather than the control.
+ * deleted it. 25,000 characters leaves room for a long persona and still fits: a Kotlin `Char` is
+ * one UTF-16 unit, which UTF-8 encodes in at most three bytes (a four-byte character takes two
+ * units), so the worst case is 75,000 bytes, well under the limit. The editor stops at the same
+ * number, so this is the backstop rather than the control.
  */
-const val MAX_SYSTEM_PROMPT_LENGTH = 8_000
+const val MAX_SYSTEM_PROMPT_LENGTH = 25_000
 
 /**
  * Strips what `exec` will not carry, and clamps the rest to [MAX_SYSTEM_PROMPT_LENGTH].

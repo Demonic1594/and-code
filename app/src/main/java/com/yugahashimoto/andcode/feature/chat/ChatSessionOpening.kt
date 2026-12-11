@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.feature.chat
 
+import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
 import com.yugahashimoto.andcode.core.util.safeMessage
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import kotlinx.coroutines.CoroutineScope
@@ -144,6 +145,10 @@ internal class ChatHistory(
                                 messages = mergeReloadedMessages(reloaded, restored) + stillWaiting,
                                 selectedProviderId = selectedModel?.providerId ?: state.selectedProviderId,
                                 selectedModelId = selectedModel?.modelId ?: state.selectedModelId,
+                                // The previous model's level does not carry over to the transcript's
+                                // model; onLoaded's revalidation brings back the level remembered
+                                // for it, once the catalogue confirms that model still offers it.
+                                selectedVariant = if (selectedModel.switchesModel(state)) null else state.selectedVariant,
                             )
                         }
                     }
@@ -158,3 +163,7 @@ internal class ChatHistory(
         }
     }
 }
+
+/** Whether a transcript's last model is a different model from the one the chat has selected. */
+private fun OpenCodeModelReference?.switchesModel(state: ChatUiState): Boolean =
+    this != null && (providerId != state.selectedProviderId || modelId != state.selectedModelId)

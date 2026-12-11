@@ -610,6 +610,9 @@ _UNSYNCABLE = set()
 # Where the last content search looked: "index", "ripgrep", "tgrep" (reading files) or "" (plain Python).
 _LAST_SEARCH = ""
 _TGREP_CHILDREN = []
+# At most this many index servers per files server; an agent rarely works in more projects at once.
+TGREP_MAX_SERVERS = 2
+_NEVER_INDEXED = {Path("/"), Path.home()}
 _TOPS = {}
 _SIZES = {}
 
@@ -738,13 +741,17 @@ def _tgrep_ready(root):
     if not binary or os.environ.get(TGREP_DISABLE_ENV):
         return None
     top, is_git = _top(root)
-    if not _big_enough(top, is_git, _index_min_files()):
+    # Only a git work tree gets an index: a server per searched folder (/, home, a mount) would keep
+    # hundreds of megabytes of memory and storage until the agent ends, so other paths use ripgrep.
+    if not is_git or top in _NEVER_INDEXED or not _big_enough(top, is_git, _index_min_files()):
         return None
-    flags = [] if is_git else ["--no-require-git"]
+    flags = []
     state = _tgrep_state(top, flags)
     index = state / "index"
     status = _tgrep_status(index)
     if status is None:
+        if sum(child.poll() is None for child in _TGREP_CHILDREN) >= TGREP_MAX_SERVERS:
+            return None
         try:
             _tgrep_start(binary, top, state, index, flags)
         except OSError:

@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.feature.chat
 
+import com.yugahashimoto.andcode.data.settings.ThinkingLevelMemory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -22,9 +23,21 @@ internal fun codexServiceTier(
 }
 
 /**
+ * The thinking level to bring back for a model: the one the user [remembered] for it, while the
+ * model still [offered] it. Null runs the model at its default level - also when the catalogue
+ * cannot confirm the level yet ([offered] null), since sending a level the model never listed can
+ * fail the prompt (Antigravity reads it straight into its arguments).
+ */
+internal fun restoredThinkingLevel(
+    remembered: String?,
+    offered: Collection<String>?,
+): String? = remembered?.takeIf { offered != null && it in offered }
+
+/**
  * The model the open chat sends with, for [ChatViewModel], and what follows from it: the context
- * limit the summarize gate measures against, Codex's fast tier and Claude Code's ultracode, each
- * combined with the user's saved choice. Writes the derived fields into the view model's state.
+ * limit the summarize gate measures against, Codex's fast tier, Claude Code's ultracode and the
+ * thinking level remembered for that model, each combined with the user's saved choice. Writes the
+ * derived fields into the view model's state.
  */
 internal class ModelSelection(
     private val uiState: MutableStateFlow<ChatUiState>,
@@ -34,7 +47,16 @@ internal class ModelSelection(
     /** Persists the Claude Code ultracode choice. */
     private val onClaudeUltracodeChanged: (Boolean) -> Unit,
     initialClaudeUltracode: Boolean,
+    /** Persists the thinking level picked for a model (null = back to that model's default). */
+    private val onThinkingLevelChanged: (providerId: String, modelId: String, level: String?) -> Unit = { _, _, _ -> },
+    /** The saved thinking level per model, keyed by [ThinkingLevelMemory.key]. */
+    initialThinkingLevels: Map<String, String> = emptyMap(),
+    /** The thinking levels a model offers in the active catalogue, or null when it cannot say yet. */
+    private val offeredThinkingLevels: (providerId: String, modelId: String) -> Collection<String>? = { _, _ -> null },
 ) {
+    /** The thinking level last picked for each model, keyed by [ThinkingLevelMemory.key]. */
+    private var thinkingLevels: Map<String, String> = initialThinkingLevels
+
     private var contextLimit: Long = 0L
 
     /** Codex fast-mode user choice; null follows the selected model's own default. */
@@ -76,13 +98,57 @@ internal class ModelSelection(
                 // session, so carrying it across a model switch can silently apply an effort the new
                 // model never listed - AntigravityModels.cliArgs in particular reads a leftover
                 // variant straight off whatever provider set it last, for any model whose id has no
-                // effort baked in.
+                // effort baked in. The new model's own remembered level comes back just below.
                 selectedVariant = if (modelChanged) null else it.selectedVariant,
                 fastModeDescription = fastDescription,
             )
         }
         refreshFastMode()
         refreshUltracode()
+        restoreThinkingLevel()
+    }
+
+    /**
+     * Brings back the selected model's remembered thinking level while the chat runs at the default.
+     *
+     * Safe to call again whenever the catalogue changes: a level the user turned back to Default was
+     * forgotten ([selectThinkingLevel]), so a default selection with a remembered level only means
+     * the level was not confirmed yet - the catalogue was still loading, or a transcript just
+     * switched the chat to its own model.
+     */
+    fun restoreThinkingLevel() {
+        val state = uiState.value
+        if (state.selectedVariant != null) return
+        val providerId = state.selectedProviderId ?: return
+        val modelId = state.selectedModelId ?: return
+        val restored =
+            restoredThinkingLevel(
+                remembered = thinkingLevels[ThinkingLevelMemory.key(providerId, modelId)],
+                offered = offeredThinkingLevels(providerId, modelId),
+            ) ?: return
+        uiState.update {
+            // Still the same model and still at the default: the lookup above ran on a snapshot.
+            if (it.selectedProviderId == providerId && it.selectedModelId == modelId && it.selectedVariant == null) {
+                it.copy(selectedVariant = restored)
+            } else {
+                it
+            }
+        }
+    }
+
+    /**
+     * Selects [level] for the next prompt and remembers it for the selected model, so picking that
+     * model again - in this chat or another - brings it back. Null (Default) forgets the model's level.
+     */
+    fun selectThinkingLevel(level: String?) {
+        uiState.update { it.copy(selectedVariant = level) }
+        val state = uiState.value
+        val providerId = state.selectedProviderId ?: return
+        val modelId = state.selectedModelId ?: return
+        val key = ThinkingLevelMemory.key(providerId, modelId)
+        if (thinkingLevels[key] == level) return
+        thinkingLevels = ThinkingLevelMemory.with(thinkingLevels, key, level)
+        onThinkingLevelChanged(providerId, modelId, level)
     }
 
     private fun refreshUltracode() {
