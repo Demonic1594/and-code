@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """AndCode guest files MCP server (stdlib only).
 
-Read-only code-navigation tools that every agent AndCode hosts gets the same way,
+Code-navigation tools (read-only, the test runner aside) that every agent AndCode hosts gets the same way,
 on top of the read, grep and glob tools each agent already brings:
 
 - ``files_project_map``: a compact map of a project's source files and the
@@ -25,6 +25,10 @@ on top of the read, grep and glob tools each agent already brings:
   andcode-files-graph.py beside this script (what calls a function, what it
   calls, what the uncommitted changes can break, and how one function reaches
   another), with a confidence on every edge.
+- ``files_run_tests`` and ``files_test_results``: run the tests near the
+  changed files (or all of them) with the project's own runner, from
+  andcode-files-tests.py beside this script, and get back a short list of
+  failures. Unlike every tool above, these run project code.
 
 The guest image ships ripgrep, fd and universal-ctags, and setup adds tgrep when
 its download works. Every tool still works without them (ast-grep aside),
@@ -63,7 +67,7 @@ import time
 from pathlib import Path
 
 SERVER_NAME = "and-code-files"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.2.0"
 
 # Below the agents' 120 s MCP timeout, so a slow search reports instead of being killed.
 COMMAND_TIMEOUT_S = 90
@@ -1754,26 +1758,34 @@ HANDLERS = {
 }
 
 
-def _load_graph_tools():
-    """Adds the call graph tools from andcode-files-graph.py beside this script, when it is there."""
-    module_path = Path(__file__).with_name("andcode-files-graph.py")
-    if not module_path.is_file():
-        return
-    spec = importlib.util.spec_from_file_location("andcode_files_graph", module_path)
-    module = importlib.util.module_from_spec(spec)
-    # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
-    writes_bytecode = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = writes_bytecode
-    tools, handlers = module.register(globals())
-    TOOLS.extend(tools)
-    HANDLERS.update(handlers)
+# Tool modules beside this script, each loaded when it is there: the call graph, then the test
+# runner, which asks the call graph for the tests that reach changed code.
+TOOL_MODULES = (("andcode-files-graph.py", "andcode_files_graph"), ("andcode-files-tests.py", "andcode_files_tests"))
+MODULES = {}
 
 
-_load_graph_tools()
+def _load_tool_modules():
+    """Adds the tools of each module in TOOL_MODULES that is installed beside this script."""
+    for file_name, module_name in TOOL_MODULES:
+        module_path = Path(__file__).with_name(file_name)
+        if not module_path.is_file():
+            continue
+        spec = importlib.util.spec_from_file_location(module_name, module_path)
+        module = importlib.util.module_from_spec(spec)
+        # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
+        writes_bytecode = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = writes_bytecode
+        MODULES[module_name] = module
+        tools, handlers = module.register(globals())
+        TOOLS.extend(tools)
+        HANDLERS.update(handlers)
+
+
+_load_tool_modules()
 
 
 def respond(obj):

@@ -425,7 +425,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `the server lists twelve read-only tools and reports bad calls as tool errors`() {
+    fun `the server lists its tools, read-only but for the test runner, and reports bad calls as tool errors`() {
         val replies =
             serve(
                 """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""",
@@ -456,13 +456,15 @@ class FilesMcpScriptTest {
                 "files_callees",
                 "files_change_impact",
                 "files_call_path",
+                "files_run_tests",
+                "files_test_results",
             ),
             names,
         )
         (0 until tools.length()).forEach {
             val annotations = tools.getJSONObject(it).getJSONObject("annotations")
-            // files_lint runs programs the repository ships, so a client asks before it runs.
-            assertEquals(names[it] != "files_lint", annotations.getBoolean("readOnlyHint"))
+            // files_lint and the test runner run project code, so a client asks before they run.
+            assertEquals(names[it] !in setOf("files_lint", "files_run_tests", "files_test_results"), annotations.getBoolean("readOnlyHint"))
             assertFalse(annotations.getBoolean("destructiveHint"))
         }
         // A Codex side question never asks, so it may call exactly the read-only tools.
