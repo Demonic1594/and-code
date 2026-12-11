@@ -665,7 +665,7 @@ internal fun WebView.applyGuestBrowserSettings() {
  * inspector). It is process-wide, so it covers the app's other WebViews too.
  */
 @Composable
-private fun AgentDebuggingHold(agentControl: Boolean) {
+internal fun AgentDebuggingHold(agentControl: Boolean) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var started by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     DisposableEffect(lifecycle) {
@@ -681,8 +681,8 @@ private fun AgentDebuggingHold(agentControl: Boolean) {
 }
 
 /**
- * How many browsers want the DevTools socket on for the agent - Guest Browsers on screen, and the
- * hidden browser while it is open - counted so one closing while another opens cannot switch it off
+ * How many browsers want the DevTools socket on for the agent - Guest Browsers and the chat's preview
+ * on screen, and the hidden browser while it is open - counted so one closing while another opens cannot switch it off
  * under the new one. Main thread only (composition effects and [HiddenAgentBrowser] drive it), so a
  * plain counter is enough.
  */
