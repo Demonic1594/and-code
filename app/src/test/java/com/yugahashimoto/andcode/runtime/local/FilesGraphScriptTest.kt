@@ -32,6 +32,7 @@ class FilesGraphScriptTest {
         cache = folder.newFolder("cache")
         writeDemoPackage()
         writeOtherJvm()
+        writeSubtypes()
         writeScripts()
     }
 
@@ -120,7 +121,7 @@ class FilesGraphScriptTest {
             "    fun save(): Boolean",
             "}",
             "",
-            "class DiskStore : Store {",
+            "open class DiskStore : Store {",
             "    override fun save() = true",
             "}",
             "",
@@ -129,6 +130,33 @@ class FilesGraphScriptTest {
             "}",
             "",
             "fun other(list: MutableList<Int>) = list.add(1)",
+        )
+    }
+
+    /** Subtypes of store.Store at three levels, an anonymous one, and an unrelated Store in another package. */
+    private fun writeSubtypes() {
+        write(
+            "app/src/main/kotlin/store/More.kt",
+            "package store",
+            "",
+            "open class CachedStore : DiskStore() {",
+            "    override fun save() = false",
+            "}",
+            "",
+            "class TinyStore : CachedStore()",
+            "",
+            "fun fallback(): Store =",
+            "    object : Store {",
+            "        override fun save() = false",
+            "    }",
+        )
+        write(
+            "app/src/main/kotlin/other/Store.kt",
+            "package other",
+            "",
+            "interface Store",
+            "",
+            "class Unrelated : Store",
         )
         write(
             "java/src/shop/Cart.java",
@@ -168,6 +196,24 @@ class FilesGraphScriptTest {
         write("web/util.ts", "export function loadUser(id: number) {", "  return { id }", "}")
         write("web/app.ts", "import { loadUser } from './util'", "", "export function boot() {", "  return loadUser(1)", "}")
         write("web/other.ts", "import { loadUser } from './elsewhere'", "", "export function nope() {", "  return loadUser(2)", "}")
+        write(
+            "web/shape.ts",
+            "export interface Shape {",
+            "  area(): number",
+            "}",
+            "",
+            "export class Circle implements Shape {",
+            "  area() { return 3 }",
+            "}",
+        )
+        write(
+            "web/square.ts",
+            "import { Shape } from './shape'",
+            "",
+            "export const square: Shape = {",
+            "  area() { return 4 },",
+            "}",
+        )
         write(
             "go/srv/server.go",
             "package srv",
@@ -231,6 +277,39 @@ class FilesGraphScriptTest {
 
         val total = tool("files_impact", """{"symbol": "Cart.total"}""")
         assertTrue(total, total.contains("9 exact: Cart.checkout — int t = total();"))
+    }
+
+    @Test
+    fun `implementations are listed level by level, with anonymous objects and the overrides of a method`() {
+        val store = "app/src/main/kotlin/store/Store.kt"
+        val more = "app/src/main/kotlin/store/More.kt"
+        listOf(false, true).forEach { withoutPrograms ->
+            val subtypes = tool("files_find_implementations", """{"symbol": "Store", "file": "$store"}""", withoutPrograms)
+            assertTrue(subtypes, subtypes.startsWith("Implementations of interface Store ($store:3): 4 implementation(s)"))
+            assertTrue(subtypes, subtypes.contains("    7 exact: class DiskStore"))
+            assertTrue(subtypes, subtypes.contains("    10 exact: anonymous object in fallback — object : Store {"))
+            assertTrue(subtypes, subtypes.contains("Level 2 (through a subtype):\n  $more\n    3 exact: class CachedStore → DiskStore"))
+            assertTrue(subtypes, subtypes.contains("Level 3 (through a subtype):\n  $more\n    7 exact: class TinyStore → CachedStore"))
+            // other.Store is another type with the same name.
+            assertFalse(subtypes, subtypes.contains("Unrelated"))
+
+            val overrides = tool("files_find_implementations", """{"symbol": "Store.save", "file": "$store"}""", withoutPrograms)
+            assertTrue(overrides, overrides.startsWith("Overrides of Store.save ($store:4): 4 implementation(s), 3 override(s)"))
+            assertTrue(overrides, overrides.contains("7 exact: class DiskStore, overrides save at 8"))
+            assertTrue(overrides, overrides.contains("10 exact: anonymous object in fallback, overrides save at 11"))
+            assertTrue(overrides, overrides.contains("7 exact: class TinyStore → CachedStore, inherits save"))
+        }
+        val other = tool("files_find_implementations", """{"symbol": "Store", "file": "app/src/main/kotlin/other/Store.kt"}""")
+        assertTrue(other, other.contains("5 exact: class Unrelated"))
+        assertFalse(other, other.contains("DiskStore"))
+    }
+
+    @Test
+    fun `a typescript interface is implemented by classes and by object literals typed as it`() {
+        val shapes = tool("files_find_implementations", """{"symbol": "Shape"}""")
+        assertTrue(shapes, shapes.startsWith("Implementations of interface Shape (web/shape.ts:1): 2 implementation(s)"))
+        assertTrue(shapes, shapes.contains("  web/shape.ts\n    5 exact: class Circle"))
+        assertTrue(shapes, shapes.contains("  web/square.ts\n    3 exact: object literal square — export const square: Shape = {"))
     }
 
     @Test
