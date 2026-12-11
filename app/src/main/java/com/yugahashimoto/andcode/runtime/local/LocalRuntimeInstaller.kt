@@ -974,6 +974,7 @@ class LocalRuntimeInstaller(
             "andcode-files-mcp.py" to "andcode-files-mcp.py",
             "andcode-files-graph.py" to "andcode-files-graph.py",
             "andcode-files-tests.py" to "andcode-files-tests.py",
+            "andcode-files-edit.py" to "andcode-files-edit.py",
             "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
             "andcode-checkpoint-mcp.py" to "andcode-checkpoint-mcp.py",
             "andcode-deps-mcp.py" to "andcode-deps-mcp.py",
