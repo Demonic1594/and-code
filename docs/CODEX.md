@@ -108,11 +108,16 @@ AndCode's own `and-code-files` server (the shared file tools the other agents ge
 installer, read-only except the test runner and the editing tools) is not written to `config.toml` either. `CodexSandboxLauncher` passes it to every `codex`
 process as `-c mcp_servers.and-code-files.*` overrides (`CodexMcp.BUILT_IN_OVERRIDES`), and the list
 command carries the same overrides so the screen shows it. Codex loads `-c` values as its
+AndCode's own `and-code-files` server (the shared, read-only file tools the other agents get from the
+installer) and `and-code-watch` server (waiting for PR checks, merges and other events) are not written
+to `config.toml` either. `CodexSandboxLauncher` passes them to every `codex` process as
+`-c mcp_servers.and-code-files.*` and `-c mcp_servers.and-code-watch.*` overrides (`CodexMcp.BUILT_IN_OVERRIDES`), and the list
+command carries the same overrides so the screen shows them. Codex loads `-c` values as its
 highest-precedence "session flags" layer, never writes them back, and keeps them across
-`config/mcpServer/reload`; it starts the server per thread in the thread's own `cwd`. So the user's file
-stays untouched, the server cannot drift out of date, and like the other agents' built-ins it cannot be
-removed: `CodexMcp` refuses to add or remove a server under that name. A `codex` started by hand in the
-terminal does not get it. Behaviour taken from Codex's source (config loader, `stdio_server_launcher.rs`,
+`config/mcpServer/reload`; it starts each server per thread in the thread's own `cwd`. So the user's file
+stays untouched, the servers cannot drift out of date, and like the other agents' built-ins they cannot be
+removed: `CodexMcp` refuses to add or remove a server under those names. A `codex` started by hand in the
+terminal does not get them. Behaviour taken from Codex's source (config loader, `stdio_server_launcher.rs`,
 `config_processor.rs`), not yet run against a device.
 
 ## Why this is more tractable than Antigravity's integration

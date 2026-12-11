@@ -713,6 +713,7 @@ class LocalRuntimeInstaller(
                 runCatching { provisionAndroidMcp(rootfs) }
                 runCatching { provisionFilesMcp(rootfs) }
                 runCatching { provisionChatMcp(rootfs) }
+                runCatching { provisionWatchMcp(rootfs) }
                 provisionClaudePermissionHook(rootfs)
             }
     }
@@ -880,6 +881,7 @@ class LocalRuntimeInstaller(
         provisionAndroidMcp(rootfs)
         provisionFilesMcp(rootfs)
         provisionChatMcp(rootfs)
+        provisionWatchMcp(rootfs)
     }
 
     private fun provisionBrowserMcp(rootfs: File) =
@@ -897,6 +899,8 @@ class LocalRuntimeInstaller(
     private fun provisionFilesMcp(rootfs: File) = provisionBuiltInMcp(rootfs, FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS)
 
     private fun provisionChatMcp(rootfs: File) = provisionBuiltInMcp(rootfs, CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionWatchMcp(rootfs: File) = provisionBuiltInMcp(rootfs, WATCH_MCP_NAME, WATCH_MCP_BIN, WATCH_MCP_TIMEOUT_MILLIS)
 
     /**
      * Registers a built-in guest MCP server with every agent (OpenCode, Claude Code, Antigravity)
@@ -966,6 +970,7 @@ class LocalRuntimeInstaller(
             "andcode-files-read.py" to "andcode-files-read.py",
             "andcode-files-git.py" to "andcode-files-git.py",
             "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
+            "andcode-watch-mcp.py" to "andcode-watch-mcp.py",
         ).forEach {
                 (assetName, scriptName) ->
             context.assets.open("scripts/$assetName").use { input -> replaceGuestScript(rootfs, "usr/local/bin/$scriptName", input) }
@@ -1016,6 +1021,13 @@ class LocalRuntimeInstaller(
         internal const val CHAT_MCP_NAME = "and-code-chat"
         internal const val CHAT_MCP_BIN = "/usr/local/bin/andcode-chat-mcp.py"
         internal const val CHAT_MCP_TIMEOUT_MILLIS = 30000
+
+        // Internal for the same reason as the files server: Codex gets it through CodexMcp.
+        internal const val WATCH_MCP_NAME = "and-code-watch"
+        internal const val WATCH_MCP_BIN = "/usr/local/bin/andcode-watch-mcp.py"
+
+        // watch_wait blocks for at most 50 s and each bridge call for at most 30 s.
+        internal const val WATCH_MCP_TIMEOUT_MILLIS = 120000
 
         /** Required by OpenCode and AndCode's built-in Git, MCP, and Android-device features. */
         val REQUIRED_RUNTIME_PACKAGES =
