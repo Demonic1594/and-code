@@ -90,42 +90,52 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val request =
             intent.getStringExtra(EXTRA_QUESTION)
                 ?.let { encoded -> runCatching { questionJson.decodeFromString(QuestionRequest.serializer(), encoded) }.getOrNull() }
-                ?: return
+        val prompt = request?.let(QuestionShadeAnswer::answerablePrompt)
+        if (request == null || prompt == null || runtimeId == null) return
         // Buttons left on a notification posted before the app lock was turned on would answer past
         // it. The question still waits in the app, behind the lock.
         if (app.preferences.state.value.biometricLockEnabled) {
             app.notifications.cancelQuestion(request.id)
             return
         }
-        val prompt = QuestionShadeAnswer.answerablePrompt(request) ?: return
         val chatTitle = intent.getStringExtra(EXTRA_CHAT_TITLE)
-        val runtime = runtimeId ?: return
         val typed =
             RemoteInput.getResultsFromIntent(intent)
                 ?.getCharSequence(KEY_REPLY)
                 ?.toString()
                 .orEmpty()
         val answer = intent.getStringExtra(EXTRA_QUESTION_ANSWER) ?: QuestionShadeAnswer.resolveTyped(prompt, typed)
-        if (answer == null) {
-            // Posting it again also clears the system's "sending" spinner from the Answer field.
-            val failure = if (typed.isNotBlank()) QuestionAnswerFailure.NOT_AN_OPTION else null
-            app.notifications.notifyQuestion(request, chatTitle, runtime, failure)
-            return
+        when {
+            answer == null -> {
+                // Posting it again also clears the system's "sending" spinner from the Answer field.
+                val failure = if (typed.isNotBlank()) QuestionAnswerFailure.NOT_AN_OPTION else null
+                app.notifications.notifyQuestion(request, chatTitle, runtimeId, failure)
+            }
+            // A second tap while the first answer is on its way, or after it was taken, would only be
+            // refused and put a "couldn't send" notice back for a question already answered.
+            !answeredQuestions.add(request.id) -> Unit
+            else -> sendAnswer(app, request, answer, chatTitle, runtimeId)
         }
-        // A second tap while the first answer is on its way, or after it was taken, would only be
-        // refused and put a "couldn't send" notice back for a question already answered.
-        if (!answeredQuestions.add(request.id)) return
+    }
+
+    private fun sendAnswer(
+        app: AndCodeApplication,
+        request: QuestionRequest,
+        answer: String,
+        chatTitle: String?,
+        runtimeId: String,
+    ) {
         var accepted = false
         run(
             app,
-            runtime,
+            runtimeId,
             "answer question ${request.id}",
             // A timeout after the runtime took the answer is not a failure; asking again would only
             // answer twice.
             onFailure = {
                 if (!accepted) {
                     answeredQuestions.remove(request.id)
-                    app.notifications.notifyQuestion(request, chatTitle, runtime, QuestionAnswerFailure.NOT_SENT)
+                    app.notifications.notifyQuestion(request, chatTitle, runtimeId, QuestionAnswerFailure.NOT_SENT)
                 }
             },
         ) { backend ->
@@ -136,7 +146,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     ?: runCatching { backend.session(request.sessionId).directory }.getOrNull()?.takeIf(String::isNotBlank)
             accepted = backend.answerQuestion(request.id, listOf(listOf(answer)), directory)
             check(accepted) { "The runtime did not take the answer" }
-            // Takes the notification down and the card off the open chat.
+            app.notifications.cancelQuestion(request.id)
+            // Takes the card off the open chat.
             app.activityRepository.resolveQuestion(request.id)
         }
     }

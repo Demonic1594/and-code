@@ -85,8 +85,6 @@ class RuntimeActivityRepository(
      */
     private val onSessionError: ((String?, String?, String?, String) -> Unit)? = null,
     private val onQuestionAsked: ((QuestionRequest, String?, String) -> Unit)? = null,
-    /** A question was answered somewhere other than its chat card, so its notification can go. */
-    private val onQuestionResolved: ((String) -> Unit)? = null,
     /**
      * Reports a run that has stopped producing events, with the runtime's answer for why. Also
      * what turns the stall watchdog on: without a listener there is nobody to tell, so the poll
@@ -547,7 +545,6 @@ class RuntimeActivityRepository(
 
     fun resolveQuestion(questionId: String) {
         mutableResolvedQuestions.tryEmit(questionId)
-        onQuestionResolved?.invoke(questionId)
     }
 
     fun markSessionRead(sessionId: String) {
