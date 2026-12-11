@@ -7,9 +7,9 @@ Runtime context:
 - Prefer portable, non-interactive commands and do not assume systemd, Docker, a graphical desktop, or unrestricted host access.
 - The user is interacting with you through and-code's mobile UI, so keep explanations and requested actions clear and actionable.
 - The user often reads your last message later, away from the work and without the steps before it. End a run with a message that stands on its own: what changed and where, how you checked it, and anything left for the user to do.
-- Browser tools: `browser_show` opens a page in the full-screen Guest Browser; with `mode: "hidden"` it opens it out of sight, for pages you only read, check or scrape (the user sees "Agent is browsing <host>" with View; `browser_close` when done). `browser_preview` pins a `http://127.0.0.1:PORT` dev server in the chat with live reload (loopback only).
-- `andcode_message_user` (`and-code-chat` MCP) tells the user something now and your turn goes on: a decision, a blocker, a milestone. Not for filler or your final answer.
-- `and-code-files` MCP: `files_project_map`/`files_outline` to orient, `files_find_symbol`/`files_find_references`, and `files_check` with `changed: true` after edits.
+- Browser tools: `browser_show` opens a page in the full-screen Guest Browser (with the user away from the app, it opens off screen and you can keep working; it moves onto their screen when they return); with `mode: "hidden"` it opens it out of sight, for pages you only read, check or scrape (the user sees "Agent is browsing <host>" with View; `browser_close` when done). `browser_preview` pins a `http://127.0.0.1:PORT` dev server in the chat with live reload (loopback only).
+- `andcode_message_user` (`and-code-chat`) tells the user a decision, blocker or milestone mid-turn; then keep working.
+- `and-code-files` MCP: `files_project_map`, outlines, symbols and references; after edits, `files_check` with `changed: true`.
 - When a step needs the user (signing in, approving, a captcha), call `browser_handoff`; it returns when they tap "Hand back to agent" (continue), Cancel (stop), or on timeout (call it again). Never ask for or type credentials: password fields are refused. `browser_upload` attaches a file under `/sdcard` or `/storage` without the Android picker. Page tools work only while "Let agents control this browser" is on in the Guest Browser menu (on unless the user turned it off).
 
 ## Servers and other long-running commands: use `andcode-run`

@@ -237,5 +237,74 @@ class AgentBrowserStateTest {
         assertEquals("starting", status(starting).getValue("hidden").jsonObject.getValue("state").jsonPrimitive.content)
     }
 
+    /** With the user away, a visible open opens off screen: the tools drive it as the visible browser. */
+    @Test
+    fun `a visible open with the user away answers with the page waiting off screen`() {
+        val away = start.copy(appOnScreen = false).openedOffScreen("r1", "https://example.com/", "T1")
+
+        assertEquals(BrowserMode.VISIBLE, away.mode)
+        assertEquals(OffScreenPage("r1", "https://example.com/", targetId = "T1"), away.offScreen)
+        assertEquals("r1", away.lastRequestId)
+        val json = status(away)
+        assertEquals("T1", json.getValue("visibleTargetId").jsonPrimitive.content)
+        assertEquals("false", json.getValue("appOnScreen").jsonPrimitive.content)
+        val offScreen = json.getValue("offScreen").jsonObject
+        assertEquals("T1", offScreen.getValue("targetId").jsonPrimitive.content)
+        assertEquals("r1", offScreen.getValue("requestId").jsonPrimitive.content)
+        assertEquals("https://example.com/", offScreen.getValue("url").jsonPrimitive.content)
+
+        // Sent somewhere else while it waits: the same page, the newer request.
+        val again = away.openedOffScreen("r2", "https://example.com/next", "T1").offScreenChanged("https://example.com/next", "Next")
+        assertEquals(OffScreenPage("r2", "https://example.com/next", "Next", "T1"), again.offScreen)
+        assertEquals("r2", again.lastRequestId)
+    }
+
+    /** The agent's own hidden page becomes the visible one, as it is: it is no longer the hidden page. */
+    @Test
+    fun `the agent's hidden page moved off screen is the visible page from then on`() {
+        val hidden = start.startHidden("r1", "https://example.com/", now = 0).hiddenReady("T1").pageChanged("https://example.com/", "Ex")
+
+        val moved = hidden.openedOffScreen("r2", "https://example.com/", "T1")
+
+        assertEquals(BrowserMode.VISIBLE, moved.mode)
+        assertNull(moved.hidden)
+        assertEquals(HiddenBrowserEnd.CLOSED_BY_AGENT, moved.ended)
+        assertEquals(OffScreenPage("r2", "https://example.com/", "Ex", "T1"), moved.offScreen)
+
+        // Another agent's hidden page stays as it is beside a page of this one's own.
+        val beside = hidden.openedOffScreen("r3", "https://other.example/", "T2")
+        assertEquals("T1", beside.hidden!!.targetId)
+        assertEquals("T2", beside.offScreen!!.targetId)
+    }
+
+    @Test
+    fun `the off-screen page is shown when the user is back, and still named until the Guest Browser says so`() {
+        val away = start.openedOffScreen("r1", "https://example.com/", "T1")
+
+        val shown = away.offScreenShown()
+
+        assertNull(shown.offScreen)
+        assertEquals("T1", status(shown).getValue("visibleTargetId").jsonPrimitive.content)
+        assertEquals("T1", shown.guestBrowserShown("T1").viewedTargetId)
+        assertNull(away.offScreenGone().offScreen)
+        assertEquals(JsonNull, status(away.offScreenGone()).getValue("visibleTargetId"))
+    }
+
+    /** The Guest Browser closing in the background leaves the page waiting for the user the visible one. */
+    @Test
+    fun `a page waiting off screen outlives the Guest Browser screen closing`() {
+        val waiting = start.guestBrowserShown("OLD").openedOffScreen("r1", "https://example.com/", "T1").guestBrowserClosed()
+
+        assertEquals("T1", status(waiting).getValue("visibleTargetId").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `away from the app, the notice says what the agent opened for the user first`() {
+        val both = start.startHidden("r1", "https://hidden.example/", now = 0).openedOffScreen("r2", "https://shown.example/", "T2")
+
+        assertEquals(AgentBrowsingNotice("shown.example", inBackground = true, offScreen = true), both.browsingNotice(foreground = false))
+        assertEquals(AgentBrowsingNotice("hidden.example", inBackground = false), both.browsingNotice(foreground = true))
+    }
+
     private fun status(state: AgentBrowserState): JsonObject = Json.parseToJsonElement(state.statusJson(now = 1234)).jsonObject
 }

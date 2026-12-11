@@ -1288,7 +1288,7 @@
     <string name="notification_channel_schedule_agent_changes">Planifications modifiées par des agents</string>
     <string name="notification_channel_schedule_agent_changes_description">Quand un agent ajoute, modifie ou supprime une planification sans vous demander</string>
     <string name="notification_channel_agent_browsing">Navigation de l\'agent</string>
-    <string name="notification_channel_agent_browsing_description">Pendant qu\'un agent parcourt une page hors de vue, dans son navigateur masqué</string>
+    <string name="notification_channel_agent_browsing_description">Lorsqu\'un agent consulte une page hors de votre champ de vision, dans son navigateur masqué, ou qu\'il en ouvre une pour vous pendant que vous êtes absent</string>
     <string name="notification_channel_agent_messages">Messages de l\'agent</string>
     <string name="notification_channel_agent_messages_description">Ce qu\'un agent vous indique pendant qu\'il continue de travailler, lorsque AndCode est en arrière-plan</string>
     <string name="notification_schedule_agent_created_title">Un agent a ajouté une planification : %1$s</string>
@@ -1541,6 +1541,8 @@
     <string name="agent_browsing_view">Voir</string>
     <string name="agent_browsing_close">Fermer</string>
     <string name="agent_browsing_notification_text">Dans son navigateur masqué, hors de vue. Voir vous montre la page telle quelle.</string>
+    <string name="agent_browser_opened_notice">L\'agent a ouvert le site %1$s pour vous</string>
+    <string name="agent_browser_opened_notification_text">La page s\'ouvre lorsque vous revenez dans l\'application. Appuyez ici pour la consulter dès maintenant.</string>
     <string name="setup_step_development_tools">Outils de développement</string>
     <string name="setup_development_tools_description">Installe uniquement le nécessaire par défaut, ou incluez la chaîne complète d’outils.</string>
     <string name="setup_required_tools_description">Linux, les agents sélectionnés, Git et les outils requis par AndCode. Ils sont toujours installés.</string>
