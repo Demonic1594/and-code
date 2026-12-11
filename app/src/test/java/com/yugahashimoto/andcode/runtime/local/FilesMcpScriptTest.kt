@@ -190,6 +190,94 @@ class FilesMcpScriptTest {
     }
 
     @Test
+    fun `search and references take fresh, which the tools list offers`() {
+        assertEquals(
+            tool("files_search", """{"pattern": "greeter", "output": "count"}"""),
+            tool("files_search", """{"pattern": "greeter", "output": "count", "fresh": true}"""),
+        )
+        assertEquals(
+            tool("files_find_references", """{"name": "Greeter"}"""),
+            tool("files_find_references", """{"name": "Greeter", "fresh": true}"""),
+        )
+    }
+
+    @Test
+    fun `a folder outside a git work tree never starts an index server`() {
+        // A stand-in tgrep that only records that it was started, so this runs without the real one.
+        val bin = folder.newFolder("fake-bin")
+        val started = File(bin, "started")
+        File(bin, "tgrep").apply {
+            writeText("#!/bin/sh\necho started >> '${started.canonicalPath}'\n")
+            setExecutable(true)
+        }
+        val cache = folder.newFolder("tgrep-cache-outside")
+        python(
+            "import os",
+            "from pathlib import Path",
+            "os.environ['PATH'] = r'''${bin.canonicalPath}''' + os.pathsep + os.environ['PATH']",
+            "os.environ['ANDCODE_TGREP_CACHE'] = r'''${cache.canonicalPath}'''",
+            "os.environ['ANDCODE_TGREP_MIN_FILES'] = '1'",
+            "print(m._tgrep_ready(Path(r'''${project.canonicalPath}''')))",
+            "print(m._tgrep_ready(Path('/')))",
+        )
+        assertFalse(started.exists())
+        assertTrue(cache.list().isNullOrEmpty())
+    }
+
+    @Test
+    fun `with tgrep, a big enough project searches its index and says when to pass fresh`() {
+        assumeTrue("needs tgrep", starts("tgrep", "--version"))
+        assumeTrue("needs git", starts("git", "--version"))
+        git("init", "-q")
+        val cache = folder.newFolder("tgrep-cache")
+        val result =
+            JSONObject(
+                python(
+                    "import json, os, time",
+                    "os.chdir(r'''${project.canonicalPath}''')",
+                    "os.environ['ANDCODE_TGREP_CACHE'] = r'''${cache.canonicalPath}'''",
+                    "def search(**extra):",
+                    "    args = dict(pattern='Greeter', output='files', **extra)",
+                    "    request = {'name': 'files_search', 'arguments': args}",
+                    "    reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
+                    "    return reply['result']['content'][0]['text']",
+                    // A small project only uses ripgrep and starts no index server.
+                    "small = search()",
+                    "started_small = bool(os.listdir(r'''${cache.canonicalPath}'''))",
+                    "os.environ['ANDCODE_TGREP_MIN_FILES'] = '1'",
+                    "m._SIZES.clear()",
+                    "indexed = search()",
+                    "deadline = time.time() + 30",
+                    "while m.FRESH_HINT not in indexed and time.time() < deadline:",
+                    "    time.sleep(0.2)",
+                    "    indexed = search()",
+                    "fresh = search(fresh=True)",
+                    "pids = [child.pid for child in m._TGREP_CHILDREN]",
+                    "m._stop_tgrep_servers()",
+                    "def alive(pid):",
+                    "    try:",
+                    "        os.kill(pid, 0)",
+                    "        return not open(f'/proc/{pid}/stat').read().split(') ')[1].startswith('Z')",
+                    "    except OSError:",
+                    "        return False",
+                    "print(json.dumps({'small': small, 'started_small': started_small, 'indexed': indexed, 'fresh': fresh,",
+                    "    'servers': len(pids), 'alive': any(alive(pid) for pid in pids)}))",
+                ),
+            )
+        val small = result.getString("small")
+        assertFalse(small, small.contains("fresh: true"))
+        assertFalse(result.getBoolean("started_small"))
+        assertEquals(
+            small + "\nSearched the index, which can trail edits by a second or so: pass fresh: true right after editing files.",
+            result.getString("indexed"),
+        )
+        assertEquals(small, result.getString("fresh"))
+        // The index server this process started stops with it, so it never outlives the agent.
+        assertEquals(1, result.getInt("servers"))
+        assertFalse(result.getBoolean("alive"))
+    }
+
+    @Test
     fun `find lists files by name, extension, size and age, the same without fd`() {
         listOf(false, true).forEach { bare ->
             val byName = tool("files_find", """{"name": ["*.kt", "*.ts"]}""", withoutPrograms = bare)
