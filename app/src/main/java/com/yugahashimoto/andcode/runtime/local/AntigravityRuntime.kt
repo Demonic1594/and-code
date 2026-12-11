@@ -407,7 +407,10 @@ class AntigravityRuntime(
                                             runtime,
                                             File(runtimeDirectory, "proot-tmp").apply { mkdirs() },
                                             githubToken(),
-                                        ),
+                                        ) +
+                                            // One process per chat, so the built-in servers it starts
+                                            // know their chat without asking (andcode_bridge.py).
+                                            mapOf(BridgeChat.SESSION_ENV to sessionId),
                                     )
                                 }.start()
                                 // Registered before the gate's startup grace begins, so abort() and

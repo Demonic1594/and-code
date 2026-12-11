@@ -74,6 +74,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionManager
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
+import com.yugahashimoto.andcode.runtime.local.AgentBridgeRoot
 import com.yugahashimoto.andcode.runtime.local.AgentMcpConfig
 import com.yugahashimoto.andcode.runtime.local.AndroidClaudeMessages
 import com.yugahashimoto.andcode.runtime.local.AndroidCodexMessages
@@ -939,17 +940,20 @@ class AndCodeApplication : Application() {
         // the life of the process.
         // Agents change schedules here without asking, so each change that adds to what runs is told
         // to the user, with a warning when the runs will not ask for approval.
-        val scheduleBridge =
-            ScheduleBridge(
-                File(runtimeDirectory, "workspace"),
-                AppScheduleStore(scheduleRepository, scheduleManager),
-                AgentScheduleNotifications(this, runtimeRegistry) { preferences.state.value.biometricLockEnabled },
-                AppScheduleApprovalSettings({ settings.autoAcceptPermissions }, runtimeRegistry),
-            )
+        // Every bridge has its files in each agent rootfs's own /root (AgentBridgeRoot), so each one
+        // answers one rootfs; an absent rootfs costs one directory check per poll.
+        val bridgeRootfs = AgentBridgeRoot.rootfsDirectories(runtimeDirectory)
+        val scheduleStore = AppScheduleStore(scheduleRepository, scheduleManager)
+        val scheduleNotifications =
+            AgentScheduleNotifications(this, runtimeRegistry) { preferences.state.value.biometricLockEnabled }
+        val scheduleApprovals = AppScheduleApprovalSettings({ settings.autoAcceptPermissions }, runtimeRegistry)
         val scheduleBridgeActive =
             combine(appForeground.foreground, runtimeWork.active) { foreground, working -> foreground || working }
                 .distinctUntilChanged()
-        applicationScope.launch { scheduleBridge.run(scheduleBridgeActive) }
+        bridgeRootfs.forEach { rootfs ->
+            val scheduleBridge = ScheduleBridge(rootfs, scheduleStore, scheduleNotifications, scheduleApprovals)
+            applicationScope.launch { scheduleBridge.run(scheduleBridgeActive) }
+        }
         agentBrowser = startAgentBrowser(applicationScope, scheduleBridgeActive)
         observeAppLock()
         // Long-running guest processes the agents hand over with `andcode-run`, and the bridge that
@@ -963,7 +967,7 @@ class AndCodeApplication : Application() {
                 runtimeWork = runtimeWork,
                 scope = applicationScope,
             )
-        applicationScope.launch { RunBridge(File(runtimeDirectory, "workspace"), processSupervisor).run(scheduleBridgeActive) }
+        bridgeRootfs.forEach { rootfs -> applicationScope.launch { RunBridge(rootfs, processSupervisor).run(scheduleBridgeActive) } }
         val cloudflared = CloudflaredInstaller(runtimeDirectory, { installer.installedRuntime()?.rootfs }, abi)
         devServerSharing = DevServerSharing(processSupervisor, cloudflared::ensureInstalled, applicationScope)
         // While anything runs, a foreground service keeps the app awake and offers Stop all.
@@ -982,38 +986,38 @@ class AndCodeApplication : Application() {
                 .collect { (running, _) -> if (running) SupervisedProcessService.start(this@AndCodeApplication) }
         }
         // Same gating for the settings bridge: agents manage app settings and MCP servers through it.
-        val agentSettingsBridge =
-            AgentSettingsBridge(
-                File(runtimeDirectory, "workspace"),
-                AppAgentSettingsStore(preferences),
-                AgentMcpConfig {
-                    val environment = File(runtimeDirectory, "environment")
-                    listOf(File(environment, "rootfs"), File(environment, "antigravity-rootfs")).filter(File::isDirectory)
-                },
-            )
-        applicationScope.launch { agentSettingsBridge.run(scheduleBridgeActive) }
+        val agentSettingsStore = AppAgentSettingsStore(preferences)
+        val agentMcpConfig = AgentMcpConfig { bridgeRootfs.filter(File::isDirectory) }
+        bridgeRootfs.forEach { rootfs ->
+            val agentSettingsBridge = AgentSettingsBridge(rootfs, agentSettingsStore, agentMcpConfig)
+            applicationScope.launch { agentSettingsBridge.run(scheduleBridgeActive) }
+        }
         // Opt-in Android device control MCP bridge (default OFF, user-only toggle in Settings).
         val androidControlWorkspace = File(runtimeDirectory, "workspace")
-        val androidControlBridge =
-            AndroidControlBridge(
-                workspaceDir = androidControlWorkspace,
-                isEnabled = { preferences.state.value.androidDeviceControlEnabled },
-                isApkInstallEnabled = { preferences.state.value.androidApkInstallEnabled },
-                executor =
-                    AppAndroidControlExecutor(
-                        context = this,
-                        adbStateProvider = { adbConnectionManager.state.value },
-                        // Same runner as the connection manager, so all adb shells share one lock
-                        // (an overlapping shell could kill the adb server another is using), with
-                        // the agents' workspace mounted because the tools take /workspace paths.
-                        adbShellRunner =
-                            AdbShellRunner { command, timeoutSeconds ->
-                                commandRunner.runShell(command, timeoutSeconds, workspaceDirectory = androidControlWorkspace)
-                            },
-                        apkPackageName = { apkGuestPath -> apkArchivePackageName(this, androidControlWorkspace, apkGuestPath) },
-                    ),
+        val androidControlExecutor =
+            AppAndroidControlExecutor(
+                context = this,
+                adbStateProvider = { adbConnectionManager.state.value },
+                // Same runner as the connection manager, so all adb shells share one lock
+                // (an overlapping shell could kill the adb server another is using), with
+                // the agents' workspace mounted because the tools take /workspace paths.
+                adbShellRunner =
+                    AdbShellRunner { command, timeoutSeconds ->
+                        commandRunner.runShell(command, timeoutSeconds, workspaceDirectory = androidControlWorkspace)
+                    },
+                apkPackageName = { apkGuestPath -> apkArchivePackageName(this, androidControlWorkspace, apkGuestPath) },
             )
-        applicationScope.launch { androidControlBridge.run(scheduleBridgeActive) }
+        bridgeRootfs.forEach { rootfs ->
+            val androidControlBridge =
+                AndroidControlBridge(
+                    rootfsDir = rootfs,
+                    workspaceDir = androidControlWorkspace,
+                    isEnabled = { preferences.state.value.androidDeviceControlEnabled },
+                    isApkInstallEnabled = { preferences.state.value.androidApkInstallEnabled },
+                    executor = androidControlExecutor,
+                )
+            applicationScope.launch { androidControlBridge.run(scheduleBridgeActive) }
+        }
         observeForegroundForRuntimeRestart()
         scheduleDeferredInitialization()
     }

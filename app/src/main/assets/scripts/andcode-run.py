@@ -6,7 +6,7 @@ nobody can see or stop it. andcode-run hands the command to the AndCode app inst
 the device awake while it runs, restarts it if it crashes, keeps its log, and shows it to the user
 with a Stop button.
 
-Talks to the app through a request/response file bridge under /workspace/.and-code/run-bridge
+Talks to the app through a request/response file bridge under /root/.local/share/and-code/run-bridge
 (stdlib only, so it runs on the bare runtime python3).
 """
 
@@ -15,11 +15,13 @@ import json
 import os
 import shlex
 import sys
-import time
-import uuid
 from pathlib import Path
 
-BRIDGE_ROOT = Path("/workspace/.and-code/run-bridge")
+# The shared bridge module is installed next to this script; -I leaves the script's folder off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import andcode_bridge  # noqa: E402
+
+BRIDGE_ROOT = andcode_bridge.bridge_dir("run")
 PENDING_DIR = BRIDGE_ROOT / "pending"
 RESPONSES_DIR = BRIDGE_ROOT / "responses"
 
@@ -33,30 +35,21 @@ NO_REPLY = (
 )
 
 
-class BridgeError(RuntimeError):
-    pass
+BridgeError = andcode_bridge.BridgeError
 
 
 def call(op, args):
-    PENDING_DIR.mkdir(parents=True, exist_ok=True)
-    request_id = uuid.uuid4().hex
-    tmp = PENDING_DIR / f"{request_id}.json.tmp"
-    tmp.write_text(json.dumps({"op": op, "args": args, "createdAtMs": int(time.time() * 1000)}), encoding="utf-8")
-    os.replace(tmp, PENDING_DIR / f"{request_id}.json")
-    response_file = RESPONSES_DIR / f"{request_id}.json"
-    deadline = time.monotonic() + RESPONSE_TIMEOUT_S
-    while time.monotonic() < deadline:
-        if response_file.is_file():
-            payload = json.loads(response_file.read_text(encoding="utf-8"))
-            try:
-                response_file.unlink()
-            except OSError:
-                pass
-            if payload.get("ok"):
-                return payload.get("data") or {}
-            raise BridgeError(payload.get("error") or "the app refused the request")
-        time.sleep(POLL_INTERVAL_S)
-    raise BridgeError(NO_REPLY.format(timeout=RESPONSE_TIMEOUT_S))
+    data = andcode_bridge.request(
+        PENDING_DIR,
+        RESPONSES_DIR,
+        op,
+        args,
+        RESPONSE_TIMEOUT_S,
+        POLL_INTERVAL_S,
+        no_reply=NO_REPLY,
+        refused="the app refused the request",
+    )
+    return data or {}
 
 
 def describe(process):

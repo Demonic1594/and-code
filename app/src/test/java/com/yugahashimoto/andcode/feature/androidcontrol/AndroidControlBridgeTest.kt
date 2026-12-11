@@ -225,6 +225,7 @@ class AndroidControlBridgeTest {
         val executor = FakeExecutor()
         val bridge =
             AndroidControlBridge(
+                rootfsDir = folder.root,
                 workspaceDir = folder.root,
                 isEnabled = { false },
                 executor = executor,
@@ -244,6 +245,7 @@ class AndroidControlBridgeTest {
         val executor = FakeExecutor()
         val bridge =
             AndroidControlBridge(
+                rootfsDir = folder.root,
                 workspaceDir = folder.root,
                 isEnabled = { true },
                 executor = executor,
@@ -311,6 +313,7 @@ class AndroidControlBridgeTest {
         val executor = FakeExecutor()
         val bridge =
             AndroidControlBridge(
+                rootfsDir = folder.root,
                 workspaceDir = folder.root,
                 isEnabled = { true },
                 executor = executor,
@@ -327,6 +330,7 @@ class AndroidControlBridgeTest {
         val executor = FakeExecutor()
         val bridge =
             AndroidControlBridge(
+                rootfsDir = folder.root,
                 workspaceDir = folder.root,
                 isEnabled = { true },
                 executor = executor,
@@ -359,6 +363,7 @@ class AndroidControlBridgeTest {
         val victim = File(outsideDir, "important.json").apply { writeText("""{"op":"deviceInfo"}""") }
         val bridge =
             AndroidControlBridge(
+                rootfsDir = folder.root,
                 workspaceDir = folder.root,
                 isEnabled = { false },
                 executor = FakeExecutor(),

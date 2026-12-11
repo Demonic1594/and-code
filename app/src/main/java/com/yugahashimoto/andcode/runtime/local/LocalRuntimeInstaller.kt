@@ -795,6 +795,8 @@ class LocalRuntimeInstaller(
             "android-instrument.sh" to "android-instrument",
             "android-app.sh" to "android-app",
             "android-build-setup.sh" to "android-build-setup",
+            // Imported by the run, Android, schedule and settings servers and by andcode-run.
+            "andcode_bridge.py" to "andcode_bridge.py",
             "andcode-browser-mcp.py" to "andcode-browser-mcp.py",
             "andcode-schedule-mcp.py" to "andcode-schedule-mcp.py",
             "andcode-run.py" to "andcode-run",

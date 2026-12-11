@@ -2,7 +2,7 @@
 """AndCode guest run MCP server (stdlib only): `andcode-run` as native agent tools.
 
 The same processes as the `andcode-run` command, through the same request/response file bridge
-under /workspace/.and-code/run-bridge, so a server started either way shows up in the other, in the
+under /root/.local/share/and-code/run-bridge, so a server started either way shows up in the other, in the
 app's Processes screen and in its notification. What the tools add over the command:
 
 - Readiness: run_start (and run_restart) can wait until the server accepts connections, answers
@@ -40,7 +40,11 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-BRIDGE_ROOT = Path("/workspace/.and-code/run-bridge")
+# The shared bridge module is installed next to this script; -I leaves the script's folder off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import andcode_bridge  # noqa: E402
+
+BRIDGE_ROOT = andcode_bridge.bridge_dir("run")
 PENDING_DIR = BRIDGE_ROOT / "pending"
 RESPONSES_DIR = BRIDGE_ROOT / "responses"
 
@@ -74,26 +78,18 @@ class ToolError(RuntimeError):
 
 def _call(op, args):
     """Writes a request for the AndCode app and waits for its reply's data."""
-    PENDING_DIR.mkdir(parents=True, exist_ok=True)
-    request_id = uuid.uuid4().hex
-    payload = {"op": op, "args": dict(args, client="mcp"), "createdAtMs": int(time.time() * 1000)}
-    tmp = PENDING_DIR / f"{request_id}.json.tmp"
-    tmp.write_text(json.dumps(payload), encoding="utf-8")
-    os.replace(tmp, PENDING_DIR / f"{request_id}.json")
-    response_file = RESPONSES_DIR / f"{request_id}.json"
-    deadline = time.monotonic() + RESPONSE_TIMEOUT_S
-    while time.monotonic() < deadline:
-        if response_file.is_file():
-            reply = json.loads(response_file.read_text(encoding="utf-8"))
-            try:
-                response_file.unlink()
-            except OSError:
-                pass
-            if reply.get("ok"):
-                return reply.get("data") or {}
-            raise ToolError(reply.get("error") or "the app refused the request")
-        time.sleep(POLL_INTERVAL_S)
-    raise ToolError(NO_REPLY.format(timeout=RESPONSE_TIMEOUT_S))
+    data = andcode_bridge.request(
+        PENDING_DIR,
+        RESPONSES_DIR,
+        op,
+        dict(args, client="mcp"),
+        RESPONSE_TIMEOUT_S,
+        POLL_INTERVAL_S,
+        error=ToolError,
+        no_reply=NO_REPLY,
+        refused="the app refused the request",
+    )
+    return data or {}
 
 
 def _dump(value):
@@ -1053,6 +1049,7 @@ def main():
             respond({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
         elif method == "tools/call":
             params = msg.get("params", {})
+            andcode_bridge.note_call(params)
             text, is_error = handle(params.get("name"), params.get("arguments") or {})
             result = {"content": [{"type": "text", "text": text}]}
             if is_error:
