@@ -428,11 +428,14 @@ class BrowserMcpScriptTest {
                 print(m.COMMAND_FILE)
                 from pathlib import Path
                 m.COMMAND_FILE = Path(r'''${home.absolutePath}''')
+                m._new_request_id = lambda: "r1"
+                m.VISIBLE_READY_TIMEOUT = 0
+                m.read_state = lambda: {"mode": "visible", "lastRequestId": "r1", "guestBrowserOpen": True, "appOnScreen": True}
                 print(m.tool_show({"url": " http://127.0.0.1:5173/ "}))
                 """.trimIndent(),
             )
 
-        assertEquals("/$BROWSER_COMMAND_PATH\nrequested the app to open http://127.0.0.1:5173/", answer)
+        assertEquals("/$BROWSER_COMMAND_PATH\nopened http://127.0.0.1:5173/ in the Guest Browser on the user's screen", answer)
         assertEquals(
             BrowserCommand.Open("http://127.0.0.1:5173/", BrowserMode.VISIBLE, ""),
             consumeBrowserCommand(LocalAgent.CLAUDE_CODE, runtime)?.let { it as? BrowserCommand.Open }?.copy(requestId = ""),
@@ -457,6 +460,9 @@ class BrowserMcpScriptTest {
                             "http://", "", None, 5]:
                     print(m.tool_navigate({"url": url}) == m.NOT_WEB_URL, m.tool_show({"url": url}) in refused)
                 print(m.COMMAND_FILE.exists())
+                m._new_request_id = lambda: "r1"
+                m.VISIBLE_READY_TIMEOUT = 0
+                m.read_state = lambda: {"mode": "visible", "lastRequestId": "r1", "guestBrowserOpen": True}
                 print(m.tool_show({"url": "http://127.0.0.1:5173/"}))
                 import json
                 written = json.load(open(m.COMMAND_FILE))
@@ -466,7 +472,7 @@ class BrowserMcpScriptTest {
 
         assertEquals(
             List(8) { "True True" }.joinToString("\n") +
-                "\nFalse\nrequested the app to open http://127.0.0.1:5173/\nhttp://127.0.0.1:5173/ True",
+                "\nFalse\nopened http://127.0.0.1:5173/ in the Guest Browser on the user's screen\nhttp://127.0.0.1:5173/ True",
             answer,
         )
     }

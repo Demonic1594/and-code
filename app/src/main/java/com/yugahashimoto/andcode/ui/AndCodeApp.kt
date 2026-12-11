@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -524,12 +525,18 @@ fun AndCodeApp(
         }
     }
 
-    // View: the hidden page, if one is open, goes to the Guest Browser as it is, in place of any page
-    // handed over before. Only one of the app's WebViews is alive beside the page the agent drives.
-    fun viewAgentPage() {
+    // The page handed over last, in the Guest Browser. Only one of the app's WebViews is alive beside
+    // the page the agent drives.
+    fun showAgentPage() {
         collapseActivePreview()
-        app.agentBrowser.handOver()
         navController.navigate(ROUTE_GUEST_BROWSER_AGENT_PAGE) { launchSingleTop = true }
+    }
+
+    // View: the hidden page, if one is open, goes to the Guest Browser as it is, in place of any page
+    // handed over before.
+    fun viewAgentPage() {
+        app.agentBrowser.handOver()
+        showAgentPage()
     }
 
     val speechManager = remember { SpeechRecognizerManager(context.applicationContext) }
@@ -857,10 +864,22 @@ fun AndCodeApp(
         }
     }
 
+    // A page the agent opened off screen while the user was away goes to the Guest Browser as it is once
+    // this screen is up again (started, and past the app lock): handed over here, where it is shown at
+    // once, and never while no screen could take it. A state, so no other request can take its place.
+    // Before the requests below, so a View or handoff asked for in the same moment is the one shown.
+    // Keyed by the page, so each page opened off screen is shown, also one that follows the last at once.
+    val agentBrowserState by app.agentBrowser.state.collectAsStateWithLifecycle()
+    val offScreenTarget = agentBrowserState.offScreen?.targetId
+    LaunchedEffect(offScreenTarget) {
+        if (offScreenTarget != null && app.agentBrowser.showOffScreenPage()) showAgentPage()
+    }
+
     // An in-guest agent asked for something on the user's screen: the Guest Browser at an address or
     // with the hidden page it was working in, a page of this device pinned in the chat, or a handoff.
     // The app reads its commands (HiddenAgentBrowser) and holds these until the app is on screen.
-    val agentBrowserRequest by app.agentBrowser.visibleRequests.collectAsState()
+    // Taken only while the app is on screen: a request read in the background waits here for the user.
+    val agentBrowserRequest by app.agentBrowser.visibleRequests.collectAsStateWithLifecycle()
     LaunchedEffect(agentBrowserRequest) {
         val request = agentBrowserRequest ?: return@LaunchedEffect
         app.agentBrowser.consumeVisibleRequest(request)
@@ -889,7 +908,6 @@ fun AndCodeApp(
         app.agentBrowser.onChatChanged(agentBrowserChat, chatState.sessionId)
         agentBrowserChat = chatState.sessionId
     }
-    val agentBrowserState by app.agentBrowser.state.collectAsState()
     val agentBrowsingHost = agentBrowserState.browsingNotice(foreground = true)?.host
     val agentBrowsing =
         remember(agentBrowsingHost) {
