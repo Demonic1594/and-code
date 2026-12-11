@@ -24,14 +24,16 @@ Update this file in the same PR that starts, finishes or drops an item.
    the 73 that earlier syncs brought in, so it installs over a build of `main`), notes in
    `fastlane/metadata/android/*/changelogs/74.txt`.
 
-2. **Agent context: a short summary always, the details on demand** (Planned:
+2. **Agent context: a short summary always, the details on demand** (steps 1 to 3 done:
    `docs/superpowers/plans/2026-12-11-agent-context-on-demand.md`).
-   `and-code-agent-context.md` is loaded into every turn and is at 6,484 of its 6,500 characters
-   (`AgentContextAssetTest`); the open PRs #172 to #182 would take it to about 7,100. The plan keeps
-   the hard rules and a line per tool group in it, and moves the how-to detail into Agent Skills
-   (`andcode-run`, `andcode-artifacts`, `andcode-browser`), which the four agents load when a task
-   matches (which folder each bundled version reads is checked in step 2), with plain files as the
-   fallback. Next step: install the skills (step 2 of the plan).
+   `and-code-agent-context.md`, loaded into every turn, is down to about 3,400 characters (budget
+   4,500 in `AgentContextAssetTest`): the hard rules and a line per tool group. The how-to detail is
+   in the Agent Skills `andcode-run`, `andcode-artifacts` and `andcode-browser`, installed into
+   `~/.claude/skills` (Claude Code, OpenCode), `~/.agents/skills` (Codex, OpenCode) and
+   `~/.gemini/config/skills` (Antigravity), with plain guides in `~/.config/and-code/guides` as the
+   fallback. Left: the device check in the plan (each agent lists the skills and loads
+   `andcode-run` for a dev server; which folder Antigravity's version reads), and step 4, a summary
+   line (and a skill where needed) for each of #172 to #182 when they are taken over.
 
 ## Before the next release
 

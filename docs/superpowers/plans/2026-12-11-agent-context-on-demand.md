@@ -1,6 +1,6 @@
 # A short agent context, with the details on demand (2026-12-11)
 
-Status: **planned**.
+Status: steps 1 to 3 **done**; step 4 waits for the open PRs to be taken over.
 
 `and-code-agent-context.md` goes into every turn of every agent: AndCode writes it to OpenCode's
 instructions file, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md`
@@ -22,7 +22,7 @@ are in context from the start; the agent reads the body when a task matches the 
 |-------|--------------------------|---------|
 | OpenCode | `~/.config/opencode/skills/<name>/SKILL.md`; also reads `~/.claude/skills` and `~/.agents/skills` | its `skill` tool, on its own |
 | Claude Code | `~/.claude/skills/<name>/SKILL.md` | its `Skill` tool, on its own |
-| Codex | `~/.codex/skills/<name>/SKILL.md` | on its own |
+| Codex | `~/.agents/skills/<name>/SKILL.md`; `$CODEX_HOME/skills` (`~/.codex/skills`) still read, but its source calls it deprecated | on its own |
 | Antigravity | `~/.gemini/config/skills/<name>/` (current docs; older versions used `~/.gemini/antigravity/skills`, and 2.0 pages mention `~/.gemini/antigravity-cli/skills`) | on its own |
 
 Sources: [OpenCode](https://opencode.ai/docs/skills), [Codex](https://developers.openai.com/codex/skills),
@@ -62,7 +62,8 @@ The file keeps what costs most when missed, and stays a summary:
 The `andcode-run` hard rules stay a section of their own under a `## ` heading that names
 `andcode-run`: `runSectionOf` cuts that section out of the bundled file, and
 `GuestRunInstructions.add` (`RunInstructions.kt`) appends it to an instructions file the user has
-taken over. It keeps working, and appends the shorter section that points at the skill.
+taken over. It keeps working, and appends the shorter section, which names the `andcode-run`
+skill in its opening line.
 
 What the parts kept word for word measure today: the runtime facts about 1,050 characters, the
 `andcode-run` rules 1,100, the artifact rules 900, the closing sentence 140; about 3,200 before the
@@ -112,14 +113,19 @@ Both rootfs get them: `ensureAndCodeAgentContext` also runs for Antigravity's ow
 `antigravity-rootfs` (`LocalRuntimeInstaller`). Paths:
 
 - `root/.claude/skills/<name>/SKILL.md` (Claude Code; OpenCode reads it too)
-- `root/.codex/skills/<name>/SKILL.md`
+- `root/.agents/skills/<name>/SKILL.md` (Codex; OpenCode reads it too)
 - `root/.gemini/config/skills/<name>/SKILL.md`
 - `root/.config/and-code/guides/<name>.md`, the fallback, with the front matter left out
 
 Not `~/.config/opencode/skills`: OpenCode reads `~/.claude/skills` as well (the app does not set
-`OPENCODE_DISABLE_CLAUDE_CODE*`), and the same skill in both would be listed twice. For the same
-reason, if Codex turns out to need `~/.agents/skills`, OpenCode would list those copies too, and
-step 2 picks one folder that both read instead.
+`OPENCODE_DISABLE_CLAUDE_CODE*`), so a third copy would add nothing.
+
+Checked in step 2: Codex's source (`codex-rs/ext/skills/src/host_roots.rs`) reads
+`$CODEX_HOME/skills` only as a "deprecated user skills location, kept for backward compatibility",
+next to `~/.agents/skills`, so Codex gets the latter. OpenCode registers `~/.claude/skills` and then
+`~/.agents/skills`, and a later skill of the same name overrides the earlier one (its skills docs),
+so the two copies are not listed twice. Which Antigravity folder its downloaded version reads is
+left for the device check.
 
 A skill AndCode no longer ships is removed only while it is still as AndCode wrote it.
 
@@ -135,9 +141,10 @@ A skill AndCode no longer ships is removed only while it is still as AndCode wro
 3. **Move the content.** Rewrite `and-code-agent-context.md` to the summary, move the detail into
    the three skills, and lower the budget to 4,500. `AgentContextAssetTest`'s hard-rule checks stay
    on the always-loaded file, except `andcode-run stop`, which moves to a check on the
-   `andcode-run` skill (the summary keeps `list` and `logs` in its verify rule). Update
-   `RunInstructionsTest` for the shorter run section, which still ends before the artifacts one. A
-   new test checks that every skill named in the summary is bundled.
+   `andcode-run` skill (the summary keeps `list` and `logs` in its verify rule).
+   `RunInstructionsTest` needs no change: the shorter run section still starts with its heading
+   and ends before the artifacts one. A new test checks that every skill named in the summary is
+   bundled.
 4. **The open PRs.** When #172 to #182 are taken over, each gets a summary line, plus a skill of its
    own where it has more to say than a line. Lines that belong to one group are merged, and the
    budget is looked at again then.
@@ -146,8 +153,11 @@ A skill AndCode no longer ships is removed only while it is still as AndCode wro
 
 For each agent: it lists the three skills, loads `andcode-run` when asked to start a dev server,
 and still refuses `nohup` with the skill not loaded. For Antigravity, which folder its version
-reads, in its own rootfs. A user edit to a skill survives an app update, and so does a user's
-instructions file with the run section appended.
+reads, in its own rootfs, and whether it also reads `~/.agents/skills` there (it would then list
+each skill twice). A user edit to a skill survives an app update, and so does a user's
+instructions file with the run section appended. The app's own skill lists (Claude Code's command
+catalog, OpenCode's skills) now show the three `andcode-*` skills: expected, but visible to the
+user.
 
 ## Not doing
 
