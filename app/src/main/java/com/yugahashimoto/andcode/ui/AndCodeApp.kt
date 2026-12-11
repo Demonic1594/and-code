@@ -62,6 +62,7 @@ import com.yugahashimoto.andcode.core.locale.AppLanguage
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
 import com.yugahashimoto.andcode.data.settings.BuiltInMcpOptInCatalog
 import com.yugahashimoto.andcode.data.settings.DraftRepository
+import com.yugahashimoto.andcode.data.settings.RepoPrompts
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsOverlay
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsViewModel
 import com.yugahashimoto.andcode.feature.activity.ActivityViewModel
@@ -95,6 +96,8 @@ import com.yugahashimoto.andcode.feature.settings.CodexSignInActions
 import com.yugahashimoto.andcode.feature.settings.CodexSignInViewModel
 import com.yugahashimoto.andcode.feature.settings.DiagnosticsSheet
 import com.yugahashimoto.andcode.feature.settings.ProjectInstructions
+import com.yugahashimoto.andcode.feature.settings.ProjectPromptFiles
+import com.yugahashimoto.andcode.feature.settings.ProjectPromptsState
 import com.yugahashimoto.andcode.feature.settings.SettingsViewModel
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordService
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordSettingsPolicy
@@ -360,6 +363,8 @@ fun AndCodeApp(
                         initialCodexFastMode = app.settings.codexFastMode,
                         onClaudeUltracodeChanged = app.preferences::setClaudeUltracode,
                         initialClaudeUltracode = app.settings.claudeUltracode,
+                        onThinkingLevelChanged = app.preferences::setThinkingLevel,
+                        initialThinkingLevels = app.preferences.state.value.thinkingLevelsByModel,
                         initialSendBehavior = app.preferences.state.value.sendBehavior,
                         // Read live: a history load can finish before the runtime's catalogue has
                         // settled, and null then means "cannot confirm ownership, leave it alone".
@@ -1238,6 +1243,13 @@ fun AndCodeApp(
                                 sessionIds.forEach { app.preferences.setSessionPinned(it, pinned) }
                             },
                             onRenameChat = renameChat,
+                            currentSessionId =
+                                drawerCurrentSessionId(
+                                    onChatScreen = currentRoute == ROUTE_CHAT,
+                                    openingSessionId = pendingSession?.first,
+                                    openSessionId = chatState.sessionId,
+                                    parentSessionId = chatState.parentSession?.id,
+                                ),
                             collapsedSections = collapsedSections,
                             onToggleSection = { section -> collapsedSections = toggledSection(collapsedSections, section) },
                         )
@@ -1596,6 +1608,53 @@ fun AndCodeApp(
                                             ?: WorkspaceRef(id = path, name = path.substringAfterLast('/'), path = path)
                                         navController.navigate(codeViewerRoute(runtime.id, path, file))
                                     }
+                                }
+                            },
+                            projectPrompts = {
+                                val runtime = selectedRuntime
+                                val path = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
+                                ProjectPromptsState(
+                                    name = path?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { path },
+                                    prompts = chatState.repoPrompts,
+                                    // Files are made and opened in the shared guest, which an Antigravity
+                                    // chat outside it would never see (ProjectInstructions.readableBy).
+                                    editable =
+                                        path != null &&
+                                            runtime?.capabilities?.fileEditing == true &&
+                                            runtime.agent?.let { ProjectInstructions.readableBy(it, path) } != false,
+                                )
+                            },
+                            onCopyPromptToProject = { prompt ->
+                                val path = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
+                                if (path == null || selectedRuntime?.capabilities?.fileEditing != true) {
+                                    Toast.makeText(context, R.string.saved_prompts_no_project, Toast.LENGTH_LONG).show()
+                                } else {
+                                    drawerScope.launch {
+                                        val file = RepoPrompts.pathFor(prompt.name)
+                                        val message =
+                                            when (ProjectPromptFiles.copy(app.commandRunner, path, prompt)) {
+                                                ProjectPromptFiles.CopyResult.COPIED -> {
+                                                    chatViewModel.refreshRepoPrompts()
+                                                    context.getString(R.string.saved_prompts_copied, file)
+                                                }
+                                                ProjectPromptFiles.CopyResult.EXISTS ->
+                                                    context.getString(R.string.saved_prompts_copy_exists, file)
+                                                ProjectPromptFiles.CopyResult.FAILED ->
+                                                    context.getString(R.string.saved_prompts_copy_failed, file)
+                                            }
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            onOpenProjectPrompt = { prompt ->
+                                val runtime = selectedRuntime
+                                val path = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
+                                val file = prompt.source
+                                if (runtime?.capabilities?.fileEditing == true && path != null && file != null) {
+                                    // The editor edits inside the selected workspace only.
+                                    selectedWorkspace = workspaceState.workspaces.firstOrNull { it.path == path }
+                                        ?: WorkspaceRef(id = path, name = path.substringAfterLast('/'), path = path)
+                                    navController.navigate(codeViewerRoute(runtime.id, path, file))
                                 }
                             },
                         )

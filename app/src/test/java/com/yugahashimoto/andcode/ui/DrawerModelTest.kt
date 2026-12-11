@@ -91,7 +91,7 @@ class DrawerModelTest {
         val rows = recent(listOf(ref("a"), ref("b"), ref("c")), active = setOf("a"), completed = setOf("a", "b"))
 
         assertEquals(listOf(SessionStatus.RUNNING, SessionStatus.COMPLETED_UNREAD, SessionStatus.IDLE), rows.map { it.status })
-        assertEquals(listOf(true, false, false), rows.map { it.isActive })
+        assertEquals(listOf(true, false, false), rows.map { it.isRunning })
         assertEquals(listOf(true, true, false), rows.map { it.hasUnread })
     }
 
@@ -115,5 +115,42 @@ class DrawerModelTest {
     fun `toggling a section flips it`() {
         assertEquals(setOf("recent", "projects"), toggledSection(setOf("recent"), "projects"))
         assertEquals(emptySet<String>(), toggledSection(setOf("recent"), "recent"))
+    }
+
+    @Test
+    fun `the open chat is the current one on the chat screen`() {
+        assertEquals("a", drawerCurrentSessionId(onChatScreen = true, openingSessionId = null, openSessionId = "a", parentSessionId = null))
+    }
+
+    @Test
+    fun `away from the chat screen no chat is current`() {
+        assertNull(drawerCurrentSessionId(onChatScreen = false, openingSessionId = "b", openSessionId = "a", parentSessionId = null))
+    }
+
+    @Test
+    fun `a chat still being opened is current before the old one is replaced`() {
+        assertEquals("b", drawerCurrentSessionId(onChatScreen = true, openingSessionId = "b", openSessionId = "a", parentSessionId = null))
+    }
+
+    @Test
+    fun `a subagent transcript highlights its parent chat`() {
+        val current =
+            drawerCurrentSessionId(onChatScreen = true, openingSessionId = null, openSessionId = "child", parentSessionId = "parent")
+
+        assertEquals("parent", current)
+    }
+
+    @Test
+    fun `a new chat without a session has no current row`() {
+        assertNull(drawerCurrentSessionId(onChatScreen = true, openingSessionId = null, openSessionId = null, parentSessionId = null))
+    }
+
+    @Test
+    fun `a running chat is not marked as the open one`() {
+        val rows = recent(listOf(ref("a"), ref("b")), active = setOf("b"))
+        val current = drawerCurrentSessionId(onChatScreen = true, openingSessionId = null, openSessionId = "a", parentSessionId = null)
+
+        assertEquals(listOf("a"), rows.filter { it.id == current }.map { it.id })
+        assertEquals(listOf(false, true), rows.map { it.isRunning })
     }
 }

@@ -282,7 +282,7 @@ implement it. "Closed" means the gap was fixed in this fork.
 
 | Our feature | Compared with | What they do that we didn't | Status |
 |---|---|---|---|
-| Saved prompts | Claude Code custom commands, Windsurf workflows | Claude Code passes arguments: `$ARGUMENTS` takes everything typed after the command, `$1`, `$2`… one word each. Windsurf keeps workflows as files in the repo. | Closed: `$ARGUMENTS` and `$1`–`$9`, and arguments are appended when a prompt has no placeholders. Repo-stored prompts: later |
+| Saved prompts | Claude Code custom commands, Windsurf workflows | Claude Code passes arguments: `$ARGUMENTS` takes everything typed after the command, `$1`, `$2`… one word each. Windsurf keeps workflows as files in the repo. | Closed: `$ARGUMENTS` and `$1`–`$9`, and arguments are appended when a prompt has no placeholders. Repo-stored prompts: closed, as `.andcode/prompts/*.md` |
 | Pinned chats | Cline (favourite tasks), ChatGPT (pins, projects) | Cline protects starred tasks from bulk deletion. ChatGPT pins sit beside projects. | Closed: pinned chats are never auto-archived and count toward the cap. Pins are dropped when a chat is deleted. Pinned chats also appear as launcher shortcuts |
 | Chat search | Cline (fuzzy history search, sort by cost), Cursor (titles only, via community tools) | Cline also sorts by cost and tokens. | Ours matches every word against title and folder. Closed: search inside every chat's message text (read through each agent, cached per chat), plus find-in-chat with match navigation |
 | Share / copy chat | Cline (Markdown export), Cursor (community exporters), Amp (shareable threads) | Amp shares a link. | Markdown export is on par. Link sharing needs a server: not planned |
