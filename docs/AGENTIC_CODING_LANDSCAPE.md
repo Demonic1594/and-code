@@ -265,7 +265,7 @@ Ranked by value to a phone user against the cost of building it. The **Status** 
 | 13 | AI-written commit message button | Aider | Shipped: in the Git panel, written by Claude Code with no tools |
 | 14 | Ongoing run notification + "needs input" push with reply | Cursor Live Activities, Omnara | Shipped: live run notification with Stop, Reply on finished/failed notices, Allow/Reject on approvals. Reply on question notices: later |
 | 15 | Interactive PTY terminal with an extra-keys row | Termux, Warp | Later |
-| 16 | Worktree per chat for parallel sessions | Conductor, Codex, Cursor | Shipped for agents on this device: **Own worktree** in a new chat's run settings. A remote OpenCode server: later |
+| 16 | Worktree per chat for parallel sessions | Conductor, Codex, Cursor | Shipped: **Own worktree** in a new chat's run settings, for agents on this device and on a remote OpenCode server (through its worktree API) |
 | 17 | Best-of-N attempts with side-by-side diffs | Codex cloud, Cursor | Later |
 | 18 | Inline diff-line comments sent back to the agent | Codex mobile | Shipped: Changes card + review screen with line comments |
 | 19 | E2E relay pairing for remote mode | Happy Coder | Later |

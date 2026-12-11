@@ -1203,6 +1203,7 @@ fun ChatHomeScreen(
                         onToggleUltracode = onToggleUltracode,
                         worktreeAvailable = state.worktreeAvailable && state.sessionId == null,
                         worktreeEnabled = state.worktreeEnabled,
+                        worktreeOnServer = state.worktreeOnServer,
                         onToggleWorktree = onToggleWorktree,
                         attachments = state.attachments,
                         onAttach = onAttach,

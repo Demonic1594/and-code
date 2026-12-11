@@ -1978,6 +1978,7 @@
     <string name="run_settings_ultracode_description">Claude 会规划工作，并用多个智能体来执行。更周密，但速度更慢，也会更快用完你的额度。从你的下一条普通消息开始生效；接下来发送的斜杠命令或技能仍使用之前的设置。</string>
     <string name="run_settings_worktree">独立工作树</string>
     <string name="run_settings_worktree_description">在项目副本的独立分支（andcode/…）上开始此聊天，因此不会改动其他聊天正在处理的文件。删除聊天时，如果副本中没有未提交的更改，副本也会一并删除。</string>
+    <string name="run_settings_worktree_server_description">在项目副本的独立分支上开始此聊天，副本由 OpenCode 服务器创建并决定名称和位置，因此不会改动其他聊天正在处理的文件。删除聊天时，如果副本中没有未提交或未合并的更改，副本也会一并删除。</string>
     <string name="chat_retry_attempt_of">正在自动重试 · 第 %1$d 次（共 %2$d 次）</string>
     <string name="chat_retry_reason_rate_limited">模型提供商正在对此账户限速。</string>
     <string name="chat_retry_reason_overloaded">模型过载。</string>
