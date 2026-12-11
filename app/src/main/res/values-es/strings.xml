@@ -137,6 +137,10 @@
     <string name="notification_approval_title">Se necesita aprobación</string>
     <string name="notification_question_title">Se necesita respuesta</string>
     <string name="notification_question_body">El agente está haciendo una pregunta</string>
+    <string name="notification_question_answer">Respuesta</string>
+    <string name="notification_question_answer_hint">Escribe tu respuesta</string>
+    <string name="notification_question_answer_failed">No se ha podido enviar tu respuesta. Inténtalo de nuevo o abre el chat.</string>
+    <string name="notification_question_answer_not_option">Elige una de las opciones o escribe su número.</string>
     <string name="notification_complete_title">Ejecución finalizada</string>
     <string name="notification_complete_body">El chat %1$s está inactivo</string>
     <string name="permission_chat_confirmation">Este chat espera su aprobación. Elija qué puede hacer el agente:</string>

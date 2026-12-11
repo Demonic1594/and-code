@@ -137,6 +137,10 @@
     <string name="notification_approval_title">Approbation requise</string>
     <string name="notification_question_title">Réponse requise</string>
     <string name="notification_question_body">L’agent pose une question</string>
+    <string name="notification_question_answer">Réponse</string>
+    <string name="notification_question_answer_hint">Saisissez votre réponse</string>
+    <string name="notification_question_answer_failed">Nous n\'avons pas pu envoyer votre réponse. Veuillez réessayer ou ouvrir la fenêtre de discussion.</string>
+    <string name="notification_question_answer_not_option">Choisissez l\'une des options ou saisissez son numéro.</string>
     <string name="notification_complete_title">Exécution terminée</string>
     <string name="notification_complete_body">Le chat %1$s est inactif</string>
     <string name="permission_chat_confirmation">Cette conversation attend votre approbation. Choisissez ce que l’agent peut faire :</string>

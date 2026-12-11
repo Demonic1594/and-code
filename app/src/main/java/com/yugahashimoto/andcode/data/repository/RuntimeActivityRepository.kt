@@ -85,6 +85,8 @@ class RuntimeActivityRepository(
      */
     private val onSessionError: ((String?, String?, String?, String) -> Unit)? = null,
     private val onQuestionAsked: ((QuestionRequest, String?, String) -> Unit)? = null,
+    /** A question was answered somewhere other than its chat card, so its notification can go. */
+    private val onQuestionResolved: ((String) -> Unit)? = null,
     /**
      * Reports a run that has stopped producing events, with the runtime's answer for why. Also
      * what turns the stall watchdog on: without a listener there is nobody to tell, so the poll
@@ -162,6 +164,13 @@ class RuntimeActivityRepository(
      */
     private val mutableResolvedPermissions = MutableSharedFlow<String>(extraBufferCapacity = 64)
     val resolvedPermissions: SharedFlow<String> = mutableResolvedPermissions.asSharedFlow()
+
+    /**
+     * Question ids answered outside the chat (from the notification). No runtime sends an event
+     * when a question is answered, so this is how an open chat learns to drop its card.
+     */
+    private val mutableResolvedQuestions = MutableSharedFlow<String>(extraBufferCapacity = 64)
+    val resolvedQuestions: SharedFlow<String> = mutableResolvedQuestions.asSharedFlow()
 
     /**
      * Child session id to the session that spawned it, learned from `session.created` /
@@ -534,6 +543,11 @@ class RuntimeActivityRepository(
         }
         mutableResolvedPermissions.tryEmit(permissionId)
         onPermissionResolved?.invoke(permissionId)
+    }
+
+    fun resolveQuestion(questionId: String) {
+        mutableResolvedQuestions.tryEmit(questionId)
+        onQuestionResolved?.invoke(questionId)
     }
 
     fun markSessionRead(sessionId: String) {

@@ -4,9 +4,11 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.util.Log
 import androidx.core.app.RemoteInput
 import com.yugahashimoto.andcode.AndCodeApplication
+import com.yugahashimoto.andcode.core.api.QuestionRequest
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import com.yugahashimoto.andcode.runtime.followUpPrompt
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -15,11 +17,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Answers the run notifications' own buttons: Stop on the live notification, and Reply on a
  * "finished" or "failed" notice, which sends the typed text to that chat as its next message
- * without opening the app - the way messaging apps reply from the shade.
+ * without opening the app - the way messaging apps reply from the shade. A question notice's option
+ * buttons and Answer field answer the agent's question the same way ([QuestionShadeAnswer]).
  */
 class NotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(
@@ -30,6 +35,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val runtimeId = intent.getStringExtra(RuntimeNotificationHelper.EXTRA_RUNTIME_ID)
         val app = context.applicationContext as? AndCodeApplication ?: return
         when (intent.action) {
+            ACTION_ANSWER_QUESTION -> answerQuestion(app, intent, runtimeId)
             ACTION_STOP -> {
                 // As the chat's own Stop does: the app stops treating the chat as running whatever
                 // the runtime answers, so a runtime with nothing left to stop cannot leave the live
@@ -76,6 +82,65 @@ class NotificationActionReceiver : BroadcastReceiver() {
         }
     }
 
+    private fun answerQuestion(
+        app: AndCodeApplication,
+        intent: Intent,
+        runtimeId: String?,
+    ) {
+        val request =
+            intent.getStringExtra(EXTRA_QUESTION)
+                ?.let { encoded -> runCatching { questionJson.decodeFromString(QuestionRequest.serializer(), encoded) }.getOrNull() }
+                ?: return
+        // Buttons left on a notification posted before the app lock was turned on would answer past
+        // it. The question still waits in the app, behind the lock.
+        if (app.preferences.state.value.biometricLockEnabled) {
+            app.notifications.cancelQuestion(request.id)
+            return
+        }
+        val prompt = QuestionShadeAnswer.answerablePrompt(request) ?: return
+        val chatTitle = intent.getStringExtra(EXTRA_CHAT_TITLE)
+        val runtime = runtimeId ?: return
+        val typed =
+            RemoteInput.getResultsFromIntent(intent)
+                ?.getCharSequence(KEY_REPLY)
+                ?.toString()
+                .orEmpty()
+        val answer = intent.getStringExtra(EXTRA_QUESTION_ANSWER) ?: QuestionShadeAnswer.resolveTyped(prompt, typed)
+        if (answer == null) {
+            // Posting it again also clears the system's "sending" spinner from the Answer field.
+            val failure = if (typed.isNotBlank()) QuestionAnswerFailure.NOT_AN_OPTION else null
+            app.notifications.notifyQuestion(request, chatTitle, runtime, failure)
+            return
+        }
+        // A second tap while the first answer is on its way, or after it was taken, would only be
+        // refused and put a "couldn't send" notice back for a question already answered.
+        if (!answeredQuestions.add(request.id)) return
+        var accepted = false
+        run(
+            app,
+            runtime,
+            "answer question ${request.id}",
+            // A timeout after the runtime took the answer is not a failure; asking again would only
+            // answer twice.
+            onFailure = {
+                if (!accepted) {
+                    answeredQuestions.remove(request.id)
+                    app.notifications.notifyQuestion(request, chatTitle, runtime, QuestionAnswerFailure.NOT_SENT)
+                }
+            },
+        ) { backend ->
+            // The question routes are scoped to the instance that asked; the event that carried the
+            // question says which, and the session itself is the fallback, as in the chat's card.
+            val directory =
+                request.directory
+                    ?: runCatching { backend.session(request.sessionId).directory }.getOrNull()?.takeIf(String::isNotBlank)
+            accepted = backend.answerQuestion(request.id, listOf(listOf(answer)), directory)
+            check(accepted) { "The runtime did not take the answer" }
+            // Takes the notification down and the card off the open chat.
+            app.activityRepository.resolveQuestion(request.id)
+        }
+    }
+
     private fun run(
         app: AndCodeApplication,
         runtimeId: String?,
@@ -114,6 +179,15 @@ class NotificationActionReceiver : BroadcastReceiver() {
         const val ACTION_REPLY = "com.yugahashimoto.andcode.REPLY"
         const val KEY_REPLY = "reply_text"
         const val EXTRA_NOTIFICATION_ID = "notification_id"
+        const val ACTION_ANSWER_QUESTION = "com.yugahashimoto.andcode.ANSWER_QUESTION"
+        private const val EXTRA_QUESTION = "question"
+        private const val EXTRA_QUESTION_ANSWER = "question_answer"
+        private const val EXTRA_CHAT_TITLE = "chat_title"
+
+        private val questionJson = Json { ignoreUnknownKeys = true }
+
+        /** Questions answered from the shade, or being answered, in this process. */
+        private val answeredQuestions: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         private val handler = CoroutineExceptionHandler { _, error -> Log.e(TAG, "Unhandled notification action failure", error) }
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + handler)
@@ -154,5 +228,55 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
             )
+
+        /** One option button on a question notice: tapping it gives that option as the answer. */
+        fun questionOptionIntent(
+            context: Context,
+            request: QuestionRequest,
+            runtimeId: String,
+            chatTitle: String?,
+            answer: String,
+            requestCode: Int,
+        ): PendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                requestCode,
+                questionIntent(context, request, runtimeId, chatTitle, "option/$requestCode")
+                    .putExtra(EXTRA_QUESTION_ANSWER, answer),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+        /** The Answer field on a question notice. Mutable on purpose: the system writes the typed text in. */
+        fun questionAnswerIntent(
+            context: Context,
+            request: QuestionRequest,
+            runtimeId: String,
+            chatTitle: String?,
+            requestCode: Int,
+        ): PendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                requestCode,
+                questionIntent(context, request, runtimeId, chatTitle, "typed"),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+            )
+
+        private fun questionIntent(
+            context: Context,
+            request: QuestionRequest,
+            runtimeId: String,
+            chatTitle: String?,
+            kind: String,
+        ): Intent =
+            Intent(context, NotificationActionReceiver::class.java).apply {
+                action = ACTION_ANSWER_QUESTION
+                // Pending intents that differ only in extras are one and the same to the system, so
+                // each button of each question gets an address of its own.
+                data = Uri.Builder().scheme("andcode").authority("question").appendPath(request.id).appendEncodedPath(kind).build()
+                putExtra(RuntimeNotificationHelper.EXTRA_SESSION_ID, request.sessionId)
+                putExtra(RuntimeNotificationHelper.EXTRA_RUNTIME_ID, runtimeId)
+                putExtra(EXTRA_QUESTION, questionJson.encodeToString(QuestionRequest.serializer(), request))
+                chatTitle?.let { putExtra(EXTRA_CHAT_TITLE, it) }
+            }
     }
 }
