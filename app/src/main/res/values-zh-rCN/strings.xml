@@ -125,6 +125,10 @@
     <string name="notification_approval_title">需要批准</string>
     <string name="notification_question_title">需要回答</string>
     <string name="notification_question_body">智能体正在提问</string>
+    <string name="notification_question_answer">回答问题</string>
+    <string name="notification_question_answer_hint">请输入答案</string>
+    <string name="notification_question_answer_failed">无法发送您的回答。请重试或打开聊天窗口。</string>
+    <string name="notification_question_answer_not_option">请选择其中一个选项，或输入其编号。</string>
     <string name="notification_complete_title">运行已完成</string>
     <string name="notification_complete_body">聊天 %1$s 处于空闲状态</string>
     <string name="permission_chat_confirmation">此对话正在等待你的批准。请选择允许该智能体执行的操作：</string>
@@ -1977,6 +1981,7 @@
     <string name="run_settings_ultracode_description">Claude 会规划工作，并用多个智能体来执行。更周密，但速度更慢，也会更快用完你的额度。从你的下一条普通消息开始生效；接下来发送的斜杠命令或技能仍使用之前的设置。</string>
     <string name="run_settings_worktree">独立工作树</string>
     <string name="run_settings_worktree_description">在项目副本的独立分支（andcode/…）上开始此聊天，因此不会改动其他聊天正在处理的文件。删除聊天时，如果副本中没有未提交的更改，副本也会一并删除。</string>
+    <string name="run_settings_worktree_server_description">在项目副本的独立分支上开始此聊天，副本由 OpenCode 服务器创建并决定名称和位置，因此不会改动其他聊天正在处理的文件。删除聊天时，如果副本中没有未提交或未合并的更改，副本也会一并删除。</string>
     <string name="chat_retry_attempt_of">正在自动重试 · 第 %1$d 次（共 %2$d 次）</string>
     <string name="chat_retry_reason_rate_limited">模型提供商正在对此账户限速。</string>
     <string name="chat_retry_reason_overloaded">模型过载。</string>
