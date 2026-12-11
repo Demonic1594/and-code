@@ -1987,6 +1987,7 @@
     <string name="restore_files_refused">কিছুই পরিবর্তন হয়নি: পুনরুদ্ধার করলে %1$s ওভাররাইট হয়ে যাবে, যা স্ন্যাপশটগুলো সংরক্ষণ করে না। এটিকে একপাশে সরিয়ে রাখুন এবং আবার চেষ্টা করুন।</string>
     <string name="restore_files_refused_unknown">কিছুই পরিবর্তন হয়নি: পুনরুদ্ধার করলে এমন একটি ফাইল ওভাররাইট হবে যা স্ন্যাপশটগুলো সংরক্ষণ করে না।</string>
     <string name="chat_menu_open_github">GitHub-এ খুলুন</string>
+    <string name="chat_delete_confirm_body">এই চ্যাট এবং এজেন্টের নিজের কপি ডিলিট হয়ে যাবে। ফেরাতে আপনি কয়েক সেকেন্ড সময় পাবেন।</string>
     <string name="section_privacy_settings">গোপনীয়তা</string>
     <string name="app_lock_row">খোলার জন্য আনলক প্রয়োজন</string>
     <string name="app_lock_row_description">AndCode খোলার সময়, অথবা ৩০ সেকেন্ডের বেশি ব্যাকগ্রাউন্ডে থাকার পর, আপনার ফিঙ্গারপ্রিন্ট, ফেস বা স্ক্রিন লক চাওয়া হবে।</string>

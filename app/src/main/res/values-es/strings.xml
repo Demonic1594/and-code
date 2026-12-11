@@ -2000,6 +2000,7 @@
     <string name="restore_files_refused">No se cambió nada: restaurar sobrescribiría %1$s, que las instantáneas no guardan. Muévelo a otro sitio y vuelve a intentarlo.</string>
     <string name="restore_files_refused_unknown">No se cambió nada: restaurar sobrescribiría un archivo que las instantáneas no guardan.</string>
     <string name="chat_menu_open_github">Abrir en GitHub</string>
+    <string name="chat_delete_confirm_body">Se eliminarán este chat y la copia que guarda el agente. Tendrás unos segundos para deshacerlo.</string>
     <string name="section_privacy_settings">Privacidad</string>
     <string name="app_lock_row">Pedir desbloqueo al abrir</string>
     <string name="app_lock_row_description">Pide tu huella, tu cara o el bloqueo de pantalla al abrir AndCode, o tras más de 30 segundos en segundo plano.</string>

@@ -2016,6 +2016,7 @@
     <string name="restore_files_refused">Nothing was changed: restoring would overwrite %1$s, which the snapshots don’t keep. Move it aside and try again.</string>
     <string name="restore_files_refused_unknown">Nothing was changed: restoring would overwrite a file the snapshots don’t keep.</string>
     <string name="chat_menu_open_github">Open on GitHub</string>
+    <string name="chat_delete_confirm_body">This chat and the agent\'s own copy of it will be deleted. You\'ll have a few seconds to undo.</string>
     <string name="section_privacy_settings">Privacy</string>
     <string name="app_lock_row">Require unlock to open</string>
     <string name="app_lock_row_description">Ask for your fingerprint, face or screen lock when AndCode opens, or after it was in the background for more than 30 seconds.</string>

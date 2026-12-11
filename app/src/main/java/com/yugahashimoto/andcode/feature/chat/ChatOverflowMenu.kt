@@ -2,8 +2,10 @@ package com.yugahashimoto.andcode.feature.chat
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -36,6 +38,10 @@ internal fun ChatOverflowMenu(
     onCopy: () -> Unit,
     /** Null until the chat exists on its runtime; a new chat has nothing to rename yet. */
     onRename: (() -> Unit)? = null,
+    /** Null until the chat exists on its runtime, like [onRename]. */
+    onArchive: (() -> Unit)? = null,
+    /** Null until the chat exists on its runtime; the caller asks before it deletes. */
+    onDelete: (() -> Unit)? = null,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         usage?.let {
@@ -116,5 +122,24 @@ internal fun ChatOverflowMenu(
             leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
             onClick = onCopy,
         )
+        // Archive and delete close the chat, so they come last, under a line, with delete in the
+        // error color like the drawer's.
+        if (onArchive != null || onDelete != null) HorizontalDivider()
+        onArchive?.let { archive ->
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.drawer_archive_session)) },
+                leadingIcon = { Icon(Icons.Default.Archive, contentDescription = null) },
+                onClick = archive,
+                modifier = Modifier.testTag("chat-menu-archive"),
+            )
+        }
+        onDelete?.let { delete ->
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.delete_session), color = MaterialTheme.colorScheme.error) },
+                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                onClick = delete,
+                modifier = Modifier.testTag("chat-menu-delete"),
+            )
+        }
     }
 }

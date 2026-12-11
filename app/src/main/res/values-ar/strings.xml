@@ -2108,6 +2108,7 @@
     <string name="restore_files_refused">لم يتغير شيء: الاستعادة ستستبدل %1$s، ولا تحتفظ به اللقطات. انقله إلى مكان آخر ثم أعد المحاولة.</string>
     <string name="restore_files_refused_unknown">لم يتغير شيء: الاستعادة ستستبدل ملفًا لا تحتفظ به اللقطات.</string>
     <string name="chat_menu_open_github">افتح على GitHub</string>
+    <string name="chat_delete_confirm_body">سيتم حذف هذه المحادثة ونسخة الوكيل منها. سيكون أمامك بضع ثوانٍ للتراجع.</string>
     <string name="section_privacy_settings">الخصوصية</string>
     <string name="app_lock_row">يلزم إلغاء القفل للفتح</string>
     <string name="app_lock_row_description">اطلب بصمة الإصبع أو الوجه أو قفل الشاشة عند فتح AndCode، أو بعد بقائه في الخلفية أكثر من 30 ثانية.</string>
