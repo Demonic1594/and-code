@@ -241,6 +241,48 @@ class BrowserAgentToolsTest {
         )
     }
 
+    @Test
+    fun `the page agent keeps the requests for browser_network, hiding secrets in their detail`() {
+        val output =
+            runPageAgent(
+                """
+                const page = newPage(true);
+                const body = '{"user":"ann","password":"hunter2","jwt":"eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK"}';
+                page.fetch('/api/login?token=abc&page=2', { method: 'POST', headers: { Authorization: 'Bearer x', 'X-Trace': 't1' }, body })
+                  .then(() => {
+                    page.navigator.sendBeacon('/log', 'a=1');
+                    page.navigator.sendBeacon('/toolarge', 'x');
+                    const list = JSON.parse(page.__andcodeDT.agentNetwork(0, null, {}));
+                    console.log(list.entries.map((e) => [e.id, e.kind, e.method, e.url, e.state, e.status ?? '-'].join(' ')).join('\n'));
+                    console.log(JSON.parse(page.__andcodeDT.agentNetwork(0, list.doc, { failed: true })).entries.map((e) => e.id).join(','));
+                    console.log(JSON.parse(page.__andcodeDT.agentNetwork(1, list.doc, { kinds: ['beacon'], filter: 'LOG' })).entries.map((e) => e.id).join(','));
+                    const one = JSON.parse(page.__andcodeDT.agentRequest(1, list.doc));
+                    console.log(one.url);
+                    console.log(JSON.stringify(one.reqHeaders));
+                    console.log(one.reqBody);
+                    console.log(page.__andcodeDT.agentRequest(1, 'olddoc'));
+                    console.log(JSON.parse(page.__andcodeDT.agentRequest(99, list.doc)).gone);
+                  });
+                """.trimIndent(),
+            )
+
+        assertEquals(
+            listOf(
+                "1 fetch POST http://127.0.0.1:5173/api/login?token=…&page=… done 404",
+                "2 beacon POST http://127.0.0.1:5173/log done 0",
+                "3 beacon POST http://127.0.0.1:5173/toolarge failed -",
+                "1,3",
+                "2",
+                "http://127.0.0.1:5173/api/login?token=…&page=2",
+                "[[\"Authorization\",\"[hidden]\"],[\"X-Trace\",\"t1\"]]",
+                "{\"user\":\"ann\",\"password\":\"[hidden]\",\"jwt\":\"[token hidden]\"}",
+                "{\"gone\":\"page\"}",
+                "dropped",
+            ),
+            output.lines(),
+        )
+    }
+
     /** Runs [body] under node with the page agent loaded into stubbed pages made by `newPage(withBridge)`. */
     private fun runPageAgent(body: String): String {
         val nodeStarts = runCatching { ProcessBuilder("node", "--version").start().waitFor(30, TimeUnit.SECONDS) }.getOrDefault(false)
@@ -267,6 +309,7 @@ class BrowserAgentToolsTest {
                         setTimeout: () => 0, Date, JSON, Math, String, Number, Array, Object, Error, Promise, Map, Set, RegExp, URL,
                         addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
                         Request: function () {},
+                        navigator: { sendBeacon: (url) => !String(url).includes('toolarge') },
                         abortNext: false,
                       };
                       page.fetch = (url) => {

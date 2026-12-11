@@ -245,5 +245,157 @@ class BrowserMcpToolsScriptTest {
         )
     }
 
+    @Test
+    fun `browser_network lists requests in a line each and shows one in full by its number`() {
+        val answer =
+            run(
+                """
+                listed = {"url": "http://127.0.0.1:5173/", "doc": "d1", "next": 3, "dropped": 0, "entries": [
+                    {"id": 1, "kind": "fetch", "method": "POST", "url": "http://127.0.0.1:5173/api/login?next=…", "state": "done",
+                     "status": 401, "statusText": "Unauthorized", "mime": "application/json; charset=utf-8", "duration": 41, "size": 2048},
+                    {"id": 2, "kind": "script", "resource": True, "method": "GET", "url": "https://cdn.example/x.js", "state": "done",
+                     "status": 0, "duration": 120, "size": 0, "cached": True},
+                    {"id": 3, "kind": "websocket", "method": "GET", "url": "ws://127.0.0.1:5173/hmr", "state": "pending", "frames": 4},
+                ]}
+                calls = []
+                use(Page({"agentNetwork(": json.dumps(listed)}, calls))
+                print(m.tool_network({"failed_only": True, "type": "fetch", "filter": "api"}))
+                print(calls[-1][1].split("agentNetwork(")[1].split(") : null")[0])
+                detail = {"id": 1, "kind": "fetch", "method": "POST", "url": "http://127.0.0.1:5173/api/login?next=/home",
+                    "state": "done", "status": 401, "statusText": "Unauthorized", "mime": "application/json", "duration": 41,
+                    "size": 2048, "reqHeaders": [["content-type", "application/json"], ["authorization", "[hidden]"]],
+                    "reqBody": '{"user":"ann","password":"[hidden]"}', "resHeaders": [["content-type", "application/json"]],
+                    "resBody": '{"error":"bad password","detail":"' + "z" * 100 + '"}'}
+                use(Page({"agentRequest(": json.dumps(detail)}))
+                print(m.tool_network({"id": 1, "max_chars": 120}))
+                use(Page({"agentRequest(": json.dumps({"gone": "dropped"})}))
+                print(m.tool_network({"id": 9}))
+                print(m.tool_network({"since": "x:y"}) == m.BAD_NETWORK_SINCE, m.tool_network({"target": "tab"}) == m.BAD_TARGET)
+                """.trimIndent(),
+            )
+
+        assertEquals(
+            listOf(
+                "http://127.0.0.1:5173/",
+                "#1 fetch POST /api/login?next=… -> 401 Unauthorized (41 ms, 2.0 kB, application/json)",
+                "#2 script GET https://cdn.example/x.js -> loaded from cache (120 ms)",
+                "#3 websocket GET ws://127.0.0.1:5173/hmr -> pending (4 frames)",
+                "pass id=<number> for one request's headers, body and timing",
+                "next: d1:3 (pass since=d1:3 to read only what comes after this)",
+                "0, null, {\"filter\": \"api\", \"failed\": true, \"kinds\": [\"fetch\"]}",
+                "#1 fetch POST http://127.0.0.1:5173/api/login?next=/home",
+                "status: 401 Unauthorized",
+                "took: 41 ms, 2.0 kB, application/json",
+                "request headers:",
+                "  content-type: application/json",
+                "  authorization: [hidden]",
+                "request body:",
+                "  {",
+                "   \"user\": \"ann\",",
+                "   \"password\": \"[hidden]\"",
+                "  }",
+                "response headers:",
+                "  content-type: applicati",
+                "... cut at 120 characters; pass max_chars (up to 20000) to read more",
+                "sign-in and session headers, and password, token and secret values, are hidden",
+                "request #9 is no longer kept (the log keeps the last 250); list again with browser_network",
+                "True True",
+            ).joinToString("\n"),
+            answer,
+        )
+    }
+
+    @Test
+    fun `browser_inspect says where an element is, why it does not show, and which rules style it`() {
+        val answer =
+            run(
+                """
+                found = {"url": "http://127.0.0.1:5173/", "count": 3, "index": 1, "path": "main > div.card", "tag": "div", "ref": None,
+                    "attrs": [["class", "card"], ["style", "opacity: 0"]], "text": "Hello",
+                    "box": {"x": 10, "y": 900, "width": 300, "height": 40, "margin": [8, 8, 8, 8], "padding": [4, 12, 4, 12], "border": [0, 0, 1, 0]},
+                    "viewport": {"width": 412, "height": 915, "scrollY": 0}, "hidden": "it has opacity: 0", "inline": "opacity: 0",
+                    "styles": [["display", "flex"], ["opacity", "0"]], "usual": 31,
+                    "matched": {"rules": [{"selector": ".card", "css": "display: flex;", "source": "http://127.0.0.1:5173/app.css",
+                        "condition": "@media (max-width: 600px)"}], "total": 3, "unreadable": 1},
+                    "children": {"count": 14, "first": ["h2", "p (2)"]}}
+                calls = []
+                use(Page({"agentInspect(": json.dumps(found)}, calls))
+                print(m.tool_inspect({"selector": ".card", "index": 1, "properties": ["Opacity"], "pseudo": "before"}))
+                print(calls[-1][1].split("agentInspect(")[1].split(") : null")[0])
+                use(Page({"agentInspect(": json.dumps({"error": "index", "count": 2})}))
+                print(m.tool_inspect({"selector": "li", "index": 5}))
+                print(m.tool_inspect({"selector": "a", "pseudo": "::nope"}) == m.BAD_PSEUDO, m.tool_inspect({"selector": "a", "properties": "x"}) == m.BAD_PROPERTIES)
+                """.trimIndent(),
+            )
+
+        assertEquals(
+            listOf(
+                "http://127.0.0.1:5173/",
+                "main > div.card ::before (2 of 3 matches; pass index for another)",
+                "box: 300x40 at (10, 900); margin 8, padding 4 12, border 0 0 1 0 (viewport 412x915, scrolled 0)",
+                "shown: no, it has opacity: 0",
+                "text: \"Hello\"",
+                "attributes: class=\"card\"",
+                "style attribute: opacity: 0",
+                "computed styles (31 more at their usual value not shown; pass properties to see any):",
+                "  display: flex",
+                "  opacity: 0",
+                "CSS rules that match, in stylesheet order (a later rule wins at equal specificity):",
+                "  .card { display: flex; }  (http://127.0.0.1:5173/app.css, inside @media (max-width: 600px))",
+                "  ... 2 more matching rules not shown",
+                "  (1 stylesheets from other sites could not be read)",
+                "children (14): h2, p (2), ... 12 more",
+                "{\"selector\": \".card\", \"index\": 1, \"properties\": [\"opacity\"], \"pseudo\": \"::before\", \"depth\": 0}",
+                "index is past the end: 2 elements match (index 0 to 1)",
+                "True True",
+            ).joinToString("\n"),
+            answer,
+        )
+    }
+
+    @Test
+    fun `the preview is found by the id the app gave it, never by its address alone`() {
+        val answer =
+            run(
+                """
+                import types
+                state = {"preview": {"id": "p1", "url": "http://127.0.0.1:5173/"}}
+                m.read_state = lambda: state
+                m._find_devtools_socket = lambda: "webview_devtools_remote_1"
+                targets = [
+                    {"id": "G", "type": "page", "url": "http://127.0.0.1:5173/", "webSocketDebuggerUrl": "ws://x/G"},
+                    {"id": "W", "type": "page", "url": "https://example.com/", "webSocketDebuggerUrl": "ws://x/W"},
+                    {"id": "P", "type": "page", "url": "http://localhost:5173/", "webSocketDebuggerUrl": "ws://x/P"},
+                    {"id": "S", "type": "page", "url": "https://andcode.preview/index.html", "webSocketDebuggerUrl": "ws://x/S"},
+                ]
+                print([t["id"] for t in m.preview_candidates(targets, state["preview"])])
+                ids = {"G": "other", "P": "p1"}
+                opened = []
+                class Cdp:
+                    def __init__(self, name): pass
+                    def list_targets(self): return targets
+                    def open_target(self, target, gone):
+                        opened.append(target["id"])
+                        return Page({"__andcodePreviewId": ids.get(target["id"])})
+                m.CdpSession = Cdp
+                m.open_preview_session()
+                print(opened)
+                ids["P"] = "old"
+                opened.clear()
+                try:
+                    m.open_preview_session()
+                except m.CdpError as error:
+                    print(str(error) == m.PREVIEW_NOT_SHOWN, opened)
+                state["preview"] = None
+                try:
+                    m.tool_console({"target": "preview"})
+                except m.CdpError as error:
+                    print(str(error) == m.NO_PREVIEW)
+                """.trimIndent(),
+            )
+
+        assertEquals(listOf("['G', 'P', 'S']", "['G', 'P']", "True ['G', 'P', 'S']", "True").joinToString("\n"), answer)
+    }
+
     private fun run(code: String): String = runner.run(fakePage + "\n" + code)
 }

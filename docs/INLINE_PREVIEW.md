@@ -101,6 +101,12 @@ Remote (PC) runtimes are not watched from the phone; their dev server's own hot 
   content, file/content access left off. Static serving is limited to the workspace directory and
   never follows a link.
 - One WebView at a time; minimized and cancelled previews destroy it.
-- The card never turns WebView debugging on. The agent's CDP tools reach the Guest Browser while it
-  is on screen with **Let agents control this browser** on (its ⋮ menu); the card is not theirs to
-  drive.
+- The agent's CDP tools drive the Guest Browser while it is on screen with **Let agents control
+  this browser** on (its ⋮ menu); the card is not theirs to drive. With that setting on, the card
+  can be read, never driven: its pages start with the DevTools page agent and an id of their own
+  (`window.__andcodePreviewId`), the app names the card and its address in `browser-state.json`
+  (`preview`), and WebView debugging stays on while the card is on screen and the app is in the
+  foreground. `browser_console`, `browser_network` and `browser_inspect` with `target: "preview"`
+  then read its console, requests and elements; they pick the page by that id, so a Guest Browser
+  tab on the same address is never taken for it. With the setting off, the card is as before: no
+  page agent, and no debugging held for it.

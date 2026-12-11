@@ -538,12 +538,7 @@ class CdpSession:
         target = choose_page(self.list_targets(), state)
         if target is None:
             raise CdpError(NO_PAGE)
-        ws_url = target.get("webSocketDebuggerUrl")
-        if not ws_url:
-            raise CdpError("The browser's page is already being inspected; close other DevTools and retry.")
-        parsed = urlparse(ws_url)
-        ws = _UnixWs(self._connect(), parsed.netloc or "localhost", parsed.path or "/")
-        page = _PageSession(ws, HIDDEN_GONE if chosen_mode(state) == "hidden" else PAGE_GONE)
+        page = self.open_target(target, HIDDEN_GONE if chosen_mode(state) == "hidden" else PAGE_GONE)
         try:
             page.announce()
         except BaseException:
@@ -551,6 +546,15 @@ class CdpSession:
             page.close()
             raise
         return page
+
+    def open_target(self, target: dict, gone_message: str) -> "_PageSession":
+        """A session on [target], one of list_targets(); nothing is said to the page."""
+        ws_url = target.get("webSocketDebuggerUrl")
+        if not ws_url:
+            raise CdpError("The browser's page is already being inspected; close other DevTools and retry.")
+        parsed = urlparse(ws_url)
+        ws = _UnixWs(self._connect(), parsed.netloc or "localhost", parsed.path or "/")
+        return _PageSession(ws, gone_message)
 
 
 class _PageSession:
@@ -1113,6 +1117,9 @@ def tool_status(args: dict) -> str:
         label = "active: visible browser (the Guest Browser on the user's screen)"
     if state is not None and state.get("appOnScreen") is False:
         label += "\nthe user is not in the app right now"
+    preview = pinned_preview(state)
+    if preview is not None:
+        label += f"\npreview pinned in the chat: {preview.get('url', '')} (browser_console, browser_network and browser_inspect read it with target=\"preview\")"
     name = _find_devtools_socket()
     if name is None:
         return f"{label}\nnot connected: {NOT_REACHABLE}"
@@ -1652,11 +1659,13 @@ def format_console(data: dict, since: int, limit: int = CONSOLE_LIMIT) -> str:
 
 
 def tool_console(args: dict) -> str:
+    if bad_target(args):
+        return BAD_TARGET
     cursor = parse_since(args.get("since"))
     if cursor is None:
         return BAD_SINCE
     page_id, since = cursor
-    page = _session().open_page_session()
+    page = open_target_session(args)
     try:
         value = _evaluate(page, CONSOLE_JS % (since, json.dumps(page_id)))
     finally:
@@ -1665,6 +1674,476 @@ def tool_console(args: dict) -> str:
         return NO_AGENT_LOG
     data = json.loads(str(value))
     return format_console(data, 0 if data.get("reset") else since)
+
+
+# ---- The chat's pinned preview ---------------------------------------------------------------
+#
+# browser_console, browser_network and browser_inspect also read the dev server preview pinned in the
+# chat (target="preview"), which the other browser tools never drive. The app names the preview in
+# the state file ("preview": {"id", "url"}) and sets window.__andcodePreviewId in it; the page whose
+# id matches is the one read, so a Guest Browser tab on the same localhost URL is never taken for it.
+TARGETS = ("browser", "preview")
+BAD_TARGET = 'target must be "browser" (the active browser, the default) or "preview" (the dev server preview pinned in the chat)'
+NO_PREVIEW = "no preview is pinned in the chat; show one with browser_preview first"
+PREVIEW_NOT_SHOWN = (
+    "the chat's preview is not on screen (the user is in another screen, or left the app), so it "
+    "cannot be read now; try again once the chat shows it"
+)
+PREVIEW_NOT_REACHABLE = (
+    "the chat's preview cannot be read: AndCode is not running, or agent browser control is off in "
+    "Settings"
+)
+PREVIEW_GONE = "the chat's preview went away (the user closed it or left the chat) while it was being read"
+PREVIEW_ID_JS = "(() => { try { return window.__andcodePreviewId || null; } catch (e) { return null; } })()"
+
+
+def pinned_preview(state: dict | None) -> dict | None:
+    """The preview the app says is pinned in the chat ({"id", "url"}), or None."""
+    preview = state.get("preview") if isinstance(state, dict) else None
+    if isinstance(preview, dict) and isinstance(preview.get("id"), str) and preview["id"]:
+        return preview
+    return None
+
+
+def preview_candidates(targets: list[dict], preview: dict) -> list[dict]:
+    """Pages that could be the preview (served on this device), the one at its URL first."""
+    pages = [
+        t
+        for t in targets
+        if t.get("type") in ("document", "page") and (_is_inline_preview(t) or is_loopback_url(t.get("url")))
+    ]
+    wanted = str(preview.get("url") or "").rstrip("/")
+    return sorted(pages, key=lambda t: str(t.get("url") or "").rstrip("/") != wanted)
+
+
+def open_preview_session() -> "_PageSession":
+    preview = pinned_preview(read_state())
+    if preview is None:
+        raise CdpError(NO_PREVIEW)
+    name = _find_devtools_socket()
+    if name is None:
+        raise CdpError(PREVIEW_NOT_REACHABLE)
+    cdp = CdpSession(name)
+    for target in preview_candidates(cdp.list_targets(), preview):
+        try:
+            page = cdp.open_target(target, PREVIEW_GONE)
+        except CdpError:
+            continue
+        try:
+            if _evaluate(page, PREVIEW_ID_JS) == preview["id"]:
+                return page
+        except CdpError:
+            pass
+        page.close()
+    raise CdpError(PREVIEW_NOT_SHOWN)
+
+
+def bad_target(args: dict) -> str | None:
+    return None if (args.get("target") or "browser") in TARGETS else BAD_TARGET
+
+
+def open_target_session(args: dict) -> "_PageSession":
+    """The page a read-only debugging tool reads: the active browser's, or the chat's preview."""
+    if bad_target(args):
+        raise CdpError(BAD_TARGET)
+    if args.get("target") == "preview":
+        return open_preview_session()
+    return _session().open_page_session()
+
+
+def _human_size(size: object) -> str:
+    # 0 is what the browser reports for a file it took from its cache, not an empty one.
+    if not isinstance(size, (int, float)) or isinstance(size, bool) or size <= 0:
+        return ""
+    if size < 1024:
+        return f"{int(size)} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} kB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def _short_url(url: str, page_url: str) -> str:
+    """[url] without the page's own scheme and host, which every same-site request repeats."""
+    page = urllib.parse.urlsplit(page_url or "")
+    mine = urllib.parse.urlsplit(url or "")
+    if page.scheme and mine.scheme == page.scheme and mine.netloc == page.netloc and url.startswith(f"{page.scheme}://{page.netloc}/"):
+        return url[len(page.scheme) + 3 + len(page.netloc):]
+    return url
+
+
+# ---- browser_network ----------------------------------------------------------------------------
+
+NETWORK_JS = (
+    "(() => { const d = window.__andcodeDT; "
+    "return d && d.agentNetwork ? d.agentNetwork(%d, %s, %s) : null; })()"
+)
+REQUEST_JS = "(() => { const d = window.__andcodeDT; return d && d.agentRequest ? d.agentRequest(%d, %s) : null; })()"
+NETWORK_LIMIT = 50
+NETWORK_MAX_LIMIT = 200
+NETWORK_KINDS = ("fetch", "xhr", "websocket", "beacon", "resource")
+DETAIL_CHARS = 6000
+DETAIL_MAX_CHARS = 20000
+BAD_NETWORK_SINCE = "since must be the next value from an earlier browser_network reply"
+BAD_KIND = "type must be one of: " + ", ".join(NETWORK_KINDS)
+BAD_REQUEST_ID = "id must be a request number (#N) from a browser_network list"
+NO_AGENT_NETWORK = (
+    "this page has no request log to read: it is an error page or a file the browser shows itself, "
+    "it has not started loading, or AndCode has not been updated in this page since it loaded"
+)
+
+
+def _status_text(entry: dict) -> str:
+    state = entry.get("state")
+    if state == "pending":
+        return "pending"
+    if state == "aborted":
+        return "aborted"
+    if state == "failed":
+        return "failed: " + str(entry.get("error") or "no answer")
+    if entry.get("kind") == "beacon":
+        return "queued (the browser never shows a beacon's answer)"
+    status = entry.get("status")
+    if entry.get("resource") and not status:
+        return "loaded" + (" from cache" if entry.get("cached") else "")
+    text = f"{status} {entry.get('statusText') or ''}".strip() if status is not None else "done"
+    if state == "closed":
+        text = "closed"
+    if entry.get("cached"):
+        text += " (cache)"
+    return text
+
+
+def format_network_line(entry: dict, page_url: str) -> str:
+    kind = entry.get("kind") or ""
+    parts = [f"#{entry.get('id')} {kind} {entry.get('method') or 'GET'} {_short_url(str(entry.get('url') or ''), page_url)}"]
+    parts.append("-> " + _status_text(entry))
+    extra = []
+    if isinstance(entry.get("duration"), (int, float)) and entry.get("state") != "pending":
+        extra.append(f"{entry['duration']} ms")
+    size = _human_size(entry.get("size"))
+    if size:
+        extra.append(size)
+    mime = str(entry.get("mime") or "").split(";")[0].strip()
+    if mime:
+        extra.append(mime)
+    if entry.get("frames"):
+        extra.append(f"{entry['frames']} frames")
+    line = " ".join(parts) + (f" ({', '.join(extra)})" if extra else "")
+    return _clip_line(line)
+
+
+def format_network(data: dict, since: int, limit: int = NETWORK_LIMIT, filtered: bool = False) -> str:
+    """One line per request, oldest first, then the cursor to pass as since next time."""
+    entries = data.get("entries") or []
+    page_url = str(data.get("url", ""))
+    lines = [page_url]
+    if data.get("reset"):
+        lines.append("the page changed since that cursor (a navigation or reload); these are the new page's requests")
+    if data.get("dropped"):
+        lines.append(f"... {data['dropped']} older requests were dropped to keep the log short")
+    hidden = len(entries) - limit
+    if hidden > 0:
+        lines.append(f"... {hidden} earlier {'request is' if hidden == 1 else 'requests are'} not shown (raise limit, or narrow with filter or type)")
+    lines.extend(format_network_line(entry, page_url) for entry in entries[-limit:])
+    if not entries:
+        fresh = since and not data.get("reset")
+        what = "no requests match" if filtered else "no requests"
+        lines.append(what + (" since the last read" if fresh else ""))
+    else:
+        lines.append("pass id=<number> for one request's headers, body and timing")
+    cursor = f"{data.get('doc', '')}:{data.get('next', since)}"
+    lines.append(f"next: {cursor} (pass since={cursor} to read only what comes after this)")
+    return "\n".join(lines)
+
+
+def _clip_block(text: str, budget: int) -> tuple[str, bool]:
+    if len(text) <= budget:
+        return text, False
+    return text[:budget], True
+
+
+def _pretty_body(body: str, mime: str) -> str:
+    """A JSON body on one line is re-indented, so a nested field can be read; anything else as sent."""
+    stripped = body.strip()
+    if ("json" in mime or stripped[:1] in "{[") and len(stripped) < 200_000:
+        try:
+            return json.dumps(json.loads(stripped), indent=1, ensure_ascii=False)
+        except ValueError:
+            pass
+    return body
+
+
+def format_request(data: dict, max_chars: int = DETAIL_CHARS) -> str:
+    """One request in full: what was asked, what came back, then headers and bodies within max_chars."""
+    head = [f"#{data.get('id')} {data.get('kind', '')} {data.get('method') or 'GET'} {data.get('url', '')}"]
+    head.append("status: " + _status_text(data))
+    timing = []
+    if isinstance(data.get("duration"), (int, float)) and data.get("state") != "pending":
+        timing.append(f"{data['duration']} ms")
+    if _human_size(data.get("size")):
+        timing.append(_human_size(data.get("size")))
+    if data.get("mime"):
+        timing.append(str(data["mime"]))
+    if timing:
+        head.append("took: " + ", ".join(timing))
+    if data.get("finalUrl"):
+        head.append(f"{'redirected' if data.get('redirected') else 'answered'} from: {data['finalUrl']}")
+    if data.get("resource"):
+        head.append("(a file the page loaded: the browser shows its timing only, not its headers or body)")
+    budget = max_chars
+    cut = False
+    sections: list[str] = []
+
+    def add(title: str, text: str) -> None:
+        nonlocal budget, cut
+        if budget <= 0:
+            cut = True
+            return
+        block, clipped = _clip_block(text, budget)
+        budget -= len(block)
+        cut = cut or clipped
+        sections.append(title + "\n" + "\n".join("  " + line for line in block.splitlines() or [""]))
+
+    def headers(pairs: object) -> str:
+        return "\n".join(f"{name}: {value}" for name, value in (pairs or []) if isinstance(name, str))
+
+    if data.get("reqHeaders"):
+        add("request headers:", headers(data["reqHeaders"]))
+    if data.get("reqBody"):
+        add("request body:", _pretty_body(str(data["reqBody"]), ""))
+    if data.get("resHeaders"):
+        add("response headers:", headers(data["resHeaders"]))
+    if data.get("resBody"):
+        add("response body:", _pretty_body(str(data["resBody"]), str(data.get("mime") or "")))
+    elif data.get("bodyDropped"):
+        sections.append("response body: dropped to keep the log within its size limit (repeat the request to see it)")
+    frames = data.get("frames")
+    if frames:
+        count = data.get("frameCount") or len(frames)
+        add(
+            f"last {len(frames)} of {count} frames (> sent, < received):",
+            "\n".join(f"{'>' if f.get('dir') == 'out' else '<'} {f.get('data') or ''}" for f in frames),
+        )
+    lines = head + sections
+    if cut:
+        lines.append(f"... cut at {max_chars} characters; pass max_chars (up to {DETAIL_MAX_CHARS}) to read more")
+    lines.append("sign-in and session headers, and password, token and secret values, are hidden")
+    return "\n".join(lines)
+
+
+def _limit(raw: object, default: int, most: int, name: str) -> int | str:
+    if raw is None:
+        return default
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw != int(raw) or raw < 1:
+        return f"{name} must be a whole number from 1 to {most}"
+    return min(int(raw), most)
+
+
+def tool_network(args: dict) -> str:
+    if bad_target(args):
+        return BAD_TARGET
+    if args.get("id") is not None:
+        try:
+            number = _handle(args.get("id"))
+        except ValueError:
+            number = -1
+        if number < 1:
+            return BAD_REQUEST_ID
+        max_chars = _limit(args.get("max_chars"), DETAIL_CHARS, DETAIL_MAX_CHARS, "max_chars")
+        if isinstance(max_chars, str):
+            return max_chars
+        cursor = parse_since(args.get("since"))
+        doc = cursor[0] if cursor else None
+        page = open_target_session(args)
+        try:
+            value = _evaluate(page, REQUEST_JS % (number, json.dumps(doc)))
+        finally:
+            page.close()
+        if value is None:
+            return NO_AGENT_NETWORK
+        data = json.loads(str(value))
+        if data.get("gone") == "page":
+            return f"request #{number} was on an earlier page; the page has changed since (a navigation or reload)"
+        if data.get("gone"):
+            return f"request #{number} is no longer kept (the log keeps the last 250); list again with browser_network"
+        return format_request(data, max_chars)
+    cursor = parse_since(args.get("since"))
+    if cursor is None:
+        return BAD_NETWORK_SINCE
+    page_id, since = cursor
+    limit = _limit(args.get("limit"), NETWORK_LIMIT, NETWORK_MAX_LIMIT, "limit")
+    if isinstance(limit, str):
+        return limit
+    kind = args.get("type")
+    if kind is not None and kind not in NETWORK_KINDS:
+        return BAD_KIND
+    options = {
+        "filter": str(args.get("filter") or "")[:200],
+        "failed": bool(args.get("failed_only")),
+    }
+    if kind:
+        options["kinds"] = ["resource"] if kind == "resource" else [kind]
+    page = open_target_session(args)
+    try:
+        value = _evaluate(page, NETWORK_JS % (since, json.dumps(page_id), json.dumps(options)))
+    finally:
+        page.close()
+    if value is None:
+        return NO_AGENT_NETWORK
+    data = json.loads(str(value))
+    filtered = bool(options["filter"] or options["failed"] or kind)
+    return format_network(data, 0 if data.get("reset") else since, limit, filtered)
+
+
+# ---- browser_inspect ----------------------------------------------------------------------------
+
+INSPECT_JS = "(() => { const d = window.__andcodeDT; return d && d.agentInspect ? d.agentInspect(%s) : null; })()"
+BAD_INSPECT = "pass selector (a CSS selector) or ref (a handle from browser_read)"
+BAD_PROPERTIES = 'properties must be a list of CSS property names, or ["all"]'
+BAD_PSEUDO = "pseudo must be ::before, ::after, ::marker, ::placeholder, ::selection or ::first-line"
+PSEUDOS = ("::before", "::after", "::marker", "::placeholder", "::selection", "::first-line", "::first-letter")
+NO_AGENT_INSPECT = NO_AGENT_NETWORK.replace("request log", "element inspector")
+
+
+def _sides(values: object) -> str:
+    if not isinstance(values, list) or len(values) != 4:
+        return "?"
+    shown = [f"{v:g}" if isinstance(v, (int, float)) else str(v) for v in values]
+    if len(set(shown)) == 1:
+        return shown[0]
+    if shown[0] == shown[2] and shown[1] == shown[3]:
+        return f"{shown[0]} {shown[1]}"
+    return " ".join(shown)
+
+
+def format_inspect(data: dict, args: dict) -> str:
+    error = data.get("error")
+    if error == "selector":
+        return f"that selector is not valid CSS: {data.get('message', '')}"
+    if error == "none":
+        return "no element matches" + (" that handle (read the page again with browser_read)" if args.get("ref") is not None else " that selector")
+    if error == "index":
+        return f"index is past the end: {data.get('count')} elements match (index 0 to {int(data.get('count') or 1) - 1})"
+    if error:
+        return f"the element could not be inspected: {data.get('message', error)}"
+    lines = [str(data.get("url", ""))]
+    title = str(data.get("path") or data.get("tag"))
+    if data.get("ref"):
+        title += f" [ref {data['ref']}]"
+    if args.get("pseudo"):
+        title += f" {args['pseudo']}"
+    count = int(data.get("count") or 1)
+    if count > 1:
+        title += f" ({int(data.get('index') or 0) + 1} of {count} matches; pass index for another)"
+    lines.append(title)
+    box = data.get("box") or {}
+    view = data.get("viewport") or {}
+    lines.append(
+        f"box: {box.get('width')}x{box.get('height')} at ({box.get('x')}, {box.get('y')}); margin {_sides(box.get('margin'))}, "
+        f"padding {_sides(box.get('padding'))}, border {_sides(box.get('border'))}"
+        f" (viewport {view.get('width')}x{view.get('height')}, scrolled {view.get('scrollY')})"
+    )
+    lines.append("shown: no, " + data["hidden"] if data.get("hidden") else "shown: yes")
+    if data.get("text"):
+        lines.append(f"text: {json.dumps(data['text'], ensure_ascii=False)}")
+    attrs = [f"{name}={json.dumps(value, ensure_ascii=False)}" for name, value in data.get("attrs") or [] if name != "style"]
+    if attrs:
+        lines.append(_clip_line("attributes: " + " ".join(attrs)))
+    if data.get("inline"):
+        lines.append(f"style attribute: {data['inline']}")
+    styles = data.get("styles") or []
+    usual = data.get("usual") or 0
+    heading = "computed styles" + (f" ({usual} more at their usual value not shown; pass properties to see any)" if usual else "") + ":"
+    lines.append(heading)
+    lines.extend(f"  {name}: {value}" for name, value in styles)
+    matched = data.get("matched")
+    if isinstance(matched, dict):
+        rules = matched.get("rules") or []
+        if rules:
+            lines.append("CSS rules that match, in stylesheet order (a later rule wins at equal specificity):")
+            for rule in rules:
+                where = rule.get("source") or ""
+                if rule.get("condition"):
+                    where += f", inside {rule['condition']}"
+                lines.append(_clip_line(f"  {rule.get('selector')} {{ {rule.get('css')} }}  ({where})"))
+        more = int(matched.get("total") or 0) - len(rules)
+        if more > 0:
+            lines.append(f"  ... {more} more matching rules not shown")
+        if not rules:
+            lines.append("no stylesheet rule matches it")
+        if matched.get("unreadable"):
+            lines.append(f"  ({matched['unreadable']} stylesheets from other sites could not be read)")
+    children = data.get("children") or {}
+    if children.get("count"):
+        shown = ", ".join(children.get("first") or [])
+        more = int(children["count"]) - len(children.get("first") or [])
+        lines.append(f"children ({children['count']}): {shown}" + (f", ... {more} more" if more > 0 else ""))
+    if data.get("outline"):
+        lines.append("outline:")
+        lines.extend("  " + line for line in data["outline"])
+    if data.get("html"):
+        lines.append("html:")
+        lines.append(data["html"])
+    return "\n".join(lines)
+
+
+def inspect_options(args: dict) -> dict | str:
+    """What agentInspect is asked for, or why [args] cannot be inspected."""
+    options: dict = {}
+    if args.get("ref") is not None:
+        try:
+            options["ref"] = _handle(args["ref"])
+        except ValueError:
+            return BAD_REF
+    elif isinstance(args.get("selector"), str) and args["selector"].strip():
+        options["selector"] = args["selector"].strip()[:500]
+    else:
+        return BAD_INSPECT
+    index = args.get("index", 0)
+    if isinstance(index, bool) or not isinstance(index, (int, float)) or index != int(index) or index < 0:
+        return "index must be a whole number from 0"
+    options["index"] = int(index)
+    properties = args.get("properties")
+    if properties is not None:
+        if not isinstance(properties, list) or not properties or not all(isinstance(p, str) and p.strip() for p in properties):
+            return BAD_PROPERTIES
+        options["properties"] = [p.strip().lower() for p in properties[:80]]
+    pseudo = args.get("pseudo")
+    if pseudo:
+        pseudo = str(pseudo).strip().lower()
+        if not pseudo.startswith("::"):
+            pseudo = "::" + pseudo.lstrip(":")
+        if pseudo not in PSEUDOS:
+            return BAD_PSEUDO
+        options["pseudo"] = pseudo
+    depth = args.get("depth", 0)
+    if isinstance(depth, bool) or not isinstance(depth, (int, float)) or depth != int(depth) or not 0 <= depth <= 6:
+        return "depth must be a whole number from 0 to 6"
+    options["depth"] = int(depth)
+    html = args.get("html")
+    if html is True:
+        options["html"] = 3000
+    elif isinstance(html, (int, float)) and not isinstance(html, bool) and html > 0:
+        options["html"] = min(int(html), 20000)
+    if args.get("rules") is False:
+        options["rules"] = False
+    return options
+
+
+def tool_inspect(args: dict) -> str:
+    if bad_target(args):
+        return BAD_TARGET
+    options = inspect_options(args)
+    if isinstance(options, str):
+        return options
+    page = open_target_session(args)
+    try:
+        value = _evaluate(page, INSPECT_JS % json.dumps(options))
+    finally:
+        page.close()
+    if value is None:
+        return NO_AGENT_INSPECT
+    return format_inspect(json.loads(str(value)), options)
 
 
 # Keys by the name the tool takes: (DOM key, DOM code, Windows virtual key code, text it types).
@@ -1894,6 +2373,13 @@ def tool_info(args: dict) -> str:
         page.close()
 
 
+# The page browser_console, browser_network and browser_inspect read.
+TARGET_PROPERTY = {
+    "type": "string",
+    "enum": list(TARGETS),
+    "description": 'browser (default): the active browser. preview: the dev server preview pinned in the chat.',
+}
+
 TOOLS = [
     {
         "name": "browser_show",
@@ -1927,7 +2413,8 @@ TOOLS = [
         "description": (
             "Show a page served on this device (http://localhost:PORT or http://127.0.0.1:PORT) as a live, "
             "interactive preview pinned inside the AndCode chat; it reloads as files change. Any other page "
-            "opens with browser_show. The other browser_* tools do not drive the preview."
+            "opens with browser_show. Other browser_* tools do not drive the preview; browser_console, "
+            "browser_network and browser_inspect read it with target=\"preview\"."
         ),
         "inputSchema": {
             "type": "object",
@@ -2115,17 +2602,17 @@ TOOLS = [
     {
         "name": "browser_console",
         "description": (
-            "Read what the active browser's page logged: console messages, uncaught exceptions, files that "
-            "failed to load, and requests that failed or answered 4xx/5xx, oldest first (at most the "
-            "last 100, from the top page only, not its iframes). Sign-in details, query values and "
-            "fragments of the page's and requests' URLs are hidden. The "
-            "reply ends with next: <cursor>; pass since=<cursor> to read only what came after. After a "
-            "navigation the old cursor reads the new page's whole log."
+            "Read what the page logged: console messages, uncaught exceptions, files that failed to load, "
+            "and requests that failed or answered 4xx/5xx, oldest first (at most the last 100, top page "
+            "only). Check this first when a page breaks, before a screenshot. Sign-in details, query values "
+            "and fragments of URLs are hidden. The reply ends with next: <cursor>; pass since=<cursor> to "
+            "read only what came after. After a navigation the old cursor reads the new page's whole log."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "since": {"type": "string", "description": "The next cursor from an earlier reply; omit for everything kept."},
+                "target": TARGET_PROPERTY,
             },
         },
     },
@@ -2202,6 +2689,55 @@ TOOLS = [
         },
     },
     {
+        "name": "browser_network",
+        "description": (
+            "List the page's requests (fetch, XHR, WebSocket, beacons, and the files it loaded) with status, "
+            "time and size, oldest first; pass id for one request's headers, bodies and WebSocket frames. "
+            "Use this instead of browser_console when an API call returns the wrong data or a slow or "
+            "missing file is the problem. Sign-in headers and password or token values are hidden."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "since": {"type": "string", "description": "The next cursor from an earlier reply; omit for all kept (the last 250)."},
+                "filter": {"type": "string", "description": "Only requests whose method or URL contains this text."},
+                "failed_only": {"type": "boolean", "description": "Only requests that failed, were aborted or answered 4xx/5xx."},
+                "type": {"type": "string", "enum": list(NETWORK_KINDS)},
+                "limit": {"type": "integer", "description": f"Most lines to show, default {NETWORK_LIMIT}, at most {NETWORK_MAX_LIMIT}."},
+                "id": {"type": "integer", "description": "A request number (#N) from the list, for its full detail."},
+                "max_chars": {"type": "integer", "description": f"With id: how much of the headers and bodies, default {DETAIL_CHARS}, at most {DETAIL_MAX_CHARS}."},
+                "target": TARGET_PROPERTY,
+            },
+        },
+    },
+    {
+        "name": "browser_inspect",
+        "description": (
+            "Inspect one element: its box, whether it shows (and if not, which style or ancestor hides it), "
+            "computed styles, the CSS rules that match it with their media queries, its children, and "
+            "optionally a subtree outline and its HTML. Use this instead of a screenshot to find out why an "
+            "element looks wrong, is missing or is in the wrong place."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "selector": {"type": "string", "description": "A CSS selector."},
+                "ref": {"type": "integer", "description": "Or a handle from browser_read."},
+                "index": {"type": "integer", "description": "Which match of the selector, from 0 (default 0)."},
+                "properties": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": 'Computed styles to show, e.g. ["z-index", "overflow"], or ["all"]. Default: the layout ones not at their usual value.',
+                },
+                "pseudo": {"type": "string", "description": "A pseudo-element, e.g. ::before."},
+                "depth": {"type": "integer", "description": "Outline its subtree this many levels deep (0 to 6, default 0)."},
+                "html": {"type": "boolean", "description": "Include its outer HTML (cut at 3,000 characters)."},
+                "rules": {"type": "boolean", "description": "false to leave out matching CSS rules."},
+                "target": TARGET_PROPERTY,
+            },
+        },
+    },
+    {
         "name": "browser_info",
         "description": "Return the current URL and title of the active browser's page.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -2224,6 +2760,8 @@ HANDLERS = {
     "browser_type": tool_type,
     "browser_upload": tool_upload,
     "browser_console": tool_console,
+    "browser_network": tool_network,
+    "browser_inspect": tool_inspect,
     "browser_press_key": tool_press_key,
     "browser_scroll": tool_scroll,
     "browser_screenshot": tool_screenshot,

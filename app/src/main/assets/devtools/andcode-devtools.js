@@ -66,11 +66,51 @@
   // Names this document's log: the agent starts again at 0 after a navigation, so a cursor from the
   // page before must not be read as one for this page.
   var agentDoc = Math.random().toString(36).slice(2, 10);
-  var agentRequests = {};
-  var agentRequestIds = [];
   var MAX_AGENT_LOG = 300;
   var MAX_AGENT_TEXT = 1000;
-  var MAX_AGENT_REQUESTS = 500;
+
+  /*
+   * The requests the page made, for browser_network: fetch, XHR, WebSocket and beacon traffic with
+   * their headers and bodies, and everything else the page loaded (scripts, styles, images, fonts)
+   * from the browser's resource timings. Kept in the page like the log above, newest last, and
+   * bounded twice: by count, and by a byte budget for bodies, so a page that polls a big JSON
+   * endpoint does not grow the phone's memory. A body over the budget keeps its size, not its text.
+   */
+  var agentNet = [];
+  var agentNetById = {};
+  var agentNetSeq = 0;
+  var agentBodyChars = 0;
+  var MAX_AGENT_NET = 250;
+  var MAX_AGENT_BODY = 16 * 1024;
+  var MAX_AGENT_BODY_TOTAL = 1024 * 1024;
+  var MAX_AGENT_FRAMES = 30;
+
+  function agentNetAdd(entry) {
+    agentNetSeq += 1;
+    entry.seq = agentNetSeq;
+    agentNet.push(entry);
+    if (entry.rid) agentNetById[entry.rid] = entry;
+    while (agentNet.length > MAX_AGENT_NET) agentNetDrop(agentNet.shift());
+    return entry;
+  }
+
+  function agentNetDrop(entry) {
+    if (entry.rid && agentNetById[entry.rid] === entry) delete agentNetById[entry.rid];
+    agentBodyChars -= (entry.reqBody ? entry.reqBody.length : 0) + (entry.resBody ? entry.resBody.length : 0);
+  }
+
+  // Keeps [text] for the agent if the budget allows, dropping the oldest bodies first to make room.
+  function agentKeepBody(text) {
+    if (text === null || text === undefined) return null;
+    text = clip(String(text), MAX_AGENT_BODY);
+    for (var i = 0; agentBodyChars + text.length > MAX_AGENT_BODY_TOTAL && i < agentNet.length; i++) {
+      var old = agentNet[i];
+      if (old.reqBody) { agentBodyChars -= old.reqBody.length; old.reqBody = null; old.bodyDropped = true; }
+      if (old.resBody) { agentBodyChars -= old.resBody.length; old.resBody = null; old.bodyDropped = true; }
+    }
+    agentBodyChars += text.length;
+    return text;
+  }
 
   function agentText(args) {
     return clip((args || []).map(function (a) {
@@ -111,19 +151,51 @@
           ts: message.ts,
         });
       } else if (message.t === 'net' && message.phase === 'start') {
-        agentRequests[message.id] = { method: message.method, url: message.url };
-        agentRequestIds.push(message.id);
-        if (agentRequestIds.length > MAX_AGENT_REQUESTS) delete agentRequests[agentRequestIds.shift()];
+        agentNetAdd({
+          rid: message.id, kind: message.kind || 'fetch', method: message.method, url: message.url, state: 'pending',
+          reqHeaders: message.reqHeaders || [], reqBody: agentKeepBody(message.reqBody), ts: message.ts || now(),
+        });
       } else if (message.t === 'net' && (message.phase === 'end' || message.phase === 'error')) {
-        var request = agentRequests[message.id];
-        delete agentRequests[message.id];
+        var request = agentNetById[message.id];
+        if (!request) return;
+        request.duration = message.duration;
+        if (message.phase === 'error') {
+          request.state = message.aborted ? 'aborted' : 'failed';
+          request.error = clip(message.error || '', 300);
+        } else {
+          request.state = 'done';
+          request.status = message.status;
+          request.statusText = message.statusText || '';
+          request.resHeaders = message.resHeaders || [];
+          request.mime = message.mime || '';
+          request.size = message.size;
+          request.redirected = !!message.redirected;
+          request.finalUrl = message.finalUrl || '';
+          if (message.resBody !== undefined) request.resBody = agentKeepBody(message.resBody);
+        }
         // A request the page cancelled itself (a route change) is not a failure worth chasing.
-        if (!request || request.method === 'WS' || message.aborted) return;
+        if (request.method === 'WS' || message.aborted) return;
         if (message.phase === 'error') {
           agentRecord({ kind: 'network', text: request.method + ' ' + agentUrl(request.url) + ' failed: ' + clip(message.error || '', 200), ts: now() });
         } else if (message.status >= 400) {
           agentRecord({ kind: 'network', text: request.method + ' ' + agentUrl(request.url) + ' -> ' + message.status + ' ' + (message.statusText || ''), ts: now() });
         }
+      } else if (message.t === 'ws') {
+        var socket = agentNetById[message.id];
+        if (!socket) return;
+        socket.frames = socket.frames || [];
+        socket.frames.push({ dir: message.dir, data: clip(message.data || '', 500), ts: message.ts });
+        if (socket.frames.length > MAX_AGENT_FRAMES) socket.frames.shift();
+        socket.frameCount = (socket.frameCount || 0) + 1;
+        if (message.dir === 'close') socket.state = 'closed';
+      } else if (message.t === 'resources') {
+        (message.entries || []).forEach(function (entry) {
+          agentNetAdd({
+            kind: 'resource', initiator: entry.initiator, method: 'GET', url: entry.url, state: 'done',
+            status: entry.status || 0, duration: entry.duration, size: entry.transfer || entry.decoded || null,
+            cached: entry.transfer === 0 && entry.decoded > 0, ts: entry.start,
+          });
+        });
       }
     } catch (e) {}
   }
@@ -562,6 +634,27 @@
     };
   }
 
+  // navigator.sendBeacon (analytics, "save on leave") is neither fetch nor XHR: hooked here so it is
+  // listed with them rather than as an anonymous resource timing. The browser only says whether it
+  // queued the beacon, never what the server answered.
+  if (typeof navigator !== 'undefined' && navigator && typeof navigator.sendBeacon === 'function') {
+    var nativeBeacon = navigator.sendBeacon;
+    try {
+      navigator.sendBeacon = function (url, data) {
+        var queued = nativeBeacon.apply(navigator, arguments);
+        try {
+          var id = nextRequestId();
+          var resolved = String(url);
+          try { resolved = new URL(resolved, location.href).href; } catch (e) {}
+          post({ t: 'net', phase: 'start', id: id, kind: 'beacon', method: 'POST', url: resolved, reqHeaders: [], reqBody: bodyPreview(data), ts: now() });
+          if (queued) post({ t: 'net', phase: 'end', id: id, status: 0, statusText: 'queued', resHeaders: [], mime: '', duration: 0 });
+          else post({ t: 'net', phase: 'error', id: id, error: 'the browser did not queue the beacon (too large, or not allowed)', duration: 0 });
+        } catch (e) {}
+        return queued;
+      };
+    } catch (e) {}
+  }
+
   // Everything else the page loads (scripts, styles, images, fonts, the document itself) is reported
   // from the browser's own resource timings, which see what fetch/XHR hooks cannot.
   function resourceEntry(entry) {
@@ -580,7 +673,7 @@
     if (typeof PerformanceObserver !== 'undefined') {
       new PerformanceObserver(function (list) {
         var entries = list.getEntries().filter(function (e) {
-          return e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest';
+          return e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest' && e.initiatorType !== 'beacon';
         }).map(resourceEntry);
         if (entries.length) post({ t: 'resources', entries: entries });
       }).observe({ type: 'resource', buffered: true });
@@ -719,6 +812,280 @@
     return list;
   }
 
+  // ---- What the agent's browser tools read: requests and elements -------------------------------
+
+  function agentNetFailed(entry) {
+    return entry.state === 'failed' || entry.state === 'aborted' || (entry.status >= 400);
+  }
+
+  function agentNetSummary(entry) {
+    return {
+      id: entry.seq,
+      kind: entry.kind === 'resource' ? (entry.initiator || 'other') : entry.kind,
+      resource: entry.kind === 'resource',
+      method: entry.method || 'GET',
+      url: agentUrl(entry.url),
+      state: entry.state,
+      status: entry.status === undefined ? null : entry.status,
+      statusText: entry.statusText || '',
+      mime: entry.mime || '',
+      duration: typeof entry.duration === 'number' ? Math.round(entry.duration) : null,
+      size: typeof entry.size === 'number' ? entry.size : null,
+      cached: !!entry.cached,
+      frames: entry.frameCount || 0,
+      error: entry.error ? clip(entry.error, 160) : '',
+    };
+  }
+
+  // Sign-in and session headers name nothing the agent needs to debug a page, and give a lot away.
+  var SECRET_HEADER = /^(authorization|proxy-authorization|cookie|set-cookie|set-cookie2)$|token|secret|session|passw|api[-_]?key|auth|csrf|xsrf|signature/i;
+
+  function agentHeaders(list) {
+    return (list || []).slice(0, 60).map(function (pair) {
+      var name = String(pair[0]);
+      return [name, SECRET_HEADER.test(name) ? '[hidden]' : clip(String(pair[1]), 300)];
+    });
+  }
+
+  // A JSON web token anywhere, then the values of password, token and secret fields in JSON and in
+  // form bodies. Everything else in a body is passed on as the page sent or received it.
+  var JWT = /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g;
+  var SECRET_NAME = '[A-Za-z0-9_.-]*(?:passw|secret|token|api[_-]?key|authorization|session[_-]?id|private[_-]?key|credential)[A-Za-z0-9_.-]*';
+  var SECRET_JSON = new RegExp('("' + SECRET_NAME + '"\\s*:\\s*)"(?:[^"\\\\]|\\\\.)*"', 'gi');
+  var SECRET_FORM = new RegExp('((?:^|[&?])' + SECRET_NAME + '=)[^&\\s]*', 'gi');
+
+  // A request's URL in full for agentRequest: the query values the list hides are shown, except
+  // those whose name says they are a key, token, signature or sign-in code.
+  var SECRET_QUERY = /(passw|secret|token|key|sig|auth|code|session|credential|jwt)/i;
+
+  function agentFullUrl(url) {
+    var text = String(url || '');
+    try { text = new URL(text, location.href).href; } catch (e) {}
+    text = text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\/@\s]*@/gi, '$1').replace(/#[^\s]*/g, '#…');
+    text = text.replace(/([?&])([^=&#\s]*)=([^&#\s]*)/g, function (all, mark, name, value) {
+      return mark + name + '=' + (SECRET_QUERY.test(decodeURIComponentSafe(name)) ? '…' : value);
+    });
+    return clip(text.replace(JWT, '[token hidden]'), 2000);
+  }
+
+  function decodeURIComponentSafe(text) {
+    try { return decodeURIComponent(text); } catch (e) { return text; }
+  }
+
+  function agentBody(text) {
+    if (text === null || text === undefined) return null;
+    return String(text).replace(JWT, '[token hidden]').replace(SECRET_JSON, '$1"[hidden]"').replace(SECRET_FORM, '$1[hidden]');
+  }
+
+  // The layout styles browser_inspect shows by default, and the values that say "nothing special"
+  // for them; a style at one of those is left out unless asked for, to keep the answer short.
+  var INSPECT_STYLES = [
+    'display', 'position', 'top', 'right', 'bottom', 'left', 'z-index', 'float', 'box-sizing',
+    'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height',
+    'margin', 'padding', 'border', 'border-radius', 'outline',
+    'flex-direction', 'flex-wrap', 'flex', 'align-items', 'align-self', 'align-content', 'justify-content',
+    'justify-items', 'justify-self', 'order', 'gap', 'grid-template-columns', 'grid-template-rows',
+    'grid-column', 'grid-row', 'grid-area',
+    'overflow', 'overflow-x', 'overflow-y', 'visibility', 'opacity', 'transform', 'clip-path',
+    'pointer-events', 'cursor', 'color', 'background-color', 'background-image',
+    'font-family', 'font-size', 'font-weight', 'line-height', 'text-align', 'white-space', 'text-overflow',
+    'content', 'transition', 'animation-name',
+  ];
+  var ALWAYS_SHOWN = { display: 1, position: 1, width: 1, height: 1, color: 1, 'font-size': 1 };
+  var USUAL_VALUES = {
+    auto: 1, none: 1, normal: 1, '0px': 1, '0': 1, '0px 0px': 1, '0px 0px 0px 0px': 1, visible: 1, static: 1,
+    'rgba(0, 0, 0, 0)': 1, '0s': 1, 'all 0s ease 0s': 1, 'nowrap': 0, 'content-box': 1, 'start': 1,
+    '0 1 auto': 1, 'row': 1, 'stretch': 1, 'baseline': 0, 'clip': 0, 'medium none rgb(0, 0, 0)': 1,
+    '0px none rgb(0, 0, 0)': 1, '1': 1, 'auto / auto': 1, 'auto / auto / auto / auto': 1, 'left': 0,
+  };
+
+  function cssPath(node) {
+    var parts = [];
+    for (var walk = node; walk && walk.nodeType === 1 && parts.length < 8; walk = walk.parentElement) {
+      parts.unshift(describeNode(walk));
+      if (walk.id) break;
+    }
+    return parts.join(' > ');
+  }
+
+  // Why [node] does not show, or '' when it does: its own box, its style, or an ancestor's.
+  function hiddenReason(node, style, rect) {
+    if (!node.isConnected) return 'it is no longer in the page';
+    for (var walk = node; walk && walk.nodeType === 1; walk = walk.parentElement) {
+      var s = walk === node ? style : getComputedStyle(walk);
+      var who = walk === node ? 'it has' : describeNode(walk) + ' (an ancestor) has';
+      if (s.display === 'none') return who + ' display: none';
+      if (walk === node && s.visibility === 'hidden') return who + ' visibility: hidden';
+      if (parseFloat(s.opacity) === 0) return who + ' opacity: 0';
+      if (walk.hidden) return who + ' the hidden attribute';
+    }
+    if (rect.width === 0 && rect.height === 0) return 'its box is 0x0';
+    var vw = window.innerWidth || 0;
+    var vh = window.innerHeight || 0;
+    if (rect.right < 0 || rect.bottom < 0 || (vw && rect.left > vw && rect.left > (document.documentElement.scrollWidth || 0))) {
+      return 'it is placed outside the page (left ' + Math.round(rect.left) + ', top ' + Math.round(rect.top) + ')';
+    }
+    return '';
+  }
+
+  function matchedRules(node, pseudo, limit) {
+    var found = [];
+    var unreadable = 0;
+    var total = 0;
+    function conditionHolds(rule) {
+      try {
+        if (rule.media && rule.media.mediaText !== undefined && typeof window.matchMedia === 'function') {
+          return !rule.media.mediaText || window.matchMedia(rule.media.mediaText).matches;
+        }
+        if (rule.conditionText !== undefined && typeof CSS !== 'undefined' && CSS.supports && rule.constructor && /Supports/.test(rule.constructor.name)) {
+          return CSS.supports(rule.conditionText);
+        }
+      } catch (e) {}
+      // @layer, @container (cannot be checked from here) and anything else: look inside.
+      return true;
+    }
+    function selectorMatches(selector) {
+      if (!pseudo) return node.matches(selector);
+      // "a::before" matches the element "a" for its ::before.
+      return selector.split(',').some(function (part) {
+        var at = part.toLowerCase().indexOf(pseudo.toLowerCase());
+        if (at < 0) return false;
+        try { return node.matches(part.slice(0, at).trim() || '*'); } catch (e) { return false; }
+      });
+    }
+    function walk(rules, source, condition, depth) {
+      for (var r = 0; r < rules.length && depth < 6; r++) {
+        var rule = rules[r];
+        if (rule.selectorText !== undefined && rule.style) {
+          var hit = false;
+          try { hit = selectorMatches(rule.selectorText); } catch (e) {}
+          if (!hit) continue;
+          total++;
+          if (found.length < limit) {
+            found.push({ selector: clip(rule.selectorText, 200), css: clip(rule.style.cssText, 500), source: source, condition: condition });
+          }
+          if (rule.cssRules && rule.cssRules.length) walk(rule.cssRules, source, condition, depth + 1);
+        } else if (rule.cssRules) {
+          if (!conditionHolds(rule)) continue;
+          var head = String(rule.cssText || '').split('{')[0].trim();
+          walk(rule.cssRules, source, condition ? condition + ' ' + head : head, depth + 1);
+        }
+      }
+    }
+    var sheets = [];
+    try {
+      for (var i = 0; i < document.styleSheets.length; i++) sheets.push(document.styleSheets[i]);
+      if (document.adoptedStyleSheets) sheets = sheets.concat(Array.prototype.slice.call(document.adoptedStyleSheets));
+    } catch (e) {}
+    var adopted = [];
+    try { if (document.adoptedStyleSheets) adopted = Array.prototype.slice.call(document.adoptedStyleSheets); } catch (e) {}
+    sheets.forEach(function (sheet) {
+      var rules;
+      try { rules = sheet.cssRules; } catch (e) { unreadable++; return; }
+      if (!rules || (sheet.media && sheet.media.mediaText && typeof window.matchMedia === 'function' && !window.matchMedia(sheet.media.mediaText).matches)) return;
+      var source = sheet.href ? agentUrl(sheet.href) : (adopted.indexOf(sheet) >= 0 ? 'adopted stylesheet' : 'inline <style>');
+      walk(rules, source, '', 0);
+    });
+    return { rules: found, total: total, unreadable: unreadable };
+  }
+
+  function outline(node, depth, budget) {
+    var lines = [];
+    function visit(el, level) {
+      if (lines.length >= budget) return;
+      var kids = el.children || [];
+      var text = '';
+      if (!kids.length) text = clip(String(el.textContent || '').replace(/\s+/g, ' ').trim(), 60);
+      var ref = el.getAttribute && el.getAttribute('data-andcode-ref');
+      lines.push(new Array(level + 1).join('  ') + describeNode(el) + (ref ? ' [' + ref + ']' : '') +
+        (text ? ' "' + text + '"' : '') + (kids.length && level >= depth ? ' (' + kids.length + ' children)' : ''));
+      if (level >= depth) return;
+      for (var i = 0; i < kids.length; i++) {
+        if (lines.length >= budget) { lines.push(new Array(level + 2).join('  ') + '… ' + (kids.length - i) + ' more'); return; }
+        visit(kids[i], level + 1);
+      }
+    }
+    visit(node, 0);
+    return lines;
+  }
+
+  // outerHTML without what a password box was filled with in the markup.
+  function safeHtml(node) {
+    var copy = node.cloneNode(true);
+    var boxes = copy.querySelectorAll ? Array.prototype.slice.call(copy.querySelectorAll('input[type=password]')) : [];
+    if (copy.matches && copy.matches('input[type=password]')) boxes.push(copy);
+    boxes.forEach(function (box) { if (box.hasAttribute('value')) box.setAttribute('value', '[hidden]'); });
+    return copy.outerHTML;
+  }
+
+  function agentInspect(options) {
+    var candidates;
+    try {
+      if (options.ref !== undefined && options.ref !== null) {
+        candidates = document.querySelectorAll('[data-andcode-ref="' + Number(options.ref) + '"]');
+      } else {
+        candidates = document.querySelectorAll(String(options.selector || 'body'));
+      }
+    } catch (e) {
+      return { error: 'selector', message: String(e && e.message || e) };
+    }
+    var count = candidates.length;
+    var index = Number(options.index) || 0;
+    if (!count) return { error: 'none', count: 0 };
+    if (index < 0 || index >= count) return { error: 'index', count: count };
+    var node = candidates[index];
+    var pseudo = options.pseudo ? String(options.pseudo) : null;
+    var style = getComputedStyle(node, pseudo);
+    var rect = node.getBoundingClientRect();
+    var names = options.properties && options.properties.length ? options.properties : INSPECT_STYLES;
+    var all = names.length === 1 && names[0] === 'all';
+    if (all) {
+      names = [];
+      for (var k = 0; k < style.length; k++) names.push(style[k]);
+    }
+    var styles = [];
+    var usual = 0;
+    names.forEach(function (name) {
+      var value = style.getPropertyValue(String(name));
+      if (value === '' && !all && options.properties) { styles.push([name, '(not set)']); return; }
+      if (!options.properties && !ALWAYS_SHOWN[name] && USUAL_VALUES[value]) { usual++; return; }
+      if (value !== '') styles.push([name, clip(value, 200)]);
+    });
+    var attrs = [];
+    for (var a = 0; a < node.attributes.length && a < 30; a++) {
+      var attr = node.attributes[a];
+      attrs.push([attr.name, clip(/^(value)$/i.test(attr.name) && node.type === 'password' ? '' : attr.value, 200)]);
+    }
+    var kids = node.children || [];
+    var children = [];
+    for (var c = 0; c < kids.length && c < 12; c++) children.push(describeNode(kids[c]) + (kids[c].children.length ? ' (' + kids[c].children.length + ')' : ''));
+    var result = {
+      url: agentUrl(location.href),
+      count: count,
+      index: index,
+      path: cssPath(node),
+      tag: node.tagName.toLowerCase(),
+      ref: node.getAttribute('data-andcode-ref') || null,
+      attrs: attrs,
+      text: node.type === 'password' ? '' : clip(String(node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim(), 300),
+      box: {
+        x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height),
+        margin: boxOf(style, 'margin'), padding: boxOf(style, 'padding'), border: boxOf(style, 'border', '-width'),
+      },
+      viewport: { width: window.innerWidth || 0, height: window.innerHeight || 0, scrollY: Math.round(window.scrollY || 0) },
+      hidden: pseudo ? '' : hiddenReason(node, style, rect),
+      inline: clip(node.getAttribute('style') || '', 500),
+      styles: styles,
+      usual: usual,
+      children: { count: kids.length, first: children },
+    };
+    if (options.rules !== false) result.matched = matchedRules(node, pseudo, 20);
+    var depth = Math.max(0, Math.min(6, Number(options.depth) || 0));
+    if (depth) result.outline = outline(node, depth, 80);
+    if (options.html) result.html = clip(safeHtml(node), Math.max(200, Math.min(20000, Number(options.html) || 3000)));
+    return result;
+  }
+
   // ---- API for the app --------------------------------------------------------------------------
 
   var evalSeq = 0;
@@ -743,6 +1110,83 @@
         next: agentSeq,
         dropped: Math.max(0, oldest - since - 1),
       });
+    },
+
+    /**
+     * The requests the page made, for browser_network, as JSON: those after sequence number [after]
+     * of document [doc] (all, when [doc] is another document) that match [options] (filter: text in
+     * the URL or method; failed: only failed, aborted or 4xx/5xx; kinds: fetch, xhr, websocket,
+     * beacon, resource), with URLs as agentUrl shows them. No headers or bodies: agentRequest has those.
+     */
+    agentNetwork: function (after, doc, options) {
+      options = options || {};
+      var reset = !!doc && doc !== agentDoc;
+      var since = reset ? 0 : Number(after) || 0;
+      var filter = String(options.filter || '').toLowerCase();
+      var kinds = options.kinds && options.kinds.length ? options.kinds : null;
+      var oldest = agentNet.length ? agentNet[0].seq : agentNetSeq + 1;
+      var matched = agentNet.filter(function (entry) {
+        if (entry.seq <= since) return false;
+        if (kinds && kinds.indexOf(entry.kind) < 0) return false;
+        if (options.failed && !agentNetFailed(entry)) return false;
+        return !filter || (entry.method + ' ' + entry.url).toLowerCase().indexOf(filter) >= 0;
+      });
+      return JSON.stringify({
+        url: agentUrl(location.href),
+        doc: agentDoc,
+        reset: reset,
+        next: agentNetSeq,
+        dropped: Math.max(0, oldest - since - 1),
+        entries: matched.map(agentNetSummary),
+      });
+    },
+
+    /**
+     * One request in full, as JSON, by its sequence number in document [doc]: headers (sign-in and
+     * session headers hidden), bodies (passwords, tokens and secrets in them hidden), timing, and a
+     * WebSocket's last frames. Null when it is gone: dropped from the log, or [doc] is another page.
+     */
+    agentRequest: function (seq, doc) {
+      if (doc && doc !== agentDoc) return JSON.stringify({ gone: 'page' });
+      var number = Number(seq);
+      var entry = null;
+      for (var i = agentNet.length - 1; i >= 0; i--) {
+        if (agentNet[i].seq === number) { entry = agentNet[i]; break; }
+      }
+      if (!entry) return JSON.stringify({ gone: 'dropped', oldest: agentNet.length ? agentNet[0].seq : null, doc: agentDoc });
+      var out = agentNetSummary(entry);
+      out.doc = agentDoc;
+      out.reqHeaders = agentHeaders(entry.reqHeaders);
+      out.resHeaders = agentHeaders(entry.resHeaders);
+      out.reqBody = agentBody(entry.reqBody);
+      out.resBody = agentBody(entry.resBody);
+      out.bodyDropped = !!entry.bodyDropped;
+      out.redirected = !!entry.redirected;
+      out.url = agentFullUrl(entry.url);
+      var finalUrl = entry.finalUrl ? agentFullUrl(entry.finalUrl) : '';
+      out.finalUrl = finalUrl && finalUrl !== out.url ? finalUrl : '';
+      out.error = entry.error || '';
+      if (entry.frames) {
+        out.frames = entry.frames.map(function (f) { return { dir: f.dir, data: agentBody(f.data) }; });
+        out.frameCount = entry.frameCount || entry.frames.length;
+      }
+      return JSON.stringify(out);
+    },
+
+    /**
+     * One element, for browser_inspect, as JSON: where it is and whether it shows (and if not, which
+     * ancestor or style hides it), its box, the computed styles asked for (by default the layout ones
+     * that are not at their usual value), the CSS rules that match it, including those inside
+     * @media / @supports / @layer / @container blocks that apply now, its children, and optionally a
+     * short outline of its subtree and its outer HTML. [options]: selector or ref (a browser_read
+     * handle), index, properties (names, or ["all"]), pseudo ("::before"), depth, html, rules.
+     */
+    agentInspect: function (options) {
+      try {
+        return JSON.stringify(agentInspect(options || {}));
+      } catch (e) {
+        return JSON.stringify({ error: 'failed', message: String(e && e.message || e) });
+      }
     },
 
     /** Evaluates [code] in the page's global scope, as the console prompt does. */

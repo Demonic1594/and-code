@@ -189,6 +189,10 @@ class AndCodeApplication : Application() {
     internal lateinit var agentBrowser: HiddenAgentBrowser
         private set
 
+    /** [agentBrowser] once the app has started it; null before, as in a test or preview without one. */
+    internal val agentBrowserOrNull: HiddenAgentBrowser?
+        get() = if (::agentBrowser.isInitialized) agentBrowser else null
+
     private val mutableIdleStopInProgress = MutableStateFlow(false)
 
     /**
