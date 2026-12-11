@@ -46,7 +46,7 @@ class RuntimeNotificationHelper(private val context: Context) {
         chatTitle: String?,
         runtimeId: String,
     ) {
-        if (!canPostNotifications()) return
+        if (!canPostNotifications) return
         val openIntent =
             pendingActivityIntent(
                 requestCode = request.id.hashCode(),
@@ -114,7 +114,7 @@ class RuntimeNotificationHelper(private val context: Context) {
         runtimeId: String,
         failure: QuestionAnswerFailure? = null,
     ) {
-        if (!canPostNotifications()) return
+        if (!canPostNotifications) return
         val openIntent =
             pendingActivityIntent(
                 requestCode = ("question:" + request.id).hashCode(),
@@ -204,7 +204,7 @@ class RuntimeNotificationHelper(private val context: Context) {
         runtimeId: String,
     ) {
         cancelStalled(sessionId)
-        if (!canPostNotifications()) return
+        if (!canPostNotifications) return
         val intent =
             pendingActivityIntent(
                 requestCode = ("complete:" + sessionId).hashCode(),
@@ -244,7 +244,7 @@ class RuntimeNotificationHelper(private val context: Context) {
         message: String,
         runtimeId: String,
     ) {
-        if (!canPostNotifications()) return
+        if (!canPostNotifications) return
         val id = statusNotificationId(sessionId, "message")
         val intent =
             pendingActivityIntent(
@@ -276,7 +276,7 @@ class RuntimeNotificationHelper(private val context: Context) {
         runtimeId: String,
     ) {
         sessionId?.let(::cancelStalled)
-        if (!canPostNotifications()) return
+        if (!canPostNotifications) return
         val intent =
             pendingActivityIntent(
                 requestCode = ("error:" + (sessionId ?: "error")).hashCode(),
@@ -316,7 +316,7 @@ class RuntimeNotificationHelper(private val context: Context) {
         scheduleName: String,
         reason: String,
     ) {
-        if (!canPostNotifications()) return
+        if (!canPostNotifications) return
         val intent =
             pendingActivityIntent(
                 requestCode = ("schedule:$scheduleId").hashCode(),
@@ -348,7 +348,7 @@ class RuntimeNotificationHelper(private val context: Context) {
         diagnosis: StallDiagnosis,
         runtimeId: String,
     ) {
-        if (!canPostNotifications()) return
+        if (!canPostNotifications) return
         val intent =
             pendingActivityIntent(
                 requestCode = ("stalled:$sessionId").hashCode(),
@@ -392,7 +392,8 @@ class RuntimeNotificationHelper(private val context: Context) {
         manager.cancel(questionNotificationId(questionId))
     }
 
-    private fun canPostNotifications(): Boolean = canPost(context)
+    // A getter, not a stored value: the user can grant or revoke the permission at any time.
+    private val canPostNotifications: Boolean get() = canPost(context)
 
     fun cancel(notificationId: Int) {
         manager.cancel(notificationId)
@@ -404,7 +405,7 @@ class RuntimeNotificationHelper(private val context: Context) {
         notificationId: Int,
         runtimeId: String?,
     ) {
-        if (!canPostNotifications()) return
+        if (!canPostNotifications) return
         val notification =
             NotificationCompat.Builder(context, AppNotificationChannels.STATUS.id)
                 .setSmallIcon(R.drawable.ic_notification)
@@ -496,7 +497,7 @@ class RuntimeNotificationHelper(private val context: Context) {
         id: Int,
         notification: Notification,
     ) {
-        if (!canPostNotifications()) return
+        if (!canPostNotifications) return
         // Renames the channel first if the language changed since it was named.
         AppNotificationChannels.ensure(context, notification.channelId)
         runCatching { manager.notify(id, notification) }
