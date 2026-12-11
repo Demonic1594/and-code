@@ -24,8 +24,7 @@ class AgentSkillsTest {
         vararg skills: BundledSkill,
     ) = installAndCodeAgentContext(rootfs, CONTEXT.toByteArray(), skills = skills.toList())
 
-    private fun sidecarPaths(rootfs: File) =
-        File(rootfs, SIDECAR).readLines().map { it.substringBefore('\t') }.toSet()
+    private fun sidecarPaths(rootfs: File) = File(rootfs, SIDECAR).readLines().map { it.substringBefore('\t') }.toSet()
 
     @Test
     fun `each skill goes into every agent's skills folder and the guides folder`() {
