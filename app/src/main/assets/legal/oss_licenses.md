@@ -201,6 +201,32 @@ files were licensed CC BY-NC-SA 4.0 (Attribution-**NonCommercial**-ShareAlike) a
 would qualify as NonCommercial. Those files and the `org.tensorflow:tensorflow-lite` dependency
 that ran them have been removed, so that question no longer arises.
 
+## Built-in tool scripts adapted from MIT-licensed projects
+
+| AndCode file | Adapted from | License |
+|---|---|---|
+| `app/src/main/assets/scripts/andcode-mcp-lazy.sh` (installed as `/usr/local/bin/andcode-mcp-lazy`): starts a built-in MCP server only when a tool is first called | [developit/mcp-later](https://github.com/developit/mcp-later) by Jason Miller | MIT, per the project's `package.json` (the repository has no separate LICENSE file) |
+
+The idea (answer `initialize` and `tools/list` from a cache, start the real server on the first
+other request) comes from mcp-later; the script is a rewrite, not a copy. The MIT permission notice:
+
+> Copyright (c) Jason Miller
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+> associated documentation files (the "Software"), to deal in the Software without restriction,
+> including without limitation the rights to use, copy, modify, merge, publish, distribute,
+> sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or
+> substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+> NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+> NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+> DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+> OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ## Generating a full SBOM
 
 For a machine-readable inventory of every resolved Gradle dependency (including transitive ones not

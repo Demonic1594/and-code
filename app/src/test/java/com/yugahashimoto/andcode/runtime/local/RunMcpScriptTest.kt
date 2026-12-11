@@ -59,13 +59,13 @@ class RunMcpScriptTest {
     }
 
     @Test
-    fun `the server lists the six run tools`() {
+    fun `the server lists the seven run tools`() {
         val names =
             run(
                 "def bridge(op, args): raise AssertionError(op)",
                 "print(','.join(sorted(t['name'] for t in m.TOOLS)))",
             )
-        assertEquals("run_list,run_logs,run_restart,run_shell,run_start,run_stop", names)
+        assertEquals("run_list,run_logs,run_restart,run_shell,run_shell_job,run_start,run_stop", names)
     }
 
     @Test
@@ -260,7 +260,7 @@ class RunMcpScriptTest {
     }
 
     @Test
-    fun `run_shell keeps the folder and variables, and brings them back after a timeout`() {
+    fun `run_shell keeps the folder and variables, and brings them back after a stopping timeout`() {
         val result =
             run(
                 SHELL_SETUP,
@@ -270,9 +270,9 @@ class RunMcpScriptTest {
                 def out(text):
                     return text.split('\n--- output ---\n')[1]
                 folder = tempfile.mkdtemp()
-                m.tool_shell({'command': 'export FOO=bar', 'cwd': folder})
+                m.tool_shell({'command': 'export FOO=bar; cd ' + folder})
                 print(out(m.tool_shell({'command': 'printenv FOO; pwd'})) == 'bar\n' + folder)
-                slow = header(m.tool_shell({'command': 'sleep 30', 'timeout_s': 1}))
+                slow = header(m.tool_shell({'command': 'sleep 30', 'timeout_s': 1, 'on_timeout': 'stop'}))
                 print(slow['timedOut'], slow['exitCode'], slow['seconds'] < 10)
                 again = m.tool_shell({'command': 'printenv FOO; pwd'})
                 print(out(again) == 'bar\n' + folder, 'new shell' in header(again)['note'])
@@ -316,6 +316,101 @@ class RunMcpScriptTest {
                 """,
             )
         assertEquals("'red\\ndone\\nx  [same line 3 times]'\nTrue\nTrue\nstill here", result)
+    }
+
+    @Test
+    fun `run_shell moves a command past its wait to the background, where run_shell_job waits for it or cancels it`() {
+        val result =
+            run(
+                SHELL_SETUP,
+                """
+                def header(text):
+                    return json.loads(text.split('\n--- output ---\n')[0])
+                def out(text):
+                    return text.split('\n--- output ---\n')[1]
+                m.tool_shell({'command': 'export FOO=bar'})
+                began = time.monotonic()
+                slow = m.tool_shell({'command': 'echo started; sleep 2; echo finished; false', 'timeout_s': 1})
+                print(header(slow)['running'], header(slow)['job'], out(slow), time.monotonic() - began < 2)
+                print(out(m.tool_shell({'command': 'printenv FOO'})))
+                done = m.tool_shell_job({'job': 's1', 'wait_s': 10})
+                print(header(done)['state'], header(done)['exitCode'], out(done).split('\n'))
+                m.tool_shell({'command': 'sleep 30', 'timeout_s': 1})
+                print(header(m.tool_shell_job({'job': 's2', 'cancel': True}))['state'])
+                print(m.handle('run_shell_job', {'job': 's9'})[1])
+                limited = m.SHELL.run('sleep 30', 1, limit_s=2)[0]
+                m.SHELL.jobs[limited['job']].wait(10)
+                print(m.SHELL.jobs[limited['job']].state)
+                """,
+            )
+        assertEquals("True s1 started True\nbar\ndone 1 ['started', 'finished']\ncancelled\nTrue\ntimedOut", result)
+    }
+
+    @Test
+    fun `run_shell puts shell options back after each command and scopes cwd to one command`() {
+        val result =
+            run(
+                SHELL_SETUP,
+                """
+                def out(text):
+                    return text.split('\n--- output ---\n')[1]
+                home = tempfile.mkdtemp()
+                other = tempfile.mkdtemp()
+                m.tool_shell({'command': 'cd ' + home})
+                m.tool_shell({'command': 'set -euo pipefail; trap "echo trapped" ERR'})
+                print(repr(out(m.tool_shell({'command': 'false | true; false; echo ${'$'}{UNSET_VARIABLE:-unset}; echo still'}))))
+                print(out(m.tool_shell({'command': 'pwd', 'cwd': other})) == other)
+                print(out(m.tool_shell({'command': 'pwd'})) == home)
+                m.tool_shell({'command': 'mkdir -p inner && cd inner', 'cwd': other})
+                print(out(m.tool_shell({'command': 'pwd'})) == other + '/inner')
+                """,
+            )
+        assertEquals("'unset\\nstill'\nTrue\nTrue\nTrue", result)
+    }
+
+    @Test
+    fun `run_shell keeps exported variables and command files out of the workspace, private, and deletes them on close`() {
+        val result =
+            run(
+                SHELL_SETUP,
+                """
+                import os, stat
+                m.tool_shell({'command': 'export API_TOKEN=secret'})
+                state = m.SHELL.state
+                files = list(state.iterdir())
+                print([p.suffix for p in files], oct(stat.S_IMODE(state.stat().st_mode)), {oct(stat.S_IMODE(p.stat().st_mode)) for p in files})
+                print(any('secret' in p.read_text() for p in m.SHELL.dir.glob('*.log')))
+                stale = state / '999999.env'
+                stale.write_text('declare -x OLD=1')
+                m.SHELL.forget()
+                m.tool_shell({'command': 'true'})
+                print(stale.exists())
+                m.SHELL.close()
+                print(list(state.iterdir()))
+                print(str(m.SHELL_STATE_DIR).startswith('/workspace'))
+                """,
+            )
+        assertEquals("['.env'] 0o700 {'0o600'}\nFalse\nFalse\n[]\nFalse", result)
+    }
+
+    @Test
+    fun `run_shell shows the lines around each error line it pulls out of the middle`() {
+        val result =
+            run(
+                SHELL_SETUP,
+                """
+                text = m.tool_shell({'command': "seq 1 3000 | sed 's/^/compiling /'; echo 'Main.kt:3: error: unresolved reference'; echo '    at Main.kt:3'; seq 3001 6000 | sed 's/^/compiling /'"})
+                head, body = text.split('\n--- output ---\n')
+                lines = body.split('\n')
+                at = lines.index('Main.kt:3: error: unresolved reference')
+                print(lines[at - 2 : at + 3])
+                print(json.loads(head)['trimmed']['contextLines'])
+                """,
+            )
+        assertEquals(
+            "['compiling 2999', 'compiling 3000', 'Main.kt:3: error: unresolved reference', '    at Main.kt:3', 'compiling 3001']\n2",
+            result,
+        )
     }
 
     private companion object {

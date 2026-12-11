@@ -207,6 +207,29 @@ class FilesMcpScriptTest {
     }
 
     @Test
+    fun `find hands its filters to fd so fd lists only what could match`() {
+        val narrowed =
+            python(
+                "from pathlib import Path",
+                "print(m._fd_narrowing(Path('/w/p(1)'), {'names': ['*Test.kt', 'src/[!a]?.kt'], 'extensions': ['kt'], " +
+                    "'age': 3600, 'min_size': 1024, 'max_size': None}))",
+                "print(m._fd_narrowing(Path('/w'), {'names': ['[^a]*'], 'extensions': ['kt', '']}))",
+            ).lines()
+        assertEquals(
+            "['--full-path', '--case-sensitive', '--regex', " +
+                "'^/w/p\\\\(1\\\\)/(?:.*Test\\\\.kt)$|/(?:[^/]*Test\\\\.kt)$|^/w/p\\\\(1\\\\)/(?:src/[^a].\\\\.kt)$', " +
+                "'--extension', 'kt', '--changed-within', '3602s', '--size', '+1024b']",
+            narrowed[0],
+        )
+        // A bracket fnmatch reads differently from fd, or an empty extension, narrows nothing.
+        assertEquals("[]", narrowed[1])
+        // Globs that cross folders match the same with fd as without it.
+        listOf("""{"name": ["app*"]}""", """{"name": ["*/*.py", "[!x]*.md"]}""", """{"name": ["G*"], "extension": ["KT"]}""").forEach {
+            assertEquals(it, tool("files_find", it, withoutPrograms = true), tool("files_find", it))
+        }
+    }
+
+    @Test
     fun `check reports syntax errors and conflict markers, and with changed only the changed files`() {
         write("tools/broken.py", "def broken(:", "    pass")
         write("config/bad.json", "{\"a\": 1,}")

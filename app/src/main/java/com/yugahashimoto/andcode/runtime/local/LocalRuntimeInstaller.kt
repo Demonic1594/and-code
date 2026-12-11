@@ -762,6 +762,11 @@ class LocalRuntimeInstaller(
         }
     }
 
+    /**
+     * Every built-in server is registered through [LAZY_MCP_BIN], which answers `initialize` and
+     * `tools/list` from a cache and starts the Python server only when a tool is first called, so the
+     * servers an agent never uses in a chat cost a small shell each instead of a Python interpreter.
+     */
     private fun builtInMcpEntry(
         agent: String,
         bin: String,
@@ -771,13 +776,13 @@ class LocalRuntimeInstaller(
             "claude" ->
                 JSONObject()
                     .put("type", "stdio")
-                    .put("command", bin)
-                    .put("args", JSONArray())
-            "antigravity" -> JSONObject().put("command", bin)
+                    .put("command", LAZY_MCP_BIN)
+                    .put("args", JSONArray(listOf(bin)))
+            "antigravity" -> JSONObject().put("command", LAZY_MCP_BIN).put("args", JSONArray(listOf(bin)))
             else ->
                 JSONObject()
                     .put("type", "local")
-                    .put("command", JSONArray(listOf(bin)))
+                    .put("command", JSONArray(listOf(LAZY_MCP_BIN, bin)))
                     .put("enabled", true)
                     .put("timeout", timeoutMillis)
         }
@@ -799,6 +804,7 @@ class LocalRuntimeInstaller(
             "andcode-files-graph.py" to "andcode-files-graph.py",
             "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
             "andcode-run-mcp.py" to "andcode-run-mcp.py",
+            "andcode-mcp-lazy.sh" to "andcode-mcp-lazy",
         ).forEach {
                 (assetName, scriptName) ->
             context.assets.open("scripts/$assetName").use { input -> replaceGuestScript(rootfs, "usr/local/bin/$scriptName", input) }
@@ -818,22 +824,25 @@ class LocalRuntimeInstaller(
         private val refreshedScriptRootfs: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
         private const val METADATA_FILE = "metadata.json"
+
+        /** Starts a built-in MCP server on its first tool call (assets/scripts/andcode-mcp-lazy.sh). */
+        internal const val LAZY_MCP_BIN = "/usr/local/bin/andcode-mcp-lazy"
         private const val CA_BUNDLE_PATH = "etc/ssl/certs/ca-certificates.crt"
         private const val BROWSER_MCP_NAME = "and-code-browser"
         private const val BROWSER_MCP_BIN = "/usr/local/bin/andcode-browser-mcp.py"
 
         // Above browser_handoff's own 110 s deadline (it blocks until the user finishes signing
         // in), so the server's timed-out reply reaches the agent before the client kills the call.
-        private const val BROWSER_MCP_TIMEOUT_MILLIS = 120000
+        internal const val BROWSER_MCP_TIMEOUT_MILLIS = 120000
         private const val SCHEDULE_MCP_NAME = "and-code-schedule"
         private const val SCHEDULE_MCP_BIN = "/usr/local/bin/andcode-schedule-mcp.py"
-        private const val SCHEDULE_MCP_TIMEOUT_MILLIS = 120000
+        internal const val SCHEDULE_MCP_TIMEOUT_MILLIS = 120000
         private const val SETTINGS_MCP_NAME = "and-code-settings"
         private const val SETTINGS_MCP_BIN = "/usr/local/bin/andcode-settings-mcp.py"
-        private const val SETTINGS_MCP_TIMEOUT_MILLIS = 120000
+        internal const val SETTINGS_MCP_TIMEOUT_MILLIS = 120000
         private const val ANDROID_MCP_NAME = "and-code-android"
         private const val ANDROID_MCP_BIN = "/usr/local/bin/andcode-android-mcp.py"
-        private const val ANDROID_MCP_TIMEOUT_MILLIS = 120000
+        internal const val ANDROID_MCP_TIMEOUT_MILLIS = 120000
 
         // Internal: Codex gets the same server through CodexMcp's command-line overrides.
         internal const val FILES_MCP_NAME = "and-code-files"

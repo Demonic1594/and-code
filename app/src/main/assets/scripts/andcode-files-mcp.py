@@ -754,7 +754,14 @@ def tool_find(args):
     max_size = _parse_size(args.get("max_size"))
     max_results = _int(args, "max_results", 200, high=10000)
     now = time.time()
-    candidates = _find_candidates(root, kind, max_depth, args.get("hidden") is True)
+    narrow = {
+        "names": names,
+        "extensions": extensions,
+        "age": age,
+        "min_size": min_size if kind == "file" else None,
+        "max_size": max_size if kind == "file" else None,
+    }
+    candidates = _find_candidates(root, kind, max_depth, args.get("hidden") is True, narrow)
     hits = []
     for path in candidates:
         rel = _rel(path, root)
@@ -784,7 +791,79 @@ def tool_find(args):
     return "\n".join(out)
 
 
-def _find_candidates(root, kind, max_depth, hidden):
+# fd's regex syntax (Rust) treats these as special; escaping each of them is valid there and in Python.
+_FD_META = set("\\.+*?()|[]{}^$#&-~")
+
+
+def _fd_escape(text):
+    return "".join("\\" + ch if ch in _FD_META else ch for ch in text)
+
+
+def _glob_regex(glob, star):
+    """A glob as a regex for fd, ``*`` becoming ``star``; None when its brackets are too unusual to carry over."""
+    out, i = [], 0
+    while i < len(glob):
+        ch = glob[i]
+        i += 1
+        if ch == "*":
+            out.append(star)
+        elif ch == "?":
+            out.append("." if star == ".*" else "[^/]")
+        elif ch == "[":
+            end = glob.find("]", i + 1 if glob[i:i + 1] in ("!", "]") else i)
+            if end < 0:
+                out.append("\\[")
+                continue
+            inside = glob[i:end]
+            i = end + 1
+            if inside.startswith("^"):
+                return None
+            if inside.startswith("!"):
+                inside = "^" + inside[1:]
+            if any(bad in inside for bad in ("[", "\\", "&&", "--", "~~")):
+                return None
+            out.append("[" + inside + "]")
+        else:
+            out.append(_fd_escape(ch))
+    return "".join(out)
+
+
+def _fd_narrowing(root, narrow):
+    """fd arguments that drop what tool_find would drop anyway; it still checks every result itself.
+
+    Name globs are matched the way fnmatch does it in tool_find: against the name, or against the
+    path below ``root`` with ``*`` crossing folders, so one --full-path regex covers both."""
+    if not narrow:
+        return []
+    args = []
+    names = narrow.get("names") or []
+    if names:
+        parts = []
+        for glob in names:
+            whole = _glob_regex(glob, ".*")
+            name = _glob_regex(glob, "[^/]*")
+            if whole is None or name is None:
+                parts = None
+                break
+            parts.append(f"^{_fd_escape(str(root).rstrip('/'))}/(?:{whole})$")
+            if "/" not in glob:
+                parts.append(f"/(?:{name})$")
+        if parts:
+            args += ["--full-path", "--case-sensitive", "--regex", "|".join(parts)]
+    extensions = narrow.get("extensions") or []
+    if extensions and all(e and "/" not in e for e in extensions):
+        for extension in extensions:
+            args += ["--extension", extension]
+    if narrow.get("age") is not None:
+        args += ["--changed-within", f"{int(narrow['age']) + 2}s"]
+    if narrow.get("min_size") is not None:
+        args += ["--size", f"+{narrow['min_size']}b"]
+    if narrow.get("max_size") is not None:
+        args += ["--size", f"-{narrow['max_size']}b"]
+    return args
+
+
+def _find_candidates(root, kind, max_depth, hidden, narrow=None):
     fd = _which("fd", "fdfind")
     if fd:
         cmd = [fd, "--color", "never", "--absolute-path"]
@@ -794,7 +873,14 @@ def _find_candidates(root, kind, max_depth, hidden):
             cmd += ["--max-depth", str(max_depth)]
         if hidden:
             cmd += ["--hidden", "--exclude", ".git"]
-        cmd += [".", str(root)]
+        narrowing = _fd_narrowing(root, narrow)
+        if "--regex" in narrowing:
+            at = narrowing.index("--regex")
+            pattern = narrowing[at + 1]
+            del narrowing[at:at + 2]
+            cmd += narrowing + ["--", pattern, str(root)]
+        else:
+            cmd += narrowing + [".", str(root)]
         result = _run(cmd)
         if result is not None and result[0] == 0:
             return sorted(Path(line.rstrip("/")) for line in result[1].splitlines() if line)

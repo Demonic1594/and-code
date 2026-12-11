@@ -14,9 +14,11 @@ app's Processes screen and in its notification. What the tools add over the comm
   start of the process, so after a restart it is recognised as stale.
 - Structured replies: ports with where they came from, URLs, status and exit codes as JSON.
 - run_shell: one-off commands in a shell that stays open for the session (folder and exported
-  variables carry over), with long output trimmed to its start, its end and the error lines between,
-  the whole output kept in a file, and a hard timeout. It runs here, not through the app, because it
-  lasts no longer than the call.
+  variables carry over; shell options and a per-command cwd don't), with long output trimmed to its
+  start, its end and the error lines between (with the lines around them), the whole output kept in a
+  file. A command still running when the wait ends carries on in the background as a job for
+  run_shell_job, under a time limit. It runs here, not through the app, because it lasts no longer
+  than this server.
 
 Speaks MCP over stdio (newline-delimited JSON-RPC) with no third-party dependencies, so it runs on
 the bare runtime rootfs python3.
@@ -31,6 +33,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -334,14 +337,26 @@ def tool_logs(args):
 
 # --- run_shell: one shell that stays open, with trimmed output and a hard timeout -------------
 
+# Command output, which the agent and the user read: kept in the workspace.
 SHELL_DIR = Path("/workspace/.and-code/shell")
+# The command files and the saved exported variables, which can hold tokens: outside the workspace
+# (so not in a repository or a project backup), readable by this user only, and deleted when the
+# server stops.
+SHELL_STATE_DIR = Path.home() / ".cache" / "and-code" / "shell"
 DEFAULT_SHELL_TIMEOUT_S = 60
 MAX_SHELL_TIMEOUT_S = 110
+# A command still running when the wait ends carries on in the background as a job, up to this long.
+DEFAULT_JOB_MINUTES = 30
+MAX_JOB_MINUTES = 240
+DEFAULT_JOB_WAIT_S = 30
+KEEP_JOBS = 10
 DEFAULT_SHELL_CHARS = 6000
 MAX_SHELL_CHARS = 50000
 HEAD_LINES = 30
 TAIL_LINES = 60
 MAX_ERROR_LINES = 25
+# Lines kept before and after each error line from the part left out, as grep -C 2 does.
+ERROR_CONTEXT_LINES = 2
 MAX_LINE_CHARS = 400
 KEEP_SHELL_LOGS = 30
 STOP_GRACE_S = 1.0
@@ -376,6 +391,20 @@ def _quote(value):
     return "'" + str(value).replace("'", "'\"'\"'") + "'"
 
 
+def _write_private(path, text):
+    """Writes a file only this user can read, whatever the umask."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.chmod(path, 0o600)
+
+
+def _private_dir(path):
+    path.mkdir(parents=True, exist_ok=True)
+    os.chmod(path, 0o700)
+    return path
+
+
 def clean_lines(text):
     """Lines as a person would see them: no escape codes, a progress bar as its last state, repeats folded."""
     text = ANSI.sub("", text).replace("\r\n", "\n")
@@ -397,36 +426,196 @@ def clean_lines(text):
     return [line if count == 1 else f"{line}  [same line {count} times]" for line, count in folded]
 
 
+def _error_excerpt(lines, middle, context):
+    """The error lines in `middle` (at most MAX_ERROR_LINES, first and last kept) with `context` lines around each."""
+    errors = [i for i in middle if ERROR_LINE.search(lines[i])]
+    if len(errors) > MAX_ERROR_LINES:
+        first = MAX_ERROR_LINES // 3
+        errors_kept = errors[:first] + errors[-(MAX_ERROR_LINES - first) :]
+    else:
+        errors_kept = errors
+    shown = set()
+    for i in errors_kept:
+        shown.update(range(max(middle.start, i - context), min(middle.stop, i + context + 1)))
+    parts, previous = [], None
+    for i in sorted(shown):
+        if previous is not None and i > previous + 1:
+            parts.append("--")
+        parts.append(lines[i])
+        previous = i
+    return errors, errors_kept, len(shown), parts
+
+
 def trim_output(text, max_chars, full_log=None):
-    """The start, the end and the error lines between them, within max_chars, plus what was left out."""
+    """The start, the end and the error lines between them (with a little context), within max_chars."""
     lines = clean_lines(text)
     total = len(lines)
     body = "\n".join(lines)
     if len(body) <= max_chars and total <= HEAD_LINES + TAIL_LINES + MAX_ERROR_LINES:
         return body, None
-    head_n, tail_n = HEAD_LINES, TAIL_LINES
+    head_n, tail_n, context = HEAD_LINES, TAIL_LINES, ERROR_CONTEXT_LINES
     while True:
         head_n = min(head_n, total)
         tail_n = min(tail_n, total - head_n)
         middle = range(head_n, total - tail_n)
-        errors = [i for i in middle if ERROR_LINE.search(lines[i])]
-        kept_errors = errors[:MAX_ERROR_LINES] if len(errors) <= MAX_ERROR_LINES else errors[: MAX_ERROR_LINES // 3] + errors[-(MAX_ERROR_LINES - MAX_ERROR_LINES // 3) :]
-        omitted = len(middle) - len(kept_errors)
+        errors, kept_errors, shown_count, excerpt = _error_excerpt(lines, middle, context)
+        omitted = len(middle) - shown_count
         where = f"; all of it is in {full_log}" if full_log else ""
         marker = f"[... {omitted} of {total} lines left out{where} ...]"
         parts = lines[:head_n]
-        if kept_errors:
-            parts += ["[... error lines from the part left out ...]"]
-            parts += [lines[i] for i in kept_errors]
+        if excerpt:
+            parts += ["[... error lines from the part left out, with the lines around them ...]"]
+            parts += excerpt
         parts += [marker] + lines[total - tail_n :]
         out = "\n".join(parts)
-        if len(out) <= max_chars or (head_n <= 3 and tail_n <= 6):
+        if len(out) <= max_chars:
+            break
+        if head_n <= 3 and tail_n <= 6:
+            if context:
+                context = 0
+                continue
             break
         head_n, tail_n = max(3, head_n * 2 // 3), max(6, tail_n * 2 // 3)
     if len(out) > max_chars:
         out = out[: max_chars // 3] + f"\n{marker}\n" + out[-(max_chars * 2 // 3) :]
-    note = {"lines": total, "shownFirst": head_n, "shownLast": tail_n, "errorLinesShown": len(kept_errors), "errorLinesInGap": len(errors)}
+    note = {
+        "lines": total,
+        "shownFirst": head_n,
+        "shownLast": tail_n,
+        "errorLinesShown": len(kept_errors),
+        "errorLinesInGap": len(errors),
+        "contextLines": context,
+    }
     return out, note
+
+
+def _await_marker(proc, token, timeout, buffer=b""):
+    """Wait for a command's end marker: ("done", (code, folder), buffer), ("timeout", None, buffer) or ("died", None, buffer)."""
+    fd = proc.stdout.fileno()
+    deadline = time.monotonic() + timeout
+    mark = token.encode()
+    while True:
+        at = buffer.find(mark)
+        if at >= 0:
+            end = buffer.find(b"\n", at)
+            if end >= 0:
+                fields = buffer[at + len(mark) : end].decode(errors="replace").strip().split(" ", 1)
+                code = int(fields[0]) if fields and fields[0].lstrip("-").isdigit() else None
+                folder = fields[1] if len(fields) > 1 else None
+                return "done", (code, folder), buffer[end + 1 :]
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return "timeout", None, buffer
+        ready, _, _ = select.select([fd], [], [], min(left, 0.5))
+        if not ready:
+            if proc.poll() is not None:
+                return "died", None, buffer
+            continue
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            return "died", None, buffer
+        buffer += chunk
+
+
+def _kill_group(proc):
+    """Stops a shell and everything it started, politely first."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            break
+        try:
+            proc.wait(timeout=STOP_GRACE_S)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def _close_streams(proc):
+    for stream in (proc.stdin, proc.stdout):
+        try:
+            stream.close()
+        except OSError:
+            pass
+
+
+class ShellJob:
+    """A command still running when run_shell stopped waiting. Its shell keeps running it, apart from the
+    shell later commands use, until it ends, is cancelled or reaches its time limit."""
+
+    def __init__(self, job_id, proc, token, log, script, env_file, command, began, limit_s, buffer):
+        self.id = job_id
+        self.proc = proc
+        self.token = token
+        self.log = log
+        self.files = (script, env_file)
+        self.command = command
+        self.began = began
+        self.limit_s = limit_s
+        self.state = "running"
+        self.code = None
+        self.ended = None
+        self._buffer = buffer
+        self._cancelling = False
+        self._lock = threading.Lock()
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._watch, daemon=True)
+
+    def start(self):
+        self._thread.start()
+
+    def running(self):
+        return not self._done.is_set()
+
+    def _finish(self, state, code):
+        with self._lock:
+            if self._done.is_set():
+                return
+            self.state, self.code, self.ended = state, code, time.monotonic()
+            self._done.set()
+        for path in self.files:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+    def _watch(self):
+        left = self.limit_s - (time.monotonic() - self.began)
+        status, ended, _ = _await_marker(self.proc, self.token, max(0.0, left), self._buffer)
+        if self._cancelling or not self.running():
+            return
+        if status == "done":
+            _close_streams(self.proc)
+            try:
+                self.proc.wait(timeout=STOP_GRACE_S)
+            except subprocess.TimeoutExpired:
+                pass
+            self._finish("done", ended[0])
+        elif status == "timeout":
+            _kill_group(self.proc)
+            _close_streams(self.proc)
+            self._finish("timedOut", None)
+        else:
+            code = self.proc.poll()
+            _close_streams(self.proc)
+            self._finish("ended", code)
+
+    def cancel(self):
+        if self.running():
+            self._cancelling = True
+            _kill_group(self.proc)
+            _close_streams(self.proc)
+            self._finish("cancelled", None)
+
+    def wait(self, seconds):
+        self._done.wait(seconds)
+
+    def summary(self):
+        now = self.ended if self.ended is not None else time.monotonic()
+        result = {"job": self.id, "state": self.state, "seconds": round(now - self.began, 1)}
+        if not self.running():
+            result["exitCode"] = self.code
+        return result
 
 
 class Shell:
@@ -434,22 +623,31 @@ class Shell:
 
     Each command is written to a file and sourced, so its own syntax errors or `return` don't break the
     shell, with stdin from /dev/null so nothing waits for input, and its output going to a log file
-    rather than a pipe. After it, the shell prints a marker with the exit status and folder and saves
-    its exported variables, so a shell that has to be replaced (timeout, `exit`) comes back in the same
-    folder with the same variables.
+    rather than a pipe. After it, the shell restores its options (set -e, set -u, pipefail and the
+    rest) and traps, prints a marker with the exit status and folder and saves its exported variables,
+    so a shell that has to be replaced (`exit`, a command moved to the background) comes back in the
+    same folder with the same variables. The command files and saved variables live in a private
+    folder outside the workspace and are deleted when the server stops.
     """
 
-    def __init__(self, directory=None):
+    def __init__(self, directory=None, state_directory=None):
         self.dir = Path(directory) if directory else SHELL_DIR
+        if state_directory:
+            self.state = Path(state_directory)
+        else:
+            self.state = SHELL_STATE_DIR if directory is None else self.dir / "private"
         self.proc = None
         self.cwd = None
         self.count = 0
         self.tag = f"{os.getpid()}"
-        self.env_file = None
+        self.env_file = self.state / f"{self.tag}.env"
+        self.jobs = {}
+        self.job_count = 0
 
     def _spawn(self):
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.env_file = self.dir / f"{self.tag}.env"
+        _private_dir(self.state)
+        self._drop_stale_state()
         bash = shutil.which("bash")
         argv = [bash, "--noprofile", "--norc"] if bash else ["/bin/sh"]
         cwd = self.cwd if self.cwd and os.path.isdir(self.cwd) else os.getcwd()
@@ -466,7 +664,30 @@ class Shell:
         restored = self.env_file.exists()
         if restored:
             self._send(f". {_quote(self.env_file)} >/dev/null 2>&1\n")
+        # The options and traps every command starts with, put back after each one.
+        options = "__andcode_opts=\"$(set +o)\""
+        if bash:
+            options += "; __andcode_opts=\"$__andcode_opts\n$(shopt -p)\""
+        self._send(options + "\n")
         return restored
+
+    def _drop_stale_state(self):
+        """Removes saved variables and command files left by servers that are no longer running."""
+        for path in self.state.iterdir():
+            owner = path.name.split("-", 1)[0].split(".", 1)[0]
+            if not owner.isdigit() or owner == self.tag:
+                continue
+            try:
+                os.kill(int(owner), 0)
+                continue
+            except ProcessLookupError:
+                pass
+            except OSError:
+                continue
+            try:
+                path.unlink()
+            except OSError:
+                pass
 
     def _send(self, text):
         self.proc.stdin.write(text.encode())
@@ -478,37 +699,36 @@ class Shell:
     def stop(self):
         if self.proc is None:
             return
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            try:
-                os.killpg(self.proc.pid, sig)
-            except (ProcessLookupError, PermissionError):
-                break
-            try:
-                self.proc.wait(timeout=STOP_GRACE_S)
-                break
-            except subprocess.TimeoutExpired:
-                continue
-        for stream in (self.proc.stdin, self.proc.stdout):
-            try:
-                stream.close()
-            except OSError:
-                pass
+        _kill_group(self.proc)
+        _close_streams(self.proc)
         self.proc = None
 
     def forget(self):
         """A fresh shell: stop this one and drop the saved folder and variables."""
         self.stop()
         self.cwd = None
-        if self.env_file and self.env_file.exists():
-            self.env_file.unlink()
+        self.env_file.unlink(missing_ok=True)
+
+    def close(self):
+        """The server is stopping: end the shell and every background job, and delete the private files."""
+        self.stop()
+        for job in list(self.jobs.values()):
+            job.cancel()
+        if self.state.is_dir():
+            for path in self.state.glob(f"{self.tag}[-.]*"):
+                path.unlink(missing_ok=True)
 
     def _prune(self):
         logs = sorted(self.dir.glob("*.log"), key=lambda p: p.stat().st_mtime)
+        running = {job.log for job in self.jobs.values() if job.running()}
         for old in logs[:-KEEP_SHELL_LOGS]:
-            old.unlink(missing_ok=True)
-            old.with_suffix(".sh").unlink(missing_ok=True)
+            if old not in running:
+                old.unlink(missing_ok=True)
+        finished = [job.id for job in self.jobs.values() if not job.running()]
+        for job_id in finished[: max(0, len(self.jobs) - KEEP_JOBS)]:
+            del self.jobs[job_id]
 
-    def run(self, command, timeout, cwd=None):
+    def run(self, command, timeout, cwd=None, background=True, limit_s=DEFAULT_JOB_MINUTES * 60):
         notes = []
         if not self.alive():
             if self.proc is not None or self.count:
@@ -518,31 +738,56 @@ class Shell:
             else:
                 self._spawn()
         self.count += 1
-        stem = self.dir / f"{self.tag}-{self.count}"
-        script, log = stem.with_suffix(".sh"), stem.with_suffix(".log")
-        prefix = f"cd -- {_quote(cwd)} || return 1\n" if cwd else ""
-        script.write_text(prefix + command + "\n")
+        name = f"{self.tag}-{self.count}"
+        log = self.dir / f"{name}.log"
+        script, env_out = self.state / f"{name}.sh", self.state / f"{name}.env"
+        prefix = ""
+        if cwd:
+            # cwd is for this command only: the shell goes back afterwards, unless the command cd'd on.
+            prefix = f"cd -- {_quote(cwd)} || return 1\n__andcode_back=$OLDPWD; __andcode_into=$PWD\n"
+        _write_private(script, prefix + command + "\n")
         token = uuid.uuid4().hex
         self._send(
-            f". {_quote(script)} </dev/null >{_quote(log)} 2>&1; __andcode_rc=$?;"
-            f" export -p >{_quote(self.env_file)} 2>/dev/null;"
+            "__andcode_back=; __andcode_into=;"
+            f" . {_quote(script)} </dev/null >{_quote(log)} 2>&1; __andcode_rc=$?;"
+            ' eval "$__andcode_opts" 2>/dev/null; trap - ERR DEBUG RETURN 2>/dev/null;'
+            ' if [ -n "$__andcode_back" ] && [ "$PWD" = "$__andcode_into" ]; then cd -- "$__andcode_back"; fi;'
+            f" (umask 077; export -p >{_quote(env_out)}) 2>/dev/null;"
             f" printf '\\n{token} %s %s\\n' \"$__andcode_rc\" \"$PWD\"\n"
         )
         began = time.monotonic()
-        status, ended = self._await(token, timeout)
+        status, ended, rest = _await_marker(self.proc, token, timeout)
         seconds = round(time.monotonic() - began, 1)
         result = {"seconds": seconds}
+        job = None
         if status == "done":
             code, folder = ended
-            self.cwd = folder
-            result.update(exitCode=code, cwd=folder)
+            self.cwd = folder or self.cwd
+            if env_out.exists():
+                os.replace(env_out, self.env_file)
+            script.unlink(missing_ok=True)
+            result.update(exitCode=code, cwd=self.cwd)
+        elif status == "timeout" and background:
+            self.job_count += 1
+            job = ShellJob(f"s{self.job_count}", self.proc, token, log, script, env_out, command, began, limit_s, rest)
+            self.jobs[job.id] = job
+            self.proc = None
+            job.start()
+            result.update(exitCode=None, running=True, job=job.id, cwd=self.cwd)
+            notes.append(
+                f"Still running after {timeout} s, so it carries on in the background as job {job.id} (stopped after"
+                f" {round(limit_s / 60)} min). Call run_shell_job with job \"{job.id}\" to wait for it or read its"
+                f" output. The next command runs in a new shell in {self.cwd}. Use run_start for servers and anything"
+                " meant to keep running."
+            )
         elif status == "timeout":
             self.stop()
+            script.unlink(missing_ok=True)
+            env_out.unlink(missing_ok=True)
             result.update(exitCode=None, timedOut=True, cwd=self.cwd)
             notes.append(
                 f"Still running after {timeout} s, so it was stopped with everything it started. The next command"
-                f" starts a new shell in {self.cwd} with the exported variables from before this one. Use run_start"
-                " for anything that runs longer or keeps running."
+                f" starts a new shell in {self.cwd} with the exported variables from before this one."
             )
         else:
             try:
@@ -550,8 +795,10 @@ class Shell:
             except subprocess.TimeoutExpired:
                 code = None
             self.stop()
+            script.unlink(missing_ok=True)
+            env_out.unlink(missing_ok=True)
             result.update(exitCode=code, cwd=self.cwd)
-            notes.append(f"The command ended the shell (exit, exec or set -e). The next command starts a new one in {self.cwd}.")
+            notes.append(f"The command ended the shell (exit or exec). The next command starts a new one in {self.cwd}.")
         try:
             output = log.read_bytes().decode(errors="replace")
         except OSError:
@@ -559,37 +806,15 @@ class Shell:
         self._prune()
         return result, output, log, notes
 
-    def _await(self, token, timeout):
-        """Wait for the marker line: ("done", (code, folder)), ("timeout", None) or ("died", None)."""
-        fd = self.proc.stdout.fileno()
-        deadline = time.monotonic() + timeout
-        buffer = b""
-        mark = token.encode()
-        while True:
-            left = deadline - time.monotonic()
-            if left <= 0:
-                return "timeout", None
-            ready, _, _ = select.select([fd], [], [], min(left, 0.5))
-            if not ready:
-                if self.proc.poll() is not None:
-                    return "died", None
-                continue
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                return "died", None
-            buffer += chunk
-            at = buffer.find(mark)
-            if at >= 0:
-                end = buffer.find(b"\n", at)
-                if end < 0:
-                    continue
-                fields = buffer[at + len(mark) : end].decode(errors="replace").strip().split(" ", 1)
-                code = int(fields[0]) if fields and fields[0].lstrip("-").isdigit() else None
-                folder = fields[1] if len(fields) > 1 else self.cwd
-                return "done", (code, folder)
-
 
 SHELL = Shell()
+
+
+def _read_log(log):
+    try:
+        return log.read_bytes().decode(errors="replace")
+    except OSError:
+        return ""
 
 
 def tool_shell(args):
@@ -598,16 +823,45 @@ def tool_shell(args):
         raise ToolError("command is required")
     timeout = _bounded(args, "timeout_s", DEFAULT_SHELL_TIMEOUT_S, 1, MAX_SHELL_TIMEOUT_S)
     max_chars = _bounded(args, "max_chars", DEFAULT_SHELL_CHARS, 500, MAX_SHELL_CHARS)
+    on_timeout = str(args.get("on_timeout") or "background")
+    if on_timeout not in ("background", "stop"):
+        raise ToolError("on_timeout must be background or stop")
+    minutes = _bounded(args, "max_minutes", DEFAULT_JOB_MINUTES, 1, MAX_JOB_MINUTES)
     cwd = args.get("cwd") or None
     if args.get("fresh"):
         SHELL.forget()
-    result, output, log, notes = SHELL.run(command, timeout, cwd)
+    result, output, log, notes = SHELL.run(command, timeout, cwd, background=on_timeout == "background", limit_s=minutes * 60)
     text, trimmed = trim_output(output, max_chars, full_log=str(log))
     if trimmed:
         result["trimmed"] = trimmed
         result["fullOutput"] = str(log)
     if notes:
         result["note"] = " ".join(notes)
+    return _dump(result) + "\n--- output ---\n" + text
+
+
+def tool_shell_job(args):
+    job_id = str(args.get("job") or "").strip()
+    if not job_id:
+        if not SHELL.jobs:
+            return "No background commands in this session."
+        rows = [_dump(dict(job.summary(), command=job.command[:200])) for job in SHELL.jobs.values()]
+        return "\n".join(rows)
+    job = SHELL.jobs.get(job_id)
+    if job is None:
+        raise ToolError(f"no background command {job_id} in this session (the run server may have restarted)")
+    max_chars = _bounded(args, "max_chars", DEFAULT_SHELL_CHARS, 500, MAX_SHELL_CHARS)
+    if args.get("cancel") is True:
+        job.cancel()
+    else:
+        job.wait(_bounded(args, "wait_s", DEFAULT_JOB_WAIT_S, 0, MAX_WAIT_S))
+    result = job.summary()
+    text, trimmed = trim_output(_read_log(job.log), max_chars, full_log=str(job.log))
+    if trimmed:
+        result["trimmed"] = trimmed
+    result["fullOutput"] = str(job.log)
+    if job.running():
+        result["note"] = f"Still running. Call run_shell_job again with job \"{job.id}\" to keep waiting, or cancel: true to stop it."
     return _dump(result) + "\n--- output ---\n" + text
 
 
@@ -695,26 +949,45 @@ TOOLS = [
         "name": "run_shell",
         "description": (
             "Use instead of the built-in shell when output may be long (builds, tests, installs, git log): you get"
-            " the start, the end and the error lines, and the full output is saved to a file. The shell stays open,"
-            " so cd and exported variables carry over. Stopped and reported after timeout_s; use run_start for"
-            " anything longer or that keeps running."
+            " the start, the end and the error lines with the lines around them, and the full output is saved to a"
+            " file. The shell stays open, so cd and exported variables carry over. A command still running after"
+            " timeout_s carries on in the background as a job for run_shell_job; use run_start for servers."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "command": {"type": "string", "description": "Shell command line. Runs with no input; pagers and prompts are turned off."},
-                "cwd": {"type": "string", "description": "cd here first; it stays the folder for later commands."},
-                "timeout_s": {"type": "integer", "description": f"Stop it after this long, 1-{MAX_SHELL_TIMEOUT_S} (default {DEFAULT_SHELL_TIMEOUT_S})."},
+                "cwd": {"type": "string", "description": "Run this command in this folder; later commands go back to the shell's folder (a cd inside the command still carries over)."},
+                "timeout_s": {"type": "integer", "description": f"How long to wait, 1-{MAX_SHELL_TIMEOUT_S} (default {DEFAULT_SHELL_TIMEOUT_S})."},
+                "on_timeout": {"type": "string", "enum": ["background", "stop"], "description": "background (default): keep it running as a job. stop: stop it and everything it started."},
+                "max_minutes": {"type": "integer", "description": f"Stop a background job after this long, 1-{MAX_JOB_MINUTES} (default {DEFAULT_JOB_MINUTES})."},
                 "max_chars": {"type": "integer", "description": f"Most output to return, 500-{MAX_SHELL_CHARS} (default {DEFAULT_SHELL_CHARS})."},
                 "fresh": {"type": "boolean", "description": "Start a new shell first, dropping the folder and variables from earlier commands."},
             },
             "required": ["command"],
         },
     },
+    {
+        "name": "run_shell_job",
+        "description": (
+            "Waits for a run_shell command that moved to the background and returns its exit code and trimmed"
+            " output (as run_shell does), or stops it with cancel. Without job, lists them."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job": {"type": "string", "description": "The job from run_shell, e.g. s1."},
+                "wait_s": {"type": "integer", "description": f"Wait up to this long for it to end, 0-{MAX_WAIT_S} (default {DEFAULT_JOB_WAIT_S})."},
+                "cancel": {"type": "boolean", "description": "Stop it and everything it started."},
+                "max_chars": {"type": "integer", "description": f"Most output to return, 500-{MAX_SHELL_CHARS} (default {DEFAULT_SHELL_CHARS})."},
+            },
+        },
+    },
 ]
 
 HANDLERS = {
     "run_shell": tool_shell,
+    "run_shell_job": tool_shell_job,
     "run_start": tool_start,
     "run_logs": tool_logs,
     "run_list": tool_list,
@@ -742,7 +1015,16 @@ def respond(obj):
     sys.stdout.flush()
 
 
+def _stop_on_signal(signum, _frame):
+    SHELL.close()
+    sys.exit(128 + signum)
+
+
 def main():
+    # The client may end this server with a signal rather than closing stdin: still end the shell,
+    # its background jobs and the private files.
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, _stop_on_signal)
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -778,7 +1060,7 @@ def main():
             respond({"jsonrpc": "2.0", "id": mid, "result": result})
         elif mid is not None:
             respond({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
-    SHELL.stop()
+    SHELL.close()
 
 
 if __name__ == "__main__":
