@@ -1288,7 +1288,7 @@
     <string name="notification_channel_schedule_agent_changes">Planifications modifiées par des agents</string>
     <string name="notification_channel_schedule_agent_changes_description">Quand un agent ajoute, modifie ou supprime une planification sans vous demander</string>
     <string name="notification_channel_agent_browsing">Navigation de l\'agent</string>
-    <string name="notification_channel_agent_browsing_description">Lorsqu\'un agent consulte une page à votre insu, dans son navigateur caché, ou qu\'il en ouvre une pour vous pendant votre absence</string>
+    <string name="notification_channel_agent_browsing_description">Lorsqu\'un agent consulte une page hors de votre champ de vision, dans son navigateur masqué, ou qu\'il en ouvre une pour vous pendant que vous êtes absent</string>
     <string name="notification_schedule_agent_created_title">Un agent a ajouté une planification : %1$s</string>
     <string name="notification_schedule_agent_changed_title">Un agent a modifié une planification : %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Un agent a supprimé une planification : %1$s</string>

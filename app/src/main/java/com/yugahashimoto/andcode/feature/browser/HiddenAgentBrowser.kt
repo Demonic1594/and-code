@@ -327,6 +327,9 @@ internal class HiddenAgentBrowser(
                 offScreen = own
                 url?.let(own.view::loadUrl)
                 mutableState.update { it.openedOffScreen(requestId, url ?: it.hidden?.url.orEmpty(), own.targetId.orEmpty()) }
+                // An open still waiting for the user (behind the app lock, say) is older than this page: the
+                // user sees the newest one.
+                mutableVisibleRequests.update { if (it is VisibleBrowserRequest.OpenUrl) null else it }
             }
             url == null -> {
                 // Still starting: View takes it once the user is back, as before.
@@ -344,6 +347,7 @@ internal class HiddenAgentBrowser(
                 }
                 target.view.loadUrl(url)
                 mutableState.update { it.openedOffScreen(requestId, url, target.targetId.orEmpty()) }
+                mutableVisibleRequests.update { if (it is VisibleBrowserRequest.OpenUrl) null else it }
             }
         }
     }
@@ -378,11 +382,13 @@ internal class HiddenAgentBrowser(
      * the page is handed over only when a screen is there to take it (not while the app is locked, say);
      * until then it stays the agent's visible browser, off screen ([AgentBrowserState.offScreen]).
      */
-    fun showOffScreenPage() {
-        val waiting = offScreen ?: return
+    fun showOffScreenPage(): Boolean {
+        // Gone meanwhile (its renderer died, agent control went off): nothing to show.
+        val waiting = offScreen ?: return false
         offScreen = null
         handOverPage(waiting)
         mutableState.update { it.offScreenShown() }
+        return true
     }
 
     /** The marker page's DevTools target, polled for a few seconds while it loads; null if it never shows. */
@@ -444,9 +450,12 @@ internal class HiddenAgentBrowser(
         handedOver?.takeIf { it in debuggingHolds && it.view.parent == null }?.let { unseen ->
             releaseDebugging(unseen)
             runCatching { unseen.bridge.detach() }
-            unseen.view.setTag(R.id.webview_discarded, true)
-            unseen.view.stopLoading()
-            unseen.view.destroy()
+            // Its renderer may have died first, and the view gone with it.
+            if (unseen.view.getTag(R.id.webview_discarded) != true) {
+                unseen.view.setTag(R.id.webview_discarded, true)
+                unseen.view.stopLoading()
+                unseen.view.destroy()
+            }
         }
         val handoff = AgentPageHandoff(holder.view, holder.bridge, holder.targetId, holder.context)
         // The socket stays held until the Guest Browser holds it for itself (shown) or lets the page go.

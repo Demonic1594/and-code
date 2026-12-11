@@ -95,6 +95,16 @@ OFF_SCREEN = (
     "The user is not in the app right now, so the page opened off screen: the other browser_* tools act on it "
     "now, and it moves onto the user's screen as it is when they come back (they got a notification)."
 )
+# The app is in front but shows nothing yet (its lock screen, say), and the page waits off screen for it.
+OFF_SCREEN_APP_LOCKED = (
+    "The app is open but not showing its screens yet (it may be locked), so the page waits off screen: the "
+    "other browser_* tools act on it now, and it moves onto the user's screen as it is once the app shows it."
+)
+
+
+def _off_screen_note(state: dict) -> str:
+    """Why the visible browser's page is off screen, by whether the user is in the app."""
+    return OFF_SCREEN_APP_LOCKED if state.get("appOnScreen") else OFF_SCREEN
 HIDDEN_REOPEN = ' Call browser_show with mode "hidden" and a URL to open a new one.'
 HIDDEN_STARTING = "The hidden browser is still starting; retry in a moment."
 # Android ended the hidden page's renderer; the app tears it down and brings nothing back on its own.
@@ -782,8 +792,9 @@ def tool_show(args: dict) -> str:
             return NOTHING_TO_HAND_OVER
         request_id = _write_command(command)
         _last_chosen_mode = "visible"
-        if _off_screen_page(_await_answer(request_id, VISIBLE_OPEN_TIMEOUT), request_id) is not None:
-            return "the hidden page is the visible browser's now, as it is. " + OFF_SCREEN
+        answered = _await_answer(request_id, VISIBLE_OPEN_TIMEOUT)
+        if _off_screen_page(answered, request_id) is not None:
+            return "the hidden page is the visible browser's now, as it is. " + _off_screen_note(answered)
         return (
             "asked the app to show the hidden page to the user in the Guest Browser, as it is: it counts as "
             "the visible browser from then on, and browser_status says when it is on their screen"
@@ -830,7 +841,7 @@ def _visible_opened(state: dict | None, request_id: str, url: str) -> str:
     page = _off_screen_page(state, request_id)
     if page is not None:
         _await_load(page["targetId"])
-        return f"opened {url} in the visible browser. " + OFF_SCREEN
+        return f"opened {url} in the visible browser. " + _off_screen_note(state)
     if state.get("appOnScreen") is False:
         return (
             f"the user is not in the app, and {url} could not be opened off screen ('Let agents control this "

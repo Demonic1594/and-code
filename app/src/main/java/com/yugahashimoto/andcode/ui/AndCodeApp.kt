@@ -868,12 +868,11 @@ fun AndCodeApp(
     // this screen is up again (started, and past the app lock): handed over here, where it is shown at
     // once, and never while no screen could take it. A state, so no other request can take its place.
     // Before the requests below, so a View or handoff asked for in the same moment is the one shown.
+    // Keyed by the page, so each page opened off screen is shown, also one that follows the last at once.
     val agentBrowserState by app.agentBrowser.state.collectAsStateWithLifecycle()
-    val offScreenWaiting = agentBrowserState.offScreen != null
-    LaunchedEffect(offScreenWaiting) {
-        if (!offScreenWaiting) return@LaunchedEffect
-        app.agentBrowser.showOffScreenPage()
-        showAgentPage()
+    val offScreenTarget = agentBrowserState.offScreen?.targetId
+    LaunchedEffect(offScreenTarget) {
+        if (offScreenTarget != null && app.agentBrowser.showOffScreenPage()) showAgentPage()
     }
 
     // An in-guest agent asked for something on the user's screen: the Guest Browser at an address or

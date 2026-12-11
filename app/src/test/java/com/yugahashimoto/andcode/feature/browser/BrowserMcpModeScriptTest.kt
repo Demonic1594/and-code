@@ -332,6 +332,12 @@ class BrowserMcpModeScriptTest {
                     "offScreen": {"url": "https://example.com/a", "title": "", "targetId": "OFF", "requestId": "r1"},
                 }
                 print(m.tool_show(show) == "opened https://example.com/a in the visible browser. " + m.OFF_SCREEN)
+                # In front but behind its lock: the page waits off screen, and nobody got a notification.
+                m.read_state = lambda: {
+                    "mode": "visible", "lastRequestId": "r1", "appOnScreen": True, "visibleTargetId": "OFF",
+                    "offScreen": {"url": "https://example.com/a", "title": "", "targetId": "OFF", "requestId": "r1"},
+                }
+                print(m.tool_show(show).endswith(m.OFF_SCREEN_APP_LOCKED))
                 m.read_state = lambda: {"mode": "visible", "lastRequestId": "r1", "appOnScreen": False, "offScreen": None}
                 print(m.tool_show(show).startswith("the user is not in the app, and https://example.com/a could not be opened"))
                 m.read_state = lambda: {"mode": "visible", "lastRequestId": "older"}
@@ -347,7 +353,7 @@ class BrowserMcpModeScriptTest {
             )
 
         assertEquals(
-            listOf("opened https://example.com/a in the Guest Browser on the user's screen", "True", "True", "True", "True", "True"),
+            listOf("opened https://example.com/a in the Guest Browser on the user's screen") + List(6) { "True" },
             answers.lines(),
         )
         assertEquals(
