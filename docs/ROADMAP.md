@@ -24,19 +24,16 @@ Update this file in the same PR that starts, finishes or drops an item.
    the 73 that earlier syncs brought in, so it installs over a build of `main`), notes in
    `fastlane/metadata/android/*/changelogs/74.txt`.
 
-2. **Agent context: a short summary always, the details on demand** (Idea, no plan yet; to start
-   right after the browser PRs).
-   `and-code-agent-context.md` is loaded into every turn and has a 6,500-character budget
-   (`AgentContextAssetTest`), and each new tool adds to it: the open files-server, watch and
-   message-the-user PRs (#172 to #182) plus the browser ones would take it to about 7,100. Instead,
-   keep in it only a line per tool group (what it is for and when to reach for it), and give the
-   agent the full guide for a group when a task needs it: for example a tool or files it reads on
-   demand, as Claude Code skills load a skill's body only when its one-line description matches.
-   Look at how skills, MCP tool descriptions and nested `AGENTS.md` files do this before planning,
-   and weigh the trade-offs: what the agent might miss if it never asks, how each agent
-   (OpenCode, Claude Code, Codex, Antigravity) can fetch the details, and keeping the summary and
-   the details in step. Then move the existing tool sections over, and give the PRs above a summary
-   line each instead of their own sections.
+2. **Agent context: a short summary always, the details on demand** (steps 1 to 3 done:
+   `docs/superpowers/plans/2026-12-11-agent-context-on-demand.md`).
+   `and-code-agent-context.md`, loaded into every turn, is down to about 3,400 characters (budget
+   4,500 in `AgentContextAssetTest`): the hard rules and a line per tool group. The how-to detail is
+   in the Agent Skills `andcode-run`, `andcode-artifacts` and `andcode-browser`, installed into
+   `~/.claude/skills` (Claude Code, OpenCode), `~/.agents/skills` (Codex, OpenCode) and
+   `~/.gemini/config/skills` (Antigravity), with plain guides in `~/.config/and-code/guides` as the
+   fallback. Left: the device check in the plan (each agent lists the skills and loads
+   `andcode-run` for a dev server; which folder Antigravity's version reads), and step 4, a summary
+   line (and a skill where needed) for each of #172 to #182 when they are taken over.
 
 ## Before the next release
 
