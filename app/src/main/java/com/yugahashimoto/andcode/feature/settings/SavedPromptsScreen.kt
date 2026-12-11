@@ -45,18 +45,6 @@ import com.yugahashimoto.andcode.ui.theme.CodeFontFamily
 import java.util.UUID
 
 /**
- * The open project's saved prompts ([RepoPrompts]) as the settings screen shows them.
- *
- * [name] is the project's folder name, or null when no project is open. [editable] is whether files
- * can be made and opened in it from the app: only a runtime on this phone allows that.
- */
-data class ProjectPromptsState(
-    val name: String? = null,
-    val prompts: List<SavedPrompt> = emptyList(),
-    val editable: Boolean = false,
-)
-
-/**
  * Lists the user's saved prompts and lets them add, edit and delete one. Each prompt answers to
  * `/name` in the chat composer, where picking it drops the saved text into the input to send or
  * tweak first.
