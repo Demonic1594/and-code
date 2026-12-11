@@ -690,6 +690,7 @@ class LocalRuntimeInstaller(
                 runCatching { provisionSettingsMcp(rootfs) }
                 runCatching { provisionAndroidMcp(rootfs) }
                 runCatching { provisionFilesMcp(rootfs) }
+                runCatching { provisionChatMcp(rootfs) }
                 runCatching { provisionDepsMcp(rootfs) }
                 provisionClaudePermissionHook(rootfs)
             }
@@ -712,6 +713,7 @@ class LocalRuntimeInstaller(
         provisionSettingsMcp(rootfs)
         provisionAndroidMcp(rootfs)
         provisionFilesMcp(rootfs)
+        provisionChatMcp(rootfs)
         provisionDepsMcp(rootfs)
     }
 
@@ -729,6 +731,7 @@ class LocalRuntimeInstaller(
 
     private fun provisionFilesMcp(rootfs: File) = provisionBuiltInMcp(rootfs, FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS)
 
+    private fun provisionChatMcp(rootfs: File) = provisionBuiltInMcp(rootfs, CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS)
     private fun provisionDepsMcp(rootfs: File) = provisionBuiltInMcp(rootfs, DEPS_MCP_NAME, DEPS_MCP_BIN, DEPS_MCP_TIMEOUT_MILLIS)
 
     /**
@@ -793,6 +796,7 @@ class LocalRuntimeInstaller(
             "andcode-android-mcp.py" to "andcode-android-mcp.py",
             "andcode-files-mcp.py" to "andcode-files-mcp.py",
             "andcode-files-graph.py" to "andcode-files-graph.py",
+            "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
             "andcode-deps-mcp.py" to "andcode-deps-mcp.py",
         ).forEach {
                 (assetName, scriptName) ->
@@ -841,6 +845,12 @@ class LocalRuntimeInstaller(
 
         // A lookup makes up to a few 20 s registry requests, run side by side.
         private const val DEPS_MCP_TIMEOUT_MILLIS = 120000
+
+        // The agent's mid-turn message to the user (AgentMessages). The server only acknowledges the
+        // call, so it answers at once; the app reads the message from the agent's own event stream.
+        internal const val CHAT_MCP_NAME = "and-code-chat"
+        internal const val CHAT_MCP_BIN = "/usr/local/bin/andcode-chat-mcp.py"
+        internal const val CHAT_MCP_TIMEOUT_MILLIS = 30000
 
         /** Required by OpenCode and AndCode's built-in Git, MCP, and Android-device features. */
         val REQUIRED_RUNTIME_PACKAGES =
