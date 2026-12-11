@@ -1301,6 +1301,14 @@
     <string name="notification_watch_expired_title">Attente terminée : %1$s</string>
     <string name="notification_watch_failed_title">Surveillance arrêtée : %1$s</string>
     <string name="notification_watch_open_link">Ouvrir</string>
+    <string name="notification_watch_body_github_pr">La pull request a atteint l\'état attendu par l\'agent.</string>
+    <string name="notification_watch_body_github_run">L\'exécution du workflow est terminée.</string>
+    <string name="notification_watch_body_github_notifications">De nouvelles notifications GitHub sont arrivées.</string>
+    <string name="notification_watch_body_url">La page Web a fourni la réponse que l\'agent IA attendait.</string>
+    <string name="notification_watch_body_file">Le fichier a atteint la condition attendue par l\'agent IA.</string>
+    <string name="notification_watch_body_process">Le processus s\'est terminé.</string>
+    <string name="notification_watch_body_expired">Le délai s\'est écoulé avant que cela ne se produise.</string>
+    <string name="notification_watch_body_failed">AndCode ne pouvait plus détecter cet événement.</string>
     <string name="notification_schedule_agent_created_title">Un agent a ajouté une planification : %1$s</string>
     <string name="notification_schedule_agent_changed_title">Un agent a modifié une planification : %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Un agent a supprimé une planification : %1$s</string>

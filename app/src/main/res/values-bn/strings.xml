@@ -1519,6 +1519,14 @@
     <string name="notification_watch_expired_title">অপেক্ষা থামানো হয়েছে: %1$s</string>
     <string name="notification_watch_failed_title">নজরদারি বন্ধ: %1$s</string>
     <string name="notification_watch_open_link">খুলুন</string>
+    <string name="notification_watch_body_github_pr">পুল রিকোয়েস্ট সেই অবস্থায় পৌঁছেছে যার জন্য এজেন্ট অপেক্ষা করছিল।</string>
+    <string name="notification_watch_body_github_run">ওয়ার্কফ্লো রান শেষ হয়েছে।</string>
+    <string name="notification_watch_body_github_notifications">নতুন গিটহাব বিজ্ঞপ্তি এসেছে।</string>
+    <string name="notification_watch_body_url">ওয়েব পৃষ্ঠাটি সেই প্রতিক্রিয়াটি দিল যা এআই এজেন্টটি অপেক্ষা করছিল।</string>
+    <string name="notification_watch_body_file">ফাইলটি সেই অবস্থায় পৌঁছেছে যার জন্য AI এজেন্ট অপেক্ষা করছিল।</string>
+    <string name="notification_watch_body_process">প্রক্রিয়াটি শেষ হয়েছে।</string>
+    <string name="notification_watch_body_expired">এই ঘটনা ঘটার আগেই সময়সীমা শেষ হয়ে গিয়েছিল।</string>
+    <string name="notification_watch_body_failed">AndCode আর এই ইভেন্টটি পরীক্ষা করতে পারল না।</string>
     <string name="notification_schedule_agent_created_title">একজন এজেন্ট একটি শিডিউল যোগ করেছে: %1$s</string>
     <string name="notification_schedule_agent_changed_title">একজন এজেন্ট একটি শিডিউল পরিবর্তন করেছে: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">একজন এজেন্ট একটি শিডিউল মুছে ফেলেছে: %1$s</string>

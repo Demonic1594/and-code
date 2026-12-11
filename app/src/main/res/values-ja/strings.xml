@@ -1322,6 +1322,14 @@
     <string name="notification_watch_expired_title">待機を終了: %1$s</string>
     <string name="notification_watch_failed_title">監視を停止: %1$s</string>
     <string name="notification_watch_open_link">開く</string>
+    <string name="notification_watch_body_github_pr">プルリクエストが、エージェントが待機していた状態に達しました。</string>
+    <string name="notification_watch_body_github_run">ワークフローの実行が完了しました。</string>
+    <string name="notification_watch_body_github_notifications">GitHubからの新しい通知が届きました。</string>
+    <string name="notification_watch_body_url">そのウェブページは、AIエージェントが待ち望んでいた回答を示した。</string>
+    <string name="notification_watch_body_file">そのファイルは、AIエージェントが待機していた条件を満たしました。</string>
+    <string name="notification_watch_body_process">処理が終了しました。</string>
+    <string name="notification_watch_body_expired">それが起こる前に、制限時間が切れてしまいました。</string>
+    <string name="notification_watch_body_failed">AndCodeはこのイベントを確認できなくなりました。</string>
     <string name="notification_schedule_agent_created_title">エージェントがスケジュールを追加しました: %1$s</string>
     <string name="notification_schedule_agent_changed_title">エージェントがスケジュールを変更しました: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">エージェントがスケジュールを削除しました: %1$s</string>
