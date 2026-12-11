@@ -236,6 +236,43 @@ class GuestFilesTest {
     }
 
     @Test
+    fun `deleteEmptyFolder removes only an empty folder`() {
+        File(rootfs, "skills/empty").mkdirs()
+        File(rootfs, "skills/full").mkdirs()
+        File(rootfs, "skills/full/notes.md").writeText("mine")
+
+        assertTrue(GuestFiles.deleteEmptyFolder(rootfs, "skills/empty"))
+        assertFalse(GuestFiles.deleteEmptyFolder(rootfs, "skills/full"))
+        assertFalse(GuestFiles.deleteEmptyFolder(rootfs, "skills/missing"))
+        assertFalse(GuestFiles.deleteEmptyFolder(rootfs, "skills/full/notes.md"))
+
+        assertFalse(File(rootfs, "skills/empty").exists())
+        assertEquals("mine", File(rootfs, "skills/full/notes.md").readText())
+    }
+
+    @Test
+    fun `deleteEmptyFolder leaves a link in a folder's place and what it points at`() {
+        val empty = temp.newFolder("empty-outside")
+        val target = File(rootfs, "skills/linked")
+        link(target, empty)
+
+        assertFalse(GuestFiles.deleteEmptyFolder(rootfs, "skills/linked"))
+
+        assertTrue(isLink(target))
+        assertTrue(empty.isDirectory)
+    }
+
+    @Test
+    fun `deleteEmptyFolder does nothing through a linked parent folder`() {
+        val empty = File(outside, "empty").apply { mkdirs() }
+        link(File(rootfs, "root"), outside)
+
+        assertFalse(GuestFiles.deleteEmptyFolder(rootfs, "root/empty"))
+
+        assertTrue(empty.isDirectory)
+    }
+
+    @Test
     fun `list names the regular files of a folder and refuses a linked one`() {
         File(rootfs, "pending").mkdirs()
         File(rootfs, "pending/a.json").writeText("{}")
