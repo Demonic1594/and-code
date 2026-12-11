@@ -47,12 +47,19 @@ class AgentContextAssetTest {
     }
 
     @Test
+    fun `the mid-turn message tool is named`() {
+        listOf("andcode_message_user", "and-code-chat").forEach { tool ->
+            assertTrue("missing: $tool", text.contains(tool))
+        }
+    }
+
+    @Test
     fun `the text stays within its length budget`() {
         // About 1,500 tokens at four characters a token; growing past this is a decision, not an accident.
         assertTrue("agent context is ${text.length} characters", text.length <= MAX_CHARACTERS)
     }
 
     private companion object {
-        const val MAX_CHARACTERS = 6_500
+        const val MAX_CHARACTERS = 6_600
     }
 }

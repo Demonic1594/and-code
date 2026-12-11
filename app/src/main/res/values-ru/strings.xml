@@ -1305,6 +1305,8 @@
     <string name="notification_channel_schedule_agent_changes_description">Когда агент добавляет, изменяет или удаляет расписание, не спрашивая вас</string>
     <string name="notification_channel_agent_browsing">Агент в браузере</string>
     <string name="notification_channel_agent_browsing_description">Пока агент просматривает страницу в скрытом браузере, не на вашем экране</string>
+    <string name="notification_channel_agent_messages">Сообщения агента</string>
+    <string name="notification_channel_agent_messages_description">Что сообщает вам агент, продолжая работу, когда AndCode в фоновом режиме</string>
     <string name="notification_schedule_agent_created_title">Агент добавил расписание: %1$s</string>
     <string name="notification_schedule_agent_changed_title">Агент изменил расписание: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Агент удалил расписание: %1$s</string>

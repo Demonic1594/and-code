@@ -1337,6 +1337,8 @@
     <string name="notification_channel_schedule_agent_changes_description">عندما يضيف وكيل جدولًا أو يغيّره أو يحذفه دون أن يسألك</string>
     <string name="notification_channel_agent_browsing">تصفح الوكيل</string>
     <string name="notification_channel_agent_browsing_description">عندما يتصفح وكيل صفحة بعيدًا عن الأنظار، في متصفحه المخفي</string>
+    <string name="notification_channel_agent_messages">رسائل الوكيل</string>
+    <string name="notification_channel_agent_messages_description">ما يخبرك به الوكيل أثناء استمرار عمله، عندما يكون AndCode قيد التشغيل في الخلفية</string>
     <string name="notification_schedule_agent_created_title">أضاف وكيل جدولًا: %1$s</string>
     <string name="notification_schedule_agent_changed_title">غيّر وكيل جدولًا: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">حذف وكيل جدولًا: %1$s</string>

@@ -37,6 +37,7 @@ class RuntimeNotificationHelper(private val context: Context) {
             AppNotificationChannels.APPROVALS,
             AppNotificationChannels.STATUS,
             AppNotificationChannels.LIVE_RUNS,
+            AppNotificationChannels.AGENT_MESSAGES,
         )
     }
 
@@ -180,6 +181,43 @@ class RuntimeNotificationHelper(private val context: Context) {
                 .setAutoCancel(true)
                 .build()
         safeNotify(statusNotificationId(sessionId, "done"), notification)
+    }
+
+    /**
+     * Posts a message the agent sent mid-turn ([com.yugahashimoto.andcode.runtime.local.AgentMessages])
+     * under the chat's title. Each new message replaces the chat's last one, so a chatty run leaves
+     * one notification, not a stack; tapping it opens the chat, where every message stays in place.
+     */
+    fun notifyAgentMessage(
+        sessionId: String,
+        chatTitle: String?,
+        message: String,
+        runtimeId: String,
+    ) {
+        if (!canPostNotifications()) return
+        val id = statusNotificationId(sessionId, "message")
+        val intent =
+            pendingActivityIntent(
+                requestCode = ("message:" + sessionId).hashCode(),
+                extras =
+                    mapOf(
+                        EXTRA_OPEN_CHAT to true,
+                        EXTRA_TARGET_SESSION_ID to sessionId,
+                        EXTRA_RUNTIME_ID to runtimeId,
+                    ),
+            )
+        val body = message.take(MAX_AGENT_MESSAGE_CHARS)
+        val notification =
+            NotificationCompat.Builder(context, AppNotificationChannels.AGENT_MESSAGES.id)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(chatTitle?.takeIf(String::isNotBlank) ?: text.getString(R.string.new_chat))
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setContentIntent(intent)
+                .lockAware()
+                .setAutoCancel(true)
+                .build()
+        safeNotify(id, notification)
     }
 
     fun notifySessionError(
@@ -464,6 +502,9 @@ class RuntimeNotificationHelper(private val context: Context) {
         const val ACTION_PERMISSION_RESPONSE = "com.yugahashimoto.andcode.PERMISSION_RESPONSE"
 
         private const val NOTIFICATION_ID_MASK = 0x000FFFFF
+
+        // Room for a few paragraphs in the expanded notification; the full text stays in the chat.
+        private const val MAX_AGENT_MESSAGE_CHARS = 1_500
         private const val NOTIFICATION_ID_BASE_PERMISSION = 1_000_000
         private const val NOTIFICATION_ID_BASE_QUESTION = 3_000_000
         private const val NOTIFICATION_ID_BASE_STATUS = 5_000_000

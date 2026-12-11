@@ -1289,6 +1289,8 @@
     <string name="notification_channel_schedule_agent_changes_description">Quand un agent ajoute, modifie ou supprime une planification sans vous demander</string>
     <string name="notification_channel_agent_browsing">Navigation de l\'agent</string>
     <string name="notification_channel_agent_browsing_description">Pendant qu\'un agent parcourt une page hors de vue, dans son navigateur masqué</string>
+    <string name="notification_channel_agent_messages">Messages de l\'agent</string>
+    <string name="notification_channel_agent_messages_description">Ce qu\'un agent vous indique pendant qu\'il continue de travailler, lorsque AndCode est en arrière-plan</string>
     <string name="notification_schedule_agent_created_title">Un agent a ajouté une planification : %1$s</string>
     <string name="notification_schedule_agent_changed_title">Un agent a modifié une planification : %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Un agent a supprimé une planification : %1$s</string>
