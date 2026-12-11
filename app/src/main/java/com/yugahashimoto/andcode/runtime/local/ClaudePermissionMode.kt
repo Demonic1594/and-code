@@ -55,6 +55,13 @@ enum class ClaudePermissionMode(
             PLAN -> SessionApproval.ASKS
         }
 
+    /**
+     * `--allowedTools` for a session in this mode: [allowedTools] plus AndCode's own mid-turn message
+     * tool, which only shows text to the user and so never needs a prompt in any mode (Plan included).
+     */
+    val sessionAllowedTools: List<String>
+        get() = allowedTools + AgentMessages.CLAUDE_TOOL_NAME
+
     companion object {
         /** Safe default until the user opts into [ASK] after the bridge is ready. */
         val DEFAULT = ACCEPT_EDITS
