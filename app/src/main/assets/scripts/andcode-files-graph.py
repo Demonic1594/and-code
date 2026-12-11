@@ -35,7 +35,7 @@ import re
 import time
 from pathlib import Path
 
-MODEL_VERSION = 3
+MODEL_VERSION = 4
 LEVELS = {"possible": 1, "likely": 2, "exact": 3}
 LEVEL_NAMES = {value: key for key, value in LEVELS.items()}
 DEFAULT_GRAPH_CHARS = 8000
@@ -376,7 +376,7 @@ def _extra_methods(masked, lang, syms, lines, pairs):
         syms.sort(key=lambda s: s["s"])
 
 
-_CLASS_HEAD = re.compile(r"\b(?:class|interface|object|struct|trait|enum\s+class|record)\s+([A-Za-z_$][\w$]*)")
+_CLASS_HEAD = re.compile(r"\b(?:class|interface|object|struct|trait|enum\s+class|enum(?!\s+class\b)|record)\s+([A-Za-z_$][\w$]*)")
 _SUPER_NAME = re.compile(r"(?:[\w$]+\.)*([A-Z][\w$]*)")
 
 
@@ -1537,6 +1537,245 @@ def tool_call_path(args):
     return "\n".join([f"{source.label} reaches {targets[0].label} in {len(hops)} call(s), confidence {LEVEL_NAMES[lowest]}:"] + hops)
 
 
+# ----------------------------------------------------------------------------- implementations
+
+# Anonymous implementations, found on the lines that name the type: Kotlin `object : T`, Java `new T(...) {`.
+_ANON = {
+    "kotlin": r"\bobject\s*:\s*(?:[\w$]+\.)*{name}\b",
+    "java": r"\bnew\s+(?:[\w$]+\.)*{name}\s*(?:<[^<>()]*>)?\s*\([^()]*\)\s*\{{",
+    "scala": r"\bnew\s+(?:[\w$]+\.)*{name}\b[^\n{{]*\{{",
+}
+# The name an anonymous object or literal is bound to: `val fallback = object : Store`, `const square: Shape = {`.
+_BOUND_NAME = re.compile(r"\b(?:val|var|let|const)\s+([A-Za-z_$][\w$]*)\s*[:=]")
+# TypeScript checks interfaces by shape: an object literal typed as T implements it too.
+_TS_LITERAL = r"(?:[:=]\s*{name}(?:<[^<>]*>)?\s*=\s*\{{|\}}\s*(?:satisfies|as)\s+{name}\b|<{name}>\s*\{{)"
+MAX_IMPLEMENTATIONS = 400
+
+
+def _sees_type(model, path, target, root, target_model):
+    """
+    Confidence (3 exact, 2 likely) that a supertype named like [target] in the file of [model] means
+    [target]; None when that file's imports or package point to another type of the same name.
+    """
+    if path == target.path:
+        return 3
+    family = _family(model["lang"])
+    top = (target.scope.split(".")[0] if target.scope else target.name) or target.name
+    if any(sym["n"] == top and sym["k"] in CLASS_KINDS and not sym["sc"] for sym in model["syms"]):
+        return None  # the file defines its own type of that name
+    if family == "jvm":
+        seen = _jvm_visibility(model, target_model.get("pkg", ""), top)
+        if seen == "other":
+            return None
+        # Another package sees the type only through an import (or a qualified name, which the header loses).
+        return {"explicit": 3, "package": 3, "wildcard": 2}.get(seen, 1)
+    if family == "js":
+        entry = model.get("js", {}).get(top)
+        if entry is None:
+            return 2
+        return 3 if _js_spec_matches(entry[0], path, target.path, root) else None
+    if family == "python":
+        entry = model.get("py", {}).get(top)
+        if entry is None:
+            return 2
+        return 3 if _py_module_matches(entry[0], path, _parts_without_suffix(target.path, root), root) else None
+    return 2
+
+
+def _class_symbol(model, name, line=None):
+    best = None
+    for sym in model["syms"]:
+        if sym["n"] == name and sym["k"] in CLASS_KINDS and (line is None or sym["s"] <= line <= sym["e"]):
+            if best is None or sym["s"] < best["s"]:
+                best = sym
+    return best
+
+
+class _Impl:
+    """One implementation found: a named subtype, an anonymous object or a typed object literal."""
+
+    __slots__ = ("depth", "end", "kind", "label", "level", "line", "node", "path", "text", "via")
+
+    def __init__(self, path, line, label, kind, depth, level, via, node=None, end=None, text=""):
+        self.path, self.line, self.label, self.kind = path, line, label, kind
+        self.depth, self.level, self.via, self.node, self.end, self.text = depth, level, via, node, end, text
+
+
+def _find_subtypes(root, target, target_model, max_depth, limit):
+    """Every subtype of [target] (a class Node) up to [max_depth] levels, as [_Impl], plus the search notes."""
+    found = []
+    seen = {target.key}
+    frontier = {target.name: (target, target_model, 3)}
+    notes = []
+    for depth in range(1, max_depth + 1):
+        if not frontier or len(found) >= limit:
+            break
+        hits = grep_names(root, list(frontier))
+        models = models_for(sorted(hits))
+        following = {}
+        for path in sorted(models):
+            model = models[path]
+            family = _family(model["lang"])
+            for cls, supers in model.get("sup", {}).items():
+                for sup in supers:
+                    if sup not in frontier:
+                        continue
+                    parent, parent_model, parent_level = frontier[sup]
+                    if family != _family(parent.lang):
+                        continue
+                    level = _sees_type(model, path, parent, root, parent_model)
+                    if level is None:
+                        continue
+                    sym = _class_symbol(model, cls)
+                    if sym is None:
+                        continue
+                    node = Node(path, sym, model["lang"])
+                    if node.key in seen:
+                        continue
+                    seen.add(node.key)
+                    level = min(level, parent_level)
+                    found.append(_Impl(path, node.line, node.label, sym["k"], depth, level, parent.label, node, node.end))
+                    # Same-named subtypes would merge here; the first one found is followed.
+                    following.setdefault(cls, (node, model, level))
+            anon = _ANON.get(model["lang"])
+            literal = _TS_LITERAL if model["lang"] == "typescript" else None
+            if not anon and not literal:
+                continue
+            for number, text, names in hits.get(path, []):
+                if _quiet(model, number):
+                    continue
+                for name in {n for n, _ in names if n in frontier}:
+                    parent, parent_model, parent_level = frontier[name]
+                    kind = None
+                    if anon and re.search(anon.format(name=re.escape(name)), text):
+                        kind = "anonymous object"
+                    elif literal and re.search(literal.format(name=re.escape(name)), text):
+                        kind = "object literal"
+                    if kind is None or family != _family(parent.lang):
+                        continue
+                    level = _sees_type(model, path, parent, root, parent_model)
+                    if level is None:
+                        continue
+                    owner = _enclosing(model, number)
+                    where = (f"{owner['sc']}.{owner['n']}" if owner["sc"] else owner["n"]) if owner else None
+                    named = _BOUND_NAME.search(text)
+                    label = named.group(1) if named else (f"in {where}" if where else "at top level")
+                    found.append(_Impl(path, number, label, kind, depth, min(level, parent_level), parent.label, text=text.strip()))
+        if len(found) >= limit:
+            notes.append(f"Stopped at {limit} implementations; pass a narrower path.")
+        frontier = following
+    return found, notes
+
+
+def _block_end(path, lang, line):
+    """The last line of the brace block that opens on [line] or the next two lines (an anonymous body)."""
+    text = S._read_text(path)
+    if text is None:
+        return line
+    _, pairs, _ = _scan(text, lang)
+    for number in range(line, line + 3):
+        if number in pairs:
+            return max(pairs[number])
+    return line
+
+
+def _overrides(impls, member):
+    """{id(impl): [(line, label)]} for the methods named [member] each implementation declares."""
+    paths = sorted({impl.path for impl in impls})
+    models = models_for(paths)
+    result = {}
+    for impl in impls:
+        model = models.get(impl.path)
+        if model is None:
+            continue
+        rows = []
+        if impl.node is not None:
+            for sym in model["syms"]:
+                if sym["n"] == member and sym["k"] not in CLASS_KINDS and sym["sc"] == impl.node.label:
+                    rows.append(sym["s"])
+        else:
+            end = _block_end(impl.path, model["lang"], impl.line)
+            for sym in model["syms"]:
+                if sym["n"] == member and sym["k"] not in CLASS_KINDS and impl.line <= sym["s"] <= end:
+                    rows.append(sym["s"])
+            if not rows:
+                # Members of an anonymous body are often not listed as symbols: look for the declaration itself.
+                lines = (S._read_text(impl.path) or "").splitlines()
+                declare = re.compile(r"\b(?:fun|def|function|override)\b[^\n(]*\b" + re.escape(member) + r"\s*[(<]|^\s*(?:@\w+\s+)*(?:public\s+|protected\s+)?[\w<>\[\],.?]+\s+" + re.escape(member) + r"\s*\(")
+                for number in range(impl.line, min(end, len(lines)) + 1):
+                    if declare.search(lines[number - 1]) and not _quiet(model, number):
+                        rows.append(number)
+        result[id(impl)] = sorted(set(rows))
+    return result
+
+
+def tool_implementations(args):
+    root = _project_root(args)
+    max_depth = S._int(args, "depth", 3, high=6)
+    max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=500, high=100000)
+    min_level = _level_arg(args, "min_confidence", "likely")
+    targets, _ = resolve_targets(root, args.get("symbol"), args.get("file"), args.get("line"))
+    target = targets[0]
+    member = None
+    if not target.is_class:
+        if not target.scope:
+            raise S.ToolError(f"{target.label} is a function, not a type or a method: pass an interface or class, or Type.method for its overrides.")
+        member = target.name
+        owner_name = target.scope.split(".")[-1]
+        model = models_for([target.path])[target.path]
+        sym = _class_symbol(model, owner_name, target.line)
+        if sym is None:
+            raise S.ToolError(f"Could not find the class that declares {target.label}.")
+        method, target = target, Node(target.path, sym, target.lang)
+    if _family(target.lang) not in ("jvm", "js", "python"):
+        raise S.ToolError("Implementations are found in Kotlin, Java, Scala, JavaScript/TypeScript and Python. For others, use files_find_references.")
+    target_model = models_for([target.path])[target.path]
+    impls, notes = _find_subtypes(root, target, target_model, max_depth, MAX_IMPLEMENTATIONS)
+    hidden = sum(1 for impl in impls if impl.level < min_level)
+    impls = [impl for impl in impls if impl.level >= min_level]
+    head_kind = target.kind
+    if member:
+        head = f"Overrides of {method.label} ({S._show(method.path)}:{method.line})"
+    else:
+        head = f"Implementations of {head_kind} {target.label} ({S._show(target.path)}:{target.line})"
+    if not impls:
+        extra = f" {hidden} below min_confidence are left out." if hidden else ""
+        return f"{head}: none found within {max_depth} level(s).{extra} files_find_references lists every use of the name."
+    overrides = _overrides(impls, member) if member else {}
+    by_depth = {}
+    for impl in impls:
+        by_depth.setdefault(impl.depth, []).append(impl)
+    sections = []
+    total_overrides = 0
+    for depth in sorted(by_depth):
+        files = {}
+        for impl in by_depth[depth]:
+            files.setdefault(impl.path, []).append(impl)
+        rows = []
+        for path in sorted(files, key=lambda p: (_is_test(p, root), p)):
+            test = " [test]" if _is_test(path, root) else ""
+            entries = []
+            for impl in sorted(files[path], key=lambda i: i.line):
+                entry = f"    {impl.line} {LEVEL_NAMES[impl.level]}: {impl.kind} {impl.label}" + (f" → {impl.via}" if depth > 1 else "")
+                if member:
+                    lines = overrides.get(id(impl), [])
+                    total_overrides += len(lines)
+                    entry += f", overrides {member} at {', '.join(map(str, lines))}" if lines else f", inherits {member}"
+                if impl.text:
+                    entry += f" — {S._shorten(impl.text, 70)}"
+                entries.append(entry)
+            rows.append(f"  {S._show(path)}{test}\n" + "\n".join(entries))
+        title = "Direct:" if depth == 1 else f"Level {depth} (through a subtype):"
+        sections.append((title, rows))
+    count = f"{len(impls)} implementation(s)"
+    if member:
+        count += f", {total_overrides} override(s)"
+    footer = list(notes)
+    if hidden:
+        footer.append(f"Left out: {hidden} below min_confidence (same-named types the file may not see).")
+    return _fit(sections, max_chars, [f"{head}: {count}"], footer)
+
+
 # ----------------------------------------------------------------------------- registration
 
 
@@ -1636,6 +1875,31 @@ def _tools():
             },
             "annotations": {"title": "Call path between functions", **read_only},
         },
+        {
+            "name": "files_find_implementations",
+            "description": "Use instead of grep to find what implements an interface, extends a class or overrides a method: every subtype "
+            "level by level (named classes, Kotlin `object :`, Java anonymous classes, TypeScript object literals typed as the interface), "
+            "each with file:line and a confidence. Pass Type.method for the overrides of one method. Kotlin, Java, Scala, "
+            "JavaScript/TypeScript and Python.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "symbol": {"type": "string", "description": "Interface or class ('Store'), or a method ('Store.save') for its overrides."},
+                    "file": file,
+                    "line": line,
+                    "depth": {"type": "integer", "description": "Levels of subtypes to follow, 1-6 (default 3)."},
+                    "min_confidence": {
+                        "type": "string",
+                        "enum": ["exact", "likely", "possible"],
+                        "description": "exact: the file imports the type or shares its package; likely (default): the name matches and nothing points elsewhere; possible: name only.",
+                    },
+                    "max_chars": max_chars,
+                    "path": path,
+                },
+                "required": ["symbol"],
+            },
+            "annotations": {"title": "Implementations and overrides", **read_only},
+        },
     ]
 
 
@@ -1648,5 +1912,6 @@ def register(namespace):
         "files_callees": tool_callees,
         "files_change_impact": tool_change_impact,
         "files_call_path": tool_call_path,
+        "files_find_implementations": tool_implementations,
     }
     return _tools(), handlers

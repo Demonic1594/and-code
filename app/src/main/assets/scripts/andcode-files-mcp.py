@@ -25,10 +25,14 @@ the test runner and the editing tools: the first two run project code, the editi
   ``files_call_path``: a call graph worked out on demand, from
   andcode-files-graph.py beside this script (what calls a function, what it
   calls, what the uncommitted changes can break, and how one function reaches
-  another), with a confidence on every edge.
+  another), with a confidence on every edge; ``files_find_implementations``
+  (subtypes and overrides) comes from the same module.
 - ``files_read_symbol`` and ``files_read_slices``: read just a definition
   (with its doc comment and the imports it uses) or several line ranges in
   one call, from andcode-files-read.py beside this script.
+- ``files_git_diff``, ``files_git_history`` and ``files_git_blame``: compact
+  git inspection from andcode-files-git.py beside this script, with lockfiles
+  and generated files summarised and a character budget.
 - ``files_run_tests`` and ``files_test_results``: run the tests near the
   changed files (or all of them) with the project's own runner, from
   andcode-files-tests.py beside this script, and get back a short list of
@@ -77,7 +81,7 @@ import time
 from pathlib import Path
 
 SERVER_NAME = "and-code-files"
-SERVER_VERSION = "1.4.0"
+SERVER_VERSION = "1.5.0"
 
 # Below the agents' 120 s MCP timeout, so a slow search reports instead of being killed.
 COMMAND_TIMEOUT_S = 90
@@ -1769,12 +1773,13 @@ HANDLERS = {
 
 
 # Tool modules beside this script, each loaded when it is there: the call graph, then targeted
-# reading, which takes each definition's extent from the call graph's per-file models, then the
-# test runner, which asks the call graph for the tests that reach changed code, then the editing
-# tools, whose rename uses the call graph too.
+# reading, which takes each definition's extent from the call graph's per-file models, then compact
+# git inspection, then the test runner, which asks the call graph for the tests that reach changed
+# code, then the editing tools, whose rename uses the call graph too.
 TOOL_MODULES = (
     ("andcode-files-graph.py", "andcode_files_graph"),
     ("andcode-files-read.py", "andcode_files_read"),
+    ("andcode-files-git.py", "andcode_files_git"),
     ("andcode-files-tests.py", "andcode_files_tests"),
     ("andcode-files-edit.py", "andcode_files_edit"),
 )
