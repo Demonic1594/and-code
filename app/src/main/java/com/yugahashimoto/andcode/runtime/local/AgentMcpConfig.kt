@@ -307,8 +307,13 @@ class AgentMcpConfig(
 
         val BUILT_IN =
             setOf(
-                "and-code-android", "and-code-browser", "and-code-chat", "and-code-deps",
-                "and-code-files", "and-code-schedule", "and-code-settings",
+                "and-code-android",
+                "and-code-browser",
+                "and-code-chat",
+                "and-code-deps",
+                "and-code-files",
+                "and-code-schedule",
+                "and-code-settings",
             )
 
         private val NAME_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
