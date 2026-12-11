@@ -108,7 +108,7 @@ any page you open would; AndCode does not relay them.
   server cannot change it). Password fields are redacted and password managers are blocked during UI
   snapshots. The files server (`and-code-files`) only reads files inside the runtime to find, search
   and check them for the agent; it does not talk to the AndCode app or send anything off the device.
-  In projects of 5,000 files or more it also runs `tgrep`'s index server inside the runtime, which
+  In git projects of 5,000 files or more it also runs `tgrep`'s index server inside the runtime, which
   listens only on the device's own loopback address (`127.0.0.1`), keeps its index in the runtime's
   cache folder and stops when the files server stops.
 - **Other MCP servers.** If you add an MCP server (local command or remote URL) in **Settings →
