@@ -8,9 +8,11 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Request/response file bridge between the guest `andcode-run` command and [ProcessSupervisor], the
- * same mechanism as the schedule bridge: the command writes `pending/<id>.json` under
- * `/workspace/.and-code/run-bridge`, the app handles it and writes `responses/<id>.json`.
+ * Request/response file bridge between the guest `andcode-run` command (and the `and-code-run` MCP
+ * server's `run_*` tools) and [ProcessSupervisor], the same mechanism as the schedule bridge: the
+ * guest writes `pending/<id>.json` under `/workspace/.and-code/run-bridge`, the app handles it and
+ * writes `responses/<id>.json`. A request with `"client": "mcp"` gets replies that name the tools
+ * instead of the command.
  *
  * Replies are written for an agent to read. A refusal says what to do next (a port taken names the
  * process holding it, the limit names how to stop one), because the reply is where an agent that
@@ -73,37 +75,68 @@ class RunBridge(
     internal suspend fun handle(
         op: String,
         args: JSONObject,
-    ): JSONObject =
-        when (op) {
-            "start" -> start(args)
+    ): JSONObject {
+        val words = Words(mcp = args.optString("client") == "mcp")
+        return when (op) {
+            "start" -> start(args, words)
             "list" -> ok(JSONObject().put("processes", JSONArray().apply { supervisor.processes.value.forEach { put(json(it)) } }))
             "stop" -> {
                 val name = required(args, "name")
-                if (supervisor.stop(name)) ok(JSONObject().put("stopped", name)) else error(notRunning(name))
+                if (supervisor.stop(name)) ok(JSONObject().put("stopped", name)) else error(words.notRunning(name))
             }
             "restart" -> {
                 val name = required(args, "name")
                 if (supervisor.processes.value.none { it.spec.name == name }) {
                     error(
-                        notRunning(name),
+                        words.notRunning(name),
                     )
                 } else {
-                    startReply(supervisor.restart(name))
+                    startReply(supervisor.restart(name), words)
                 }
             }
-            "logs" -> {
-                val name = required(args, "name")
-                val characters = args.optInt("characters", DEFAULT_LOG_CHARACTERS).coerceIn(1, MAX_LOG_CHARACTERS)
-                supervisor.logTail(name, characters)?.let { ok(JSONObject().put("name", name).put("log", it)) }
-                    ?: error(
-                        "No log for \"$name\": it has not been started, or its log is being replaced; try again. " +
-                            "Run `andcode-run list` to see the processes.",
-                    )
-            }
+            "logs" -> logs(args, words)
             else -> error("unknown operation: $op")
         }
+    }
 
-    private fun start(args: JSONObject): JSONObject {
+    /**
+     * Without `cursor` or `maxBytes`, the old reply: the last `characters` of the output. With
+     * either, a [LogChunk]: no cursor reads the end, a cursor reads what came after it. Both replies
+     * carry a `cursor` to read on from, and the process's status, so a crash shows with its output.
+     */
+    private fun logs(
+        args: JSONObject,
+        words: Words,
+    ): JSONObject {
+        val name = required(args, "name")
+        val noLog = {
+            error(
+                "No log for \"$name\": it has not been started, or its log is being replaced; try again. " +
+                    "${words.listHint()} to see the processes.",
+            )
+        }
+        val process = supervisor.processes.value.firstOrNull { it.spec.name == name }
+        val data = JSONObject().put("name", name)
+        process?.let { data.put("status", it.status.name.lowercase()).apply { it.exitCode?.let { code -> put("exitCode", code) } } }
+        if (!args.has("cursor") && !args.has("maxBytes")) {
+            val characters = args.optInt("characters", DEFAULT_LOG_CHARACTERS).coerceIn(1, MAX_LOG_CHARACTERS)
+            val log = supervisor.logTail(name, characters) ?: return noLog()
+            supervisor.readLog(name, null, 1)?.let { data.put("cursor", it.cursor) }
+            return ok(data.put("log", log))
+        }
+        val cursor = args.optString("cursor").trim().takeIf { it.isNotEmpty() && !args.isNull("cursor") }
+        val maxBytes = args.optInt("maxBytes", DEFAULT_LOG_CHARACTERS).coerceIn(1, ProcessSupervisor.MAX_LOG_READ_BYTES)
+        val chunk = supervisor.readLog(name, cursor, maxBytes) ?: return noLog()
+        data.put("log", chunk.text).put("cursor", chunk.cursor).put("more", chunk.more)
+        if (chunk.reset) data.put("reset", true)
+        if (chunk.skippedBytes > 0) data.put("skippedBytes", chunk.skippedBytes)
+        return ok(data)
+    }
+
+    private fun start(
+        args: JSONObject,
+        words: Words,
+    ): JSONObject {
         val spec =
             SupervisedProcessSpec(
                 name = required(args, "name"),
@@ -124,25 +157,34 @@ class RunBridge(
                         else -> args.optInt("maxMinutes")
                     },
             )
-        return startReply(supervisor.start(spec))
+        return startReply(supervisor.start(spec), words)
     }
 
-    private fun startReply(result: StartResult): JSONObject =
+    private fun startReply(
+        result: StartResult,
+        words: Words,
+    ): JSONObject =
         when (result) {
-            is StartResult.Started -> ok(json(result.process))
+            is StartResult.Started ->
+                ok(
+                    json(result.process).apply {
+                        // Reading from here returns everything this start prints, from its first line.
+                        supervisor.logStartCursor(result.process.spec.name)?.let { put("logCursor", it) }
+                    },
+                )
             is StartResult.AlreadyRunning ->
                 error(
-                    "\"${result.process.spec.name}\" is already running. Use `andcode-run restart ${result.process.spec.name}` " +
+                    "\"${result.process.spec.name}\" is already running. Use ${words.restart(result.process.spec.name)} " +
                         "to restart it, or start it under another name.",
                 )
             is StartResult.LimitReached ->
                 error(
                     "${result.limit} processes are already running, the most the app allows. Stop one first " +
-                        "(`andcode-run list`, then `andcode-run stop NAME`), or ask the user which to stop.",
+                        "(${words.list()}, then ${words.stop("NAME")}), or ask the user which to stop.",
                 )
             is StartResult.PortTaken ->
                 error(
-                    "Port ${result.port} is already used by \"${result.by}\". Stop it (`andcode-run stop ${result.by}`) " +
+                    "Port ${result.port} is already used by \"${result.by}\". Stop it (${words.stop(result.by)}) " +
                         "or pick another port.",
                 )
             StartResult.InvalidName ->
@@ -162,12 +204,27 @@ class RunBridge(
             .put("restarts", process.restarts)
             .put("uptimeSeconds", if (process.isActive) (clock() - process.startedAtMillis) / MILLIS_PER_SECOND else 0)
             .apply {
-                process.port?.let { put("port", it).put("url", "http://localhost:$it") }
+                process.port?.let {
+                    put("port", it).put("url", "http://localhost:$it")
+                    // Given at start, or read from the output (the first local URL the process printed).
+                    put("portSource", if (process.spec.port != null) "given" else "detected")
+                }
                 process.exitCode?.let { put("exitCode", it) }
                 process.spec.maxRunMinutes?.let { put("maxMinutes", it) }
             }
 
-    private fun notRunning(name: String) = "No running process named \"$name\". Run `andcode-run list` to see the processes."
+    /** How a reply names the next step: as an `andcode-run` command, or as a `run_*` tool call. */
+    private class Words(private val mcp: Boolean) {
+        fun list() = if (mcp) "`run_list`" else "`andcode-run list`"
+
+        fun listHint() = if (mcp) "Call `run_list`" else "Run `andcode-run list`"
+
+        fun stop(name: String) = if (mcp) "`run_stop` with name \"$name\"" else "`andcode-run stop $name`"
+
+        fun restart(name: String) = if (mcp) "`run_restart` with name \"$name\"" else "`andcode-run restart $name`"
+
+        fun notRunning(name: String) = "No running process named \"$name\". ${listHint()} to see the processes."
+    }
 
     private fun required(
         args: JSONObject,

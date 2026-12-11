@@ -1,0 +1,333 @@
+package com.yugahashimoto.andcode.runtime.local
+
+import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * The guest's `and-code-run` MCP server, run under the host's python3 with the app's side of the
+ * bridge replaced by a fake `_call`, so readiness and log handling are checked without a device.
+ */
+class RunMcpScriptTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    @Before
+    fun needsPython() {
+        assumeTrue("python3 is not installed", pythonStarts())
+    }
+
+    /** Loads the script as module `m` with fast polling, plus a fake bridge `bridge(op, args)` set by [setup], and runs [code]. */
+    private fun run(
+        setup: String,
+        code: String,
+    ): String {
+        val driver =
+            temp.newFile("driver.py").apply {
+                writeText(
+                    "import importlib.util, json, socket, threading, http.server, time\n" +
+                        "spec = importlib.util.spec_from_file_location('m', r'''${script.absolutePath}''')\n" +
+                        "m = importlib.util.module_from_spec(spec)\n" +
+                        "spec.loader.exec_module(m)\n" +
+                        "m.CHECK_INTERVAL_S = 0.01\n" +
+                        "m.SETTLE_S = 0.05\n" +
+                        setup.trimIndent() + "\n" +
+                        "m._call = bridge\n" +
+                        code.trimIndent() + "\n",
+                )
+            }
+        val out = temp.newFile("out.txt")
+        val process =
+            ProcessBuilder("python3", "-I", "-B", driver.absolutePath)
+                .redirectErrorStream(true)
+                .redirectOutput(out)
+                .start()
+        if (!process.waitFor(60, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            error("python3 timed out")
+        }
+        val output = out.readText()
+        check(process.exitValue() == 0) { output }
+        driver.delete()
+        out.delete()
+        return output.trim()
+    }
+
+    @Test
+    fun `the server lists the six run tools`() {
+        val names =
+            run(
+                "def bridge(op, args): raise AssertionError(op)",
+                "print(','.join(sorted(t['name'] for t in m.TOOLS)))",
+            )
+        assertEquals("run_list,run_logs,run_restart,run_shell,run_start,run_stop", names)
+    }
+
+    @Test
+    fun `a start waits until its port accepts connections`() {
+        val result =
+            run(
+                """
+                server = socket.socket()
+                server.bind(('127.0.0.1', 0))
+                server.listen()
+                PORT = server.getsockname()[1]
+                def bridge(op, args):
+                    process = {'name': 'web', 'status': 'running', 'port': PORT}
+                    if op == 'start':
+                        return dict(process, logCursor='1-0')
+                    if op == 'list':
+                        return {'processes': [process]}
+                    return {'log': 'listening\n', 'cursor': '1-10'}
+                """,
+                """
+                r = m.tool_start({'name': 'web', 'command': 'serve', 'port': PORT})
+                print(r['ready'], r['readiness'].startswith('port'), r['recentOutput'].strip())
+                """,
+            )
+        assertEquals("True True listening", result)
+    }
+
+    @Test
+    fun `a request goes through the bridge files marked as coming from the tools`() {
+        val bridgeDir = temp.newFolder("run-bridge")
+        val result =
+            run(
+                """
+                import pathlib
+                real_call = m._call
+                m.PENDING_DIR = pathlib.Path(r'${bridgeDir.absolutePath}') / 'pending'
+                m.RESPONSES_DIR = pathlib.Path(r'${bridgeDir.absolutePath}') / 'responses'
+                def app():
+                    while True:
+                        for f in (m.PENDING_DIR.glob('*.json') if m.PENDING_DIR.exists() else []):
+                            request = json.loads(f.read_text())
+                            f.unlink()
+                            m.RESPONSES_DIR.mkdir(parents=True, exist_ok=True)
+                            reply = {'ok': True, 'data': {'client': request['args']['client'], 'op': request['op']}}
+                            (m.RESPONSES_DIR / f.name).write_text(json.dumps(reply))
+                            return
+                        time.sleep(0.01)
+                threading.Thread(target=app, daemon=True).start()
+                bridge = real_call
+                """,
+                "print(json.dumps(m.tool_stop({'name': 'web'})))",
+            )
+        assertEquals("""{"client": "mcp", "op": "stop"}""", result)
+    }
+
+    @Test
+    fun `a crash ends the wait at once with the exit code and output`() {
+        val result =
+            run(
+                """
+                def bridge(op, args):
+                    if op == 'start':
+                        return {'name': 'api', 'status': 'running', 'logCursor': '1-0'}
+                    if op == 'list':
+                        return {'processes': [{'name': 'api', 'status': 'crashed', 'exitCode': 1}]}
+                    return {'log': 'ModuleNotFoundError: flask\n'}
+                """,
+                """
+                started = time.monotonic()
+                r = m.tool_start({'name': 'api', 'command': 'python3 app.py', 'port': 5000, 'timeout_s': 30})
+                print(r['ready'], r['exitCode'], 'crashed' in r['readiness'], 'flask' in r['recentOutput'], time.monotonic() - started < 5)
+                """,
+            )
+        assertEquals("False 1 True True True", result)
+    }
+
+    @Test
+    fun `a log pattern is found even when it arrives split across reads`() {
+        val result =
+            run(
+                """
+                chunks = ['compiling...\n  VITE ready i', 'n 312 ms\n']
+                def bridge(op, args):
+                    if op == 'start':
+                        return {'name': 'web', 'status': 'running', 'logCursor': '1-0'}
+                    if op == 'list':
+                        return {'processes': [{'name': 'web', 'status': 'running'}]}
+                    if 'cursor' in args and chunks:
+                        return {'log': chunks.pop(0), 'cursor': '1-x'}
+                    return {'log': '', 'cursor': '1-x'}
+                """,
+                """
+                r = m.tool_start({'name': 'web', 'command': 'npm run dev', 'log_pattern': r'ready in \d+ ms'})
+                print(r['ready'], r['readiness'])
+                """,
+            )
+        assertEquals("True printed 'ready in 312 ms'", result)
+    }
+
+    @Test
+    fun `the http check goes direct, never through a proxy, and takes a 404 as an answer`() {
+        val result =
+            run(
+                """
+                import os
+                os.environ['http_proxy'] = os.environ['HTTP_PROXY'] = 'http://127.0.0.1:9'
+                class Handler(http.server.BaseHTTPRequestHandler):
+                    def do_GET(self):
+                        self.send_response(404)
+                        self.end_headers()
+                    def log_message(self, *args):
+                        pass
+                httpd = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+                threading.Thread(target=httpd.serve_forever, daemon=True).start()
+                PORT = httpd.server_address[1]
+                def bridge(op, args):
+                    process = {'name': 'api', 'status': 'running', 'port': PORT}
+                    if op == 'list':
+                        return {'processes': [process]}
+                    if op == 'start':
+                        return dict(process, logCursor='1-0')
+                    return {'log': ''}
+                """,
+                """
+                r = m.tool_start({'name': 'api', 'command': 'x', 'port': PORT, 'wait_for': 'http', 'http_path': 'health'})
+                print(r['ready'], r['readiness'])
+                """,
+            )
+        assertEquals("True GET health answered 404", result)
+    }
+
+    @Test
+    fun `without a port or pattern a start returns once it has stayed up a moment`() {
+        val result =
+            run(
+                """
+                def bridge(op, args):
+                    process = {'name': 'w', 'status': 'running'}
+                    if op == 'list':
+                        return {'processes': [process]}
+                    if op == 'start':
+                        return dict(process, logCursor='1-0')
+                    return {'log': ''}
+                """,
+                """
+                r = m.tool_start({'name': 'w', 'command': 'npm run watch'})
+                print(r['ready'], r['readiness'].startswith('still running'))
+                """,
+            )
+        assertEquals("True True", result)
+    }
+
+    @Test
+    fun `port 0 asks for a free port and run_logs filters lines but keeps the cursor`() {
+        val result =
+            run(
+                """
+                seen = {}
+                def bridge(op, args):
+                    seen[op] = args
+                    if op == 'start':
+                        return {'name': 'w', 'status': 'running', 'port': args['port']}
+                    return {'name': 'w', 'status': 'running', 'log': 'ok\nERROR one\nok\nerror two\n', 'cursor': '1-40', 'more': False}
+                """,
+                """
+                r = m.tool_start({'name': 'w', 'command': 'x', 'port': 0, 'wait_for': 'none'})
+                print(1 <= r['port'] <= 65535)
+                text = m.tool_logs({'name': 'w', 'cursor': '1-0', 'filter': '(?i)error'})
+                header, output = text.split('\n--- output ---\n')
+                h = json.loads(header)
+                print(h['matchedLines'], h['cursor'], output.replace('\n', '|'), seen['logs']['cursor'])
+                """,
+            )
+        assertEquals("True\n2 1-40 ERROR one|error two 1-0", result)
+    }
+
+    @Test
+    fun `a refusal from the app is an error result, not a crash of the server`() {
+        val result =
+            run(
+                """
+                def bridge(op, args):
+                    raise m.ToolError('Port 5173 is already used by "web".')
+                """,
+                """
+                text, is_error = m.handle('run_start', {'name': 'x', 'command': 'y', 'port': 5173, 'wait_for': 'none'})
+                print(is_error, text)
+                print(m.handle('run_start', {'name': 'x'})[1], m.handle('nope', {})[1])
+                """,
+            )
+        assertEquals("True Port 5173 is already used by \"web\".\nTrue True", result)
+    }
+
+    @Test
+    fun `run_shell keeps the folder and variables, and brings them back after a timeout`() {
+        val result =
+            run(
+                SHELL_SETUP,
+                """
+                def header(text):
+                    return json.loads(text.split('\n--- output ---\n')[0])
+                def out(text):
+                    return text.split('\n--- output ---\n')[1]
+                folder = tempfile.mkdtemp()
+                m.tool_shell({'command': 'export FOO=bar', 'cwd': folder})
+                print(out(m.tool_shell({'command': 'printenv FOO; pwd'})) == 'bar\n' + folder)
+                slow = header(m.tool_shell({'command': 'sleep 30', 'timeout_s': 1}))
+                print(slow['timedOut'], slow['exitCode'], slow['seconds'] < 10)
+                again = m.tool_shell({'command': 'printenv FOO; pwd'})
+                print(out(again) == 'bar\n' + folder, 'new shell' in header(again)['note'])
+                print(header(m.tool_shell({'command': 'false'}))['exitCode'])
+                print(out(m.tool_shell({'command': 'printenv FOO || echo none', 'fresh': True})))
+                """,
+            )
+        assertEquals("True\nTrue None True\nTrue True\n1\nnone", result)
+    }
+
+    @Test
+    fun `run_shell keeps the start, the end and error lines, and saves all of it`() {
+        val result =
+            run(
+                SHELL_SETUP,
+                """
+                text = m.tool_shell({'command': "seq 1 3000 | sed 's/^/compiling /'; echo 'a.kt:3: error: unresolved reference' >&2; seq 3001 6000 | sed 's/^/compiling /'"})
+                head, body = text.split('\n--- output ---\n')
+                head = json.loads(head)
+                lines = body.split('\n')
+                print(lines[0], '|', lines[-1], '|', len(body) <= m.DEFAULT_SHELL_CHARS)
+                print('a.kt:3: error: unresolved reference' in lines, head['trimmed']['lines'], head['trimmed']['errorLinesShown'])
+                print(open(head['fullOutput']).read().count('\n'))
+                """,
+            )
+        assertEquals("compiling 1 | compiling 6000 | True\nTrue 6001 1\n6001", result)
+    }
+
+    @Test
+    fun `run_shell cleans colours and progress bars, folds repeats, and survives exit and syntax errors`() {
+        val result =
+            run(
+                SHELL_SETUP,
+                """
+                def out(text):
+                    return text.split('\n--- output ---\n')[1]
+                print(repr(out(m.tool_shell({'command': r"printf '\033[31mred\033[0m\n10%%\r50%%\rdone\nx\nx\nx\n'"}))))
+                print(m.tool_shell({'command': 'exit 7'}).startswith('{"seconds"'))
+                print(json.loads(m.tool_shell({'command': 'if then'}).split('\n')[0])['exitCode'] != 0)
+                print(out(m.tool_shell({'command': 'echo still here'})))
+                """,
+            )
+        assertEquals("'red\\ndone\\nx  [same line 3 times]'\nTrue\nTrue\nstill here", result)
+    }
+
+    private companion object {
+        /** A shell whose logs go to a temporary folder, and a bridge that must not be called. */
+        const val SHELL_SETUP = "import tempfile\nm.SHELL = m.Shell(tempfile.mkdtemp())\ndef bridge(op, args): raise AssertionError(op)"
+
+        val script: File =
+            listOf("src/main/assets/scripts/andcode-run-mcp.py", "app/src/main/assets/scripts/andcode-run-mcp.py")
+                .map(::File)
+                .first { it.isFile }
+
+        fun pythonStarts(): Boolean =
+            runCatching { ProcessBuilder("python3", "-c", "pass").start().waitFor(30, TimeUnit.SECONDS) }.getOrDefault(false)
+    }
+}
