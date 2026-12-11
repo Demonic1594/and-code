@@ -43,8 +43,7 @@ Update this file in the same PR that starts, finishes or drops an item.
 ## Later ideas (not planned)
 
 - Codex's usage figure and compact action, read from its app-server (harness plan, item 6).
-- From the landscape doc: saved prompts kept as files in the
-  repository, best-of-N attempts, E2E relay pairing and spec-driven templates.
+- From the landscape doc: best-of-N attempts, E2E relay pairing and spec-driven templates.
 - Worktrees for chats on a remote OpenCode server, through OpenCode's own worktree API (the app has
   no shell there to run git with).
 - Extend "approve from notification" beyond the cases it covers today.

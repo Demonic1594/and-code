@@ -1629,6 +1629,17 @@
     <string name="saved_prompts_name_invalid">استخدم الأحرف والأرقام و- أو _</string>
     <string name="saved_prompts_name_taken">%1$s مستخدم بالفعل</string>
     <string name="saved_prompts_text_label">الموجّه</string>
+    <string name="slash_saved_from_project">المشروع · %1$s</string>
+    <string name="saved_prompts_project_header">في %1$s</string>
+    <string name="saved_prompts_project_caption">ملفات في %1$s في هذا المشروع. تُحفظ في المستودع مع الكود، لذا نفّذ commit لمشاركتها.</string>
+    <string name="saved_prompts_project_empty">لا توجد مطالبات محفوظة في هذا المشروع بعد. انسخ إحدى مطالباتك إليه لمشاركتها.</string>
+    <string name="saved_prompts_device_header">على هذا الجهاز</string>
+    <string name="saved_prompts_open_file">فتح %1$s</string>
+    <string name="saved_prompts_copy_to_project">نسخ إلى المشروع</string>
+    <string name="saved_prompts_copied">تم النسخ إلى %1$s. نفّذ commit لمشاركته.</string>
+    <string name="saved_prompts_copy_exists">%1$s موجود بالفعل في هذا المشروع.</string>
+    <string name="saved_prompts_copy_failed">تعذّر إنشاء %1$s في هذا المشروع.</string>
+    <string name="saved_prompts_no_project">افتح مشروعًا في محادثة على هذا الهاتف أولًا: مطالباته محفوظة في مجلده.</string>
     <string name="chat_menu_more">المزيد من الخيارات</string>
     <string name="chat_menu_share">مشاركة المحادثة</string>
     <string name="chat_menu_copy_markdown">نسخ بتنسيق Markdown</string>
