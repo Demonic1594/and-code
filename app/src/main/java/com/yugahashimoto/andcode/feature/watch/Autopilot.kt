@@ -25,6 +25,27 @@ enum class AutopilotState {
     val isFinal: Boolean get() = this == GREEN || this == BLOCKED || this == STOPPED
 }
 
+/** Why a run needs the user, so the notification can say it in the app's language; [AutopilotRun.note] stays English for the agent. */
+enum class AutopilotBlock {
+    /** The agent reported that it cannot go on without the user. */
+    AGENT,
+
+    /** The checks still failed after every fix the run allowed. */
+    OUT_OF_FIXES,
+
+    /** The run's time limit passed. */
+    OUT_OF_TIME,
+
+    /** AndCode could no longer check the pull request. */
+    CHECKS_LOST,
+
+    /** The agent ended its turn, or went silent, without pushing a fix. */
+    NO_FIX,
+
+    /** The chat could not be reached to start a fix. */
+    CHAT_UNREACHABLE,
+}
+
 /**
  * One pull request an agent is carrying to green in the background (the `autopilot_*` tools).
  *
@@ -58,6 +79,8 @@ data class AutopilotRun(
     val nudged: Boolean = false,
     /** Why the run ended, for the user and `autopilot_status`. */
     val note: String? = null,
+    /** Why a [AutopilotState.BLOCKED] run needs the user. */
+    val block: AutopilotBlock? = null,
     val updatedAtMillis: Long = createdAtMillis,
 ) {
     val label: String get() = "PR #$number in $repo"
@@ -83,6 +106,7 @@ data class AutopilotRun(
             .put("fixSentAt", fixSentAtMillis ?: JSONObject.NULL)
             .put("nudged", nudged)
             .put("note", note ?: JSONObject.NULL)
+            .put("block", block?.name ?: JSONObject.NULL)
             .put("updatedAt", updatedAtMillis)
 
     /** The view an agent gets. */
@@ -122,6 +146,7 @@ data class AutopilotRun(
                 fixSentAtMillis = json.longOrNull("fixSentAt"),
                 nudged = json.optBoolean("nudged", false),
                 note = json.stringOrNull("note"),
+                block = json.stringOrNull("block")?.let { name -> AutopilotBlock.entries.firstOrNull { it.name == name } },
                 updatedAtMillis = json.optLong("updatedAt"),
             )
         }

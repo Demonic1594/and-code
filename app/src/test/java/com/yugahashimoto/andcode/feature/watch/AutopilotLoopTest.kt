@@ -125,6 +125,7 @@ class AutopilotLoopTest {
         val blocked = run(id)
         assertEquals(AutopilotState.BLOCKED, blocked.state)
         assertTrue(blocked.note!!.startsWith("Checks still fail after 1 of 1 fixes."))
+        assertEquals(AutopilotBlock.OUT_OF_FIXES, blocked.block)
         assertEquals(1, sent.size)
         assertEquals(listOf(AutopilotState.BLOCKED), notified.map(AutopilotRun::state))
     }
@@ -208,6 +209,7 @@ class AutopilotLoopTest {
         assertTrue(loop.onSessionIdle(chat.sessionId))
         assertEquals(AutopilotState.BLOCKED, run(id).state)
         assertTrue(run(id).note!!.startsWith("The agent ended its turn without pushing a fix."))
+        assertEquals(AutopilotBlock.NO_FIX, run(id).block)
         assertFalse("an ended run no longer mutes the chat", loop.onSessionIdle(chat.sessionId))
     }
 
@@ -244,6 +246,7 @@ class AutopilotLoopTest {
 
         loop.report(id, "blocked", "Needs the API_KEY secret\nin the repo settings")
         assertEquals("The agent is stuck: Needs the API_KEY secret in the repo settings", run(id).note)
+        assertEquals(AutopilotBlock.AGENT, run(id).block)
         assertEquals(WatchStatus.CANCELLED, checksWatch(id).status)
         assertTrue(runCatching { loop.report(id, "stop", null) }.exceptionOrNull() is IllegalArgumentException)
     }

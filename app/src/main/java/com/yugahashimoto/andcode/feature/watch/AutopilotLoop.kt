@@ -99,7 +99,7 @@ class AutopilotLoop(
             }
             "blocked" -> {
                 requireNotNull(cleanNote) { "note is required with blocked: say what the user has to do" }
-                finish(run.id, AutopilotState.BLOCKED, "The agent is stuck: $cleanNote", notify = true)
+                finish(run.id, AutopilotState.BLOCKED, "The agent is stuck: $cleanNote", notify = true, block = AutopilotBlock.AGENT)
             }
             "stop" -> finish(run.id, AutopilotState.STOPPED, cleanNote ?: "Stopped by the agent", notify = false)
             else -> throw IllegalArgumentException("status must be one of: pushed, rerun, blocked, stop")
@@ -137,6 +137,7 @@ class AutopilotLoop(
                     AutopilotState.BLOCKED,
                     "The agent ended its turn without pushing a fix. ${it.lastEvent.orEmpty()}".trim(),
                     notify = true,
+                    block = AutopilotBlock.NO_FIX,
                     expect = { stored -> stored.state == AutopilotState.FIXING && stored.fixSentAtMillis == it.fixSentAtMillis },
                 )
             }
@@ -154,7 +155,7 @@ class AutopilotLoop(
         val now = clock()
         val watch = run.watchId?.let(watches::get)
         if (watch == null) {
-            finish(run.id, AutopilotState.BLOCKED, "AndCode lost track of the checks for ${run.label}", notify = true)
+            block(run, AutopilotBlock.CHECKS_LOST, "AndCode lost track of the checks for ${run.label}.")
             return
         }
         val event = watch.event
@@ -162,11 +163,18 @@ class AutopilotLoop(
             WatchStatus.ACTIVE ->
                 if (now >= run.deadlineMillis) {
                     cancelWatch(watch.id)
-                    block(run, "Ran out of time waiting for checks on ${run.label}.", watch.lastNote)
+                    block(run, AutopilotBlock.OUT_OF_TIME, "Ran out of time waiting for checks on ${run.label}.", watch.lastNote)
                 }
             WatchStatus.CANCELLED -> finish(run.id, AutopilotState.STOPPED, "Its checks watch was cancelled", notify = false)
             WatchStatus.EXPIRED, WatchStatus.FAILED ->
-                finish(run.id, AutopilotState.BLOCKED, event?.summary ?: "Stopped watching ${run.label}", notify = true, url = event?.url)
+                finish(
+                    run.id,
+                    AutopilotState.BLOCKED,
+                    event?.summary ?: "Stopped watching ${run.label}",
+                    notify = true,
+                    url = event?.url,
+                    block = AutopilotBlock.CHECKS_LOST,
+                )
             WatchStatus.FIRED -> fired(run, watch, event)
         }
     }
@@ -184,7 +192,14 @@ class AutopilotLoop(
             else ->
                 if (run.fixes >= run.maxFixes) {
                     val tried = if (run.maxFixes == 0) "no fixes were allowed" else "after ${run.fixes} of ${run.maxFixes} fixes"
-                    finish(run.id, AutopilotState.BLOCKED, "Checks still fail $tried. $summary", notify = true, url = event?.url)
+                    finish(
+                        run.id,
+                        AutopilotState.BLOCKED,
+                        "Checks still fail $tried. $summary",
+                        notify = true,
+                        url = event?.url,
+                        block = AutopilotBlock.OUT_OF_FIXES,
+                    )
                 } else {
                     transition(run.id, { it.state == AutopilotState.WAITING && it.watchId == watch.id }) {
                         it.copy(
@@ -206,12 +221,12 @@ class AutopilotLoop(
         val sentAt = run.fixSentAtMillis
         if (sentAt != null) {
             if (now - sentAt > REPORT_TIMEOUT_MILLIS || now >= run.deadlineMillis) {
-                finish(run.id, AutopilotState.BLOCKED, "The agent did not report back on its fix for ${run.label}", notify = true)
+                block(run, AutopilotBlock.NO_FIX, "The agent did not report back on its fix for ${run.label}.")
             }
             return
         }
         if (now >= run.deadlineMillis) {
-            block(run, "Ran out of time before the fix for ${run.label} could start.", run.lastEvent)
+            block(run, AutopilotBlock.OUT_OF_TIME, "Ran out of time before the fix for ${run.label} could start.", run.lastEvent)
             return
         }
         val attempt = run.fixes + 1
@@ -230,11 +245,11 @@ class AutopilotLoop(
                 transition(run.id, { it.state == AutopilotState.FIXING && it.fixSentAtMillis == null }) {
                     it.copy(fixes = attempt, fixSentAtMillis = clock())
                 }
-            WakeResult.GONE -> block(run, "The chat for ${run.label} is gone, so no fix could start.")
+            WakeResult.GONE -> block(run, AutopilotBlock.CHAT_UNREACHABLE, "The chat for ${run.label} is gone, so no fix could start.")
             WakeResult.BUSY ->
                 when {
                     now - dueAt > WAKE_GIVE_UP_MILLIS ->
-                        block(run, "Could not reach the chat to fix ${run.label}.", run.lastEvent)
+                        block(run, AutopilotBlock.CHAT_UNREACHABLE, "Could not reach the chat to fix ${run.label}.", run.lastEvent)
                     !run.nudged && now - dueAt > NUDGE_AFTER_MILLIS -> {
                         // Usually the phone restarted or Android stopped the runtime: opening AndCode starts it again.
                         val nudged = transition(run.id, { it.state == AutopilotState.FIXING && !it.nudged }) { it.copy(nudged = true) }
@@ -302,9 +317,10 @@ class AutopilotLoop(
     /** Ends [run] as needing the user, with [reason] and what the last check said. */
     private fun block(
         run: AutopilotRun,
+        kind: AutopilotBlock,
         reason: String,
         detail: String? = null,
-    ) = finish(run.id, AutopilotState.BLOCKED, listOfNotNull(reason, detail).joinToString(" "), notify = true)
+    ) = finish(run.id, AutopilotState.BLOCKED, listOfNotNull(reason, detail).joinToString(" "), notify = true, block = kind)
 
     private fun finish(
         id: String,
@@ -312,12 +328,13 @@ class AutopilotLoop(
         note: String,
         notify: Boolean,
         url: String? = null,
+        block: AutopilotBlock? = null,
         expect: (AutopilotRun) -> Boolean = { !it.state.isFinal },
     ) {
         val ended =
             transition(id, expect) { run ->
                 run.watchId?.let(::cancelWatch)
-                run.copy(state = state, note = note.take(MAX_NOTE), lastUrl = url ?: run.lastUrl)
+                run.copy(state = state, note = note.take(MAX_NOTE), block = block, lastUrl = url ?: run.lastUrl)
             }
         if (ended != null && notify) notifier.notify(ended)
     }
