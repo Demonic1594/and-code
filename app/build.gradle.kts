@@ -207,7 +207,9 @@ android {
         // app/src/debug/google-services.json keeps the google-services plugin happy for that
         // package name. See docs/FORK.md before changing either.
         debug {
-            buildConfigField("int", "LOCAL_RUNTIME_PORT_OFFSET", "1")
+            // Experimental branch only: the debug build installs as forkApplicationId + ".debug" and
+            // uses its own runtime port, so it sits beside the fork's normal install.
+            buildConfigField("int", "LOCAL_RUNTIME_PORT_OFFSET", "2")
         }
         release {
             if (isLhRelease) {
@@ -287,7 +289,10 @@ android {
 // A build type cannot set a whole package ID, only a suffix, so the fork's ID is set per variant.
 androidComponents {
     onVariants { variant ->
-        if (variant.buildType == "debug" || (isLhRelease && variant.buildType == "release")) {
+        if (variant.buildType == "debug") {
+            // Experimental branch only: see the debug build type above.
+            variant.applicationId.set("$forkApplicationId.debug")
+        } else if (isLhRelease && variant.buildType == "release") {
             variant.applicationId.set(forkApplicationId)
         }
     }
