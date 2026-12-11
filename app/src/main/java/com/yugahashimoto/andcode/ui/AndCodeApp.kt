@@ -360,6 +360,8 @@ fun AndCodeApp(
                         initialCodexFastMode = app.settings.codexFastMode,
                         onClaudeUltracodeChanged = app.preferences::setClaudeUltracode,
                         initialClaudeUltracode = app.settings.claudeUltracode,
+                        onThinkingLevelChanged = app.preferences::setThinkingLevel,
+                        initialThinkingLevels = app.preferences.state.value.thinkingLevelsByModel,
                         initialSendBehavior = app.preferences.state.value.sendBehavior,
                         // Read live: a history load can finish before the runtime's catalogue has
                         // settled, and null then means "cannot confirm ownership, leave it alone".

@@ -48,7 +48,6 @@ Update this file in the same PR that starts, finishes or drops an item.
 - Worktrees for chats on a remote OpenCode server, through OpenCode's own worktree API (the app has
   no shell there to run git with).
 - Extend "approve from notification" beyond the cases it covers today.
-- A per-model memory of the thinking level.
 - Side questions (`/btw`) for OpenCode. It has no fork that leaves nothing behind: a forked session
   shows in the chat list until it is deleted.
 - Device-side test runs for the Git and chat fixes, so they stop depending on a manual check.
@@ -85,6 +84,7 @@ Update this file in the same PR that starts, finishes or drops an item.
 - v1.2.29 (#106); signed release setup for 1.2.30 (#107 to #109); upstream syncs (#38, #52, #119,
   #141, #144, #150, #151).
 - WebView renderer crashes recovered in the artifact preview and the Guest Browser (#138).
+- The thinking level remembered per model (#185).
 - Worktree per chat for agents on this device.
 - Side questions (`/btw`) for Claude Code (#154) and Codex (#155).
 - `ChatViewModel.kt` split into its pieces with no change in behaviour, from 3,985 lines to 1,719

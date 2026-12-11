@@ -157,6 +157,10 @@ class ChatViewModel(
     private val onClaudeUltracodeChanged: (Boolean) -> Unit = {},
     /** The user's saved Claude Code ultracode choice, read when the ViewModel starts. */
     private val initialClaudeUltracode: Boolean = false,
+    /** Persists the thinking level picked for a model (null = back to that model's default). */
+    private val onThinkingLevelChanged: (providerId: String, modelId: String, level: String?) -> Unit = { _, _, _ -> },
+    /** The user's saved thinking level per model (`provider/model` -> level), read when the ViewModel starts. */
+    private val initialThinkingLevels: Map<String, String> = emptyMap(),
     /**
      * The current price catalog, for the ⋮ usage row's "≈ at list prices" line on turns the
      * runtime priced at nothing. Absent in tests; the app passes the repository's live value.
@@ -239,7 +243,25 @@ class ChatViewModel(
         ChatQuestions(backend, viewModelScope, _uiState, onQuestionResolved, questionAnswerRequiredMessage, questionFailedMessage)
 
     private val modelSelection =
-        ModelSelection(_uiState, onCodexFastModeChanged, initialCodexFastMode, onClaudeUltracodeChanged, initialClaudeUltracode)
+        ModelSelection(
+            uiState = _uiState,
+            onCodexFastModeChanged = onCodexFastModeChanged,
+            initialCodexFastMode = initialCodexFastMode,
+            onClaudeUltracodeChanged = onClaudeUltracodeChanged,
+            initialClaudeUltracode = initialClaudeUltracode,
+            onThinkingLevelChanged = onThinkingLevelChanged,
+            initialThinkingLevels = initialThinkingLevels,
+            offeredThinkingLevels = { providerId, modelId ->
+                runtimeCatalogue()
+                    ?.providers
+                    ?.all
+                    ?.firstOrNull { it.id == providerId }
+                    ?.models
+                    ?.get(modelId)
+                    ?.variants
+                    ?.keys
+            },
+        )
 
     private val subagentView =
         ChatSubagentView(
@@ -631,9 +653,8 @@ class ChatViewModel(
         draftRepo?.clear(sessionId)
     }
 
-    fun selectVariant(variant: String?) {
-        _uiState.update { it.copy(selectedVariant = variant) }
-    }
+    /** Selects the thinking level for the next prompt and remembers it for the selected model. */
+    fun selectVariant(variant: String?) = modelSelection.selectThinkingLevel(variant)
 
     fun addAttachment(attachment: PromptAttachment) {
         _uiState.update { it.copy(attachments = it.attachments + attachment) }
@@ -758,6 +779,9 @@ class ChatViewModel(
      * a catalogue that belongs to this runtime and is not refreshing proves a model is gone.
      */
     fun revalidateModelSelection() {
+        // Runs whenever the catalogue changes or a transcript picks the chat's model: either can be
+        // what finally confirms the model still offers the level remembered for it.
+        modelSelection.restoreThinkingLevel()
         val state = _uiState.value
         val catalogue = runtimeCatalogue() ?: return
         val corrected =
