@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.startup.AppInitializer
 import com.yugahashimoto.andcode.core.api.GitHubApiClient
+import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.diagnostics.AnalyticsReporter
 import com.yugahashimoto.andcode.core.diagnostics.CrashLog
 import com.yugahashimoto.andcode.core.diagnostics.CrashReporter
@@ -28,8 +29,8 @@ import com.yugahashimoto.andcode.data.connection.SecureSettingsRepository
 import com.yugahashimoto.andcode.data.repository.AgentCatalogCache
 import com.yugahashimoto.andcode.data.repository.AndroidRuntimeActivityMessages
 import com.yugahashimoto.andcode.data.repository.AndroidRuntimeCatalogMessages
+import com.yugahashimoto.andcode.data.repository.ChatFolder
 import com.yugahashimoto.andcode.data.repository.ChatLifecycleRepository
-import com.yugahashimoto.andcode.data.repository.LocalChatFolder
 import com.yugahashimoto.andcode.data.repository.MessageSearchRepository
 import com.yugahashimoto.andcode.data.repository.PriceCatalogRepository
 import com.yugahashimoto.andcode.data.repository.ProviderCatalogCache
@@ -69,10 +70,12 @@ import com.yugahashimoto.andcode.feature.watch.ChatWaker
 import com.yugahashimoto.andcode.feature.watch.WatchedProcess
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktrees
+import com.yugahashimoto.andcode.feature.workspace.ServerChatWorktrees
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.LocalRuntimeStatus
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
+import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionManager
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
 import com.yugahashimoto.andcode.runtime.local.AgentMcpConfig
@@ -1162,16 +1165,26 @@ class AndCodeApplication : Application() {
      * with work in it stays, for the user to keep or throw away, and so does one another chat of the
      * same runtime still uses (ChatWorktrees.removeUnlessShared). That runtime is asked now rather
      * than the cached chat lists read: those still hold chats deleted a moment ago, while a chat
-     * waiting out its Undo is still on the runtime, so its folder stays.
+     * waiting out its Undo is still on the runtime, so its folder stays. A worktree a remote
+     * OpenCode server made goes the same way, through that server (ServerChatWorktrees).
      */
     private fun removeChatWorktree(
         sessionId: String,
-        folder: LocalChatFolder,
+        folder: ChatFolder,
     ) {
-        if (ChatWorktreePaths.projectOf(folder.directory) == null) return
-        applicationScope.launch {
-            chatWorktrees.removeUnlessShared(sessionId, folder.directory) {
-                folder.owner.listSessions() + folder.owner.listArchivedSessions()
+        val chatsOfOwner: suspend () -> List<OpenCodeSession> = {
+            folder.owner.listSessions() + folder.owner.listArchivedSessions()
+        }
+        when (folder.owner.type) {
+            RuntimeType.LOCAL -> {
+                if (ChatWorktreePaths.layoutProjectOf(folder.directory) == null) return
+                applicationScope.launch { chatWorktrees.removeUnlessShared(sessionId, folder.directory, chatsOfOwner) }
+            }
+            RuntimeType.REMOTE -> {
+                if (ChatWorktreePaths.serverProjectOf(folder.directory) == null) return
+                applicationScope.launch {
+                    ServerChatWorktrees(folder.owner).removeUnlessShared(sessionId, folder.directory, chatsOfOwner)
+                }
             }
         }
     }

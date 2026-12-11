@@ -792,6 +792,7 @@ class LocalRuntimeInstaller(
             "andcode-settings-mcp.py" to "andcode-settings-mcp.py",
             "andcode-android-mcp.py" to "andcode-android-mcp.py",
             "andcode-files-mcp.py" to "andcode-files-mcp.py",
+            "andcode-files-graph.py" to "andcode-files-graph.py",
             "andcode-watch-mcp.py" to "andcode-watch-mcp.py",
         ).forEach {
                 (assetName, scriptName) ->
@@ -828,11 +829,13 @@ class LocalRuntimeInstaller(
         private const val ANDROID_MCP_NAME = "and-code-android"
         private const val ANDROID_MCP_BIN = "/usr/local/bin/andcode-android-mcp.py"
         private const val ANDROID_MCP_TIMEOUT_MILLIS = 120000
-        private const val FILES_MCP_NAME = "and-code-files"
-        private const val FILES_MCP_BIN = "/usr/local/bin/andcode-files-mcp.py"
+
+        // Internal: Codex gets the same server through CodexMcp's command-line overrides.
+        internal const val FILES_MCP_NAME = "and-code-files"
+        internal const val FILES_MCP_BIN = "/usr/local/bin/andcode-files-mcp.py"
 
         // Above the server's own 90 s limit on a search, so a slow one reports instead of being killed.
-        private const val FILES_MCP_TIMEOUT_MILLIS = 120000
+        internal const val FILES_MCP_TIMEOUT_MILLIS = 120000
 
         private const val WATCH_MCP_NAME = "and-code-watch"
         private const val WATCH_MCP_BIN = "/usr/local/bin/andcode-watch-mcp.py"

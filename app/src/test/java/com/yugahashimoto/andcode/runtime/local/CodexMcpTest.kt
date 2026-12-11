@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.runtime.local
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -87,5 +88,67 @@ class CodexMcpTest {
     @Test
     fun `remove quotes a name containing a single quote`() {
         assertEquals("/usr/local/bin/codex mcp remove 'it'\\''s' 2>&1", CodexMcp.removeScript("it's"))
+    }
+
+    @Test
+    fun `the shared file tools are registered as command-line overrides`() {
+        assertEquals(
+            listOf(
+                "mcp_servers.and-code-files.command=\"/usr/local/bin/andcode-files-mcp.py\"",
+                "mcp_servers.and-code-files.startup_timeout_sec=30",
+                "mcp_servers.and-code-files.tool_timeout_sec=120",
+            ),
+            CodexMcp.BUILT_IN_OVERRIDES,
+        )
+        assertEquals(setOf("and-code-files"), CodexMcp.BUILT_IN)
+        // The same server, script and timeout every other agent gets from the installer.
+        assertTrue(LocalRuntimeInstaller.FILES_MCP_NAME in AgentMcpConfig.BUILT_IN)
+    }
+
+    @Test
+    fun `every override is a -c pair`() {
+        val arguments = CodexMcp.builtInConfigArguments()
+
+        assertEquals(CodexMcp.BUILT_IN_OVERRIDES.size * 2, arguments.size)
+        arguments.chunked(2).forEach { (flag, value) ->
+            assertEquals("-c", flag)
+            assertTrue(value, value.startsWith("mcp_servers.and-code-files."))
+        }
+    }
+
+    @Test
+    fun `listing passes the built-in overrides so the screen shows the file tools`() {
+        assertEquals(
+            "/usr/local/bin/codex " +
+                "'-c' 'mcp_servers.and-code-files.command=\"/usr/local/bin/andcode-files-mcp.py\"' " +
+                "'-c' 'mcp_servers.and-code-files.startup_timeout_sec=30' " +
+                "'-c' 'mcp_servers.and-code-files.tool_timeout_sec=120' " +
+                "mcp list --json 2>/dev/null",
+            CodexMcp.LIST_SCRIPT,
+        )
+    }
+
+    @Test
+    fun `the built-in server parses like any stdio server`() {
+        val server =
+            CodexMcp.parseList(
+                """[{"name":"and-code-files","enabled":true,"disabled_reason":null,
+                    "transport":{"type":"stdio","command":"/usr/local/bin/andcode-files-mcp.py","args":[],
+                                 "env":null,"env_vars":[],"cwd":null},
+                    "startup_timeout_sec":30.0,"tool_timeout_sec":120.0,"auth_status":"unsupported"}]""",
+            ).single()
+
+        assertEquals("and-code-files", server.name)
+        assertEquals("local", server.type)
+        assertEquals("/usr/local/bin/andcode-files-mcp.py", server.command)
+        assertEquals("enabled", server.status)
+    }
+
+    @Test
+    fun `a built-in server cannot be removed or replaced`() {
+        val removal = assertThrows(IllegalArgumentException::class.java) { CodexMcp.removeScript("and-code-files") }
+        assertEquals("and-code-files is a built-in AndCode server and cannot be removed", removal.message)
+        assertThrows(IllegalArgumentException::class.java) { CodexMcp.addScript(" and-code-files ", null, "npx x") }
+        assertThrows(IllegalArgumentException::class.java) { CodexMcp.addScript("and-code-files", "https://example.com/mcp", null) }
     }
 }

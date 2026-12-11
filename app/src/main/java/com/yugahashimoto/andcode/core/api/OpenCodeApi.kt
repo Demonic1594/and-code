@@ -90,6 +90,30 @@ interface OpenCodeApi {
 
     suspend fun pathInfo(directory: String? = null): OpenCodePathInfo
 
+    /**
+     * Makes a git worktree of the project [directory] is in, on a new branch, through the server's
+     * own worktree API: AndCode has no shell on a remote server to run git with. The server picks
+     * the folder and runs the project's start command there. [name] names the worktree where the
+     * server takes a name. Throws [UnsupportedOperationException] where the server has no such API.
+     */
+    suspend fun createWorktree(
+        directory: String,
+        name: String,
+    ): OpenCodeWorktree = throw UnsupportedOperationException("worktrees")
+
+    /**
+     * Removes [worktree], a worktree of the project [directory] is in, as [createWorktree] made it.
+     * The V1 server deletes its branch too, merged or not, so callers check first that nothing
+     * would be lost.
+     */
+    suspend fun removeWorktree(
+        directory: String,
+        worktree: String,
+    ): Unit = throw UnsupportedOperationException("worktree removal")
+
+    /** The worktree folders the server keeps for [project]: those V1 lists with the project by default. */
+    suspend fun worktrees(project: OpenCodeProject): List<String> = project.sandboxes
+
     suspend fun files(
         directory: String,
         path: String,

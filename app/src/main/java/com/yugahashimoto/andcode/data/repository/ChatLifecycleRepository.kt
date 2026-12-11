@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.data.repository
 
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
+import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
@@ -36,10 +37,11 @@ data class ChatActionResult(
 )
 
 /**
- * The folder a deleted chat worked in on this device, and the runtime that owned the chat, for what
- * the app made there and may have to clean up (the chat's own worktree).
+ * The folder a deleted chat worked in, and the runtime that owned the chat, for what the app made
+ * there and may have to clean up (the chat's own worktree): on this device, or a worktree the app
+ * had a remote OpenCode server make.
  */
-data class LocalChatFolder(
+data class ChatFolder(
     val directory: String,
     val owner: RuntimeTarget,
 )
@@ -69,8 +71,11 @@ class ChatLifecycleRepository(
     private val targets: () -> List<RuntimeTarget>,
     private val ownerOf: (String) -> String?,
     private val scope: CoroutineScope,
-    /** Given each deleted chat and, for one on this device, its folder and runtime; must not block. */
-    private val forgetLocally: (sessionId: String, folder: LocalChatFolder?) -> Unit,
+    /**
+     * Given each deleted chat and, for one whose folder the app may have made (see
+     * [cleanableFolder]), its folder and runtime; must not block.
+     */
+    private val forgetLocally: (sessionId: String, folder: ChatFolder?) -> Unit,
     private val onRestored: (String) -> Unit = {},
     private val onArchived: (String) -> Unit = {},
     private val onChatsChanged: () -> Unit = {},
@@ -137,25 +142,30 @@ class ChatLifecycleRepository(
         chats: Map<String, String?>,
         folders: Map<String, String?> = emptyMap(),
     ): ChatActionResult {
-        val localFolders = chats.mapValues { (id, runtimeId) -> folderOnThisDevice(id, runtimeId, folders[id]) }
+        val cleanable = chats.mapValues { (id, runtimeId) -> cleanableFolder(id, runtimeId, folders[id]) }
         val result = runOnOwners(chats) { target, id -> target.deleteSession(id) }
-        result.succeeded.forEach { id -> forgetLocally(id, localFolders[id]) }
+        result.succeeded.forEach { id -> forgetLocally(id, cleanable[id]) }
         return report(ChatAction.DELETE, result)
     }
 
     /**
-     * Only a chat on this device can have a folder the app made: a remote server's paths name
-     * folders on that machine, which a cleanup here must never mistake for its own.
+     * The folder of a chat the app may have made something in: any folder of a chat on this device,
+     * and on a remote server only a worktree the server reported making
+     * ([ChatWorktreePaths.serverProjectOf]). Any other remote path names a folder on that machine,
+     * which a cleanup must never mistake for one of this device's.
      */
-    private fun folderOnThisDevice(
+    private fun cleanableFolder(
         sessionId: String,
         runtimeId: String?,
         known: String?,
-    ): LocalChatFolder? {
+    ): ChatFolder? {
         val ownerId = runtimeId ?: ownerOf(sessionId)
-        val owner = targets().firstOrNull { it.id == ownerId && it.type == RuntimeType.LOCAL } ?: return null
+        val owner = targets().firstOrNull { it.id == ownerId } ?: return null
         val directory = (known ?: directoryOf(sessionId))?.takeIf(String::isNotBlank) ?: return null
-        return LocalChatFolder(directory, owner)
+        return when (owner.type) {
+            RuntimeType.LOCAL -> ChatFolder(directory, owner)
+            RuntimeType.REMOTE -> ChatWorktreePaths.serverProjectOf(directory)?.let { ChatFolder(directory, owner) }
+        }
     }
 
     suspend fun archive(chats: Map<String, String?>): ChatActionResult {

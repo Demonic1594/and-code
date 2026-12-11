@@ -90,6 +90,10 @@
     <string name="notification_approval_title">অনুমোদনের প্রয়োজন</string>
     <string name="notification_question_title">উত্তরের প্রয়োজন</string>
     <string name="notification_question_body">এজেন্ট একটি প্রশ্ন করছে</string>
+    <string name="notification_question_answer">উত্তর</string>
+    <string name="notification_question_answer_hint">আপনার উত্তর টাইপ করুন</string>
+    <string name="notification_question_answer_failed">আপনার উত্তর পাঠাতে পারিনি। আবার চেষ্টা করুন অথবা চ্যাট খুলুন।</string>
+    <string name="notification_question_answer_not_option">বিকল্পগুলির একটি নির্বাচন করুন, অথবা তার নম্বর টাইপ করুন।</string>
     <string name="notification_complete_title">রান শেষ হয়েছে</string>
     <string name="notification_complete_body">চ্যাট %1$s নিষ্ক্রিয় আছে</string>
     <string name="permission_chat_confirmation">এই চ্যাটটি আপনার অনুমোদনের জন্য অপেক্ষা করছে। এজেন্ট কী করতে পারে তা বেছে নিন:</string>
@@ -2042,6 +2046,7 @@
     <string name="run_settings_ultracode_description">Claude কাজটি পরিকল্পনা করে এবং একাধিক এজেন্টের মাধ্যমে পরিচালনা করে। এটি আরও বিস্তারিতভাবে কাজ করে, তবে ধীর এবং আপনার সীমা দ্রুত ব্যবহার করে। এটি আপনার পরবর্তী বার্তা থেকে প্রয়োগ হবে; পরবর্তী পাঠানো স্ল্যাশ কমান্ড বা স্কিল এখনও পূর্ববর্তী সেটিং ব্যবহার করবে।</string>
     <string name="run_settings_worktree">নিজের ওয়ার্কট্রি</string>
     <string name="run_settings_worktree_description">এই চ্যাটটি প্রজেক্টটির একটি অনুলিপি (andcode/…) নিজস্ব ব্রাঞ্চে শুরু করে, তাই এটি অন্য চ্যাটগুলো যে ফাইলগুলোতে কাজ করে সেগুলো কখনো স্পর্শ করে না। যদি চ্যাটে কোনো অনকমিট করা পরিবর্তন না থাকে, তাহলে চ্যাট মুছে ফেলার সময় সেই অনুলিপিটিও মুছে ফেলা হয়।</string>
+    <string name="run_settings_worktree_server_description">এই চ্যাটটি প্রজেক্টটির একটি অনুলিপিতে নিজস্ব ব্রাঞ্চে শুরু করে, যা OpenCode সার্ভার তৈরি করে এবং তার নাম ও অবস্থান ঠিক করে, তাই এটি অন্য চ্যাটগুলো যে ফাইলগুলোতে কাজ করে সেগুলো কখনো স্পর্শ করে না। যদি অনুলিপিতে কোনো অনকমিট করা বা মার্জ না করা পরিবর্তন না থাকে, তাহলে চ্যাট মুছে ফেলার সময় সেটিও মুছে ফেলা হয়।</string>
     <string name="chat_retry_attempt_of">স্বয়ংক্রিয়ভাবে পুনরায় চেষ্টা · %2$d এর মধ্যে %1$d তম চেষ্টা</string>
     <string name="chat_retry_reason_rate_limited">মডেল প্রদানকারী এই অ্যাকাউন্টে রেট লিমিট করছে।</string>
     <string name="chat_retry_reason_overloaded">মডেলটি অতিরিক্ত লোড হয়েছে।</string>

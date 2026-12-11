@@ -22,6 +22,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.OpenCodeSkill
 import com.yugahashimoto.andcode.core.api.OpenCodeTodo
 import com.yugahashimoto.andcode.core.api.OpenCodeVcsInfo
+import com.yugahashimoto.andcode.core.api.OpenCodeWorktree
 import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.core.api.ProviderAuthAuthorization
 import com.yugahashimoto.andcode.core.api.ProviderAuthMethod
@@ -127,6 +128,21 @@ interface OpenCodeBackend {
     suspend fun currentProject(directory: String? = null): OpenCodeProject = unsupported("current project")
 
     suspend fun pathInfo(directory: String? = null): OpenCodePathInfo = unsupported("path info")
+
+    /** See [com.yugahashimoto.andcode.core.api.OpenCodeApi.createWorktree]. */
+    suspend fun createWorktree(
+        directory: String,
+        name: String,
+    ): OpenCodeWorktree = unsupported("worktrees")
+
+    /** See [com.yugahashimoto.andcode.core.api.OpenCodeApi.removeWorktree]. */
+    suspend fun removeWorktree(
+        directory: String,
+        worktree: String,
+    ): Unit = unsupported("worktree removal")
+
+    /** See [com.yugahashimoto.andcode.core.api.OpenCodeApi.worktrees]. */
+    suspend fun listWorktrees(project: OpenCodeProject): List<String> = project.sandboxes
 
     suspend fun listFiles(
         directory: String,
