@@ -600,7 +600,7 @@ class LocalRuntimeInstaller(
                 "-lc",
                 "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " +
                     "/sbin/apk --cache-dir /var/cache/apk add ${packages.joinToString(" ")} && " +
-                    "/usr/sbin/update-ca-certificates",
+                    "/usr/sbin/update-ca-certificates" + GuestSearchTools.astGrepStep(packages),
             )
         val installLog =
             File(runtimeDirectory, "logs/tool-install.log").apply {
@@ -689,6 +689,7 @@ class LocalRuntimeInstaller(
                 runCatching { provisionScheduleMcp(rootfs) }
                 runCatching { provisionSettingsMcp(rootfs) }
                 runCatching { provisionAndroidMcp(rootfs) }
+                runCatching { provisionFilesMcp(rootfs) }
                 runCatching { provisionWatchMcp(rootfs) }
                 provisionClaudePermissionHook(rootfs)
             }
@@ -710,6 +711,7 @@ class LocalRuntimeInstaller(
         provisionScheduleMcp(rootfs)
         provisionSettingsMcp(rootfs)
         provisionAndroidMcp(rootfs)
+        provisionFilesMcp(rootfs)
         provisionWatchMcp(rootfs)
     }
 
@@ -724,6 +726,8 @@ class LocalRuntimeInstaller(
 
     private fun provisionAndroidMcp(rootfs: File) =
         provisionBuiltInMcp(rootfs, ANDROID_MCP_NAME, ANDROID_MCP_BIN, ANDROID_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionFilesMcp(rootfs: File) = provisionBuiltInMcp(rootfs, FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS)
 
     private fun provisionWatchMcp(rootfs: File) = provisionBuiltInMcp(rootfs, WATCH_MCP_NAME, WATCH_MCP_BIN, WATCH_MCP_TIMEOUT_MILLIS)
 
@@ -787,6 +791,7 @@ class LocalRuntimeInstaller(
             "andcode-run.py" to "andcode-run",
             "andcode-settings-mcp.py" to "andcode-settings-mcp.py",
             "andcode-android-mcp.py" to "andcode-android-mcp.py",
+            "andcode-files-mcp.py" to "andcode-files-mcp.py",
             "andcode-watch-mcp.py" to "andcode-watch-mcp.py",
         ).forEach {
                 (assetName, scriptName) ->
@@ -823,6 +828,12 @@ class LocalRuntimeInstaller(
         private const val ANDROID_MCP_NAME = "and-code-android"
         private const val ANDROID_MCP_BIN = "/usr/local/bin/andcode-android-mcp.py"
         private const val ANDROID_MCP_TIMEOUT_MILLIS = 120000
+        private const val FILES_MCP_NAME = "and-code-files"
+        private const val FILES_MCP_BIN = "/usr/local/bin/andcode-files-mcp.py"
+
+        // Above the server's own 90 s limit on a search, so a slow one reports instead of being killed.
+        private const val FILES_MCP_TIMEOUT_MILLIS = 120000
+
         private const val WATCH_MCP_NAME = "and-code-watch"
         private const val WATCH_MCP_BIN = "/usr/local/bin/andcode-watch-mcp.py"
 
@@ -839,6 +850,9 @@ class LocalRuntimeInstaller(
                 "jq",
                 "openssh-client",
                 "ripgrep",
+                // fd and universal-ctags back the and-code-files MCP server's file finding and symbol tools.
+                "fd",
+                "ctags",
                 "ca-certificates",
                 "libstdc++",
                 "android-tools",

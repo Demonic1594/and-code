@@ -35,6 +35,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -55,6 +56,11 @@ HIDDEN_OPEN_TIMEOUT = 20.0
 VISIBLE_OPEN_TIMEOUT = 20.0
 # Once the app has opened the Guest Browser on screen, how long browser_show waits for its page to be there.
 VISIBLE_READY_TIMEOUT = 5.0
+# How often the tools look at what the app wrote while they wait for it: a small file, read locally.
+STATE_POLL_S = 0.05
+# How long a tool that loads a page waits for it to finish loading before it answers.
+LOAD_TIMEOUT = 10.0
+LOAD_POLL_S = 0.1
 CLOSE_TIMEOUT = 5.0
 # Logged to the page console before each action; the app shows "An agent is controlling this page".
 AGENT_ACTIVITY_MARKER = "andcode:agent-control"
@@ -105,6 +111,8 @@ OFF_SCREEN_APP_LOCKED = (
 def _off_screen_note(state: dict) -> str:
     """Why the visible browser's page is off screen, by whether the user is in the app."""
     return OFF_SCREEN_APP_LOCKED if state.get("appOnScreen") else OFF_SCREEN
+
+
 HIDDEN_REOPEN = ' Call browser_show with mode "hidden" and a URL to open a new one.'
 HIDDEN_STARTING = "The hidden browser is still starting; retry in a moment."
 # Android ended the hidden page's renderer; the app tears it down and brings nothing back on its own.
@@ -186,7 +194,22 @@ def _owned_by_me(pid: str) -> bool:
         return False
 
 
+# The socket that answered last: the app keeps the same one while its process lives, so it is tried
+# before the search below, which on Android tries every process of the app in turn.
+_last_socket: str | None = None
+
+
 def _find_devtools_socket() -> str | None:
+    global _last_socket
+    if _last_socket is not None and _can_connect(_last_socket):
+        return _last_socket
+    found = _search_devtools_socket()
+    # Only this app's own socket is kept: another app's could otherwise stay ahead of it once it is there.
+    _last_socket = found if found is not None and _owned_by_me(found[len(DEVTOOLS_PREFIX):]) else None
+    return found
+
+
+def _search_devtools_socket() -> str | None:
     try:
         with open("/proc/net/unix", encoding="ascii", errors="replace") as fh:
             listed = socket_names_from_proc_net_unix(fh.read())
@@ -748,7 +771,7 @@ def _await_state(test, timeout: float) -> dict | None:
             return state
         if time.monotonic() >= deadline:
             return None
-        time.sleep(0.25)
+        time.sleep(STATE_POLL_S)
 
 
 def _await_answer(request_id: str, timeout: float) -> dict | None:
@@ -765,7 +788,7 @@ def _off_screen_page(state: dict | None, request_id: str) -> dict | None:
 
 
 def _await_load(target_id: str, timeout: float = 5.0) -> None:
-    """Waits a few seconds for the hidden page to leave the blank page it starts on."""
+    """Waits a few seconds for a page the app opened to leave the blank page it starts on, then for it to load."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -774,8 +797,100 @@ def _await_load(target_id: str, timeout: float = 5.0) -> None:
         except (OSError, ValueError, CdpError):
             return
         if any(page.get("id") == target_id and not _is_marker(page) for page in pages):
-            return
-        time.sleep(0.25)
+            break
+        time.sleep(LOAD_POLL_S)
+    else:
+        return
+    _await_page_load(target_id)
+
+
+# Where WebView shows a page that could not load (an unknown host, say) in place of the page asked for.
+ERROR_PAGE_PREFIX = "chrome-error://"
+# Marks the document a navigation leaves, which may report "complete" until the new one replaces it.
+MARK_DOCUMENT_JS = "window.__andcodeLeaving = %s"
+# "complete" once the document and its resources have loaded, whether it is still the marked one, and where it is.
+READY_JS = "[document.readyState, window.__andcodeLeaving === %s, location.href]"
+
+
+def mark_document(page: "_PageSession") -> str | None:
+    """Marks the page's document before a navigation away from it; None when it could not be marked."""
+    token = _new_request_id()
+    try:
+        _evaluate(page, MARK_DOCUMENT_JS % json.dumps(token))
+    except PageGone:
+        raise
+    except CdpError:
+        return None
+    return token
+
+
+def wait_for_load(
+    page: "_PageSession",
+    timeout: float,
+    leaving: str | None = None,
+    committed: Callable[[str], bool] | None = None,
+    same_document_url: str | None = None,
+) -> bool:
+    """Whether the page finished loading within [timeout] seconds.
+
+    [leaving] is the mark (mark_document) on the document being left: until another document replaces
+    it, the page has not loaded, unless it is a move within that same document to [same_document_url]
+    (a history entry, say). [committed], given the document's own address, says whether it is the one
+    the page is loading: until then the document reporting "complete" is still the one being left.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            ready = _evaluate(page, READY_JS % json.dumps(leaving))
+        except PageGone:
+            raise
+        except CdpError:
+            # Between documents there is no page context to ask: still loading.
+            ready = None
+        if isinstance(ready, list) and len(ready) == 3 and ready[0] == "complete":
+            left = leaving is None or not ready[1]
+            if left and (committed is None or committed(str(ready[2]))):
+                return True
+            if same_document_url is not None and ready[2] == same_document_url:
+                return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(LOAD_POLL_S)
+
+
+def _target_committed(target_id: str) -> Callable[[str], bool]:
+    """Whether a document of the page the app opened is the one it loads now, not the one it starts from.
+
+    The app answers once it has asked the page to load, and DevTools lists the address being loaded from
+    then on, while the page still holds the earlier document (its blank first page, or the page before).
+    The new document is there once its own address is the listed one (a redirect changes both), or the
+    page shows Chromium's error page instead.
+    """
+
+    def committed(href: str) -> bool:
+        if href.startswith(ERROR_PAGE_PREFIX):
+            return True
+        name = _find_devtools_socket()
+        if not name:
+            return False
+        listed = next((page for page in CdpSession(name).list_targets() if page.get("id") == target_id), None)
+        return listed is not None and not _is_marker(listed) and listed.get("url") == href
+
+    return committed
+
+
+def _await_page_load(target_id: str) -> None:
+    """Waits for the page the app opened to finish loading, quietly: the next tool says what is wrong."""
+    try:
+        page = _session().open_page_session()
+    except (OSError, ValueError, CdpError):
+        return
+    try:
+        wait_for_load(page, LOAD_TIMEOUT, committed=_target_committed(target_id))
+    except (OSError, ValueError, CdpError):
+        pass
+    finally:
+        page.close()
 
 
 def tool_show(args: dict) -> str:
@@ -1012,14 +1127,30 @@ def tool_status(args: dict) -> str:
 
 
 def tool_navigate(args: dict) -> str:
+    action = args.get("action")
+    if action is not None:
+        if args.get("url") is not None:
+            return "pass a url or an action, not both"
+        if action not in ("back", "forward", "reload"):
+            return BAD_ACTION
+        return _navigate_history(action)
     # The page runs inside the app: a file: or content: address could show the agent files the app
     # can read, and a javascript: one would run in whatever page is open.
     if not is_web_url(args.get("url")):
         return NOT_WEB_URL
+    url = args["url"].strip()
     page = _session().open_page_session()
     try:
-        page.call("Page.navigate", url=args["url"])
-        return f"navigated to {args['url']}"
+        leaving = mark_document(page)
+        result = page.call("Page.navigate", url=url)
+        if result.get("errorText"):
+            return f"could not open {url}: {result['errorText']}"
+        # A link to another part of the same page changes no document: nothing to wait for.
+        if not result.get("loaderId"):
+            return f"navigated to {url}"
+        if wait_for_load(page, LOAD_TIMEOUT, leaving=leaving):
+            return f"navigated to {url} (loaded)"
+        return f"navigated to {url}; it is still loading after {LOAD_TIMEOUT:g} s, so browser_read may see part of it"
     finally:
         page.close()
 
@@ -1093,6 +1224,289 @@ def tool_type(args: dict) -> str:
             return PASSWORD_REFUSED
         page.call("Input.insertText", text=args["text"])
         return "typed"
+    finally:
+        page.close()
+
+
+# The page's visible text, or one element's, with runs of blanks and blank lines folded.
+TEXT_JS = r"""(() => {
+  const ref = %s;
+  const root = ref === null ? document.body : document.querySelector('[data-andcode-ref="' + ref + '"]');
+  if (!root) return null;
+  const text = String(root.innerText || root.textContent || '')
+    .replace(/[ \t ]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return JSON.stringify({ url: location.href, title: document.title, text: text });
+})()"""
+TEXT_LIMIT = 6000
+TEXT_MAX = 20000
+BAD_OFFSET = "offset must be a whole number, 0 or more: the one browser_text gave for the next part"
+BAD_MAX_CHARS = "max_chars must be a whole number of characters"
+
+
+def _whole_number(raw: object, default: int, message: str) -> int:
+    if raw is None:
+        return default
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw != int(raw):
+        raise ValueError(message)
+    return int(raw)
+
+
+def tool_text(args: dict) -> str:
+    ref = args.get("ref")
+    ref_js = "null" if ref is None else str(_handle(ref))
+    offset = _whole_number(args.get("offset"), 0, BAD_OFFSET)
+    if offset < 0:
+        return BAD_OFFSET
+    limit = min(max(_whole_number(args.get("max_chars"), TEXT_LIMIT, BAD_MAX_CHARS), 200), TEXT_MAX)
+    page = _session().open_page_session()
+    try:
+        raw = _evaluate(page, TEXT_JS % ref_js)
+    finally:
+        page.close()
+    if raw is None:
+        return STALE_REF if ref is not None else "the page has nothing to read yet; call browser_wait_for, then try again"
+    data = json.loads(str(raw))
+    text = data.get("text", "")
+    part = text[offset : offset + limit]
+    lines = [f"{data.get('title', '')} - {data.get('url', '')}", part if text else "(no visible text)"]
+    rest = len(text) - offset - len(part)
+    if rest > 0:
+        lines.append(f"... {rest} more characters; call browser_text with offset={offset + len(part)} for the next part")
+    return "\n".join(lines)
+
+
+# Whether each of two texts is on the page now.
+WAIT_JS = "(() => { const t = document.body ? document.body.innerText : ''; return [t.includes(%s), t.includes(%s)]; })()"
+WAIT_TIMEOUT = 10.0
+WAIT_MAX = 60.0
+WAIT_POLL_S = 0.25
+BAD_WAIT_TEXT = "text and text_gone must be non-empty strings"
+
+
+def tool_wait_for(args: dict) -> str:
+    text = args.get("text")
+    gone = args.get("text_gone")
+    if any(value is not None and (not isinstance(value, str) or not value) for value in (text, gone)):
+        return BAD_WAIT_TEXT
+    try:
+        asked = args.get("timeout_s")
+        timeout = min(max(float(WAIT_TIMEOUT if asked is None else asked), 0.0), WAIT_MAX)
+    except (TypeError, ValueError):
+        return "timeout_s must be a number of seconds"
+    page = _session().open_page_session()
+    try:
+        if text is None and gone is None:
+            if wait_for_load(page, timeout):
+                return "the page has loaded"
+            return f"the page is still loading after {timeout:g} s"
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                found = _evaluate(page, WAIT_JS % (json.dumps(text or ""), json.dumps(gone or "")))
+            except PageGone:
+                raise
+            except CdpError:
+                # Between documents there is nothing to look at yet.
+                found = None
+            if isinstance(found, list) and len(found) == 2:
+                if (text is None or found[0]) and (gone is None or not found[1]):
+                    said = [f'"{text}" is on the page'] if text is not None else []
+                    said += [f'"{gone}" is gone from the page'] if gone is not None else []
+                    return " and ".join(said)
+            if time.monotonic() >= deadline:
+                waited = [f'"{text}" to appear'] if text is not None else []
+                waited += [f'"{gone}" to go'] if gone is not None else []
+                return f"timed out after {timeout:g} s waiting for " + " and ".join(waited)
+            time.sleep(WAIT_POLL_S)
+    finally:
+        page.close()
+
+
+HISTORY_STEPS = {"back": -1, "forward": 1}
+BAD_ACTION = 'action must be "back", "forward" or "reload"; or pass a url instead'
+
+
+def _navigate_history(action: str) -> str:
+    page = _session().open_page_session()
+    try:
+        leaving = mark_document(page)
+        same_document_url = None
+        if action == "reload":
+            page.call("Page.reload")
+        else:
+            history = page.call("Page.getNavigationHistory")
+            entries = history.get("entries") or []
+            now = int(history.get("currentIndex", 0))
+            index = now + HISTORY_STEPS[action]
+            # The hidden browser's blank start page is not a page of its own.
+            if not 0 <= index < len(entries) or str(entries[index].get("url", "")).startswith(HIDDEN_MARKER_PREFIX):
+                return f"there is no page to go {action} to"
+            entry = entries[index]
+            page.call("Page.navigateToHistoryEntry", entryId=entry["id"])
+            current = entries[now] if 0 <= now < len(entries) else {}
+            # Only an entry at another address tells a move within the document apart from not having moved yet.
+            if entry.get("url") != current.get("url"):
+                same_document_url = entry.get("url")
+        loaded = wait_for_load(page, LOAD_TIMEOUT, leaving=leaving, same_document_url=same_document_url)
+        try:
+            where = _evaluate(page, "location.href")
+        except PageGone:
+            raise
+        except CdpError:
+            where = same_document_url or "the page"
+        done = f"reloaded {where}" if action == "reload" else f"went {action} to {where}"
+        return done + (" (loaded)" if loaded else f"; it is still loading after {LOAD_TIMEOUT:g} s")
+    finally:
+        page.close()
+
+
+# Chooses the <select> option(s) labelled or valued as [wanted], as a person picking them would.
+SELECT_JS = (
+    "if (el.tagName !== 'SELECT') return {error: 'not a select'}; "
+    "if (el.disabled) return {error: 'disabled'}; "
+    "const wanted = %s; const label = (o) => (o.label || o.text || '').trim(); "
+    "const picked = Array.from(el.options).filter((o) => wanted.includes(o.value) || wanted.includes(label(o))); "
+    "if (!picked.length) return {error: 'no option', options: Array.from(el.options).slice(0, 40).map((o) => label(o) || o.value), more: Math.max(0, el.options.length - 40)}; "
+    "const chosen = el.multiple ? picked : picked.slice(0, 1); "
+    "for (const o of el.options) o.selected = chosen.includes(o); "
+    "el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); "
+    "return {picked: chosen.map((o) => label(o) || o.value)};"
+)
+NOT_A_SELECT = (
+    "that element is not a drop-down (<select>); for a list made of other elements, open it with browser_click "
+    "and click the option"
+)
+
+
+def _wanted_options(args: dict) -> list[str] | str:
+    values = args.get("values")
+    if values is None:
+        values = [args.get("value")]
+    if not isinstance(values, list) or not values or not all(isinstance(v, (str, int, float)) and not isinstance(v, bool) for v in values):
+        return "pass value (an option's label or value), or values for a list that takes several"
+    return [str(v) for v in values]
+
+
+def _select(page: "_PageSession", ref: object, wanted: list[str]) -> str:
+    result = _evaluate(page, ref_expression(ref, SELECT_JS % json.dumps(wanted)))
+    if result == "stale":
+        return STALE_REF
+    if not isinstance(result, dict):
+        return "the drop-down did not answer"
+    error = result.get("error")
+    if error == "not a select":
+        return NOT_A_SELECT
+    if error == "disabled":
+        return "that drop-down is disabled"
+    if error == "no option":
+        more = result.get("more") or 0
+        listed = ", ".join(f'"{o}"' for o in result.get("options", []))
+        return "no option matches; it offers: " + listed + (f" ... {more} more not shown" if more else "")
+    return "selected: " + ", ".join(f'"{o}"' for o in result.get("picked", []))
+
+
+def tool_select(args: dict) -> str:
+    if args.get("ref") is None:
+        return "pass the drop-down's handle from browser_read"
+    wanted = _wanted_options(args)
+    if isinstance(wanted, str):
+        return wanted
+    page = _session().open_page_session()
+    try:
+        return _select(page, args["ref"], wanted)
+    finally:
+        page.close()
+
+
+# What kind of field an element is, for browser_fill_form.
+FIELD_KIND_JS = (
+    "const type = (el.type || '').toLowerCase(); const role = el.getAttribute('role') || ''; "
+    "if (type === 'password' || el.autocomplete === 'current-password' || el.autocomplete === 'new-password') return 'password'; "
+    "if (el.disabled || el.readOnly || el.getAttribute('aria-disabled') === 'true') return 'disabled'; "
+    "if (el.tagName === 'SELECT') return 'select'; "
+    "if (['checkbox', 'radio'].includes(type) || ['checkbox', 'radio', 'switch'].includes(role)) return 'check'; "
+    "if (el.tagName === 'INPUT' && ['date', 'time', 'datetime-local', 'month', 'week', 'range', 'color'].includes(type)) return 'value'; "
+    "const plain = ['button', 'submit', 'reset', 'file', 'image', 'hidden']; "
+    "if (el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !plain.includes(type))) return 'text'; "
+    "return 'other';"
+)
+# Ticks or unticks a checkbox, radio button or switch by clicking it, as a person would.
+CHECK_JS = (
+    "const want = %s; const on = () => (el.type === 'checkbox' || el.type === 'radio') ? el.checked : el.getAttribute('aria-checked') === 'true'; "
+    "if (on() !== want) el.click(); return on() === want ? 'ok' : 'unchanged';"
+)
+# Focuses a text field and selects what is in it, so the text inserted next replaces it.
+FOCUS_ALL_JS = (
+    "el.focus(); if (document.activeElement !== el && !el.contains(document.activeElement)) return 'not focused'; "
+    "if (el.isContentEditable) { const range = document.createRange(); range.selectNodeContents(el); "
+    "const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range); } "
+    "else if (el.select) { el.select(); } return 'ok';"
+)
+# Sets a date, time, range or colour field the way its own picker would.
+SET_VALUE_JS = (
+    "const value = %s; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, value); "
+    "el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); "
+    "return el.value === value ? 'ok' : 'rejected';"
+)
+FILL_LIMIT = 30
+BAD_FIELDS = 'fields must be a list of {"ref": handle, "value": text, or true/false for a checkbox}'
+
+
+def _fill_one(page: "_PageSession", ref: object, kind: str, value: object) -> str:
+    if kind == "check":
+        if not isinstance(value, bool):
+            return "pass true or false for a checkbox, radio button or switch"
+        state = _evaluate(page, ref_expression(ref, CHECK_JS % json.dumps(value)))
+        return {"ok": "checked" if value else "unchecked", "stale": STALE_REF}.get(str(state), "it did not change (a radio button is unset by choosing another)")
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return "pass text for this field"
+    text = str(value)
+    if kind == "select":
+        return _select(page, ref, [text])
+    if kind == "value":
+        state = _evaluate(page, ref_expression(ref, SET_VALUE_JS % json.dumps(text)))
+        return {"ok": "set", "stale": STALE_REF}.get(str(state), f'the field did not take "{text}"')
+    state = _evaluate(page, ref_expression(ref, FOCUS_ALL_JS))
+    if state != "ok":
+        return STALE_REF if state == "stale" else NOT_EDITABLE
+    # As browser_type: a field may turn into a password field, or pass focus to one, as it is focused.
+    if _evaluate(page, FOCUSED_PASSWORD_JS):
+        return PASSWORD_REFUSED
+    if text:
+        page.call("Input.insertText", text=text)
+    else:
+        page.call("Runtime.evaluate", expression="document.execCommand('delete')")
+    return "filled"
+
+
+def tool_fill_form(args: dict) -> str:
+    fields = args.get("fields")
+    if not isinstance(fields, list) or not fields or not all(isinstance(f, dict) and "ref" in f and "value" in f for f in fields):
+        return BAD_FIELDS
+    if len(fields) > FILL_LIMIT:
+        return f"at most {FILL_LIMIT} fields at a time"
+    refs = [_handle(field["ref"]) for field in fields]
+    page = _session().open_page_session()
+    try:
+        # Every field is looked at before any is touched, so a password field among them stops them all.
+        kinds = [_evaluate(page, ref_expression(ref, FIELD_KIND_JS)) for ref in refs]
+        if "password" in kinds:
+            return PASSWORD_REFUSED
+        lines = []
+        for ref, kind, field in zip(refs, kinds, fields):
+            if kind == "stale":
+                outcome = STALE_REF
+            elif kind == "disabled":
+                outcome = "that field is disabled or read-only"
+            elif kind == "other":
+                outcome = "that element is not a field; use browser_click for buttons and links"
+            else:
+                outcome = _fill_one(page, ref, kind, field["value"])
+            lines.append(f"[{ref}] {outcome}")
+            if outcome == PASSWORD_REFUSED:
+                lines.append("the fields after it were not touched")
+                break
+        return "\n".join(lines)
     finally:
         page.close()
 
@@ -1559,11 +1973,100 @@ TOOLS = [
     },
     {
         "name": "browser_navigate",
-        "description": "Navigate the active browser's page to a URL.",
+        "description": (
+            "Navigate the active browser's page to a URL, or go back, forward or reload with action. Returns "
+            "once the page has loaded (up to 10 s), says when it is still loading, and passes on why a URL "
+            "could not open (an unknown host, say)."
+        ),
         "inputSchema": {
             "type": "object",
-            "properties": {"url": {"type": "string"}},
-            "required": ["url"],
+            "properties": {
+                "url": {"type": "string", "description": "http(s) address to open."},
+                "action": {
+                    "type": "string",
+                    "enum": ["back", "forward", "reload"],
+                    "description": "Instead of a url: a step in the page's history, or a reload.",
+                },
+            },
+        },
+    },
+    {
+        "name": "browser_text",
+        "description": (
+            "Read the visible text of the active browser's page, or of one element (a handle from browser_read): "
+            "headings, paragraphs, prices, messages, tables as text. Use it to read content; browser_read lists "
+            "what can be acted on. Long text comes in parts: call again with the offset it gives. Field values "
+            "are not part of it."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ref": {"type": "integer", "description": "Handle from browser_read; otherwise the whole page."},
+                "offset": {"type": "integer", "description": "Where to start, from the previous part (default 0)."},
+                "max_chars": {"type": "integer", "description": "How much to return (default 6000, at most 20000)."},
+            },
+        },
+    },
+    {
+        "name": "browser_wait_for",
+        "description": (
+            "Wait until text appears on the active browser's page (text), or goes from it (text_gone), or, with "
+            "neither, until the page has loaded. Use it after an action that loads or changes something, instead "
+            "of reading the page again and again. Returns when it happens, or after timeout_s."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Text to wait for."},
+                "text_gone": {"type": "string", "description": "Text to wait to disappear (a loading message, say)."},
+                "timeout_s": {"type": "number", "description": "How long to wait, in seconds (default 10, max 60)."},
+            },
+        },
+    },
+    {
+        "name": "browser_select",
+        "description": (
+            "Choose an option in a drop-down (<select>) of the active browser's page, by its handle from "
+            "browser_read and the option's visible label or value; values picks several in a list that allows "
+            "it. Says which options there are when none matches. For a list made of other elements, click it "
+            "open and click the option with browser_click."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ref": {"type": "integer", "description": "The drop-down's handle from browser_read."},
+                "value": {"type": "string", "description": "The option's label or value."},
+                "values": {"type": "array", "items": {"type": "string"}, "description": "Several, for a list that takes them."},
+            },
+            "required": ["ref"],
+        },
+    },
+    {
+        "name": "browser_fill_form",
+        "description": (
+            "Fill several fields of the active browser's page in one call, by their handles from browser_read: "
+            "faster than one browser_type per field. Text fields are replaced, not added to; checkboxes, radio "
+            "buttons and switches take true or false; drop-downs take an option's label or value; date, time and "
+            "colour fields take their value as the field writes it (2026-12-31, 14:30). Says how each field went. "
+            "If any of the fields is a password field, none is filled, as browser_type refuses one: use browser_handoff."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "ref": {"type": "integer"},
+                            "value": {"type": ["string", "boolean", "number"]},
+                        },
+                        "required": ["ref", "value"],
+                    },
+                    "description": "At most 30.",
+                },
+            },
+            "required": ["fields"],
         },
     },
     {
@@ -1571,9 +2074,9 @@ TOOLS = [
         "description": (
             "List what can be acted on in the active browser's page: links, buttons, fields and so on, "
             "one per line as [handle] kind \"name\" (at most 150, in page order; password values are "
-            "never shown). Pass a handle to browser_click or browser_type instead of guessing "
-            "coordinates. Handles stay valid while the element stays in the page; read again after "
-            "the page changes or when told a handle is gone."
+            "never shown). Pass a handle to browser_click, browser_type, browser_select or browser_fill_form "
+            "instead of guessing coordinates; browser_text reads the page's text. Handles stay valid while the "
+            "element stays in the page; read again after the page changes or when told a handle is gone."
         ),
         "inputSchema": {"type": "object", "properties": {}},
     },
@@ -1712,6 +2215,10 @@ HANDLERS = {
     "browser_close": tool_close,
     "browser_status": tool_status,
     "browser_navigate": tool_navigate,
+    "browser_text": tool_text,
+    "browser_wait_for": tool_wait_for,
+    "browser_select": tool_select,
+    "browser_fill_form": tool_fill_form,
     "browser_read": tool_read,
     "browser_click": tool_click,
     "browser_type": tool_type,

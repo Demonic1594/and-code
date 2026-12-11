@@ -176,7 +176,7 @@ class DebianRootfsInstaller(
                     "apt-get update -qq && " +
                     "DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends " +
                     "${packages.filterNot { it == "gh" }.joinToString(" ")} && " +
-                    "rm -rf /var/lib/apt/lists/*",
+                    "rm -rf /var/lib/apt/lists/*" + GuestSearchTools.astGrepStep(packages),
             )
         val installLog =
             File(runtimeDirectory, "logs/debian-tool-install.log").apply {
@@ -345,6 +345,9 @@ class DebianRootfsInstaller(
                 "jq",
                 "openssh-client",
                 "ripgrep",
+                // fd (installed as fdfind) and universal-ctags back the and-code-files MCP server.
+                "fd-find",
+                "universal-ctags",
                 "ca-certificates",
                 "adb",
                 "python3",
