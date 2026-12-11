@@ -37,6 +37,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -699,6 +700,86 @@ class RuntimeActivityRepositoryTest {
 
             assertTrue(completed.isEmpty())
         }
+
+    @Test
+    fun `an agent's mid-turn message is reported once per call`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val target = FakeTarget(requireConnected = false)
+            target.sessions = listOf(OpenCodeSession(id = "ses_1", title = "Main"))
+            val registry =
+                RuntimeRegistry(
+                    store = FakeStore(selectedRuntimeId = target.id),
+                    localTarget = target,
+                    remoteFactory = { error("unused") },
+                )
+            val repository = RuntimeActivityRepository(registry = registry, scope = TestScope(dispatcher))
+            advanceUntilIdle()
+            val reported = mutableListOf<AgentMessage>()
+            val collector = launch(dispatcher) { repository.agentMessages.collect { reported += it } }
+            runCurrent()
+
+            // OpenCode's updates for one call: pending without input, then running, then completed.
+            listOf("pending" to null, "running" to "Opened PR #42.", "completed" to "Opened PR #42.").forEach { (status, message) ->
+                target.eventFlow.emit(OpenCodeEvent.MessagePartUpdated(messageCall("ses_1", "call_1", status, message)))
+            }
+            // Any other tool, and a call that failed, report nothing.
+            target.eventFlow.emit(OpenCodeEvent.MessagePartUpdated(messageCall("ses_1", "call_2", "completed", "x", tool = "bash")))
+            target.eventFlow.emit(OpenCodeEvent.MessagePartUpdated(messageCall("ses_1", "call_3", "error", "Lost")))
+            advanceUntilIdle()
+
+            assertEquals(
+                "logs: ${repository.state.value.logs.map { it.title to it.detail }}",
+                listOf(AgentMessage("ses_1", "Main", "Opened PR #42.", target.id)),
+                reported,
+            )
+            collector.cancel()
+        }
+
+    @Test
+    fun `a subagent's mid-turn message is not reported`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val target = FakeTarget(requireConnected = false)
+            target.sessions = listOf(OpenCodeSession(id = "child_1", parentId = "ses_1", title = "Explore"))
+            val registry =
+                RuntimeRegistry(
+                    store = FakeStore(selectedRuntimeId = target.id),
+                    localTarget = target,
+                    remoteFactory = { error("unused") },
+                )
+            val repository = RuntimeActivityRepository(registry = registry, scope = TestScope(dispatcher))
+            advanceUntilIdle()
+            val reported = mutableListOf<AgentMessage>()
+            val collector = launch(dispatcher) { repository.agentMessages.collect { reported += it } }
+            runCurrent()
+
+            target.eventFlow.emit(OpenCodeEvent.MessagePartUpdated(messageCall("child_1", "call_1", "completed", "Found it.")))
+            advanceUntilIdle()
+
+            assertTrue(reported.isEmpty())
+            collector.cancel()
+        }
+
+    private fun messageCall(
+        sessionId: String,
+        callId: String,
+        status: String,
+        message: String?,
+        tool: String = "and-code-chat_andcode_message_user",
+    ) = OpenCodePart(
+        id = callId,
+        sessionId = sessionId,
+        messageId = "msg_1",
+        type = "tool",
+        tool = tool,
+        callID = callId,
+        state =
+            mapOf(
+                "status" to JsonPrimitive(status),
+                "input" to JsonObject(message?.let { mapOf("message" to JsonPrimitive(it)) }.orEmpty()),
+            ),
+    )
 
     @Test
     fun `session idle without a resolvable session does not notify`() =
