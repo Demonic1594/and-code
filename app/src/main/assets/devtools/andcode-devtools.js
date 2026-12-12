@@ -922,8 +922,21 @@
     if (rect.width === 0 && rect.height === 0) return 'its box is 0x0';
     var vw = window.innerWidth || 0;
     var vh = window.innerHeight || 0;
-    if (rect.right < 0 || rect.bottom < 0 || (vw && rect.left > vw && rect.left > (document.documentElement.scrollWidth || 0))) {
-      return 'it is placed outside the page (left ' + Math.round(rect.left) + ', top ' + Math.round(rect.top) + ')';
+    if (style.position === 'fixed') {
+      if (rect.right < 0 || rect.bottom < 0 || (vw && rect.left > vw) || (vh && rect.top > vh)) {
+        return 'it is placed outside the page (left ' + Math.round(rect.left) + ', top ' + Math.round(rect.top) + ')';
+      }
+      return '';
+    }
+    var sx = window.scrollX || 0;
+    var sy = window.scrollY || 0;
+    var docLeft = rect.left + sx;
+    var docTop = rect.top + sy;
+    var docRight = rect.right + sx;
+    var docBottom = rect.bottom + sy;
+    var pageWidth = Math.max(vw, document.documentElement.scrollWidth || 0);
+    if (docRight < 0 || docBottom < 0 || (pageWidth && docLeft > pageWidth)) {
+      return 'it is placed outside the page (left ' + Math.round(docLeft) + ', top ' + Math.round(docTop) + ')';
     }
     return '';
   }
@@ -1192,7 +1205,7 @@
         if (entry.seq <= since) return false;
         if (kinds && kinds.indexOf(entry.kind) < 0) return false;
         if (options.failed && !agentNetFailed(entry)) return false;
-        return !filter || (entry.method + ' ' + entry.url).toLowerCase().indexOf(filter) >= 0;
+        return !filter || (entry.method + ' ' + agentUrl(entry.url)).toLowerCase().indexOf(filter) >= 0;
       });
       return JSON.stringify({
         url: agentUrl(location.href),

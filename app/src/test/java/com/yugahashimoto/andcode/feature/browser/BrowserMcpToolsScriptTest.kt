@@ -342,6 +342,15 @@ class BrowserMcpToolsScriptTest {
                 print([c[0] for c in calls if c[0] != "Runtime.evaluate"])
                 use(Page({}))
                 print(m.tool_check({"reload": False, "screenshot": False, "settle_ms": 1}) == m.NO_CHECK, m.tool_check({"target": "tab"}) == m.BAD_TARGET)
+                noisy = {"log": {"url": "http://127.0.0.1:5173/", "doc": "d4", "next": 12, "entries": [
+                    {"kind": "error", "text": "first boom"},
+                    {"kind": "error", "text": "second boom"},
+                    *[{"kind": "warn", "text": f"w{i}"} for i in range(10)]]},
+                    "net": {"url": "http://127.0.0.1:5173/", "doc": "d4", "next": 0, "entries": []},
+                    "layout": {"viewport": {"width": 412, "height": 915}, "pageWidth": 412, "wide": [], "images": [], "viewportTag": True,
+                        "taps": [], "tapCount": 0, "empty": False, "scanned": 10, "elements": 10}}
+                noisy_out = m.format_check(noisy, "not reloaded", None)
+                print("first boom" in noisy_out, "second boom" in noisy_out, "w9" in noisy_out, "w0" in noisy_out)
                 """.trimIndent(),
             )
 
@@ -370,6 +379,7 @@ class BrowserMcpToolsScriptTest {
                 "next: browser_console since=d3:1, browser_network since=d3:1; browser_inspect for one element",
                 "[]",
                 "True True",
+                "True True True False",
             ).joinToString("\n"),
             answer,
         )

@@ -2409,7 +2409,9 @@ def format_check(data: dict, opened: str, shot: str | None) -> str:
     if errors or warnings:
         problems += len(errors) + len(warnings)
         lines.append(f"Console: {_count(len(errors), 'error', 'errors')}, {_count(len(warnings), 'warning', 'warnings')}")
-        lines.extend(_log_lines(errors + warnings if len(errors) < CHECK_SHOWN else errors))
+        shown_errors = errors[-CHECK_SHOWN:]
+        room = CHECK_SHOWN - len(shown_errors)
+        lines.extend(_log_lines(shown_errors + (warnings[-room:] if room > 0 else [])))
 
     requests = net.get("entries") or []
     failed = [r for r in requests if r.get("state") in ("failed", "aborted") or (r.get("status") or 0) >= 400]
