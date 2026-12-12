@@ -108,6 +108,9 @@ any page you open would; AndCode does not relay them.
   server cannot change it). Password fields are redacted and password managers are blocked during UI
   snapshots. The files server (`and-code-files`) only reads files inside the runtime to find, search
   and check them for the agent; it does not talk to the AndCode app or send anything off the device.
+  Only when an agent calls `files_lint` does it also run the project's own linters and the code they
+  load (for example a copy in `node_modules/.bin` or a virtualenv, or an ESLint configuration file),
+  which can do whatever the project's code does.
   In git projects of 5,000 files or more it also runs `tgrep`'s index server inside the runtime, which
   listens only on the device's own loopback address (`127.0.0.1`), keeps its index in the runtime's
   cache folder and stops when the files server stops.

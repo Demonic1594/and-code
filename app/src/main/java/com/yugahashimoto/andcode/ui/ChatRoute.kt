@@ -371,6 +371,7 @@ internal fun ChatRoute(
             onAbort = chatViewModel::abort,
             onRecheckStall = chatViewModel::checkForStall,
             onRetryReconnect = chatViewModel::retryReconnect,
+            onRetryHistoryLoad = chatViewModel::retryHistoryLoad,
             rateLimit = activeRateLimit,
             supportsRateLimits = selectedRuntime?.supportsRateLimits == true,
             canRefreshRateLimits = selectedRuntime?.canRefreshRateLimits == true,
