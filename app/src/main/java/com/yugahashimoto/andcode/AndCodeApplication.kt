@@ -6,8 +6,10 @@ import android.net.nsd.NsdManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import androidx.startup.AppInitializer
 import com.yugahashimoto.andcode.core.api.GitHubApiClient
+import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.diagnostics.AnalyticsReporter
 import com.yugahashimoto.andcode.core.diagnostics.CrashLog
 import com.yugahashimoto.andcode.core.diagnostics.CrashReporter
@@ -28,8 +30,8 @@ import com.yugahashimoto.andcode.data.connection.SecureSettingsRepository
 import com.yugahashimoto.andcode.data.repository.AgentCatalogCache
 import com.yugahashimoto.andcode.data.repository.AndroidRuntimeActivityMessages
 import com.yugahashimoto.andcode.data.repository.AndroidRuntimeCatalogMessages
+import com.yugahashimoto.andcode.data.repository.ChatFolder
 import com.yugahashimoto.andcode.data.repository.ChatLifecycleRepository
-import com.yugahashimoto.andcode.data.repository.LocalChatFolder
 import com.yugahashimoto.andcode.data.repository.MessageSearchRepository
 import com.yugahashimoto.andcode.data.repository.PriceCatalogRepository
 import com.yugahashimoto.andcode.data.repository.ProviderCatalogCache
@@ -47,6 +49,9 @@ import com.yugahashimoto.andcode.di.viewModelModule
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsFileReader
 import com.yugahashimoto.andcode.feature.androidcontrol.AndroidControlBridge
 import com.yugahashimoto.andcode.feature.androidcontrol.AppAndroidControlExecutor
+import com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay.AgentDisplaySession
+import com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay.agentDisplayStatusProvider
+import com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay.createAgentDisplaySession
 import com.yugahashimoto.andcode.feature.androidcontrol.apkArchivePackageName
 import com.yugahashimoto.andcode.feature.browser.HiddenAgentBrowser
 import com.yugahashimoto.andcode.feature.browser.startAgentBrowser
@@ -65,10 +70,12 @@ import com.yugahashimoto.andcode.feature.support.GitHubStarService
 import com.yugahashimoto.andcode.feature.wakeword.VoskModelStore
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktrees
+import com.yugahashimoto.andcode.feature.workspace.ServerChatWorktrees
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.LocalRuntimeStatus
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
+import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionManager
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
 import com.yugahashimoto.andcode.runtime.local.AgentMcpConfig
@@ -322,6 +329,10 @@ class AndCodeApplication : Application() {
     lateinit var adbConnectionManager: AdbConnectionManager
         private set
 
+    /** Keeps the agent's invisible display alive while the setting is on; see [AgentDisplaySession]. */
+    lateinit var agentDisplaySession: AgentDisplaySession
+        private set
+
     lateinit var antigravityRuntime: AntigravityRuntime
         private set
 
@@ -476,7 +487,12 @@ class AndCodeApplication : Application() {
         localRuntimeInstaller = installer
         // Built-in MCP servers are otherwise only re-registered when OpenCode starts, which never
         // happens on a runtime without OpenCode (#609). Idempotent, and a failure is ignored.
-        applicationScope.launch { runCatching { installer.provisionGuestCapabilitiesForExistingInstall() } }
+        applicationScope.launch {
+            runCatching { installer.provisionGuestCapabilitiesForExistingInstall() }
+            // Tools added to the install since this environment was set up (fd, ctags, tgrep, ast-grep...).
+            // Background and best effort: never on a metered network, and a failure waits a day.
+            runCatching { installer.installMissingGuestTools(allowDownload = { !isActiveNetworkMetered(this@AndCodeApplication) }) }
+        }
         // Guest startup commands (issue #379): read from the workspace on every runtime start,
         // launched detached so they can neither block nor fail the start itself.
         val startupCommandsRunner =
@@ -547,6 +563,7 @@ class AndCodeApplication : Application() {
                 claudeMessages,
                 githubToken = { settings.githubToken },
                 permissionHookScript = { claudePermissionHookScript },
+                stopGuestToolUpdate = installer::stopGuestToolUpdate,
             )
         // One store for every agent that can carry a preset, so a prompt the user wrote for Claude
         // Code is the same one OpenCode offers. Claude Code passes it per session on the command
@@ -645,7 +662,7 @@ class AndCodeApplication : Application() {
             )
         val updateEngine =
             DefaultLocalRuntimeUpdateEngine(
-                releaseClient = LocalRuntimeReleaseClient(publicHttpClient),
+                releaseClient = LocalRuntimeReleaseClient(publicHttpClient, tokenProvider = { settings.githubToken }),
                 updater = updater,
             )
         localRuntimeManager =
@@ -738,10 +755,9 @@ class AndCodeApplication : Application() {
                             ),
                         allowPassiveAutoStart = {
                             appForeground.foreground.value &&
-                                !settings.localRuntimeStoppedByUser &&
                                 runtimeRegistry.selected.value?.id == LOCAL_RUNTIME_ID
                         },
-                        onDemandStart = ::ensureLocalOpenCodeRunning,
+                        onDemandStart = { ensureLocalOpenCodeRunning() },
                         onAfterLocalRestart = { localRuntimeController.tryStart() },
                         // Saves servers added from the MCP screen, so they survive a restart or update.
                         mcpConfig = AgentMcpConfig { listOf(File(runtimeDirectory, "environment/rootfs")).filter(File::isDirectory) },
@@ -848,6 +864,7 @@ class AndCodeApplication : Application() {
                 onQuestionAsked = { request, title, runtimeId ->
                     notifications.notifyQuestion(request, title, runtimeId)
                 },
+                onQuestionResolved = notifications::cancelQuestion,
                 // A run that dies in the background used to be silent by design: no event, no
                 // notification, and a drawer spinner that never stopped.
                 onSessionStalled = { sessionId, title, diagnosis, runtimeId ->
@@ -857,6 +874,14 @@ class AndCodeApplication : Application() {
                 unreadStore = settings,
                 messages = AndroidRuntimeActivityMessages(this),
             )
+        applicationScope.launch {
+            activityRepository.agentMessages.collect { message ->
+                // On screen the chat already shows the message where the agent sent it.
+                if (!appForeground.foreground.value) {
+                    with(message) { notifications.notifyAgentMessage(sessionId, chatTitle, text, runtimeId) }
+                }
+            }
+        }
         val drafts = DraftRepository(this)
         messageSearch = MessageSearchRepository(targets = { runtimeRegistry.targets.value })
         usage = UsageRepository(targets = { runtimeRegistry.targets.value })
@@ -983,6 +1008,15 @@ class AndCodeApplication : Application() {
         applicationScope.launch { agentSettingsBridge.run(scheduleBridgeActive) }
         // Opt-in Android device control MCP bridge (default OFF, user-only toggle in Settings).
         val androidControlWorkspace = File(runtimeDirectory, "workspace")
+        agentDisplaySession =
+            createAgentDisplaySession(
+                this,
+                applicationScope,
+                preferences.state,
+                adbConnectionManager,
+                commandRunner,
+                androidControlWorkspace,
+            )
         val androidControlBridge =
             AndroidControlBridge(
                 workspaceDir = androidControlWorkspace,
@@ -1000,6 +1034,7 @@ class AndCodeApplication : Application() {
                                 commandRunner.runShell(command, timeoutSeconds, workspaceDirectory = androidControlWorkspace)
                             },
                         apkPackageName = { apkGuestPath -> apkArchivePackageName(this, androidControlWorkspace, apkGuestPath) },
+                        agentDisplayStatus = agentDisplayStatusProvider(agentDisplaySession, preferences.state),
                     ),
             )
         applicationScope.launch { androidControlBridge.run(scheduleBridgeActive) }
@@ -1048,10 +1083,7 @@ class AndCodeApplication : Application() {
      * call (see [idleStopInProgress]), is restored; a [Ready][LocalRuntimeStatus.Ready] one or one
      * mid-install/mid-update is left alone, since [LocalRuntimeService.ACTION_START] cancels
      * whatever operation is currently in flight and firing it at a healthy runtime would interrupt
-     * real work rather than being the no-op it deserves; and a runtime the user deliberately stopped
-     * - the runtime notification's Stop action,
-     * [com.yugahashimoto.andcode.feature.workspace.WorkspaceViewModel.stopLocalRuntime] - stays down
-     * until an explicit start clears that flag.
+     * real work rather than being the no-op it deserves.
      *
      * [RuntimeAutoStartInitializer.syncOnboardingCompleted] runs on every entry regardless of that
      * decision - it used to run unconditionally at cold start too, and a reinstalled APK landing on
@@ -1071,7 +1103,6 @@ class AndCodeApplication : Application() {
                     shouldRestoreOnForegroundReturn(
                         status = localRuntimeManager.status(),
                         idleStopInProgress = idleStopInProgress.value,
-                        userStoppedRuntime = settings.localRuntimeStoppedByUser,
                     )
                 if (
                     shouldRestore &&
@@ -1082,7 +1113,7 @@ class AndCodeApplication : Application() {
                     )
                 ) {
                     if (!localRuntimeController.tryStart()) {
-                        ensureLocalOpenCodeRunning(explicitUserAction = false)
+                        ensureLocalOpenCodeRunning()
                     }
                 }
             }
@@ -1090,16 +1121,14 @@ class AndCodeApplication : Application() {
     }
 
     /**
-     * Switches to [id] on an explicit user choice. Picking local OpenCode clears any prior manual
-     * stop and refreshes the catalog if OpenCode was already selected while stopped so it boots on
-     * demand rather than staying disconnected.
+     * Switches to [id] on an explicit user choice, refreshing the catalog if local OpenCode was
+     * already selected while stopped so it boots on demand rather than staying disconnected.
      */
     fun selectRuntime(id: String) {
         selectRuntimeExplicitly(
             id = id,
             registry = runtimeRegistry,
             catalog = catalogRepository,
-            settings = settings,
             localStatus = localRuntimeManager.state.value,
         )
     }
@@ -1108,8 +1137,7 @@ class AndCodeApplication : Application() {
      * Ensures the local OpenCode server is running on demand and attaches [LocalRuntimeService]
      * on a best-effort basis for its notification, wake lock, exit monitor, and watchdog.
      */
-    internal suspend fun ensureLocalOpenCodeRunning(explicitUserAction: Boolean = false): Result<LocalRuntimeStatus.Ready> {
-        if (explicitUserAction) settings.localRuntimeStoppedByUser = false
+    internal suspend fun ensureLocalOpenCodeRunning(): Result<LocalRuntimeStatus.Ready> {
         val result =
             runtimeWork.withLease(OPENCODE_ON_DEMAND_START_LEASE_TAG) {
                 localRuntimeManager.ensureRunning()
@@ -1126,16 +1154,26 @@ class AndCodeApplication : Application() {
      * with work in it stays, for the user to keep or throw away, and so does one another chat of the
      * same runtime still uses (ChatWorktrees.removeUnlessShared). That runtime is asked now rather
      * than the cached chat lists read: those still hold chats deleted a moment ago, while a chat
-     * waiting out its Undo is still on the runtime, so its folder stays.
+     * waiting out its Undo is still on the runtime, so its folder stays. A worktree a remote
+     * OpenCode server made goes the same way, through that server (ServerChatWorktrees).
      */
     private fun removeChatWorktree(
         sessionId: String,
-        folder: LocalChatFolder,
+        folder: ChatFolder,
     ) {
-        if (ChatWorktreePaths.projectOf(folder.directory) == null) return
-        applicationScope.launch {
-            chatWorktrees.removeUnlessShared(sessionId, folder.directory) {
-                folder.owner.listSessions() + folder.owner.listArchivedSessions()
+        val chatsOfOwner: suspend () -> List<OpenCodeSession> = {
+            folder.owner.listSessions() + folder.owner.listArchivedSessions()
+        }
+        when (folder.owner.type) {
+            RuntimeType.LOCAL -> {
+                if (ChatWorktreePaths.layoutProjectOf(folder.directory) == null) return
+                applicationScope.launch { chatWorktrees.removeUnlessShared(sessionId, folder.directory, chatsOfOwner) }
+            }
+            RuntimeType.REMOTE -> {
+                if (ChatWorktreePaths.serverProjectOf(folder.directory) == null) return
+                applicationScope.launch {
+                    ServerChatWorktrees(folder.owner).removeUnlessShared(sessionId, folder.directory, chatsOfOwner)
+                }
             }
         }
     }
@@ -1144,21 +1182,41 @@ class AndCodeApplication : Application() {
      * Keeps exactly one [RuntimeWorkTracker] lease under [tag] alive for as long as [hasWork]
      * reports true, releasing it the instant that flips - the lease's own idempotent release means
      * a lease this function no longer references is never touched twice.
+     *
+     * Also holds a CPU wake lock directly for the same span. [LocalRuntimeService] holds one of
+     * its own, but only while the service itself is running: when the platform refuses the
+     * foreground promotion the service gives up in `onCreate`, yet the server can still be started
+     * on demand afterwards - leaving runs with no wake lock at all, so the first screen-off
+     * suspends the device, freezes the PRoot child mid-stream, and every provider socket it held
+     * comes back reset. This bridge lives in the application scope either way, so the lock follows
+     * the sessions lease rather than the service's lifecycle. Held without a timeout because it
+     * is released on the same edges (and in `finally`) as the lease it mirrors; process death
+     * releases it regardless.
      */
     private fun bridgeLeaseToWork(
         tag: String,
         hasWork: Flow<Boolean>,
         scope: CoroutineScope,
     ) {
+        val sessionsWakeLock =
+            getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, SESSIONS_WAKELOCK_TAG)
+                ?.apply { setReferenceCounted(false) }
         scope.launch {
             var lease: RuntimeWorkTracker.Lease? = null
             try {
                 hasWork.collect { active ->
                     if (active) {
-                        if (lease == null) lease = runtimeWork.acquire(tag)
+                        if (lease == null) {
+                            lease = runtimeWork.acquire(tag)
+                            runCatching { sessionsWakeLock?.acquire() }
+                        }
                     } else {
                         lease?.release()
                         lease = null
+                        if (sessionsWakeLock?.isHeld == true) {
+                            runCatching { sessionsWakeLock.release() }
+                        }
                     }
                 }
             } finally {
@@ -1167,6 +1225,9 @@ class AndCodeApplication : Application() {
                 // whole rework exists to remove. Both flows passed in today are StateFlows that
                 // never end, so this is insurance rather than a live path.
                 lease?.release()
+                if (sessionsWakeLock?.isHeld == true) {
+                    runCatching { sessionsWakeLock.release() }
+                }
             }
         }
     }
@@ -1192,7 +1253,15 @@ class AndCodeApplication : Application() {
          * How long [debounceFalseEdge] rides out a drop to "no active sessions" before releasing
          * the `"sessions"` wake-lock lease. Long enough to survive a transient SSE/HTTP blip during
          * a long agent run, short enough that a genuine end still releases the lock promptly.
+         *
+         * Three minutes rather than one: the drop this rides out is not only a blip, it is also
+         * the runtime restarting under a run (an update, a crash restart) - and the server takes
+         * longer than a minute to come back through those, MCP connections and all. Releasing the
+         * lease into that window lets the device suspend with a run genuinely still in flight on
+         * the other side of the restart, freezing the PRoot child and resetting the provider
+         * sockets the resumed turn is about to open.
          */
-        private const val SESSIONS_LEASE_GRACE_MILLIS = 60_000L
+        private const val SESSIONS_LEASE_GRACE_MILLIS = 180_000L
+        private const val SESSIONS_WAKELOCK_TAG = "opencode:sessions"
     }
 }

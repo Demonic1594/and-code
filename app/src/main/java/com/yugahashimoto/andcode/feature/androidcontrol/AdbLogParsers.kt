@@ -130,24 +130,37 @@ object AdbLogParsers {
 
     /**
      * `am start -W` output as JSON: `status` (`ok`, `timeout`, or `error`), the launched `activity`,
-     * `launchState` and `totalTimeMs` when the device printed them, and any error or warning line.
+     * `launchState` and `totalTimeMs` when the device printed them, `deliveredToTop` when the
+     * intent reached an already-top instance, and any error or warning line.
      */
     fun amStartResult(output: String): JSONObject {
         val fields = mutableMapOf<String, String>()
         val problems = JSONArray()
+        var deliveredToTop = false
+        var hasFatalError = false
         output.lineSequence().map { it.trim() }.filter(String::isNotEmpty).forEach { line ->
             when {
-                line.startsWith("Error") || line.startsWith("Warning") || line.startsWith("Exception") -> problems.put(line)
+                line.contains(DELIVERED_TO_TOP_MARKER, ignoreCase = true) -> {
+                    deliveredToTop = true
+                    problems.put(line)
+                }
+                line.startsWith("Error") || line.startsWith("Exception") -> {
+                    hasFatalError = true
+                    problems.put(line)
+                }
+                line.startsWith("Warning") -> problems.put(line)
                 line.contains(": ") -> fields.putIfAbsent(line.substringBefore(": "), line.substringAfter(": "))
             }
         }
         val status =
             when {
-                problems.length() > 0 && problems.optString(0).startsWith("Error") -> "error"
+                hasFatalError -> "error"
                 fields["Status"] != null -> fields.getValue("Status")
+                deliveredToTop -> "ok"
                 else -> "unknown"
             }
         val json = JSONObject().put("status", status)
+        if (deliveredToTop) json.put("deliveredToTop", true)
         fields["Activity"]?.let { json.put("activity", it) }
         fields["LaunchState"]?.let { json.put("launchState", it) }
         (fields["TotalTime"] ?: fields["WaitTime"])?.toLongOrNull()?.let { json.put("totalTimeMs", it) }
@@ -156,5 +169,6 @@ object AdbLogParsers {
         return json
     }
 
+    private const val DELIVERED_TO_TOP_MARKER = "delivered to currently running top-most instance"
     private const val MILLIS_PER_SECOND = 1_000L
 }

@@ -74,6 +74,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -88,6 +89,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeModel
 import com.yugahashimoto.andcode.core.api.OpenCodeProvider
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.orderThinkingLevels
+import com.yugahashimoto.andcode.data.settings.RepoPrompts
 import com.yugahashimoto.andcode.data.settings.SavedPrompt
 import com.yugahashimoto.andcode.feature.assistant.SpeechTranscriptAccumulator
 import com.yugahashimoto.andcode.feature.browser.AgentBrowsingBanner
@@ -234,6 +236,8 @@ fun ChatHomeScreen(
     onRecheckStall: () -> Unit = {},
     /** Starts reconnecting again after the automatic attempts gave up. */
     onRetryReconnect: () -> Unit = {},
+    /** Re-runs the history load after it failed or timed out, instead of leaving the spinner (#652). */
+    onRetryHistoryLoad: () -> Unit = {},
     onMic: () -> Unit,
     onNewChat: () -> Unit,
     onOpenLocalSetup: () -> Unit,
@@ -284,6 +288,8 @@ fun ChatHomeScreen(
     onSaveDraft: (String, String) -> Unit = { _, _ -> },
     /** The user's saved prompts, offered in the slash popup next to the built-in commands. */
     savedPrompts: List<SavedPrompt> = emptyList(),
+    /** Reads the open project's prompt files again; called as the slash popup opens, so edits show up. */
+    onRefreshRepoPrompts: () -> Unit = {},
     /**
      * Opens the find bar on a chat with this text, e.g. from a search result in another screen,
      * as (session id, query); then [onFindRequestConsumed].
@@ -300,6 +306,10 @@ fun ChatHomeScreen(
     onDismissSideQuestion: () -> Unit = {},
     /** Gives a chat a new name, from the ⋮ menu: session id, then the name. */
     onRenameChat: (String, String) -> Unit = { _, _ -> },
+    /** Archives a chat from the ⋮ menu, by session id; the caller leaves it once that worked. */
+    onArchiveChat: (String) -> Unit = {},
+    /** Deletes a chat from the ⋮ menu, by session id, once the user confirmed; the caller leaves it. */
+    onDeleteChat: (String) -> Unit = {},
     /** The projects a new chat can start in, for the switcher under the title. */
     workspaces: List<WorkspaceRef> = emptyList(),
     onSelectWorkspace: (String) -> Unit = {},
@@ -310,6 +320,8 @@ fun ChatHomeScreen(
     rateLimitsRefreshing: Boolean = false,
     onRefreshRateLimits: () -> Unit = {},
 ) {
+    // The project's own prompts (its RepoPrompts folder) first; they win a name clash with the device's.
+    val offeredPrompts = remember(savedPrompts, state.repoPrompts) { RepoPrompts.merge(savedPrompts, state.repoPrompts) }
     ContextBreakdownSheet(
         state = state.contextBreakdown,
         agentName = state.backendName,
@@ -378,17 +390,38 @@ fun ChatHomeScreen(
     val clipboardManager = LocalClipboardManager.current
     val coroutineScope = rememberCoroutineScope()
     var showSlashCommands by remember { mutableStateOf(false) }
+    LaunchedEffect(showSlashCommands) {
+        if (showSlashCommands) onRefreshRepoPrompts()
+    }
     var showSidePanel by remember { mutableStateOf(false) }
     var showRateLimitSheet by remember { mutableStateOf(false) }
     var showChatMenu by remember { mutableStateOf(false) }
     // The chat and name the dialog opened on, held so a chat switched or renamed meanwhile is not
     // the one the typed name lands on.
     var renaming by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // The chat the ⋮ menu's Delete is asking about.
+    var confirmingDelete by remember { mutableStateOf<String?>(null) }
     // Scanned only while the menu or the sheet is open, not on every streamed token.
     val supervised = LocalSupervisedProcesses.current
+    // The window the composer's ring and the Tools panel's bar measure against: the agent's own
+    // report when it gives one, else the model's listed limit.
+    val contextLimit =
+        state.contextWindow.takeIf { it > 0L }
+            ?: providers
+                .firstOrNull { it.id == selectedProviderId }
+                ?.models
+                ?.get(selectedModelId)
+                ?.limit
+                ?.context ?: 0L
     val artifacts =
         remember(shownMessages, supervised, showChatMenu || showArtifacts) {
             if (showChatMenu || showArtifacts) withSupervised(collectArtifacts(shownMessages), supervised) else emptyList()
+        }
+    // The Tools panel counts them once as it opens: it stays open while a turn streams, and the
+    // menu's rule holds there too, no scan per token.
+    val panelArtifactCount =
+        remember(showSidePanel, state.sessionId, supervised) {
+            if (showSidePanel) withSupervised(collectArtifacts(shownMessages), supervised).size else 0
         }
     val haptics = rememberHaptics()
     val sendGate = LocalSendGate.current
@@ -600,6 +633,7 @@ fun ChatHomeScreen(
         if (showSidePanel) {
             sessionToolsActions.onRefreshPreviewAvailability()
             sessionToolsActions.onRefreshProjectActions()
+            sessionToolsActions.onRefreshGit()
         }
     }
 
@@ -715,13 +749,23 @@ fun ChatHomeScreen(
                                         showChatMenu = false
                                         showArtifacts = true
                                     },
-                                    onRename =
-                                        state.sessionId?.let { id ->
-                                            {
-                                                showChatMenu = false
-                                                renaming = id to state.sessionTitle
-                                            }
-                                        },
+                                    manage =
+                                        state.manageableChatId?.let { id ->
+                                            ChatMenuManageActions(
+                                                onRename = {
+                                                    showChatMenu = false
+                                                    renaming = id to state.sessionTitle
+                                                },
+                                                onArchive = {
+                                                    showChatMenu = false
+                                                    onArchiveChat(id)
+                                                },
+                                                onDelete = {
+                                                    showChatMenu = false
+                                                    confirmingDelete = id
+                                                },
+                                            )
+                                        } ?: ChatMenuManageActions(),
                                     onShare = {
                                         showChatMenu = false
                                         val title = state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) }
@@ -1002,6 +1046,8 @@ fun ChatHomeScreen(
                                         kind = errorKind ?: ChatErrorKind.GENERIC,
                                         reconnectStalled = state.reconnectStalled,
                                         onRetryReconnect = onRetryReconnect,
+                                        historyLoadFailed = state.historyLoadFailed,
+                                        onRetryHistoryLoad = onRetryHistoryLoad,
                                         onOpenLocalSetup = onOpenLocalSetup,
                                         onOpenRemoteSetup = onOpenRemoteSetup,
                                         onOpenProviderSettings = onOpenProviderSettings,
@@ -1128,7 +1174,7 @@ fun ChatHomeScreen(
                             val settled = !state.isRewinding && !state.isRestoringFiles
                             if (settled && (input.isNotBlank() || state.attachments.isNotEmpty())) {
                                 haptics.perform(HapticEvent.CONFIRM)
-                                val text = SlashCommandRegistry.expandSavedPrompt(input, savedPrompts)
+                                val text = SlashCommandRegistry.expandSavedPrompt(input, offeredPrompts)
                                 // The composer clears only once the message actually goes out, so a
                                 // cancelled unlock leaves the text where it was.
                                 sendGate {
@@ -1178,6 +1224,7 @@ fun ChatHomeScreen(
                         onToggleUltracode = onToggleUltracode,
                         worktreeAvailable = state.worktreeAvailable && state.sessionId == null,
                         worktreeEnabled = state.worktreeEnabled,
+                        worktreeOnServer = state.worktreeOnServer,
                         onToggleWorktree = onToggleWorktree,
                         attachments = state.attachments,
                         onAttach = onAttach,
@@ -1196,23 +1243,18 @@ fun ChatHomeScreen(
                         forcesQueue = forcesQueue,
                         enterToSend = enterToSend,
                         contextTokensUsed = state.contextTokensUsed,
-                        contextLimit =
-                            state.contextWindow.takeIf { it > 0L }
-                                ?: providers
-                                    .firstOrNull { it.id == selectedProviderId }
-                                    ?.models?.get(selectedModelId)
-                                    ?.limit?.context ?: 0L,
+                        contextLimit = contextLimit,
                         tokensPerSecond = state.connectionQuality?.tokensPerSecond ?: 0.0,
                         onOpenContextBreakdown = contextActions.onOpen.takeIf { state.contextBreakdownAvailable },
                         showSlashCommands = showSlashCommands,
                         slashCommands = state.slashCommands,
                         slashSkills = state.slashSkills,
-                        savedPrompts = savedPrompts,
+                        savedPrompts = offeredPrompts,
                         sideQuestions =
                             ChatSideQuestions.offered(
                                 available = state.sideQuestionsAvailable && state.sessionId != null,
                                 backendCommands = state.slashCommands,
-                                savedPrompts = savedPrompts,
+                                savedPrompts = offeredPrompts,
                             ),
                         onSlashCommandSelect = { suggestion ->
                             // A saved prompt expands to its text, left in the composer to send or tweak.
@@ -1304,9 +1346,22 @@ fun ChatHomeScreen(
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             SessionToolsPanel(
-                state = sessionTools.copy(usage = state.sessionUsage),
+                state =
+                    sessionTools.copy(
+                        usage = state.sessionUsage,
+                        processes = supervised,
+                        context = SessionContextFill.of(state.contextTokensUsed, contextLimit),
+                        artifactCount = panelArtifactCount,
+                    ),
                 actions = sessionToolsActions,
                 onClose = { showSidePanel = false },
+                chatActions =
+                    SessionToolsChatActions(
+                        onOpenContextBreakdown = contextActions.onOpen.takeIf { state.contextBreakdownAvailable },
+                        // Like the context sheet: only where the agent compacts on request, and not mid-turn.
+                        onCompact = contextActions.onCompact.takeIf { state.compactAvailable && !state.isRunning },
+                        onOpenArtifacts = { showArtifacts = true },
+                    ),
             )
         }
     }
@@ -1401,6 +1456,28 @@ fun ChatHomeScreen(
             onRename = { newTitle ->
                 renaming = null
                 onRenameChat(sessionId, newTitle)
+            },
+        )
+    }
+
+    confirmingDelete?.let { sessionId ->
+        AlertDialog(
+            onDismissRequest = { confirmingDelete = null },
+            title = { Text(stringResource(R.string.delete_session_title)) },
+            text = { Text(stringResource(R.string.chat_delete_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmingDelete = null
+                        onDeleteChat(sessionId)
+                    },
+                    modifier = Modifier.testTag("chat-delete-confirm"),
+                ) {
+                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingDelete = null }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }

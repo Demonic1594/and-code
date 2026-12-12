@@ -15,6 +15,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "AndCode"
 include(":app")
+include(":agentdisplay")
 include(":benchmark")
 
 // Patched versions of libraries that only arrive through other dependencies: the Gradle plugins'

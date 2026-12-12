@@ -7,6 +7,7 @@ import com.yugahashimoto.andcode.core.util.safeMessage
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -232,6 +233,17 @@ internal class ChatQuestions(
         }
     }
 
+    /** Drops the card of a question answered from its notification; see [resolvedElsewhere]. */
+    fun followResolvedElsewhere(resolvedElsewhere: Flow<String>) {
+        scope.launch {
+            resolvedElsewhere.collect { questionId ->
+                uiState.update { state ->
+                    state.copy(pendingQuestions = state.pendingQuestions.filterNot { it.request.id == questionId })
+                }
+            }
+        }
+    }
+
     fun dismissQuestion(questionId: String) {
         dismissedQuestionIds += questionId
         uiState.update { state ->
@@ -299,6 +311,18 @@ internal class ChatQuestions(
                         .filterNot { it.request.id == event.request.id } + PendingQuestionUi.from(event.request),
                 isThinking = false,
             )
+        }
+    }
+
+    /** Answered or cancelled elsewhere: another device, the TUI, or a turn stop. Drops the stale card. */
+    fun onQuestionReplied(
+        event: OpenCodeEvent.QuestionReplied,
+        activeSession: String?,
+    ) {
+        if (event.sessionId != activeSession) return
+        onQuestionResolved(event.requestId)
+        uiState.update { state ->
+            state.copy(pendingQuestions = state.pendingQuestions.filterNot { it.request.id == event.requestId })
         }
     }
 

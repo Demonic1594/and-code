@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -37,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.data.settings.RepoPrompts
 import com.yugahashimoto.andcode.data.settings.SavedPrompt
 import com.yugahashimoto.andcode.feature.chat.SlashCommandRegistry
 import com.yugahashimoto.andcode.ui.theme.CodeFontFamily
@@ -46,6 +48,10 @@ import java.util.UUID
  * Lists the user's saved prompts and lets them add, edit and delete one. Each prompt answers to
  * `/name` in the chat composer, where picking it drops the saved text into the input to send or
  * tweak first.
+ *
+ * The open project's own prompts are listed above them. Those are files in the repository, so they
+ * are changed there: tapping one opens it in the editor, and a prompt on this device can be copied
+ * into the project to share it with everyone who works on it.
  */
 @Composable
 fun SavedPromptsScreen(
@@ -53,6 +59,9 @@ fun SavedPromptsScreen(
     onSave: (SavedPrompt) -> Unit,
     onDelete: (String) -> Unit,
     onBack: () -> Unit,
+    project: ProjectPromptsState = ProjectPromptsState(),
+    onCopyToProject: (SavedPrompt) -> Unit = {},
+    onOpenProjectPrompt: (SavedPrompt) -> Unit = {},
 ) {
     var editing by remember { mutableStateOf<SavedPrompt?>(null) }
     var showEditor by remember { mutableStateOf(false) }
@@ -93,6 +102,32 @@ fun SavedPromptsScreen(
                     modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
                 )
             }
+            if (project.name != null) {
+                item {
+                    SectionHeader(stringResource(R.string.saved_prompts_project_header, project.name))
+                    Text(
+                        text = stringResource(R.string.saved_prompts_project_caption, RepoPrompts.DIRECTORY),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+                if (project.prompts.isEmpty()) {
+                    item {
+                        Text(
+                            text = stringResource(R.string.saved_prompts_project_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                        )
+                    }
+                }
+                items(project.prompts, key = SavedPrompt::id) { prompt ->
+                    ProjectPromptRow(prompt = prompt, onOpen = { onOpenProjectPrompt(prompt) }.takeIf { project.editable })
+                    HorizontalDivider()
+                }
+                item { SectionHeader(stringResource(R.string.saved_prompts_device_header)) }
+            }
             if (prompts.isEmpty()) {
                 item {
                     Text(
@@ -111,6 +146,7 @@ fun SavedPromptsScreen(
                         showEditor = true
                     },
                     onDelete = { pendingDelete = prompt },
+                    onCopyToProject = { onCopyToProject(prompt) }.takeIf { project.name != null && project.editable },
                 )
                 HorizontalDivider()
             }
@@ -153,10 +189,57 @@ fun SavedPromptsScreen(
 }
 
 @Composable
+private fun SectionHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+    )
+}
+
+/** A prompt from the project's files; [onOpen] opens the file in the editor, null where that can't be done. */
+@Composable
+private fun ProjectPromptRow(
+    prompt: SavedPrompt,
+    onOpen: (() -> Unit)?,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(prompt.command, style = MaterialTheme.typography.bodyLarge, fontFamily = CodeFontFamily)
+            Text(
+                text = prompt.description ?: prompt.text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (onOpen != null) {
+            IconButton(onClick = onOpen) {
+                Icon(
+                    Icons.Default.Edit,
+                    contentDescription = stringResource(R.string.saved_prompts_open_file, prompt.source.orEmpty()),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SavedPromptRow(
     prompt: SavedPrompt,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onCopyToProject: (() -> Unit)? = null,
 ) {
     Row(
         modifier =
@@ -175,6 +258,15 @@ private fun SavedPromptRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (onCopyToProject != null) {
+            IconButton(onClick = onCopyToProject) {
+                Icon(
+                    Icons.AutoMirrored.Filled.DriveFileMove,
+                    contentDescription = stringResource(R.string.saved_prompts_copy_to_project),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         IconButton(onClick = onEdit) {
             Icon(

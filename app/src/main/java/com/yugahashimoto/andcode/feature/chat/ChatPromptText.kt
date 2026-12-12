@@ -3,8 +3,8 @@ package com.yugahashimoto.andcode.feature.chat
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 
 /**
- * Appends a reference for every [PromptAttachment] that only exists as a workspace file, so the
- * agent knows to read it from disk. Returns [text] unchanged when there is nothing to reference.
+ * Appends a reference for every [PromptAttachment] copied into the workspace, so the agent can open
+ * it from disk (some also go inline as file parts). Returns [text] unchanged when there is nothing to reference.
  * [noteTemplate] has one `%s`, for the file's path in the workspace.
  */
 internal fun appendWorkspaceAttachmentRefs(

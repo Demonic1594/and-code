@@ -15,6 +15,9 @@ import java.io.File
 object CodexSandboxLauncher {
     const val CODEX_BINARY = "/usr/local/bin/codex"
 
+    // Default mode needs this feature to expose the native question tool.
+    val appServerArguments = listOf("-c", "features.default_mode_request_user_input=true", "app-server")
+
     fun command(
         runtime: LocalRuntimeInstaller.InstalledRuntime,
         workspaceHostDir: String,
@@ -52,6 +55,9 @@ object CodexSandboxLauncher {
             // non-functional inner sandbox; commands still cannot leave the PRoot rootfs.
             add("-c")
             add("sandbox_mode=\"danger-full-access\"")
+            // AndCode's built-in MCP servers (the shared file tools), the same way: as overrides that
+            // are never written to the user's config.toml. See CodexMcp.BUILT_IN_OVERRIDES.
+            addAll(CodexMcp.builtInConfigArguments())
             addAll(arguments)
         }
 
