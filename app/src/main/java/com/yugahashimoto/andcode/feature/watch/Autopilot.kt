@@ -63,6 +63,8 @@ data class AutopilotRun(
     val createdAtMillis: Long,
     val deadlineMillis: Long,
     val state: AutopilotState = AutopilotState.WAITING,
+    /** How often the run's own watch polls GitHub. Kept on the run, so a watch made again later polls the same. */
+    val pollIntervalMillis: Long = WatchBridge.DEFAULT_NETWORK_INTERVAL_MILLIS,
     val watchId: String? = null,
     val fixes: Int = 0,
     val reruns: Int = 0,
@@ -77,7 +79,7 @@ data class AutopilotRun(
     val fixSentAtMillis: Long? = null,
     /** Whether the user was told that the chat cannot be reached yet. */
     val nudged: Boolean = false,
-    /** Why the run ended, for the user and `autopilot_status`. */
+    /** Why the run ended, for `autopilot_status`. The user is told in words of their own language instead. */
     val note: String? = null,
     /** Why a [AutopilotState.BLOCKED] run needs the user. */
     val block: AutopilotBlock? = null,
@@ -96,6 +98,7 @@ data class AutopilotRun(
             .put("createdAt", createdAtMillis)
             .put("deadline", deadlineMillis)
             .put("state", state.name)
+            .put("pollIntervalMs", pollIntervalMillis)
             .put("watchId", watchId ?: JSONObject.NULL)
             .put("fixes", fixes)
             .put("reruns", reruns)
@@ -136,6 +139,8 @@ data class AutopilotRun(
                 createdAtMillis = json.optLong("createdAt"),
                 deadlineMillis = json.optLong("deadline"),
                 state = state,
+                // A run saved before this was kept polls as it did then.
+                pollIntervalMillis = json.optLong("pollIntervalMs", WatchBridge.DEFAULT_NETWORK_INTERVAL_MILLIS),
                 watchId = json.stringOrNull("watchId"),
                 fixes = json.optInt("fixes"),
                 reruns = json.optInt("reruns"),

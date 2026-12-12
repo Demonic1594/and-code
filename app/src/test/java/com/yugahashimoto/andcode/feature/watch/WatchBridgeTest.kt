@@ -150,11 +150,27 @@ class WatchBridgeTest {
 
     @Test
     fun `an autopilot run without a GitHub token polls less often, like a watch`() {
-        githubConnected = false
-        val started =
-            call("autopilotStart", "repo" to "octo/app", "number" to 9, "claimedSessionId" to "ses_1").getJSONObject("data")
+        val runs = MemoryAutopilotStore()
+        // No token, as when GitHub is not connected: the checker gets none and the bridge is told so.
+        val checker = WatchChecker(http, { null }, folder.root, { emptyList() }, clock::read)
+        val withAutopilot =
+            WatchBridge(
+                workspaceDir = folder.root,
+                store = store,
+                engine = WatchEngine(store, checker, { true }, clock::read),
+                sessions = ActiveSessionResolver({ active }, { "local" }),
+                githubConnected = { false },
+                processNames = { emptySet() },
+                onChanged = { changed++ },
+                clock = clock::read,
+                autopilot = AutopilotLoop(runs, store, { _, _ -> WakeResult.SENT }, { }, clock::read),
+            )
+        val args = JSONObject().put("repo", "octo/app").put("number", 9).put("claimedSessionId", "ses_1")
+        val request = JSONObject().put("op", "autopilotStart").put("args", args)
+        val started = withAutopilot.execute(request).getJSONObject("data")
 
         assertEquals(WatchBridge.MIN_UNAUTHENTICATED_INTERVAL_MILLIS, store.all().single().intervalMillis)
+        assertEquals(WatchBridge.MIN_UNAUTHENTICATED_INTERVAL_MILLIS, runs.all().single().pollIntervalMillis)
         assertTrue(started.getJSONArray("notes").getString(0).contains("GitHub is not connected"))
     }
 

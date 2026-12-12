@@ -114,6 +114,28 @@ class AutopilotLoopTest {
     }
 
     @Test
+    fun `a run keeps its polling interval through a pushed fix, and after being saved and read again`() {
+        val spaced = WatchBridge.MIN_UNAUTHENTICATED_INTERVAL_MILLIS
+        val id = loop.start("octo/app", 7, chat, pollIntervalMillis = spaced).id
+        assertEquals(spaced, checksWatch(id).intervalMillis)
+        assertEquals(spaced, AutopilotRun.fromJson(run(id).toJson())?.pollIntervalMillis)
+
+        fire(id, "failure")
+        advance()
+        loop.report(id, "pushed", null)
+
+        assertEquals("the watch made again polls as slowly", spaced, checksWatch(id).intervalMillis)
+    }
+
+    @Test
+    fun `a run saved before it kept an interval still polls every 30 seconds`() {
+        val saved = run(start().id).toJson()
+        saved.remove("pollIntervalMs")
+
+        assertEquals(WatchBridge.DEFAULT_NETWORK_INTERVAL_MILLIS, AutopilotRun.fromJson(saved)?.pollIntervalMillis)
+    }
+
+    @Test
     fun `out of fixes, the run stops and asks the user`() {
         val id = start(maxFixes = 1).id
         fire(id, "failure")
