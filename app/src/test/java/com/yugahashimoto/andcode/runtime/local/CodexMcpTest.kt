@@ -94,13 +94,16 @@ class CodexMcpTest {
     fun `the shared file and chat tools are registered as command-line overrides`() {
         assertEquals(
             listOf(
-                "mcp_servers.and-code-files.command=\"/usr/local/bin/andcode-files-mcp.py\"",
+                "mcp_servers.and-code-files.command=\"/usr/local/bin/andcode-mcp-lazy\"",
+                "mcp_servers.and-code-files.args=[\"/usr/local/bin/andcode-files-mcp.py\"]",
                 "mcp_servers.and-code-files.startup_timeout_sec=30",
                 "mcp_servers.and-code-files.tool_timeout_sec=120",
-                "mcp_servers.and-code-chat.command=\"/usr/local/bin/andcode-chat-mcp.py\"",
+                "mcp_servers.and-code-chat.command=\"/usr/local/bin/andcode-mcp-lazy\"",
+                "mcp_servers.and-code-chat.args=[\"/usr/local/bin/andcode-chat-mcp.py\"]",
                 "mcp_servers.and-code-chat.startup_timeout_sec=30",
                 "mcp_servers.and-code-chat.tool_timeout_sec=30",
-                "mcp_servers.and-code-run.command=\"/usr/local/bin/andcode-run-mcp.py\"",
+                "mcp_servers.and-code-run.command=\"/usr/local/bin/andcode-mcp-lazy\"",
+                "mcp_servers.and-code-run.args=[\"/usr/local/bin/andcode-run-mcp.py\"]",
                 "mcp_servers.and-code-run.startup_timeout_sec=30",
                 "mcp_servers.and-code-run.tool_timeout_sec=120",
             ),
@@ -126,13 +129,16 @@ class CodexMcpTest {
     fun `listing passes the built-in overrides so the screen shows the file tools`() {
         assertEquals(
             "/usr/local/bin/codex " +
-                "'-c' 'mcp_servers.and-code-files.command=\"/usr/local/bin/andcode-files-mcp.py\"' " +
+                "'-c' 'mcp_servers.and-code-files.command=\"/usr/local/bin/andcode-mcp-lazy\"' " +
+                "'-c' 'mcp_servers.and-code-files.args=[\"/usr/local/bin/andcode-files-mcp.py\"]' " +
                 "'-c' 'mcp_servers.and-code-files.startup_timeout_sec=30' " +
                 "'-c' 'mcp_servers.and-code-files.tool_timeout_sec=120' " +
-                "'-c' 'mcp_servers.and-code-chat.command=\"/usr/local/bin/andcode-chat-mcp.py\"' " +
+                "'-c' 'mcp_servers.and-code-chat.command=\"/usr/local/bin/andcode-mcp-lazy\"' " +
+                "'-c' 'mcp_servers.and-code-chat.args=[\"/usr/local/bin/andcode-chat-mcp.py\"]' " +
                 "'-c' 'mcp_servers.and-code-chat.startup_timeout_sec=30' " +
                 "'-c' 'mcp_servers.and-code-chat.tool_timeout_sec=30' " +
-                "'-c' 'mcp_servers.and-code-run.command=\"/usr/local/bin/andcode-run-mcp.py\"' " +
+                "'-c' 'mcp_servers.and-code-run.command=\"/usr/local/bin/andcode-mcp-lazy\"' " +
+                "'-c' 'mcp_servers.and-code-run.args=[\"/usr/local/bin/andcode-run-mcp.py\"]' " +
                 "'-c' 'mcp_servers.and-code-run.startup_timeout_sec=30' " +
                 "'-c' 'mcp_servers.and-code-run.tool_timeout_sec=120' " +
                 "mcp list --json 2>/dev/null",

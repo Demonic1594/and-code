@@ -43,9 +43,11 @@ same processes:
   keeps matching lines, `wait_s` waits for new output.
 - `run_list`, `run_stop`: as the commands, as JSON.
 - `run_shell` runs a one-off command in a shell that stays open (cd and exported variables carry
-  over). Long output comes back as its start, its end and the error lines, with the full output in
-  the file named by `fullOutput`. It is stopped after `timeout_s` (at most 110); use `run_start`
-  for anything longer.
+  over; `set -e` and other options don't, and `cwd` applies to that one command). Long output comes
+  back as its start, its end and the error lines with two lines around each, with the full output
+  in the file named by `fullOutput`. A command still running after `timeout_s` (at most 110) keeps
+  running as a job: poll it with `run_shell_job` (`wait_s`, `cancel`). `on_timeout: "stop"` stops it
+  instead. Use `run_start` for servers and watchers.
 
 ## Examples
 

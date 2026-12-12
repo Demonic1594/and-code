@@ -58,8 +58,10 @@ object CodexMcp {
      * /workspace (Codex runs with full access inside PRoot, so it can write there; only run_list and
      * run_logs are marked read-only, and a side question gets none of its tools). Codex starts each
      * per thread in the thread's own directory, so relative paths resolve against the chat's project.
-     * The startup allowance is above Codex's 10 s default because Python starts slowly under PRoot; the
-     * tool timeouts match the other agents'.
+     * Each goes through the same lazy starter as for the other agents, so Python starts only on the
+     * first tool call. The startup allowance is above Codex's 10 s default because the first start
+     * after an update asks Python for the tool list, and Python starts slowly under PRoot; the tool
+     * timeouts match the other agents'.
      */
     val BUILT_IN_OVERRIDES: List<String> =
         with(LocalRuntimeInstaller) {
@@ -70,7 +72,8 @@ object CodexMcp {
             )
         }.flatMap { (name, bin, timeoutMillis) ->
             listOf(
-                "mcp_servers.$name.command=${tomlString(bin)}",
+                "mcp_servers.$name.command=${tomlString(LocalRuntimeInstaller.LAZY_MCP_BIN)}",
+                "mcp_servers.$name.args=[${tomlString(bin)}]",
                 "mcp_servers.$name.startup_timeout_sec=$BUILT_IN_STARTUP_TIMEOUT_SECONDS",
                 "mcp_servers.$name.tool_timeout_sec=${timeoutMillis / 1000}",
             )
