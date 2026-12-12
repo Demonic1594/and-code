@@ -112,7 +112,8 @@ class PreferencesAgentChatAccess(
         runtimeId: String,
         sessionId: String,
     ): AgentChatGrants =
-        preferences.state.value.agentChatGrants[AgentChatGrantCodec.chatKey(runtimeId, sessionId)] ?: AgentChatGrants.ASKING
+        preferences.state.value.agentChatGrants[AgentChatGrantCodec.chatKey(runtimeId, sessionId)]?.let { AgentChatGrants.of(it) }
+            ?: AgentChatGrants.ASKING
 
     override fun grant(
         runtimeId: String,

@@ -184,9 +184,9 @@ class AgentChatServiceTest {
             // Without an allow to read, the ticket alone opens the reply.
             f.access.stored.clear()
             f.claude.messages = listOf(said("m1", "user", "[agent-message hop=1/3 from=ses_a] x"), said("m2", "assistant", "Here it is"))
-            assertEquals("idle", f.service.handle(f.call("wait", waitArgs("c1", ticket))).getString("status"))
+            assertEquals("idle", f.service.handle(f.call("wait", f.waitArgs("c1", ticket))).getString("status"))
             // Once it fetched that reply the ticket is spent.
-            refusalOf { f.service.handle(f.call("wait", waitArgs("c1", ticket))) }
+            refusalOf { f.service.handle(f.call("wait", f.waitArgs("c1", ticket))) }
         }
 
     @Test

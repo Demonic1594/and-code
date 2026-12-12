@@ -1446,6 +1446,7 @@ fun AndCodeApp(
                                 if (chatIsLocal && chatRuntime != null && chatState.manageableChatId != null) {
                                     chatState.sessionId?.let { sessionId ->
                                         preferences.agentChatGrants[AgentChatGrantCodec.chatKey(chatRuntime.id, sessionId)]
+                                            ?.let { AgentChatGrants.of(it) }
                                     } ?: AgentChatGrants()
                                 } else {
                                     null

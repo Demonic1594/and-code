@@ -29,7 +29,7 @@ internal fun agentMessageMark(
     hop: Int,
     from: String?,
     by: String?,
-): String = "$AGENT_MESSAGE_MARK${markText("hop", "$hop/$MAX_HOPS", "from", from, "by", by)}]"
+): String = "[agent-message ${markText("hop", "$hop/$MAX_HOPS", "from", from, "by", by)}]"
 
 /** The message a chat receives: the mark, a note naming the sender, a blank line, then the agent's words. */
 internal fun agentMessage(

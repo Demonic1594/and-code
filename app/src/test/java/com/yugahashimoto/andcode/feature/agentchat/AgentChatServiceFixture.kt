@@ -27,6 +27,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.SessionApproval
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -202,7 +203,7 @@ internal class FakeStore(
 }
 
 internal class FakeAccess(
-    var enabled: Boolean = true,
+    override var enabled: Boolean = true,
 ) : AgentChatAccessStore {
     val stored = mutableMapOf<String, AgentChatGrants>()
 

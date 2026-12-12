@@ -90,7 +90,7 @@ class SessionsMcpScriptTest {
 
     @Test
     fun `a call goes through the bridge naming the chat its agent named, and the reply comes back`() {
-        val requests = runDriver(silent = false, calls = listOf(LIST_WITH_OPENCODE_CHAT, SEND_WITH_CODEX_CHAT))
+        val requests = JSONArray(drive(false, listOf(INITIALIZE, LIST_WITH_OPENCODE_CHAT, SEND_WITH_CODEX_CHAT)).requests.readText())
 
         assertEquals(2, requests.length())
         val list = requests.getJSONObject(0)
@@ -110,7 +110,7 @@ class SessionsMcpScriptTest {
 
     @Test
     fun `the stand-in app's data comes back as the call's text and its refusal as the call's error`() {
-        val output = drive(silent = false, calls = listOf(LIST_WITH_OPENCODE_CHAT, SEND_WITH_CODEX_CHAT))
+        val output = drive(false, listOf(INITIALIZE, LIST_WITH_OPENCODE_CHAT, SEND_WITH_CODEX_CHAT)).output
         val replies = output.lines().filter(String::isNotBlank).map(::JSONObject)
 
         val list = replies[1].getJSONObject("result")
@@ -123,7 +123,7 @@ class SessionsMcpScriptTest {
 
     @Test
     fun `a call nobody answers is given up on with the wait spelled out`() {
-        val output = drive(silent = true, calls = listOf(LIST_WITH_OPENCODE_CHAT))
+        val output = drive(true, listOf(INITIALIZE, LIST_WITH_OPENCODE_CHAT)).output
         val reply = output.lines().filter(String::isNotBlank).map(::JSONObject)[1].getJSONObject("result")
 
         assertTrue(reply.toString(), reply.optBoolean("isError"))
@@ -135,11 +135,9 @@ class SessionsMcpScriptTest {
         name: String,
     ): JSONObject = tools.getJSONObject(AgentChatTools.ALL.indexOf(name))
 
-    /** A stdio conversation; each reply is one line. */
-    private fun serve(vararg requests: String): List<JSONObject> {
-        val output = drive(silent = true, calls = requests.toList()).lines()
-        return output.filter(String::isNotBlank).map(::JSONObject)
-    }
+    /** A stdio conversation: exactly [requests], each reply one line. */
+    private fun serve(vararg requests: String): List<JSONObject> =
+        drive(silent = true, requests = requests.toList()).output.lines().filter(String::isNotBlank).map(::JSONObject)
 
     private fun call(
         name: String,
@@ -148,44 +146,42 @@ class SessionsMcpScriptTest {
         serve(INITIALIZE, """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"$name","arguments":$arguments}}""")[1]
             .getJSONObject("result")
 
+    /** One run of the script: what it printed, and where the stand-in app logged the requests it took. */
+    private class Run(
+        val output: String,
+        val requests: File,
+    )
+
     /**
-     * Runs the script on [requests] through the driver. With [silent] nothing answers the bridge, so
-     * the calls end at the script's own (shortened) wait: the stdio-only tests use that too, since
-     * their calls never get as far as the bridge.
+     * Runs the script on [requests] through the driver, in fresh temporary folders each time. With
+     * [silent] nothing answers the bridge, so the calls end at the script's own (shortened) wait:
+     * the stdio-only tests use that too, since their calls never get as far as the bridge.
      */
     private fun drive(
         silent: Boolean,
-        calls: List<String>,
-    ): String {
-        val driver = folder.newFile("driver.py").apply { writeText(DRIVER) }
-        val input = folder.newFile().apply { writeText((listOf(INITIALIZE) + calls).joinToString("\n", postfix = "\n")) }
+        requests: List<String>,
+    ): Run {
+        val driver = folder.newFile().apply { writeText(DRIVER) }
+        val input = folder.newFile().apply { writeText(requests.joinToString("\n", postfix = "\n")) }
+        val bridge = folder.newFolder()
+        val log = folder.newFile()
         val process =
             ProcessBuilder(
                 "python3",
+                // -I: the isolated mode the runtime starts the built-in servers in.
                 "-I",
                 // -B: running the script must not leave a __pycache__ beside it in the assets.
                 "-B",
                 driver.absolutePath,
                 script.absolutePath,
-                folder.newFolder("bridge").absolutePath,
-                folder.newFile("requests.json").absolutePath,
+                bridge.absolutePath,
+                log.absolutePath,
                 if (silent) "silent" else "answering",
             ).redirectInput(input).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor(60, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
-        return output
+        return Run(output, log)
     }
-
-    /** The requests the stand-in app took off the bridge, as the script wrote them. */
-    private fun runDriver(
-        silent: Boolean,
-        calls: List<String>,
-    ): JSONArray {
-        drive(silent, calls)
-        return JSONArray(File(folder.root, "requests.json").readText())
-    }
-
-    private fun text(result: JSONObject): String = result.getJSONArray("content").getJSONObject(0).getString("text")
 
     private fun starts(vararg command: String): Boolean =
         runCatching {
