@@ -116,6 +116,9 @@ class AgentMcpConfigTest {
         assertThrows(IllegalArgumentException::class.java) { config.remove("and-code-android", AgentMcpConfig.AGENTS) }
         assertThrows(IllegalArgumentException::class.java) { config.add(McpServerSpec(name = "and-code-files", command = listOf("x"))) }
         assertThrows(IllegalArgumentException::class.java) { config.remove("and-code-files", AgentMcpConfig.AGENTS) }
+        assertThrows(IllegalArgumentException::class.java) { config.remove("and-code-checkpoints", AgentMcpConfig.AGENTS) }
+        assertThrows(IllegalArgumentException::class.java) { config.add(McpServerSpec(name = "and-code-deps", command = listOf("x"))) }
+        assertThrows(IllegalArgumentException::class.java) { config.remove("and-code-deps", AgentMcpConfig.AGENTS) }
     }
 
     @Test

@@ -39,6 +39,7 @@ class CodexSideQuestionTest {
         assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-chat.enabled"])
         // Nor one to another chat: the fork must not message anything on the chat's behalf.
         assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-sessions.enabled"])
+        assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-watch.enabled"])
     }
 
     @Test

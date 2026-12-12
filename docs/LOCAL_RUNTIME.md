@@ -235,6 +235,47 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 - `create`・`update`・`schedule_set_enabled`・`delete` の応答には `userNotified` が入り、MCPツールの説明にもユーザーへ通知されることを書いてある。エージェントが変更を「気づかれずに行われた」かのように伝えないようにするため。追加・変更は通知が出せなくても一覧の印で伝わるので常に true、削除は通知を実際に出せたときだけ true
 - #129 で「対象外」としていたランタイムの選び方（フルアクセスにしたランタイムへの登録）は、上の警告付き通知でユーザーに見えるようになった。拒否はしない
 
+## チェックポイントMCPツール
+
+エージェントが大胆な変更を試す前にプロジェクトのファイルを保存し、うまくいかなければ一手で戻せるようにする。アプリがメッセージごとに取る復元ポイント（`ShadowSnapshots`）と同じ、ワークスペース外のシャドウgit履歴を使うので、プロジェクト自身のgitには触れない。
+
+- `andcode-checkpoint-mcp.py` が `/usr/local/bin` に入り、全エージェントのMCP設定へ `and-code-checkpoints` サーバーとして登録される（既存インストールも起動時に補完される）
+- ツール: `checkpoint_save`（ラベル付きで保存）/ `checkpoint_list`（新しい順。アプリが直近のメッセージ前に取った復元ポイントも `turn-start` として載る）/ `checkpoint_diff`（チェックポイントから今までの変更。新規ファイルも含む）/ `checkpoint_restore`（全ファイル、または `paths` だけ戻す）
+- エージェントのチェックポイントは `refs/checkpoints/` に置くので、アプリの `refs/snapshots/` の間引きでは消えない。ワークスペースごとに新しい30件を残す
+- 除外（`node_modules`・`build` などの依存・ビルドフォルダ、gitignore対象、入れ子のgitリポジトリ）はアプリのスナップショットと同じ。無視されたファイルを上書きする復元は何も変えずに断る
+- 復元の前に今のファイルを必ず保存し、その id を `undo` として返すので、復元自体も取り消せる
+- `dir` を省くとカレントフォルダ（ほかのプロジェクトの履歴を含む親フォルダなら、`dir` を求めて断る）。アプリが親フォルダの履歴を持っていればそれを使い、`paths` は `dir` からの相対として読む。`paths` を省いた差分と復元は `dir` の中だけが対象
+- 復元が時間切れ・失敗したときは、直前に保存した状態へ戻してからエラーを返す。パスはワイルドカードなどを解釈せず、書いたとおりに扱う
+- Antigravityは専用のDebianゲストで動くため、そこでのチェックポイントはアプリの履歴と別になり、`turn-start` は載らない
+- チャットの返信の下の「元に戻す」矢印は、アプリの復元ポイントがあるときだけ出る（ランタイム自身の巻き戻しは会話も隠すため、長押しの「ここまで巻き戻す」に任せる）
+
+## 監視MCPツール
+
+ゲスト内エージェントが、PRのチェック完了・マージ・レビューやコメント、GitHub Actionsの実行終了、GitHubの新しい通知、URLの応答や変化、ワークスペース内ファイルの変化、`andcode-run`のプロセス終了を、自前の`sleep`ループなしで待てるようにする。確認するのはアプリ側で、GitHubトークンはゲストに渡らない。
+
+- `andcode-watch-mcp.py` が `/usr/local/bin` に入り、全エージェントのMCP設定へ `and-code-watch` サーバーとして登録される（既存インストールも起動時に補完される）
+- ブリッジは `/workspace/.and-code/watch-bridge`。アプリ側は `WatchBridge`（create/get/list/cancel）、`WatchEngine`（期限の来た監視だけを確認し、間隔・バックオフ・期限切れを管理）、`WatchChecker`／`GitHubWatchChecks`（1回分の確認）、`JsonWatchStore`（`filesDir/agent-watches.json`、終了後1日保持）
+- 確認の間隔は既定でネットワーク系30秒、ローカル系10秒（最短15秒／5秒、GitHub未接続なら120秒）。GitHubは`ETag`／`If-None-Match`と通知の`If-Modified-Since`で条件付きリクエストにし、304はレート制限に数えられない。`X-Poll-Interval`とレート制限のリセット時刻に従う。エラーは間隔の倍々で最大15分まで延ばし、8回続くと失敗で終了する。オフラインのときネットワーク系は待つだけで失敗に数えない
+- アプリが前面にあるか作業中の間、PRの`checks`／`merged`／`closed`／`review`監視はGitHub Event Streams（`gh event listen`の裏側のプレビュー機能。アカウントで有効化が必要）も使う（`GitHubEventStreams`、`OkHttpEventStreamTransport`）。アプリが`POST /event-subscriptions`で購読を作り、SSEを直接受ける（ゲストに`gh`もトークンも渡さない）。イベントは確認のきっかけにだけ使い、接続中はポーリングを5分ごとの予備に落とす。接続が開いたときと切れたときにも1回確認する（GitHubは取りこぼしを再送しないため）。`github.stream.end`の`reconnect`は同じ購読へ再接続、`subscription_ended`と404は作り直し、403（未有効）は6時間ポーリングだけに戻る。アプリが前面から外れると接続を閉じて購読を削除する。会話タブのコメントはイベントが無いので`comment`は従来どおりポーリング
+- アプリが前面にあるか作業中の間は5秒ごとのループで確認し、それ以外は`setAndAllowWhileIdle`の非厳密アラーム（`WatchAlarmReceiver`）で1回ずつ確認する。監視のためにウェイクロックやフォアグラウンドサービスは使わない
+- GitHubへのリクエストは`api.github.com`だけで、リダイレクトはたどらない。URL監視はトークンもCookieも付けない。イベントの要約はAndCodeが選んだ項目（状態、チェック名、ログイン名）だけから作り、コメント本文などの第三者の文章は含めない
+- 終了すると専用チャンネル「エージェントの監視」に通知する。`wake`なら、監視を作ったチャットがアイドルになったときに続きのメッセージを送る（Claude Codeは`ANDCODE_ANDROID_SESSION_ID`で自分のチャットを名乗れる。ほかのエージェントは作業中のチャットが1つだけのときに限る）
+- 提供ツール: `watch_create` / `watch_wait`（最長50秒、繰り返し呼ぶ）/ `watch_list` / `watch_cancel`
+- Codexには`and-code-files`と同じく`-c mcp_servers.and-code-watch.*`のコマンドライン上書きで渡す（`CodexMcp.BUILT_IN_OVERRIDES`）。同じrootfsと`/workspace`を使うのでブリッジもそのまま動く。Codexは自分のチャットを名乗れないため、`wake`は作業中のチャットが1つだけのときに限る
+
+## 他のチャットMCPツール
+
+ゲスト内エージェントが、この端末内のほかのチャット（どのエージェントのものでも）に届くようにする。一覧・読み取り・メッセージ送信・返信の待機・新規チャットの開始ができ、ユーザーの許可なしには何も読まず、何も送らない。
+
+- `andcode-sessions-mcp.py` が `/usr/local/bin` に入り、全エージェントのMCP設定へ `and-code-sessions` サーバーとして登録される（既存インストールも起動時に補完される）。Codexには`and-code-files`と同じく`-c mcp_servers.and-code-sessions.*`のコマンドライン上書きで渡す（`CodexMcp.BUILT_IN_OVERRIDES`）
+- ブリッジは `/workspace/.and-code/sessions-bridge`。アプリ側は `AgentChatBridge`（ポーリング）と `AgentChatService`（`feature/agentchat`）。リクエストは実行前に取り除かれ、ゲスト側の待ち（75秒）を過ぎたものは実行しない
+- 既定ではオフ。Settings → System のスイッチ（`agentChatEnabled`）か、初回に一度だけ出る案内でオンにする。設定サーバーからは変更できない
+- チャットごとの設定はToolsパネルの「Messages from agents」で Ask / Allow / Block。許可のないチャットの読み取り・送信と、新規チャットの作成はいつも承認カード（チャット・Inbox・通知）でユーザーに尋ねる。一覧は承認なし。承認はAuto-acceptの対象外で、ランタイムを切り替えても残り、10分で失効する。機能を切った後に承認されても何もしない
+- `session_send` は宛先チャットが実行中なら `busy` を返し、キューに入れない。エージェント間の往復は3ホップまで、1つのチャットには5分間に4通まで。拒否された同じ依頼は5分間は再び尋ねない
+- 送信したエージェントには `replyTicket` が渡り、`session_wait` でその返信を1回だけ取得できる（読み取りの許可は不要）。呼び出しは60秒で一度戻り、まだの出返事は `pending_approval` / `running` として伝える
+- 画面にないエージェントで始まったターンは `AgentChatRuns` が終了まで見守り、終了時にそのチャットを終了済みにして通知する
+- 提供ツール: `sessions_list` / `session_read` / `session_send` / `session_wait` / `session_create`
+
 ## 設定MCPツール
 
 ゲスト内エージェント（OpenCode・Claude Code・Antigravity）に頼むだけで、AndCode自体の設定変更と、全エージェント共通のMCPサーバー管理ができるようにする。設定はアプリの暗号化設定に保存されておりゲストからは直接読めないため、スケジュールMCPと同じファイルブリッジ方式を取る。

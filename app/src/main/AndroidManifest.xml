@@ -227,6 +227,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- One round of agent watch checks while the app is idle; see AgentWatches. -->
+        <receiver
+            android:name=".feature.watch.WatchAlarmReceiver"
+            android:exported="false" />
+
         <!-- Exported for automation apps; ScheduleTriggerReceiver refuses anything without the user's token. -->
         <receiver
             android:name=".feature.schedule.ScheduleTriggerReceiver"
