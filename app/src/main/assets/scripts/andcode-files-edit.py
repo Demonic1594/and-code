@@ -543,7 +543,7 @@ def _patch_path(raw):
 
 def parse_patch(text):
     """[{old, new, hunks: [{line, before: [...], after: [...]}]}] from a unified diff."""
-    text = re.sub(r"^```[\w-]*\n|\n```\s*$", "", text.strip("\n")) + "\n"
+    text = re.sub(r"^```[\w-]*\r?\n|\r?\n```\s*$", "", text.strip("\n")) + "\n"
     files = []
     # The last `diff --git a/x b/y` line and the metadata lines that followed it.
     header = None
@@ -552,9 +552,16 @@ def parse_patch(text):
     current = None
     # At "\n" only: a line of the patch that holds a form feed or \u2028 is still one line. The newline
     # added above ends the last line and is not a line of its own.
-    lines = [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+    raw = text.split("\n")
+    # A "\r" at the end of a content line is half of a CRLF ending in the file, or of one the patch
+    # itself was written with. Which one is decided once the whole patch has been read.
+    carried = [line.endswith("\r") for line in raw]
+    lines = [line[:-1] if cr else line for line, cr in zip(raw, carried)]
     if lines and lines[-1] == "":
         lines.pop()
+        carried.pop()
+    # The patch lines inside a hunk, as opposed to its headers.
+    content = set()
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -589,16 +596,23 @@ def parse_patch(text):
         if match:
             if current is None:
                 raise S.ToolError(f"hunk before any ---/+++ file header: {line}")
-            hunk = {"line": int(match.group(1)), "before": [], "after": [], "lines": [], "eof_before": False, "eof_after": False}
+            # "-l,0": the hunk removes nothing and comes after old line l.
+            hunk = {
+                "line": int(match.group(1)),
+                "after_line": match.group(2) == "0",
+                "before": [],
+                "after": [],
+                "lines": [],
+                "eof_after": False,
+            }
             current["hunks"].append(hunk)
             i += 1
             last = None
             while i < len(lines):
                 body = lines[i]
                 if body.startswith("\\"):
-                    # "\ No newline at end of file" belongs to the line just before it.
-                    if last in (" ", "-"):
-                        hunk["eof_before"] = True
+                    # "\ No newline at end of file" belongs to the line just before it: after the hunk's
+                    # last "+" or context line it says the new file ends without a newline.
                     if last in (" ", "+"):
                         hunk["eof_after"] = True
                     i += 1
@@ -615,15 +629,22 @@ def parse_patch(text):
                     hunk["after"].append(rest)
                 else:
                     break
-                # The hunk in the order the patch gives it: (" ", "-" or "+", text). A context line
-                # stands for a line of the file, which keeps its own line ending; the patch shows
-                # every line without one, so the file's lines can't be rebuilt from the two lists.
-                hunk["lines"].append((tag, rest))
+                # The hunk in the order the patch gives it: (" ", "-" or "+", text, and whether the
+                # patch line ended with "\r"). A context line stands for a line of the file, which
+                # keeps its own line ending, so the file's lines can't be rebuilt from the two lists.
+                hunk["lines"].append((tag, rest, carried[i]))
+                content.add(i)
                 last = tag
                 i += 1
             continue
         i += 1
     _add_pure_rename(files, header, meta, current)
+    if any(cr for index, cr in enumerate(carried) if index not in content):
+        # The patch's own lines end with "\r\n": something it went through writes CRLF. A "\r" on a
+        # content line is then that, and not the ending of a line in the file.
+        for entry in files:
+            for hunk in entry["hunks"]:
+                hunk["lines"] = [(tag, rest, False) for tag, rest, _ in hunk["lines"]]
     if not files:
         raise S.ToolError("no file headers found; the patch needs '--- a/path' and '+++ b/path' lines before its hunks")
     return files
@@ -728,10 +749,15 @@ def _split_keep(text):
 def _apply_hunks(change, hunks):
     text = change.after or ""
     newline = "\r\n" if "\r\n" in text else "\n"
+    # After _split_keep a file ending with "\n" has an empty last element, which is that newline and
+    # not a line. Every other element keeps its trailing "\r", half of a CRLF ending.
     lines = _split_keep(text)
+    final = bool(lines) and lines[-1] == ""
+    count = len(lines) - (1 if final else 0)
     offset = 0
     for number, hunk in enumerate(hunks, start=1):
-        hint = hunk["line"] - 1 + offset
+        # "-l,0" is a hunk that removes nothing and comes after old line l; any other starts at its line.
+        hint = hunk["line"] + offset if hunk["after_line"] else hunk["line"] - 1 + offset
         start, how = _find_hunk(lines, hunk["before"], hint)
         if start is None:
             first = next((b for b in hunk["before"] if b.strip()), "")
@@ -742,44 +768,55 @@ def _apply_hunks(change, hunks):
             change.notes.append(f"hunk {number} placed {how} at line {start + 1}")
         elif start != max(hunk["line"] - 1 + offset, 0) and hunk["before"]:
             change.notes.append(f"hunk {number} found at line {start + 1}, not {hunk['line']}")
-        # One walk through the hunk as the patch gives it, with `at` on the file line each hunk line
-        # is about. A context line is that file line, kept exactly as it was: the patch shows it
-        # without its line ending, so it can't be written back from the patch. A "-" line is dropped.
-        # A "+" line is new text and takes the ending of the file line it stands for (the next one
-        # the hunk consumes, or the last one it replaced at the end of the hunk), so an edit in a
-        # CRLF file leaves no LF lines inside it.
+        # One walk through the hunk as the patch gives it, with `at` on the file line each hunk line is
+        # about. A context line is that file line, kept as it was. A "-" line is dropped. A "+" line is
+        # new text and takes the ending of the file line it stands for: the one it replaces, else the
+        # next one the hunk consumes, else the last one before it, so an edit in a CRLF file leaves no
+        # LF lines inside it.
+        # Each entry is [text, ending, bare]. The ending is a "\r" or nothing, as after _split_keep; the
+        # "\n" comes back when the lines are joined. "bare" marks a line that was the file's last without
+        # a newline: its missing "\r" then says nothing about the file's line endings.
+        present = count + offset
         at = start
         block = []
         replaced = None
-        for tag, text in hunk["lines"]:
+        for tag, body, own_cr in hunk["lines"]:
             if tag == "+":
-                # The ending of the file line this one stands in for: the "-" line just before it
-                # when it replaces one, otherwise the next line the hunk consumes, otherwise the
-                # last line before it.
-                stands_for = replaced if replaced is not None else lines[at] if at < len(lines) else lines[at - 1]
-                block.append(text + _ending_of(stands_for))
+                # The "\r" the patch itself ends this line with is an ending of its own: a file with no
+                # line ending yet, or none at all, could not supply one.
+                following = at if at < len(lines) and lines[at] else at - 1 if at else None
+                stands = replaced if replaced is not None else following
+                cr = "\r" if own_cr else _ending_of(lines[stands]) if stands is not None else ""
+                block.append([body, cr, not own_cr and stands == present - 1 and not final])
                 replaced = None
                 continue
             if tag == " ":
-                block.append(lines[at])
+                kept = lines[at]
+                block.append([kept[:-1] if kept.endswith("\r") else kept, _ending_of(kept), at == present - 1 and not final])
                 replaced = None
             else:
-                replaced = lines[at]
+                replaced = at
             at += 1
-        lines[start:at] = block
+        # The last hunk, when it takes in the file's last line, decides how the file ends. A bare line
+        # that is no longer last gets the file's whole ending; the new last line has none when the
+        # marker says so.
+        ends = number == len(hunks) and at >= present
+        for index, entry in enumerate(block):
+            body, cr, bare = entry
+            if bare and newline == "\r\n":
+                cr = "\r"
+            if ends and hunk["eof_after"] and index == len(block) - 1:
+                cr = ""
+            entry[2] = body + cr
+        lines[start:at] = [entry[2] for entry in block]
         offset += len(block) - (at - start)
-        if number < len(hunks):
-            continue
-        # "\ No newline at end of file" says the hunk's last line carries no newline. The flags only
-        # say which kind of line the marker followed, so they mean something for the last hunk alone,
-        # and only when it reached the end of the file; every other file keeps the ending it had.
-        # After _split_keep a file ending with "\n" has an empty last element, which is that newline.
-        if hunk["eof_after"] and lines and lines[-1] == "":
-            lines.pop()
-            # In a file with CRLF lines the "\r" is half of the line ending, so a last line without one has none.
-            lines[-1] = lines[-1].rstrip("\r")
-        elif hunk["eof_before"] and not hunk["eof_after"] and at >= len(lines) - 1 and lines and lines[-1] != "":
-            lines[-1] = lines[-1] + newline
+        if ends:
+            if at == start and start and not final and block:
+                # Only new lines came after the file's last line: it is no longer last.
+                lines[start - 1] += "\r" if newline == "\r\n" else ""
+            # Without the marker the new last line, new or kept, ends with the file's newline. What can
+            # follow the hunk here is only that newline's own empty element, never a line.
+            lines[start + len(block) :] = [] if hunk["eof_after"] else [""]
     # Put back exactly what was split: nothing outside the replaced lines changes. An entry with no
     # hunk (a rename that changed no line) leaves the file as it is.
     change.after = "\n".join(lines)
