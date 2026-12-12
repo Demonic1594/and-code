@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,7 @@ import com.yugahashimoto.andcode.feature.browser.GuestWebContent
 import com.yugahashimoto.andcode.feature.browser.PreviewTarget
 import com.yugahashimoto.andcode.feature.browser.ShownPage
 import com.yugahashimoto.andcode.feature.browser.StaticAssetInterceptor
+import com.yugahashimoto.andcode.feature.browser.rememberPreviewAgent
 import com.yugahashimoto.andcode.feature.browser.staticPreviewUrl
 import com.yugahashimoto.andcode.feature.browser.watchWorkspaceChanges
 import java.io.File
@@ -64,7 +66,8 @@ import java.io.File
  * composition disposes both together, so no stale view is ever reloaded.
  *
  * The preview is the user's to look at: the agent's browser tools never drive it, and a handoff
- * (`browser_handoff`) happens in the Guest Browser, not here.
+ * (`browser_handoff`) happens in the Guest Browser, not here. With agent control on, the agent can
+ * read it ([rememberPreviewAgent]): its console, requests and elements, nothing more.
  */
 @Composable
 fun ChatPreviewCard(
@@ -261,23 +264,31 @@ private fun PreviewBody(
     if (progress in 1..99) {
         LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
     }
+    val agent = rememberPreviewAgent(url)
     val interceptor =
         remember(target) {
             (target as? PreviewTarget.Static)?.let { StaticAssetInterceptor(File(it.rootDir), it.entry) }
         }
-    GuestWebContent(
-        url = url,
-        modifier = modifier,
-        onWebViewCreated = onWebViewCreated,
-        onWebViewDisposed = onWebViewDisposed,
-        interceptRequest = interceptor?.let { it::intercept },
-        onProgress = { progress = it },
-        onNavigationStateChange = { pageUrl, _, _ ->
-            if (pageUrl.isNotBlank()) onNavigationUrlChange(pageUrl)
-        },
-        onUnavailable = { unavailable = true },
-        onLeavePreview = onLeavePreview,
-    )
+    // The page agent goes in as a WebView is built, before its first load: switching agent control on
+    // or off builds a fresh one.
+    key(agent != null) {
+        GuestWebContent(
+            url = url,
+            modifier = modifier,
+            onWebViewCreated = { view ->
+                if (view != null) agent?.install(view)
+                onWebViewCreated(view)
+            },
+            onWebViewDisposed = onWebViewDisposed,
+            interceptRequest = interceptor?.let { it::intercept },
+            onProgress = { progress = it },
+            onNavigationStateChange = { pageUrl, _, _ ->
+                if (pageUrl.isNotBlank()) onNavigationUrlChange(pageUrl)
+            },
+            onUnavailable = { unavailable = true },
+            onLeavePreview = onLeavePreview,
+        )
+    }
 }
 
 /** Opens a loopback link found in an assistant message in the pinned preview. */
