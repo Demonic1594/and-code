@@ -290,6 +290,14 @@ class FilesEditScriptTest {
             callTool("files_edit", """{"edits": [{"path": ".git/hooks/pre-commit", "old_text": "exit 0", "new_text": "exit 1"}]}""")
         assertTrue(hook, hook.startsWith("ERROR ") && hook.contains("agent or system configuration"))
         assertEquals("exit 0\n", read(".git/hooks/pre-commit"))
+
+        // A preview says up front what applying would refuse.
+        val preview =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": ".git/hooks/pre-commit", "old_text": "exit 0", "new_text": "exit 1"}], "dry_run": true}""",
+            )
+        assertTrue(preview, preview.contains("Would be refused") && preview.contains("agent or system configuration"))
     }
 
     private fun write(

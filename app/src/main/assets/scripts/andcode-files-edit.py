@@ -134,7 +134,23 @@ def _write_atomic(path, text, mode_from=None):
 
 # Agent settings, credentials and system folders: an edit there could change what an agent may do or run,
 # which the agent's own edit tools would ask about.
-NEVER_WRITTEN = ("~/.claude", "~/.codex", "~/.gemini", "~/.config", "~/.ssh", "/usr", "/etc", "/bin", "/sbin", "/lib", "/opt")
+NEVER_WRITTEN = (
+    "~/.claude",
+    "~/.codex",
+    "~/.gemini",
+    "~/.config",
+    "~/.ssh",
+    "~/.bashrc",
+    "~/.profile",
+    "~/.local/bin",
+    "/workspace/.and-code",  # the requests the schedule, run and watch servers read from the agent
+    "/usr",
+    "/etc",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/opt",
+)
 
 
 def _write_roots():
@@ -145,18 +161,26 @@ def _write_roots():
 
 
 def _check_writable(change):
+    problem = _writable_problem(change)
+    if problem:
+        raise S.ToolError(problem)
+
+
+def _writable_problem(change):
+    """Why a change would be refused (nothing is written then), or None."""
     path = Path(change.path)
     # A file that is deleted goes itself (a link, not its target); one that is written is its target.
     real = Path(os.path.realpath(path.parent)) / path.name if change.after is None else Path(os.path.realpath(path))
     roots = _write_roots()
     if not any(_inside(real, root) for root in roots):
-        raise S.ToolError(
+        return (
             f"{S._show(real)} is outside the project ({', '.join(S._show(r) for r in roots)}); nothing was written. "
             "Edit it with your own tools."
         )
     denied = [Path(os.path.realpath(os.path.expanduser(item))) for item in NEVER_WRITTEN] + [Path("/usr/local/bin")]
     if ".git" in real.parts or any(_inside(real, item) for item in denied):
-        raise S.ToolError(f"{S._show(real)} is agent or system configuration; nothing was written. Edit it with your own tools.")
+        return f"{S._show(real)} is agent or system configuration; nothing was written. Edit it with your own tools."
+    return None
 
 
 def _commit(changes):
@@ -225,6 +249,10 @@ def _report(header, changes, dry_run, args, extra=()):
         return "\n".join(lines)
     if dry_run:
         lines.append("Preview only, nothing written. Call again with dry_run: false to apply.")
+        for change in changed:
+            problem = _writable_problem(change)
+            if problem:
+                lines.append(f"Would be refused: {problem}")
     added = sum(1 for c in changed if c.before is None)
     deleted = sum(1 for c in changed if c.after is None)
     summary = f"{len(changed)} file(s)" + (f", {added} new" if added else "") + (f", {deleted} deleted" if deleted else "")
