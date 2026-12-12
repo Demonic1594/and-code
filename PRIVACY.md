@@ -108,6 +108,9 @@ any page you open would; AndCode does not relay them.
   server cannot change it). Password fields are redacted and password managers are blocked during UI
   snapshots. The files server (`and-code-files`) only reads files inside the runtime to find, search
   and check them for the agent; it does not talk to the AndCode app or send anything off the device.
+  Only when an agent calls `files_lint` does it also run the project's own linters and the code they
+  load (for example a copy in `node_modules/.bin` or a virtualenv, or an ESLint configuration file),
+  which can do whatever the project's code does.
   In git projects of 5,000 files or more it also runs `tgrep`'s index server inside the runtime, which
   listens only on the device's own loopback address (`127.0.0.1`), keeps its index in the runtime's
   cache folder and stops when the files server stops.
@@ -284,6 +287,11 @@ of it:
   `curl` inside the on-device sandbox downloads the release of `microsoft/tgrep` pinned in the app
   from GitHub (`github.com` and the download host it redirects to) and checks it against the
   SHA-256 digest pinned in the app.
+- **Missing runtime tools:** when the app starts on a network that is not metered, an existing
+  runtime that lacks a package or tool this app version installs (for example `fd`,
+  universal-ctags, `ast-grep` or `tgrep`) gets it in the background: `apk` or `apt-get` inside the
+  sandbox download packages from the Alpine or Debian repositories the sandbox is set up with, and
+  `ast-grep` and `tgrep` come from the sources above. A failed attempt is not repeated for a day.
 
 What is sent: unauthenticated HTTPS requests. The lookups AndCode's own HTTP client makes, and the
 Codex download, carry `User-Agent: AndCode`; the OpenCode, Antigravity and `cloudflared` downloads

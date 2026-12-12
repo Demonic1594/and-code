@@ -314,6 +314,18 @@ internal class ChatQuestions(
         }
     }
 
+    /** Answered or cancelled elsewhere: another device, the TUI, or a turn stop. Drops the stale card. */
+    fun onQuestionReplied(
+        event: OpenCodeEvent.QuestionReplied,
+        activeSession: String?,
+    ) {
+        if (event.sessionId != activeSession) return
+        onQuestionResolved(event.requestId)
+        uiState.update { state ->
+            state.copy(pendingQuestions = state.pendingQuestions.filterNot { it.request.id == event.requestId })
+        }
+    }
+
     /** The composer moved to another chat, whose questions are all offered again. */
     fun forgetDismissals() {
         dismissedQuestionIds.clear()
