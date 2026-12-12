@@ -2078,6 +2078,36 @@
     <string name="usage_stat_none">无数据</string>
     <string name="side_panel_preview_not_running">服务器未运行</string>
     <string name="side_panel_terminal_title">终端</string>
+    <string name="side_panel_refresh">刷新</string>
+    <string name="side_panel_git_detached">分离的 HEAD</string>
+    <string name="side_panel_browser_short">浏览器</string>
+    <string name="side_panel_git_short">Git</string>
+    <string name="side_panel_copy_path">复制路径</string>
+    <string name="side_panel_section_running">运行中</string>
+    <string name="side_panel_manage">管理</string>
+    <string name="side_panel_open_in_browser">在访客浏览器中打开</string>
+    <string name="side_panel_copy_address">复制地址</string>
+    <string name="side_panel_section_changes">更改</string>
+    <string name="side_panel_open">打开</string>
+    <string name="side_panel_git_clean">没有更改</string>
+    <string name="side_panel_section_actions">项目操作</string>
+    <string name="side_panel_section_chat">此聊天</string>
+    <string name="side_panel_no_usage">暂无用量</string>
+    <string name="side_panel_all_usage">全部用量</string>
+    <string name="side_panel_context">上下文</string>
+    <string name="side_panel_context_value">%1$s / %2$s · %3$d%%</string>
+    <string name="side_panel_context_nearly_full">快满了。压缩后才能继续。</string>
+    <string name="side_panel_context_details">详情</string>
+    <string name="side_panel_stat_in">输入</string>
+    <string name="side_panel_stat_out">输出</string>
+    <string name="side_panel_stat_cached">缓存</string>
+    <string name="side_panel_stat_cost">费用</string>
+    <plurals name="side_panel_changes_count">
+        <item quantity="other">%1$d 处更改</item>
+    </plurals>
+    <plurals name="side_panel_changes_more">
+        <item quantity="other">另外 %1$d 个文件</item>
+    </plurals>
     <string name="guest_browser_control_user">由你控制</string>
     <string name="guest_browser_control_agent_active">智能体正在操作</string>
     <string name="guest_browser_control_shared_idle">与智能体共享</string>
