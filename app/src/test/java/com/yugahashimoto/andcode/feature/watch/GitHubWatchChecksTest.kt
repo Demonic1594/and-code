@@ -123,12 +123,15 @@ class GitHubWatchChecksTest {
                 {"id":6,"context":"deploy","state":"error"}
             ]}""",
         )
-        http.on("$api/repos/octo/app/commits/$sha/check-runs", body = """{"check_runs":[
+        http.on(
+            "$api/repos/octo/app/commits/$sha/check-runs",
+            body = """{"check_runs":[
                 {"id":3,"name":"build","status":"in_progress"},
                 {"id":5,"name":"build","status":"completed","conclusion":"success"},
                 {"id":2,"name":"lint","status":"completed","conclusion":"failure"},
                 {"id":4,"name":"lint","status":"completed","conclusion":"success"}
-            ]}""")
+            ]}""",
+        )
 
         val fired = checker.check(pr) as CheckResult.Fired
 
