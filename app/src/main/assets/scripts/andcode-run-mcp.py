@@ -993,6 +993,7 @@ TOOLS = [
                 "max_chars": {"type": "integer", "description": f"Most output to return, 500-{MAX_SHELL_CHARS} (default {DEFAULT_SHELL_CHARS})."},
             },
         },
+        "annotations": {"title": "Wait for or stop a shell job", **STOPS},
     },
 ]
 
