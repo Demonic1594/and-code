@@ -37,6 +37,7 @@ class CodexSideQuestionTest {
         assertFalse(tools.contains(JsonPrimitive("files_lint")))
         // Its events never reach the chat, so a message to the user from it would be lost.
         assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-chat.enabled"])
+        assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-watch.enabled"])
     }
 
     @Test
