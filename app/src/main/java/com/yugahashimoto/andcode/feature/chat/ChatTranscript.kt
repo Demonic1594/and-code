@@ -5,6 +5,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageError
 import com.yugahashimoto.andcode.core.api.OpenCodePart
 import com.yugahashimoto.andcode.core.api.PromptAttachment
+import com.yugahashimoto.andcode.runtime.local.AgentMessages
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -83,6 +84,14 @@ internal fun mergeReloadedMessages(
     previewsByFilename: Map<String, Bitmap> = emptyMap(),
     retainIds: Set<String> = emptySet(),
     retainUserIds: Set<String> = emptySet(),
+    /**
+     * When true, assistant messages already on screen survive a reload that does not carry them,
+     * not only those named in [retainIds]. Mid-turn polls and reconnect refetches can read a
+     * transcript the runtime is still writing, where a non-empty-but-partial read would otherwise
+     * drop bubbles the user has already seen until the next clean load (#652). Reconciling reloads
+     * that exist to drop what the backend rejected keep the default false.
+     */
+    retainMissingAssistant: Boolean = false,
 ): List<ChatMessage> {
     // Nothing persisted yet means nothing to reconcile against: keeping what is on screen is both
     // correct and what callers did with an empty result before this could ever retain anything.
@@ -119,24 +128,7 @@ internal fun mergeReloadedMessages(
             // regroups nothing.
             if (previous != null && updated == previous) previous else updated
         }.toMutableList()
-    if (retainIds.isNotEmpty()) {
-        val reloadedIds = reloaded.map { it.id }.toSet()
-        existing
-            .asSequence()
-            .filter { message ->
-                !message.isUser && message.parts.isNotEmpty() && message.id in retainIds && message.id !in reloadedIds
-            }
-            .forEach { message ->
-                // The bubble belongs where it streamed, ahead of everything that came after it,
-                // not pinned to the bottom of a timeline that has moved on.
-                val index = merged.indexOfFirst { it.timestamp > message.timestamp }
-                if (index >= 0) {
-                    merged.add(index, message)
-                } else {
-                    merged.add(message)
-                }
-            }
-    }
+    insertRetainedAssistantMessages(merged, existing, reloaded, retainIds, retainMissingAssistant)
     retainUnrecordedUserBubbles(merged, existing, reloaded, usedExisting, retainUserIds)
     return merged
 }
@@ -177,6 +169,37 @@ private class ExistingMessages(
         while (isNotEmpty() && first() in used) removeFirst()
         return firstOrNull()
     }
+}
+
+/**
+ * Puts back the assistant bubbles the reload left out that retention covers: the ones named by
+ * [retainIds], plus every missing one when [retainMissingAssistant] is set (#652).
+ */
+private fun insertRetainedAssistantMessages(
+    merged: MutableList<ChatMessage>,
+    existing: List<ChatMessage>,
+    reloaded: List<ChatMessage>,
+    retainIds: Set<String>,
+    retainMissingAssistant: Boolean,
+) {
+    if (retainIds.isEmpty() && !retainMissingAssistant) return
+    val reloadedIds = reloaded.map { it.id }.toSet()
+    existing
+        .asSequence()
+        .filter { message ->
+            !message.isUser && message.parts.isNotEmpty() &&
+                (message.id in retainIds || retainMissingAssistant) && message.id !in reloadedIds
+        }
+        .forEach { message ->
+            // The bubble belongs where it streamed, ahead of everything that came after it,
+            // not pinned to the bottom of a timeline that has moved on.
+            val index = merged.indexOfFirst { it.timestamp > message.timestamp }
+            if (index >= 0) {
+                merged.add(index, message)
+            } else {
+                merged.add(message)
+            }
+        }
 }
 
 /**
@@ -227,6 +250,7 @@ internal fun OpenCodePart.toChatPart(messageId: String): ChatPart? {
             }
         }
         "tool" -> {
+            agentMessage(stateMap)?.let { return ChatPart.Text(partId, it) }
             val inputText = formatToolInput(stateMap["input"])
             val rawOutput = stateMap["output"]?.jsonPrimitiveOrNull()
             val truncated = rawOutput != null && rawOutput.length > MAX_TOOL_OUTPUT_CHARS
@@ -340,6 +364,16 @@ internal fun List<ChatPart>.withMessageError(
 }
 
 private fun JsonElement.jsonPrimitiveOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull ?: (this as? JsonPrimitive)?.content
+
+/**
+ * The text of the agent's mid-turn message to the user ([AgentMessages]), shown as the agent's own
+ * words where it sent them rather than as a tool card. A call that failed stays a tool card, so its
+ * error shows.
+ */
+private fun OpenCodePart.agentMessage(state: Map<String, JsonElement>): String? {
+    val message = AgentMessages.messageText(tool, state["input"]) ?: return null
+    return message.takeIf { parseToolStatus(state["status"]?.jsonPrimitiveOrNull()) != ToolStatus.ERROR }
+}
 
 internal fun parseToolStatus(value: String?): ToolStatus =
     when (value) {

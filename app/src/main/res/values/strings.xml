@@ -27,6 +27,7 @@
     <string name="chat_reconnecting">The connection to the runtime was interrupted. Reconnecting…</string>
     <string name="chat_reconnect_stalled">Couldn’t reconnect to the runtime.</string>
     <string name="chat_reconnect_retry">Try again</string>
+    <string name="chat_history_load_timeout">Loading the chat history took too long. Check the connection and try again.</string>
     <string name="chat_welcome_title">What should we work on?</string>
     <string name="chat_welcome_subtitle">Ask about the code, fix a bug, or start something new.</string>
     <string name="chat_suggest_explain">Explain how this project is structured</string>
@@ -131,6 +132,10 @@
     <string name="notification_approval_title">Approval needed</string>
     <string name="notification_question_title">Answer needed</string>
     <string name="notification_question_body">The agent is asking a question</string>
+    <string name="notification_question_answer">Answer</string>
+    <string name="notification_question_answer_hint">Type your answer</string>
+    <string name="notification_question_answer_failed">Couldn\'t send your answer. Try again or open the chat.</string>
+    <string name="notification_question_answer_not_option">Pick one of the options, or type its number.</string>
     <string name="notification_complete_title">Run finished</string>
     <string name="notification_complete_body">Chat %1$s is idle</string>
     <string name="permission_chat_confirmation">This chat is waiting for your approval. Choose what the agent may do:</string>
@@ -277,7 +282,6 @@
     <string name="rollback_failed_restored_detail">%1$s could not start, so it was restored to %2$s. %3$s</string>
     <string name="operation_failed_generic">%1$s failed</string>
     <string name="runtime_status_label">Status</string>
-    <string name="port_label">Port</string>
     <string name="unavailable_value">N/A</string>
     <string name="memory_label">Memory</string>
     <string name="uptime_label">Uptime</string>
@@ -285,9 +289,6 @@
     <string name="runtime_usage_label">Runtime usage</string>
     <string name="device_free_space_label">Device free space</string>
     <string name="opencode_update_title">OpenCode updates</string>
-    <string name="runtime_start_button">Start</string>
-    <string name="runtime_stop_button">Stop</string>
-    <string name="runtime_restart_button">Restart</string>
     <string name="agent_version_label">Version</string>
     <string name="agent_status_ready">Ready</string>
     <string name="agent_status_sign_in_required">Sign-in required</string>
@@ -359,8 +360,6 @@
     <string name="connecting_at">Connecting · %1$s</string>
     <string name="setting_up_with_step">Setting up · %1$s</string>
     <string name="updating_with_step">OpenCode %1$s → %2$s · %3$s</string>
-    <string name="installed_stopped">Installed · OpenCode %1$s · Stopped</string>
-    <string name="ready_running">OpenCode %1$s · Running</string>
     <string name="generic_runtime_problem">A problem occurred with the local runtime</string>
 
     <string name="connected_label">Connected</string>
@@ -400,7 +399,6 @@
     <string name="notification_runtime_updating">Updating local runtime</string>
     <string name="notification_runtime_stopped">Local runtime is stopped</string>
     <string name="notification_runtime_ready">Local runtime is running</string>
-    <string name="notification_runtime_ready_detail">OpenCode %1$s · 127.0.0.1:%2$d</string>
     <string name="notification_runtime_broken">Local runtime has a problem</string>
     <string name="notification_runtime_unsupported_device">Not available on this device</string>
     <string name="notification_channel_local_runtime_description">Status of the local runtime on this Android device</string>
@@ -627,6 +625,7 @@
     <string name="language_portuguese">Português (Brasil)</string>
     <string name="language_arabic">العربية</string>
     <string name="language_bengali">বাংলা</string>
+    <string name="language_persian">فارسی</string>
     <string name="ui_font_size_row">UI font size</string>
     <string name="code_font_size_row">Code font size</string>
     <string name="syntax_theme_row">Syntax theme</string>
@@ -1169,6 +1168,7 @@
     <string name="adb_discovery_failed">Could not start discovery</string>
     <string name="adb_discovery_start_failed">Could not start discovery (code %1$d)</string>
     <string name="adb_pair_failed">Pairing failed</string>
+    <string name="adb_pair_code_expired_hint">The pairing code has probably expired: Android closes it as soon as the Settings pairing dialog closes. Use split screen or a pop-up window so the Settings dialog stays open, then enter the new code.</string>
     <string name="adb_connect_failed">Connection failed</string>
     <string name="diagnostics_tool_available">Available</string>
     <string name="diagnostics_tool_exit_code">Exit code %1$d</string>
@@ -1211,6 +1211,7 @@
     <string name="codex_error_process_exited">Codex stopped before finishing the turn (%1$s)</string>
     <string name="codex_error_stopped">Codex was stopped before finishing the turn</string>
     <string name="codex_installed_version">Codex %1$s</string>
+    <string name="opencode_installed_version">OpenCode %1$s</string>
     <string name="setup_agent_codex_desc">Sign in with your ChatGPT account or an OpenAI API key. Downloads about 140 MB.</string>
     <string name="install_step_downloading_codex">Downloading Codex</string>
     <string name="codex_install_button">Install Codex</string>
@@ -1339,6 +1340,8 @@
     <string name="notification_channel_schedule_agent_changes_description">When an agent adds, changes or deletes a schedule without asking you</string>
     <string name="notification_channel_agent_browsing">Agent browsing</string>
     <string name="notification_channel_agent_browsing_description">While an agent browses a page out of sight, in its hidden browser, or opens one for you while you are away</string>
+    <string name="notification_channel_agent_messages">Agent messages</string>
+    <string name="notification_channel_agent_messages_description">What an agent tells you while it keeps working, when AndCode is in the background</string>
     <string name="notification_schedule_agent_created_title">An agent added a schedule: %1$s</string>
     <string name="notification_schedule_agent_changed_title">An agent changed a schedule: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">An agent deleted a schedule: %1$s</string>
@@ -2030,6 +2033,7 @@
     <string name="restore_files_refused">Nothing was changed: restoring would overwrite %1$s, which the snapshots don’t keep. Move it aside and try again.</string>
     <string name="restore_files_refused_unknown">Nothing was changed: restoring would overwrite a file the snapshots don’t keep.</string>
     <string name="chat_menu_open_github">Open on GitHub</string>
+    <string name="chat_delete_confirm_body">This chat and the agent\'s own copy of it will be deleted. You\'ll have a few seconds to undo.</string>
     <string name="section_privacy_settings">Privacy</string>
     <string name="app_lock_row">Require unlock to open</string>
     <string name="app_lock_row_description">Ask for your fingerprint, face or screen lock when AndCode opens, or after it was in the background for more than 30 seconds.</string>
@@ -2209,6 +2213,14 @@
     <string name="mcp_opt_in_android_description">AndCode includes the optional and-code-android MCP server so coding agents can inspect device info, clipboard, launch apps, and (when you also grant OS permissions) automate UI, notifications, or Wireless ADB. It is off by default and you can change this anytime in Settings.</string>
     <string name="android_apk_install_title">Allow APK install</string>
     <string name="android_apk_install_subtitle">Lets agents install APKs on this device over Wireless Debugging. Android shows no confirmation for these installs, so turn this on only while you need it. Off by default.</string>
+    <string name="android_agent_display_title">Run agent apps in the background</string>
+    <string name="android_agent_display_subtitle">Apps the agent opens run on an invisible display, so you can keep using your screen. Needs Wireless Debugging and Android 11 or later. Off by default.</string>
+    <string name="android_agent_display_needs_control">Turn on Android device control first.</string>
+    <string name="android_agent_display_needs_android_11">Needs Android 11 or later.</string>
+    <string name="android_agent_display_needs_adb">Connect Wireless Debugging first.</string>
+    <string name="android_agent_display_status_running">Running (display %1$d)</string>
+    <string name="android_agent_display_status_starting">Starting…</string>
+    <string name="android_agent_display_status_lost">Not running: %1$s</string>
     <string name="interrupted_run_title">A run was stopped</string>
     <string name="interrupted_run_body">Android closed AndCode while a run was in progress, so the run stopped. Your conversation is saved: send \"continue\" in that chat to pick up from the last saved point.</string>
     <string name="interrupted_run_reason_low_memory">Reason: the device was low on memory.</string>

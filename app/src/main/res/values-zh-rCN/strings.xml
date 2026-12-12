@@ -27,6 +27,7 @@
     <string name="chat_reconnecting">与运行时的连接已中断，正在重新连接…</string>
     <string name="chat_reconnect_stalled">无法重新连接到运行时。</string>
     <string name="chat_reconnect_retry">重试</string>
+    <string name="chat_history_load_timeout">加载聊天记录超时。请检查连接，然后重试。</string>
     <string name="chat_welcome_title">我们要做什么？</string>
     <string name="chat_welcome_subtitle">询问代码、修复错误，或开始新的工作。</string>
     <string name="chat_suggest_explain">解释这个项目的结构</string>
@@ -125,6 +126,10 @@
     <string name="notification_approval_title">需要批准</string>
     <string name="notification_question_title">需要回答</string>
     <string name="notification_question_body">智能体正在提问</string>
+    <string name="notification_question_answer">回答问题</string>
+    <string name="notification_question_answer_hint">请输入答案</string>
+    <string name="notification_question_answer_failed">无法发送您的回答。请重试或打开聊天窗口。</string>
+    <string name="notification_question_answer_not_option">请选择其中一个选项，或输入其编号。</string>
     <string name="notification_complete_title">运行已完成</string>
     <string name="notification_complete_body">聊天 %1$s 处于空闲状态</string>
     <string name="permission_chat_confirmation">此对话正在等待你的批准。请选择允许该智能体执行的操作：</string>
@@ -281,7 +286,6 @@
     <string name="rollback_failed_restored_detail">%1$s 无法启动，因此已恢复到 %2$s。%3$s</string>
     <string name="operation_failed_generic">%1$s 失败</string>
     <string name="runtime_status_label">状态</string>
-    <string name="port_label">端口</string>
     <string name="unavailable_value">不适用</string>
     <string name="memory_label">内存</string>
     <string name="uptime_label">运行时间</string>
@@ -289,9 +293,6 @@
     <string name="runtime_usage_label">运行时使用量</string>
     <string name="device_free_space_label">设备可用空间</string>
     <string name="opencode_update_title">OpenCode 更新</string>
-    <string name="runtime_start_button">启动</string>
-    <string name="runtime_stop_button">停止</string>
-    <string name="runtime_restart_button">重启</string>
     <string name="agent_version_label">版本</string>
     <string name="agent_status_ready">可用</string>
     <string name="agent_status_sign_in_required">需要登录</string>
@@ -363,8 +364,6 @@
     <string name="connecting_at">正在连接 · %1$s</string>
     <string name="setting_up_with_step">正在设置 · %1$s</string>
     <string name="updating_with_step">OpenCode %1$s → %2$s · %3$s</string>
-    <string name="installed_stopped">已安装 · OpenCode %1$s · 已停止</string>
-    <string name="ready_running">OpenCode %1$s · 运行中</string>
     <string name="generic_runtime_problem">本地运行时出现问题</string>
 
     <string name="connected_label">已连接</string>
@@ -404,7 +403,6 @@
     <string name="notification_runtime_updating">正在更新本地 OpenCode</string>
     <string name="notification_runtime_stopped">本地 OpenCode 已停止</string>
     <string name="notification_runtime_ready">本地 OpenCode 正在运行</string>
-    <string name="notification_runtime_ready_detail">OpenCode %1$s · 127.0.0.1:%2$d</string>
     <string name="notification_runtime_broken">本地 OpenCode 出现问题</string>
     <string name="notification_runtime_unsupported_device">此设备不可用</string>
     <string name="notification_channel_local_runtime_description">在此 Android 设备上运行的 OpenCode 的状态</string>
@@ -611,6 +609,7 @@
     <string name="language_portuguese">Português (Brasil)</string>
     <string name="language_arabic">العربية</string>
     <string name="language_bengali">বাংলা</string>
+    <string name="language_persian">فارسی</string>
     <string name="ui_font_size_row">界面字体大小</string>
     <string name="code_font_size_row">代码字体大小</string>
     <string name="section_chat_settings">聊天</string>
@@ -1147,6 +1146,7 @@
     <string name="codex_error_process_exited">Codex 在完成本轮前退出（%1$s）</string>
     <string name="codex_error_stopped">Codex 在完成本轮之前已被停止</string>
     <string name="codex_installed_version">Codex %1$s</string>
+    <string name="opencode_installed_version">OpenCode %1$s</string>
     <string name="setup_agent_codex_desc">使用 ChatGPT 账号或 OpenAI API 密钥登录。下载约 140 MB。</string>
     <string name="install_step_downloading_codex">正在下载 Codex</string>
     <string name="codex_install_button">安装 Codex</string>
@@ -1256,6 +1256,8 @@
     <string name="notification_channel_schedule_agent_changes_description">当智能体未经询问就添加、更改或删除计划时</string>
     <string name="notification_channel_agent_browsing">智能体浏览</string>
     <string name="notification_channel_agent_browsing_description">当一个智能体在你看不见的地方，通过其隐藏的浏览器浏览某个页面，或者在你离开时为你打开一个页面时</string>
+    <string name="notification_channel_agent_messages">智能体消息</string>
+    <string name="notification_channel_agent_messages_description">AndCode 在后台时，智能体在继续工作期间告诉你的内容</string>
     <string name="notification_schedule_agent_created_title">智能体添加了计划：%1$s</string>
     <string name="notification_schedule_agent_changed_title">智能体更改了计划：%1$s</string>
     <string name="notification_schedule_agent_deleted_title">智能体删除了计划：%1$s</string>
@@ -1311,6 +1313,7 @@
     <string name="adb_discovery_failed">无法开始发现设备</string>
     <string name="adb_discovery_start_failed">无法开始发现设备（代码 %1$d）</string>
     <string name="adb_pair_failed">配对失败</string>
+    <string name="adb_pair_code_expired_hint">配对码可能已过期：设置中的配对对话框一关闭，Android 就会使其失效。请使用分屏或弹出窗口让设置对话框保持打开，然后输入新的配对码。</string>
     <string name="adb_connect_failed">连接失败</string>
     <string name="diagnostics_tool_available">可用</string>
     <string name="diagnostics_tool_exit_code">退出代码 %1$d</string>
@@ -1941,6 +1944,7 @@
     <string name="restore_files_refused">未做任何更改：恢复会覆盖快照不保存的 %1$s。请先将其移到别处，然后重试。</string>
     <string name="restore_files_refused_unknown">未做任何更改：恢复会覆盖一个快照不保存的文件。</string>
     <string name="chat_menu_open_github">在 GitHub 上打开</string>
+    <string name="chat_delete_confirm_body">此聊天及代理保存的副本都将被删除。你有几秒钟时间可以撤销。</string>
     <string name="tool_copy_block">复制 %1$s</string>
     <string name="section_privacy_settings">隐私</string>
     <string name="app_lock_row">打开时需要解锁</string>
@@ -2124,6 +2128,14 @@
     <string name="mcp_opt_in_android_description">AndCode 内置了可选的 and-code-android MCP 服务器，启用后智能体可读取设备信息、剪贴板、启动应用，并在您另行授予系统权限后操作界面、通知和无线 ADB。默认关闭，您随时可在设置中更改。</string>
     <string name="android_apk_install_title">允许安装 APK</string>
     <string name="android_apk_install_subtitle">允许代理通过无线调试在此设备上安装 APK。此类安装 Android 不会显示确认，请仅在需要时开启。默认关闭。</string>
+    <string name="android_agent_display_title">在后台运行智能体的应用</string>
+    <string name="android_agent_display_subtitle">智能体打开的应用会在不可见的显示屏上运行，因此你可以继续正常使用屏幕。需要无线调试和 Android 11 或更高版本。默认关闭。</string>
+    <string name="android_agent_display_needs_control">请先开启 Android 设备控制。</string>
+    <string name="android_agent_display_needs_android_11">需要 Android 11 或更高版本。</string>
+    <string name="android_agent_display_needs_adb">请先连接无线调试。</string>
+    <string name="android_agent_display_status_running">运行中（显示屏 %1$d）</string>
+    <string name="android_agent_display_status_starting">正在启动…</string>
+    <string name="android_agent_display_status_lost">未运行：%1$s</string>
     <string name="interrupted_run_title">运行已中断</string>
     <string name="interrupted_run_body">运行期间 Android 关闭了 AndCode，因此运行已停止。对话已保存：在该聊天中发送“继续”即可从最后保存的位置恢复。</string>
     <string name="interrupted_run_reason_low_memory">原因：设备内存不足。</string>

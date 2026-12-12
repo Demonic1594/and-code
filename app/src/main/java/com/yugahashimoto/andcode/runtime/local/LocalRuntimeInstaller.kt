@@ -278,6 +278,8 @@ class LocalRuntimeInstaller(
                 File(staging, METADATA_FILE).writeText(json.encodeToString(metadata))
                 onShared(0.96f, text.getString(R.string.install_step_activating_runtime))
                 accessCoordinator.write {
+                    // An update of the old environment's tools would keep writing into it as it is swapped out.
+                    stopGuestToolUpdate()
                     activateRuntimeEnvironment(
                         active = active,
                         staging = staging,
@@ -414,6 +416,7 @@ class LocalRuntimeInstaller(
     fun removeAgent(agent: LocalAgent) {
         require(agent != LocalAgent.OPEN_CODE) { "OpenCode is removed together with the Linux environment" }
         accessCoordinator.write {
+            stopGuestToolUpdate()
             val active = File(runtimeDirectory, "environment")
             val rootfs = File(active, "rootfs")
             when (agent) {
@@ -459,6 +462,8 @@ class LocalRuntimeInstaller(
                         json.decodeFromString<LocalRuntimeMetadata>(metadataFile.readText())
                     if (metadata.hasFullDevelopmentTools()) return@write metadata
 
+                    // Both would hold the same package manager's lock.
+                    stopGuestToolUpdate()
                     val suite = EmbeddedCommandSuite(context, runtimeDirectory, abi).ensureInstalled()
                     onProgress(null, text.getString(R.string.install_step_installing_dev_tools), null)
                     if (!metadata.fullDevelopmentToolsInstalled) installPackages(rootfs, suite, OPTIONAL_DEVELOPMENT_PACKAGES)
@@ -573,6 +578,43 @@ class LocalRuntimeInstaller(
         suite: EmbeddedCommandSuite.Paths,
         packages: List<String>,
     ) {
+        val installLog = File(runtimeDirectory, "logs/tool-install.log")
+        val process =
+            startGuestScript(
+                rootfs,
+                suite,
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " +
+                    "/sbin/apk --cache-dir /var/cache/apk add ${packages.joinToString(" ")} && " +
+                    "/usr/sbin/update-ca-certificates" + GuestSearchTools.astGrepStep(packages) + GuestSearchTools.tgrepStep(),
+                installLog,
+            )
+        val completed = process.waitFor(15, java.util.concurrent.TimeUnit.MINUTES)
+        if (!completed) {
+            process.destroyForcibly()
+            // Reap, and take the guest package manager with us: a wedged apk holding rootfs
+            // locks would survive the tracer kill. See [killManagedProcessTrees].
+            process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
+            runCatching { killManagedProcessTrees(runtimeDirectory, process) }
+            throw InstallerErrors.Environment.toolsTimedOut()
+        }
+        if (process.exitValue() != 0) {
+            // The hint sits between the headline and the raw log, or a 4000-character tail scrolls
+            // it off the screen the error is read on.
+            throw InstallerErrors.Environment.packagesFailed(readTail(installLog, 4000))
+        }
+    }
+
+    /**
+     * Starts [script] as root in the Alpine [rootfs], apk's cache bound in, its output going to [log].
+     * [showLog] puts the log on the setup screen; a background run leaves that screen alone.
+     */
+    private fun startGuestScript(
+        rootfs: File,
+        suite: EmbeddedCommandSuite.Paths,
+        script: String,
+        log: File,
+        showLog: Boolean = true,
+    ): Process {
         val prootTmp = File(runtimeDirectory, "proot-tmp").apply { mkdirs() }
         val apkCache = File(runtimeDirectory, "cache/apk").apply { mkdirs() }
         File(rootfs, "var/cache/apk").mkdirs()
@@ -598,43 +640,23 @@ class LocalRuntimeInstaller(
                 "/root",
                 "/bin/sh",
                 "-lc",
-                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " +
-                    "/sbin/apk --cache-dir /var/cache/apk add ${packages.joinToString(" ")} && " +
-                    "/usr/sbin/update-ca-certificates" + GuestSearchTools.astGrepStep(packages),
+                script,
             )
-        val installLog =
-            File(runtimeDirectory, "logs/tool-install.log").apply {
-                parentFile?.mkdirs()
-                delete()
+        log.parentFile?.mkdirs()
+        log.delete()
+        if (showLog) InstallDetailsTracker.showLog(log)
+        return ProcessBuilder(command)
+            .redirectErrorStream(true)
+            .redirectOutput(ProcessBuilder.Redirect.to(log))
+            .apply {
+                // The Android environment (CLASSPATH, BOOTCLASSPATH, ANDROID_*...) is not for
+                // the guest; every other launcher here clears it first. The guest login shell
+                // re-exports what it needs.
+                environment().clear()
+                environment().putAll(suite.environment())
+                environment()["PROOT_TMP_DIR"] = prootTmp.absolutePath
             }
-        InstallDetailsTracker.showLog(installLog)
-        val process =
-            ProcessBuilder(command)
-                .redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.to(installLog))
-                .apply {
-                    // The Android environment (CLASSPATH, BOOTCLASSPATH, ANDROID_*...) is not for
-                    // the guest; every other launcher here clears it first. The guest login shell
-                    // re-exports what it needs.
-                    environment().clear()
-                    environment().putAll(suite.environment())
-                    environment()["PROOT_TMP_DIR"] = prootTmp.absolutePath
-                }
-                .start()
-        val completed = process.waitFor(15, java.util.concurrent.TimeUnit.MINUTES)
-        if (!completed) {
-            process.destroyForcibly()
-            // Reap, and take the guest package manager with us: a wedged apk holding rootfs
-            // locks would survive the tracer kill. See [killManagedProcessTrees].
-            process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
-            runCatching { killManagedProcessTrees(runtimeDirectory, process) }
-            throw InstallerErrors.Environment.toolsTimedOut()
-        }
-        if (process.exitValue() != 0) {
-            // The hint sits between the headline and the raw log, or a 4000-character tail scrolls
-            // it off the screen the error is read on.
-            throw InstallerErrors.Environment.packagesFailed(readTail(installLog, 4000))
-        }
+            .start()
     }
 
     /** Reads the last [characters] of [file] without allocating the whole file for them. */
@@ -690,8 +712,154 @@ class LocalRuntimeInstaller(
                 runCatching { provisionSettingsMcp(rootfs) }
                 runCatching { provisionAndroidMcp(rootfs) }
                 runCatching { provisionFilesMcp(rootfs) }
+                runCatching { provisionChatMcp(rootfs) }
                 provisionClaudePermissionHook(rootfs)
             }
+    }
+
+    /** Serialises [installMissingGuestTools] against [stopGuestToolUpdate]. */
+    private val guestToolUpdateLock = Any()
+
+    /** The guest process of the running tool update, if any. */
+    private var guestToolUpdateProcess: Process? = null
+
+    /** Set by [stopGuestToolUpdate]: the running update starts nothing more. */
+    @Volatile
+    private var guestToolUpdateStopped = false
+
+    private val guestToolUpdateRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Installs into an existing environment the tools this app version expects and an older one did
+     * not install (fd, universal-ctags, tgrep, ast-grep, or any newer required package): see
+     * [GuestToolUpdate]. Meant for app start, in the background.
+     *
+     * Cheap when nothing is missing: a few file reads, no guest process. When something is, the
+     * install runs in the live environment, one environment at a time, without the runtime lock, so
+     * agents and terminals keep working meanwhile. It is skipped while [allowDownload] says no (a
+     * metered network) and tried again on a later start; an attempt that leaves something missing
+     * waits a day, or until the app is updated. [stopGuestToolUpdate] ends it before anything
+     * replaces the environment.
+     */
+    fun installMissingGuestTools(allowDownload: () -> Boolean = { true }) {
+        if (!guestToolUpdateRunning.compareAndSet(false, true)) return
+        try {
+            guestToolUpdateStopped = false
+            val metadata = installedMetadata() ?: return
+            val active = File(runtimeDirectory, "environment")
+            val attempts = GuestToolUpdate.Attempts(File(runtimeDirectory, GUEST_TOOL_UPDATE_FILE))
+            val environments =
+                listOfNotNull(
+                    GuestToolUpdate.Flavor.ALPINE to File(active, "rootfs"),
+                    (GuestToolUpdate.Flavor.DEBIAN to File(active, "antigravity-rootfs")).takeIf { metadata.has(LocalAgent.ANTIGRAVITY) },
+                )
+            for ((flavor, rootfs) in environments) {
+                if (guestToolUpdateStopped || !updateGuestTools(flavor, rootfs, attempts, allowDownload)) break
+            }
+        } finally {
+            guestToolUpdateRunning.set(false)
+        }
+    }
+
+    /**
+     * Brings one environment's guest tools up to date, as [installMissingGuestTools] describes.
+     * Returns false when the rest should be skipped too, because the bundled commands that run the
+     * guest are not available.
+     */
+    private fun updateGuestTools(
+        flavor: GuestToolUpdate.Flavor,
+        rootfs: File,
+        attempts: GuestToolUpdate.Attempts,
+        allowDownload: () -> Boolean,
+    ): Boolean {
+        val missing = claimGuestToolUpdate(flavor, rootfs, attempts, allowDownload) ?: return true
+        val suite = runCatching { EmbeddedCommandSuite(context, runtimeDirectory, abi).ensureInstalled() }.getOrNull() ?: return false
+        val log = File(runtimeDirectory, "logs/guest-tool-update-${flavor.name.lowercase()}.log")
+        val script = GuestToolUpdate.script(flavor, missing)
+        runCatching {
+            when (flavor) {
+                GuestToolUpdate.Flavor.ALPINE -> runAlpineToolUpdate(rootfs, suite, script, log)
+                GuestToolUpdate.Flavor.DEBIAN ->
+                    DebianRootfsInstaller(runtimeDirectory, abi, downloader, httpClient, suite)
+                        .runToolUpdate(
+                            rootfs,
+                            script,
+                            log,
+                            isActive = { !guestToolUpdateStopped },
+                            onStarted = ::trackGuestToolUpdate,
+                        )
+            }
+        }
+        synchronized(guestToolUpdateLock) { guestToolUpdateProcess = null }
+        // A stopped update did not fail, so the next start may try again at once.
+        if (guestToolUpdateStopped || GuestToolUpdate.missing(rootfs, flavor, abi)?.isEmpty == true) attempts.clear(flavor)
+        return true
+    }
+
+    /**
+     * What [rootfs] still lacks, when an update for it is due now; the attempt is then recorded
+     * first, so an app killed mid-install does not start again on the next launch. Null when
+     * nothing is missing, the record can't be read, the last attempt is too recent or [allowDownload]
+     * says no.
+     */
+    private fun claimGuestToolUpdate(
+        flavor: GuestToolUpdate.Flavor,
+        rootfs: File,
+        attempts: GuestToolUpdate.Attempts,
+        allowDownload: () -> Boolean,
+    ): GuestToolUpdate.Missing? {
+        val missing = if (rootfs.isDirectory) GuestToolUpdate.missing(rootfs, flavor, abi) else null
+        val signature = missing?.let { "${BuildConfig.VERSION_CODE}|${it.describe()}" }
+        val now = System.currentTimeMillis()
+        return when {
+            missing == null || signature == null -> null
+            missing.isEmpty -> {
+                attempts.clear(flavor)
+                null
+            }
+            !attempts.due(flavor, signature, now) || !allowDownload() -> null
+            else -> {
+                attempts.record(flavor, signature, now)
+                missing
+            }
+        }
+    }
+
+    private fun runAlpineToolUpdate(
+        rootfs: File,
+        suite: EmbeddedCommandSuite.Paths,
+        script: String,
+        log: File,
+    ) {
+        val process = startGuestScript(rootfs, suite, script, log, showLog = false)
+        trackGuestToolUpdate(process)
+        if (!process.waitFor(GuestToolUpdate.TIMEOUT_MINUTES, java.util.concurrent.TimeUnit.MINUTES)) {
+            // Only this tree: killManagedProcessTrees would also end the user's agents and terminals.
+            endProcessTree(process)
+            process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
+        }
+    }
+
+    /** Remembers the update's [process], or ends it at once when [stopGuestToolUpdate] came first. */
+    private fun trackGuestToolUpdate(process: Process) {
+        synchronized(guestToolUpdateLock) {
+            if (guestToolUpdateStopped) endProcessTree(process) else guestToolUpdateProcess = process
+        }
+    }
+
+    /**
+     * Ends a running [installMissingGuestTools] and waits for its guest processes, so nothing writes
+     * into an environment that is about to be swapped out, removed or changed by another install. A
+     * later start tries again.
+     */
+    internal fun stopGuestToolUpdate() {
+        val process =
+            synchronized(guestToolUpdateLock) {
+                guestToolUpdateStopped = true
+                guestToolUpdateProcess.also { guestToolUpdateProcess = null }
+            } ?: return
+        endProcessTree(process)
+        process.waitFor(GUEST_TOOL_UPDATE_STOP_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
     }
 
     /** Installs the Claude Code PermissionRequest hook into an Alpine rootfs. */
@@ -711,6 +879,7 @@ class LocalRuntimeInstaller(
         provisionSettingsMcp(rootfs)
         provisionAndroidMcp(rootfs)
         provisionFilesMcp(rootfs)
+        provisionChatMcp(rootfs)
     }
 
     private fun provisionBrowserMcp(rootfs: File) =
@@ -726,6 +895,8 @@ class LocalRuntimeInstaller(
         provisionBuiltInMcp(rootfs, ANDROID_MCP_NAME, ANDROID_MCP_BIN, ANDROID_MCP_TIMEOUT_MILLIS)
 
     private fun provisionFilesMcp(rootfs: File) = provisionBuiltInMcp(rootfs, FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionChatMcp(rootfs: File) = provisionBuiltInMcp(rootfs, CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS)
 
     /**
      * Registers a built-in guest MCP server with every agent (OpenCode, Claude Code, Antigravity)
@@ -788,6 +959,8 @@ class LocalRuntimeInstaller(
             "andcode-settings-mcp.py" to "andcode-settings-mcp.py",
             "andcode-android-mcp.py" to "andcode-android-mcp.py",
             "andcode-files-mcp.py" to "andcode-files-mcp.py",
+            "andcode-files-graph.py" to "andcode-files-graph.py",
+            "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
         ).forEach {
                 (assetName, scriptName) ->
             context.assets.open("scripts/$assetName").use { input -> replaceGuestScript(rootfs, "usr/local/bin/$scriptName", input) }
@@ -807,6 +980,8 @@ class LocalRuntimeInstaller(
         private val refreshedScriptRootfs: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
         private const val METADATA_FILE = "metadata.json"
+        private const val GUEST_TOOL_UPDATE_FILE = "guest-tool-update"
+        private const val GUEST_TOOL_UPDATE_STOP_SECONDS = 15L
         private const val CA_BUNDLE_PATH = "etc/ssl/certs/ca-certificates.crt"
         private const val BROWSER_MCP_NAME = "and-code-browser"
         private const val BROWSER_MCP_BIN = "/usr/local/bin/andcode-browser-mcp.py"
@@ -823,11 +998,19 @@ class LocalRuntimeInstaller(
         private const val ANDROID_MCP_NAME = "and-code-android"
         private const val ANDROID_MCP_BIN = "/usr/local/bin/andcode-android-mcp.py"
         private const val ANDROID_MCP_TIMEOUT_MILLIS = 120000
-        private const val FILES_MCP_NAME = "and-code-files"
-        private const val FILES_MCP_BIN = "/usr/local/bin/andcode-files-mcp.py"
+
+        // Internal: Codex gets the same server through CodexMcp's command-line overrides.
+        internal const val FILES_MCP_NAME = "and-code-files"
+        internal const val FILES_MCP_BIN = "/usr/local/bin/andcode-files-mcp.py"
 
         // Above the server's own 90 s limit on a search, so a slow one reports instead of being killed.
-        private const val FILES_MCP_TIMEOUT_MILLIS = 120000
+        internal const val FILES_MCP_TIMEOUT_MILLIS = 120000
+
+        // The agent's mid-turn message to the user (AgentMessages). The server only acknowledges the
+        // call, so it answers at once; the app reads the message from the agent's own event stream.
+        internal const val CHAT_MCP_NAME = "and-code-chat"
+        internal const val CHAT_MCP_BIN = "/usr/local/bin/andcode-chat-mcp.py"
+        internal const val CHAT_MCP_TIMEOUT_MILLIS = 30000
 
         /** Required by OpenCode and AndCode's built-in Git, MCP, and Android-device features. */
         val REQUIRED_RUNTIME_PACKAGES =

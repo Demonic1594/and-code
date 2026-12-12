@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yugahashimoto.andcode.core.api.ConnectionQualityMonitor
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
+import com.yugahashimoto.andcode.core.api.OpenCodeModel
 import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.PromptAttachment
@@ -72,6 +73,8 @@ class ChatViewModel(
      */
     private val monitorConnectionQuality: Boolean = false,
     private val resolvedPermissionFlow: Flow<String>? = null,
+    /** Questions answered from their notification, whose cards the chat drops. */
+    private val resolvedQuestionFlow: Flow<String>? = null,
     /** Absent in tests and previews, where the pull request badges stay unresolved. */
     private val pullRequestStatuses: PullRequestStatusRepository? = null,
     /**
@@ -107,6 +110,13 @@ class ChatViewModel(
      */
     private val videoNotSupportedMessage: String =
         "Video files cannot be sent directly. Remove the video and attach images instead.",
+    /**
+     * Shown when the initial transcript read exceeds [HISTORY_LOAD_TIMEOUT_MS]. Injected the same
+     * way as [videoNotSupportedMessage] so the app passes the localized string while tests keep the
+     * English default.
+     */
+    private val historyLoadTimeoutMessage: String =
+        "Loading the chat history took too long. Check the connection and try again.",
     /**
      * Template (one `%s`) telling the agent where a non-sendable attachment was copied inside the
      * workspace. Injected the same way as [videoNotSupportedMessage]; the app passes the string
@@ -302,11 +312,19 @@ class ChatViewModel(
             send = { prompt, sendNow -> send(prompt.text, fromComposer = prompt.fromComposer, sendNow = sendNow, held = prompt) },
         )
 
+    /** Arguments of the most recent [openSession], so a failed history load can be retried as-is. */
+    private var lastOpenedSessionId: String? = null
+    private var lastOpenedTitle: String = ""
+    private var lastOpenedParent: ParentSessionRef? = null
+    private var lastOpenedDirectory: String? = null
+    private var lastOpenedReadOnly: Boolean = false
+
     private val history =
         ChatHistory(
             scope = viewModelScope,
             uiState = _uiState,
             streamCache = streamCache,
+            historyLoadTimeoutMessage = historyLoadTimeoutMessage,
             onLoaded = { sessionId ->
                 // A transcript can name a model its provider no longer offers.
                 revalidateModelSelection()
@@ -364,6 +382,8 @@ class ChatViewModel(
         // A permission answered from the notification (or the activity screen) never comes back
         // as an event, so without this the chat keeps showing a card for a settled request.
         resolvedPermissionFlow?.let(permissions::followResolvedElsewhere)
+        // Nor does a question answered from its notification.
+        resolvedQuestionFlow?.let(questions::followResolvedElsewhere)
         if (backend != null) {
             // The project's own saved prompts follow the folder the chat works in. They are read
             // only once the backend answers, so opening a chat never starts a runtime just for them.
@@ -770,6 +790,11 @@ class ChatViewModel(
             newSession()
             return
         }
+        lastOpenedSessionId = sessionId
+        lastOpenedTitle = title
+        lastOpenedParent = parent
+        lastOpenedDirectory = directory
+        lastOpenedReadOnly = readOnly
         // Switching away from whatever chat was previously loaded here must drop its running
         // state too — otherwise the composer opens the new chat already stuck on the stop button
         // because the old chat happened to be mid-turn when the user navigated away.
@@ -815,6 +840,50 @@ class ChatViewModel(
         // title (the merge drops the other chat's unmatched bubbles).
         val generation = _uiState.value.chatGeneration
         history.load(currentBackend, sessionId, generation)
+    }
+
+    /**
+     * The inline parts of a prompt for [providerId]/[modelId]. A file that model's catalogue entry
+     * says it cannot take (a PDF on a text+image model, issue #644) is left out when it has a
+     * workspace copy, because the server would reject the whole turn for that one part; the prompt's
+     * path note points the agent at the copy. The guest path itself is never sent.
+     */
+    private fun requestAttachments(
+        attachments: List<PromptAttachment>,
+        providerId: String?,
+        modelId: String?,
+    ): List<PromptAttachment> {
+        val model = catalogueModel(providerId, modelId)
+        return attachments
+            .filterNot { it.hasWorkspaceCopy() && model.refuses(it.mime) }
+            .map { it.copy(workspacePath = null) }
+    }
+
+    /** [modelId]'s entry in this runtime's catalogue, or null when it is not known. */
+    private fun catalogueModel(
+        providerId: String?,
+        modelId: String?,
+    ): OpenCodeModel? {
+        if (modelId == null) return null
+        return runtimeCatalogue()
+            ?.takeIf { catalogue -> catalogue.runtimeId == backend?.id }
+            ?.providers
+            ?.all
+            ?.firstOrNull { it.id == providerId }
+            ?.models
+            ?.get(modelId)
+    }
+
+    /** Re-runs the most recent [openSession] as-is, for the retry offer after a failed history load. */
+    fun retryHistoryLoad() {
+        val sessionId = lastOpenedSessionId ?: return
+        openSession(
+            sessionId = sessionId,
+            title = lastOpenedTitle,
+            parent = lastOpenedParent,
+            directory = lastOpenedDirectory,
+            readOnly = lastOpenedReadOnly,
+        )
     }
 
     /**
@@ -893,6 +962,13 @@ class ChatViewModel(
     fun selectSystemPrompt(presetId: String?) = systemPrompt.selectSystemPrompt(presetId)
 
     fun newSession() {
+        // A fresh chat has no failed load to retry: forget the last open so a later generic
+        // error cannot resurrect its retry button or reopen the session that failed (#652).
+        lastOpenedSessionId = null
+        lastOpenedTitle = ""
+        lastOpenedParent = null
+        lastOpenedDirectory = null
+        lastOpenedReadOnly = false
         heldPrompts.dropNewChatPrompts()
         streamCache.forgetChat()
         subagentView.forgetInline()
@@ -1188,12 +1264,20 @@ class ChatViewModel(
             _uiState.update { it.copy(error = videoNotSupportedMessage) }
             return
         }
-        // Attachments whose MIME a provider would reject as a file part were copied into the
-        // workspace at attach time. They stay visible as chips but must not reach the runtime: the
-        // outgoing text points the agent at the on-disk copy instead.
-        val (modelAttachments, workspaceAttachments) =
-            pendingAttachments.partition { it.workspacePath.isNullOrBlank() }
-        val outgoingText = appendWorkspaceAttachmentRefs(normalized, workspaceAttachments, workspaceAttachmentNoteTemplate)
+        // On a local runtime every attachment was copied into the workspace at attach time, and the
+        // outgoing text points the agent at each copy. Only those that still carry inline content
+        // reach the runtime as file parts: a MIME a provider would reject was copied with a blank url
+        // and stays visible as a chip only. They keep their guest path until the request is built
+        // (see [requestAttachments]), so a prompt held in a queue can still fall back to its copy. A
+        // held prompt's text already carries the path notes, so they are not appended twice.
+        val modelAttachments = pendingAttachments.filter { it.url.isNotBlank() }
+        val workspaceAttachments = pendingAttachments.filterNot { it.workspacePath.isNullOrBlank() }
+        val outgoingText =
+            if (held != null) {
+                normalized
+            } else {
+                appendWorkspaceAttachmentRefs(normalized, workspaceAttachments, workspaceAttachmentNoteTemplate)
+            }
         val currentBackend = backend
         if (currentBackend == null) {
             _uiState.update { it.copy(error = "OpenCode connection is not configured") }
@@ -1344,7 +1428,7 @@ class ChatViewModel(
                         modelId = modelAtSend,
                         agent = agentAtSend,
                         variant = variantAtSend,
-                        attachments = modelAttachments,
+                        attachments = requestAttachments(modelAttachments, providerAtSend, modelAtSend),
                         serviceTier = serviceTierAtSend,
                         ultracode = ultracodeAtSend,
                     ),
@@ -1615,6 +1699,7 @@ class ChatViewModel(
             }
             is OpenCodeEvent.PermissionAsked -> permissions.onPermissionAsked(event, activeSession)
             is OpenCodeEvent.QuestionAsked -> questions.onQuestionAsked(event, activeSession)
+            is OpenCodeEvent.QuestionReplied -> questions.onQuestionReplied(event, activeSession)
             is OpenCodeEvent.PermissionReplied -> permissions.onPermissionReplied(event, activeSession)
             is OpenCodeEvent.SessionStatusChanged -> {
                 // session.idle is deprecated in favour of session.status; treat idle the same way,
@@ -1820,6 +1905,7 @@ class ChatViewModel(
                                         it.messages,
                                         retainIds = retainedIds,
                                         retainUserIds = retainUserIds,
+                                        retainMissingAssistant = true,
                                     ),
                             )
                         }
@@ -1829,7 +1915,9 @@ class ChatViewModel(
                 true
             }
         if (refreshed) {
-            _uiState.update { it.copy(error = null, isConnected = true, reconnectStalled = false) }
+            _uiState.update {
+                it.copy(error = null, isConnected = true, reconnectStalled = false, historyLoadFailed = false)
+            }
             heldPrompts.drainOffline()
         }
         return refreshed
@@ -1851,4 +1939,18 @@ internal fun forkBoundaryAfter(
     val index = messages.indexOfFirst { it.id == messageId }
     if (index < 0) return messageId
     return messages.getOrNull(index + 1)?.id
+}
+
+private fun PromptAttachment.hasWorkspaceCopy(): Boolean = !workspacePath.isNullOrBlank()
+
+/** True only when the model's catalogue entry says it cannot take a file of [mime] as input. */
+private fun OpenCodeModel?.refuses(mime: String): Boolean {
+    val normalized = mime.substringBefore(';').trim().lowercase()
+    val kind =
+        when {
+            normalized == "application/pdf" -> "pdf"
+            normalized.startsWith("image/") -> "image"
+            else -> return false
+        }
+    return this?.acceptsInput(kind) == false
 }

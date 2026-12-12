@@ -198,6 +198,8 @@ internal fun ChatRoute(
             // No runtime given: the lifecycle looks the chat's owner up, so a runtime switched while
             // the dialog was open cannot pair this chat with another agent.
             onRenameChat = { id, title -> actions.onRenameChat(id, null, title) },
+            onArchiveChat = actions.onArchiveChat,
+            onDeleteChat = actions.onDeleteChat,
             onDismissSideQuestion = chatViewModel::dismissSideQuestion,
             findRequest = waiting.findRequest,
             onFindRequestConsumed = waiting.clearFindRequest,
@@ -369,6 +371,7 @@ internal fun ChatRoute(
             onAbort = chatViewModel::abort,
             onRecheckStall = chatViewModel::checkForStall,
             onRetryReconnect = chatViewModel::retryReconnect,
+            onRetryHistoryLoad = chatViewModel::retryHistoryLoad,
             rateLimit = activeRateLimit,
             supportsRateLimits = selectedRuntime?.supportsRateLimits == true,
             canRefreshRateLimits = selectedRuntime?.canRefreshRateLimits == true,
@@ -519,6 +522,10 @@ internal class ChatRouteActions(
     val importScope: CoroutineScope,
     /** Session id, the runtime that owns it, and the new name. */
     val onRenameChat: (String, String?, String) -> Unit = { _, _, _ -> },
+    /** Archives the open chat from its ⋮ menu, by session id, and leaves it once that worked. */
+    val onArchiveChat: (String) -> Unit = {},
+    /** Deletes the open chat from its ⋮ menu (already confirmed), by session id, and leaves it. */
+    val onDeleteChat: (String) -> Unit = {},
     /** Ends a dictation in progress, before something else writes to the composer. */
     val onStopVoice: () -> Unit = {},
 )

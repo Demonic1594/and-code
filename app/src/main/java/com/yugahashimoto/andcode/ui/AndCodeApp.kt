@@ -405,6 +405,7 @@ fun AndCodeApp(
                         draftRepo = DraftRepository(context.applicationContext),
                         monitorConnectionQuality = true,
                         resolvedPermissionFlow = app.activityRepository.resolvedPermissions,
+                        resolvedQuestionFlow = app.activityRepository.resolvedQuestions,
                         pullRequestStatuses = app.pullRequestStatusRepository,
                         monitorStalls = true,
                         // Every activity event updates this state, so only real transitions of the
@@ -420,6 +421,7 @@ fun AndCodeApp(
                         foreground = app.appForeground.foreground,
                         isMeteredNetwork = { com.yugahashimoto.andcode.core.util.isActiveNetworkMetered(app) },
                         videoNotSupportedMessage = context.getString(R.string.error_video_not_supported),
+                        historyLoadTimeoutMessage = context.getString(R.string.chat_history_load_timeout),
                         subagentDefaultTitle = context.getString(R.string.subagent_default_type),
                         rewindNothingMessage = context.getString(R.string.rewind_nothing),
                         workspaceAttachmentNoteTemplate = context.getString(R.string.chat_workspace_attachment_note),
@@ -967,6 +969,38 @@ fun AndCodeApp(
             }
         }
     }
+    // Archive and delete from the open chat's ⋮ menu: the drawer's actions, with its Undo, plus
+    // leaving the chat for a new one in the same project. A failure is said by the reports collector.
+    val openChatActions =
+        remember(chatViewModel) {
+            OpenChatActions(
+                ownerOf = { id -> app.catalogRepository.allSessions.value.firstOrNull { it.session.id == id }?.runtimeId },
+                openChatId = { chatViewModel.uiState.value.sessionId },
+                leaveChat = {
+                    pendingSession = null
+                    chatViewModel.newSession()
+                },
+                archiveChats = { owners -> app.chatLifecycle.archive(owners).succeeded },
+                scheduleDelete = app.chatLifecycle::scheduleDelete,
+            )
+        }
+    val archiveOpenChat: (String) -> Unit = { sessionId ->
+        voiceScope.launch {
+            val owners = openChatActions.archive(sessionId) ?: return@launch
+            val host = snackbarHostState ?: return@launch
+            offerUndoArchive(host, context, owners.size) { app.chatLifecycle.restore(owners) }
+        }
+    }
+    val deleteOpenChat: (String) -> Unit = { sessionId ->
+        val sessionIds = openChatActions.delete(sessionId)
+        if (sessionIds.isNotEmpty()) {
+            snackbarHostState?.let { host ->
+                voiceScope.launch {
+                    offerUndoDelete(host, context, sessionIds.size) { app.chatLifecycle.undoDelete(sessionIds) }
+                }
+            }
+        }
+    }
     val pendingDeletion by app.chatLifecycle.pendingDeletion.collectAsState()
     val sessionPullRequests by app.pullRequestStatusRepository.sessionStatuses.collectAsState()
     val recentSessions =
@@ -1462,6 +1496,8 @@ fun AndCodeApp(
                                         onOpenDrawer = { openDrawer() },
                                         importScope = voiceScope,
                                         onRenameChat = renameChat,
+                                        onArchiveChat = archiveOpenChat,
+                                        onDeleteChat = deleteOpenChat,
                                         onStopVoice = ::stopVoiceInput,
                                     ),
                                 tools =

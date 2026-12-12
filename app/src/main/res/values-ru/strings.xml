@@ -27,6 +27,7 @@
     <string name="chat_reconnecting">Соединение со средой прервано. Переподключение…</string>
     <string name="chat_reconnect_stalled">Не удалось переподключиться к среде.</string>
     <string name="chat_reconnect_retry">Повторить</string>
+    <string name="chat_history_load_timeout">Загрузка истории чата заняла слишком много времени. Проверьте подключение и попробуйте ещё раз.</string>
     <string name="chat_welcome_title">Над чем поработаем?</string>
     <string name="chat_welcome_subtitle">Спросите о коде, исправьте ошибку или начните что-то новое.</string>
     <string name="chat_suggest_explain">Объясни, как устроен этот проект</string>
@@ -142,6 +143,10 @@
     <string name="notification_approval_title">Требуется подтверждение</string>
     <string name="notification_question_title">Требуется ответ</string>
     <string name="notification_question_body">Агент задаёт вопрос</string>
+    <string name="notification_question_answer">Ответ</string>
+    <string name="notification_question_answer_hint">Введите свой ответ</string>
+    <string name="notification_question_answer_failed">Не удалось отправить ваш ответ. Попробуйте ещё раз или откройте чат.</string>
+    <string name="notification_question_answer_not_option">Выберите один из вариантов или введите его номер.</string>
     <string name="notification_complete_title">Выполнение завершено</string>
     <string name="notification_complete_body">Чат %1$s бездействует</string>
     <string name="permission_chat_confirmation">Этот чат ожидает вашего подтверждения. Выберите, что разрешено агенту:</string>
@@ -307,7 +312,6 @@
     <string name="rollback_failed_restored_detail">%1$s не удалось запустить, поэтому выполнено восстановление до %2$s. %3$s</string>
     <string name="operation_failed_generic">%1$s не удалось</string>
     <string name="runtime_status_label">Статус</string>
-    <string name="port_label">Порт</string>
     <string name="unavailable_value">Н/Д</string>
     <string name="memory_label">Память</string>
     <string name="uptime_label">Время работы</string>
@@ -315,9 +319,6 @@
     <string name="runtime_usage_label">Использование среды выполнения</string>
     <string name="device_free_space_label">Свободное место на устройстве</string>
     <string name="opencode_update_title">Обновления OpenCode</string>
-    <string name="runtime_start_button">Запустить</string>
-    <string name="runtime_stop_button">Остановить</string>
-    <string name="runtime_restart_button">Перезапустить</string>
     <string name="agent_version_label">Версия</string>
     <string name="agent_status_ready">Готов</string>
     <string name="agent_status_sign_in_required">Требуется вход</string>
@@ -389,8 +390,6 @@
     <string name="connecting_at">Подключение · %1$s</string>
     <string name="setting_up_with_step">Настройка · %1$s</string>
     <string name="updating_with_step">OpenCode %1$s → %2$s · %3$s</string>
-    <string name="installed_stopped">Установлено · OpenCode %1$s · Остановлено</string>
-    <string name="ready_running">OpenCode %1$s · Работает</string>
     <string name="generic_runtime_problem">Возникла проблема с локальной средой выполнения</string>
 
     <string name="connected_label">Подключено</string>
@@ -430,7 +429,6 @@
     <string name="notification_runtime_updating">Обновление локального OpenCode</string>
     <string name="notification_runtime_stopped">Локальный OpenCode остановлен</string>
     <string name="notification_runtime_ready">Локальный OpenCode работает</string>
-    <string name="notification_runtime_ready_detail">OpenCode %1$s · 127.0.0.1:%2$d</string>
     <string name="notification_runtime_broken">У локального OpenCode проблема</string>
     <string name="notification_runtime_unsupported_device">Недоступно на этом устройстве</string>
     <string name="notification_channel_local_runtime_description">Статус OpenCode, работающего на этом устройстве Android</string>
@@ -647,6 +645,7 @@
     <string name="language_portuguese">Português (Brasil)</string>
     <string name="language_arabic">العربية</string>
     <string name="language_bengali">বাংলা</string>
+    <string name="language_persian">فارسی</string>
     <string name="ui_font_size_row">Размер шрифта интерфейса</string>
     <string name="code_font_size_row">Размер шрифта кода</string>
     <string name="section_chat_settings">Чат</string>
@@ -1196,6 +1195,7 @@
     <string name="codex_error_process_exited">Codex остановился, не завершив ход (%1$s)</string>
     <string name="codex_error_stopped">Codex был остановлен до завершения хода</string>
     <string name="codex_installed_version">Codex %1$s</string>
+    <string name="opencode_installed_version">OpenCode %1$s</string>
     <string name="setup_agent_codex_desc">Войдите в аккаунт ChatGPT или используйте ключ API OpenAI. Загрузка около 140 МБ.</string>
     <string name="install_step_downloading_codex">Загрузка Codex</string>
     <string name="codex_install_button">Установить Codex</string>
@@ -1305,6 +1305,8 @@
     <string name="notification_channel_schedule_agent_changes_description">Когда агент добавляет, изменяет или удаляет расписание, не спрашивая вас</string>
     <string name="notification_channel_agent_browsing">Агент в браузере</string>
     <string name="notification_channel_agent_browsing_description">В то время как агент просматривает страницу вне поля зрения, в своём скрытом браузере, или открывает её для вас, пока вас нет рядом</string>
+    <string name="notification_channel_agent_messages">Сообщения агента</string>
+    <string name="notification_channel_agent_messages_description">Что сообщает вам агент, продолжая работу, когда AndCode в фоновом режиме</string>
     <string name="notification_schedule_agent_created_title">Агент добавил расписание: %1$s</string>
     <string name="notification_schedule_agent_changed_title">Агент изменил расписание: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Агент удалил расписание: %1$s</string>
@@ -1363,6 +1365,7 @@
     <string name="adb_discovery_failed">Не удалось начать обнаружение</string>
     <string name="adb_discovery_start_failed">Не удалось начать обнаружение (код %1$d)</string>
     <string name="adb_pair_failed">Не удалось выполнить сопряжение</string>
+    <string name="adb_pair_code_expired_hint">Вероятно, срок действия кода сопряжения истёк: Android отключает его, как только закрывается окно сопряжения в настройках. Используйте разделённый экран или всплывающее окно, чтобы окно настроек оставалось открытым, и введите новый код.</string>
     <string name="adb_connect_failed">Не удалось подключиться</string>
     <string name="diagnostics_tool_available">Доступно</string>
     <string name="diagnostics_tool_exit_code">Код выхода %1$d</string>
@@ -2050,6 +2053,7 @@
     <string name="restore_files_refused">Ничего не изменено: восстановление перезаписало бы %1$s, который не сохраняется в снимках. Переместите его и повторите попытку.</string>
     <string name="restore_files_refused_unknown">Ничего не изменено: восстановление перезаписало бы файл, который не сохраняется в снимках.</string>
     <string name="chat_menu_open_github">Открыть на GitHub</string>
+    <string name="chat_delete_confirm_body">Этот чат и его копия у агента будут удалены. У вас будет несколько секунд, чтобы отменить.</string>
     <string name="section_privacy_settings">Конфиденциальность</string>
     <string name="app_lock_row">Разблокировка при открытии</string>
     <string name="app_lock_row_description">Запрашивать отпечаток пальца, лицо или блокировку экрана при открытии AndCode или после более чем 30 секунд в фоне.</string>
@@ -2238,6 +2242,14 @@
     <string name="mcp_opt_in_android_description">AndCode включает опциональный MCP-сервер and-code-android, позволяющий агентам получать данные устройства, работать с буфером обмена, запускать приложения, а при выдаче системных разрешений — управлять интерфейсом, уведомлениями и беспроводным ADB. По умолчанию отключено и меняется в настройках в любой момент.</string>
     <string name="android_apk_install_title">Разрешить установку APK</string>
     <string name="android_apk_install_subtitle">Позволяет агентам устанавливать APK на это устройство через беспроводную отладку. Android не запрашивает подтверждение для таких установок, поэтому включайте только при необходимости. По умолчанию выключено.</string>
+    <string name="android_agent_display_title">Запускать приложения агента в фоне</string>
+    <string name="android_agent_display_subtitle">Приложения, которые открывает агент, работают на невидимом дисплее, поэтому вы можете спокойно пользоваться своим экраном. Требуются беспроводная отладка и Android 11 или новее. По умолчанию выключено.</string>
+    <string name="android_agent_display_needs_control">Сначала включите управление устройством Android.</string>
+    <string name="android_agent_display_needs_android_11">Требуется Android 11 или новее.</string>
+    <string name="android_agent_display_needs_adb">Сначала подключите беспроводную отладку.</string>
+    <string name="android_agent_display_status_running">Работает (дисплей %1$d)</string>
+    <string name="android_agent_display_status_starting">Запуск…</string>
+    <string name="android_agent_display_status_lost">Не работает: %1$s</string>
     <string name="interrupted_run_title">Выполнение прервано</string>
     <string name="interrupted_run_body">Android закрыл AndCode во время выполнения, поэтому оно остановилось. Разговор сохранён: отправьте «продолжай» в этом чате, чтобы продолжить с последней сохранённой точки.</string>
     <string name="interrupted_run_reason_low_memory">Причина: на устройстве не хватало памяти.</string>

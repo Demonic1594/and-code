@@ -219,6 +219,8 @@ class LocalRuntimeManager(
                 beforeGuestChange()
                 withContext(Dispatchers.IO) {
                     processLauncher?.stop()
+                    // A guest tool update would keep writing into the folder as it is deleted.
+                    installer?.stopGuestToolUpdate()
                     // Never File.deleteRecursively: it walks into a folder the guest linked from its
                     // rootfs or workspace, which could be this app's own data or shared storage.
                     require(GuestFiles.deleteTree(runtimeDirectory)) {

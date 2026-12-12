@@ -11,35 +11,59 @@ on top of the read, grep and glob tools each agent already brings:
 - ``files_find_symbol``: where a class, function or type is defined.
 - ``files_find_references``: every whole-word use of a name, grouped by file,
   with the definitions marked.
-- ``files_search``: ripgrep with structured options (globs, file types,
-  context, files-only and count modes) and a byte budget on the reply.
+- ``files_search``: ripgrep-style search with structured options (globs, file
+  types, context, files-only and count modes) and a byte budget on the reply.
 - ``files_find``: files by name, extension, size or age, honouring .gitignore.
 - ``files_check``: syntax and sanity checks (Python, JSON, TOML, XML, shell,
-  JavaScript, leftover merge-conflict markers), optionally on just the files
-  changed in the git working tree.
+  JavaScript, leftover merge-conflict markers), then whichever linters and type
+  checkers are installed (ruff or flake8, shellcheck, ktlint, and eslint, tsc,
+  mypy and pyright where the project configures them), optionally on just the
+  files changed in the git working tree.
 - ``files_structural_search``: syntax-aware search with ast-grep patterns.
+- ``files_impact``, ``files_callees``, ``files_change_impact`` and
+  ``files_call_path``: a call graph worked out on demand, from
+  andcode-files-graph.py beside this script (what calls a function, what it
+  calls, what the uncommitted changes can break, and how one function reaches
+  another), with a confidence on every edge.
 
-The guest image ships ripgrep, fd and universal-ctags. Every tool still works
-without them (ast-grep aside), falling back to plain Python, so an older guest
-or the Debian (Antigravity) environment keeps working.
+The guest image ships ripgrep, fd and universal-ctags, and setup adds tgrep when
+its download works. Every tool still works without them (ast-grep aside),
+falling back to plain Python, so an older guest or the Debian (Antigravity)
+environment keeps working.
+
+In projects of INDEX_MIN_FILES files or more, content searches go to tgrep's
+trigram index when tgrep is installed: the first search starts a ``tgrep serve``
+process for the project (bound to 127.0.0.1, index kept under
+~/.cache/andcode/tgrep, stopped when this server exits) and uses ripgrep until
+that index is ready. The index follows file changes about a second behind, so its
+replies say so and ``fresh: true`` reads the files directly. Smaller projects
+always use ripgrep, which is about as quick there and never behind. The design
+follows tgrep's own agent runtime (scripts/agent/runtime.py in microsoft/tgrep).
 
 Speaks MCP over stdio (newline-delimited JSON-RPC) with no third-party deps so
 it runs on the bare runtime rootfs python3 (3.11 or newer).
 """
 
 import ast
+import atexit
+import fcntl
 import fnmatch
+import functools
+import hashlib
+import importlib.util
 import json
 import os
 import re
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 SERVER_NAME = "and-code-files"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 
 # Below the agents' 120 s MCP timeout, so a slow search reports instead of being killed.
 COMMAND_TIMEOUT_S = 90
@@ -140,12 +164,13 @@ def _which(*names):
     return None
 
 
-def _run(cmd, cwd=None, timeout=COMMAND_TIMEOUT_S, stdin=None):
+def _run(cmd, cwd=None, timeout=COMMAND_TIMEOUT_S, stdin=None, env=None):
     """Runs [cmd]; returns (exit code, stdout, stderr), or None when the program is missing."""
     try:
         proc = subprocess.run(
             cmd,
             cwd=cwd,
+            env={**os.environ, **env} if env else None,
             input=stdin,
             capture_output=True,
             text=True,
@@ -565,6 +590,196 @@ def _rg_matches(cmd, cwd):
     return matches
 
 
+# ----------------------------------------------------------------------------- search backend
+
+TGREP_CACHE_ENV = "ANDCODE_TGREP_CACHE"
+TGREP_DISABLE_ENV = "ANDCODE_FILES_NO_TGREP"
+TGREP_MIN_FILES_ENV = "ANDCODE_TGREP_MIN_FILES"
+TGREP_STATUS_TIMEOUT_S = 0.3
+# Below this many files ripgrep takes about 0.2 s inside the sandbox, close to the index, and is never behind
+# an edit; on a 17,000-file project it takes 2.2 s against 0.06 s for the index. Re-reading the files git
+# reports as changed on every indexed search was tried too: it costs as much as ripgrep itself.
+INDEX_MIN_FILES = 5000
+FRESH_HINT = "Searched the index, which can trail edits by a second or so: pass fresh: true right after editing files."
+_TGREP_CHILDREN = []
+# At most this many index servers per files server; an agent rarely works in more projects at once.
+TGREP_MAX_SERVERS = 2
+_NEVER_INDEXED = {Path("/"), Path.home()}
+_TOPS = {}
+_SIZES = {}
+
+
+def _top(root):
+    """(project top, is a git work tree) for [root]; cached, as each git call is slow inside the sandbox."""
+    key = str(root)
+    if key not in _TOPS:
+        git_root = _git_root(root)
+        _TOPS[key] = (git_root, True) if git_root is not None else (root if root.is_dir() else root.parent, False)
+    return _TOPS[key]
+
+
+def _index_min_files():
+    try:
+        return int(os.environ.get(TGREP_MIN_FILES_ENV, INDEX_MIN_FILES))
+    except ValueError:
+        return INDEX_MIN_FILES
+
+
+def _big_enough(top, is_git, minimum):
+    """Whether [top] has at least [minimum] searchable files; counted once per project."""
+    key = (str(top), minimum)
+    if key not in _SIZES:
+        count = None
+        if is_git:
+            result = _run(["git", "-C", str(top), "ls-files", "-z", "-co", "--exclude-standard"])
+            if result is not None and result[0] == 0:
+                count = result[1].count("\0")
+        if count is None:
+            count = 0
+            for _, dirs, names in os.walk(top):
+                dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+                count += len(names)
+                if count >= minimum:
+                    break
+        _SIZES[key] = count >= minimum
+    return _SIZES[key]
+
+
+def _tgrep_state(top, flags):
+    configured = os.environ.get(TGREP_CACHE_ENV)
+    cache = Path(configured) if configured else Path.home() / ".cache" / "andcode" / "tgrep"
+    identity = json.dumps([str(top), flags]).encode()
+    return cache / hashlib.sha256(identity).hexdigest()[:24]
+
+
+def _tgrep_status(index):
+    """The running index server's status, or None when there is none to trust."""
+    try:
+        info = json.loads((index / "serve.json").read_text())
+        pid, port = info.get("pid"), info.get("port")
+        if type(pid) is not int or type(port) is not int or pid <= 0:
+            return None
+        # A stale record can outlive its server while another process reuses the port.
+        os.kill(pid, 0)
+        with socket.create_connection(("127.0.0.1", port), timeout=TGREP_STATUS_TIMEOUT_S) as sock:
+            sock.sendall(b'{"jsonrpc":"2.0","id":1,"method":"status"}\n')
+            with sock.makefile("rb") as stream:
+                reply = json.loads(stream.readline(65536))
+        result = reply.get("result") if isinstance(reply, dict) and reply.get("id") == 1 else None
+        if not isinstance(result, dict) or type(result.get("num_files")) is not int:
+            return None
+        return result
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _die_with_parent():
+    # Runs in the child before exec: ask the kernel to stop the index server if this process dies without
+    # cleaning up, so it never outlives the agent (PR_SET_PDEATHSIG = 1).
+    try:
+        import ctypes
+
+        ctypes.CDLL(None).prctl(1, signal.SIGTERM)
+    except Exception:  # noqa: BLE001 - best effort; the atexit hook still stops it
+        pass
+
+
+def _tgrep_start(binary, top, state, index, flags):
+    """Starts an index server for [top] unless one is already starting; never waits for it."""
+    state.mkdir(parents=True, exist_ok=True)
+    with (state / "start.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        if _tgrep_status(index) is not None:
+            return
+        # The server inherits the lock for its whole life, so other sessions never start a second one.
+        with (state / "serve.log").open("ab") as log:
+            child = subprocess.Popen(
+                [binary, "serve", str(top), "--index-path", str(index), *flags],
+                cwd=str(top),
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=log,
+                pass_fds=(lock.fileno(),),
+                preexec_fn=_die_with_parent,
+            )
+        _TGREP_CHILDREN.append(child)
+
+
+def _stop_tgrep_servers():
+    for child in _TGREP_CHILDREN:
+        if child.poll() is None:
+            child.terminate()
+    for child in _TGREP_CHILDREN:
+        try:
+            child.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            child.kill()
+    _TGREP_CHILDREN.clear()
+
+
+atexit.register(_stop_tgrep_servers)
+
+
+def _tgrep_ready(root):
+    """(tgrep, index, flags) when an index server is ready for [root]'s project; else None.
+
+    Starts the server on the first call for a big enough project, so that call (and any made while the
+    index is still building) goes to ripgrep instead.
+    """
+    binary = _which("tgrep")
+    if not binary or os.environ.get(TGREP_DISABLE_ENV):
+        return None
+    top, is_git = _top(root)
+    # Only a git work tree gets an index: a server per searched folder (/, home, a mount) would keep
+    # hundreds of megabytes of memory and storage until the agent ends, so other paths use ripgrep.
+    if not is_git or top in _NEVER_INDEXED or not _big_enough(top, is_git, _index_min_files()):
+        return None
+    flags = []
+    state = _tgrep_state(top, flags)
+    index = state / "index"
+    status = _tgrep_status(index)
+    if status is None:
+        if sum(child.poll() is None for child in _TGREP_CHILDREN) >= TGREP_MAX_SERVERS:
+            return None
+        try:
+            _tgrep_start(binary, top, state, index, flags)
+        except OSError:
+            pass
+        return None
+    if status.get("indexing") or status.get("index_build_error") or status.get("publication_recovery_required"):
+        return None
+    return binary, index, flags
+
+
+def _grep(root, base, cmd_flags, pattern, fresh):
+    """Matches for [pattern] under [root] as [(path, line, text, is_context)] and a note for the reply.
+
+    Tries tgrep's index (unless [fresh]), then ripgrep, then tgrep reading files directly. Returns (None, "")
+    when none of them is installed, for the caller's plain-Python fallback.
+    """
+    if not fresh:
+        ready = _tgrep_ready(root)
+        if ready is not None:
+            binary, index, flags = ready
+            cmd = [binary, "--index-path", str(index), *flags, "--color", "never", "--json", *cmd_flags]
+            try:
+                matches = _rg_matches(cmd + ["-e", pattern, "--", str(root)], cwd=str(base))
+            except ToolError:
+                matches = None  # let ripgrep run it and report any error in the pattern
+            if matches is not None:
+                return matches, FRESH_HINT
+    rg = _rg()
+    if rg:
+        return _rg_matches([rg, "--json", *cmd_flags, "-e", pattern, "--", str(root)], cwd=str(base)), ""
+    tgrep = _which("tgrep")
+    if tgrep:
+        return _rg_matches([tgrep, "--no-index", "--json", *cmd_flags, "-e", pattern, "--", str(root)], cwd=str(base)), ""
+    return None, ""
+
+
 def _python_grep(root, regex, globs, context=0):
     matches = []
     base = root if root.is_dir() else root.parent
@@ -596,14 +811,12 @@ def tool_find_references(args):
     root = _resolve(args.get("path"))
     max_results = _int(args, "max_results", 200, high=5000)
     base = root if root.is_dir() else root.parent
-    rg = _rg()
-    if rg:
-        matches = _rg_matches([rg, "--json", "-w", "-F", "-e", name, "--", str(root)], cwd=str(base))
-    else:
+    matches, note = _grep(root, base, ["-w", "-F"], name, args.get("fresh") is True)
+    if matches is None:
         matches = _python_grep(root, re.compile(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])"), [])
     matches = [m for m in matches if not m[3]]
     if not matches:
-        return f"No uses of {name!r} under {root}."
+        return f"No uses of {name!r} under {root}." + (f"\n{note}" if note else "")
     definition = re.compile(r"\b" + DEFINITION_WORDS + r"\s+(?:[\w.<>]+\.)?" + re.escape(name) + r"\b")
     grouped = {}
     for path, number, text, _ in matches:
@@ -620,6 +833,8 @@ def tool_find_references(args):
             mark = " [definition]" if definition.search(text) else ""
             out.append(f"  {number}:{mark} {_shorten(text.strip())}")
             shown += 1
+    if note:
+        out.append(note)
     return "\n".join(out)
 
 
@@ -639,28 +854,25 @@ def tool_search(args):
         raise ToolError("output must be content, files or count")
     max_results = _int(args, "max_results", 100, high=10000)
     max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=500, high=200000)
-    rg = _rg()
-    if rg:
-        cmd = [rg, "--json"]
-        if literal:
-            cmd.append("-F")
-        if ignore_case is True:
-            cmd.append("-i")
-        elif ignore_case is None:
-            cmd.append("-S")
-        if args.get("multiline") is True:
-            cmd += ["-U", "--multiline-dotall"]
-        if args.get("hidden") is True:
-            cmd.append("--hidden")
-        if file_type:
-            cmd += ["-t", file_type]
-        for g in globs:
-            cmd += ["-g", g]
-        if context and mode == "content":
-            cmd += ["-C", str(context)]
-        cmd += ["-e", str(pattern), "--", str(root)]
-        matches = _rg_matches(cmd, cwd=str(base))
-    else:
+    cmd = []
+    if literal:
+        cmd.append("-F")
+    if ignore_case is True:
+        cmd.append("-i")
+    elif ignore_case is None:
+        cmd.append("-S")
+    if args.get("multiline") is True:
+        cmd += ["-U", "--multiline-dotall"]
+    if args.get("hidden") is True:
+        cmd.append("--hidden")
+    if file_type:
+        cmd += ["-t", file_type]
+    for g in globs:
+        cmd += ["-g", g]
+    if context and mode == "content":
+        cmd += ["-C", str(context)]
+    matches, note = _grep(root, base, cmd, str(pattern), args.get("fresh") is True)
+    if matches is None:
         flags = re.IGNORECASE if ignore_case is True or (ignore_case is None and str(pattern).islower()) else 0
         regex = re.compile(re.escape(str(pattern)) if literal else str(pattern), flags)
         matches = _python_grep(root, regex, globs, context if mode == "content" else 0)
@@ -668,7 +880,7 @@ def tool_search(args):
     matches.sort(key=lambda match: match[0])
     hits = [m for m in matches if not m[3]]
     if not hits:
-        return f"No matches for {pattern!r} under {root}."
+        return f"No matches for {pattern!r} under {root}." + (f"\n{note}" if note else "")
 
     def show(path):
         return _show(Path(base, path))
@@ -681,10 +893,11 @@ def tool_search(args):
             counts[path] = 0
         counts[path] += 1
     head = f"{len(hits)} match(es) in {len(files)} file(s)"
+    tail = [note] if note else []
     if mode == "files":
-        return _clip("\n".join([head] + [show(p) for p in files[:max_results]]), max_chars)
+        return _clip("\n".join([head] + [show(p) for p in files[:max_results]] + tail), max_chars)
     if mode == "count":
-        return _clip("\n".join([head] + [f"{show(p)}: {counts[p]}" for p in files[:max_results]]), max_chars)
+        return _clip("\n".join([head] + [f"{show(p)}: {counts[p]}" for p in files[:max_results]] + tail), max_chars)
     out = [head + (f", first {max_results} shown" if len(hits) > max_results else "")]
     current = None
     shown = 0
@@ -701,7 +914,7 @@ def tool_search(args):
             out.append("  --")
         out.append(f"  {number}{'-' if is_context else ':'} {_shorten(text, 300)}")
         last = number
-    return _clip("\n".join(out), max_chars)
+    return _clip("\n".join(out + tail), max_chars)
 
 
 def _parse_age(value):
@@ -906,8 +1119,351 @@ def _changed_files(root):
     return files
 
 
-def tool_check(args):
+# ----------------------------------------------------------------------------- linters
+
+# Linters share one time budget, under COMMAND_TIMEOUT_S and the agents' 120 s MCP timeout,
+# so a slow type checker on a phone is reported as skipped instead of killing the reply.
+LINT_BUDGET_S = 75
+LINT_TIMEOUT_S = 60
+LINT_MIN_SLICE_S = 5
+LINT_BATCH = 200
+DEFAULT_MAX_PROBLEMS = 100
+LINT_ENV = {"NO_COLOR": "1", "FORCE_COLOR": "0", "TERM": "dumb"}
+GCC_DIAGNOSTIC = re.compile(r"^(?P<file>[^\s:][^:]*):(?P<line>\d+):(?:(?P<col>\d+):)?\s*(?P<msg>\S.*)$")
+TSC_DIAGNOSTIC = re.compile(r"^(?P<file>[^\s(][^(]*)\((?P<line>\d+),(?P<col>\d+)\): (?P<msg>.+)$")
+ESLINT_CONFIGS = (
+    "eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts",
+    "eslint.config.cts", ".eslintrc", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.json", ".eslintrc.yml",
+    ".eslintrc.yaml",
+)
+PY_SUFFIXES = (".py", ".pyi")
+JS_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+TS_SUFFIXES = (".ts", ".mts", ".cts", ".tsx")
+
+
+class LintFailed(RuntimeError):
+    pass
+
+
+def _ancestors(start, stop):
+    """[start] and its parents up to and including [stop] (or the filesystem root)."""
+    current = start
+    while True:
+        yield current
+        if current == stop or current.parent == current:
+            return
+        current = current.parent
+
+
+def _section_in(path, pattern):
+    try:
+        return path.is_file() and re.search(pattern, path.read_text(errors="replace"), re.MULTILINE) is not None
+    except OSError:
+        return False
+
+
+def _config_dir(path, stop, names=(), sections=()):
+    """The nearest directory above [path] holding one of [names] or a file with one of [sections]."""
+    return _config_dir_from(path.parent, stop, tuple(names), tuple(sections))
+
+
+@functools.lru_cache(maxsize=4096)
+def _config_dir_from(start, stop, names, sections):
+    # Cached per directory for one files_check call: every stat is slow under PRoot.
+    for directory in _ancestors(start, stop):
+        if any((directory / name).is_file() for name in names):
+            return directory
+        if any(_section_in(directory / name, pattern) for name, pattern in sections):
+            return directory
+    return None
+
+
+@functools.lru_cache(maxsize=4096)
+def _local_tool(name, start, stop, trusted=False):
+    """The installed [name]; with [trusted], a project's own copy (node_modules/.bin, a virtualenv) first.
+
+    A project's own copy is a program the repository ships, so only files_lint, which is not read-only, runs it.
+    """
+    if not trusted:
+        return _which(name)
+    for directory in _ancestors(start, stop):
+        for sub in ("node_modules/.bin", ".venv/bin", "venv/bin"):
+            candidate = directory / sub / name
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+    return _which(name)
+
+
+def _gcc_lines(out, cwd, skip=("note:",)):
+    found = []
+    for line in out.splitlines():
+        match = GCC_DIAGNOSTIC.match(line.strip())
+        if not match or match.group("msg").startswith(skip):
+            continue
+        found.append((cwd / match.group("file"), int(match.group("line")), int(match.group("col") or 0), match.group("msg")))
+    return found
+
+
+def _ruff_command(exe, files, cwd):
+    return [exe, "check", "--output-format=json", "--no-cache", "--no-fix", "--force-exclude", *files]
+
+
+def _ruff_parse(code, out, err, cwd):
+    if code not in (0, 1):
+        raise LintFailed(err or out)
+    found = []
+    for item in json.loads(out or "[]"):
+        location = item.get("location") or {}
+        message = item.get("message") or ""
+        if item.get("code"):
+            message = f"{item['code']} {message}"
+        found.append((cwd / item["filename"], location.get("row") or 0, location.get("column") or 0, message))
+    return found
+
+
+# The fatal subset Aider and GitHub's starter workflow use when a project has no flake8 setup:
+# syntax errors and undefined names, not style.
+FLAKE8_FATAL = "E9,F63,F7,F82"
+FLAKE8_SECTIONS = ((".flake8", r"^\[flake8\]"), ("setup.cfg", r"^\[flake8\]"), ("tox.ini", r"^\[flake8\]"))
+
+
+def _flake8_command(exe, files, cwd, trusted=False):
+    cmd = [exe, "--format=%(path)s:%(row)d:%(col)d: %(code)s %(text)s"]
+    if not trusted:
+        # A project's flake8 settings can load its own code as local plugins; files_check ignores them.
+        cmd.append("--isolated")
+    if not trusted or _config_dir(cwd / "x", cwd, sections=FLAKE8_SECTIONS) is None:
+        cmd.append(f"--select={FLAKE8_FATAL}")
+    return cmd + files
+
+
+def _gcc_parse(code, out, err, cwd):
+    found = _gcc_lines(out, cwd)
+    if code not in (0, 1) or (code == 1 and not found and (err or out).strip()):
+        raise LintFailed(err or out)
+    return found
+
+
+def _mypy_command(exe, files, cwd):
+    cache = Path(os.environ.get("ANDCODE_MYPY_CACHE", "~/.cache/andcode/mypy")).expanduser()
+    cache = cache / re.sub(r"[^\w.-]", "_", str(cwd).strip("/"))[-120:]
+    return [
+        exe, "--no-error-summary", "--show-column-numbers", "--no-color-output", "--no-pretty",
+        "--hide-error-context", "--cache-dir", str(cache), *files,
+    ]
+
+
+def _mypy_parse(code, out, err, cwd):
+    found = _gcc_lines(out, cwd)
+    if code not in (0, 1):
+        raise LintFailed(err or out)
+    return [(path, line, col, re.sub(r"^error:\s*", "", msg)) for path, line, col, msg in found]
+
+
+def _pyright_command(exe, files, cwd):
+    return [exe, "--outputjson", *files]
+
+
+def _pyright_parse(code, out, err, cwd):
+    try:
+        report = json.loads(out)
+    except json.JSONDecodeError as exc:
+        raise LintFailed(err or out) from exc
+    found = []
+    for item in report.get("generalDiagnostics") or []:
+        if item.get("severity") not in ("error", "warning"):
+            continue
+        start = (item.get("range") or {}).get("start") or {}
+        message = item.get("message", "").splitlines()[0] if item.get("message") else ""
+        if item.get("rule"):
+            message += f" ({item['rule']})"
+        if item.get("severity") == "warning":
+            message = "warning: " + message
+        found.append((Path(item["file"]), start.get("line", -1) + 1, start.get("character", -1) + 1, message))
+    return found
+
+
+def _shellcheck_command(exe, files, cwd):
+    return [exe, "--format=gcc", "--severity=warning", *files]
+
+
+def _eslint_command(exe, files, cwd):
+    return [exe, "--format", "json", "--no-error-on-unmatched-pattern", *files]
+
+
+def _eslint_parse(code, out, err, cwd):
+    if code not in (0, 1):
+        raise LintFailed(err or out)
+    found = []
+    for item in json.loads(out or "[]"):
+        for message in item.get("messages") or []:
+            text = message.get("message") or ""
+            if not message.get("ruleId") and text.startswith("File ignored"):
+                continue
+            if message.get("ruleId"):
+                text += f" ({message['ruleId']})"
+            if message.get("severity") == 1:
+                text = "warning: " + text
+            found.append((Path(item["filePath"]), message.get("line") or 0, message.get("column") or 0, text))
+    return found
+
+
+def _tsc_command(exe, files, cwd):
+    # tsc checks the whole project of a tsconfig; only the checked files' errors are kept.
+    # --incremental false: a tsconfig with incremental or composite would otherwise write .tsbuildinfo.
+    return [exe, "--noEmit", "--incremental", "false", "--pretty", "false", "-p", str(cwd)]
+
+
+def _tsc_parse(code, out, err, cwd):
+    found = []
+    for line in out.splitlines():
+        match = TSC_DIAGNOSTIC.match(line)
+        if match:
+            found.append((cwd / match.group("file"), int(match.group("line")), int(match.group("col")), match.group("msg")))
+    if code != 0 and not found:
+        raise LintFailed(err or out)
+    return found
+
+
+def _ktlint_command(exe, files, cwd):
+    return [exe, "--reporter=plain", *files]
+
+
+# name, file suffixes, what it checks, needs a config (names, sections) to run, command, parser, project-wide,
+# and whether it loads the project's own code (eslint's JavaScript config, mypy's plugins): only files_lint runs those.
+LINTERS = [
+    {"name": "ruff", "suffixes": PY_SUFFIXES, "kind": "python", "command": _ruff_command, "parse": _ruff_parse},
+    {"name": "flake8", "suffixes": PY_SUFFIXES, "kind": "python", "command": _flake8_command, "parse": _gcc_parse,
+     "unless": "ruff"},
+    {"name": "shellcheck", "suffixes": (".sh", ".bash"), "kind": "shell", "command": _shellcheck_command,
+     "parse": _gcc_parse},
+    {"name": "eslint", "suffixes": JS_SUFFIXES, "kind": "javascript", "command": _eslint_command,
+     "parse": _eslint_parse, "config": (ESLINT_CONFIGS, (("package.json", r'"eslintConfig"\s*:'),)),
+     "runs_project_code": True},
+    {"name": "ktlint", "suffixes": (".kt", ".kts"), "kind": "kotlin", "command": _ktlint_command,
+     "parse": _gcc_parse},
+    {"name": "mypy", "suffixes": PY_SUFFIXES, "kind": "python type-check", "command": _mypy_command,
+     "parse": _mypy_parse, "runs_project_code": True,
+     "config": (("mypy.ini", ".mypy.ini"), (("pyproject.toml", r"^\[tool\.mypy\]"), ("setup.cfg", r"^\[mypy\]")))},
+    {"name": "pyright", "suffixes": PY_SUFFIXES, "kind": "python type-check", "command": _pyright_command,
+     "parse": _pyright_parse,
+     "config": (("pyrightconfig.json",), (("pyproject.toml", r"^\[tool\.pyright\]"),))},
+    {"name": "tsc", "suffixes": TS_SUFFIXES, "kind": "typescript", "command": _tsc_command, "parse": _tsc_parse,
+     "config": (("tsconfig.json",), ()), "project": True},
+]
+LINTER_NAMES = [linter["name"] for linter in LINTERS]
+
+
+def _wanted_linters(args):
+    if args.get("lint") is False:
+        return []
+    names = _globs(args.get("linters"))
+    if not names:
+        return list(LINTER_NAMES)
+    unknown = [name for name in names if name not in LINTER_NAMES]
+    if unknown:
+        raise ToolError(f"unknown linter(s) {', '.join(unknown)}; choose from {', '.join(LINTER_NAMES)}")
+    return names
+
+
+def _file_arg(path, cwd):
+    """[path] relative to [cwd], never read as an option: a file named --output-file=x stays a file."""
+    rel = _rel(path, cwd)
+    return "./" + rel if rel.startswith("-") else rel
+
+
+def _lint(files, base, wanted, deadline, trusted=False):
+    """Runs each installed linter once per project on [files]; returns (problems, notes, ran).
+
+    Without [trusted] (files_check, read-only) it runs only programs on PATH and skips the linters that load
+    the project's own code; files_lint passes [trusted].
+    """
+    problems, notes, ran, missing = [], [], {}, {}
+    untrusted_skipped = []
+    # The project may have changed since the last call; the caches only serve this one.
+    _config_dir_from.cache_clear()
+    _local_tool.cache_clear()
+    file_set = {path.resolve() for path in files}
+    present = set()
+    for linter in LINTERS:
+        if linter["name"] not in wanted:
+            continue
+        own = [path for path in files if path.suffix.lower() in linter["suffixes"]]
+        if not own:
+            continue
+        if linter.get("unless") in present:
+            continue
+        if linter.get("runs_project_code") and not trusted:
+            if any("config" not in linter or _config_dir(path, base, *linter["config"]) for path in own):
+                untrusted_skipped.append(linter["name"])
+            continue
+        groups = {}
+        for path in own:
+            if "config" in linter:
+                cwd = _config_dir(path, base, *linter["config"])
+                if cwd is None:
+                    continue
+            else:
+                cwd = base
+            exe = _local_tool(linter["name"], path.parent, base, trusted)
+            if exe is None:
+                missing.setdefault(linter["kind"], linter["name"])
+                continue
+            groups.setdefault((exe, cwd), []).append(path)
+        if not groups:
+            continue
+        present.add(linter["name"])
+        missing.pop(linter["kind"], None)
+        for (exe, cwd), paths in sorted(groups.items(), key=lambda item: str(item[0][1])):
+            batches = [paths] if linter.get("project") else [paths[i:i + LINT_BATCH] for i in range(0, len(paths), LINT_BATCH)]
+            for batch in batches:
+                remaining = deadline - time.monotonic()
+                if remaining < LINT_MIN_SLICE_S:
+                    notes.append(f"{linter['name']} skipped: out of time; check fewer files")
+                    break
+                rel = [_file_arg(path, cwd) for path in batch]
+                command = (
+                    linter["command"](exe, rel, cwd, trusted) if linter["name"] == "flake8" else linter["command"](exe, rel, cwd)
+                )
+                try:
+                    result = _run(command, cwd=cwd, timeout=int(min(LINT_TIMEOUT_S, remaining)), env=LINT_ENV)
+                    if result is None:
+                        continue
+                    found = linter["parse"](*result, cwd)
+                except ToolError:
+                    notes.append(f"{linter['name']} took too long in {_show(cwd)}; check fewer files")
+                    continue
+                except (LintFailed, OSError, ValueError, KeyError) as exc:
+                    detail = " ".join([line.strip() for line in str(exc).splitlines() if line.strip()][:3]) or "no output"
+                    notes.append(f"{linter['name']} failed in {_show(cwd)}: {_shorten(detail, 300)}")
+                    continue
+                ran[linter["name"]] = ran.get(linter["name"], 0) + len(batch)
+                elsewhere = 0
+                for path, line, col, message in found:
+                    resolved = Path(path).resolve()
+                    if resolved not in file_set:
+                        elsewhere += 1
+                        continue
+                    problems.append((str(_show(resolved)), line, col, linter["name"], message.strip()))
+                if elsewhere:
+                    notes.append(f"{linter['name']}: {elsewhere} more in files not checked here")
+    for kind, name in sorted(missing.items()):
+        notes.append(f"no {kind} linter installed (for example {name})")
+    if untrusted_skipped:
+        notes.append(
+            f"{', '.join(untrusted_skipped)} not run: files_check runs nothing that loads the project's own code; use files_lint"
+        )
+    return problems, notes, ran
+
+
+def tool_lint(args):
+    return tool_check(args, trusted=True)
+
+
+def tool_check(args, trusted=False):
+    started = time.monotonic()
     root = _resolve(args.get("path"))
+    wanted = _wanted_linters(args)
     paths = _globs(args.get("paths"))
     if paths:
         files = []
@@ -921,9 +1477,11 @@ def tool_check(args):
     else:
         files = list_files(root)
     max_files = _int(args, "max_files", 2000, high=20000)
+    max_problems = _int(args, "max_problems", DEFAULT_MAX_PROBLEMS, low=0, high=5000)
     problems = []
     checked = {}
     skipped = 0
+    lintable = []
     for path in files[:max_files]:
         text = _read_text(path)
         if text is None:
@@ -940,15 +1498,30 @@ def tool_check(args):
             line = text.count("\n", 0, match.start()) + 1
             found.append(f"line {line}: merge-conflict marker {match.group(0).strip()!r}")
             break
+        if not found:
+            # A file that does not parse would only repeat its syntax error in every linter.
+            lintable.append(path.resolve())
         for problem in found:
             problems.append(f"{_show(path)}: {problem}")
     summary = ", ".join(f"{count} {language}" for language, count in sorted(checked.items())) or "no files with a syntax checker"
-    head = f"Checked {min(len(files), max_files)} file(s) ({summary}); {len(problems)} problem(s)"
+    head = f"Checked {min(len(files), max_files)} file(s) ({summary}); {{count}} problem(s)"
     if skipped:
         head += f"; {skipped} binary or over-1MB file(s) skipped"
     if len(files) > max_files:
         head += f"; {len(files) - max_files} file(s) over max_files not checked"
-    return "\n".join([head] + problems)
+    notes = []
+    if wanted and lintable:
+        base = _git_root(root) or (root if root.is_dir() else root.parent)
+        found, notes, ran = _lint(lintable, base.resolve(), wanted, started + LINT_BUDGET_S, trusted)
+        if ran:
+            head += "; linted with " + ", ".join(f"{name} ({count})" for name, count in ran.items())
+        found.sort(key=lambda item: (item[0], item[1], item[2]))
+        problems.extend(f"{path}:{line}:{col}: {name}: {message}" for path, line, col, name, message in found)
+    lines = [head.format(count=len(problems))] + problems[:max_problems]
+    if len(problems) > max_problems:
+        lines.append(f"… {len(problems) - max_problems} more problem(s); narrow paths or raise max_problems")
+    lines.extend(notes)
+    return _clip("\n".join(lines), DEFAULT_MAX_CHARS)
 
 
 # ----------------------------------------------------------------------------- ast-grep
@@ -995,7 +1568,26 @@ def tool_structural_search(args):
 # ----------------------------------------------------------------------------- MCP plumbing
 
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+# Reads only, but runs programs and code the repository ships, so a client should ask first.
+RUNS_PROJECT_CODE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 PATH_PROP = {"type": "string", "description": "File or directory to work in; relative paths start at the current directory. Default '.'."}
+
+CHECK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "path": PATH_PROP,
+        "paths": {"type": "array", "items": {"type": "string"}, "description": "Specific files or directories."},
+        "changed": {"type": "boolean", "description": "Only files changed or added since the last commit."},
+        "lint": {"type": "boolean", "description": "Run the installed linters too. Default true; false for syntax checks only."},
+        "linters": {
+            "type": "array",
+            "items": {"type": "string", "enum": LINTER_NAMES},
+            "description": "Run only these linters, e.g. ['ruff'] to skip a slow type checker.",
+        },
+        "max_files": {"type": "integer", "description": "Default 2000."},
+        "max_problems": {"type": "integer", "description": "Problems listed in the reply. Default 100."},
+    },
+}
 
 TOOLS = [
     {
@@ -1046,7 +1638,12 @@ TOOLS = [
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"name": {"type": "string"}, "path": PATH_PROP, "max_results": {"type": "integer", "description": "Default 200."}},
+            "properties": {
+                "name": {"type": "string"},
+                "path": PATH_PROP,
+                "max_results": {"type": "integer", "description": "Default 200."},
+                "fresh": {"type": "boolean", "description": "Read the files directly instead of the search index. Use right after editing files."},
+            },
             "required": ["name"],
         },
         "annotations": {"title": "Find references", **READ_ONLY},
@@ -1055,7 +1652,8 @@ TOOLS = [
         "name": "files_search",
         "description": (
             "Search file contents with a regular expression (ripgrep syntax), honouring .gitignore. Smart case by "
-            "default. output: content (matching lines, with context), files (names only) or count (per file)."
+            "default. output: content (matching lines, with context), files (names only) or count (per file). Uses a "
+            "search index when one is ready; pass fresh: true right after editing files."
         ),
         "inputSchema": {
             "type": "object",
@@ -1072,6 +1670,7 @@ TOOLS = [
                 "output": {"type": "string", "enum": ["content", "files", "count"]},
                 "max_results": {"type": "integer", "description": "Default 100 matches (or files)."},
                 "max_chars": {"type": "integer", "description": "Reply budget. Default 20000."},
+                "fresh": {"type": "boolean", "description": "Read the files directly instead of the search index. Use right after editing files."},
             },
             "required": ["pattern"],
         },
@@ -1104,18 +1703,23 @@ TOOLS = [
         "name": "files_check",
         "description": (
             "Check files for syntax errors (Python, JSON, TOML, XML, shell, JavaScript) and leftover merge-conflict "
-            "markers. Use changed: true after editing to check just the files changed in the git work tree."
+            "markers, then run the linters and type checkers installed on PATH: ruff (or flake8), shellcheck, "
+            "ktlint, and where the project configures them tsc and pyright. Runs nothing from the project itself; "
+            "files_lint also runs eslint, mypy and the project's own copies. Use changed: true after editing to "
+            "check just the files changed in the git work tree."
         ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": PATH_PROP,
-                "paths": {"type": "array", "items": {"type": "string"}, "description": "Specific files or directories."},
-                "changed": {"type": "boolean", "description": "Only files changed or added since the last commit."},
-                "max_files": {"type": "integer", "description": "Default 2000."},
-            },
-        },
+        "inputSchema": CHECK_SCHEMA,
         "annotations": {"title": "Check files", **READ_ONLY},
+    },
+    {
+        "name": "files_lint",
+        "description": (
+            "files_check with the linters that run the project's own code: its own copies in node_modules/.bin or a "
+            "virtualenv first, eslint with its JavaScript config, mypy with its plugins, and flake8 with the "
+            "project's settings. Not read-only, as a repository's code runs; use files_check unless you need these."
+        ),
+        "inputSchema": CHECK_SCHEMA,
+        "annotations": {"title": "Lint with the project's tools", **RUNS_PROJECT_CODE},
     },
     {
         "name": "files_structural_search",
@@ -1145,8 +1749,31 @@ HANDLERS = {
     "files_search": tool_search,
     "files_find": tool_find,
     "files_check": tool_check,
+    "files_lint": tool_lint,
     "files_structural_search": tool_structural_search,
 }
+
+
+def _load_graph_tools():
+    """Adds the call graph tools from andcode-files-graph.py beside this script, when it is there."""
+    module_path = Path(__file__).with_name("andcode-files-graph.py")
+    if not module_path.is_file():
+        return
+    spec = importlib.util.spec_from_file_location("andcode_files_graph", module_path)
+    module = importlib.util.module_from_spec(spec)
+    # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
+    writes_bytecode = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = writes_bytecode
+    tools, handlers = module.register(globals())
+    TOOLS.extend(tools)
+    HANDLERS.update(handlers)
+
+
+_load_graph_tools()
 
 
 def respond(obj):
@@ -1195,6 +1822,8 @@ def _tool_reply(mid, text, is_error):
 
 
 def main():
+    # Stop the index servers this process started when the agent stops it (atexit runs on SystemExit).
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     for line in sys.stdin:
         line = line.strip()
         if not line:
