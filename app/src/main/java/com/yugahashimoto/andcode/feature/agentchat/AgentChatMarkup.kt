@@ -29,7 +29,7 @@ internal fun agentMessageMark(
     hop: Int,
     from: String?,
     by: String?,
-): String = "$AGENT_MESSAGE_MARK${markText("hop=$hop/$MAX_HOPS", "from", from, "by", by)}]"
+): String = "$AGENT_MESSAGE_MARK${markText("hop", "$hop/$MAX_HOPS", "from", from, "by", by)}]"
 
 /** The message a chat receives: the mark, a note naming the sender, a blank line, then the agent's words. */
 internal fun agentMessage(
@@ -54,7 +54,7 @@ private fun markFields(text: String): Map<String, String>? {
     val line = text.substringBefore('\n')
     if (!line.startsWith(AGENT_MESSAGE_MARK) || !line.endsWith("]")) return null
     return line
-        .removePrefix(AGENT_MESSAGE_MARK)
+        .removePrefix("[agent-message ")
         .removeSuffix("]")
         .split(' ')
         .mapNotNull { field ->

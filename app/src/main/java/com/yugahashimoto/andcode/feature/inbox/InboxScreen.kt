@@ -122,7 +122,11 @@ fun InboxScreen(
                     ) {
                         // An approval with no chat behind it (a new chat an agent asked for, from a chat the
                         // app could not name) is answered here; its title leads nowhere.
-                        ChatLine(approval.chat, onOpen = { if (approval.chat.sessionId != AgentChatLimits.NO_CHAT) onOpen(approval.chat) })
+                        ChatLine(
+                            approval.chat,
+                            onOpen = { onOpen(approval.chat) },
+                            enabled = approval.chat.sessionId != AgentChatLimits.NO_CHAT,
+                        )
                         val busy = approval.request.id in state.busyIds
                         val sendingLabel = stringResource(R.string.inbox_sending)
                         Box(

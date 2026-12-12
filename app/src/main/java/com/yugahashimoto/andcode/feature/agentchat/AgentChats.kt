@@ -170,29 +170,40 @@ internal class AgentChats(
 
     /** Records a message delivered into [sessionId], and gives the ticket its sender fetches the reply with. */
     fun noteDelivered(sessionId: String): String {
-        val time = now()
         val ticket = UUID.randomUUID().toString()
-        synchronized(lock) {
-            val kept = deliveries[sessionId].orEmpty().filter { time - it.at < AgentChatLimits.DELIVERY_MEMORY_MILLIS }
-            deliveries[sessionId] = kept.toMutableList().also { it += Delivery(time, ticket) }
-        }
+        synchronized(lock) { deliveries[sessionId] = live(sessionId).toMutableList().also { it += Delivery(now(), ticket) } }
         return ticket
     }
 
     /**
-     * Whether [ticket] was given for a message delivered into [sessionId] lately. That reply is
-     * the caller's own, sent for after the user approved the message, so it goes back without a
-     * separate allow to read the chat.
+     * Whether [ticket] was given for a message delivered into [sessionId] lately and not yet used.
+     * That reply is the caller's own, sent for after the user approved the message, so it goes
+     * back without a separate allow to read the chat.
      */
     fun holdsTicket(
         sessionId: String,
         ticket: String,
-    ): Boolean {
-        val time = now()
-        return ticket.isNotEmpty() &&
-            synchronized(lock) {
-                deliveries[sessionId].orEmpty().any { time - it.at < AgentChatLimits.DELIVERY_MEMORY_MILLIS && it.ticket == ticket }
+    ): Boolean = ticket.isNotEmpty() && synchronized(lock) { live(sessionId).any { it.ticket == ticket } }
+
+    /** Spends [ticket]: it fetched the reply to its message once, and later replies are not its sender's to read. */
+    fun useTicket(
+        sessionId: String,
+        ticket: String,
+    ) {
+        synchronized(lock) {
+            deliveries[sessionId]?.let { list ->
+                val spent = list.indexOfFirst { it.ticket == ticket }
+                if (spent >= 0) list[spent] = list[spent].copy(ticket = "")
             }
+        }
+    }
+
+    /** The deliveries into [sessionId] that still count; the rest are dropped, so the map does not grow for good. */
+    private fun live(sessionId: String): List<Delivery> {
+        val time = now()
+        val kept = deliveries[sessionId].orEmpty().filter { time - it.at < AgentChatLimits.DELIVERY_MEMORY_MILLIS }
+        if (kept.size != deliveries[sessionId]?.orEmpty()?.size) deliveries[sessionId] = kept.toMutableList()
+        return kept
     }
 
     /** Brings a local agent to the point it can take a chat, or says why it cannot. */

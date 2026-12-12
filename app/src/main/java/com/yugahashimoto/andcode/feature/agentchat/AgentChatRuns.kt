@@ -90,13 +90,10 @@ internal class AgentChatRuns(
         try {
             target.sendMessage(ref.session.id, prompt)
         } catch (cancellation: CancellationException) {
-            // The app is shutting down: the chat must not stay counted as running.
-            watcher.cancel()
-            activity.markFinished(ref.session.id, unread = false)
+            abandon(ref, watcher)
             throw cancellation
         } catch (failure: Exception) {
-            watcher.cancel()
-            activity.markFinished(ref.session.id, unread = false)
+            abandon(ref, watcher)
             throw AgentChatRefused("the message could not be sent: ${described(failure)}")
         }
         val ticket = chats.noteDelivered(ref.session.id)
@@ -106,7 +103,7 @@ internal class AgentChatRuns(
         }
         val waitMillis =
             minOf(replyTimeoutMillis, callDeadline?.remainingMillis() ?: replyTimeoutMillis)
-        val end = withTimeoutOrNull(waitMillis) { watcher.await() }
+        val end = awaitReply(ref, watcher, waitMillis)
         if (end == null) {
             settleLater(target, ref, watcher)
             return resultOf(ref).put("status", "running").put("replyTicket", ticket).put("hint", RUNNING_HINT)
@@ -114,6 +111,28 @@ internal class AgentChatRuns(
         settleRun(target, ref, end)
         return replyJson(ref, end, target, status = "replied")
     }
+
+    /** The message never went, or its caller was cancelled: nothing is left watching, and the chat is not running. */
+    private fun abandon(
+        ref: RuntimeSessionRef,
+        watcher: Deferred<TurnEnd?>,
+    ) {
+        watcher.cancel()
+        activity.markFinished(ref.session.id, unread = false)
+    }
+
+    /** The turn's end within [waitMillis]; a caller cancelled meanwhile abandons the run, as above. */
+    private suspend fun awaitReply(
+        ref: RuntimeSessionRef,
+        watcher: Deferred<TurnEnd?>,
+        waitMillis: Long,
+    ): TurnEnd? =
+        try {
+            withTimeoutOrNull(waitMillis) { watcher.await() }
+        } catch (cancellation: CancellationException) {
+            abandon(ref, watcher)
+            throw cancellation
+        }
 
     /** The caller has stopped waiting; the turn is still seen to its end. */
     private fun settleLater(

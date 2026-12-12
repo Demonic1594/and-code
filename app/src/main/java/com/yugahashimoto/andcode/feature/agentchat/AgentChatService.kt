@@ -202,7 +202,10 @@ class AgentChatService(
             throw AgentChatRefused(WAIT_REFUSED_HINT)
         }
         chats.connect(target)
-        return runs.awaitChat(target, ref, minOf(timeoutMillis, deadline.remainingMillis()))
+        val result = runs.awaitChat(target, ref, minOf(timeoutMillis, deadline.remainingMillis()))
+        // While the turn runs the ticket keeps waiting with its holder; once it fetched the reply it is spent.
+        if (result.getString("status") != "running") chats.useTicket(ref.session.id, ticket)
+        return result
     }
 
     private suspend fun create(

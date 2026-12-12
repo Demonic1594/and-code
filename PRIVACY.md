@@ -125,10 +125,11 @@ any page you open would; AndCode does not relay them.
   nothing until you turn on **Let agents message other chats** (the settings server cannot change
   it). While it is on, an agent can list your chats on this device, read a chat's recent messages
   (yours and the agent's), send a message to a chat (that chat's agent then runs a turn), and start
-  a new chat. You are asked first: each chat asks before it is read or messaged until you allow
-  that for it, and every new chat asks; the approval names both chats and shows the message.
-  Nothing leaves the device through this server; it moves text between the app and the agents you
-  already use.
+  a new chat. Listing your chats needs no approval. Each chat asks before it is read or messaged
+  until you allow that for it, and every new chat asks; the approval names both chats and shows
+  the message. An agent whose message you approved gets a ticket with which it can fetch that
+  message's reply once, without a further approval. Nothing leaves the device through this server;
+  it moves text between the app and the agents you already use.
 - **Other MCP servers.** If you add an MCP server (local command or remote URL) in **Settings →
   Agents → (agent) → MCP servers**, the agent CLI or OpenCode server it is added to starts or
   contacts it. An agent can also register a server through the built-in settings server, and a CLI

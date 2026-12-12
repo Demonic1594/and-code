@@ -138,7 +138,19 @@ internal class AgentChatApprovals(
         cooldown: String,
         run: suspend () -> JSONObject,
     ) {
-        activity.raisePermission(card(approval.id), anchor.title, anchor.runtimeId)
+        try {
+            activity.raisePermission(card(approval.id), anchor.title, anchor.runtimeId)
+        } catch (cancellation: CancellationException) {
+            forget(approval)
+            throw cancellation
+        } catch (failure: Exception) {
+            // Nothing was shown, so nobody will answer: tell the caller and stop counting it as waiting.
+            forget(approval)
+            approval.settled.complete(
+                JSONObject().put("status", "failed").put("error", "the approval could not be shown: ${described(failure)}"),
+            )
+            return
+        }
         scope.launch {
             val result =
                 when (val answer = withTimeoutOrNull(timing.approvalTtlMillis) { approval.answer.await() }) {
@@ -213,6 +225,14 @@ internal class AgentChatApprovals(
     private fun pruneLocked(time: Long) {
         approvals.entries.removeAll { (_, approval) -> approval.settledAt?.let { time - it > AgentChatLimits.RESULT_TTL_MILLIS } == true }
         refusedUntil.entries.removeAll { (_, until) -> until <= time }
+    }
+
+    /** Takes an approval that was never shown out of the waiting ones; its caller is told it failed. */
+    private fun forget(approval: Approval) {
+        synchronized(lock) {
+            approvals.remove(approval.id)
+            approval.settledAt = timing.now()
+        }
     }
 
     override fun owns(permissionId: String): Boolean = AppApprovals.isAppRaised(permissionId)

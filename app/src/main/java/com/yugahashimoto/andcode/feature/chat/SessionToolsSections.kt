@@ -488,7 +488,7 @@ private fun AgentAccessRow(
                     )
                 }
             },
-            dismissButton = {
+            confirmButton = {
                 TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.cancel)) }
             },
         )

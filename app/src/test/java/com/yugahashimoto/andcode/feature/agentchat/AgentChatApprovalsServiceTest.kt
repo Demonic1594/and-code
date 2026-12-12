@@ -429,8 +429,9 @@ class AgentChatApprovalsServiceTest {
             val reason = refusalOf { f.service.handle(f.waitFor("c1")) }
             assertTrue(reason, reason.contains("replyTicket"))
             refusalOf { f.service.handle(f.call("wait", waitArgs("c1", "not-the-ticket"), chat = null)) }
-            // The ticket is the sender's own, whoever it said it was.
-            assertEquals("idle", f.service.handle(f.call("wait", waitArgs("c1", ticket), chat = null)).getString("status"))
+            // The ticket is its holder's own, whoever it says it is...
             assertEquals("idle", f.service.handle(f.call("wait", waitArgs("c1", ticket))).getString("status"))
+            // ...and it fetches that one reply: what the chat says afterwards is not its sender's to read.
+            refusalOf { f.service.handle(f.call("wait", waitArgs("c1", ticket), chat = null)) }
         }
 }
