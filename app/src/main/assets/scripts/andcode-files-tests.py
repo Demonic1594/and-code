@@ -783,14 +783,18 @@ def _copy_capped(stream, log):
     except (OSError, ValueError):
         pass
     finally:
-        if dropped:
-            # Start the kept end on a whole line.
-            cut = tail.find(b"\n") + 1
-            dropped += cut
-            del tail[:cut]
-            log.write(f"\n[... {dropped} bytes of output left out ...]\n".encode())
-        log.write(bytes(tail))
-        log.flush()
+        # The worker closes the log once it stops waiting for this thread, so these can come too late.
+        try:
+            if dropped:
+                # Start the kept end on a whole line.
+                cut = tail.find(b"\n") + 1
+                dropped += cut
+                del tail[:cut]
+                log.write(f"\n[... {dropped} bytes of output left out ...]\n".encode())
+            log.write(bytes(tail))
+            log.flush()
+        except (OSError, ValueError):
+            pass
         stream.close()
 
 
@@ -846,8 +850,12 @@ class Job:
         except Exception as exc:  # noqa: BLE001 - reported to the agent with the result
             self.plan.notes.append(f"The runner stopped: {type(exc).__name__}: {exc}")
         finally:
+            # The report first: whoever sees `finished` set reads `text` right after.
+            try:
+                self.text = self._report()
+            except Exception as exc:  # noqa: BLE001 - the agent is told, and the job must not look running
+                self.text = f"The runner stopped while reporting: {type(exc).__name__}: {exc}"
             self.finished = time.time()
-            self.text = self._report()
 
     def _execute(self, run, log):
         try:
@@ -887,9 +895,14 @@ class Job:
                 return
             try:
                 proc.wait(timeout=grace)
-                return
+                break
             except subprocess.TimeoutExpired:
                 continue
+        # The leader is gone, but a process it started may still be in the group and may ignore TERM.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
 
     def _outcome(self, run, start, run_started):
         outcome = Outcome()

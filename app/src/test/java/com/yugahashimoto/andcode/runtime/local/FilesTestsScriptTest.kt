@@ -81,6 +81,7 @@ class FilesTestsScriptTest {
             "#!/bin/sh",
             "[ -n \"\$PIDFILE\" ] && echo \$\$ > \"\$PIDFILE\"",
             "[ -n \"\$BIG\" ] && head -c 10000000 /dev/zero | tr '\\0' x | fold -w 100",
+            "[ -n \"\$STUBBORN\" ] && { (trap '' TERM; sleep 60) & echo \$! > \"\$STUBBORN\"; }",
             "[ -n \"\$SLEEP\" ] && sleep \"\$SLEEP\"",
             "mkdir -p app/build/test-results/test",
             "cat > app/build/test-results/test/TEST-demo.SumsTest.xml <<'EOF'",
@@ -181,6 +182,26 @@ class FilesTestsScriptTest {
             Thread.sleep(100)
         }
         assertFalse("the test run outlived the server", alive(pid))
+    }
+
+    @Test
+    fun `cancelling a run ends a process it started that ignores TERM`() {
+        val childFile = File(folder.root, "stubborn.pid")
+        val replies =
+            calls(
+                "files_run_tests" to """{"files": ["app/src/test/kotlin/demo/SumsTest.kt"], "wait": 1}""",
+                "files_test_results" to """{"job": "t1", "cancel": true, "wait": 20}""",
+                environment = mapOf("SLEEP" to "60", "STUBBORN" to childFile.canonicalPath),
+            )
+
+        assertTrue(replies[0], replies[0].startsWith("Still running after"))
+        assertTrue(replies[1], replies[1].startsWith("CANCELLED"))
+        val child = childFile.readText().trim().toLong()
+        val deadline = System.currentTimeMillis() + 15_000
+        while (alive(child) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(100)
+        }
+        assertFalse("a process that ignores TERM outlived the cancelled run", alive(child))
     }
 
     @Test
