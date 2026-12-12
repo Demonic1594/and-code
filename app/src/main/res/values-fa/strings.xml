@@ -2280,7 +2280,6 @@
     <string name="notification_autopilot_body_no_fix">عامل بدون فرستادن اصلاحی برای بررسی‌های ناموفق متوقف شد.</string>
     <string name="notification_autopilot_body_chat">AndCode برای شروع اصلاح به گفتگو دسترسی پیدا نکرد.</string>
     <string name="notification_autopilot_body_checks_lost">AndCode دیگر نمی‌توانست این درخواست ادغام را بررسی کند.</string>
-    <string name="chat_show_earlier_messages">نمایش پیام‌های قبلی</string>
     <string name="side_panel_refresh">تازه‌سازی</string>
     <string name="side_panel_git_detached">HEAD جداشده</string>
     <string name="side_panel_browser_short">مرورگر</string>
