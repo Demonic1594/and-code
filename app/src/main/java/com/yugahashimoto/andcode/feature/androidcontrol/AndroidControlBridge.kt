@@ -896,7 +896,11 @@ class AndroidControlBridge(
         const val POLL_INTERVAL_MILLIS = 800L
         const val STALE_AFTER_MILLIS = 15 * 60_000L
 
-        /** Just past the guest's 90 s reply timeout (`RESPONSE_TIMEOUT_S` in andcode-android-mcp.py; keep in step). */
+        /**
+         * Just past the guest's 90 s reply timeout (`RESPONSE_TIMEOUT_S` in andcode-android-mcp.py;
+         * keep in step). Long-running ops such as `adbRunTests` wait past this once accepted, while
+         * pending requests still expire if the app never picked them up.
+         */
         const val REQUEST_EXPIRES_AFTER_MILLIS = 95_000L
 
         const val DEFAULT_APP_LIMIT = 50
