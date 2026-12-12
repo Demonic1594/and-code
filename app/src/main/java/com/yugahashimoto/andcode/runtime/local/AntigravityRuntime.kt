@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import com.yugahashimoto.andcode.BuildConfig
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
@@ -7,6 +8,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
 import com.yugahashimoto.andcode.core.api.OpenCodePart
 import com.yugahashimoto.andcode.core.api.OpenCodeTime
 import com.yugahashimoto.andcode.core.api.PromptAttachment
+import com.yugahashimoto.andcode.core.api.QuestionRequest
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
 import com.yugahashimoto.andcode.feature.workspace.WorkspaceFolders
 import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
@@ -24,7 +26,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -65,9 +69,8 @@ data class AntigravitySessionRecord(
 
 /**
  * The record once a turn has finished: one step further, updated now, and with the conversation id
- * the stream reported. Never an invented conversation id: `--conversation` must only be used with an
- * id emitted by the official CLI, otherwise a cold resume can attach to an unrelated conversation.
- * The id comes straight from the stream's top-level conversation_id, not scraped out of the prose.
+ * agy reported for it (the ACP session id). Never an invented conversation id: a resume must only use
+ * an id the official CLI issued, otherwise it can attach to an unrelated conversation.
  */
 internal fun AntigravitySessionRecord.afterTurn(
     discoveredConversationId: String?,
@@ -119,7 +122,8 @@ class AntigravityRuntime(
      * See [withSessionLock] for why a second send for the same session has to wait rather than kill
      * the running turn.
      */
-    private val sessionLocks = ConcurrentHashMap<String, java.util.concurrent.locks.ReentrantLock>()
+    private val sessionLocks = ConcurrentHashMap<String, Mutex>()
+    private val deletedSessions: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
 
     /** See [AntigravityAbortTracker] for why an intentional kill must not be reported as a crash. */
     private val abortTracker = AntigravityAbortTracker()
@@ -130,6 +134,7 @@ class AntigravityRuntime(
     private val adapter = AntigravityTranscriptAdapter(json)
     private val authCoordinator = AntigravityAuthCoordinator(runtimeDirectory, installedRuntimeProvider, githubToken)
     private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val acpBridge = AntigravityAcpBridge(::launchAcpTransport, events::tryEmit, BuildConfig.VERSION_NAME)
     private val mutableRateLimits = MutableStateFlow<SubscriptionRateLimit?>(null)
     val rateLimits: StateFlow<SubscriptionRateLimit?> = mutableRateLimits.asStateFlow()
 
@@ -347,7 +352,7 @@ class AntigravityRuntime(
                         // No rootfs: a folder of one guest's own is never agy's (see workingDirectoryFor).
                         WorkspaceFolders.hostDirectory(null, workspaceHostDir, it, DeviceStorage.mounts())
                     }
-                // agy asks before working in a folder it does not trust, and the one-shot bridge cannot answer.
+                // agy asks before working in a folder it does not trust; settle that before the turn starts.
                 AntigravityGuestSettings.repair(runtime, workingDirectory)
                 // A send for a session whose turn is still running waits here instead of killing it.
                 // The app normally queues (RuntimeCapabilities.forcesQueue), but the chat's own
@@ -356,170 +361,68 @@ class AntigravityRuntime(
                 // the user was watching with no reply at all. Different sessions still run
                 // concurrently; only this session's next turn waits.
                 withSessionLock(sessionId) {
-                    // Read under the lock: the previous turn persists the conversation id it
-                    // discovered before releasing the lock, so a waiting send must not use the value
-                    // it captured before the wait.
-                    val effectiveConversationId = records[sessionId]?.conversationId ?: conversationId
-                    // Also under the lock: attachment paths are keyed by lastStep, which only advances
-                    // when the previous turn finishes. Preparing them before the wait would write this
-                    // turn's files over the still-running turn's.
-                    val promptArgument =
+                    if (deletedSessions.contains(sessionId)) error("Chat was deleted")
+                    val record0 = records[sessionId] ?: AntigravitySessionRecord(sessionId, null, workspace)
+                    val effectiveConversationId = record0.conversationId ?: conversationId
+                    // Materialize non-image attachments in /workspace so the agent can read them;
+                    // inline data-URI images are sent directly as ACP image prompt blocks.
+                    val nonImageAttachments =
+                        attachments.filterNot { it.mime.startsWith("image/") && it.url.startsWith("data:") }
+                    val promptText =
                         antigravityPromptArgument(
                             runtimeDirectory,
                             sessionId,
-                            records[sessionId]?.lastStep ?: 0,
+                            record0.lastStep,
                             prompt,
-                            attachments,
+                            nonImageAttachments,
                         )
-                    // PRoot/Android needs a short gap between agy launches while its shared guest state
-                    // initializes. The old implementation held this gate until the whole response ended,
-                    // which serialized unrelated sessions for minutes. Only the vulnerable startup window
-                    // is shared; each session's already-started process can stream concurrently.
-                    val args =
-                        antigravityPrintArguments(
-                            prompt = promptArgument,
-                            conversationId = effectiveConversationId,
+                    val turnNow = System.currentTimeMillis()
+                    val userId = "$sessionId-user-${record0.lastStep}-$turnNow"
+                    messageStore.append(
+                        sessionId,
+                        OpenCodeMessage(
+                            OpenCodeMessageInfo(userId, sessionId, "user", OpenCodeTime(turnNow, turnNow, turnNow)),
+                            buildList {
+                                add(OpenCodePart(id = "$userId-text", type = "text", text = prompt))
+                                attachments.forEachIndexed { index, attachment ->
+                                    add(
+                                        OpenCodePart(
+                                            id = "$userId-file-$index",
+                                            sessionId = sessionId,
+                                            messageId = userId,
+                                            type = "file",
+                                            filename = attachment.filename,
+                                            mime = attachment.mime,
+                                            url = attachment.url,
+                                        ),
+                                    )
+                                }
+                            },
+                        ),
+                    )
+                    persistMessages()
+                    val turnResult =
+                        acpBridge.sendTurn(
+                            appSessionId = sessionId,
+                            workingDirectory = workingDirectory,
+                            existingConversationId = effectiveConversationId,
+                            promptText = promptText,
+                            attachments = attachments,
                             model = model,
                             variant = variant,
                             permissionMode = permissionMode,
-                            workingDirectory = workingDirectory,
-                            attachmentDirectory = antigravityAttachmentDirectory(runtimeDirectory, sessionId),
-                            promptDirectory = antigravityPromptDirectory(runtimeDirectory, sessionId),
                         )
-                    val stderrLog = File(runtimeDirectory, "logs/agy-stderr.log").also { it.parentFile?.mkdirs() }
-                    val process =
-                        AntigravityProcessGate.acquireThenRelease(PROCESS_STARTUP_GRACE_MS) {
-                            ProcessBuilder(
-                                AntigravitySandboxLauncher.command(
-                                    runtime,
-                                    workspaceHostDir.absolutePath,
-                                    args,
-                                    false,
-                                    workingDirectory,
-                                ),
-                            )
-                                .directory(runtimeDirectory)
-                                // Diagnostics go to a log, not into stdout: a progress line on stderr would
-                                // corrupt the NDJSON the parser reads line by line below.
-                                .redirectError(ProcessBuilder.Redirect.appendTo(stderrLog)).apply {
-                                    environment().putAll(
-                                        AntigravitySandboxLauncher.environment(
-                                            runtime,
-                                            File(runtimeDirectory, "proot-tmp").apply { mkdirs() },
-                                            githubToken(),
-                                        ),
-                                    )
-                                }.start()
-                                // Registered before the gate's startup grace begins, so abort() and
-                                // abortAll() can still see (and stop) a turn during those seconds.
-                                .also { processes[sessionId] = it }
-                        } ?: error("Antigravity is busy and the turn could not be scheduled")
-                    val parser = AntigravityStreamJsonParser(sessionId, json)
-                    try {
-                        val record0 = records[sessionId] ?: AntigravitySessionRecord(sessionId, null, workspace)
-                        val turnNow = System.currentTimeMillis()
-                        // The turn's wall clock keeps the id unique per send: lastStep only advances
-                        // once the turn finishes (below), so a death in between - the app being killed
-                        // mid-turn, a read error on the stream - would replay the same id on the next
-                        // send. Two user rows sharing one id then crashed the chat's LazyColumn the
-                        // moment that conversation was opened (issue #311).
-                        val userId = "$sessionId-user-${record0.lastStep}-$turnNow"
-                        // Persist the user turn before the stream starts. The chat redraws from
-                        // listMessages the moment it sees SessionIdle, and the composer's optimistic
-                        // bubble is replaced by that snapshot - so a user turn that only lands at the
-                        // end of the send would vanish from the screen (and never reappear on a failed
-                        // result, which persisted nothing for it).
-                        messageStore.append(
-                            sessionId,
-                            OpenCodeMessage(
-                                OpenCodeMessageInfo(userId, sessionId, "user", OpenCodeTime(turnNow, turnNow, turnNow)),
-                                // A part without an id is dropped when the chat maps the transcript for
-                                // display, so an id-less part is invisible however well the run went.
-                                buildList {
-                                    add(OpenCodePart(id = "$userId-text", type = "text", text = prompt))
-                                    attachments.forEachIndexed { index, attachment ->
-                                        add(
-                                            OpenCodePart(
-                                                id = "$userId-file-$index",
-                                                sessionId = sessionId,
-                                                messageId = userId,
-                                                type = "file",
-                                                filename = attachment.filename,
-                                                mime = attachment.mime,
-                                                url = attachment.url,
-                                            ),
-                                        )
-                                    }
-                                },
-                            ),
-                        )
-                        persistMessages()
-                        var discoveredConversationId: String? = null
-                        var turnFinished = false
-                        var turnError: String? = null
-                        var finalText: String? = null
-                        process.inputStream.bufferedReader().forEachLine { line ->
-                            if (line.isBlank()) return@forEachLine
-                            val parsed = parser.parse(line)
-                            parsed.conversationId?.let { discoveredConversationId = it }
-                            // Persist the assistant message before emitting its events. The chat's
-                            // SessionIdle handler clears the live stream buffer and reloads the
-                            // transcript with listMessages; if the turn is not on disk yet, that reload
-                            // paints the previous turn and the just-streamed reply disappears - the
-                            // one-turn lag seen on device. Claude Code avoids this by upserting before
-                            // it emits, so the assistant reply (and its tool parts) land first here too.
-                            parsed.messages.forEach { storeAssistant(sessionId, it, model) }
-                            // A failed result stores no reply; keep the cards of any subagent it
-                            // launched, before its SessionIdle makes the chat reload.
-                            if (parsed.turnFinished && parsed.messages.isEmpty()) {
-                                parser.interruptedMessage()?.let { storeAssistant(sessionId, it, model) }
-                            }
-                            parsed.subagentParts.forEach(::startSubagentTail)
-                            parsed.events.forEach(events::tryEmit)
-                            if (parsed.turnFinished) {
-                                turnFinished = true
-                                turnError = parsed.errorMessage
-                                finalText = parsed.finalText
-                            }
-                        }
-                        process.waitFor()
-                        // Consumed unconditionally, even when the turn actually finished cleanly (an
-                        // abort can race a completion that was already on its way): leaving the flag set
-                        // would make an unrelated later crash on this same session silently swallowed as
-                        // "clean idle" instead of surfacing as an error.
-                        val wasKilledIntentionally = abortTracker.consumeIntentional(sessionId)
+                    if (!deletedSessions.contains(sessionId)) {
+                        turnResult.assistantMessage?.let { storeAssistant(sessionId, it, model) }
                         // From the record as it is now, not as the turn found it: a name, model or mode
                         // the user changed while the turn ran must not be put back.
                         records[sessionId] =
-                            (records[sessionId] ?: record0).afterTurn(discoveredConversationId, System.currentTimeMillis())
+                            (records[sessionId] ?: record0).afterTurn(turnResult.acpSessionId, System.currentTimeMillis())
                         persistRecords()
-                        if (turnFinished) {
-                            // On a failed result the parser already emitted SessionError then SessionIdle;
-                            // the user turn is persisted above, and there is no assistant reply to add.
-                            backgroundScope.launch { refreshRateLimits() }
-                            return@runCatching finalText.orEmpty()
-                        }
-                        // Stopped or crashed before any result: same as a failed result above.
-                        if (!turnFinished) parser.interruptedMessage()?.let { storeAssistant(sessionId, it, model) }
-                        if (wasKilledIntentionally) {
-                            // Killed on purpose by the stop button - not a crash. The process's exit
-                            // code is 137 (SIGKILL) either way, so this flag is the only thing that
-                            // tells the two apart; idle is the honest state.
-                            events.tryEmit(OpenCodeEvent.SessionIdle(sessionId))
-                            return@runCatching finalText.orEmpty()
-                        }
-                        // No result event arrived: the CLI died mid-turn. Surface that as an error unless it
-                        // somehow exited cleanly, in which case idle is the honest state.
-                        require(process.exitValue() == 0) { "agy exited with ${process.exitValue()}" }
-                        events.tryEmit(OpenCodeEvent.SessionIdle(sessionId))
-                        finalText.orEmpty()
-                    } finally {
-                        // A read/parse failure used to leave a live process and a stale map entry behind,
-                        // which kept summarizeTitle() refusing forever once another session had one.
-                        if (processes.remove(sessionId, process) && process.isAlive) {
-                            runCatching { terminate(process) }
-                        }
                     }
+                    events.tryEmit(OpenCodeEvent.SessionIdle(sessionId))
+                    backgroundScope.launch { refreshRateLimits() }
+                    turnResult.finalText
                 }
             }.onFailure {
                 events.tryEmit(OpenCodeEvent.SessionError(sessionId, it.message))
@@ -527,17 +430,14 @@ class AntigravityRuntime(
             }
         }
 
-    fun abort(sessionId: String) {
+    suspend fun abort(sessionId: String) {
+        acpBridge.cancel(sessionId)
         processes[sessionId]?.let { process ->
-            // Marked before either the graceful ESC or the SIGKILL fallback below: whichever one
-            // actually ends the process, the exit code should not be read as a crash by the send()
-            // call still blocked reading its stdout. See AntigravityAbortTracker.
             abortTracker.markIntentional(sessionId)
             runCatching {
                 process.outputStream.write(27)
                 process.outputStream.flush()
             }
-            Thread.sleep(2000)
             if (process.isAlive) terminate(process)
         }
     }
@@ -599,7 +499,11 @@ class AntigravityRuntime(
 
     /** Deletes the chat's record, messages and attachments, and the CLI's own copy of the conversation. */
     fun remove(sessionId: String): Boolean {
-        abort(sessionId)
+        deletedSessions.add(sessionId)
+        backgroundScope.launch {
+            abort(sessionId)
+            acpBridge.forgetSession(sessionId)
+        }
         val record = records.remove(sessionId)
         val removed = record != null
         record?.conversationId?.let { conversationId ->
@@ -624,6 +528,7 @@ class AntigravityRuntime(
         title: String? = null,
         permissionMode: AntigravityPermissionMode = AntigravityPermissionMode.DEFAULT,
     ) {
+        deletedSessions.remove(sessionId)
         records[sessionId] =
             AntigravitySessionRecord(sessionId, null, workspace, title = title, permissionMode = permissionMode.cliValue)
         persistRecords()
@@ -675,9 +580,7 @@ class AntigravityRuntime(
      * slug the signed-in account can use. `plan` mode keeps a naming call from touching the workspace.
      */
     fun summarizeTitle(prompt: String): String? {
-        if (processes.isNotEmpty()) return null
-        val runtime = installedRuntimeProvider() ?: return null
-        if (!isInstalled()) return null
+        if (processes.isNotEmpty() || acpBridge.hasActiveTurns() || !isInstalled()) return null
         val entries = cachedModels.orEmpty()
         val cheapest = entries.firstOrNull { it.base.contains("flash") && it.variant == "low" } ?: entries.firstOrNull()
         val instruction =
@@ -691,45 +594,49 @@ class AntigravityRuntime(
                 add("--print")
                 add(instruction)
             }
-        val output =
-            AntigravityProcessGate.exclusive {
-                val process =
-                    runCatching {
-                        with(AntigravityProcessGate) {
-                            ProcessBuilder(
-                                AntigravitySandboxLauncher.command(
-                                    runtime,
-                                    File(runtimeDirectory, "workspace").apply { mkdirs() }.absolutePath,
-                                    args,
-                                    false,
-                                ),
-                            )
-                                .directory(runtimeDirectory)
-                                .redirectErrorStream(false)
-                                .withoutStdin()
-                                .apply {
-                                    environment().putAll(
-                                        AntigravitySandboxLauncher.environment(
-                                            runtime,
-                                            File(runtimeDirectory, "proot-tmp").apply { mkdirs() },
-                                            githubToken(),
-                                        ),
-                                    )
-                                }
-                                .start()
-                        }
-                    }.getOrNull() ?: return@exclusive null
-                val text = AntigravityProcessGate.readWithTimeout(process, TITLE_READ_TIMEOUT_MS)
-                if (text == null || !process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
-                    terminate(process)
-                    return@exclusive null
-                }
-                if (process.exitValue() != 0) null else text
-            } ?: return null
+        val output = runTitleCommand(args) ?: return null
         return output.lineSequence()
             .map { it.trim().trim('"', '\'', '。', '.') }
             .firstOrNull { it.isNotEmpty() }
             ?.take(TITLE_LENGTH)
+    }
+
+    private fun runTitleCommand(args: List<String>): String? {
+        val runtime = installedRuntimeProvider() ?: return null
+        return AntigravityProcessGate.exclusive {
+            val process =
+                runCatching {
+                    with(AntigravityProcessGate) {
+                        ProcessBuilder(
+                            AntigravitySandboxLauncher.command(
+                                runtime,
+                                File(runtimeDirectory, "workspace").apply { mkdirs() }.absolutePath,
+                                args,
+                                false,
+                            ),
+                        )
+                            .directory(runtimeDirectory)
+                            .redirectErrorStream(false)
+                            .withoutStdin()
+                            .apply {
+                                environment().putAll(
+                                    AntigravitySandboxLauncher.environment(
+                                        runtime,
+                                        File(runtimeDirectory, "proot-tmp").apply { mkdirs() },
+                                        githubToken(),
+                                    ),
+                                )
+                            }
+                            .start()
+                    }
+                }.getOrNull() ?: return@exclusive null
+            val text = AntigravityProcessGate.readWithTimeout(process, TITLE_READ_TIMEOUT_MS)
+            if (text == null || !process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                terminate(process)
+                return@exclusive null
+            }
+            if (process.exitValue() != 0) null else text
+        }
     }
 
     /** Remembers the permission mode a session's next message should use. */
@@ -743,19 +650,66 @@ class AntigravityRuntime(
     }
 
     fun abortAll() {
-        processes.keys.toList().forEach(::abort)
+        acpBridge.close()
+        processes.keys.toList().forEach { sessionId ->
+            processes.remove(sessionId)?.let { process ->
+                abortTracker.markIntentional(sessionId)
+                if (process.isAlive) terminate(process)
+            }
+        }
     }
 
-    fun respond(
+    suspend fun respond(
         permissionId: String,
         response: com.yugahashimoto.andcode.runtime.PermissionResponse,
         remember: Boolean,
-    ): Boolean = false
+    ): Boolean = acpBridge.respondPermission(permissionId, response, remember)
 
-    fun answer(
+    suspend fun answer(
         requestId: String,
         answers: List<List<String>>,
-    ): Boolean = false
+    ): Boolean = acpBridge.answerQuestion(requestId, answers)
+
+    suspend fun rejectQuestion(requestId: String): Boolean = acpBridge.rejectQuestion(requestId)
+
+    fun pendingQuestions(): List<QuestionRequest> = acpBridge.pendingQuestions()
+
+    private fun launchAcpTransport(): AntigravityAcpTransport {
+        val runtime = installedRuntimeProvider() ?: error("Linux environment is not installed")
+        require(isInstalled()) { "Antigravity is not installed" }
+        val workspaceHostDir = File(runtimeDirectory, "workspace").apply { mkdirs() }
+        val stderrLog = File(runtimeDirectory, "logs/agy-stderr.log").also { it.parentFile?.mkdirs() }
+        val process =
+            AntigravityProcessGate.acquireThenRelease(PROCESS_STARTUP_GRACE_MS) {
+                ProcessBuilder(
+                    AntigravitySandboxLauncher.command(
+                        runtime = runtime,
+                        workspaceHostDir = workspaceHostDir.absolutePath,
+                        arguments = listOf("acp", "--stdio"),
+                        pty = false,
+                        workingDirectory = "/workspace",
+                    ),
+                )
+                    .directory(runtimeDirectory)
+                    .redirectError(ProcessBuilder.Redirect.appendTo(stderrLog))
+                    .apply {
+                        environment().putAll(
+                            AntigravitySandboxLauncher.environment(
+                                runtime,
+                                File(runtimeDirectory, "proot-tmp").apply { mkdirs() },
+                                githubToken(),
+                            ),
+                        )
+                    }
+                    .start()
+            } ?: error("Antigravity is busy and the ACP server could not be started")
+        return AntigravityAcpTransport(
+            input = process.inputStream,
+            output = process.outputStream,
+            isAlive = process::isAlive,
+            close = { terminate(process) },
+        )
+    }
 
     /**
      * Serializes one session's sends without serializing different sessions.
@@ -766,19 +720,26 @@ class AntigravityRuntime(
      * hanging the send forever. Declared inline so the caller's `return@runCatching` paths still
      * unwind through the unlock below.
      */
-    private inline fun <T> withSessionLock(
+    private suspend fun <T> withSessionLock(
         sessionId: String,
-        block: () -> T,
+        block: suspend () -> T,
     ): T {
-        val created = java.util.concurrent.locks.ReentrantLock()
+        val created = Mutex()
         val lock = sessionLocks.putIfAbsent(sessionId, created) ?: created
-        if (!lock.tryLock(SESSION_LOCK_WAIT_MINUTES, java.util.concurrent.TimeUnit.MINUTES)) {
-            error("Antigravity is busy with this chat")
-        }
+        // The timeout can fire just after lock() succeeds, in which case withTimeoutOrNull still
+        // returns null; the owner token lets that case be told apart, so a lock taken at the last
+        // moment is used (and released) instead of being held by nobody forever.
+        val owner = Any()
+        val acquired =
+            withTimeoutOrNull(TimeUnit.MINUTES.toMillis(SESSION_LOCK_WAIT_MINUTES)) {
+                lock.lock(owner)
+                true
+            } ?: lock.holdsLock(owner)
+        if (!acquired) error("Antigravity is busy with this chat")
         try {
             return block()
         } finally {
-            lock.unlock()
+            lock.unlock(owner)
         }
     }
 

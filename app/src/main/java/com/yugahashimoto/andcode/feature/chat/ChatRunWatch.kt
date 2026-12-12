@@ -156,7 +156,13 @@ internal class ChatRunWatch(
         uiState.update { state ->
             val onScreen = state.messages.associateBy { it.id }
             val merged =
-                mergeReloadedMessages(reloaded, state.messages, retainIds = live, retainUserIds = retainUserIds)
+                mergeReloadedMessages(
+                    reloaded,
+                    state.messages,
+                    retainIds = live,
+                    retainUserIds = retainUserIds,
+                    retainMissingAssistant = true,
+                )
                     .map { message ->
                         val streamed = onScreen[message.id]?.takeIf { message.id in live }
                         if (streamed == null) message else fresherReply(streamed, message)

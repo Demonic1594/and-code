@@ -421,6 +421,7 @@ fun AndCodeApp(
                         foreground = app.appForeground.foreground,
                         isMeteredNetwork = { com.yugahashimoto.andcode.core.util.isActiveNetworkMetered(app) },
                         videoNotSupportedMessage = context.getString(R.string.error_video_not_supported),
+                        historyLoadTimeoutMessage = context.getString(R.string.chat_history_load_timeout),
                         subagentDefaultTitle = context.getString(R.string.subagent_default_type),
                         rewindNothingMessage = context.getString(R.string.rewind_nothing),
                         workspaceAttachmentNoteTemplate = context.getString(R.string.chat_workspace_attachment_note),
