@@ -116,10 +116,10 @@ class FilesEditScriptTest {
                 "import json",
                 "edit = m.MODULES['andcode_files_edit']",
                 "real = edit._write_atomic",
-                "def flaky(path, text, mode_from=None):",
+                "def flaky(path, text, mode_from=None, mode=None):",
                 "    if str(path).endswith('Report.kt') and 'summary' in text:",
                 "        raise OSError('disk full')",
-                "    real(path, text, mode_from)",
+                "    real(path, text, mode_from, mode)",
                 "edit._write_atomic = flaky",
                 "request = {'name': 'files_edit', 'arguments': {'edits': [",
                 "    {'path': 'src/demo/Main.kt', 'old_text': 'val report', 'new_text': 'val summary'},",
@@ -377,6 +377,95 @@ class FilesEditScriptTest {
     }
 
     @Test
+    fun `a patch that reaches the end of a file keeps its line endings and final newline`() {
+        // A line added at the end of a CRLF file ends with CRLF as well.
+        File(project, "crlf.txt").writeBytes("a\r\nb\r\n".toByteArray())
+        tool("files_apply_patch", """{"patch": "--- a/crlf.txt\n+++ b/crlf.txt\n@@ -1,2 +1,3 @@\n a\n b\n+bb\n"}""")
+        assertEquals("a\r\nb\r\nbb\r\n", File(project, "crlf.txt").readBytes().decodeToString())
+
+        // Lines added after a last line that had no newline: that line gets one, the new last one has none.
+        File(project, "crlf.txt").writeBytes("a\r\nb".toByteArray())
+        val grown =
+            listOf(
+                "--- a/crlf.txt",
+                "+++ b/crlf.txt",
+                "@@ -1,2 +1,3 @@",
+                " a",
+                "-b",
+                "\\ No newline at end of file",
+                "+b",
+                "+bb",
+                "\\ No newline at end of file",
+            ).joinToString("\n")
+        tool("files_apply_patch", """{"patch": ${JSONObject.quote(grown)}}""")
+        assertEquals("a\r\nb\r\nbb", File(project, "crlf.txt").readBytes().decodeToString())
+
+        // The final newline is added when the hunk grows, not only when it keeps its size.
+        File(project, "f.txt").writeText("one\ntwo")
+        tool(
+            "files_apply_patch",
+            """{"patch": "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,3 @@\n one\n-two\n\\ No newline at end of file\n+two\n+three\n"}""",
+        )
+        assertEquals("one\ntwo\nthree\n", read("f.txt"))
+
+        // Deleting the last line of a file without a final newline leaves no blank line.
+        File(project, "f.txt").writeText("one\ntwo")
+        tool(
+            "files_apply_patch",
+            """{"patch": "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1 @@\n one\n-two\n\\ No newline at end of file\n"}""",
+        )
+        assertEquals("one\n", read("f.txt"))
+
+        // An empty line appended is a line of its own, not the final newline.
+        File(project, "f.txt").writeText("one\ntwo")
+        tool(
+            "files_apply_patch",
+            """{"patch": "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,3 @@\n one\n-two\n\\ No newline at end of file\n+two\n+\n"}""",
+        )
+        assertEquals("one\ntwo\n\n", read("f.txt"))
+    }
+
+    @Test
+    fun `a hunk with no context lands after the line its header names`() {
+        File(project, "f.txt").writeText("a\nb\nc\n")
+
+        // "-1,0": the old count of 0 says the hunk removes nothing and comes after the first line.
+        tool("files_apply_patch", """{"patch": "--- a/f.txt\n+++ b/f.txt\n@@ -1,0 +2 @@\n+x\n"}""")
+        assertEquals("a\nx\nb\nc\n", read("f.txt"))
+        tool("files_apply_patch", """{"patch": "--- a/f.txt\n+++ b/f.txt\n@@ -4,0 +5 @@\n+y\n"}""")
+        assertEquals("a\nx\nb\nc\ny\n", read("f.txt"))
+
+        // The same at the end of a CRLF file without a final newline: the line that was last gets its ending.
+        File(project, "crlf.txt").writeBytes("a\r\nb".toByteArray())
+        tool("files_apply_patch", """{"patch": "--- a/crlf.txt\n+++ b/crlf.txt\n@@ -2,0 +3,2 @@\n+x\n+y\n"}""")
+        assertEquals("a\r\nb\r\nx\r\ny\r\n", File(project, "crlf.txt").readBytes().decodeToString())
+    }
+
+    @Test
+    fun `a file with no line ending of its own takes the one the patch carries`() {
+        // A file of one line without a newline has no line ending to copy: the "\r" on the patch's own
+        // lines, where git puts it, says the new ones end with CRLF.
+        File(project, "bare.txt").writeText("a")
+        tool(
+            "files_apply_patch",
+            """{"patch": "--- a/bare.txt\n+++ b/bare.txt\n@@ -1 +1,2 @@\n-a\n\\ No newline at end of file\n+a\r\n+b\r\n"}""",
+        )
+        assertEquals("a\r\nb\r\n", File(project, "bare.txt").readBytes().decodeToString())
+
+        // And for a file the patch creates.
+        tool("files_apply_patch", """{"patch": "--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,2 @@\n+one\r\n+two\r\n"}""")
+        assertEquals("one\r\ntwo\r\n", File(project, "new.txt").readBytes().decodeToString())
+
+        // A patch whose own lines all end with CRLF carries none: an LF file stays LF.
+        File(project, "lf.txt").writeText("a\nb\n")
+        tool(
+            "files_apply_patch",
+            """{"patch": "--- a/lf.txt\r\n+++ b/lf.txt\r\n@@ -1,2 +1,3 @@\r\n a\r\n b\r\n+c\r\n"}""",
+        )
+        assertEquals("a\nb\nc\n", read("lf.txt"))
+    }
+
+    @Test
     fun `a patch renames files and keeps their modes`() {
         File(project, "f.txt").writeText("line one\nline two\n")
         File(project, "run.sh").writeText("echo hi\n")
@@ -408,6 +497,7 @@ class FilesEditScriptTest {
 
     @Test
     fun `an agent's settings inside the project are not edited`() {
+        // A .claude folder is the agent's wherever it sits in the project.
         val settings =
             listOf(
                 ".claude/settings.json",
@@ -415,6 +505,7 @@ class FilesEditScriptTest {
                 ".mcp.json",
                 "sub/.claude/settings.json",
                 "sub/.mcp.json",
+                "docs/.claude/notes.md",
                 ".git/config",
             )
         for (path in settings) {
@@ -424,9 +515,6 @@ class FilesEditScriptTest {
             assertEquals("$path was changed", "old\n", read(path))
         }
 
-        // A folder that merely sits inside .claude is not a settings file.
-        write("docs/.claude/notes.md", "old")
-        callTool("files_edit", """{"edits": [{"path": "docs/.claude/notes.md", "old_text": "old", "new_text": "new"}]}""")
         // An ordinary file is still edited.
         write("src/plain.txt", "old")
         tool("files_edit", """{"edits": [{"path": "src/plain.txt", "old_text": "old", "new_text": "new"}]}""")
