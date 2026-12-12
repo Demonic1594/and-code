@@ -2089,6 +2089,36 @@
     <string name="usage_stat_none">データなし</string>
     <string name="side_panel_preview_not_running">サーバーが起動していません</string>
     <string name="side_panel_terminal_title">ターミナル</string>
+    <string name="side_panel_refresh">更新</string>
+    <string name="side_panel_git_detached">デタッチされた HEAD</string>
+    <string name="side_panel_browser_short">ブラウザ</string>
+    <string name="side_panel_git_short">Git</string>
+    <string name="side_panel_copy_path">パスをコピー</string>
+    <string name="side_panel_section_running">実行中</string>
+    <string name="side_panel_manage">管理</string>
+    <string name="side_panel_open_in_browser">ゲストブラウザで開く</string>
+    <string name="side_panel_copy_address">アドレスをコピー</string>
+    <string name="side_panel_section_changes">変更</string>
+    <string name="side_panel_open">開く</string>
+    <string name="side_panel_git_clean">変更なし</string>
+    <string name="side_panel_section_actions">プロジェクトのアクション</string>
+    <string name="side_panel_section_chat">このチャット</string>
+    <string name="side_panel_no_usage">まだ使用量はありません</string>
+    <string name="side_panel_all_usage">すべての使用量</string>
+    <string name="side_panel_context">コンテキスト</string>
+    <string name="side_panel_context_value">%1$s / %2$s · %3$d%%</string>
+    <string name="side_panel_context_nearly_full">ほぼ満杯です。続けるには圧縮してください。</string>
+    <string name="side_panel_context_details">詳細</string>
+    <string name="side_panel_stat_in">入力</string>
+    <string name="side_panel_stat_out">出力</string>
+    <string name="side_panel_stat_cached">キャッシュ</string>
+    <string name="side_panel_stat_cost">コスト</string>
+    <plurals name="side_panel_changes_count">
+        <item quantity="other">%1$d 件の変更</item>
+    </plurals>
+    <plurals name="side_panel_changes_more">
+        <item quantity="other">ほか %1$d 件のファイル</item>
+    </plurals>
     <string name="guest_browser_control_user">手動操作中</string>
     <string name="guest_browser_control_agent_active">AIが操作中</string>
     <string name="guest_browser_control_shared_idle">AIと共有中（待機中）</string>
