@@ -27,6 +27,7 @@
     <string name="chat_reconnecting">ランタイムとの接続が切れました。再接続しています…</string>
     <string name="chat_reconnect_stalled">ランタイムに再接続できませんでした。</string>
     <string name="chat_reconnect_retry">再試行</string>
+    <string name="chat_history_load_timeout">チャット履歴の読み込みに時間がかかりすぎました。接続を確認して、もう一度お試しください。</string>
     <string name="chat_welcome_title">何に取り組みますか？</string>
     <string name="chat_welcome_subtitle">コードについて質問したり、バグを直したり、新しいことを始めたりできます。</string>
     <string name="chat_suggest_explain">このプロジェクトの構成を説明して</string>
@@ -125,6 +126,10 @@
     <string name="notification_approval_title">承認が必要です</string>
     <string name="notification_question_title">回答が必要です</string>
     <string name="notification_question_body">エージェントが質問しています</string>
+    <string name="notification_question_answer">回答</string>
+    <string name="notification_question_answer_hint">答えを入力してください</string>
+    <string name="notification_question_answer_failed">回答を送信できませんでした。もう一度試すか、チャットを開いてください。</string>
+    <string name="notification_question_answer_not_option">選択肢から1つ選んでください。または、その番号を入力してください。</string>
     <string name="notification_complete_title">実行が完了しました</string>
     <string name="notification_complete_body">チャット「%1$s」が待機中です</string>
     <string name="permission_chat_confirmation">このチャットは承認待ちです。エージェントに許可する操作を選んでください:</string>
@@ -281,7 +286,6 @@
     <string name="rollback_failed_restored_detail">%1$sを起動できなかったため%2$sへ復旧しました。%3$s</string>
     <string name="operation_failed_generic">%1$sに失敗しました</string>
     <string name="runtime_status_label">状態</string>
-    <string name="port_label">ポート</string>
     <string name="unavailable_value">取得不可</string>
     <string name="memory_label">メモリ</string>
     <string name="uptime_label">稼働時間</string>
@@ -289,9 +293,6 @@
     <string name="runtime_usage_label">ランタイム使用量</string>
     <string name="device_free_space_label">端末の空き容量</string>
     <string name="opencode_update_title">OpenCodeの更新</string>
-    <string name="runtime_start_button">起動</string>
-    <string name="runtime_stop_button">停止</string>
-    <string name="runtime_restart_button">再起動</string>
     <string name="agent_version_label">バージョン</string>
     <string name="agent_status_ready">使用可能</string>
     <string name="agent_status_sign_in_required">サインインが必要</string>
@@ -363,8 +364,6 @@
     <string name="connecting_at">接続中 · %1$s</string>
     <string name="setting_up_with_step">セットアップ中 · %1$s</string>
     <string name="updating_with_step">OpenCode %1$s → %2$s · %3$s</string>
-    <string name="installed_stopped">導入済み · OpenCode %1$s · 停止中</string>
-    <string name="ready_running">OpenCode %1$s · 稼働中</string>
     <string name="generic_runtime_problem">ローカルランタイムで問題が発生しました</string>
 
     <string name="connected_label">接続済み</string>
@@ -404,7 +403,6 @@
     <string name="notification_runtime_updating">ローカルランタイムを更新中</string>
     <string name="notification_runtime_stopped">ローカルランタイムは停止中</string>
     <string name="notification_runtime_ready">ローカルランタイムが稼働中</string>
-    <string name="notification_runtime_ready_detail">OpenCode %1$s · 127.0.0.1:%2$d</string>
     <string name="notification_runtime_broken">ローカルランタイムで問題が発生</string>
     <string name="notification_runtime_unsupported_device">この端末では利用できません</string>
     <string name="notification_channel_local_runtime_description">Android端末内で実行するローカルランタイムの状態</string>
@@ -623,6 +621,7 @@
     <string name="language_portuguese">Português (Brasil)</string>
     <string name="language_arabic">العربية</string>
     <string name="language_bengali">বাংলা</string>
+    <string name="language_persian">فارسی</string>
     <string name="ui_font_size_row">UIフォントサイズ</string>
     <string name="code_font_size_row">コードフォントサイズ</string>
     <string name="section_chat_settings">チャット</string>
@@ -1153,6 +1152,7 @@
     <string name="adb_discovery_failed">デバイスの探索を開始できませんでした</string>
     <string name="adb_discovery_start_failed">デバイスの探索を開始できませんでした（コード %1$d）</string>
     <string name="adb_pair_failed">ペアリングに失敗しました</string>
+    <string name="adb_pair_code_expired_hint">ペア設定コードの有効期限が切れた可能性があります。設定のペア設定ダイアログを閉じると、Android はすぐにコードを無効にします。分割画面またはポップアップ ウィンドウで設定のダイアログを開いたままにして、新しいコードを入力してください。</string>
     <string name="adb_connect_failed">接続に失敗しました</string>
     <string name="diagnostics_tool_available">利用可能</string>
     <string name="diagnostics_tool_exit_code">終了コード %1$d</string>
@@ -1195,6 +1195,7 @@
     <string name="codex_error_process_exited">Codexがターンを完了する前に停止しました（%1$s）</string>
     <string name="codex_error_stopped">Codexはターンを完了する前に停止されました</string>
     <string name="codex_installed_version">Codex %1$s</string>
+    <string name="opencode_installed_version">OpenCode %1$s</string>
     <string name="setup_agent_codex_desc">ChatGPTアカウントまたはOpenAI APIキーでサインインします。約140MBをダウンロードします。</string>
     <string name="install_step_downloading_codex">Codexをダウンロードしています</string>
     <string name="codex_install_button">Codexをインストール</string>
@@ -1310,6 +1311,8 @@
     <string name="notification_channel_schedule_agent_changes_description">エージェントが確認なしでスケジュールを追加・変更・削除したとき</string>
     <string name="notification_channel_agent_browsing">エージェントの閲覧</string>
     <string name="notification_channel_agent_browsing_description">エージェントが、あなたの目の届かないところで、非表示のブラウザでページを閲覧している間、あるいはあなたが席を外している間に、あなたのためにページを開いている間</string>
+    <string name="notification_channel_agent_messages">エージェントからのメッセージ</string>
+    <string name="notification_channel_agent_messages_description">AndCodeがバックグラウンドにある間に、エージェントが作業を続けながら伝えること</string>
     <string name="notification_schedule_agent_created_title">エージェントがスケジュールを追加しました: %1$s</string>
     <string name="notification_schedule_agent_changed_title">エージェントがスケジュールを変更しました: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">エージェントがスケジュールを削除しました: %1$s</string>
@@ -1558,6 +1561,17 @@
     <string name="saved_prompts_name_invalid">文字、数字、- または _ を使用してください</string>
     <string name="saved_prompts_name_taken">%1$s はすでに使用されています</string>
     <string name="saved_prompts_text_label">プロンプト</string>
+    <string name="slash_saved_from_project">プロジェクト · %1$s</string>
+    <string name="saved_prompts_project_header">%1$s 内</string>
+    <string name="saved_prompts_project_caption">このプロジェクトの %1$s にあるファイルです。コードと一緒にリポジトリに保存されるので、コミットすると共有できます。</string>
+    <string name="saved_prompts_project_empty">このプロジェクトにはまだ保存済みプロンプトがありません。自分のプロンプトをコピーすると共有できます。</string>
+    <string name="saved_prompts_device_header">この端末</string>
+    <string name="saved_prompts_open_file">%1$s を開く</string>
+    <string name="saved_prompts_copy_to_project">プロジェクトにコピー</string>
+    <string name="saved_prompts_copied">%1$s にコピーしました。コミットすると共有できます。</string>
+    <string name="saved_prompts_copy_exists">%1$s はこのプロジェクトに既にあります。</string>
+    <string name="saved_prompts_copy_failed">このプロジェクトに %1$s を作成できませんでした。</string>
+    <string name="saved_prompts_no_project">まずこの端末のチャットでプロジェクトを開いてください。プロンプトはそのフォルダに保存されます。</string>
     <string name="chat_menu_more">その他のオプション</string>
     <string name="chat_menu_share">チャットを共有</string>
     <string name="chat_menu_copy_markdown">Markdownとしてコピー</string>
@@ -1954,6 +1968,7 @@
     <string name="restore_files_refused">何も変更されていません。復元するとスナップショットに保存されない %1$s が上書きされます。別の場所に移してから、もう一度お試しください。</string>
     <string name="restore_files_refused_unknown">何も変更されていません。復元するとスナップショットに保存されないファイルが上書きされます。</string>
     <string name="chat_menu_open_github">GitHubで開く</string>
+    <string name="chat_delete_confirm_body">このチャットとエージェント側の記録が削除されます。数秒間は元に戻せます。</string>
     <string name="tool_copy_block">%1$s をコピー</string>
     <string name="section_privacy_settings">プライバシー</string>
     <string name="app_lock_row">開くときにロック解除を要求</string>
@@ -1991,6 +2006,7 @@
     <string name="run_settings_ultracode_description">Claude が作業を計画し、複数のエージェントで実行します。より徹底的ですが、時間がかかり、利用上限を早く消費します。次の通常メッセージから有効になります。次に送るスラッシュコマンドやスキルは以前の設定のままです。</string>
     <string name="run_settings_worktree">専用のワークツリー</string>
     <string name="run_settings_worktree_description">このチャットを、専用のブランチ（andcode/…）上のプロジェクトのコピーで始めます。ほかのチャットが作業中のファイルには触れません。チャットを削除すると、未コミットの変更がなければコピーも削除されます。</string>
+    <string name="run_settings_worktree_server_description">このチャットを、OpenCode サーバーが作成し名前と場所を決める、専用のブランチ上のプロジェクトのコピーで始めます。ほかのチャットが作業中のファイルには触れません。チャットを削除すると、未コミットや未マージの変更がなければコピーも削除されます。</string>
     <string name="chat_retry_attempt_of">自動で再試行中 · %2$d 回中 %1$d 回目</string>
     <string name="chat_retry_reason_rate_limited">モデルプロバイダーがこのアカウントにレート制限をかけています。</string>
     <string name="chat_retry_reason_overloaded">モデルが過負荷です。</string>
@@ -2161,6 +2177,14 @@
     <string name="mcp_opt_in_android_description">AndCode には組み込みの and-code-android MCP サーバーが含まれています。有効にすると、エージェントから端末情報・クリップボード・アプリ起動のほか、OS 権限を別途許可した場合は画面操作・通知・ワイヤレス ADB を利用できます。既定はオフで、設定からいつでも変更できます。</string>
     <string name="android_apk_install_title">APKのインストールを許可</string>
     <string name="android_apk_install_subtitle">ワイヤレスデバッグ経由でエージェントがこの端末にAPKをインストールできるようにします。この方法では Android の確認画面が出ないため、必要なときだけオンにしてください。既定はオフです。</string>
+    <string name="android_agent_display_title">エージェントのアプリをバックグラウンドで実行</string>
+    <string name="android_agent_display_subtitle">エージェントが開くアプリは見えないディスプレイ上で動作するため、画面をそのまま使い続けられます。ワイヤレスデバッグと Android 11 以降が必要です。既定はオフです。</string>
+    <string name="android_agent_display_needs_control">先に Android デバイス制御をオンにしてください。</string>
+    <string name="android_agent_display_needs_android_11">Android 11 以降が必要です。</string>
+    <string name="android_agent_display_needs_adb">先にワイヤレスデバッグを接続してください。</string>
+    <string name="android_agent_display_status_running">実行中（ディスプレイ %1$d）</string>
+    <string name="android_agent_display_status_starting">起動中…</string>
+    <string name="android_agent_display_status_lost">停止中: %1$s</string>
     <string name="interrupted_run_title">実行が中断されました</string>
     <string name="interrupted_run_body">実行中に Android が AndCode を閉じたため、実行が止まりました。会話は保存されています。そのチャットで「続けて」と送ると、最後に保存された所から再開できます。</string>
     <string name="interrupted_run_reason_low_memory">理由: 端末のメモリが不足していました。</string>

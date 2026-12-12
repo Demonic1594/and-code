@@ -31,11 +31,32 @@ class CodexSandboxLauncherTest {
     fun `turn command keeps the codex binary and its sandbox override`() {
         val rootfs = Files.createTempDirectory("codex-turn-command").toFile()
         try {
-            val command = CodexSandboxLauncher.command(mockRuntime(rootfs), "/tmp/ws", listOf("app-server"))
+            val command = CodexSandboxLauncher.command(mockRuntime(rootfs), "/tmp/ws", CodexSandboxLauncher.appServerArguments)
 
             assertEquals("/workspace", workingDirectoryArg(command))
             assertTrue(command.contains(CodexSandboxLauncher.CODEX_BINARY))
             assertTrue(command.contains("sandbox_mode=\"danger-full-access\""))
+            assertEquals(
+                listOf("-c", "features.default_mode_request_user_input=true", "app-server"),
+                command.takeLast(3),
+            )
+        } finally {
+            rootfs.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `turn command carries the built-in MCP overrides before the subcommand`() {
+        val rootfs = Files.createTempDirectory("codex-turn-mcp").toFile()
+        try {
+            val command = CodexSandboxLauncher.command(mockRuntime(rootfs), "/tmp/ws", listOf("app-server"))
+            val binary = command.indexOf(CodexSandboxLauncher.CODEX_BINARY)
+            val overrides = CodexMcp.builtInConfigArguments()
+            val start = java.util.Collections.indexOfSubList(command, overrides)
+
+            assertTrue(overrides.isNotEmpty())
+            assertTrue("overrides missing from $command", start > binary)
+            assertEquals(command.size - 1, start + overrides.size)
             assertEquals("app-server", command.last())
         } finally {
             rootfs.deleteRecursively()

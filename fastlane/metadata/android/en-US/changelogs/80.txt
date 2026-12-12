@@ -2,5 +2,6 @@
 - New in chat: an action row under each reply (copy, retry, read aloud, share), rename a chat, your own messages in Markdown, prompts held for the running turn, /btw side questions (Claude Code, Codex), and starting an on-device chat in its own git worktree.
 - New for Claude Code: what fills the context window, retries and model fallback shown, a history of allowed and refused tools, and opt-in checks after edits.
 - New: agents can browse in a hidden browser; you are told when an agent adds or changes a schedule; Codex shows its context meter.
-- Includes upstream AndCode up to v1.2.47: Android device control (opt-in), terminal copy and paste, code block copy, subagent cards and more.
-- Fixes: lower memory use with very large tool output, the app no longer crashes when Android ends a web page's renderer, and the app no longer follows symbolic links planted inside the local runtime.
+- The version number now follows upstream AndCode: this release is 1.2.49, the upstream release it includes, so the fork goes straight from 1.2.29 to 1.2.49.
+- Includes upstream AndCode v1.2.49 and the fixes after it: Android device control (opt-in) and agent apps on an invisible display, Antigravity as a live session, Codex question cards, turns that resume after a dropped connection, attachments and PDFs saved to the workspace, Persian, terminal and code block copy, subagent cards and more.
+- Fixes: lower memory use with very large tool output, the app no longer crashes when Android ends a web page's renderer, and the app no longer follows symbolic links planted inside the local runtime. A chat whose history takes too long to load offers Try again instead of a spinner that never ends.

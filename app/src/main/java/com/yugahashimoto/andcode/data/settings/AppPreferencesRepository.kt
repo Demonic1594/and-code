@@ -47,6 +47,8 @@ data class AppPreferences(
     val codexFastMode: Boolean? = null,
     /** Claude Code ultracode: standing multi-agent workflows on models that support it. */
     val claudeUltracode: Boolean = false,
+    /** The thinking level last picked for each model, keyed `provider/model`; a missing model runs at its default. */
+    val thinkingLevelsByModel: Map<String, String> = emptyMap(),
     /** List-price estimates on the usage page; off also stops the weekly price-list fetch. */
     val estimateAtListPrices: Boolean = true,
     val sendBehavior: String = "interrupt",
@@ -76,6 +78,7 @@ data class AppPreferences(
     val globalProjectActions: String = "",
     val androidDeviceControlEnabled: Boolean = false,
     val androidApkInstallEnabled: Boolean = false,
+    val androidAgentDisplayEnabled: Boolean = false,
     val promptedMcpOptInIds: Set<String> = emptySet(),
     val localRuntimeIdleStopEnabled: Boolean = true,
     val autoArchiveStaleEnabled: Boolean = false,
@@ -127,6 +130,7 @@ class AppPreferencesRepository(
                 autoExpandReasoning = settings.autoExpandReasoning,
                 codexFastMode = settings.codexFastMode,
                 claudeUltracode = settings.claudeUltracode,
+                thinkingLevelsByModel = ThinkingLevelMemory.decode(settings.thinkingLevelsByModelJson),
                 estimateAtListPrices = settings.estimateAtListPrices,
                 sendBehavior = settings.sendBehavior,
                 enterToSend = settings.enterToSend,
@@ -143,6 +147,7 @@ class AppPreferencesRepository(
                 globalProjectActions = settings.globalProjectActions,
                 androidDeviceControlEnabled = settings.androidDeviceControlEnabled,
                 androidApkInstallEnabled = settings.androidApkInstallEnabled,
+                androidAgentDisplayEnabled = settings.androidAgentDisplayEnabled,
                 promptedMcpOptInIds = settings.promptedMcpOptInIds,
                 localRuntimeIdleStopEnabled = settings.localRuntimeIdleStopEnabled,
                 autoArchiveStaleEnabled = settings.autoArchiveStaleEnabled,
@@ -386,6 +391,18 @@ class AppPreferencesRepository(
         mutableState.update { it.copy(claudeUltracode = enabled) }
     }
 
+    /** Remembers [level] as [providerId]'s [modelId] thinking level; null forgets it, back to the model's default. */
+    fun setThinkingLevel(
+        providerId: String,
+        modelId: String,
+        level: String?,
+    ) {
+        val key = ThinkingLevelMemory.key(providerId, modelId)
+        val updated = ThinkingLevelMemory.with(mutableState.value.thinkingLevelsByModel, key, level)
+        settings.thinkingLevelsByModelJson = ThinkingLevelMemory.encode(updated)
+        mutableState.update { it.copy(thinkingLevelsByModel = updated) }
+    }
+
     fun setEstimateAtListPrices(enabled: Boolean) {
         settings.estimateAtListPrices = enabled
         mutableState.update { it.copy(estimateAtListPrices = enabled) }
@@ -518,6 +535,11 @@ class AppPreferencesRepository(
     fun setAndroidApkInstallEnabled(enabled: Boolean) {
         settings.androidApkInstallEnabled = enabled
         mutableState.update { it.copy(androidApkInstallEnabled = enabled) }
+    }
+
+    fun setAndroidAgentDisplayEnabled(enabled: Boolean) {
+        settings.androidAgentDisplayEnabled = enabled
+        mutableState.update { it.copy(androidAgentDisplayEnabled = enabled) }
     }
 
     fun markMcpOptInPrompted(mcpId: String) {

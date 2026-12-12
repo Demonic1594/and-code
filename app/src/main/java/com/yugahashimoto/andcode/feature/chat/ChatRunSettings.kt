@@ -87,9 +87,11 @@ internal class RunSettings(
     val selectedSystemPromptId: String?,
     val ultracodeAvailable: Boolean = false,
     val ultracodeEnabled: Boolean = false,
-    /** A new chat in a git project on this device can start in its own worktree; see [ChatUiState.worktreeAvailable]. */
+    /** A new chat in a git project can start in its own worktree; see [ChatUiState.worktreeAvailable]. */
     val worktreeAvailable: Boolean = false,
     val worktreeEnabled: Boolean = false,
+    /** See [ChatUiState.worktreeOnServer]. */
+    val worktreeOnServer: Boolean = false,
 ) {
     /**
      * True when a run setting beyond the runtime's plain defaults is in effect - a thinking level,
@@ -312,7 +314,14 @@ internal fun RunSettingsSheet(
                 SectionDivider()
                 ToggleRow(
                     label = stringResource(R.string.run_settings_worktree),
-                    description = stringResource(R.string.run_settings_worktree_description),
+                    description =
+                        stringResource(
+                            if (settings.worktreeOnServer) {
+                                R.string.run_settings_worktree_server_description
+                            } else {
+                                R.string.run_settings_worktree_description
+                            },
+                        ),
                     checked = settings.worktreeEnabled,
                     onCheckedChange = actions.onToggleWorktree,
                     testTag = "chat-worktree",

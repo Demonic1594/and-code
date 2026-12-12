@@ -61,6 +61,27 @@ class ChatViewModelQuestionTest {
         }
 
     @Test
+    fun `question answered from the notification removes the chat card`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val resolved = MutableSharedFlow<String>(extraBufferCapacity = 8)
+            val viewModel = ChatViewModel(backend, resolvedQuestionFlow = resolved)
+
+            viewModel.openSession("session-1")
+            advanceUntilIdle()
+            backend.events.emit(OpenCodeEvent.QuestionAsked(request(id = "q-1", sessionId = "session-1")))
+            backend.events.emit(OpenCodeEvent.QuestionAsked(request(id = "q-2", sessionId = "session-1")))
+            advanceUntilIdle()
+            assertEquals(2, viewModel.uiState.value.pendingQuestions.size)
+
+            // No runtime reports an answered question, so the notification's answer arrives here.
+            resolved.emit("q-1")
+            advanceUntilIdle()
+
+            assertEquals(listOf("q-2"), viewModel.uiState.value.pendingQuestions.map { it.request.id })
+        }
+
+    @Test
     fun `single select answer replaces prior selection`() =
         runTest(dispatcher) {
             val backend = FakeBackend()
@@ -612,6 +633,26 @@ class ChatViewModelQuestionTest {
             advanceUntilIdle()
 
             assertTrue(resolved.isEmpty())
+        }
+
+    @Test
+    fun `QuestionReplied drops the matching pending question card and marks it resolved`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val resolved = mutableListOf<String>()
+            val viewModel = ChatViewModel(backend, onQuestionResolved = { resolved += it })
+
+            viewModel.openSession("session-1")
+            advanceUntilIdle()
+            backend.events.emit(OpenCodeEvent.QuestionAsked(request(id = "q-1", sessionId = "session-1")))
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.pendingQuestions.size)
+
+            backend.events.emit(OpenCodeEvent.QuestionReplied(sessionId = "session-1", requestId = "q-1"))
+            advanceUntilIdle()
+
+            assertTrue(viewModel.uiState.value.pendingQuestions.isEmpty())
+            assertEquals(listOf("q-1"), resolved)
         }
 
     private fun request(

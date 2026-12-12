@@ -39,6 +39,8 @@ val viewModelModule =
                 initialCodexFastMode = settings.codexFastMode,
                 onClaudeUltracodeChanged = preferences::setClaudeUltracode,
                 initialClaudeUltracode = settings.claudeUltracode,
+                onThinkingLevelChanged = preferences::setThinkingLevel,
+                initialThinkingLevels = preferences.state.value.thinkingLevelsByModel,
                 initialSendBehavior = preferences.state.value.sendBehavior,
                 isSessionRunning = { id -> id in app.activityRepository.state.value.activeSessionIds },
                 // Kept in step with ui/AndCodeApp.kt: a chat restored from history validates its model
@@ -59,6 +61,8 @@ val viewModelModule =
                 isMeteredNetwork = { isActiveNetworkMetered(app) },
                 videoNotSupportedMessage = androidContext().getString(com.yugahashimoto.andcode.R.string.error_video_not_supported),
                 rewindNothingMessage = androidContext().getString(com.yugahashimoto.andcode.R.string.rewind_nothing),
+                historyLoadTimeoutMessage =
+                    androidContext().getString(com.yugahashimoto.andcode.R.string.chat_history_load_timeout),
                 subagentDefaultTitle = androidContext().getString(com.yugahashimoto.andcode.R.string.subagent_default_type),
                 workspaceAttachmentNoteTemplate =
                     androidContext().getString(
