@@ -241,6 +241,106 @@ class BrowserAgentToolsTest {
         )
     }
 
+    @Test
+    fun `the page agent keeps the requests for browser_network, hiding secrets in their detail`() {
+        val output =
+            runPageAgent(
+                """
+                const page = newPage(true);
+                const body = '{"user":"ann","password":"hunter2","jwt":"eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK"}';
+                page.fetch('/api/login?token=abc&page=2', { method: 'POST', headers: { Authorization: 'Bearer x', 'X-Trace': 't1' }, body })
+                  .then(() => {
+                    page.navigator.sendBeacon('/log', 'a=1');
+                    page.navigator.sendBeacon('/toolarge', 'x');
+                    const list = JSON.parse(page.__andcodeDT.agentNetwork(0, null, {}));
+                    console.log(list.entries.map((e) => [e.id, e.kind, e.method, e.url, e.state, e.status ?? '-'].join(' ')).join('\n'));
+                    console.log(JSON.parse(page.__andcodeDT.agentNetwork(0, list.doc, { failed: true })).entries.map((e) => e.id).join(','));
+                    console.log(JSON.parse(page.__andcodeDT.agentNetwork(1, list.doc, { kinds: ['beacon'], filter: 'LOG' })).entries.map((e) => e.id).join(','));
+                    console.log('secret:' + JSON.parse(page.__andcodeDT.agentNetwork(0, list.doc, { filter: 'abc' })).entries.length);
+                    const one = JSON.parse(page.__andcodeDT.agentRequest(1, list.doc));
+                    console.log(one.url);
+                    console.log(JSON.stringify(one.reqHeaders));
+                    console.log(one.reqBody);
+                    console.log(page.__andcodeDT.agentRequest(1, 'olddoc'));
+                    console.log(JSON.parse(page.__andcodeDT.agentRequest(99, list.doc)).gone);
+                  });
+                """.trimIndent(),
+            )
+
+        assertEquals(
+            listOf(
+                "1 fetch POST http://127.0.0.1:5173/api/login?token=…&page=… done 404",
+                "2 beacon POST http://127.0.0.1:5173/log done 0",
+                "3 beacon POST http://127.0.0.1:5173/toolarge failed -",
+                "1,3",
+                "2",
+                "secret:0",
+                "http://127.0.0.1:5173/api/login?token=…&page=2",
+                "[[\"Authorization\",\"[hidden]\"],[\"X-Trace\",\"t1\"]]",
+                "{\"user\":\"ann\",\"password\":\"[hidden]\",\"jwt\":\"[token hidden]\"}",
+                "{\"gone\":\"page\"}",
+                "dropped",
+            ),
+            output.lines(),
+        )
+    }
+
+    @Test
+    fun `agentInspect treats elements scrolled above the viewport as shown, not outside the page`() {
+        val output =
+            runPageAgent(
+                """
+                const page = newPage(true);
+                page.innerWidth = 412;
+                page.innerHeight = 915;
+                page.scrollX = 0;
+                page.scrollY = 500;
+                page.document.documentElement = { scrollWidth: 412 };
+                page.document.styleSheets = [];
+                function makeNode(tag, id, rect, position) {
+                  return {
+                    nodeType: 1, tagName: tag.toUpperCase(), id, isConnected: true, hidden: false,
+                    parentElement: null, attributes: [], children: [], textContent: id,
+                    getAttribute: () => null,
+                    getBoundingClientRect: () => rect,
+                    _style: {
+                      display: 'block', visibility: 'visible', opacity: '1', position,
+                      getPropertyValue: (n) => (n === 'position' ? position : ''),
+                    },
+                  };
+                }
+                const header = makeNode(
+                  'header', 'top', { left: 0, top: -480, right: 412, bottom: -420, width: 412, height: 60 }, 'static',
+                );
+                const offLeft = makeNode(
+                  'div', 'off', { left: -300, top: 10, right: -100, bottom: 50, width: 200, height: 40 }, 'static',
+                );
+                const offFixed = makeNode(
+                  'div', 'bar', { left: 0, top: -80, right: 412, bottom: -20, width: 412, height: 60 }, 'fixed',
+                );
+                page.getComputedStyle = (n) => n._style;
+                page.document.querySelectorAll = (sel) => {
+                  if (sel === '#top') return [header];
+                  if (sel === '#off') return [offLeft];
+                  if (sel === '#bar') return [offFixed];
+                  return [];
+                };
+                console.log('top:' + JSON.parse(page.__andcodeDT.agentInspect({ selector: '#top', rules: false })).hidden);
+                console.log('off:' + JSON.parse(page.__andcodeDT.agentInspect({ selector: '#off', rules: false })).hidden);
+                console.log('bar:' + JSON.parse(page.__andcodeDT.agentInspect({ selector: '#bar', rules: false })).hidden);
+                """.trimIndent(),
+            )
+
+        assertEquals(
+            listOf(
+                "top:",
+                "off:it is placed outside the page (left -300, top 510)",
+                "bar:it is placed outside the page (left 0, top -80)",
+            ),
+            output.lines(),
+        )
+    }
+
     /** Runs [body] under node with the page agent loaded into stubbed pages made by `newPage(withBridge)`. */
     private fun runPageAgent(body: String): String {
         val nodeStarts = runCatching { ProcessBuilder("node", "--version").start().waitFor(30, TimeUnit.SECONDS) }.getOrDefault(false)
@@ -267,6 +367,7 @@ class BrowserAgentToolsTest {
                         setTimeout: () => 0, Date, JSON, Math, String, Number, Array, Object, Error, Promise, Map, Set, RegExp, URL,
                         addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
                         Request: function () {},
+                        navigator: { sendBeacon: (url) => !String(url).includes('toolarge') },
                         abortNext: false,
                       };
                       page.fetch = (url) => {
