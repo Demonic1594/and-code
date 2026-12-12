@@ -344,6 +344,40 @@ class ShadowSnapshotsTest {
         }
 
     @Test
+    fun `a prune keeps a commit the checkpoint server has written but not yet named`() =
+        runBlocking {
+            assumeTrue("git is needed for these tests", gitAvailable())
+            val workspace = temp.newFolder("checkpoint-race")
+            val root = temp.newFolder("checkpoint-race-snapshots")
+            val gitDir = ShadowSnapshots.gitDir(root.path, workspace.path)
+            val git = ShadowSnapshots.git(root.path, workspace.path)
+            // Enough snapshots for the next one to prune, as in the test above.
+            val snapshots = ShadowSnapshots(shell(), Dispatchers.Unconfined, root = root.path, keep = 2, pruneSlack = 1, pruneEvery = 1)
+            repeat(3) { n ->
+                File(workspace, "a.txt").writeText("v$n\n")
+                assertNotNull(snapshots.snapshot(workspace.path))
+            }
+
+            // The guest's `andcode-checkpoint-mcp.py` between two of its steps: it has staged the folder
+            // and written a commit, and names it with a ref only afterwards. Nothing reaches the commit yet.
+            val staged = shell()("$git add -A -- ':/' && $git write-tree", 10, 4_000)
+            assertEquals(0, staged.exitCode)
+            val checkpoint =
+                shell()("$git commit-tree ${staged.output.trim()} -m 'checkpoint: before the refactor'", 10, 4_000).output.trim()
+            assertEquals(40, checkpoint.length)
+
+            // The app prunes here, from another chat of the same folder.
+            File(workspace, "a.txt").writeText("v4\n")
+            assertNotNull(snapshots.snapshot(workspace.path))
+
+            // The server's next step. With the object gone, the ref could not be created or resolved.
+            val named = shell()("$git update-ref refs/checkpoints/1-$checkpoint $checkpoint", 10, 4_000)
+            assertEquals(named.output, 0, named.exitCode)
+            val listed = shell()("$git for-each-ref --format='%(objectname)' refs/checkpoints", 10, 4_000).output.trim()
+            assertEquals(checkpoint, listed)
+        }
+
+    @Test
     fun `a history from before snapshots stood alone keeps its newest commits as snapshots`() =
         runBlocking {
             assumeTrue("git is needed for these tests", gitAvailable())
