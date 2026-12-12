@@ -283,7 +283,7 @@ internal class AgentChatRuns(
         if (end is TurnEnd.Failed) {
             result.put("status", "failed").put("error", end.message ?: "the chat's turn failed")
         }
-        return result.put("reply", chats.readMessagesOrNull(target, ref.session.id)?.let(::latestReplyJson) ?: JSONObject.NULL)
+        return result.put("reply", chats.readMessagesOrNull(target, ref.session.id)?.let { latestReplyJson(it) } ?: JSONObject.NULL)
     }
 
     fun resultOf(ref: RuntimeSessionRef): JSONObject = JSONObject().put("runtimeId", ref.runtimeId).put("sessionId", ref.session.id)
@@ -313,5 +313,5 @@ internal class AgentChatRuns(
     suspend fun latestReply(
         target: RuntimeTarget,
         sessionId: String,
-    ): JSONObject? = chats.readMessagesOrNull(target, sessionId)?.let(::latestReplyJson)
+    ): JSONObject? = chats.readMessagesOrNull(target, sessionId)?.let { latestReplyJson(it) }
 }

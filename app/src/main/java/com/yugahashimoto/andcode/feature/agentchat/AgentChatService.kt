@@ -29,7 +29,7 @@ import org.json.JSONObject
  * thing that lets a caller fetch a reply without an allow to read the chat is the ticket the app
  * itself handed out for the message the user approved.
  */
-class AgentChatService(
+class AgentChatService internal constructor(
     registry: RuntimeRegistry,
     private val catalog: AgentChatCatalog,
     activity: AgentChatActivity,
@@ -326,7 +326,7 @@ class AgentChatService(
         }
 
     private fun fromLabel(sender: AgentChatSender): String =
-        sender.ref?.let { card.from(card.chatLabel(agentNameOf(sender), titleOf(sender))) } ?: card.fromUnknown
+        sender.ref?.let { card.from(card.chatLabel(agentText.agentName(it.agent), chats.chatTitle(it))) } ?: card.fromUnknown
 
     private fun agentNameOf(sender: AgentChatSender): String? = sender.ref?.let { agentText.agentName(it.agent) }
 
