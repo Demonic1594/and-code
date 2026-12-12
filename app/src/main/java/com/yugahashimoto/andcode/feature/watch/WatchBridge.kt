@@ -191,6 +191,9 @@ class WatchBridge(
                 session = session,
                 maxFixes = optionalLong(args, "maxFixes")?.toInt() ?: AutopilotLoop.DEFAULT_MAX_FIXES,
                 hours = optionalLong(args, "timeoutHours")?.toInt() ?: AutopilotLoop.DEFAULT_HOURS,
+                // As for a watch made by watch_create: without a token GitHub allows 60 requests an
+                // hour, and one every 30 s would spend that in half an hour and then be held back.
+                pollIntervalMillis = interval(WatchKind.GITHUB_PR, !githubConnected(), null),
             )
         onChanged()
         val data = AutopilotLoop.reply(run)
@@ -403,7 +406,8 @@ class WatchBridge(
 
     companion object {
         const val BRIDGE_RELATIVE_PATH = ".and-code/watch-bridge"
-        private const val UNAUTHENTICATED_NOTE = "GitHub is not connected in AndCode's settings, so only public repositories can be checked"
+        private const val UNAUTHENTICATED_NOTE =
+            "GitHub is not connected in AndCode's settings, so only public repositories can be checked, and less often"
         private const val PENDING = "$BRIDGE_RELATIVE_PATH/pending"
         private const val RESPONSES = "$BRIDGE_RELATIVE_PATH/responses"
         private const val MAX_REQUEST_BYTES = 256L * 1024

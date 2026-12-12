@@ -44,6 +44,8 @@ class AutopilotLoop(
         session: WatchSession,
         maxFixes: Int = DEFAULT_MAX_FIXES,
         hours: Int = DEFAULT_HOURS,
+        // How often the run's own watch polls GitHub. The caller widens it when no token is connected.
+        pollIntervalMillis: Long = WatchBridge.DEFAULT_NETWORK_INTERVAL_MILLIS,
     ): AutopilotRun {
         require(maxFixes in 0..MAX_FIXES) { "maxFixes must be between 0 and $MAX_FIXES" }
         require(hours in 1..MAX_HOURS) { "hours must be between 1 and $MAX_HOURS" }
@@ -297,7 +299,7 @@ class AutopilotLoop(
             label = "Autopilot: ${run.label}",
             createdAtMillis = now,
             expiresAtMillis = minOf(now + CHECKS_TIMEOUT_MILLIS, maxOf(run.deadlineMillis, now + MIN_WATCH_MILLIS)),
-            intervalMillis = WatchBridge.DEFAULT_NETWORK_INTERVAL_MILLIS,
+            intervalMillis = pollIntervalMillis,
             // The run tells the user and the chat itself, only when it matters.
             notify = false,
             wake = false,

@@ -99,6 +99,7 @@ class WatchBridgeTest {
         assertEquals(3, run.getInt("maxFixes"))
         assertEquals(1, changed)
         assertEquals("the run's checks watch is quiet", false, store.all().single().notify)
+        assertEquals(WatchBridge.DEFAULT_NETWORK_INTERVAL_MILLIS, store.all().single().intervalMillis)
 
         val runId = run.getString("runId")
         assertFalse(call("autopilotReport", "runId" to runId, "status" to "blocked").getBoolean("ok"))
@@ -145,6 +146,16 @@ class WatchBridgeTest {
         val pr = create("kind" to "github_pr", "repo" to "o/r", "number" to 1, "intervalSeconds" to 15).getJSONObject("data")
         assertEquals(120, pr.getJSONObject("watch").getInt("intervalSeconds"))
         assertTrue(pr.getJSONArray("notes").getString(0).contains("GitHub is not connected"))
+    }
+
+    @Test
+    fun `an autopilot run without a GitHub token polls less often, like a watch`() {
+        githubConnected = false
+        val started =
+            call("autopilotStart", "repo" to "octo/app", "number" to 9, "claimedSessionId" to "ses_1").getJSONObject("data")
+
+        assertEquals(WatchBridge.MIN_UNAUTHENTICATED_INTERVAL_MILLIS, store.all().single().intervalMillis)
+        assertTrue(started.getJSONArray("notes").getString(0).contains("GitHub is not connected"))
     }
 
     @Test

@@ -279,7 +279,7 @@ TOOLS = [
             "properties": {
                 "runId": {"type": "string"},
                 "status": {"type": "string", "enum": ["pushed", "rerun", "blocked", "stop"]},
-                "note": {"type": "string", "description": "Required with blocked; shown to the user."},
+                "note": {"type": "string", "description": "Required with blocked. Kept on the run for autopilot_status; tell the user the reason in the chat too."},
             },
             "required": ["runId", "status"],
         },
