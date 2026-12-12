@@ -48,6 +48,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 
@@ -77,7 +78,7 @@ class _Server:
 class Change:
     """One file's content before and after (None for a file that does not exist on that side)."""
 
-    __slots__ = ("after", "before", "notes", "path", "stamp")
+    __slots__ = ("after", "before", "mode", "notes", "path", "stamp")
 
     def __init__(self, path, before, stamp):
         self.path = Path(path)
@@ -85,6 +86,9 @@ class Change:
         self.after = before
         self.stamp = stamp
         self.notes = []
+        # The permissions the patch names for a file it creates ("new file mode 100755"); None leaves
+        # an existing file's own mode in place and lets a new one be private.
+        self.mode = None
 
 
 def _stamp(path):
@@ -114,7 +118,7 @@ def _load(path):
         raise S.ToolError(f"{S._show(path)} is not UTF-8 text; it is left alone") from exc
 
 
-def _write_atomic(path, text, mode_from=None):
+def _write_atomic(path, text, mode_from=None, mode=None):
     # Through a symlink to the file it names: replacing the link itself would leave its target as it was
     # (CLAUDE.md -> AGENTS.md would turn into a copy).
     path = Path(os.path.realpath(path))
@@ -123,7 +127,9 @@ def _write_atomic(path, text, mode_from=None):
     try:
         with os.fdopen(handle, "wb") as out:
             out.write(text.encode("utf-8"))
-        if mode_from is not None and mode_from.exists():
+        if mode is not None:
+            os.chmod(temp, mode)
+        elif mode_from is not None and mode_from.exists():
             shutil.copymode(mode_from, temp)
         os.replace(temp, path)
     except BaseException:
@@ -191,7 +197,9 @@ def _writable_problem(change):
 
 def _commit(changes):
     """Writes every change, or none: a file changed since it was read stops it, and a failed write rolls back."""
-    changes = [c for c in changes if c.after != c.before]
+    # A file whose content is the same is still written when it is created, deleted or given a mode:
+    # a rename that changed no line is only that.
+    changes = [c for c in changes if c.after != c.before or c.mode is not None]
     for change in changes:
         _check_writable(change)
     for change in changes:
@@ -203,7 +211,7 @@ def _commit(changes):
             if change.after is None:
                 os.unlink(change.path)
             else:
-                _write_atomic(change.path, change.after, change.path)
+                _write_atomic(change.path, change.after, change.path, change.mode)
             done.append(change)
     except OSError as exc:
         failed = []
@@ -537,6 +545,10 @@ def parse_patch(text):
     """[{old, new, hunks: [{line, before: [...], after: [...]}]}] from a unified diff."""
     text = re.sub(r"^```[\w-]*\n|\n```\s*$", "", text.strip("\n")) + "\n"
     files = []
+    # The last `diff --git a/x b/y` line and the metadata lines that followed it.
+    header = None
+    meta = {}
+    # Whether the header being read has produced an entry of its own (a ---/+++ block).
     current = None
     # At "\n" only: a line of the patch that holds a form feed or \u2028 is still one line. The newline
     # added above ends the last line and is not a line of its own.
@@ -546,8 +558,28 @@ def parse_patch(text):
     i = 0
     while i < len(lines):
         line = lines[i]
+        if line.startswith("diff "):
+            # "diff --git a/<old> b/<new>": what follows can be only a rename, with no hunks at all.
+            _add_pure_rename(files, header, meta, current)
+            header = _diff_header(line)
+            meta = {}
+            current = None
+            i += 1
+            continue
+        if line.startswith("rename from "):
+            meta["rename_from"] = line[len("rename from ") :].strip()
+            i += 1
+            continue
+        if line.startswith("rename to "):
+            meta["rename_to"] = line[len("rename to ") :].strip()
+            i += 1
+            continue
+        if line.startswith("new file mode "):
+            meta["mode"] = int(line[len("new file mode ") :].strip(), 8) & 0o777
+            i += 1
+            continue
         if line.startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ "):
-            current = {"old": _patch_path(line[4:]), "new": _patch_path(lines[i + 1][4:]), "hunks": []}
+            current = {"old": _patch_path(line[4:]), "new": _patch_path(lines[i + 1][4:]), "hunks": [], "mode": meta.get("mode")}
             files.append(current)
             i += 2
             continue
@@ -591,9 +623,39 @@ def parse_patch(text):
                 i += 1
             continue
         i += 1
+    _add_pure_rename(files, header, meta, current)
     if not files:
         raise S.ToolError("no file headers found; the patch needs '--- a/path' and '+++ b/path' lines before its hunks")
     return files
+
+
+_DIFF_HEADER = re.compile(r'^diff \S+ "(?P<qo>[^"]+)" "(?P<qn>[^"]+)"$|^diff \S+ (?P<old>\S+) (?P<new>\S+)$')
+
+
+def _diff_header(line):
+    """(old, new) as a `diff --git a/old b/new` line names them, or None when it can't be read."""
+    match = _DIFF_HEADER.match(line.strip())
+    if not match:
+        return None
+    if match.group("qo") is not None:
+        return match.group("qo"), match.group("qn")
+    return match.group("old"), match.group("new")
+
+
+def _add_pure_rename(files,
+                    header,
+                    meta,
+                    current):
+    """A rename that changed no line has no hunks, so no ---/+++ lines either: git writes only its
+    header and `rename from` / `rename to`. Without an entry it was dropped without a word. A rename
+    that did change lines has a ---/+++ block, which is its entry: [current] is then that entry."""
+    if current is not None or "rename_from" not in meta or "rename_to" not in meta:
+        return
+    old, new = meta["rename_from"], meta["rename_to"]
+    if header and header[1].endswith(new) and header[0].endswith(old):
+        # Keep the a/ and b/ prefixes the other entries carry, so all are stripped alike.
+        old, new = header
+    files.append({"old": old, "new": new, "hunks": [], "mode": meta.get("mode"), "rename": True})
 
 
 def _strip_prefix(name, strip):
@@ -685,22 +747,20 @@ def _apply_hunks(change, hunks):
             at += 1
         lines[start:at] = block
         offset += len(block) - (at - start)
-    # Put back exactly what was split: nothing outside the replaced lines changes.
-    result = "\n".join(lines)
-    # "\ No newline at end of file" marks a last line that carries no newline. The flags only say
-    # whether the marker was written after a "-" or a "+" line, so they mean something only for a
-    # hunk that reaches the end of the file; every other file keeps the ending it had.
-    # After _split_keep a file that ends with "\n" ends with an empty element, and that element is
-    # the final newline. "\ No newline at end of file" after a "+" line (eof_after) means the new
-    # last line has none, so the element goes; after a "-" line only (eof_before) the old last line
-    # had none and the new one does, so one is added with the file's line ending. Only a hunk that
-    # reached the end of the file can change this; every other file keeps what it had.
-    if hunk["eof_after"] and lines and lines[-1] == "":
-        lines.pop()
-        # In a file with CRLF lines the "\r" is half of the line ending, so a last line without one has none.
-        lines[-1] = lines[-1].rstrip("\r")
-    elif hunk["eof_before"] and not hunk["eof_after"] and at >= len(lines) - 1 and lines and lines[-1] != "":
-        lines[-1] = lines[-1] + newline
+        if number < len(hunks):
+            continue
+        # "\ No newline at end of file" says the hunk's last line carries no newline. The flags only
+        # say which kind of line the marker followed, so they mean something for the last hunk alone,
+        # and only when it reached the end of the file; every other file keeps the ending it had.
+        # After _split_keep a file ending with "\n" has an empty last element, which is that newline.
+        if hunk["eof_after"] and lines and lines[-1] == "":
+            lines.pop()
+            # In a file with CRLF lines the "\r" is half of the line ending, so a last line without one has none.
+            lines[-1] = lines[-1].rstrip("\r")
+        elif hunk["eof_before"] and not hunk["eof_after"] and at >= len(lines) - 1 and lines and lines[-1] != "":
+            lines[-1] = lines[-1] + newline
+    # Put back exactly what was split: nothing outside the replaced lines changes. An entry with no
+    # hunk (a rename that changed no line) leaves the file as it is.
     change.after = "\n".join(lines)
 
 
@@ -741,6 +801,7 @@ def tool_apply_patch(args):
             if change.after is not None:
                 raise S.ToolError(f"{_label(source)} already exists; the patch creates it")
             change.after = ""
+            change.mode = entry.get("mode")
             _apply_hunks(change, entry["hunks"])
             change.notes.append("new file")
             continue
@@ -759,6 +820,8 @@ def tool_apply_patch(args):
                 raise S.ToolError(f"{_label(dest)} already exists; the patch renames {_label(source)} to it")
             moved = Change(dest, None, None)
             moved.after = change.after
+            # The file keeps the permissions it had: a script stays runnable, a private key stays private.
+            moved.mode = change.mode if change.before is None else stat.S_IMODE(os.stat(change.path).st_mode)
             moved.notes.append(f"renamed from {_label(source)}")
             change.after = None
             changes[str(dest)] = moved
