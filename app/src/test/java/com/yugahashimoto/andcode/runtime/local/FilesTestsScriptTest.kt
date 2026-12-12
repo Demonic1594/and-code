@@ -177,10 +177,10 @@ class FilesTestsScriptTest {
         assertTrue(replies[0], replies[0].startsWith("Still running after"))
         val pid = pidFile.readText().trim().toLong()
         val deadline = System.currentTimeMillis() + 15_000
-        while (ProcessHandle.of(pid).map { it.isAlive }.orElse(false) && System.currentTimeMillis() < deadline) {
+        while (alive(pid) && System.currentTimeMillis() < deadline) {
             Thread.sleep(100)
         }
-        assertFalse("the test run outlived the server", ProcessHandle.of(pid).map { it.isAlive }.orElse(false))
+        assertFalse("the test run outlived the server", alive(pid))
     }
 
     @Test
@@ -278,6 +278,12 @@ class FilesTestsScriptTest {
         assertTrue(result, result.contains("test_calc.test_add — tests/test_calc.py:5"))
         assertTrue(result, result.contains("test_sums.test_total — tests/test_sums.py:5"))
         assertFalse(result, result.contains("test_unrelated"))
+    }
+
+    /** Whether [pid] is a live process (not a zombie); unit tests compile against android.jar, which has no ProcessHandle. */
+    private fun alive(pid: Long): Boolean {
+        val stat = File("/proc/$pid/stat")
+        return stat.exists() && !runCatching { stat.readText() }.getOrDefault("").substringAfterLast(')').trimStart().startsWith("Z")
     }
 
     private fun write(
