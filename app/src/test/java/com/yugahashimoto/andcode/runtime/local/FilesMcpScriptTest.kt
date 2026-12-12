@@ -425,7 +425,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `the server lists its tools, read-only but for files_lint, the test runner and the editors, and reports bad calls as tool errors`() {
+    fun `the server lists its tools, read-only but for files_lint, tests and editors, and reports bad calls as tool errors`() {
         val replies =
             serve(
                 """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""",
