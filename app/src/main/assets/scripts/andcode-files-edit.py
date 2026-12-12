@@ -532,7 +532,11 @@ def parse_patch(text):
     text = re.sub(r"^```[\w-]*\n|\n```\s*$", "", text.strip("\n")) + "\n"
     files = []
     current = None
-    lines = text.splitlines()
+    # At "\n" only: a line of the patch that holds a form feed or \u2028 is still one line. The newline
+    # added above ends the last line and is not a line of its own.
+    lines = [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+    if lines and lines[-1] == "":
+        lines.pop()
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -547,7 +551,7 @@ def parse_patch(text):
         if match:
             if current is None:
                 raise S.ToolError(f"hunk before any ---/+++ file header: {line}")
-            hunk = {"line": int(match.group(1)), "before": [], "after": [], "eof_before": False, "eof_after": False}
+            hunk = {"line": int(match.group(1)), "before": [], "after": [], "lines": [], "eof_before": False, "eof_after": False}
             current["hunks"].append(hunk)
             i += 1
             last = None
@@ -573,6 +577,10 @@ def parse_patch(text):
                     hunk["after"].append(rest)
                 else:
                     break
+                # The hunk in the order the patch gives it: (" ", "-" or "+", text). A context line
+                # stands for a line of the file, which keeps its own line ending; the patch shows
+                # every line without one, so the file's lines can't be rebuilt from the two lists.
+                hunk["lines"].append((tag, rest))
                 last = tag
                 i += 1
             continue
@@ -616,11 +624,22 @@ def _find_hunk(lines, before, hint):
     return None, None
 
 
+def _ending_of(line):
+    """The line ending [line] of a file ends with, as it is held after _split_keep: "\r" or nothing."""
+    return "\r" if line.endswith("\r") else ""
+
+
+def _split_keep(text):
+    """The lines of [text] split at "\n" only. Each keeps a trailing "\r", and whatever else the file holds
+    between two newlines stays as it is: str.splitlines() would also cut at \r, \f, \v, \x85, \u2028 and
+    \u2029, and joining again with one newline would silently rewrite the whole file."""
+    return text.split("\n")
+
+
 def _apply_hunks(change, hunks):
     text = change.after or ""
     newline = "\r\n" if "\r\n" in text else "\n"
-    ends_with_newline = text.endswith("\n") or not text
-    lines = text.splitlines()
+    lines = _split_keep(text)
     offset = 0
     for number, hunk in enumerate(hunks, start=1):
         hint = hunk["line"] - 1 + offset
@@ -634,17 +653,49 @@ def _apply_hunks(change, hunks):
             change.notes.append(f"hunk {number} placed {how} at line {start + 1}")
         elif start != max(hunk["line"] - 1 + offset, 0) and hunk["before"]:
             change.notes.append(f"hunk {number} found at line {start + 1}, not {hunk['line']}")
-        lines[start : start + len(hunk["before"])] = hunk["after"]
-        offset += len(hunk["after"]) - len(hunk["before"])
-        if start + len(hunk["after"]) >= len(lines):
-            if hunk["eof_after"]:
-                ends_with_newline = False
-            elif hunk["eof_before"]:
-                ends_with_newline = True
-    result = newline.join(lines)
-    if lines and ends_with_newline:
-        result += newline
-    change.after = result
+        # One walk through the hunk as the patch gives it, with `at` on the file line each hunk line
+        # is about. A context line is that file line, kept exactly as it was: the patch shows it
+        # without its line ending, so it can't be written back from the patch. A "-" line is dropped.
+        # A "+" line is new text and takes the ending of the file line it stands for (the next one
+        # the hunk consumes, or the last one it replaced at the end of the hunk), so an edit in a
+        # CRLF file leaves no LF lines inside it.
+        at = start
+        block = []
+        replaced = None
+        for tag, text in hunk["lines"]:
+            if tag == "+":
+                # The ending of the file line this one stands in for: the "-" line just before it
+                # when it replaces one, otherwise the next line the hunk consumes, otherwise the
+                # last line before it.
+                stands_for = replaced if replaced is not None else lines[at] if at < len(lines) else lines[at - 1]
+                block.append(text + _ending_of(stands_for))
+                replaced = None
+                continue
+            if tag == " ":
+                block.append(lines[at])
+                replaced = None
+            else:
+                replaced = lines[at]
+            at += 1
+        lines[start:at] = block
+        offset += len(block) - (at - start)
+    # Put back exactly what was split: nothing outside the replaced lines changes.
+    result = "\n".join(lines)
+    # "\ No newline at end of file" marks a last line that carries no newline. The flags only say
+    # whether the marker was written after a "-" or a "+" line, so they mean something only for a
+    # hunk that reaches the end of the file; every other file keeps the ending it had.
+    # After _split_keep a file that ends with "\n" ends with an empty element, and that element is
+    # the final newline. "\ No newline at end of file" after a "+" line (eof_after) means the new
+    # last line has none, so the element goes; after a "-" line only (eof_before) the old last line
+    # had none and the new one does, so one is added with the file's line ending. Only a hunk that
+    # reached the end of the file can change this; every other file keeps what it had.
+    if hunk["eof_after"] and lines and lines[-1] == "":
+        lines.pop()
+        # In a file with CRLF lines the "\r" is half of the line ending, so a last line without one has none.
+        lines[-1] = lines[-1].rstrip("\r")
+    elif hunk["eof_before"] and not hunk["eof_after"] and at >= len(lines) - 1 and lines and lines[-1] != "":
+        lines[-1] = lines[-1] + newline
+    change.after = "\n".join(lines)
 
 
 def tool_apply_patch(args):
