@@ -52,7 +52,7 @@ internal class AgentChatApprovals(
     /**
      * Asks the user, then runs [run] once the answer is allow. [card] is what the chat, the inbox
      * and the notification show, once its id is known. A request identical to one still waiting is
-     * shown once, however often the agent repeats it.
+     * shown once, however often and however close together the agent repeats it.
      */
     suspend fun approved(
         action: AgentChatAction,
@@ -69,9 +69,16 @@ internal class AgentChatApprovals(
                 AgentChatAction.SEND -> AgentChatGrant.SEND
                 AgentChatAction.CREATE -> null
             }
+        val cooldown = cooldownOf(action, anchor, chat)
+        var fresh: Approval? = null
+        // Found or made under one hold of the lock: two identical requests arriving together get one card.
         val approval =
-            synchronized(lock) { approvals.values.firstOrNull { it.dedupe == dedupe && it.settledAt == null } }
-                ?: openApproval(dedupe, grant, chat, anchor, card, cooldownOf(action, anchor, chat), run)
+            synchronized(lock) {
+                approvals.values.firstOrNull { it.dedupe == dedupe && it.settledAt == null }
+                    ?: newApprovalLocked(dedupe, grant, chat, cooldown).also { fresh = it }
+            }
+        // Outside the lock: this suspends, and only the request that made the approval does it.
+        fresh?.let { start(it, anchor, card, cooldown, run) }
         return withTimeoutOrNull(deadline.remainingMillis()) { approval.settled.await() } ?: pendingResult(approval)
     }
 
@@ -94,38 +101,44 @@ internal class AgentChatApprovals(
         return result.put("approvalId", approval.id)
     }
 
-    private suspend fun openApproval(
+    /** Makes and files the approval; refuses when the user just said no to this, or too much is already waiting. */
+    private fun newApprovalLocked(
         dedupe: String,
         grant: AgentChatGrant?,
         chat: RuntimeSessionRef?,
-        anchor: AgentChatAnchor,
-        card: (approvalId: String) -> PermissionRequest,
         cooldown: String,
-        run: suspend () -> JSONObject,
     ): Approval {
         val time = timing.now()
-        synchronized(lock) {
-            pruneLocked(time)
-            refusedUntil[cooldown]?.let { until ->
-                if (until > time) throw AgentChatRefused(REFUSED_AGAIN_HINT)
-                refusedUntil -= cooldown
-            }
-            val waiting = approvals.values.count { it.settledAt == null }
-            if (waiting >= AgentChatLimits.MAX_PENDING_APPROVALS) {
-                throw AgentChatRefused("$waiting requests are already waiting for the user; wait for an answer before asking again.")
-            }
+        pruneLocked(time)
+        refusedUntil[cooldown]?.let { until ->
+            if (until > time) throw AgentChatRefused(REFUSED_AGAIN_HINT)
+            refusedUntil -= cooldown
         }
-        val id = AppApprovals.ID_PREFIX + UUID.randomUUID().toString()
+        val waiting = approvals.values.count { it.settledAt == null }
+        if (waiting >= AgentChatLimits.MAX_PENDING_APPROVALS) {
+            throw AgentChatRefused("$waiting requests are already waiting for the user; wait for an answer before asking again.")
+        }
         val approval =
             Approval(
-                id = id,
+                id = AppApprovals.ID_PREFIX + UUID.randomUUID().toString(),
                 dedupe = dedupe,
                 grant = grant,
                 grantTo = chat?.let { it.runtimeId to it.session.id },
                 createdAt = time,
             )
-        synchronized(lock) { approvals[id] = approval }
-        activity.raisePermission(card(id), anchor.title, anchor.runtimeId)
+        approvals[approval.id] = approval
+        return approval
+    }
+
+    /** Shows it to the user and watches for the answer, then runs the call and takes the card back. */
+    private fun start(
+        approval: Approval,
+        anchor: AgentChatAnchor,
+        card: (approvalId: String) -> PermissionRequest,
+        cooldown: String,
+        run: suspend () -> JSONObject,
+    ) {
+        activity.raisePermission(card(approval.id), anchor.title, anchor.runtimeId)
         scope.launch {
             val result =
                 when (val answer = withTimeoutOrNull(timing.approvalTtlMillis) { approval.answer.await() }) {
@@ -149,7 +162,6 @@ internal class AgentChatApprovals(
             approval.settled.complete(result)
             activity.resolvePermission(approval.id)
         }
-        return approval
     }
 
     /** The action, with a refusal of the agent turned into a result so it is told rather than left waiting. */

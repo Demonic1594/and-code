@@ -1069,7 +1069,7 @@ class AndCodeApplication : Application() {
                 scope = applicationScope,
             )
         applicationScope.launch {
-            AgentChatBridge(File(runtimeDirectory, "workspace"), agentChat::handle).run(scheduleBridgeActive)
+            AgentChatBridge(File(runtimeDirectory, "workspace"), agentChat::handle, applicationScope).run(scheduleBridgeActive)
         }
         observeForegroundForRuntimeRestart()
         scheduleDeferredInitialization()

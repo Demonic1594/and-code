@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.runtime.local
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -17,11 +18,17 @@ class AgentChatToolsTest {
             ),
             AgentChatTools.CLAUDE_TOOL_NAMES,
         )
+        assertEquals(AgentChatTools.READ_ONLY.map { "mcp__and-code-sessions__$it" }, AgentChatTools.CLAUDE_READ_ONLY_TOOL_NAMES)
         // Not because they are harmless: the app asks for each chat itself, with more on the card
         // than Claude Code's own prompt would show.
-        ClaudePermissionMode.entries.forEach { mode ->
+        ClaudePermissionMode.entries.filter { it != ClaudePermissionMode.PLAN }.forEach { mode ->
             assertTrue(mode.name, mode.sessionAllowedTools.containsAll(AgentChatTools.CLAUDE_TOOL_NAMES))
         }
+        // A session that only plans does not start a turn in another chat.
+        val plan = ClaudePermissionMode.PLAN.sessionAllowedTools
+        assertTrue(plan.containsAll(AgentChatTools.CLAUDE_READ_ONLY_TOOL_NAMES))
+        assertFalse(plan.contains("mcp__and-code-sessions__session_send"))
+        assertFalse(plan.contains("mcp__and-code-sessions__session_create"))
     }
 
     @Test

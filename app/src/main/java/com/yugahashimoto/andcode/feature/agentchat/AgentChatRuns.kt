@@ -61,17 +61,22 @@ internal class AgentChatRuns(
     private val scope: CoroutineScope,
 ) {
     /**
-     * Puts [text] into [ref]'s chat and, when asked, waits for the turn it starts. The message goes
-     * out with the agent and model the chat last used ([carrySettings]), as a reply from the
-     * notification shade does; a chat that has just been made has none to carry.
+     * Puts [text] into [ref]'s chat, from [sender]'s, and, when asked, waits for the turn it
+     * starts. The message goes out with the agent and model the chat last used ([carrySettings]),
+     * as a reply from the notification shade does; a chat that has just been made has none to carry.
+     *
+     * When the caller is still on the line ([callDeadline]) the wait for the reply is cut to what is
+     * left of its call, so the agent hears `running` from the app, not a timeout from the guest.
      */
     suspend fun deliver(
         target: RuntimeTarget,
         ref: RuntimeSessionRef,
+        sender: AgentChatSender,
         text: String,
         carrySettings: Boolean,
         waitForReply: Boolean,
         replyTimeoutMillis: Long,
+        callDeadline: AgentChatDeadline?,
     ): JSONObject {
         // It may have started a turn while the user thought about the approval.
         chats.ensureIdle(target, ref)
@@ -80,7 +85,6 @@ internal class AgentChatRuns(
             attempted("the chat's last settings could not be read, so nothing was sent") {
                 if (carrySettings) followUpPrompt(target, ref.session.id, text) else PromptRequest(text = text)
             }
-        chats.noteDelivered(ref.session.id)
         activity.markRunning(ref.session.id)
         // Subscribed before sending: a fast chat can end its turn inside sendMessage itself.
         val watcher = scope.async(start = CoroutineStart.UNDISPATCHED) { awaitTurnEnd(target, ref) }
@@ -93,11 +97,13 @@ internal class AgentChatRuns(
             activity.markFinished(ref.session.id, unread = false)
             throw AgentChatRefused("the message could not be sent: ${described(failure)}")
         }
+        chats.noteDelivered(ref.session.id, markableChatId(sender.ref?.session?.id))
         if (!waitForReply) {
             settleLater(target, ref, watcher)
             return resultOf(ref).put("status", "sent")
         }
-        val end = withTimeoutOrNull(replyTimeoutMillis) { watcher.await() }
+        val waitMillis = minOf(replyTimeoutMillis, callDeadline?.remainingMillis() ?: replyTimeoutMillis)
+        val end = withTimeoutOrNull(waitMillis) { watcher.await() }
         if (end == null) {
             settleLater(target, ref, watcher)
             return resultOf(ref).put("status", "running").put("hint", RUNNING_HINT)

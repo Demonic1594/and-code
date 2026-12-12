@@ -59,6 +59,11 @@ class AgentChatActivityTest {
 
         override suspend fun listSessions(directory: String?): List<OpenCodeSession> = emptyList()
 
+        override suspend fun createSession(
+            title: String?,
+            directory: String?,
+        ): OpenCodeSession = error("unused")
+
         override suspend fun listMessages(sessionId: String): List<OpenCodeMessage> = emptyList()
 
         override suspend fun listProviders(): ProviderCatalog = ProviderCatalog()

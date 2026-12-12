@@ -53,7 +53,7 @@ class AgentChatService(
             "list" -> list(args)
             "read" -> read(args, sender, deadline)
             "send" -> send(args, sender, deadline)
-            "wait" -> wait(args, deadline)
+            "wait" -> wait(args, sender, deadline)
             "create" -> create(args, sender, deadline)
             else -> throw AgentChatRefused("unknown operation")
         }
@@ -135,7 +135,7 @@ class AgentChatService(
         chats.refuseBlocked(ref)
         // Before anything is asked of the user: a chat mid-turn cannot take the message anyway.
         chats.ensureIdle(target, ref)
-        val hop = chats.nextHop(sender)
+        val hop = chats.nextHop(target, ref, sender)
         chats.admit(ref)
         val waitForReply = args.optBoolean("waitForReply", false)
         val replyTimeoutMillis = replyTimeoutMillis(args)
@@ -143,9 +143,13 @@ class AgentChatService(
         val title = chats.chatTitle(ref)
         val agent = agentText.agentName(ref.agent)
         val from = fromLabel(sender)
-        val delivered = agentMessage(hop, agentText.deliveryNote(agentNameOf(sender), titleOf(sender)), text)
-        val deliver: suspend () -> JSONObject = { runs.deliver(target, ref, delivered, true, waitForReply, replyTimeoutMillis) }
-        if (access.grants(ref.runtimeId, ref.session.id).allows(AgentChatGrant.SEND)) return deliver()
+        val delivered = agentMessage(hop, agentText.deliveryNote(agentNameOf(sender), titleOf(sender)), text, senderId(sender))
+        // On the line, the caller's own time is the limit; once it has given up waiting the reply
+        // gets the whole allowance.
+        val deliver: suspend (AgentChatDeadline?) -> JSONObject = {
+            runs.deliver(target, ref, sender, delivered, true, waitForReply, replyTimeoutMillis, it)
+        }
+        if (access.grants(ref.runtimeId, ref.session.id).allows(AgentChatGrant.SEND)) return deliver(deadline)
         return approvals.approved(
             action = AgentChatAction.SEND,
             dedupe = "send|${ref.runtimeId}|${ref.session.id}|$from|${text.hashCode()}",
@@ -170,12 +174,13 @@ class AgentChatService(
                 )
             },
             deadline = deadline,
-            run = deliver,
+            run = { deliver(null) },
         )
     }
 
     private suspend fun wait(
         args: JSONObject,
+        sender: AgentChatSender,
         deadline: AgentChatDeadline,
     ): JSONObject {
         val timeoutMillis = replyTimeoutMillis(args)
@@ -186,8 +191,10 @@ class AgentChatService(
         val ref = chats.chat(target, required(args, "sessionId"))
         chats.refuseBlocked(ref)
         val grants = access.grants(ref.runtimeId, ref.session.id)
-        // The answer to a message the user let through may come back out with it; anything else is a read.
-        if (!grants.allows(AgentChatGrant.READ) && !grants.allows(AgentChatGrant.SEND) && !chats.recentlyDelivered(ref.session.id)) {
+        // The answer to a message the user let through may come back out to the chat that sent it;
+        // anything else is a read.
+        val from = senderId(sender)
+        if (!grants.allows(AgentChatGrant.READ) && !grants.allows(AgentChatGrant.SEND) && !chats.recentlyDelivered(ref.session.id, from)) {
             throw AgentChatRefused(WAIT_REFUSED_HINT)
         }
         chats.connect(target)
@@ -242,7 +249,9 @@ class AgentChatService(
                 )
             },
             deadline = deadline,
-            run = { startChat(target, directory, title, text, note, waitForReply, replyTimeoutMillis(args)) },
+            run = {
+                startChat(target, directory, title, text, note, sender, waitForReply, replyTimeoutMillis(args))
+            },
         )
     }
 
@@ -252,6 +261,7 @@ class AgentChatService(
         title: String?,
         text: String?,
         note: String,
+        sender: AgentChatSender,
         waitForReply: Boolean,
         replyTimeoutMillis: Long,
     ): JSONObject {
@@ -267,10 +277,12 @@ class AgentChatService(
             .deliver(
                 target,
                 ref,
-                agentMessage(AgentChatLimits.FIRST_HOP, note, text),
+                sender,
+                agentMessage(AgentChatLimits.FIRST_HOP, note, text, senderId(sender)),
                 carrySettings = false,
                 waitForReply = waitForReply,
                 replyTimeoutMillis = replyTimeoutMillis,
+                callDeadline = null,
             ).put("created", true)
     }
 
@@ -313,6 +325,9 @@ class AgentChatService(
     private fun agentNameOf(sender: AgentChatSender): String? = sender.ref?.let { agentText.agentName(it.agent) }
 
     private fun titleOf(sender: AgentChatSender): String? = sender.ref?.let(chats::chatTitle)
+
+    /** The sender's chat as the delivered message may name, or null when the app does not know it. */
+    private fun senderId(sender: AgentChatSender): String? = markableChatId(sender.ref?.session?.id)
 
     private fun request(
         approvalId: String,

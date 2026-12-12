@@ -216,7 +216,7 @@ class AgentChatServiceTest {
             assertEquals("c1", data.getString("sessionId"))
             val (sessionId, prompt) = f.claude.prompts.single()
             assertEquals("c1", sessionId)
-            assertTrue(prompt.text, prompt.text.startsWith("[agent-message hop=1/3]\n"))
+            assertTrue(prompt.text, prompt.text.startsWith("[agent-message hop=1/3 from=ses_a]\n"))
             assertTrue(prompt.text, prompt.text.contains("From: OpenCode chat “Fix login”."))
             assertTrue(prompt.text, prompt.text.endsWith("\n\nWhich file holds the parser?"))
             // Carried from the chat's last request, as a reply from the notification shade does.
@@ -408,12 +408,40 @@ class AgentChatServiceTest {
 
             f.service.handle(f.send("answer two"))
 
-            assertTrue(f.claude.prompts.single().second.text.startsWith("[agent-message hop=2/3]"))
+            assertTrue(f.claude.prompts.single().second.text.startsWith("[agent-message hop=2/3 from=ses_a]"))
             f.activity.running -= "c1"
             f.opencode.messages = listOf(said("m0", "user", agentMessage(MAX_HOPS, "A message from another agent.", "start")))
 
             assertTrue(refusalOf { f.service.handle(f.send("answer four")) }.contains("limit of $MAX_HOPS hops"))
             assertEquals(1, f.claude.prompts.size)
+        }
+
+    @Test
+    fun `the hop is counted on the chat that answers too, so an agent that cannot be named is stopped as well`() =
+        runTest {
+            val f = fixture()
+            f.access.allow(AgentChatGrant.SEND)
+            f.claude.messages = listOf(said("m0", "user", agentMessage(MAX_HOPS, "A message from another agent.", "earlier")))
+
+            val reason = refusalOf { f.service.handle(f.call("send", f.sendArgs(), chat = null)) }
+
+            assertTrue(reason, reason.contains("limit of $MAX_HOPS hops"))
+            assertTrue(f.claude.prompts.isEmpty())
+        }
+
+    @Test
+    fun `the same chat asking again is a new question, not the next hop`() =
+        runTest {
+            val f = fixture()
+            f.access.allow(AgentChatGrant.SEND)
+            f.claude.messages =
+                listOf(
+                    said("m0", "user", agentMessage(MAX_HOPS, "A message from another agent.", "earlier", from = "ses_a")),
+                )
+
+            f.service.handle(f.send("and one more"))
+
+            assertTrue(f.claude.prompts.single().second.text.startsWith("[agent-message hop=1/3 from=ses_a]"))
         }
 
     @Test
@@ -492,7 +520,7 @@ class AgentChatServiceTest {
             assertEquals("new-1", data.getString("sessionId"))
             assertEquals("Parser tests" to "/workspace/app", f.claude.created.single())
             val prompt = f.claude.prompts.single().second
-            assertTrue(prompt.text, prompt.text.startsWith("[agent-message hop=1/3]"))
+            assertTrue(prompt.text, prompt.text.startsWith("[agent-message hop=1/3 from=ses_a]"))
             assertTrue(prompt.text, prompt.text.endsWith("Add tests for the parser"))
             assertNull(prompt.agent)
             assertEquals(1, f.refreshes)
@@ -542,6 +570,30 @@ class AgentChatServiceTest {
             assertEquals("rejected", call.await().getString("status"))
             assertTrue(f.claude.created.isEmpty())
             assertTrue(f.claude.prompts.isEmpty())
+        }
+
+    @Test
+    fun `a reply goes back only to the chat that asked for it`() =
+        runTest {
+            val f = fixture()
+            f.service.handle(f.call("send", f.sendArgs(), chat = null))
+            runCurrent()
+            f.service.respond(f.raised.id, PermissionResponse.ONCE)
+            runCurrent()
+            assertEquals(1, f.claude.prompts.size)
+            f.claude.events.emit(OpenCodeEvent.SessionIdle("c1"))
+            runCurrent()
+
+            // Another agent, which may neither read nor message this chat, does not get the answer.
+            val reason = refusalOf { f.service.handle(f.waitFor("c1")) }
+            assertTrue(reason, reason.contains("not open to agents"))
+            // The one the user let message it does.
+            assertEquals(
+                "idle",
+                f.service.handle(
+                    f.call("wait", JSONObject().put("runtimeId", "claude-code-local").put("sessionId", "c1"), chat = null),
+                ).getString("status"),
+            )
         }
 
     @Test

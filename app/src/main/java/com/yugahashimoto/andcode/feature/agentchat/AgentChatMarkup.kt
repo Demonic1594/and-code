@@ -14,26 +14,40 @@ internal const val MAX_MESSAGE_CHARS = 8_000
 internal const val MAX_HOPS = 3
 
 /**
- * Starts the first line of every message the app delivers to a chat. The next send out of that
- * chat reads its hop from it, so a conversation between agents is counted, not guessed.
+ * Starts the first line of every message the app delivers to a chat, with the hop it is on and,
+ * when the app knows it, the chat it came from. The next send into or out of either chat reads
+ * them from it, so a conversation between agents is counted, not guessed.
  */
 internal const val AGENT_MESSAGE_MARK = "[agent-message hop="
+private const val AGENT_MESSAGE_FROM = " from="
 
-internal fun agentMessageMark(hop: Int): String = "$AGENT_MESSAGE_MARK$hop/$MAX_HOPS]"
+/** A chat id as the mark may carry it: short, and nothing that would end the line early. */
+internal fun markableChatId(sessionId: String?): String? =
+    sessionId?.takeIf { it.isNotEmpty() && it.length <= 200 && it.none { ch -> ch == ']' || ch.isWhitespace() } }
+
+internal fun agentMessageMark(
+    hop: Int,
+    from: String?,
+): String = "$AGENT_MESSAGE_MARK$hop/$MAX_HOPS" + (from?.let { "$AGENT_MESSAGE_FROM$it" } ?: "") + "]"
 
 /** The message a chat receives: the mark, a note naming the sender, a blank line, then the agent's words. */
 internal fun agentMessage(
     hop: Int,
     note: String,
     text: String,
-): String = "${agentMessageMark(hop)}\n$note\n\n${text.trim()}"
+    from: String? = null,
+): String = "${agentMessageMark(hop, from)}\n$note\n\n${text.trim()}"
 
 /** The hop of a message the app delivered, or null for text that did not come from another agent. */
-internal fun agentMessageHop(text: String): Int? {
-    if (!text.startsWith(AGENT_MESSAGE_MARK)) return null
-    val hop = text.substring(AGENT_MESSAGE_MARK.length).substringBefore('/').toIntOrNull() ?: return null
-    return hop.takeIf { it > 0 }
-}
+internal fun agentMessageHop(text: String): Int? =
+    markLine(text)?.substringAfter("hop=")?.substringBefore('/')?.toIntOrNull()?.takeIf { it > 0 }
+
+/** The chat a delivered message says it came from, or null when it names none (the app did not know). */
+internal fun agentMessageSender(text: String): String? =
+    markLine(text)?.substringAfter(AGENT_MESSAGE_FROM, "")?.substringBefore(']')?.takeIf(String::isNotEmpty)
+
+/** The first line of [text] when it is a delivered message's mark; only the app writes that line. */
+private fun markLine(text: String): String? = text.substringBefore('\n').takeIf { it.startsWith(AGENT_MESSAGE_MARK) }
 
 /** The last [limit] things said in a chat, oldest first, within [maxTotalChars] (the oldest go first). */
 internal fun transcriptJson(

@@ -93,7 +93,8 @@ fun buildInbox(
 
     fun isRoot(sessionId: String): Boolean = rootOf(sessionId) == sessionId
 
-    // Permissions only ever come from the selected runtime's stream.
+    // A runtime's permissions only ever come from the selected runtime's stream; the app's own (an
+    // agent asking to reach another chat) name a chat of any runtime, or none, which falls back to the selected one.
     val approvals =
         activity.permissions
             .filter { rootOf(it.sessionId) !in hidden }

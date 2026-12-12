@@ -10,6 +10,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val UNREAD_HINT = "the chat's messages did not arrive in time; try again"
 
+/** One message the app delivered into a chat: when, and from which chat (null when that was not known). */
+private data class Delivery(
+    val at: Long,
+    val from: String?,
+)
+
 /**
  * The chats an agent may reach, and what it takes to reach one: which runtimes are on this
  * device, what the user allows for each chat, whether it can take a message now, and how to get
@@ -26,10 +32,10 @@ internal class AgentChats(
     private val lock = Any()
 
     /**
-     * When each chat last had a message delivered: the rate limit reads it, and such a message's
-     * reply may come back out.
+     * The messages the app delivered into each chat. The rate limit reads them, and they let a
+     * reply back out to the chat that asked for it.
      */
-    private val deliveredAt = mutableMapOf<String, MutableList<Long>>()
+    private val deliveries = mutableMapOf<String, MutableList<Delivery>>()
 
     fun localTargets(): List<RuntimeTarget> = registry.targets.value.filter { it.type == RuntimeType.LOCAL }
 
@@ -97,23 +103,19 @@ internal class AgentChats(
     }
 
     /**
-     * The hop a message from [sender] is on: one past the last one its chat received. A chat whose
-     * latest message from the user came from an agent is answering it, so two agents that keep
-     * answering each other stop at [MAX_HOPS].
+     * The hop a message from [sender] into [ref]'s chat is on: one past the deepest the two chats
+     * are already on. A chat whose latest message from the user came from another agent is
+     * answering it, so agents that keep answering each other stop at [MAX_HOPS], whichever agent
+     * they are and whether or not the caller names its own chat.
      */
-    suspend fun nextHop(sender: AgentChatSender): Int {
-        val from = sender.ref ?: return AgentChatLimits.FIRST_HOP
-        val target = registry.target(from.runtimeId) ?: return AgentChatLimits.FIRST_HOP
-        val newestUser =
-            try {
-                withTimeoutOrNull(AgentChatLimits.HOP_LOOKUP_MILLIS) { target.listMessages(from.session.id) }
-                    ?.lastOrNull { it.info.role == "user" }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Exception) {
-                null
-            }
-        val hop = (newestUser?.let { agentMessageHop(it.text) } ?: 0) + 1
+    suspend fun nextHop(
+        target: RuntimeTarget,
+        ref: RuntimeSessionRef,
+        sender: AgentChatSender,
+    ): Int {
+        val fromSender = sender.ref?.let { hopOf(registry.target(it.runtimeId), it.session.id, askedBy = null) } ?: 0
+        val fromTarget = hopOf(target, ref.session.id, askedBy = sender.ref?.session?.id)
+        val hop = maxOf(fromSender, fromTarget) + 1
         if (hop > MAX_HOPS) {
             throw AgentChatRefused(
                 "this exchange between agents has reached its limit of $MAX_HOPS hops, so nothing was sent." +
@@ -123,11 +125,37 @@ internal class AgentChats(
         return hop
     }
 
+    /**
+     * The hop of the latest message the app delivered into [sessionId], so long as nothing the user
+     * typed came after it (the user stepped in, and the exchange starts over) and it was not
+     * delivered by [askedBy] itself: the same chat asking again is a new question, not an answer
+     * going back and forth.
+     */
+    private suspend fun hopOf(
+        target: RuntimeTarget?,
+        sessionId: String,
+        askedBy: String?,
+    ): Int {
+        if (target == null) return 0
+        val newestUser =
+            try {
+                withTimeoutOrNull(AgentChatLimits.HOP_LOOKUP_MILLIS) { target.listMessages(sessionId) }
+                    ?.lastOrNull { it.info.role == "user" }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                null
+            }
+        val text = newestUser?.text ?: return 0
+        val deliveredBy = agentMessageSender(text)
+        return if (deliveredBy == null || deliveredBy != askedBy) agentMessageHop(text) ?: 0 else 0
+    }
+
     /** Refuses a chat that has had its fill of messages from agents in a short while. */
     fun admit(ref: RuntimeSessionRef) {
         val time = now()
         synchronized(lock) {
-            val recent = deliveredAt[ref.session.id].orEmpty().filter { time - it < AgentChatLimits.RATE_LIMIT_WINDOW_MILLIS }
+            val recent = deliveries[ref.session.id].orEmpty().filter { time - it.at < AgentChatLimits.RATE_LIMIT_WINDOW_MILLIS }
             if (recent.size >= AgentChatLimits.RATE_LIMIT_COUNT) {
                 throw AgentChatRefused(
                     "the chat already got ${AgentChatLimits.RATE_LIMIT_COUNT} messages from agents in the last" +
@@ -138,14 +166,26 @@ internal class AgentChats(
         }
     }
 
-    fun noteDelivered(sessionId: String) {
-        synchronized(lock) { deliveredAt.getOrPut(sessionId) { mutableListOf() } += now() }
+    fun noteDelivered(
+        sessionId: String,
+        from: String?,
+    ) {
+        val time = now()
+        synchronized(lock) {
+            val kept = deliveries[sessionId].orEmpty().filter { time - it.at < AgentChatLimits.DELIVERY_MEMORY_MILLIS }
+            deliveries[sessionId] = kept.toMutableList().also { it += Delivery(time, from) }
+        }
     }
 
-    /** A chat an agent messaged lately may answer it: the user approved that message going there. */
-    fun recentlyDelivered(sessionId: String): Boolean {
+    /** A chat that answered a message from [from] lets that reply back out: the user approved that message going there. */
+    fun recentlyDelivered(
+        sessionId: String,
+        from: String?,
+    ): Boolean {
         val time = now()
-        return synchronized(lock) { deliveredAt[sessionId].orEmpty().any { time - it < AgentChatLimits.DELIVERY_MEMORY_MILLIS } }
+        return synchronized(lock) {
+            deliveries[sessionId].orEmpty().any { time - it.at < AgentChatLimits.DELIVERY_MEMORY_MILLIS && it.from == from }
+        }
     }
 
     /** Brings a local agent to the point it can take a chat, or says why it cannot. */

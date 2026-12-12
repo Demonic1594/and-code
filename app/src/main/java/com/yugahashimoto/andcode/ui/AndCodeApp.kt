@@ -69,6 +69,7 @@ import com.yugahashimoto.andcode.data.settings.RepoPrompts
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsOverlay
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsViewModel
 import com.yugahashimoto.andcode.feature.activity.ActivityViewModel
+import com.yugahashimoto.andcode.feature.agentchat.AgentChatLimits
 import com.yugahashimoto.andcode.feature.androidcontrol.rememberAndroidControlStatus
 import com.yugahashimoto.andcode.feature.androidcontrol.shouldShowAndroidControlSetup
 import com.yugahashimoto.andcode.feature.assistant.SpeechRecognizerManager
@@ -123,6 +124,7 @@ import com.yugahashimoto.andcode.ui.navigation.ROUTE_ANDROID_SETUP
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_CHAT
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_GIT
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_GUEST_BROWSER_AGENT_PAGE
+import com.yugahashimoto.andcode.ui.navigation.ROUTE_INBOX
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_ONBOARDING
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_REMOTE_CONNECTION
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_SCHEDULES
@@ -856,6 +858,12 @@ fun AndCodeApp(
     LaunchedEffect(chatDeepLink) {
         val link = chatDeepLink ?: return@LaunchedEffect
         onChatDeepLinkConsumed()
+        // An approval that has no chat to show in (a new chat an agent asked for, from a chat the
+        // app could not name) lives in the Inbox: there is no chat to open.
+        if (link.sessionId == AgentChatLimits.NO_CHAT) {
+            navController.navigate(ROUTE_INBOX) { launchSingleTop = true }
+            return@LaunchedEffect
+        }
         val knownSession = app.catalogRepository.allSessions.value.firstOrNull { it.session.id == link.sessionId }
         val runtimeId = link.runtimeId ?: knownSession?.runtimeId
         if (runtimeId != null && (runtimeId != selectedRuntime?.id || runtimeId == LOCAL_RUNTIME_ID)) {

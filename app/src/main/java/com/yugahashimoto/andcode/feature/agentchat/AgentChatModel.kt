@@ -43,7 +43,7 @@ internal object AgentChatLimits {
     const val FIRST_HOP = 1
 
     /**
-     * What one call may take: waiting for the user and, with `wait_for_reply`, for the answer.
+     * What one call may take: waiting for the user and, with `waitForReply`, for the answer.
      * The guest's server gives up at 75 s (`RESPONSE_TIMEOUT_S` in andcode-sessions-mcp.py) and
      * answers the agent itself, so this ends first and the call says what is still pending.
      */

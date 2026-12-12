@@ -61,9 +61,14 @@ enum class ClaudePermissionMode(
      * included), and the tools that reach the user's other chats. Those are not pre-approved because
      * they are harmless: AndCode asks the user itself for each chat, with the message and both chats
      * on the card, so a second prompt from Claude Code would only be answered before that one.
+     * Plan is handed only the ones that change nothing: a session that only plans does not start a
+     * turn in another chat.
      */
     val sessionAllowedTools: List<String>
-        get() = allowedTools + AgentMessages.CLAUDE_TOOL_NAME + AgentChatTools.CLAUDE_TOOL_NAMES
+        get() = allowedTools + AgentMessages.CLAUDE_TOOL_NAME + sessionAgentChatTools
+
+    private val sessionAgentChatTools: List<String>
+        get() = if (this == PLAN) AgentChatTools.CLAUDE_READ_ONLY_TOOL_NAMES else AgentChatTools.CLAUDE_TOOL_NAMES
 
     companion object {
         /** Safe default until the user opts into [ASK] after the bridge is ready. */

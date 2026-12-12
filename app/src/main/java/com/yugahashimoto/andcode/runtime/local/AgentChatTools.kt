@@ -14,6 +14,12 @@ object AgentChatTools {
 
     val ALL: List<String> = listOf(LIST, READ, SEND, WAIT, CREATE)
 
+    /** The three that change nothing: list, read and wait. */
+    val READ_ONLY: List<String> = listOf(LIST, READ, WAIT)
+
     /** Each as Claude Code names it, for `--allowedTools`. */
     val CLAUDE_TOOL_NAMES: List<String> = ALL.map { "mcp__${LocalRuntimeInstaller.SESSIONS_MCP_NAME}__$it" }
+
+    /** The read-only ones as Claude Code names them: what Plan mode is handed, since it only plans. */
+    val CLAUDE_READ_ONLY_TOOL_NAMES: List<String> = READ_ONLY.map { "mcp__${LocalRuntimeInstaller.SESSIONS_MCP_NAME}__$it" }
 }

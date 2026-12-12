@@ -23,6 +23,18 @@ class AgentChatMarkupTest {
     }
 
     @Test
+    fun `the mark names the chat the message came from, when the app knows it`() {
+        val named = agentMessage(2, "A message from another agent.", "Which file?", from = "ses_a")
+
+        assertEquals("[agent-message hop=2/3 from=ses_a]", named.substringBefore('\n'))
+        assertEquals("ses_a", agentMessageSender(named))
+        assertNull(agentMessageSender(agentMessage(1, "A message from another agent.", "Which file?")))
+        assertEquals("ses_a", markableChatId("ses_a"))
+        assertNull(markableChatId(null))
+        assertNull(markableChatId("ses a]"))
+    }
+
+    @Test
     fun `a message the user typed has no hop, wherever the mark appears in it`() {
         assertNull(agentMessageHop("Fix the login page"))
         assertNull(agentMessageHop(""))
