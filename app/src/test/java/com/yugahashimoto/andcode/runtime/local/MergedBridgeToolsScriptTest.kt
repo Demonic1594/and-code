@@ -32,7 +32,8 @@ class MergedBridgeToolsScriptTest {
     @Test
     fun `android lists the merged tools and routes each action to the app operation it had`() {
         val names = listed("andcode-android-mcp.py")
-        assertEquals(14, names.size)
+        // 14 merged and kept tools, plus the 5 on-device test tools from #200.
+        assertEquals(19, names.size)
         listOf("android_status", "android_clipboard", "android_ui_action", "android_notification_act").forEach {
             assertTrue(it, it in names)
         }
