@@ -246,13 +246,25 @@ class ChatTimelineWindowTest {
         )
         // Prefetching while scrolled partly past an anchor: negative item offset translates to a positive scrollOffset.
         assertEquals(
-            63 to 45,
+            64 to 45,
             earlierWindowScrollTarget(
                 windowStart = 120,
                 newStart = 60,
                 rowsOffset = 1,
                 anchorIndex = 4,
                 anchorOffset = -45,
+                totalEntries = 200,
+            ),
+        )
+        // An anchor that no longer names a row of the transcript asks for no scroll.
+        assertEquals(
+            null,
+            earlierWindowScrollTarget(
+                windowStart = 120,
+                newStart = 60,
+                rowsOffset = 1,
+                anchorIndex = 900,
+                anchorOffset = 0,
                 totalEntries = 200,
             ),
         )
