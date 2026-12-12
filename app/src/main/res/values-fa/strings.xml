@@ -1964,6 +1964,7 @@
     <string name="chat_action_reason_unsupported">این عامل یا نسخهٔ سرور نمی‌تواند این کار را انجام دهد</string>
     <string name="chat_action_reason_not_found">گفتگو در عامل خود پیدا نشد</string>
     <string name="chat_find_open">یافتن در گفتگو</string>
+    <string name="chat_show_earlier_messages">نمایش پیام‌های قدیمی‌تر</string>
     <string name="chat_find_none">موردی یافت نشد</string>
     <string name="chat_find_position">%1$d از %2$d</string>
     <string name="chat_find_older">مورد قبلی</string>

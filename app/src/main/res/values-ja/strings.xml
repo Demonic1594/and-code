@@ -1728,6 +1728,7 @@
     <string name="chat_action_reason_unsupported">このエージェントまたはサーバーのバージョンでは実行できません</string>
     <string name="chat_action_reason_not_found">エージェント側でチャットが見つかりませんでした</string>
     <string name="chat_find_open">チャット内を検索</string>
+    <string name="chat_show_earlier_messages">以前のメッセージを表示</string>
     <string name="chat_find_none">一致なし</string>
     <string name="chat_find_position">%1$d / %2$d</string>
     <string name="chat_find_older">前の一致</string>

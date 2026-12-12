@@ -1883,6 +1883,7 @@
     <string name="chat_action_reason_unsupported">এই এজেন্ট বা সার্ভার সংস্করণ এটি করতে পারে না</string>
     <string name="chat_action_reason_not_found">চ্যাটটি তার এজেন্টে পাওয়া যায়নি</string>
     <string name="chat_find_open">চ্যাটে খুঁজুন</string>
+    <string name="chat_show_earlier_messages">আগের বার্তাগুলি দেখান</string>
     <string name="chat_find_none">কোনো মিল নেই</string>
     <string name="chat_find_position">%2$d-এর মধ্যে %1$d</string>
     <string name="chat_find_older">পূর্ববর্তী ম্যাচ</string>

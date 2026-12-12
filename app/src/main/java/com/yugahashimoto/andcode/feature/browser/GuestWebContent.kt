@@ -36,9 +36,10 @@ private const val TAG = "GuestWebContent"
  * that navigates anywhere else hands the address to [onLeavePreview] instead.
  *
  * It gets the Guest Browser's settings ([applyGuestBrowserSettings]: no file or content access), and
- * nothing else of it: it never turns the DevTools socket on, so the agent's browser tools do not
- * drive it, and the handoff stays the Guest Browser's. The view is destroyed when it leaves the
- * composition, so a dismissed preview keeps no rendering surface alive.
+ * nothing else of it: the agent's browser tools never drive it, and the handoff stays the Guest
+ * Browser's (the chat's [PreviewAgent], installed through [onWebViewCreated] before the first load,
+ * only lets their debugging tools read it). The view is destroyed when it leaves the composition, so
+ * a dismissed preview keeps no rendering surface alive.
  *
  * Like every WebView of the app (see [WebPageRecovery]), it survives Android ending its renderer:
  * the dead view is discarded and "This page stopped responding" offers Reload, which builds a fresh
