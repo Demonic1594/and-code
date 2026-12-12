@@ -5,7 +5,9 @@ Exposes opt-in Android device control tools to agents running inside the embedde
 - Phase 1: Standard Android APIs & Intents (device info, clipboard, app list/launch, URLs, share, local notifications)
 - Phase 2: AccessibilityService & NotificationListener (compact UI hierarchy snapshot with password redaction,
   tap, swipe, text input, global navigation, active notification list/reply/dismiss)
-- Phase 3: Wireless ADB dev/QA tools (capabilities status, logcat, screenshot capture, debug APK install)
+- Phase 3: Wireless ADB dev/QA tools (capabilities status, logcat, screenshot capture, debug APK install,
+  deep-link launch with a crash check, per-app crash/log reader, instrumentation tests, debug-app data reset,
+  uiautomator UI dump)
 
 Every call is routed through `/workspace/.and-code/android-bridge`. The AndCode host app enforces
 the user-only `androidDeviceControlEnabled` master toggle (default OFF) before executing anything.
@@ -22,7 +24,9 @@ BRIDGE_ROOT = Path("/workspace/.and-code/android-bridge")
 PENDING_DIR = BRIDGE_ROOT / "pending"
 RESPONSES_DIR = BRIDGE_ROOT / "responses"
 
-# Keep in step with AndroidControlBridge.REQUEST_EXPIRES_AFTER_MILLIS on the app side.
+# Default bridge wait (keep in step with AndroidControlBridge.REQUEST_EXPIRES_AFTER_MILLIS).
+# android_adb_run_tests waits up to TEST_RUN_MAX_TIMEOUT_S + RESPONSE_TIMEOUT_S (990 s), below
+# LocalRuntimeInstaller.ANDROID_MCP_TIMEOUT_MILLIS (1,020 s).
 RESPONSE_TIMEOUT_S = 90
 POLL_INTERVAL_S = 0.3
 
@@ -38,7 +42,7 @@ def _write_atomic(file: Path, payload: dict) -> None:
     os.replace(tmp, file)
 
 
-def _call(op: str, args: dict) -> str:
+def _call(op: str, args: dict, timeout_s: float = RESPONSE_TIMEOUT_S) -> str:
     """Writes a request for the AndCode app and waits for its reply."""
     PENDING_DIR.mkdir(parents=True, exist_ok=True)
     request_id = uuid.uuid4().hex
@@ -47,7 +51,7 @@ def _call(op: str, args: dict) -> str:
         {"op": op, "args": args or {}, "createdAtMs": int(time.time() * 1000)},
     )
     response_file = RESPONSES_DIR / f"{request_id}.json"
-    deadline = time.monotonic() + RESPONSE_TIMEOUT_S
+    deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if response_file.is_file():
             payload = json.loads(response_file.read_text(encoding="utf-8"))
@@ -59,7 +63,7 @@ def _call(op: str, args: dict) -> str:
                 return json.dumps(payload.get("data"), ensure_ascii=False, indent=2)
             raise BridgeError(payload.get("error") or "the app rejected the request")
         time.sleep(POLL_INTERVAL_S)
-    raise BridgeError(f"no reply from the AndCode app within {RESPONSE_TIMEOUT_S} s")
+    raise BridgeError(f"no reply from the AndCode app within {int(timeout_s)} s")
 
 
 def _tool(
@@ -329,10 +333,103 @@ TOOL_TABLE = {
             destructive=True,
         ),
     ),
+    "android_adb_open_link": (
+        "adbOpenLink",
+        _tool(
+            "android_adb_open_link",
+            "Open a deep link or an app screen on this phone over Wireless ADB, wait for it, and report launch "
+            "status, time, and whether the app crashed. Use instead of `adb shell am start`.",
+            {
+                "uri": {"type": "string", "description": "Deep link or URL, e.g. myapp://item/42."},
+                "activity": {"type": "string", "description": "Explicit screen, e.g. com.example.app/.DetailActivity."},
+                "packageName": {"type": "string", "description": "App that should handle the uri (skips the chooser)."},
+                "crashCheckMs": {"type": "integer", "description": "Wait before checking for a crash (default 2000, 0 skips)."},
+            },
+            destructive=True,
+        ),
+    ),
+    "android_adb_app_logs": (
+        "adbAppLogs",
+        _tool(
+            "android_adb_app_logs",
+            "One app's crashes (Java, native), ANRs, and its own logcat lines over Wireless ADB, matched by package "
+            "across restarts. Use instead of `adb logcat` to check an app.",
+            {
+                "packageName": {"type": "string", "description": "App package, e.g. com.example.app."},
+                "lines": {"type": "integer", "description": "Log lines (default 200, max 1000)."},
+                "minLevel": {"type": "string", "enum": ["V", "D", "I", "W", "E", "F"], "description": "Lowest log level (default V)."},
+                "crashesOnly": {"type": "boolean", "description": "Return crashes and ANRs only."},
+            },
+            ["packageName"],
+            read_only=True,
+        ),
+    ),
+    "android_adb_run_tests": (
+        "adbRunTests",
+        _tool(
+            "android_adb_run_tests",
+            "Run installed instrumentation (androidTest) tests on this phone over Wireless ADB and get counts and "
+            "failing tests with stacks; full output is saved to a file. Use instead of `adb shell am instrument`. "
+            "Install the app and test APKs first.",
+            {
+                "target": {"type": "string", "description": "App or test package, or test-package/runner."},
+                "testClass": {"type": "string", "description": "Optional class or Class#method, comma-separated."},
+                "testPackage": {"type": "string", "description": "Optional Java package of tests to run."},
+                "timeoutSeconds": {"type": "integer", "description": "Default 300, max 900."},
+            },
+            ["target"],
+            destructive=True,
+        ),
+    ),
+    "android_adb_clear_app_data": (
+        "adbClearAppData",
+        _tool(
+            "android_adb_clear_app_data",
+            "Stop a debuggable app and wipe its data (pm clear) over Wireless ADB for a clean test run. "
+            "Refuses apps that are not debug builds.",
+            {
+                "packageName": {"type": "string", "description": "Debuggable app package."},
+            },
+            ["packageName"],
+            destructive=True,
+        ),
+    ),
+    "android_adb_ui_dump": (
+        "adbUiDump",
+        _tool(
+            "android_adb_ui_dump",
+            "On-screen UI elements (text, ids, bounds) of any app over Wireless ADB via uiautomator, with no "
+            "Accessibility Service; optional screenshot in the same call. Use instead of `adb shell uiautomator dump`.",
+            {
+                "packageName": {"type": "string", "description": "Only this app's windows."},
+                "maxNodes": {"type": "integer", "description": "Max elements (default 120, max 300)."},
+                "screenshot": {"type": "boolean", "description": "Also save a PNG screenshot."},
+            },
+            read_only=True,
+        ),
+    ),
 }
 
+# The app runs a test run for up to its timeoutSeconds (max 900), so wait that long plus some margin.
+TEST_RUN_DEFAULT_TIMEOUT_S = 300
+TEST_RUN_MAX_TIMEOUT_S = 900
+
+
+def _timeout_for(name: str, args: dict) -> float:
+    if name != "android_adb_run_tests":
+        return RESPONSE_TIMEOUT_S
+    try:
+        requested = int(args.get("timeoutSeconds") or TEST_RUN_DEFAULT_TIMEOUT_S)
+    except (TypeError, ValueError):
+        requested = TEST_RUN_DEFAULT_TIMEOUT_S
+    return min(max(requested, 10), TEST_RUN_MAX_TIMEOUT_S) + RESPONSE_TIMEOUT_S
+
+
 TOOLS = [definition for _, definition in TOOL_TABLE.values()]
-HANDLERS = {name: (lambda args, op=op: _call(op, args)) for name, (op, _) in TOOL_TABLE.items()}
+HANDLERS = {
+    name: (lambda args, op=op, name=name: _call(op, args, _timeout_for(name, args)))
+    for name, (op, _) in TOOL_TABLE.items()
+}
 
 
 def respond(obj: dict) -> None:

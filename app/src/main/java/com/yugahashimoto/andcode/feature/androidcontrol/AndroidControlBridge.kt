@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.feature.androidcontrol
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ClipData
@@ -22,6 +23,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.util.pollWhileActive
+import com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay.AgentDisplayStatus
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionState
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
 import kotlinx.coroutines.flow.Flow
@@ -46,6 +48,8 @@ data class CapabilitiesStatus(
     val notificationListenerConnected: Boolean,
     val adbConnected: Boolean,
     val adbPort: Int?,
+    /** The agent display's state, for the agent to check before it relies on that mode. */
+    val agentDisplay: AgentDisplayStatus = AgentDisplayStatus.OFF,
 )
 
 /**
@@ -128,6 +132,21 @@ interface AndroidControlExecutor {
     fun adbScreenshot(outputGuestPath: String): String
 
     fun adbInstallApk(apkGuestPath: String): String
+
+    /**
+     * Runs `adb -s <device> [adbArgs]` with its output written to [outputGuestPath] (a `/workspace`
+     * path) and returns its exit code, 124 on timeout. Backs [AdbDevTools], which builds [adbArgs]
+     * from checked values only.
+     */
+    fun adbToFile(
+        adbArgs: String,
+        outputGuestPath: String,
+        timeoutSeconds: Long,
+    ): Int = error("ADB tools are unavailable")
+
+    fun isKeyguardLocked(): Boolean = false
+
+    fun ownPackageName(): String? = null
 }
 
 /**
@@ -142,6 +161,7 @@ class AppAndroidControlExecutor(
     private val adbShellRunner: AdbShellRunner? = null,
     /** Package name inside the APK at a `/workspace` path, or null when it cannot be read. */
     private val apkPackageName: (apkGuestPath: String) -> String? = { null },
+    private val agentDisplayStatus: () -> AgentDisplayStatus = { AgentDisplayStatus.OFF },
     private val clock: () -> Long = System::currentTimeMillis,
     private val sleep: (Long) -> Unit = Thread::sleep,
 ) : AndroidControlExecutor {
@@ -155,6 +175,7 @@ class AppAndroidControlExecutor(
             notificationListenerConnected = AndCodeNotificationListenerService.isRunning(),
             adbConnected = connected != null,
             adbPort = connected?.port,
+            agentDisplay = agentDisplayStatus(),
         )
     }
 
@@ -399,6 +420,21 @@ class AppAndroidControlExecutor(
             "was updated during this install."
     }
 
+    override fun adbToFile(
+        adbArgs: String,
+        outputGuestPath: String,
+        timeoutSeconds: Long,
+    ): Int {
+        val target = requireConnectedAdbTarget()
+        val command = "mkdir -p \"\$(dirname '$outputGuestPath')\" && adb -s '$target' $adbArgs > '$outputGuestPath' 2>&1"
+        return runAdbCommand(target, command, timeoutSeconds).exitCode
+    }
+
+    override fun isKeyguardLocked(): Boolean =
+        (context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
+
+    override fun ownPackageName(): String = context.packageName
+
     private fun requireAccessibilityService(): AndCodeAccessibilityService =
         AndCodeAccessibilityService.currentInstance()
             ?: error("AndCode Accessibility Service is not enabled. Enable it in Android Settings -> Accessibility.")
@@ -481,8 +517,10 @@ class AndroidControlBridge(
     private val pollIntervalMillis: Long = POLL_INTERVAL_MILLIS,
     private val staleAfterMillis: Long = STALE_AFTER_MILLIS,
     private val clock: () -> Long = System::currentTimeMillis,
+    sleep: (Long) -> Unit = Thread::sleep,
 ) {
     val bridgeDir: File = File(workspaceDir, BRIDGE_RELATIVE_PATH)
+    private val adbDevTools = AdbDevTools(workspaceDir, executor, clock, sleep)
 
     suspend fun run(active: Flow<Boolean>) {
         active.pollWhileActive(pollIntervalMillis) { runCatching { pollOnce() } }
@@ -551,6 +589,7 @@ class AndroidControlBridge(
             ?: executeUiOp(op, args)
             ?: executeNotificationOp(op, args)
             ?: executeAdbOp(op, args, now)
+            ?: adbDevTools.execute(op, args)
             ?: throw IllegalArgumentException("unknown operation: $op")
     }
 
@@ -730,6 +769,7 @@ class AndroidControlBridge(
                 .put("notificationListenerConnected", status.notificationListenerConnected)
                 .put("adbConnected", status.adbConnected)
                 .put("adbPort", status.adbPort ?: JSONObject.NULL)
+                .put("agentDisplay", status.agentDisplay.toJson())
         return JSONObject().put("ok", true).put("data", data)
     }
 
@@ -856,7 +896,11 @@ class AndroidControlBridge(
         const val POLL_INTERVAL_MILLIS = 800L
         const val STALE_AFTER_MILLIS = 15 * 60_000L
 
-        /** Just past the guest's 90 s reply timeout (`RESPONSE_TIMEOUT_S` in andcode-android-mcp.py; keep in step). */
+        /**
+         * Just past the guest's 90 s reply timeout (`RESPONSE_TIMEOUT_S` in andcode-android-mcp.py;
+         * keep in step). Long-running ops such as `adbRunTests` wait past this once accepted, while
+         * pending requests still expire if the app never picked them up.
+         */
         const val REQUEST_EXPIRES_AFTER_MILLIS = 95_000L
 
         const val DEFAULT_APP_LIMIT = 50

@@ -79,6 +79,8 @@ class FilesTestsScriptTest {
         write(
             "gradlew",
             "#!/bin/sh",
+            "[ -n \"\$PIDFILE\" ] && echo \$\$ > \"\$PIDFILE\"",
+            "[ -n \"\$BIG\" ] && head -c 10000000 /dev/zero | tr '\\0' x | fold -w 100",
             "[ -n \"\$SLEEP\" ] && sleep \"\$SLEEP\"",
             "mkdir -p app/build/test-results/test",
             "cat > app/build/test-results/test/TEST-demo.SumsTest.xml <<'EOF'",
@@ -164,6 +166,43 @@ class FilesTestsScriptTest {
     }
 
     @Test
+    fun `a run still going when the files server exits is stopped with it`() {
+        val pidFile = File(folder.root, "gradlew.pid")
+        val replies =
+            calls(
+                "files_run_tests" to """{"files": ["app/src/test/kotlin/demo/SumsTest.kt"], "wait": 2}""",
+                environment = mapOf("SLEEP" to "60", "PIDFILE" to pidFile.canonicalPath),
+            )
+
+        assertTrue(replies[0], replies[0].startsWith("Still running after"))
+        val pid = pidFile.readText().trim().toLong()
+        val deadline = System.currentTimeMillis() + 15_000
+        while (alive(pid) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(100)
+        }
+        assertFalse("the test run outlived the server", alive(pid))
+    }
+
+    @Test
+    fun `a huge output is kept to its start and its end`() {
+        val result = tool("files_run_tests", """{"files": ["app/src/test/kotlin/demo/SumsTest.kt"]}""", mapOf("BIG" to "1"))
+
+        assertTrue(result, result.startsWith("FAILED: 1 failed, 1 passed"))
+        val log = File(result.substringAfter("Full output: ").trim())
+        assertTrue("log is ${log.length()} bytes", log.length() < 8_500_000)
+        val text = log.readText()
+        assertTrue(text.contains("bytes of output left out ...]"))
+        assertTrue(text.takeLast(300).contains("ran :app:test --tests demo.SumsTest"))
+    }
+
+    @Test
+    fun `a test name that would read as an option is refused`() {
+        val reply = JSONObject(callTool("files_run_tests", """{"scope": "all", "name": "--help"}"""))
+
+        assertTrue(reply.toString(), reply.getBoolean("isError"))
+    }
+
+    @Test
     fun `nothing changed, nothing near the change and no git work tree each say what to do`() {
         assertTrue(tool("files_run_tests", "{}").startsWith("No files changed against HEAD, so there is nothing to test."))
         write("README.md", "changed")
@@ -241,6 +280,12 @@ class FilesTestsScriptTest {
         assertFalse(result, result.contains("test_unrelated"))
     }
 
+    /** Whether [pid] is a live process (not a zombie); unit tests compile against android.jar, which has no ProcessHandle. */
+    private fun alive(pid: Long): Boolean {
+        val stat = File("/proc/$pid/stat")
+        return stat.exists() && !runCatching { stat.readText() }.getOrDefault("").substringAfterLast(')').trimStart().startsWith("Z")
+    }
+
     private fun write(
         path: String,
         vararg lines: String,
@@ -261,8 +306,9 @@ class FilesTestsScriptTest {
     private fun tool(
         name: String,
         arguments: String,
+        environment: Map<String, String> = emptyMap(),
     ): String {
-        val reply = JSONObject(callTool(name, arguments))
+        val reply = JSONObject(callTool(name, arguments, environment))
         check(!reply.optBoolean("isError")) { reply.toString() }
         return reply.getJSONArray("content").getJSONObject(0).getString("text")
     }
@@ -270,10 +316,12 @@ class FilesTestsScriptTest {
     private fun callTool(
         name: String,
         arguments: String,
+        environment: Map<String, String> = emptyMap(),
     ): String {
         val request = JSONObject().put("name", name).put("arguments", JSONObject(arguments))
         return python(
-            "import json",
+            "import json, os",
+            *environment.map { (key, value) -> "os.environ['$key'] = r'''$value'''" }.toTypedArray(),
             "request = json.loads(r'''$request''')",
             "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
             "print(json.dumps(reply['result']))",
@@ -293,7 +341,7 @@ class FilesTestsScriptTest {
         val output =
             python(
                 "import json, os",
-                *environment.map { (key, value) -> "os.environ['$key'] = '$value'" }.toTypedArray(),
+                *environment.map { (key, value) -> "os.environ['$key'] = r'''$value'''" }.toTypedArray(),
                 "def reply(request):",
                 "    result = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})['result']",
                 "    text = result['content'][0]['text']",
