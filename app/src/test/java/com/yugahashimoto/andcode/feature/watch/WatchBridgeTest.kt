@@ -67,6 +67,55 @@ class WatchBridgeTest {
     }
 
     @Test
+    fun `autopilot runs start from the chat, take reports and list`() {
+        val runs = MemoryAutopilotStore()
+        val checker = WatchChecker(http, { "t" }, folder.root, { emptyList() }, clock::read)
+        val withAutopilot =
+            WatchBridge(
+                workspaceDir = folder.root,
+                store = store,
+                engine = WatchEngine(store, checker, { true }, clock::read),
+                sessions = ActiveSessionResolver({ active }, { "local" }),
+                githubConnected = { true },
+                processNames = { emptySet() },
+                onChanged = { changed++ },
+                clock = clock::read,
+                autopilot = AutopilotLoop(runs, store, { _, _ -> WakeResult.SENT }, { }, clock::read),
+            )
+
+        fun call(
+            op: String,
+            vararg pairs: Pair<String, Any>,
+        ): JSONObject =
+            try {
+                withAutopilot.execute(JSONObject().put("op", op).put("args", JSONObject().apply { pairs.forEach { (k, v) -> put(k, v) } }))
+            } catch (failure: IllegalArgumentException) {
+                JSONObject().put("ok", false).put("error", failure.message)
+            }
+
+        val started = call("autopilotStart", "repo" to "octo/app", "number" to 7, "claimedSessionId" to "ses_1")
+        val run = started.getJSONObject("data").getJSONObject("run")
+        assertEquals("waiting", run.getString("state"))
+        assertEquals(3, run.getInt("maxFixes"))
+        assertEquals(1, changed)
+        assertEquals("the run's checks watch is quiet", false, store.all().single().notify)
+        assertEquals(WatchBridge.DEFAULT_NETWORK_INTERVAL_MILLIS, store.all().single().intervalMillis)
+
+        val runId = run.getString("runId")
+        assertFalse(call("autopilotReport", "runId" to runId, "status" to "blocked").getBoolean("ok"))
+        val stopped = call("autopilotReport", "runId" to runId, "status" to "stop")
+        assertEquals("stopped", stopped.getJSONObject("data").getJSONObject("run").getString("state"))
+        assertEquals(1, call("autopilotStatus").getJSONObject("data").getJSONArray("runs").length())
+
+        active = emptySet()
+        val noChat = call("autopilotStart", "repo" to "octo/app", "number" to 8)
+        assertFalse("a run needs a chat to send fix requests to", noChat.getBoolean("ok"))
+        assertFalse(call("autopilotStart", "repo" to "not a repo", "number" to 8, "claimedSessionId" to "ses_1").getBoolean("ok"))
+        val plain = runCatching { bridge.execute(JSONObject().put("op", "autopilotStatus")) }.exceptionOrNull()
+        assertTrue("plain bridges have no autopilot", plain is IllegalArgumentException)
+    }
+
+    @Test
     fun `wrong arguments are refused with a reason`() {
         assertTrue(errorOf("kind" to "nope").startsWith("kind must be one of"))
         assertTrue(errorOf("kind" to "github_pr", "until" to "exploded", "repo" to "o/r", "number" to 1).contains("can wait until"))
@@ -97,6 +146,32 @@ class WatchBridgeTest {
         val pr = create("kind" to "github_pr", "repo" to "o/r", "number" to 1, "intervalSeconds" to 15).getJSONObject("data")
         assertEquals(120, pr.getJSONObject("watch").getInt("intervalSeconds"))
         assertTrue(pr.getJSONArray("notes").getString(0).contains("GitHub is not connected"))
+    }
+
+    @Test
+    fun `an autopilot run without a GitHub token polls less often, like a watch`() {
+        val runs = MemoryAutopilotStore()
+        // No token, as when GitHub is not connected: the checker gets none and the bridge is told so.
+        val checker = WatchChecker(http, { null }, folder.root, { emptyList() }, clock::read)
+        val withAutopilot =
+            WatchBridge(
+                workspaceDir = folder.root,
+                store = store,
+                engine = WatchEngine(store, checker, { true }, clock::read),
+                sessions = ActiveSessionResolver({ active }, { "local" }),
+                githubConnected = { false },
+                processNames = { emptySet() },
+                onChanged = { changed++ },
+                clock = clock::read,
+                autopilot = AutopilotLoop(runs, store, { _, _ -> WakeResult.SENT }, { }, clock::read),
+            )
+        val args = JSONObject().put("repo", "octo/app").put("number", 9).put("claimedSessionId", "ses_1")
+        val request = JSONObject().put("op", "autopilotStart").put("args", args)
+        val started = withAutopilot.execute(request).getJSONObject("data")
+
+        assertEquals(WatchBridge.MIN_UNAUTHENTICATED_INTERVAL_MILLIS, store.all().single().intervalMillis)
+        assertEquals(WatchBridge.MIN_UNAUTHENTICATED_INTERVAL_MILLIS, runs.all().single().pollIntervalMillis)
+        assertTrue(started.getJSONArray("notes").getString(0).contains("GitHub is not connected"))
     }
 
     @Test

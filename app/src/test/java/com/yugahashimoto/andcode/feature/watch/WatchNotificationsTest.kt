@@ -37,4 +37,38 @@ class WatchNotificationsTest {
             assertEquals(R.string.notification_watch_body_failed, WatchNotifications.bodyRes(watch(kind, WatchStatus.FAILED)))
         }
     }
+
+    private fun run(
+        state: AutopilotState,
+        block: AutopilotBlock? = null,
+    ) = AutopilotRun(
+        id = "a1",
+        repo = "o/r",
+        number = 1,
+        session = WatchSession("s1", null),
+        maxFixes = 3,
+        createdAtMillis = 0,
+        deadlineMillis = 1,
+        state = state,
+        note = "English note for the agent",
+        block = block,
+    )
+
+    @Test
+    fun `an autopilot notice says why in a translated line, never the agent's English note`() {
+        assertEquals(R.string.notification_autopilot_body_green, WatchNotifications.autopilotBodyRes(run(AutopilotState.GREEN)))
+        assertEquals(R.string.notification_autopilot_waiting_text, WatchNotifications.autopilotBodyRes(run(AutopilotState.FIXING)))
+        val blocked = AutopilotBlock.entries.map { WatchNotifications.autopilotBodyRes(run(AutopilotState.BLOCKED, it)) }
+        assertEquals(AutopilotBlock.entries.size, blocked.toSet().size)
+        assertEquals(
+            R.string.notification_autopilot_body_checks_lost,
+            WatchNotifications.autopilotBodyRes(run(AutopilotState.BLOCKED)),
+        )
+    }
+
+    @Test
+    fun `the block reason survives a restart`() {
+        val stored = run(AutopilotState.BLOCKED, AutopilotBlock.OUT_OF_TIME)
+        assertEquals(stored, AutopilotRun.fromJson(stored.toJson()))
+    }
 }
