@@ -691,7 +691,7 @@ class LocalRuntimeInstaller(
     }
 
     /**
-     * Re-seeds the guest MCP servers (browser, schedule, settings, Android) and agent registrations on
+     * Re-seeds the guest MCP servers (browser, schedule, settings, Android, files, deps) and agent registrations on
      * runtimes that were installed before the provisioning existed. Idempotent and safe to call on
      * every start. Called on app start as well as on the OpenCode start, because a runtime without
      * OpenCode never starts the latter (#609). Synchronized so the two calls never interleave their
@@ -713,6 +713,7 @@ class LocalRuntimeInstaller(
                 runCatching { provisionAndroidMcp(rootfs) }
                 runCatching { provisionFilesMcp(rootfs) }
                 runCatching { provisionChatMcp(rootfs) }
+                runCatching { provisionDepsMcp(rootfs) }
                 provisionClaudePermissionHook(rootfs)
             }
     }
@@ -880,6 +881,7 @@ class LocalRuntimeInstaller(
         provisionAndroidMcp(rootfs)
         provisionFilesMcp(rootfs)
         provisionChatMcp(rootfs)
+        provisionDepsMcp(rootfs)
     }
 
     private fun provisionBrowserMcp(rootfs: File) =
@@ -897,6 +899,8 @@ class LocalRuntimeInstaller(
     private fun provisionFilesMcp(rootfs: File) = provisionBuiltInMcp(rootfs, FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS)
 
     private fun provisionChatMcp(rootfs: File) = provisionBuiltInMcp(rootfs, CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionDepsMcp(rootfs: File) = provisionBuiltInMcp(rootfs, DEPS_MCP_NAME, DEPS_MCP_BIN, DEPS_MCP_TIMEOUT_MILLIS)
 
     /**
      * Registers a built-in guest MCP server with every agent (OpenCode, Claude Code, Antigravity)
@@ -961,6 +965,7 @@ class LocalRuntimeInstaller(
             "andcode-files-mcp.py" to "andcode-files-mcp.py",
             "andcode-files-graph.py" to "andcode-files-graph.py",
             "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
+            "andcode-deps-mcp.py" to "andcode-deps-mcp.py",
         ).forEach {
                 (assetName, scriptName) ->
             context.assets.open("scripts/$assetName").use { input -> replaceGuestScript(rootfs, "usr/local/bin/$scriptName", input) }
@@ -1010,6 +1015,11 @@ class LocalRuntimeInstaller(
 
         // Above the server's own 90 s limit on a search, so a slow one reports instead of being killed.
         internal const val FILES_MCP_TIMEOUT_MILLIS = 120000
+        private const val DEPS_MCP_NAME = "and-code-deps"
+        private const val DEPS_MCP_BIN = "/usr/local/bin/andcode-deps-mcp.py"
+
+        // A lookup makes up to a few 20 s registry requests, run side by side.
+        private const val DEPS_MCP_TIMEOUT_MILLIS = 120000
 
         // The agent's mid-turn message to the user (AgentMessages). The server only acknowledges the
         // call, so it answers at once; the app reads the message from the agent's own event stream.
