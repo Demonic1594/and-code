@@ -68,6 +68,10 @@ import com.yugahashimoto.andcode.feature.settings.AppAgentSettingsStore
 import com.yugahashimoto.andcode.feature.support.GitHubStarCoordinator
 import com.yugahashimoto.andcode.feature.support.GitHubStarService
 import com.yugahashimoto.andcode.feature.wakeword.VoskModelStore
+import com.yugahashimoto.andcode.feature.watch.ActiveSessionResolver
+import com.yugahashimoto.andcode.feature.watch.AgentWatches
+import com.yugahashimoto.andcode.feature.watch.ChatWaker
+import com.yugahashimoto.andcode.feature.watch.WatchedProcess
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktrees
 import com.yugahashimoto.andcode.feature.workspace.ServerChatWorktrees
@@ -183,6 +187,13 @@ class AndCodeApplication : Application() {
     /** Dev servers and other long-running guest commands, kept alive for the agents (`andcode-run`). */
     lateinit var processSupervisor: ProcessSupervisor
         private set
+
+    /** Events agents asked to be told about (the and-code-watch MCP server); see [AgentWatches]. */
+    lateinit var agentWatches: AgentWatches
+        private set
+
+    /** True while an autopilot run may have to wake a local agent, so the local runtime should not stop for being idle. */
+    fun autopilotHoldsLocalRuntime(): Boolean = ::agentWatches.isInitialized && agentWatches.holdsLocalRuntime()
 
     /** Public links to servers on this device, through Cloudflare quick tunnels. */
     lateinit var devServerSharing: DevServerSharing
@@ -847,7 +858,9 @@ class AndCodeApplication : Application() {
                 onPermissionResolved = notifications::cancelPermission,
                 onSessionIdle = { sessionId, title, runtimeId ->
                     AnalyticsReporter.recordRuntimeSessionCompleted()
-                    notifications.notifySessionComplete(sessionId, title, runtimeId)
+                    // A chat working through an autopilot run reports only its end, not every turn.
+                    val autopilotStep = ::agentWatches.isInitialized && agentWatches.onSessionIdle(sessionId)
+                    if (!autopilotStep) notifications.notifySessionComplete(sessionId, title, runtimeId)
                     githubStarCoordinator.onSessionCompleted()
                     // Idle is the natural moment to prune the event log the run just grew; a
                     // no-op unless the daily interval has elapsed. Gated on the local OpenCode
@@ -982,6 +995,34 @@ class AndCodeApplication : Application() {
                 scope = applicationScope,
             )
         applicationScope.launch { RunBridge(File(runtimeDirectory, "workspace"), processSupervisor).run(scheduleBridgeActive) }
+        // Agents wait for events through the and-code-watch MCP server: the app does the checking (it
+        // holds the GitHub token), on the same activity rule while in use and on an idle alarm otherwise.
+        agentWatches =
+            AgentWatches(
+                context = this,
+                scope = applicationScope,
+                workspaceDir = File(runtimeDirectory, "workspace"),
+                httpClient = httpClient,
+                githubToken = { settings.githubToken },
+                processes = {
+                    processSupervisor.processes.value.map {
+                        WatchedProcess(it.spec.name, it.isActive, it.status.name, it.exitCode)
+                    }
+                },
+                sessions =
+                    ActiveSessionResolver(
+                        activeSessionIds = { activityRepository.state.value.activeSessionIds },
+                        runtimeId = { runtimeRegistry.selected.value?.id },
+                    ),
+                waker =
+                    ChatWaker(
+                        backendFor = { runtimeId -> runtimeId?.let(runtimeRegistry::target) ?: runtimeRegistry.selected.value },
+                        busySessions = { activityRepository.state.value.activeSessionIds },
+                        markRunning = { activityRepository.markSessionRunning(it) },
+                    ),
+                appLocked = { preferences.state.value.biometricLockEnabled },
+            )
+        agentWatches.start(scheduleBridgeActive)
         val cloudflared = CloudflaredInstaller(runtimeDirectory, { installer.installedRuntime()?.rootfs }, abi)
         devServerSharing = DevServerSharing(processSupervisor, cloudflared::ensureInstalled, applicationScope)
         // While anything runs, a foreground service keeps the app awake and offers Stop all.

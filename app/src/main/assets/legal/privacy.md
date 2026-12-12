@@ -89,14 +89,19 @@ any page you open would; AndCode does not relay them.
 
 ## 4. MCP servers and voice services
 
-- **Built-in MCP servers.** AndCode automatically registers five Model Context Protocol (MCP)
-  servers of its own — `and-code-android`, `and-code-browser`, `and-code-files`, `and-code-schedule`, and `and-code-settings` — in the
+- **Built-in MCP servers.** AndCode automatically registers six Model Context Protocol (MCP)
+  servers of its own — `and-code-android`, `and-code-browser`, `and-code-files`, `and-code-schedule`, `and-code-settings`,
+  and `and-code-watch` — in the
+- **Built-in MCP servers.** AndCode automatically registers seven Model Context Protocol (MCP)
+  servers of its own — `and-code-android`, `and-code-browser`, `and-code-chat`, `and-code-checkpoints`,
+  `and-code-files`, `and-code-schedule`, and `and-code-settings` — in the
+  servers of its own — `and-code-android`, `and-code-browser`, `and-code-deps`, `and-code-files`, `and-code-schedule`, and `and-code-settings` — in the
   OpenCode, Claude Code, and Antigravity configurations inside the on-device runtime (not Codex's),
   when it sets up the runtime and when the local runtime starts (Antigravity gets `and-code-settings`
   only at such a start, which a setup without OpenCode may never perform). They are programs that run
   inside the sandbox and talk to the AndCode app on your device: through them an agent can open web
-  pages in the in-app browser, manage schedules, change app settings, and register or remove MCP
-  servers. A page opened in the browser is loaded
+  pages in the in-app browser, manage schedules, change app settings, register or remove MCP
+  servers, and ask to be told when something happens (§8). A page opened in the browser is loaded
   from its website. The browser server can also operate pages — navigate, click, type, take
   screenshots, and attach files from your device storage to them — but only if you turn on **Let the
   agent control the Guest Browser** (off by default; the settings server cannot change it). The
@@ -117,9 +122,27 @@ any page you open would; AndCode does not relay them.
   In git projects of 5,000 files or more it also runs `tgrep`'s index server inside the runtime, which
   listens only on the device's own loopback address (`127.0.0.1`), keeps its index in the runtime's
   cache folder and stops when the files server stops.
+  Its editing tools also write to the project the agent works in when the agent asks: they change,
+  create, delete and rename files there, and never outside that project or in an agent's settings.
+  At an agent's request its test runner also runs the project's own test command (for example
+  Gradle, pytest, Jest or cargo), which can fetch dependencies from the internet as it would in a
+  terminal, and keeps the output of the last 10 runs in `~/.cache/andcode/tests` inside the runtime.
+  cache folder and stops when the files server stops. Before each indexed search it writes a small
+  hidden marker file (`.andcode-index-sync-…`) at the project's top for a few milliseconds, to check
+  that the index has caught up with recent edits, and removes it again.
   To answer call-graph questions faster it caches each source file's list of definitions, imports
   and comment positions in `~/.cache/andcode/graph` inside the runtime (not in your project); entries
   unused for 30 days are dropped, and uninstalling the app removes it with the rest of the runtime.
+  The checkpoint server (`and-code-checkpoints`) lets an agent save copies of the project's files and
+  put them back; the copies stay on your device, in the same app-owned history as the restore points
+  taken before each message (Antigravity keeps its own, inside its guest), and the newest 30 are kept.
+  The dependency server (`and-code-deps`) looks up a library when an agent asks: it sends that
+  package's name and version from the device straight to the package's public registry (npm,
+  PyPI, Maven Central, Google Maven, crates.io, the Go module proxy, RubyGems, Packagist, NuGet or
+  pub.dev), to OSV (`api.osv.dev`) for known vulnerabilities, and to the package's README host
+  (jsDelivr or GitHub). With `audit: true` it sends the names and versions of the project's pinned
+  dependencies to OSV. No code, prompt, account or token is sent, and answers are cached in the
+  runtime for an hour.
 - **Other MCP servers.** If you add an MCP server (local command or remote URL) in **Settings →
   Agents → (agent) → MCP servers**, the agent CLI or OpenCode server it is added to starts or
   contacts it. An agent can also register a server through the built-in settings server, and a CLI
@@ -129,6 +152,10 @@ any page you open would; AndCode does not relay them.
   that can happen outside a chat session. For example, OpenCode does so when the app loads its slash
   commands after connecting; opening the MCP servers screen for OpenCode or Claude Code makes it
   check the configured servers.
+- **Repository profiles.** For a repository an agent asks the files server to profile, it keeps
+  that profile, the notes agents save with `files_repo_note` and a cache of the classes and
+  functions it found, in the runtime under `~/.local/share/andcode/repos`. Nothing leaves the
+  device, and deleting that folder removes them.
 - If you enable a non-default text-to-speech provider (OpenAI TTS or ElevenLabs, configured in
   **Settings → Voice**) with your own API key, the text to be spoken is sent to that provider's API.
 
@@ -229,6 +256,26 @@ even if the app isn't in the foreground. A scheduled run sends the same prompt d
 agent/provider a manual chat message would; nothing about scheduling itself changes where data goes
 (see §3). Voice/wake-word processing may similarly run as a foreground service
 (`FOREGROUND_SERVICE_MICROPHONE`) while wake-word detection is enabled.
+
+**Agent watches.** Through the built-in `and-code-watch` server (Codex gets it on its command line
+rather than in its configuration) an agent can ask AndCode to tell it
+when something happens: a GitHub pull request's checks finishing, a merge, a new review or comment,
+a GitHub Actions run ending, new GitHub notifications, a web address answering or changing, a file
+in the workspace changing, or a command started with `andcode-run` ending. The app itself does the
+checking, every 30 seconds or so while it is open or an agent is working, and on an inexact
+`AlarmManager` alarm otherwise (no foreground service is started for it). For the GitHub sources it
+sends requests, with the GitHub token from **Settings → GitHub** when one is stored, to GitHub's API
+(`api.github.com`) only; redirects are not followed, so the token goes nowhere else. While the app
+is open or an agent is working, it also asks GitHub's Event Streams service (on the same
+`api.github.com`, with the same token) to push a watched pull request's check, merge, close and
+review events, so it can check at once instead of waiting; this needs Event Streams to be enabled
+for your account, it creates a subscription to that pull request that AndCode deletes when it stops
+listening, and the events are used only as a cue to check. For a web
+address it fetches the address the agent gave, with no token or cookie. Watches are kept in the
+app's private storage for a day after they end, with the details the checks need (repository and
+number, address or file path, and conditional-request tags), never the token. When a watch ends,
+AndCode can post a notification and, if the agent asked, send the chat that set it up a follow-up
+message, which goes to that agent's provider like any chat message (§3).
 
 ## 9. Deleting your data
 

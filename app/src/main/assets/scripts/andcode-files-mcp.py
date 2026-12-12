@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """AndCode guest files MCP server (stdlib only).
 
-Read-only code-navigation tools that every agent AndCode hosts gets the same way,
-on top of the read, grep and glob tools each agent already brings:
+Code-navigation and editing tools that every agent AndCode hosts gets the same way, on top of
+the read, edit, grep and glob tools each agent already brings. All are read-only except the test
+runner, which runs project code, and the editing tools, which write files:
 
 - ``files_project_map``: a compact map of a project's source files and the
   classes and functions each defines, so an agent can orient itself without
@@ -24,7 +25,24 @@ on top of the read, grep and glob tools each agent already brings:
   ``files_call_path``: a call graph worked out on demand, from
   andcode-files-graph.py beside this script (what calls a function, what it
   calls, what the uncommitted changes can break, and how one function reaches
-  another), with a confidence on every edge.
+  another), with a confidence on every edge; ``files_find_implementations``
+  (subtypes and overrides) comes from the same module.
+- ``files_run_tests`` and ``files_test_results``: run the tests near the
+  changed files (or all of them) with the project's own runner, from
+  andcode-files-tests.py beside this script, and get back a short list of
+  failures. Unlike every tool above, these run project code.
+- ``files_edit``, ``files_apply_patch``, ``files_structural_replace`` and
+  ``files_rename_symbol``: several edits at once (matched loosely when the
+  text is off by whitespace or indentation), a unified diff placed by its
+  text, an ast-grep rewrite and a rename across files, from
+  andcode-files-edit.py beside this script. Each writes all of its files or
+  none and returns the diff; the rewrite and the rename preview by default.
+- ``files_read_symbol`` and ``files_read_slices``: read just a definition
+  (with its doc comment and the imports it uses) or several line ranges in
+  one call, from andcode-files-read.py beside this script.
+- ``files_git_diff``, ``files_git_history`` and ``files_git_blame``: compact
+  git inspection from andcode-files-git.py beside this script, with lockfiles
+  and generated files summarised and a character budget.
 
 The guest image ships ripgrep, fd and universal-ctags, and setup adds tgrep when
 its download works. Every tool still works without them (ast-grep aside),
@@ -35,10 +53,18 @@ In projects of INDEX_MIN_FILES files or more, content searches go to tgrep's
 trigram index when tgrep is installed: the first search starts a ``tgrep serve``
 process for the project (bound to 127.0.0.1, index kept under
 ~/.cache/andcode/tgrep, stopped when this server exits) and uses ripgrep until
-that index is ready. The index follows file changes about a second behind, so its
-replies say so and ``fresh: true`` reads the files directly. Smaller projects
-always use ripgrep, which is about as quick there and never behind. The design
-follows tgrep's own agent runtime (scripts/agent/runtime.py in microsoft/tgrep).
+that index is ready. The index follows file changes through the kernel's file
+watcher, a few tens of milliseconds behind, so before each indexed search this
+server waits until the index has caught up: it writes a hidden marker file with a
+random token at the project's top and searches the index for it; once the marker
+shows, every edit made before it is in the index too, as the watcher reports
+changes in order (the "cookie" sync of facebook/watchman, MIT, used as an idea).
+That costs about 30 ms. If the marker does not show in time, the project is not
+writable, or the server is not watching natively, the search reads the files with
+ripgrep instead. ``fresh: true`` always reads the files, ``fresh: false`` skips the
+wait. Smaller projects always use ripgrep, which is about as quick there and never
+behind. The design follows tgrep's own agent runtime (scripts/agent/runtime.py in
+microsoft/tgrep).
 
 Speaks MCP over stdio (newline-delimited JSON-RPC) with no third-party deps so
 it runs on the bare runtime rootfs python3 (3.11 or newer).
@@ -57,13 +83,14 @@ import re
 import shutil
 import signal
 import socket
+import secrets
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 SERVER_NAME = "and-code-files"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.3.0"
 
 # Below the agents' 120 s MCP timeout, so a slow search reports instead of being killed.
 COMMAND_TIMEOUT_S = 90
@@ -596,11 +623,20 @@ TGREP_CACHE_ENV = "ANDCODE_TGREP_CACHE"
 TGREP_DISABLE_ENV = "ANDCODE_FILES_NO_TGREP"
 TGREP_MIN_FILES_ENV = "ANDCODE_TGREP_MIN_FILES"
 TGREP_STATUS_TIMEOUT_S = 0.3
+TGREP_SYNC_ENV = "ANDCODE_TGREP_SYNC_MS"
+# The watcher-to-index lag measured on a 17,000-file project was 25-40 ms; a busy phone can be slower.
+TGREP_SYNC_DEFAULT_MS = 1500
+TGREP_SYNC_POLL_S = 0.01
+SYNC_MARKER = ".andcode-index-sync"
 # Below this many files ripgrep takes about 0.2 s inside the sandbox, close to the index, and is never behind
 # an edit; on a 17,000-file project it takes 2.2 s against 0.06 s for the index. Re-reading the files git
 # reports as changed on every indexed search was tried too: it costs as much as ripgrep itself.
 INDEX_MIN_FILES = 5000
-FRESH_HINT = "Searched the index, which can trail edits by a second or so: pass fresh: true right after editing files."
+FRESH_HINT = "Searched the index without waiting for recent edits (fresh: false)."
+# Projects where the index never caught up with a marker file in time: their searches read the files.
+_UNSYNCABLE = set()
+# Where the last content search looked: "index", "ripgrep", "tgrep" (reading files) or "" (plain Python).
+_LAST_SEARCH = ""
 _TGREP_CHILDREN = []
 # At most this many index servers per files server; an agent rarely works in more projects at once.
 TGREP_MAX_SERVERS = 2
@@ -724,7 +760,7 @@ atexit.register(_stop_tgrep_servers)
 
 
 def _tgrep_ready(root):
-    """(tgrep, index, flags) when an index server is ready for [root]'s project; else None.
+    """(tgrep, index, flags, project top, status) when an index server is ready for [root]'s project; else None.
 
     Starts the server on the first call for a big enough project, so that call (and any made while the
     index is still building) goes to ripgrep instead.
@@ -751,32 +787,110 @@ def _tgrep_ready(root):
         return None
     if status.get("indexing") or status.get("index_build_error") or status.get("publication_recovery_required"):
         return None
-    return binary, index, flags
+    return binary, index, flags, top, status
+
+
+def _tgrep_rpc(index, method, params, timeout):
+    """One JSON-RPC call to the running index server; its result, or None on any failure."""
+    try:
+        info = json.loads((index / "serve.json").read_text())
+        with socket.create_connection(("127.0.0.1", int(info["port"])), timeout=timeout) as sock:
+            sock.sendall(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode() + b"\n")
+            with sock.makefile("rb") as stream:
+                reply = json.loads(stream.readline(1 << 20))
+        return reply.get("result") if isinstance(reply, dict) and reply.get("id") == 1 else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _sync_ms():
+    try:
+        return max(0, int(os.environ.get(TGREP_SYNC_ENV, TGREP_SYNC_DEFAULT_MS)))
+    except ValueError:
+        return TGREP_SYNC_DEFAULT_MS
+
+
+def _index_caught_up(index, top, status):
+    """Whether the index has every edit made before now: True once a marker written now shows up in it.
+
+    The watcher reports changes in order, so a file written after the edits is indexed after them. Only a
+    natively watching server is trusted this way; a polling one can be seconds behind. The marker is a
+    hidden file at the project's top that lives a few tens of milliseconds and is always removed.
+    """
+    key = str(top)
+    budget = _sync_ms()
+    if key in _UNSYNCABLE or budget == 0:
+        return False
+    if not status.get("watcher_active") or status.get("watch_mode_active") not in ("native", None):
+        return False
+    token = "andcode-sync-" + secrets.token_hex(12)
+    name = f"{SYNC_MARKER}-{os.getpid()}-{secrets.token_hex(4)}"
+    marker = Path(top) / name
+    query = {"pattern": token, "fixed_string": True, "files_only": True, "hidden": True, "glob": ["/" + name]}
+    try:
+        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except OSError:
+        _UNSYNCABLE.add(key)  # not writable: there is no way to tell, so read the files
+        return False
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(token + "\n")
+        deadline = time.monotonic() + budget / 1000
+        while True:
+            result = _tgrep_rpc(index, "search", query, TGREP_STATUS_TIMEOUT_S)
+            if result is None:
+                return False
+            if result.get("matches"):
+                return True
+            if time.monotonic() >= deadline:
+                # The marker never showed: ignored by the project's .gitignore, or a watcher that misses
+                # changes. Stop paying for the wait in this project.
+                _UNSYNCABLE.add(key)
+                return False
+            time.sleep(TGREP_SYNC_POLL_S)
+    finally:
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+
+
+def _fresh(args):
+    """True: read the files; False: the index as it is; None (not given): the index once it has caught up."""
+    value = args.get("fresh")
+    return value if isinstance(value, bool) else None
 
 
 def _grep(root, base, cmd_flags, pattern, fresh):
     """Matches for [pattern] under [root] as [(path, line, text, is_context)] and a note for the reply.
 
-    Tries tgrep's index (unless [fresh]), then ripgrep, then tgrep reading files directly. Returns (None, "")
-    when none of them is installed, for the caller's plain-Python fallback.
+    Tries tgrep's index (unless [fresh] is True; when it is None, only once the index has caught up with
+    every edit), then ripgrep, then tgrep reading files directly. Returns (None, "") when none of them is
+    installed, for the caller's plain-Python fallback.
     """
-    if not fresh:
+    global _LAST_SEARCH
+    if fresh is not True:
         ready = _tgrep_ready(root)
         if ready is not None:
-            binary, index, flags = ready
-            cmd = [binary, "--index-path", str(index), *flags, "--color", "never", "--json", *cmd_flags]
-            try:
-                matches = _rg_matches(cmd + ["-e", pattern, "--", str(root)], cwd=str(base))
-            except ToolError:
-                matches = None  # let ripgrep run it and report any error in the pattern
-            if matches is not None:
-                return matches, FRESH_HINT
+            binary, index, flags, top, status = ready
+            if fresh is False or _index_caught_up(index, top, status):
+                cmd = [binary, "--index-path", str(index), *flags, "--color", "never", "--json", *cmd_flags]
+                try:
+                    matches = _rg_matches(cmd + ["-e", pattern, "--", str(root)], cwd=str(base))
+                except ToolError:
+                    matches = None  # let ripgrep run it and report any error in the pattern
+                if matches is not None:
+                    _LAST_SEARCH = "index"
+                    return matches, (FRESH_HINT if fresh is False else "")
     rg = _rg()
     if rg:
+        _LAST_SEARCH = "ripgrep"
         return _rg_matches([rg, "--json", *cmd_flags, "-e", pattern, "--", str(root)], cwd=str(base)), ""
     tgrep = _which("tgrep")
     if tgrep:
+        _LAST_SEARCH = "tgrep"
         return _rg_matches([tgrep, "--no-index", "--json", *cmd_flags, "-e", pattern, "--", str(root)], cwd=str(base)), ""
+    _LAST_SEARCH = ""
     return None, ""
 
 
@@ -811,7 +925,7 @@ def tool_find_references(args):
     root = _resolve(args.get("path"))
     max_results = _int(args, "max_results", 200, high=5000)
     base = root if root.is_dir() else root.parent
-    matches, note = _grep(root, base, ["-w", "-F"], name, args.get("fresh") is True)
+    matches, note = _grep(root, base, ["-w", "-F"], name, _fresh(args))
     if matches is None:
         matches = _python_grep(root, re.compile(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])"), [])
     matches = [m for m in matches if not m[3]]
@@ -871,7 +985,7 @@ def tool_search(args):
         cmd += ["-g", g]
     if context and mode == "content":
         cmd += ["-C", str(context)]
-    matches, note = _grep(root, base, cmd, str(pattern), args.get("fresh") is True)
+    matches, note = _grep(root, base, cmd, str(pattern), _fresh(args))
     if matches is None:
         flags = re.IGNORECASE if ignore_case is True or (ignore_case is None and str(pattern).islower()) else 0
         regex = re.compile(re.escape(str(pattern)) if literal else str(pattern), flags)
@@ -1642,7 +1756,7 @@ TOOLS = [
                 "name": {"type": "string"},
                 "path": PATH_PROP,
                 "max_results": {"type": "integer", "description": "Default 200."},
-                "fresh": {"type": "boolean", "description": "Read the files directly instead of the search index. Use right after editing files."},
+                "fresh": {"type": "boolean", "description": "Default: the index is first brought up to date with your edits. true reads the files instead; false skips that wait."},
             },
             "required": ["name"],
         },
@@ -1653,7 +1767,7 @@ TOOLS = [
         "description": (
             "Search file contents with a regular expression (ripgrep syntax), honouring .gitignore. Smart case by "
             "default. output: content (matching lines, with context), files (names only) or count (per file). Uses a "
-            "search index when one is ready; pass fresh: true right after editing files."
+            "search index when one is ready, always up to date with your edits."
         ),
         "inputSchema": {
             "type": "object",
@@ -1670,7 +1784,7 @@ TOOLS = [
                 "output": {"type": "string", "enum": ["content", "files", "count"]},
                 "max_results": {"type": "integer", "description": "Default 100 matches (or files)."},
                 "max_chars": {"type": "integer", "description": "Reply budget. Default 20000."},
-                "fresh": {"type": "boolean", "description": "Read the files directly instead of the search index. Use right after editing files."},
+                "fresh": {"type": "boolean", "description": "Default: the index is first brought up to date with your edits. true reads the files instead; false skips that wait."},
             },
             "required": ["pattern"],
         },
@@ -1754,26 +1868,42 @@ HANDLERS = {
 }
 
 
-def _load_graph_tools():
-    """Adds the call graph tools from andcode-files-graph.py beside this script, when it is there."""
-    module_path = Path(__file__).with_name("andcode-files-graph.py")
-    if not module_path.is_file():
-        return
-    spec = importlib.util.spec_from_file_location("andcode_files_graph", module_path)
-    module = importlib.util.module_from_spec(spec)
-    # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
-    writes_bytecode = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = writes_bytecode
-    tools, handlers = module.register(globals())
-    TOOLS.extend(tools)
-    HANDLERS.update(handlers)
+# Tool modules beside this script, each loaded when it is there: the call graph, then the test
+# runner, which asks the call graph for the tests that reach changed code, then the editing tools,
+# whose rename uses the call graph too, then targeted reading, which takes each definition's
+# extent from the call graph's per-file models, then the git tools.
+TOOL_MODULES = (
+    ("andcode-files-graph.py", "andcode_files_graph"),
+    ("andcode-files-tests.py", "andcode_files_tests"),
+    ("andcode-files-edit.py", "andcode_files_edit"),
+    ("andcode-files-read.py", "andcode_files_read"),
+    ("andcode-files-git.py", "andcode_files_git"),
+)
+MODULES = {}
 
 
-_load_graph_tools()
+def _load_tool_modules():
+    """Adds the tools of each module in TOOL_MODULES that is installed beside this script."""
+    for file_name, module_name in TOOL_MODULES:
+        module_path = Path(__file__).with_name(file_name)
+        if not module_path.is_file():
+            continue
+        spec = importlib.util.spec_from_file_location(module_name, module_path)
+        module = importlib.util.module_from_spec(spec)
+        # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
+        writes_bytecode = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = writes_bytecode
+        MODULES[module_name] = module
+        tools, handlers = module.register(globals())
+        TOOLS.extend(tools)
+        HANDLERS.update(handlers)
+
+
+_load_tool_modules()
 
 
 def respond(obj):
@@ -1837,5 +1967,36 @@ def main():
             respond(reply)
 
 
+def _load_profile_tools():
+    """
+    Adds files_repo_profile and files_repo_note from andcode-files-profile.py beside this script, when
+    it is there: a repository's commands, layout and saved notes kept between chats, plus an on-disk
+    cache in front of symbols_for. Loaded here, at the end, so main() serves them too.
+    """
+    import importlib.util
+
+    module_path = Path(__file__).with_name("andcode-files-profile.py")
+    if not module_path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("andcode_files_profile", module_path)
+    module = importlib.util.module_from_spec(spec)
+    # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
+    writes_bytecode = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = writes_bytecode
+    tools, handlers = module.register(globals())
+    TOOLS.extend(tools)
+    HANDLERS.update(handlers)
+    return module
+
+
+PROFILE_TOOLS = _load_profile_tools()
+
+
 if __name__ == "__main__":
+    if PROFILE_TOOLS is not None:
+        PROFILE_TOOLS.warm_on_start()
     main()

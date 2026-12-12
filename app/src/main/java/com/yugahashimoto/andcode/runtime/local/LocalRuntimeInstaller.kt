@@ -691,7 +691,7 @@ class LocalRuntimeInstaller(
     }
 
     /**
-     * Re-seeds the guest MCP servers (browser, schedule, settings, Android) and agent registrations on
+     * Re-seeds the guest MCP servers (browser, schedule, settings, Android, files, run, checkpoints, deps) and agent registrations on
      * runtimes that were installed before the provisioning existed. Idempotent and safe to call on
      * every start. Called on app start as well as on the OpenCode start, because a runtime without
      * OpenCode never starts the latter (#609). Synchronized so the two calls never interleave their
@@ -713,6 +713,10 @@ class LocalRuntimeInstaller(
                 runCatching { provisionAndroidMcp(rootfs) }
                 runCatching { provisionFilesMcp(rootfs) }
                 runCatching { provisionChatMcp(rootfs) }
+                runCatching { provisionWatchMcp(rootfs) }
+                runCatching { provisionRunMcp(rootfs) }
+                runCatching { provisionCheckpointMcp(rootfs) }
+                runCatching { provisionDepsMcp(rootfs) }
                 provisionClaudePermissionHook(rootfs)
             }
     }
@@ -880,6 +884,10 @@ class LocalRuntimeInstaller(
         provisionAndroidMcp(rootfs)
         provisionFilesMcp(rootfs)
         provisionChatMcp(rootfs)
+        provisionWatchMcp(rootfs)
+        provisionRunMcp(rootfs)
+        provisionCheckpointMcp(rootfs)
+        provisionDepsMcp(rootfs)
     }
 
     private fun provisionBrowserMcp(rootfs: File) =
@@ -897,6 +905,15 @@ class LocalRuntimeInstaller(
     private fun provisionFilesMcp(rootfs: File) = provisionBuiltInMcp(rootfs, FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS)
 
     private fun provisionChatMcp(rootfs: File) = provisionBuiltInMcp(rootfs, CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionWatchMcp(rootfs: File) = provisionBuiltInMcp(rootfs, WATCH_MCP_NAME, WATCH_MCP_BIN, WATCH_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionRunMcp(rootfs: File) = provisionBuiltInMcp(rootfs, RUN_MCP_NAME, RUN_MCP_BIN, RUN_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionCheckpointMcp(rootfs: File) =
+        provisionBuiltInMcp(rootfs, CHECKPOINT_MCP_NAME, CHECKPOINT_MCP_BIN, CHECKPOINT_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionDepsMcp(rootfs: File) = provisionBuiltInMcp(rootfs, DEPS_MCP_NAME, DEPS_MCP_BIN, DEPS_MCP_TIMEOUT_MILLIS)
 
     /**
      * Registers a built-in guest MCP server with every agent (OpenCode, Claude Code, Antigravity)
@@ -953,6 +970,7 @@ class LocalRuntimeInstaller(
             "android-instrument.sh" to "android-instrument",
             "android-app.sh" to "android-app",
             "android-build-setup.sh" to "android-build-setup",
+            "andcode-files-profile.py" to "andcode-files-profile.py",
             "andcode-browser-mcp.py" to "andcode-browser-mcp.py",
             "andcode-schedule-mcp.py" to "andcode-schedule-mcp.py",
             "andcode-run.py" to "andcode-run",
@@ -960,7 +978,15 @@ class LocalRuntimeInstaller(
             "andcode-android-mcp.py" to "andcode-android-mcp.py",
             "andcode-files-mcp.py" to "andcode-files-mcp.py",
             "andcode-files-graph.py" to "andcode-files-graph.py",
+            "andcode-files-tests.py" to "andcode-files-tests.py",
+            "andcode-files-edit.py" to "andcode-files-edit.py",
+            "andcode-files-read.py" to "andcode-files-read.py",
+            "andcode-files-git.py" to "andcode-files-git.py",
             "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
+            "andcode-watch-mcp.py" to "andcode-watch-mcp.py",
+            "andcode-run-mcp.py" to "andcode-run-mcp.py",
+            "andcode-checkpoint-mcp.py" to "andcode-checkpoint-mcp.py",
+            "andcode-deps-mcp.py" to "andcode-deps-mcp.py",
         ).forEach {
                 (assetName, scriptName) ->
             context.assets.open("scripts/$assetName").use { input -> replaceGuestScript(rootfs, "usr/local/bin/$scriptName", input) }
@@ -1010,12 +1036,39 @@ class LocalRuntimeInstaller(
 
         // Above the server's own 90 s limit on a search, so a slow one reports instead of being killed.
         internal const val FILES_MCP_TIMEOUT_MILLIS = 120000
+        private const val DEPS_MCP_NAME = "and-code-deps"
+        private const val DEPS_MCP_BIN = "/usr/local/bin/andcode-deps-mcp.py"
+
+        // A lookup makes up to a few 20 s registry requests, run side by side.
+        private const val DEPS_MCP_TIMEOUT_MILLIS = 120000
 
         // The agent's mid-turn message to the user (AgentMessages). The server only acknowledges the
         // call, so it answers at once; the app reads the message from the agent's own event stream.
         internal const val CHAT_MCP_NAME = "and-code-chat"
         internal const val CHAT_MCP_BIN = "/usr/local/bin/andcode-chat-mcp.py"
         internal const val CHAT_MCP_TIMEOUT_MILLIS = 30000
+
+        // Internal for the same reason as the files server: Codex gets it through CodexMcp.
+        internal const val WATCH_MCP_NAME = "and-code-watch"
+        internal const val WATCH_MCP_BIN = "/usr/local/bin/andcode-watch-mcp.py"
+
+        // watch_wait blocks for at most 50 s and each bridge call for at most 30 s.
+        internal const val WATCH_MCP_TIMEOUT_MILLIS = 120000
+
+        // Internal: Codex gets the same server through CodexMcp's command-line overrides.
+        internal const val RUN_MCP_NAME = "and-code-run"
+        internal const val RUN_MCP_BIN = "/usr/local/bin/andcode-run-mcp.py"
+
+        // Above the server's own 100 s limit on a readiness or log wait, so it answers before the client gives up.
+        internal const val RUN_MCP_TIMEOUT_MILLIS = 120000
+
+        private const val CHECKPOINT_MCP_NAME = "and-code-checkpoints"
+        private const val CHECKPOINT_MCP_BIN = "/usr/local/bin/andcode-checkpoint-mcp.py"
+
+        // A restore waits for another agent's call, saves, checks out and, if cut short, puts the
+        // files back, each step under its own limit: usually well inside this, so the answer and its
+        // undo id arrive first.
+        private const val CHECKPOINT_MCP_TIMEOUT_MILLIS = 360000
 
         /** Required by OpenCode and AndCode's built-in Git, MCP, and Android-device features. */
         val REQUIRED_RUNTIME_PACKAGES =

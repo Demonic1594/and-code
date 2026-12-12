@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -57,20 +58,21 @@ import com.yugahashimoto.andcode.R
 import java.util.Locale
 
 /**
- * The quiet row of actions under a finished assistant reply: copy, retry, read aloud, share, and a
- * small overflow. Icons share the timestamp's tint; each keeps a 48dp touch target.
+ * The quiet row of actions under a finished assistant reply: copy, retry, undo the turn's file
+ * changes, read aloud, share, and a small overflow. Icons share the timestamp's tint; each keeps a
+ * 48dp touch target. Retry and the undo arrow show only when [onRetry] and [onUndoChanges] are given.
  */
 @Composable
 internal fun ReplyActionRow(
-    showRetry: Boolean,
     speaking: Boolean,
     onCopy: () -> Unit,
     onCopyMarkdown: () -> Unit,
-    onRetry: () -> Unit,
+    onRetry: (() -> Unit)?,
     onToggleSpeech: () -> Unit,
     onShare: () -> Unit,
     onQuote: () -> Unit,
     onDetails: () -> Unit,
+    onUndoChanges: (() -> Unit)? = null,
 ) {
     val copyMarkdown = stringResource(R.string.action_copy_markdown)
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -81,8 +83,12 @@ internal fun ReplyActionRow(
             onLongClick = onCopyMarkdown,
             onLongClickLabel = copyMarkdown,
         )
-        if (showRetry) {
+        if (onRetry != null) {
             ReplyActionIcon(Icons.Outlined.Refresh, stringResource(R.string.reply_action_retry), onRetry)
+        }
+        if (onUndoChanges != null) {
+            // No dialog: the banner that follows offers Undo, so a mistaken tap costs one more tap.
+            ReplyActionIcon(Icons.AutoMirrored.Outlined.Undo, stringResource(R.string.reply_action_undo_changes), onUndoChanges)
         }
         if (speaking) {
             ReplyActionIcon(Icons.Outlined.StopCircle, stringResource(R.string.reply_action_stop_reading), onToggleSpeech)
