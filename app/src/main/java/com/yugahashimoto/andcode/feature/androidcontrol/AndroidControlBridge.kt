@@ -521,6 +521,9 @@ class AndroidControlBridge(
 ) {
     val bridgeDir: File = File(workspaceDir, BRIDGE_RELATIVE_PATH)
     private val adbDevTools = AdbDevTools(workspaceDir, executor, clock, sleep)
+    private val adbToolRunner = AdbToolRunner(workspaceDir, executor, clock, sleep)
+    private val adbPerfTools = AdbPerfTools(adbToolRunner)
+    private val adbAppDatabaseTools = AdbAppDatabaseTools(adbToolRunner)
 
     suspend fun run(active: Flow<Boolean>) {
         active.pollWhileActive(pollIntervalMillis) { runCatching { pollOnce() } }
@@ -590,6 +593,8 @@ class AndroidControlBridge(
             ?: executeNotificationOp(op, args)
             ?: executeAdbOp(op, args, now)
             ?: adbDevTools.execute(op, args)
+            ?: adbPerfTools.execute(op, args)
+            ?: adbAppDatabaseTools.execute(op, args)
             ?: throw IllegalArgumentException("unknown operation: $op")
     }
 

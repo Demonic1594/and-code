@@ -1005,7 +1005,8 @@ class LocalRuntimeInstaller(
 
         // Above android_adb_run_tests's own 990 s deadline (up to 900 s test run + 90 s bridge
         // margin), so long instrumentation runs return their summary instead of hitting the client
-        // timeout. Every other Android tool still self-limits to 90 s in the guest script.
+        // timeout. Every other Android tool self-limits in the guest script (90 s, or 115 s for the
+        // app startup and database tools).
         private const val ANDROID_MCP_TIMEOUT_MILLIS = 1_020_000
 
         // Internal: Codex gets the same server through CodexMcp's command-line overrides.

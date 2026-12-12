@@ -203,6 +203,14 @@ internal class HiddenAgentBrowser(
     }
 
     /**
+     * Takes a preview's id and url: the chat shows its pinned preview at that url, so the agent's
+     * debugging tools can read it, or with a null url that preview left the screen.
+     */
+    val previewChanged: (String, String?) -> Unit = { id, url ->
+        mutableState.update { if (url == null) it.previewGone(id) else it.previewShown(id, url) }
+    }
+
+    /**
      * A preview or a handoff is only for someone looking at the app: it waits in its file until the app
      * is on screen. An open does not: with the app in the background, a visible one opens off screen
      * ([openOffScreen]), so the agent can go on working until the user is back. With agent control off

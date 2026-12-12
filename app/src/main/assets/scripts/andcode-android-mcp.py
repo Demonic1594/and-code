@@ -7,7 +7,7 @@ Exposes opt-in Android device control tools to agents running inside the embedde
   tap, swipe, text input, global navigation, active notification list/reply/dismiss)
 - Phase 3: Wireless ADB dev/QA tools (capabilities status, logcat, screenshot capture, debug APK install,
   deep-link launch with a crash check, per-app crash/log reader, instrumentation tests, debug-app data reset,
-  uiautomator UI dump)
+  uiautomator UI dump, app memory/frame stats and start time, read-only queries of a debug app's SQLite databases)
 
 Every call is routed through `/workspace/.and-code/android-bridge`. The AndCode host app enforces
 the user-only `androidDeviceControlEnabled` master toggle (default OFF) before executing anything.
@@ -15,6 +15,7 @@ the user-only `androidDeviceControlEnabled` master toggle (default OFF) before e
 
 import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -408,6 +409,55 @@ TOOL_TABLE = {
             read_only=True,
         ),
     ),
+    "android_adb_app_perf": (
+        "adbAppPerf",
+        _tool(
+            "android_adb_app_perf",
+            "A running app's memory use (PSS, Java/native heap, graphics, views) and frame stats (janky %, frame-time "
+            "percentiles, jank causes) over Wireless ADB. Use instead of `adb shell dumpsys meminfo/gfxinfo`. To measure "
+            "one interaction: call with resetFrames, do it, call again.",
+            {
+                "packageName": {"type": "string", "description": "App package, e.g. com.example.app."},
+                "resetFrames": {"type": "boolean", "description": "After reading, restart the frame stats."},
+            },
+            ["packageName"],
+            read_only=True,
+        ),
+    ),
+    "android_adb_app_startup": (
+        "adbAppStartup",
+        _tool(
+            "android_adb_app_startup",
+            "Measure an app's start time on this phone over Wireless ADB (am start -W TotalTime, plus reportFullyDrawn "
+            "when logged) across several launches. Use instead of timing `am start` by hand. Cold stops the app first.",
+            {
+                "packageName": {"type": "string", "description": "App package."},
+                "activity": {"type": "string", "description": "Screen to start (default: its launcher screen)."},
+                "mode": {"type": "string", "enum": ["cold", "hot"], "description": "Default cold."},
+                "runs": {"type": "integer", "description": "Launches (default 3, max 10)."},
+            },
+            ["packageName"],
+            destructive=True,
+        ),
+    ),
+    "android_adb_app_db": (
+        "adbAppDbList",
+        _tool(
+            "android_adb_app_db",
+            "List and query the SQLite databases in a debug build's private data over Wireless ADB (copied via run-as, "
+            "opened read-only). Use instead of `adb shell run-as` and sqlite3. No database: list them; database alone: "
+            "tables and row counts; with sql: rows.",
+            {
+                "packageName": {"type": "string", "description": "Debuggable app package."},
+                "database": {"type": "string", "description": "Name from the list, e.g. app.db."},
+                "sql": {"type": "string", "description": "One read-only SQL statement."},
+                "maxRows": {"type": "integer", "description": "Default 50, max 500."},
+                "refresh": {"type": "boolean", "description": "Copy the database again (default true; false reuses the last copy)."},
+            },
+            ["packageName"],
+            read_only=True,
+        ),
+    ),
 }
 
 # The app runs a test run for up to its timeoutSeconds (max 900), so wait that long plus some margin.
@@ -415,7 +465,13 @@ TEST_RUN_DEFAULT_TIMEOUT_S = 300
 TEST_RUN_MAX_TIMEOUT_S = 900
 
 
+# MCP clients give up on a call after 120 s, so long device work answers within that.
+LONG_CALL_TIMEOUT_S = 115
+
+
 def _timeout_for(name: str, args: dict) -> float:
+    if name in ("android_adb_app_startup", "android_adb_app_db"):
+        return LONG_CALL_TIMEOUT_S
     if name != "android_adb_run_tests":
         return RESPONSE_TIMEOUT_S
     try:
@@ -425,11 +481,131 @@ def _timeout_for(name: str, args: dict) -> float:
     return min(max(requested, 10), TEST_RUN_MAX_TIMEOUT_S) + RESPONSE_TIMEOUT_S
 
 
+# --- android_adb_app_db: the app copies the database into the workspace; it is queried here. ---
+
+DB_DEFAULT_ROWS = 50
+DB_MAX_ROWS = 500
+DB_MAX_CELL_CHARS = 500
+DB_MAX_OUTPUT_CHARS = 20_000
+DB_MAX_TABLES = 60
+DB_SNAPSHOT_ROOT = BRIDGE_ROOT / "databases"
+
+
+def _db_open(path: Path):
+    import sqlite3  # noqa: PLC0415 - only this tool needs it
+
+    # The file is AndCode's private copy, so opening it normally (which also replays a copied WAL) is
+    # safe; query_only and the authorizer keep every statement from writing or reaching other files.
+    conn = sqlite3.connect(str(path), timeout=5)
+    conn.execute("PRAGMA query_only = ON")
+
+    def authorize(action, *_):
+        if action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH):
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    conn.set_authorizer(authorize)
+    return conn
+
+
+def _db_cell(value):
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        data = bytes(value)
+        return f"<blob {len(data)} bytes: {data[:16].hex()}{'...' if len(data) > 16 else ''}>"
+    if isinstance(value, str) and len(value) > DB_MAX_CELL_CHARS:
+        return value[:DB_MAX_CELL_CHARS] + f"... ({len(value)} chars)"
+    return value
+
+
+def _db_overview(conn) -> dict:
+    rows = conn.execute(
+        "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+    ).fetchall()
+    tables, others = [], []
+    for kind, name, sql in rows:
+        if kind == "table" and len(tables) < DB_MAX_TABLES:
+            quoted = '"' + name.replace('"', '""') + '"'
+            try:
+                count = conn.execute(f"SELECT count(*) FROM {quoted}").fetchone()[0]
+            except Exception as exc:  # noqa: BLE001 - e.g. a virtual table whose module is missing
+                count = f"unreadable: {exc}"
+            tables.append({"name": name, "rows": count, "sql": sql})
+        elif kind != "table":
+            others.append({"type": kind, "name": name})
+    result = {"tables": tables, "indexesAndViews": others}
+    if len(tables) == DB_MAX_TABLES:
+        result["note"] = f"first {DB_MAX_TABLES} tables only"
+    return result
+
+
+def _db_query(conn, sql: str, max_rows: int) -> dict:
+    cursor = conn.execute(sql)
+    columns = [d[0] for d in cursor.description or []]
+    fetched = cursor.fetchmany(max_rows + 1)
+    rows = [[_db_cell(v) for v in row] for row in fetched[:max_rows]]
+    result = {"columns": columns, "rows": rows, "rowCount": len(rows), "truncated": len(fetched) > max_rows}
+    while rows and len(json.dumps(result, ensure_ascii=False)) > DB_MAX_OUTPUT_CHARS:
+        rows = rows[: max(1, len(rows) // 2)] if len(rows) > 1 else []
+        result.update(rows=rows, rowCount=len(rows), truncated=True)
+    return result
+
+
+DB_PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
+DB_PATH = re.compile(r"(databases|files|no_backup)(/[A-Za-z0-9_][A-Za-z0-9_.@+-]*){1,3}")
+
+
+def _db_snapshot(package: str, database: str) -> Path:
+    """Where the app puts its copy of [database]; keep in step with AdbAppDatabaseTools.copy."""
+    if "/" in database:
+        path = database[2:] if database.startswith("./") else database
+    else:
+        path = f"databases/{database}"
+    if not DB_PACKAGE.fullmatch(package) or not DB_PATH.fullmatch(path):
+        raise BridgeError("packageName or database is not valid; use a name from the database list")
+    return DB_SNAPSHOT_ROOT / package / path.replace("/", "_")
+
+
+def _app_db(args: dict) -> str:
+    package = str(args.get("packageName") or "").strip()
+    database = str(args.get("database") or "").strip()
+    sql = str(args.get("sql") or "").strip()
+    if not database:
+        if sql:
+            raise BridgeError("give database together with sql (list the databases first)")
+        return _call("adbAppDbList", {"packageName": package}, LONG_CALL_TIMEOUT_S)
+    try:
+        max_rows = min(max(int(args.get("maxRows") or DB_DEFAULT_ROWS), 1), DB_MAX_ROWS)
+    except (TypeError, ValueError):
+        raise BridgeError("maxRows must be a number") from None
+
+    snapshot = _db_snapshot(package, database)
+    if args.get("refresh", True) is not False or not snapshot.is_file():
+        copied = json.loads(_call("adbAppDbCopy", {"packageName": package, "database": database}, LONG_CALL_TIMEOUT_S))
+        snapshot = Path(copied["path"])
+        copied_at = copied.get("copiedAt")
+    else:
+        copied_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(snapshot.stat().st_mtime))
+
+    try:
+        conn = _db_open(snapshot)
+    except ImportError:
+        raise BridgeError(f"Python's sqlite3 module is missing here; the copy is at {snapshot} for the sqlite3 command") from None
+    try:
+        result = _db_query(conn, sql, max_rows) if sql else _db_overview(conn)
+    except Exception as exc:  # noqa: BLE001 - report SQL errors to the agent as they are
+        raise BridgeError(f"{type(exc).__name__}: {exc}") from None
+    finally:
+        conn.close()
+    result = {"package": package, "database": database, "copy": str(snapshot), "copiedAt": copied_at, **result}
+    return json.dumps(result, ensure_ascii=False, indent=2, default=str)
+
+
 TOOLS = [definition for _, definition in TOOL_TABLE.values()]
 HANDLERS = {
     name: (lambda args, op=op, name=name: _call(op, args, _timeout_for(name, args)))
     for name, (op, _) in TOOL_TABLE.items()
 }
+HANDLERS["android_adb_app_db"] = _app_db
 
 
 def respond(obj: dict) -> None:
