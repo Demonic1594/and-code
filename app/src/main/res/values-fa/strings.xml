@@ -2253,4 +2253,36 @@
     <string name="notification_channel_agent_messages">پیام‌های عامل</string>
     <string name="notification_channel_agent_messages_description">آنچه عامل در حین ادامهٔ کار به شما می‌گوید، وقتی AndCode در پس‌زمینه است</string>
     <string name="chat_delete_confirm_body">این گفتگو و نسخهٔ خود عامل از آن حذف می‌شود. چند ثانیه فرصت دارید آن را برگردانید.</string>
+    <string name="side_panel_refresh">تازه‌سازی</string>
+    <string name="side_panel_git_detached">HEAD جداشده</string>
+    <string name="side_panel_browser_short">مرورگر</string>
+    <string name="side_panel_git_short">Git</string>
+    <string name="side_panel_copy_path">کپی مسیر</string>
+    <string name="side_panel_section_running">در حال اجرا</string>
+    <string name="side_panel_manage">مدیریت</string>
+    <string name="side_panel_open_in_browser">باز کردن در مرورگر مهمان</string>
+    <string name="side_panel_copy_address">کپی نشانی</string>
+    <string name="side_panel_section_changes">تغییرات</string>
+    <string name="side_panel_open">باز کردن</string>
+    <string name="side_panel_git_clean">بدون تغییر</string>
+    <string name="side_panel_section_actions">اقدامات پروژه</string>
+    <string name="side_panel_section_chat">این گفتگو</string>
+    <string name="side_panel_no_usage">هنوز مصرفی ثبت نشده است</string>
+    <string name="side_panel_all_usage">کل مصرف</string>
+    <string name="side_panel_context">زمینه</string>
+    <string name="side_panel_context_value">%1$s از %2$s · %3$d%%</string>
+    <string name="side_panel_context_nearly_full">تقریباً پر است. برای ادامه آن را فشرده کنید.</string>
+    <string name="side_panel_context_details">جزئیات</string>
+    <string name="side_panel_stat_in">ورودی</string>
+    <string name="side_panel_stat_out">خروجی</string>
+    <string name="side_panel_stat_cached">کش‌شده</string>
+    <string name="side_panel_stat_cost">هزینه</string>
+    <plurals name="side_panel_changes_count">
+        <item quantity="one">%1$d تغییر</item>
+        <item quantity="other">%1$d تغییر</item>
+    </plurals>
+    <plurals name="side_panel_changes_more">
+        <item quantity="one">%1$d فایل دیگر</item>
+        <item quantity="other">%1$d فایل دیگر</item>
+    </plurals>
 </resources>
