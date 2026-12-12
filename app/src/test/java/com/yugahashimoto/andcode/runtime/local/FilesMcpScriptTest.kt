@@ -190,6 +190,94 @@ class FilesMcpScriptTest {
     }
 
     @Test
+    fun `search and references take fresh, which the tools list offers`() {
+        assertEquals(
+            tool("files_search", """{"pattern": "greeter", "output": "count"}"""),
+            tool("files_search", """{"pattern": "greeter", "output": "count", "fresh": true}"""),
+        )
+        assertEquals(
+            tool("files_find_references", """{"name": "Greeter"}"""),
+            tool("files_find_references", """{"name": "Greeter", "fresh": true}"""),
+        )
+    }
+
+    @Test
+    fun `a folder outside a git work tree never starts an index server`() {
+        // A stand-in tgrep that only records that it was started, so this runs without the real one.
+        val bin = folder.newFolder("fake-bin")
+        val started = File(bin, "started")
+        File(bin, "tgrep").apply {
+            writeText("#!/bin/sh\necho started >> '${started.canonicalPath}'\n")
+            setExecutable(true)
+        }
+        val cache = folder.newFolder("tgrep-cache-outside")
+        python(
+            "import os",
+            "from pathlib import Path",
+            "os.environ['PATH'] = r'''${bin.canonicalPath}''' + os.pathsep + os.environ['PATH']",
+            "os.environ['ANDCODE_TGREP_CACHE'] = r'''${cache.canonicalPath}'''",
+            "os.environ['ANDCODE_TGREP_MIN_FILES'] = '1'",
+            "print(m._tgrep_ready(Path(r'''${project.canonicalPath}''')))",
+            "print(m._tgrep_ready(Path('/')))",
+        )
+        assertFalse(started.exists())
+        assertTrue(cache.list().isNullOrEmpty())
+    }
+
+    @Test
+    fun `with tgrep, a big enough project searches its index and says when to pass fresh`() {
+        assumeTrue("needs tgrep", starts("tgrep", "--version"))
+        assumeTrue("needs git", starts("git", "--version"))
+        git("init", "-q")
+        val cache = folder.newFolder("tgrep-cache")
+        val result =
+            JSONObject(
+                python(
+                    "import json, os, time",
+                    "os.chdir(r'''${project.canonicalPath}''')",
+                    "os.environ['ANDCODE_TGREP_CACHE'] = r'''${cache.canonicalPath}'''",
+                    "def search(**extra):",
+                    "    args = dict(pattern='Greeter', output='files', **extra)",
+                    "    request = {'name': 'files_search', 'arguments': args}",
+                    "    reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
+                    "    return reply['result']['content'][0]['text']",
+                    // A small project only uses ripgrep and starts no index server.
+                    "small = search()",
+                    "started_small = bool(os.listdir(r'''${cache.canonicalPath}'''))",
+                    "os.environ['ANDCODE_TGREP_MIN_FILES'] = '1'",
+                    "m._SIZES.clear()",
+                    "indexed = search()",
+                    "deadline = time.time() + 30",
+                    "while m.FRESH_HINT not in indexed and time.time() < deadline:",
+                    "    time.sleep(0.2)",
+                    "    indexed = search()",
+                    "fresh = search(fresh=True)",
+                    "pids = [child.pid for child in m._TGREP_CHILDREN]",
+                    "m._stop_tgrep_servers()",
+                    "def alive(pid):",
+                    "    try:",
+                    "        os.kill(pid, 0)",
+                    "        return not open(f'/proc/{pid}/stat').read().split(') ')[1].startswith('Z')",
+                    "    except OSError:",
+                    "        return False",
+                    "print(json.dumps({'small': small, 'started_small': started_small, 'indexed': indexed, 'fresh': fresh,",
+                    "    'servers': len(pids), 'alive': any(alive(pid) for pid in pids)}))",
+                ),
+            )
+        val small = result.getString("small")
+        assertFalse(small, small.contains("fresh: true"))
+        assertFalse(result.getBoolean("started_small"))
+        assertEquals(
+            small + "\nSearched the index, which can trail edits by a second or so: pass fresh: true right after editing files.",
+            result.getString("indexed"),
+        )
+        assertEquals(small, result.getString("fresh"))
+        // The index server this process started stops with it, so it never outlives the agent.
+        assertEquals(1, result.getInt("servers"))
+        assertFalse(result.getBoolean("alive"))
+    }
+
+    @Test
     fun `find lists files by name, extension, size and age, the same without fd`() {
         listOf(false, true).forEach { bare ->
             val byName = tool("files_find", """{"name": ["*.kt", "*.ts"]}""", withoutPrograms = bare)
@@ -213,7 +301,7 @@ class FilesMcpScriptTest {
         write("app/Merge.kt", "<<<<<<< HEAD", "val a = 1", "=======", "val a = 2", ">>>>>>> theirs")
         write("run.sh", "if true; then", "echo hi")
 
-        val report = tool("files_check", "{}")
+        val report = tool("files_check", """{"lint": false}""")
         val lines = report.lines()
         assertTrue(report, lines.first().startsWith("Checked 9 file(s) (2 json, 2 python, 1 shell); 4 problem(s)"))
         assertTrue(report, lines.contains("app/Merge.kt: line 1: merge-conflict marker '<<<<<<<'"))
@@ -221,15 +309,105 @@ class FilesMcpScriptTest {
         assertTrue(report, lines.any { it.startsWith("config/bad.json: json syntax: line 1: ") })
         assertTrue(report, lines.any { it.startsWith("tools/broken.py: python syntax: line 1: ") })
         assertTrue(report, lines.any { it.startsWith("run.sh: shell syntax: ") })
-        assertEquals("Checked 1 file(s) (1 python); 0 problem(s)", tool("files_check", """{"paths": ["tools/report.py"]}"""))
+        assertEquals(
+            "Checked 1 file(s) (1 python); 0 problem(s)",
+            tool("files_check", """{"paths": ["tools/report.py"], "lint": false}"""),
+        )
 
         assumeTrue("needs git", starts("git", "--version"))
         git("init", "-q")
         git("add", "-A")
         git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "init")
         write("tools/report.py", "def changed(:")
-        val changed = tool("files_check", """{"changed": true}""")
+        val changed = tool("files_check", """{"changed": true, "lint": false}""")
         assertTrue(changed, changed.startsWith("Checked 1 file(s) (1 python); 1 problem(s)\ntools/report.py: python syntax: line 1: "))
+    }
+
+    @Test
+    fun `check runs the installed linters on files that parse, lint adds the project's own tools, and lists the problems`() {
+        val bin = folder.newFolder("bin")
+        // Stand-ins that answer in each linter's machine-readable format, so the test does not
+        // depend on what the host has installed.
+        fake(
+            File(bin, "ruff"),
+            "printf '['; sep=''",
+            "for f in \"${'$'}@\"; do",
+            "  case \"${'$'}f\" in *.py)",
+            "    printf '%s{\"filename\": \"%s\", \"code\": \"F401\", ' \"${'$'}sep\" \"${'$'}f\"",
+            "    printf '\"message\": \"unused import\", \"location\": {\"row\": 1, \"column\": 8}}'",
+            "    sep=',';;",
+            "  esac",
+            "done",
+            "printf ']'",
+            "exit 1",
+        )
+        fake(
+            File(bin, "shellcheck"),
+            "for f in \"${'$'}@\"; do case \"${'$'}f\" in -*) ;; *)",
+            "  echo \"${'$'}f:2:6: warning: Double quote to prevent globbing. [SC2086]\"",
+            "  echo \"${'$'}f:2:1: note: only a note [SC2000]\";;",
+            "esac; done",
+            "exit 1",
+        )
+        fake(File(bin, "eslint"), "echo 'not the project eslint' >&2", "exit 2")
+        fake(
+            File(project, "node_modules/.bin/eslint"),
+            "printf '[{\"filePath\": \"%s/web/app.ts\", \"messages\": [' \"$(pwd)\"",
+            "printf '{\"ruleId\": \"no-var\", \"severity\": 2, \"message\": \"Unexpected var.\", \"line\": 3, \"column\": 3}, '",
+            "printf '{\"ruleId\": null, \"severity\": 1, \"message\": \"File ignored because of a matching ignore pattern.\"}]}]'",
+            "exit 1",
+        )
+        write(".eslintrc.json", "{}")
+        write("run.sh", "#!/bin/sh", "echo ${'$'}1")
+        write("tools/broken.py", "def broken(:")
+        val path = "${bin.absolutePath}:${System.getenv("PATH")}"
+
+        // files_check is read-only: it never runs the project's own eslint or one that loads its config.
+        assertEquals(
+            "Checked 1 file(s) (no files with a syntax checker); 0 problem(s)\n" +
+                "eslint not run: files_check runs nothing that loads the project's own code; use files_lint",
+            tool("files_check", """{"paths": ["web/app.ts"], "linters": ["eslint"]}""", path = path),
+        )
+        // A file whose name looks like an option still reaches the linter as a file.
+        write("--output-file=x.py", "import os")
+        val dashed = tool("files_check", """{"paths": ["--output-file=x.py"], "linters": ["ruff"]}""", path = path)
+        assertTrue(dashed, dashed.contains("\n--output-file=x.py:1:8: ruff: F401 unused import"))
+        File(project, "--output-file=x.py").delete()
+
+        val report = tool("files_lint", """{"linters": ["ruff", "shellcheck", "eslint", "tsc"]}""", path = path)
+
+        assertEquals(
+            listOf(
+                "Checked 7 file(s) (1 json, 2 python, 1 shell); 4 problem(s); linted with ruff (1), shellcheck (1), eslint (1)",
+                "tools/broken.py: python syntax: line 1: " + report.lines()[1].substringAfter("python syntax: line 1: "),
+                "run.sh:2:6: shellcheck: warning: Double quote to prevent globbing. [SC2086]",
+                "tools/report.py:1:8: ruff: F401 unused import",
+                "web/app.ts:3:3: eslint: Unexpected var. (no-var)",
+            ).joinToString("\n"),
+            report,
+        )
+        assertEquals(
+            "Checked 1 file(s) (1 python); 1 problem(s); linted with ruff (1)\n" +
+                "… 1 more problem(s); narrow paths or raise max_problems",
+            tool("files_check", """{"paths": ["tools/report.py"], "linters": ["ruff"], "max_problems": 0}""", path = path),
+        )
+        assertEquals(
+            "Checked 1 file(s) (1 shell); 0 problem(s)\nno shell linter installed (for example shellcheck)",
+            tool("files_check", """{"paths": ["run.sh"], "linters": ["shellcheck"]}""", withoutPrograms = true),
+        )
+        assertEquals(
+            "Checked 1 file(s) (1 python); 0 problem(s)\nruff skipped: out of time; check fewer files",
+            tool(
+                "files_check",
+                """{"paths": ["tools/report.py"], "linters": ["ruff"]}""",
+                path = path,
+                setup = "m.LINT_BUDGET_S = 0",
+            ),
+        )
+        assertEquals(
+            "unknown linter(s) pylint; choose from ruff, flake8, shellcheck, eslint, ktlint, mypy, pyright, tsc",
+            toolText("files_check", """{"linters": ["pylint"]}"""),
+        )
     }
 
     @Test
@@ -272,6 +450,7 @@ class FilesMcpScriptTest {
                 "files_search",
                 "files_find",
                 "files_check",
+                "files_lint",
                 "files_structural_search",
                 "files_impact",
                 "files_callees",
@@ -282,9 +461,13 @@ class FilesMcpScriptTest {
         )
         (0 until tools.length()).forEach {
             val annotations = tools.getJSONObject(it).getJSONObject("annotations")
-            assertTrue(annotations.getBoolean("readOnlyHint"))
+            // files_lint runs programs the repository ships, so a client asks before it runs.
+            assertEquals(names[it] != "files_lint", annotations.getBoolean("readOnlyHint"))
             assertFalse(annotations.getBoolean("destructiveHint"))
         }
+        // A Codex side question never asks, so it may call exactly the read-only tools.
+        val readOnly = (0 until tools.length()).filter { tools.getJSONObject(it).getJSONObject("annotations").getBoolean("readOnlyHint") }
+        assertEquals(readOnly.map(names::get), CodexMcp.SIDE_QUESTION_FILES_TOOLS)
         val missing = replies[2].getJSONObject("result")
         assertTrue(missing.getBoolean("isError"))
         assertEquals("no such file or directory: missing.kt", missing.getJSONArray("content").getJSONObject(0).getString("text"))
@@ -302,6 +485,16 @@ class FilesMcpScriptTest {
         }
     }
 
+    /** A shell script at [file] that runs [lines]. */
+    private fun fake(
+        file: File,
+        vararg lines: String,
+    ) {
+        file.parentFile?.mkdirs()
+        file.writeText((listOf("#!/bin/sh") + lines).joinToString("\n", postfix = "\n"))
+        check(file.setExecutable(true))
+    }
+
     private fun git(vararg args: String) {
         val process = ProcessBuilder(listOf("git") + args).directory(project).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()
@@ -313,8 +506,10 @@ class FilesMcpScriptTest {
         name: String,
         arguments: String,
         withoutPrograms: Boolean = false,
+        path: String? = null,
+        setup: String = "",
     ): String {
-        val reply = JSONObject(callTool(name, arguments, withoutPrograms))
+        val reply = JSONObject(callTool(name, arguments, withoutPrograms, path, setup))
         check(!reply.optBoolean("isError")) { reply.toString() }
         return reply.getJSONArray("content").getJSONObject(0).getString("text")
     }
@@ -330,11 +525,15 @@ class FilesMcpScriptTest {
         name: String,
         arguments: String,
         withoutPrograms: Boolean,
+        path: String? = null,
+        setup: String = "",
     ): String {
         val request = JSONObject().put("name", name).put("arguments", JSONObject(arguments))
         return python(
             "import json, os",
             "os.chdir(r'''${project.canonicalPath}''')",
+            if (path != null) "os.environ['PATH'] = r'''$path'''" else "",
+            setup,
             // Hides ripgrep, fd, ctags, node and ast-grep, as on a guest that lacks them.
             if (withoutPrograms) "m._which = lambda *names: None" else "",
             "request = json.loads(r'''$request''')",
