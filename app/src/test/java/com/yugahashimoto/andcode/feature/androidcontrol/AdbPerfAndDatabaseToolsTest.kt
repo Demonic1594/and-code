@@ -20,11 +20,15 @@ class AdbPerfAndDatabaseToolsTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    /** Answers each adb command with the canned output of the first matching key. */
+    /**
+     * Answers each adb command with the canned output of the first matching key. A [ByteArray] answer is
+     * written as raw bytes, as `adb exec-out` delivers a file; anything else as text.
+     */
     private class FakeAdb(
         private val workspace: File,
-        private val answers: List<Pair<String, String>>,
+        answers: List<Pair<String, *>>,
     ) : AndroidControlExecutor by unsupportedExecutor {
+        private val answers: List<Pair<String, Any?>> = answers.map { it.first to it.second }
         val commands = mutableListOf<String>()
 
         override fun adbToFile(
@@ -33,8 +37,12 @@ class AdbPerfAndDatabaseToolsTest {
             timeoutSeconds: Long,
         ): Int {
             commands += adbArgs
-            val output = answers.firstOrNull { (key, _) -> key in adbArgs }?.second.orEmpty()
-            File(workspace, outputGuestPath.removePrefix("/workspace/")).apply { parentFile?.mkdirs() }.writeText(output)
+            val output = this.answers.firstOrNull { (key, _) -> key in adbArgs }?.second ?: ""
+            val file = File(workspace, outputGuestPath.removePrefix("/workspace/")).apply { parentFile?.mkdirs() }
+            when (output) {
+                is ByteArray -> file.writeBytes(output)
+                else -> file.writeText(output as String)
+            }
             return 0
         }
 
@@ -225,8 +233,8 @@ class AdbPerfAndDatabaseToolsTest {
                 folder.root,
                 listOf(
                     "stat -c" to "ANDCODE_RUN_AS_OK\nANDCODE_SPLIT\n36864 databases/app.db\n8272 databases/app.db-wal\n",
-                    "cat databases/app.db-wal" to "wal bytes",
-                    "cat databases/app.db" to "SQLite format 3\u0000rest of the file",
+                    "cat databases/app.db-wal" to WAL,
+                    "cat databases/app.db" to SQLITE_EMPTY,
                 ),
             )
         val response = call(adb, "adbAppDbCopy", JSONObject().put("packageName", "com.example.app").put("database", "app.db"))
@@ -235,9 +243,142 @@ class AdbPerfAndDatabaseToolsTest {
         val data = response.getJSONObject("data")
         val path = data.getString("path")
         assertEquals("/workspace/.and-code/android-bridge/databases/com.example.app/databases_app.db", path)
-        assertEquals("wal bytes", File(folder.root, path.removePrefix("/workspace/") + "-wal").readText())
+        assertTrue(WAL.contentEquals(File(folder.root, path.removePrefix("/workspace/") + "-wal").readBytes()))
         assertEquals(listOf("db", "wal"), data.getJSONArray("copied").let { a -> (0 until a.length()).map(a::getString) })
         assertEquals("exec-out 'run-as com.example.app cat databases/app.db'", adb.commands[1])
+    }
+
+    @Test
+    fun `db copy brings the database and its rollback journal into the workspace`() {
+        val adb =
+            FakeAdb(
+                folder.root,
+                listOf(
+                    "stat -c" to "ANDCODE_RUN_AS_OK\nANDCODE_SPLIT\n36864 databases/app.db\n512 databases/app.db-journal\n",
+                    "cat databases/app.db-journal" to JOURNAL,
+                    "cat databases/app.db" to SQLITE_EMPTY,
+                ),
+            )
+        val response = call(adb, "adbAppDbCopy", JSONObject().put("packageName", "com.example.app").put("database", "app.db"))
+
+        assertTrue(response.toString(), response.getBoolean("ok"))
+        val copied = response.getJSONObject("data").getJSONArray("copied").let { a -> (0 until a.length()).map(a::getString) }
+        assertEquals(listOf("db", "journal"), copied)
+    }
+
+    @Test
+    fun `db copy accepts a rollback journal left behind by PERSIST mode, whose header is zeroed`() {
+        val adb =
+            FakeAdb(
+                folder.root,
+                listOf(
+                    "stat -c" to "ANDCODE_RUN_AS_OK\nANDCODE_SPLIT\n36864 databases/app.db\n532 databases/app.db-journal\n",
+                    "cat databases/app.db-journal" to COLD_JOURNAL,
+                    "cat databases/app.db" to SQLITE_EMPTY,
+                ),
+            )
+        val response = call(adb, "adbAppDbCopy", JSONObject().put("packageName", "com.example.app").put("database", "app.db"))
+
+        assertTrue(response.toString(), response.getBoolean("ok"))
+        val copied = response.getJSONObject("data").getJSONArray("copied").let { a -> (0 until a.length()).map(a::getString) }
+        assertEquals(listOf("db", "journal"), copied)
+    }
+
+    @Test
+    fun `db copy of a database with no log at all succeeds`() {
+        val adb =
+            FakeAdb(
+                folder.root,
+                listOf(
+                    "stat -c" to "ANDCODE_RUN_AS_OK\nANDCODE_SPLIT\n36864 databases/app.db\n",
+                    "cat databases/app.db" to SQLITE_EMPTY,
+                ),
+            )
+        val response = call(adb, "adbAppDbCopy", JSONObject().put("packageName", "com.example.app").put("database", "app.db"))
+
+        assertTrue(response.toString(), response.getBoolean("ok"))
+        val copied = response.getJSONObject("data").getJSONArray("copied").let { a -> (0 until a.length()).map(a::getString) }
+        assertEquals(listOf("db"), copied)
+    }
+
+    @Test
+    fun `db copy refuses a log that did not copy instead of answering from older data`() {
+        // cat failed on the phone, so the "log" holds the error line adb printed.
+        val adb =
+            FakeAdb(
+                folder.root,
+                listOf(
+                    "stat -c" to "ANDCODE_RUN_AS_OK\nANDCODE_SPLIT\n36864 databases/app.db\n8272 databases/app.db-wal\n",
+                    "cat databases/app.db-wal" to "cat: databases/app.db-wal: Permission denied\n",
+                    "cat databases/app.db" to "SQLite format 3\u0000rest of the file",
+                ),
+            )
+        val response = call(adb, "adbAppDbCopy", JSONObject().put("packageName", "com.example.app").put("database", "app.db"))
+
+        assertFalse(response.toString(), response.getBoolean("ok"))
+        assertTrue(response.getString("error").contains("its wal could not be read"))
+        val base = File(folder.root, ".and-code/android-bridge/databases/com.example.app")
+        assertFalse(File(base, "databases_app.db").exists())
+        assertFalse(File(base, "databases_app.db-wal").exists())
+    }
+
+    @Test
+    fun `db copy removes the logs it already copied when a later one fails`() {
+        // The wal copies well, the journal does not: neither the database nor the good log is left behind.
+        val adb =
+            FakeAdb(
+                folder.root,
+                listOf(
+                    "cat databases/app.db-journal" to "cat: databases/app.db-journal: No such file\n",
+                    "cat databases/app.db-wal" to WAL,
+                    "cat databases/app.db" to SQLITE_EMPTY,
+                    "stat -c" to
+                        "ANDCODE_RUN_AS_OK\nANDCODE_SPLIT\n36864 databases/app.db\n8272 databases/app.db-wal\n" +
+                        "9 databases/app.db-journal\n",
+                ),
+            )
+        val response = call(adb, "adbAppDbCopy", JSONObject().put("packageName", "com.example.app").put("database", "app.db"))
+
+        assertFalse(response.toString(), response.getBoolean("ok"))
+        val base = File(folder.root, ".and-code/android-bridge/databases/com.example.app")
+        assertFalse(File(base, "databases_app.db").exists())
+        assertFalse(File(base, "databases_app.db-wal").exists())
+        assertFalse(File(base, "databases_app.db-journal").exists())
+    }
+
+    @Test
+    fun `db copy does not mistake a non-empty database that copied back empty for an empty one`() {
+        val adb =
+            FakeAdb(
+                folder.root,
+                listOf(
+                    "stat -c" to "ANDCODE_RUN_AS_OK\nANDCODE_SPLIT\n36864 databases/app.db\n",
+                    "cat databases/app.db" to "",
+                ),
+            )
+        val response = call(adb, "adbAppDbCopy", JSONObject().put("packageName", "com.example.app").put("database", "app.db"))
+
+        assertFalse(response.toString(), response.getBoolean("ok"))
+        assertTrue(response.getString("error").contains("not an SQLite database"))
+        assertFalse(File(folder.root, ".and-code/android-bridge/databases/com.example.app/databases_app.db").exists())
+    }
+
+    @Test
+    fun `db copy accepts an empty database and an empty or missing log`() {
+        val adb =
+            FakeAdb(
+                folder.root,
+                listOf(
+                    "stat -c" to "ANDCODE_RUN_AS_OK\nANDCODE_SPLIT\n0 databases/empty.db\n0 databases/empty.db-wal\n",
+                    "cat databases/empty.db-wal" to "",
+                    "cat databases/empty.db" to "",
+                ),
+            )
+        val response = call(adb, "adbAppDbCopy", JSONObject().put("packageName", "com.example.app").put("database", "empty.db"))
+
+        assertTrue(response.toString(), response.getBoolean("ok"))
+        val copied = response.getJSONObject("data").getJSONArray("copied").let { a -> (0 until a.length()).map(a::getString) }
+        assertEquals(listOf("db", "wal"), copied)
     }
 
     @Test
@@ -266,6 +407,17 @@ class AdbPerfAndDatabaseToolsTest {
 
     companion object {
         private const val NOW = 1_702_290_000_000L
+
+        /** The start of a real write-ahead log: its magic number, then the format version and page size. */
+        private val WAL = AdbAppDatabaseTools.WAL_MAGICS.first() + byteArrayOf(0x00, 0x2d, 0x10, 0x00) + ByteArray(8)
+
+        /** The start of a real rollback journal: its magic number, then the record count. */
+        private val JOURNAL = AdbAppDatabaseTools.JOURNAL_MAGIC + ByteArray(8)
+
+        /** A rollback journal in Android's default PERSIST mode between transactions: its full size, its header zeroed. */
+        private val COLD_JOURNAL = ByteArray(532)
+
+        private val SQLITE_EMPTY = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
 
         val MEMINFO =
             """
