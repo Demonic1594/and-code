@@ -306,6 +306,35 @@ class DepsMcpScriptTest {
         )
     }
 
+    @Test
+    fun `a README with very long lines is split into sections at once`() {
+        // A base64 image, a minified script and an unclosed comment, each on one line. The work must
+        // grow with the length of the text, not with its square: a pattern that tried a split at
+        // every position of such a line took half a minute on one README.
+        val elapsed =
+            python(
+                "import time",
+                "image = '![i](data:image/png;base64,' + 'iVBORw0KGgoAAAANSUhEUg' * 3000 + ')'",
+                "script = '```js\\n' + 'const x = 1; ' * 4000 + '\\n```'",
+                "comment = '<!-- ' + 'note ' * 4000",
+                "tags = '<p ' + 'data-x=1 ' * 3000 + '>'",
+                "text = '<!-- a -->\\nTitle\\n===\\n' + image + '\\n' + tags + '\\n' + comment + '-->'",
+                "text += '\\n\\nInstall\\n---\\n' + script",
+                "start = time.perf_counter()",
+                "parts = m.sections(text, 'md')",
+                "print(round(time.perf_counter() - start, 3))",
+                "print(json.dumps([[t, l, len(b)] for t, l, b in parts]))",
+            )
+        val seconds = elapsed.lineSequence().first().toDouble()
+
+        assertTrue("splitting took ${seconds}s", seconds < 2.0)
+        // Headings are still found around the long lines, and each one's body holds what followed it.
+        assertEquals(
+            """[["Title", 1, 66028], ["Title > Install", 2, 52010]]""",
+            elapsed.lineSequence().last(),
+        )
+    }
+
     private var osvDown = false
 
     private fun osv(

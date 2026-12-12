@@ -913,6 +913,54 @@ def _rst_to_md(text):
     return "\n".join(out)
 
 
+_SETEXT_UNDERLINE = re.compile(r"[ \t]{0,3}(=+|-{2,})[ \t]*$")
+# A line that is a list item, a quotation, a fence or similar can't be a setext heading's text.
+_NOT_SETEXT_TEXT = re.compile(r"[ \t]*(?:[-*+>|]|\d+\.|```|~~~)")
+# A line holding only one of these HTML tags. As the pattern this replaces did: `^` at every line,
+# and the trailing `\s*` may run on over the following blank lines.
+_BLOCK_TAG_LINE = re.compile(r"^\s*<(?:img|picture|source|a|p|div|br|h[1-6])\b[^>]*>\s*$", re.I | re.M)
+
+
+def _setext_to_atx(text):
+    """Setext headings (a text line underlined with === or ---) as # and ##, line by line.
+
+    One look at each line: a regular expression over the whole text would try a split at every
+    position of a long line, and a README can hold a base64 image of a hundred thousand
+    characters on one.
+    """
+    lines = text.split("\n")
+    out = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        following = lines[index + 1] if index + 1 < len(lines) else None
+        underline = _SETEXT_UNDERLINE.fullmatch(following) if following is not None else None
+        if underline and line.strip() and not _NOT_SETEXT_TEXT.match(line):
+            out.append(("# " if underline.group(1)[0] == "=" else "## ") + line.strip())
+            index += 2 # the underline is consumed with its text
+        else:
+            out.append(line)
+            index += 1
+    return "\n".join(out)
+
+
+def _without_html_comments(text):
+    """[text] without its HTML comments. A search per comment, not one that rescans from each `<!--`."""
+    out, at = [], 0
+    while True:
+        start = text.find("<!--", at)
+        if start < 0:
+            break
+        end = text.find("-->", start)
+        if end < 0:
+            # An unclosed comment hides the rest of the text.
+            break
+        out.append(text[at:start])
+        at = end + 3
+    out.append(text[at:])
+    return "".join(out)
+
+
 def sections(text, kind):
     """[(heading path, level, body)] split at markdown headings; code fences never split."""
     if kind == "html":
@@ -920,14 +968,9 @@ def sections(text, kind):
     elif kind == "rst":
         text = _rst_to_md(text)
     else:
-        # Setext headings: a text line underlined with === (level 1) or --- (level 2).
-        text = re.sub(
-            r"(?m)^(?![ \t]*(?:[-*+>|]|\d+\.|```|~~~))([^\n]*\S[^\n]*)\n[ \t]{0,3}(=+|-{2,})[ \t]*$",
-            lambda m: ("# " if m.group(2)[0] == "=" else "## ") + m.group(1).strip(),
-            text,
-        )
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
-    text = re.sub(r"(?im)^\s*<(?:img|picture|source|a|p|div|br|h[1-6])\b[^>]*>\s*$", "", text)
+        text = _setext_to_atx(text)
+    text = _without_html_comments(text)
+    text = _BLOCK_TAG_LINE.sub("", text)
     result, stack, title, level, body, fence = [], [], "(introduction)", 0, [], False
     for line in text.splitlines():
         if line.lstrip().startswith(("```", "~~~")):
