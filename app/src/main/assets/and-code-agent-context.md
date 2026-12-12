@@ -36,7 +36,7 @@ The `browser_*` tools drive a browser in the app: `browser_show` opens a page fo
 
 ## Code navigation
 
-The `and-code-files` tools read a project for you: `files_project_map` for its layout, outlines, symbols and references. After edits, run `files_check` with `changed: true`, and pass `fresh: true` to a search that must see them.
+The `and-code-files` tools read a project for you: `files_project_map` for its layout, outlines, symbols and references. After edits, run `files_check` with `changed: true`, and pass `fresh: true` to a search that must see them. With language servers on in Settings, references and impact come from the project's own server.
 
 ## Messages while you work
 

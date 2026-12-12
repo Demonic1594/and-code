@@ -32,7 +32,6 @@ object CodexMcp {
     val SIDE_QUESTION_FILES_TOOLS: List<String> =
         listOf(
             "files_project_map",
-            "files_outline",
             "files_find_symbol",
             "files_find_references",
             "files_search",
@@ -41,7 +40,6 @@ object CodexMcp {
             "files_structural_search",
             "files_impact",
             "files_callees",
-            "files_change_impact",
             "files_call_path",
         )
 

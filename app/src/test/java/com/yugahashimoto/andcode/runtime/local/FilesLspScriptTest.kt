@@ -1,0 +1,266 @@
+package com.yugahashimoto.andcode.runtime.local
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * The opt-in language-server passthrough (`andcode-files-lsp.py`) behind the files server's
+ * references, go-to-definition and call graph, run under the host's python3 against a stand-in
+ * server (test resource `lsp/fake-language-server.py`) installed as `pyright-langserver`. It
+ * answers from a fixture: `render` in pkg/a.py is used in a.py and, through `import render as
+ * draw`, in c.py; pkg/b.py defines another `render` that is not one of its references.
+ */
+class FilesLspScriptTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private lateinit var project: File
+    private lateinit var bin: File
+    private lateinit var log: File
+    private lateinit var answers: File
+
+    @Before
+    fun setUp() {
+        assumeTrue("needs python3", starts("python3", "-c", "pass"))
+        project = folder.newFolder("project")
+        bin = folder.newFolder("bin")
+        log = File(folder.root, "lsp.log")
+        answers = File(folder.root, "answers.json")
+        write("pyproject.toml", "[project]", "name = \"demo\"")
+        write("pkg/__init__.py")
+        write(
+            "pkg/a.py",
+            "def render(x):",
+            "    return x * 2",
+            "",
+            "",
+            "def helper():",
+            "    # render in a comment",
+            "    return render(3)",
+        )
+        write("pkg/b.py", "def render(y):", "    return y + 1", "", "", "def other():", "    return render(5)")
+        write("pkg/c.py", "from pkg.a import render as draw", "", "", "def main():", "    return draw(1)")
+        answers.writeText(
+            JSONObject()
+                .put("references", JSONArray("""[["pkg/a.py", 0, 4], ["pkg/a.py", 6, 11], ["pkg/c.py", 0, 18], ["pkg/c.py", 4, 11]]"""))
+                .put("definition", JSONArray("""[["pkg/a.py", 0, 4]]"""))
+                .toString(),
+        )
+        File(bin, "pyright-langserver").apply {
+            writeText(fakeServer.readText())
+            setExecutable(true)
+        }
+    }
+
+    @Test
+    fun `references come from the language server, without comments or the other render`() {
+        val reply = tool("files_find_references", """{"name": "render", "file": "pkg/a.py"}""")
+        assertTrue(reply, reply.startsWith("4 reference(s) of 'render' from pyright-langserver"))
+        assertTrue(reply, reply.contains("1: [definition] def render(x):"))
+        assertTrue(reply, reply.contains("pkg/c.py"))
+        assertTrue(reply, reply.contains("5: return draw(1)"))
+        assertFalse(reply, reply.contains("pkg/b.py"))
+        assertFalse(reply, reply.contains("# render in a comment"))
+        assertTrue(reply, reply.contains("other line(s) mention 'render' as text"))
+        val methods = log.readLines()
+        assertTrue(methods.toString(), "textDocument/didOpen" in methods)
+        // workspace/configuration got an answer (one null per item), as servers wait for it.
+        assertTrue(methods.toString(), "response:[null]" in methods)
+        assertTrue("stopped when the files server exits: $methods", "shutdown" in methods && "exit" in methods)
+    }
+
+    @Test
+    fun `text true and a switched off setting give text matches`() {
+        val text = tool("files_find_references", """{"name": "render", "file": "pkg/a.py", "text": true}""")
+        assertTrue(text, text.contains("# render in a comment"))
+        val off = tool("files_find_references", """{"name": "render"}""", enabled = "0")
+        assertTrue(off, off.contains("pkg/b.py"))
+        assertFalse("no server started while off", log.exists())
+    }
+
+    @Test
+    fun `the app's settings file turns it on and off`() {
+        val config = File(folder.root, "language-servers.json")
+        config.writeText("""{"enabled": false}""")
+        val off = tool("files_find_references", """{"name": "render", "file": "pkg/a.py"}""", enabled = null, config = config)
+        assertTrue(off, off.contains("# render in a comment"))
+        config.writeText(LanguageServerConfig.text(true))
+        val on = tool("files_find_references", """{"name": "render", "file": "pkg/a.py"}""", enabled = null, config = config)
+        assertTrue(on, on.startsWith("4 reference(s)"))
+    }
+
+    @Test
+    fun `without an installed server it says so and falls back to text`() {
+        val reply = tool("files_find_references", """{"name": "render", "file": "pkg/a.py"}""", withServer = false)
+        assertTrue(reply, reply.contains("# render in a comment"))
+        assertTrue(reply, reply.contains("no language server installed for python files"))
+    }
+
+    @Test
+    fun `go to definition follows an aliased import`() {
+        val reply = tool("files_find_symbol", """{"name": "draw", "at": "pkg/c.py:5"}""")
+        assertEquals("'draw' at pkg/c.py:5 is defined at (pyright-langserver):\npkg/a.py:1: def render(x):", reply)
+    }
+
+    @Test
+    fun `impact keeps confirmed callers as exact, adds the aliased one and drops the other render`() {
+        val reply = tool("files_impact", """{"symbol": "render", "file": "pkg/a.py", "depth": 1}""")
+        assertTrue(reply, reply.contains("7 exact: helper"))
+        assertTrue(reply, reply.contains("5 exact: main"))
+        assertFalse(reply, reply.contains("other"))
+        assertTrue(
+            reply,
+            reply.contains("Checked with pyright-langserver: its references are exact; 1 same-named use(s) it did not list left out."),
+        )
+    }
+
+    @Test
+    fun `a file edited after the first question is sent to the server again before the next one`() {
+        val reply =
+            tool(
+                "files_find_references",
+                """{"name": "render", "file": "pkg/a.py"}""",
+                after =
+                    listOf(
+                        "open('pkg/a.py', 'a').write('\\n\\ndef extra():\\n    return render(4)\\n')",
+                        "again = {'name': 'files_find_references', 'arguments': {'name': 'render', 'file': 'pkg/a.py'}}",
+                        "m.handle({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': again})",
+                    ),
+            )
+        assertTrue(reply, reply.startsWith("4 reference(s)"))
+        val methods = log.readLines()
+        val second = methods.lastIndexOf("textDocument/references")
+        val change = methods.indexOf("textDocument/didChange")
+        assertTrue("didChange sent before the second question: $methods", change in 0 until second)
+    }
+
+    @Test
+    fun `a file the server read before it was edited is opened and asked again`() {
+        val reply =
+            tool(
+                "files_find_symbol",
+                """{"name": "helper"}""",
+                after =
+                    listOf(
+                        // The server starts, then pkg/a.py changes without being open or named in an answer yet.
+                        "m.LSP.client_for(os.path.abspath('pkg/c.py'), os.getcwd())",
+                        "open('pkg/a.py', 'a').write('\\n# edited\\n')",
+                        "at = {'name': 'files_find_symbol', 'arguments': {'name': 'draw', 'at': 'pkg/c.py:5'}}",
+                        "answer = m.handle({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': at})",
+                        "print(answer['result']['content'][0]['text'])",
+                    ),
+            )
+        assertTrue(reply, reply.contains("pkg/a.py:1: def render(x):"))
+        val methods = log.readLines()
+        val asked = methods.withIndex().filter { it.value == "textDocument/definition" }.map { it.index }
+        assertEquals(methods.toString(), 2, asked.size)
+        val reopened = methods.subList(asked[0], asked[1]).count { it == "textDocument/didOpen" }
+        assertEquals("pkg/a.py opened between the two questions: $methods", 1, reopened)
+    }
+
+    @Test
+    fun `an idle server is stopped`() {
+        val reply =
+            tool(
+                "files_find_references",
+                """{"name": "render", "file": "pkg/a.py"}""",
+                after = listOf("import time", "time.sleep(3)", "print('RUNNING=' + json.dumps(m.LSP.running()))"),
+                idleSeconds = 1,
+            )
+        assertTrue(reply, reply.contains("RUNNING=[]"))
+    }
+
+    private fun write(
+        path: String,
+        vararg lines: String,
+    ) {
+        File(project, path).apply {
+            parentFile.mkdirs()
+            writeText(lines.joinToString("\n", postfix = "\n"))
+        }
+    }
+
+    /** A tool's reply text (and whatever [after] prints), failing the test if the tool reported an error. */
+    private fun tool(
+        name: String,
+        arguments: String,
+        enabled: String? = "1",
+        config: File? = null,
+        withServer: Boolean = true,
+        after: List<String> = emptyList(),
+        idleSeconds: Int = 300,
+    ): String {
+        val request = JSONObject().put("name", name).put("arguments", JSONObject(arguments))
+        val path = if (withServer) "${bin.canonicalPath}:/usr/bin:/bin" else "/usr/bin:/bin"
+        val output =
+            python(
+                listOf(
+                    "import json, os",
+                    "os.environ['PATH'] = r'''$path'''",
+                    // Servers installed in this machine's home folders (~/.local/bin, ~/.cargo/bin) must not be found.
+                    "os.environ['HOME'] = r'''${File(folder.root, "home").canonicalPath}'''",
+                    "os.environ['FAKE_LSP_LOG'] = r'''${log.canonicalPath}'''",
+                    "os.environ['FAKE_LSP_ANSWERS'] = r'''${answers.canonicalPath}'''",
+                    "os.environ['ANDCODE_LSP_IDLE_S'] = '$idleSeconds'",
+                    "os.environ['ANDCODE_GRAPH_CACHE'] = r'''${File(folder.root, "cache").canonicalPath}'''",
+                    if (enabled != null) "os.environ['ANDCODE_LSP'] = '$enabled'" else "os.environ.pop('ANDCODE_LSP', None)",
+                    "os.environ['ANDCODE_LSP_CONFIG'] = r'''${(config ?: File(folder.root, "absent.json")).canonicalPath}'''",
+                    "os.chdir(r'''${project.canonicalPath}''')",
+                    "request = json.loads(r'''$request''')",
+                    "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
+                    "assert not reply['result'].get('isError'), reply",
+                    "print(reply['result']['content'][0]['text'])",
+                ) + after,
+            )
+        return output
+    }
+
+    /** Loads the files server, which loads the scripts beside it, as module `m` and runs [lines]. */
+    private fun python(lines: List<String>): String {
+        val driver =
+            folder.newFile().apply {
+                writeText(
+                    (
+                        listOf(
+                            "import importlib.util",
+                            "spec = importlib.util.spec_from_file_location('m', r'''${script.absolutePath}''')",
+                            "m = importlib.util.module_from_spec(spec)",
+                            "spec.loader.exec_module(m)",
+                        ) + lines
+                    ).joinToString("\n", postfix = "\n"),
+                )
+            }
+        val process = ProcessBuilder("python3", "-I", "-B", driver.absolutePath).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor(90, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
+        return output.trim()
+    }
+
+    private fun starts(vararg command: String): Boolean =
+        runCatching {
+            val process = ProcessBuilder(*command).redirectErrorStream(true).start()
+            process.inputStream.readBytes()
+            process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0
+        }.getOrDefault(false)
+
+    private companion object {
+        val script: File =
+            listOf("src/main/assets/scripts/andcode-files-mcp.py", "app/src/main/assets/scripts/andcode-files-mcp.py")
+                .map(::File)
+                .first { it.isFile }
+        val fakeServer: File =
+            listOf("src/test/resources/lsp/fake-language-server.py", "app/src/test/resources/lsp/fake-language-server.py")
+                .map(::File)
+                .first { it.isFile }
+    }
+}

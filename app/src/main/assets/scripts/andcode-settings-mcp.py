@@ -89,48 +89,29 @@ TOOL_TABLE = {
         "list",
         _tool(
             "settings_list",
-            "List the AndCode app settings with type, allowed values, current value and default. "
+            "List the AndCode app settings with type, allowed values, current value and default, or read one with key. "
             "Entries with writable=false can only be changed by the user in the app.",
-            {"category": {"type": "string", "description": "Optional category filter, e.g. appearance, chat, voice, model."}},
+            {
+                "category": {"type": "string", "description": "Optional category filter, e.g. appearance, chat, voice, model."},
+                "key": {"type": "string", "description": "Read just this setting."},
+            },
         ),
     ),
-    "settings_get": ("get", _tool("settings_get", "Read one setting.", {"key": KEY}, ["key"])),
     "settings_set": (
         "set",
         _tool(
             "settings_set",
-            "Change one setting. Use null for a nullable setting to clear it. "
-            "List settings take the full new array (or use settings_update_list).",
-            {"key": KEY, "value": {"description": "New value; must match the type from settings_list."}},
-            ["key", "value"],
-        ),
-    ),
-    "settings_set_many": (
-        "setMany",
-        _tool(
-            "settings_set_many",
-            "Change several settings at once. Everything is validated first; if any entry is invalid "
-            "or read-only, nothing is changed.",
-            {"values": {"type": "object", "description": "Map of setting key to new value."}},
-            ["values"],
-        ),
-    ),
-    "settings_reset": (
-        "reset",
-        _tool("settings_reset", "Restore one setting to its default.", {"key": KEY}, ["key"]),
-    ),
-    "settings_update_list": (
-        "updateList",
-        _tool(
-            "settings_update_list",
-            "Add and/or remove items of a list setting (favoriteModelKeys, hiddenModelKeys, pinnedSessionIds) "
-            "without replacing the whole list.",
+            "Change settings. key + value changes one (null clears a nullable one); values changes several at once, "
+            "all or nothing; key + reset: true restores its default; key + add/remove edits a list setting "
+            "(favoriteModelKeys, hiddenModelKeys, pinnedSessionIds) without replacing it.",
             {
                 "key": KEY,
-                "add": {"type": "array", "items": {"type": "string"}},
-                "remove": {"type": "array", "items": {"type": "string"}},
+                "value": {"description": "New value; must match the type from settings_list."},
+                "values": {"type": "object", "description": "Map of setting key to new value; nothing changes if one is invalid or read-only."},
+                "reset": {"type": "boolean", "description": "Restore key to its default."},
+                "add": {"type": "array", "items": {"type": "string"}, "description": "Items to add to list setting key."},
+                "remove": {"type": "array", "items": {"type": "string"}, "description": "Items to remove from list setting key."},
             },
-            ["key"],
         ),
     ),
     "mcp_servers_list": (
@@ -175,8 +156,44 @@ TOOL_TABLE = {
     ),
 }
 
+
+def _settings_list(args: dict) -> str:
+    if args.get("key"):
+        return _call("get", {"key": args["key"]})
+    return _call("list", {k: v for k, v in args.items() if k == "category"})
+
+
+def _settings_set(args: dict) -> str:
+    """Routes to the bridge's set, setMany, reset or updateList operation by the arguments given."""
+    if "values" in args:
+        if any(k in args for k in ("key", "value", "reset", "add", "remove")):
+            raise ValueError("values changes several settings on its own; leave out key, value, reset, add and remove")
+        return _call("setMany", {"values": args["values"]})
+    if not args.get("key"):
+        raise ValueError("key is required (or values, to change several settings at once)")
+    key = args["key"]
+    if args.get("reset") is True:
+        return _call("reset", {"key": key})
+    if "add" in args or "remove" in args:
+        return _call("updateList", {k: v for k, v in args.items() if k in ("key", "add", "remove")})
+    if "value" not in args:
+        raise ValueError("value is required with key (null clears a nullable setting); or pass reset: true or add/remove")
+    return _call("set", {"key": key, "value": args["value"]})
+
+
 TOOLS = [definition for _, definition in TOOL_TABLE.values()]
 HANDLERS = {name: (lambda args, op=op: _call(op, args)) for name, (op, _) in TOOL_TABLE.items()}
+HANDLERS["settings_list"] = _settings_list
+HANDLERS["settings_set"] = _settings_set
+# Earlier names, still answered (not listed) so instructions or habits that use them keep working.
+HANDLERS.update(
+    {
+        "settings_get": lambda args: _call("get", args),
+        "settings_set_many": lambda args: _call("setMany", args),
+        "settings_reset": lambda args: _call("reset", args),
+        "settings_update_list": lambda args: _call("updateList", args),
+    }
+)
 
 
 def respond(obj: dict) -> None:
@@ -203,7 +220,7 @@ def main() -> None:
                     "result": {
                         "protocolVersion": msg.get("params", {}).get("protocolVersion", "2024-11-05"),
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "and-code-settings", "version": "1.0.0"},
+                        "serverInfo": {"name": "and-code-settings", "version": "1.1.0"},
                     },
                 }
             )

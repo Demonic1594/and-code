@@ -1232,6 +1232,8 @@
     <string name="guest_browser_handoff_body">کاری که عامل نمی‌تواند اینجا انجام دهد را تمام کنید (مثل ورود)، بعد مرورگر را پس بدهید.</string>
     <string name="guest_browser_handoff_done">پس دادن به عامل</string>
     <string name="guest_browser_handoff_cancel">لغو</string>
+    <string name="language_servers_title">استفاده از سرورهای زبانِ نصب‌شده</string>
+    <string name="language_servers_subtitle">پیمایش کد از pyright، gopls، rust-analyzer و دیگر سرورهایی که در پروژه‌تان نصب شده‌اند کمک می‌گیرد. هنگام اجرا حافظهٔ بیشتری مصرف می‌کند؛ اگر خاموش باشد فقط نام‌ها مقایسه می‌شوند.</string>
     <string name="android_device_control_title">اجازه کنترل این دستگاه اندروید به عامل</string>
     <string name="android_device_control_subtitle">سرور MCP(پروتکل زمینه مدل) داخلی and-code-android را روشن می‌کند (اطلاعات دستگاه، کلیپ‌بورد، اجرای برنامه، خودکارسازی رابط کاربری از طریق Accessibility(دسترسی‌پذیری)، اعلان‌ها و ابزارهای توسعه ADB(پل اشکال‌زدایی) بی‌سیم). پیش‌فرض خاموش.</string>
     <string name="android_accessibility_service_label">کنترل رابط کاربری عامل AndCode</string>

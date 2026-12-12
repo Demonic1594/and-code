@@ -1554,6 +1554,8 @@
     <string name="guest_browser_handoff_body">Finish the step the agent cannot do here (such as signing in), then hand the browser back.</string>
     <string name="guest_browser_handoff_done">Hand back to agent</string>
     <string name="guest_browser_handoff_cancel">Cancel</string>
+    <string name="language_servers_title">Use installed language servers</string>
+    <string name="language_servers_subtitle">Code navigation asks pyright, gopls, rust-analyzer and others already installed in your project. Uses more memory while one runs; off matches names only.</string>
     <string name="android_device_control_title">Let the agent control this Android device</string>
     <string name="android_device_control_subtitle">Enables the built-in and-code-android MCP server (device info, clipboard, app launch, UI automation via Accessibility, notifications, and Wireless ADB dev tools). Off by default.</string>
     <string name="android_accessibility_service_label">AndCode Agent UI Control</string>

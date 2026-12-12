@@ -2136,6 +2136,8 @@
     <string name="codex_collab_interrupt">中断子代理</string>
     <string name="codex_collab_list">列出子代理</string>
     <string name="codex_collab_action_fallback">子代理操作</string>
+    <string name="language_servers_title">使用已安装的语言服务器</string>
+    <string name="language_servers_subtitle">代码导航会询问项目中已安装的 pyright、gopls、rust-analyzer 等。运行时占用更多内存；关闭时仅按名称匹配。</string>
     <string name="android_device_control_title">允许智能体控制此 Android 设备（MCP）</string>
     <string name="android_device_control_subtitle">启用内置的 and-code-android MCP 服务器（设备信息、剪贴板、启动应用、通过无障碍服务操作界面、通知及无线 ADB 开发工具）。默认关闭。</string>
     <string name="android_accessibility_service_label">AndCode 智能体界面控制</string>

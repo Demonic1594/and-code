@@ -281,7 +281,10 @@ class FilesGraphScriptTest {
         )
         write("tools/new.py", "def fresh():", "    return 1")
 
-        val change = tool("files_change_impact", "{}")
+        val change = tool("files_impact", "{}")
+        // The old name, no longer listed, still answers.
+        val timing = Regex("""\(\d+\.\d s\)""")
+        assertEquals(change.replace(timing, ""), tool("files_change_impact", "{}").replace(timing, ""))
         assertTrue(change, change.contains("Will break"))
         assertTrue(change, change.contains("app/src/main/kotlin/demo/Screen.kt: changed Screen.refresh; removed Screen.render"))
         assertTrue(

@@ -54,6 +54,8 @@ data class AppPreferences(
     val sendBehavior: String = "interrupt",
     val enterToSend: Boolean = false,
     val hapticsEnabled: Boolean = true,
+    /** Code navigation asks a language server already installed in the project or guest (off: name matching only). */
+    val languageServersEnabled: Boolean = false,
     /** Whether agents may drive the Guest Browser over DevTools while it is open. */
     val agentBrowserControl: Boolean = true,
     /** Ask for the device's biometric or screen lock when the app opens or comes back. */
@@ -117,6 +119,7 @@ class AppPreferencesRepository(
                 wakeWordModelLanguage = settings.wakeWordModelLanguage,
                 autoAcceptPermissions = settings.autoAcceptPermissions,
                 hapticsEnabled = settings.hapticsEnabled,
+                languageServersEnabled = settings.languageServersEnabled,
                 favoriteModelKeys = settings.favoriteModelKeys,
                 pinnedSessionIds = settings.pinnedSessionIds,
                 restoredSessionTimes = settings.restoredSessionTimes,
@@ -421,6 +424,11 @@ class AppPreferencesRepository(
     fun setHapticsEnabled(enabled: Boolean) {
         settings.hapticsEnabled = enabled
         mutableState.update { it.copy(hapticsEnabled = enabled) }
+    }
+
+    fun setLanguageServersEnabled(enabled: Boolean) {
+        settings.languageServersEnabled = enabled
+        mutableState.update { it.copy(languageServersEnabled = enabled) }
     }
 
     fun setAgentBrowserControl(enabled: Boolean) {

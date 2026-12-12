@@ -1514,6 +1514,8 @@
     <string name="guest_browser_handoff_body">エージェントにはできない手順（サインインなど）をここで済ませてから、ブラウザをエージェントに戻してください。</string>
     <string name="guest_browser_handoff_done">エージェントに戻す</string>
     <string name="guest_browser_handoff_cancel">キャンセル</string>
+    <string name="language_servers_title">インストール済みの言語サーバーを使う</string>
+    <string name="language_servers_subtitle">コードナビゲーションがプロジェクトにインストール済みの pyright、gopls、rust-analyzer などに問い合わせます。動作中はメモリを多く使います。オフでは名前の一致のみで調べます。</string>
     <string name="android_device_control_title">エージェントにAndroid端末の操作を許可（MCP）</string>
     <string name="android_device_control_subtitle">組み込みの and-code-android MCP サーバーを有効にし、端末情報・クリップボード・アプリ起動・Accessibilityによる画面操作・通知・ワイヤレスADB開発ツールを許可します。既定はオフです。</string>
     <string name="android_accessibility_service_label">AndCode エージェント画面操作</string>

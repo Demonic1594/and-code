@@ -88,46 +88,28 @@ def _tool(
     }
 
 
+GLOBAL_ACTIONS = ["back", "home", "recents", "notifications", "quick_settings"]
+
 TOOL_TABLE = {
-    "android_capabilities_status": (
-        "capabilitiesStatus",
+    "android_status": (
+        None,
         _tool(
-            "android_capabilities_status",
-            "Check which Android control capabilities are currently ready (Accessibility Service, "
-            "Notification Access, and Wireless Debugging ADB connection).",
+            "android_status",
+            "Which Android control capabilities are ready (Accessibility Service, Notification Access, Wireless "
+            "Debugging ADB) and the device's state: OS version, model, battery and charging, network, screen on.",
             {},
             read_only=True,
         ),
     ),
-    "android_device_info": (
-        "deviceInfo",
+    "android_clipboard": (
+        None,
         _tool(
-            "android_device_info",
-            "Read basic Android device status: OS version, model, battery percentage/charging, "
-            "network transport, and screen interactive state.",
-            {},
-            read_only=True,
-        ),
-    ),
-    "android_clipboard_get": (
-        "clipboardGet",
-        _tool(
-            "android_clipboard_get",
-            "Read the current plain-text content from the Android system clipboard.",
-            {},
-            read_only=True,
-        ),
-    ),
-    "android_clipboard_set": (
-        "clipboardSet",
-        _tool(
-            "android_clipboard_set",
-            "Write plain text to the Android system clipboard.",
+            "android_clipboard",
+            "Read the Android system clipboard's plain text, or write text to it when text is given.",
             {
-                "text": {"type": "string", "description": "Text to copy to the clipboard."},
-                "label": {"type": "string", "description": "Optional user-visible clipboard label."},
+                "text": {"type": "string", "description": "Text to copy to the clipboard; leave out to read it."},
+                "label": {"type": "string", "description": "Optional user-visible clipboard label (when writing)."},
             },
-            ["text"],
         ),
     ),
     "android_list_apps": (
@@ -200,63 +182,31 @@ TOOL_TABLE = {
             read_only=True,
         ),
     ),
-    "android_ui_tap": (
-        "uiTap",
+    "android_ui_action": (
+        None,
         _tool(
-            "android_ui_tap",
-            "Tap a UI element via Accessibility Service by (x, y) coordinates OR by text / contentDescription / resourceId.",
-            {
-                "x": {"type": "number", "description": "Screen X coordinate in pixels."},
-                "y": {"type": "number", "description": "Screen Y coordinate in pixels."},
-                "text": {"type": "string", "description": "Case-insensitive text substring to match."},
-                "contentDescription": {"type": "string", "description": "Case-insensitive contentDescription substring to match."},
-                "resourceId": {"type": "string", "description": "View resource ID suffix to match."},
-            },
-            destructive=True,
-        ),
-    ),
-    "android_ui_swipe": (
-        "uiSwipe",
-        _tool(
-            "android_ui_swipe",
-            "Perform a swipe gesture on screen via Accessibility Service.",
-            {
-                "startX": {"type": "number", "description": "Start X coordinate in pixels."},
-                "startY": {"type": "number", "description": "Start Y coordinate in pixels."},
-                "endX": {"type": "number", "description": "End X coordinate in pixels."},
-                "endY": {"type": "number", "description": "End Y coordinate in pixels."},
-                "durationMs": {"type": "integer", "description": "Gesture duration in milliseconds (default 300)."},
-            },
-            ["startX", "startY", "endX", "endY"],
-            destructive=True,
-        ),
-    ),
-    "android_ui_input_text": (
-        "uiInputText",
-        _tool(
-            "android_ui_input_text",
-            "Set text on the currently focused editable field (or one matching resourceId/targetText) via Accessibility Service. "
-            "Refuses password fields.",
-            {
-                "text": {"type": "string", "description": "Text to enter."},
-                "resourceId": {"type": "string", "description": "Optional target view resource ID suffix."},
-                "targetText": {"type": "string", "description": "Optional target view text/description substring."},
-            },
-            ["text"],
-            destructive=True,
-        ),
-    ),
-    "android_ui_global_action": (
-        "uiGlobalAction",
-        _tool(
-            "android_ui_global_action",
-            "Perform an Android global navigation action via Accessibility Service.",
+            "android_ui_action",
+            "Act on the screen via Accessibility Service. tap: an element by x, y or by text / contentDescription / "
+            "resourceId. swipe: startX, startY to endX, endY. type: set text on the focused field (or the one matching "
+            "resourceId / targetText); refuses password fields. back, home, recents, notifications, quick_settings: "
+            "global navigation. Use android_ui_snapshot first to find elements.",
             {
                 "action": {
                     "type": "string",
-                    "enum": ["back", "home", "recents", "notifications", "quick_settings"],
-                    "description": "Global action to trigger.",
+                    "enum": ["tap", "swipe", "type", *GLOBAL_ACTIONS],
+                    "description": "What to do.",
                 },
+                "x": {"type": "number", "description": "tap: screen X coordinate in pixels."},
+                "y": {"type": "number", "description": "tap: screen Y coordinate in pixels."},
+                "text": {"type": "string", "description": "tap: case-insensitive text of the element to tap. type: the text to enter."},
+                "contentDescription": {"type": "string", "description": "tap: case-insensitive contentDescription substring to match."},
+                "resourceId": {"type": "string", "description": "tap or type: view resource ID suffix to match."},
+                "targetText": {"type": "string", "description": "type: text or description of the field to fill."},
+                "startX": {"type": "number", "description": "swipe: start X in pixels."},
+                "startY": {"type": "number", "description": "swipe: start Y in pixels."},
+                "endX": {"type": "number", "description": "swipe: end X in pixels."},
+                "endY": {"type": "number", "description": "swipe: end Y in pixels."},
+                "durationMs": {"type": "integer", "description": "swipe: gesture duration in milliseconds (default 300)."},
             },
             ["action"],
             destructive=True,
@@ -274,28 +224,18 @@ TOOL_TABLE = {
             read_only=True,
         ),
     ),
-    "android_notification_reply": (
-        "replyNotification",
+    "android_notification_act": (
+        None,
         _tool(
-            "android_notification_reply",
-            "Send an inline RemoteInput reply to an active messaging notification by key.",
+            "android_notification_act",
+            "Reply to a messaging notification (action reply, with text, sent as its inline RemoteInput reply) or "
+            "dismiss one (action dismiss), by key from android_notifications_list.",
             {
                 "key": {"type": "string", "description": "Notification key from android_notifications_list."},
-                "text": {"type": "string", "description": "Reply text to send."},
+                "action": {"type": "string", "enum": ["reply", "dismiss"]},
+                "text": {"type": "string", "description": "reply: the text to send."},
             },
-            ["key", "text"],
-            destructive=True,
-        ),
-    ),
-    "android_notification_dismiss": (
-        "dismissNotification",
-        _tool(
-            "android_notification_dismiss",
-            "Dismiss an active notification by key.",
-            {
-                "key": {"type": "string", "description": "Notification key from android_notifications_list."},
-            },
-            ["key"],
+            ["key", "action"],
             destructive=True,
         ),
     ),
@@ -425,11 +365,89 @@ def _timeout_for(name: str, args: dict) -> float:
     return min(max(requested, 10), TEST_RUN_MAX_TIMEOUT_S) + RESPONSE_TIMEOUT_S
 
 
+GLOBAL_ACTIONS_SET = set(GLOBAL_ACTIONS)
+
+
+def _only(args: dict, *keys: str) -> dict:
+    return {key: args[key] for key in keys if key in args}
+
+
+def tool_status(args: dict) -> str:
+    """capabilitiesStatus and deviceInfo in one reply; a part the app refuses says why instead."""
+    parts = {}
+    for name, op in (("capabilities", "capabilitiesStatus"), ("device", "deviceInfo")):
+        try:
+            parts[name] = json.loads(_call(op, {}))
+        except BridgeError as exc:
+            parts[name] = {"error": str(exc)}
+            if str(exc).startswith("no reply from the AndCode app"):
+                # The app is not answering: a second wait would only pass the agent's own timeout.
+                raise
+    if all("error" in part for part in parts.values() if isinstance(part, dict)):
+        raise BridgeError(parts["capabilities"]["error"])
+    return json.dumps(parts, ensure_ascii=False, indent=2)
+
+
+def tool_clipboard(args: dict) -> str:
+    if "text" in args and args["text"] is not None:
+        return _call("clipboardSet", _only(args, "text", "label"))
+    return _call("clipboardGet", {})
+
+
+def tool_ui_action(args: dict) -> str:
+    action = str(args.get("action") or "").strip()
+    if action == "tap":
+        return _call("uiTap", _only(args, "x", "y", "text", "contentDescription", "resourceId"))
+    if action == "swipe":
+        return _call("uiSwipe", _only(args, "startX", "startY", "endX", "endY", "durationMs"))
+    if action == "type":
+        if "text" not in args:
+            raise ValueError("type needs text, the text to enter")
+        return _call("uiInputText", _only(args, "text", "resourceId", "targetText"))
+    if action in GLOBAL_ACTIONS_SET:
+        return _call("uiGlobalAction", {"action": action})
+    raise ValueError(f"action must be one of tap, swipe, type, {', '.join(GLOBAL_ACTIONS)}")
+
+
+def tool_notification_act(args: dict) -> str:
+    action = args.get("action")
+    if action == "reply":
+        if not args.get("text"):
+            raise ValueError("reply needs text")
+        return _call("replyNotification", _only(args, "key", "text"))
+    if action == "dismiss":
+        return _call("dismissNotification", _only(args, "key"))
+    raise ValueError("action must be reply or dismiss")
+
+
 TOOLS = [definition for _, definition in TOOL_TABLE.values()]
 HANDLERS = {
     name: (lambda args, op=op, name=name: _call(op, args, _timeout_for(name, args)))
     for name, (op, _) in TOOL_TABLE.items()
+    if op is not None
 }
+HANDLERS.update(
+    {
+        "android_status": tool_status,
+        "android_clipboard": tool_clipboard,
+        "android_ui_action": tool_ui_action,
+        "android_notification_act": tool_notification_act,
+    }
+)
+# Earlier names, still answered (not listed) so instructions or habits that use them keep working.
+LEGACY_OPS = {
+    "android_capabilities_status": "capabilitiesStatus",
+    "android_device_info": "deviceInfo",
+    "android_clipboard_get": "clipboardGet",
+    "android_clipboard_set": "clipboardSet",
+    "android_ui_tap": "uiTap",
+    "android_ui_swipe": "uiSwipe",
+    "android_ui_input_text": "uiInputText",
+    "android_ui_global_action": "uiGlobalAction",
+    "android_notification_reply": "replyNotification",
+    "android_notification_dismiss": "dismissNotification",
+}
+HANDLERS.update({name: (lambda args, op=op: _call(op, args)) for name, op in LEGACY_OPS.items()})
 
 
 def respond(obj: dict) -> None:
@@ -456,7 +474,7 @@ def main() -> None:
                     "result": {
                         "protocolVersion": msg.get("params", {}).get("protocolVersion", "2024-11-05"),
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "and-code-android", "version": "1.0.0"},
+                        "serverInfo": {"name": "and-code-android", "version": "1.1.0"},
                     },
                 }
             )
