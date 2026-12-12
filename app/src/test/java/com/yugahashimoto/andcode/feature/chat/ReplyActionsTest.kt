@@ -200,6 +200,21 @@ class ReplyActionsTest {
     }
 
     @Test
+    fun `one-tap undo is offered only on the latest idle reply that changed files and can be undone`() {
+        val reply = ReplyContent(texts = listOf("Done."), promptMessageId = "u1", changedFiles = true, finished = true)
+
+        assertTrue(showsUndoChanges(reply, isLatest = true, isRunning = false, isBusy = false, canUndo = true))
+        assertFalse(
+            "nothing was edited",
+            showsUndoChanges(reply.copy(changedFiles = false), isLatest = true, isRunning = false, isBusy = false, canUndo = true),
+        )
+        assertFalse("no restore point", showsUndoChanges(reply, isLatest = true, isRunning = false, isBusy = false, canUndo = false))
+        assertFalse(showsUndoChanges(reply, isLatest = false, isRunning = false, isBusy = false, canUndo = true))
+        assertFalse(showsUndoChanges(reply, isLatest = true, isRunning = true, isBusy = false, canUndo = true))
+        assertFalse("a restore is landing", showsUndoChanges(reply, isLatest = true, isRunning = false, isBusy = true, canUndo = true))
+    }
+
+    @Test
     fun `plain text is the reply as shown, without Markdown, its parts a paragraph apart`() {
         val text =
             replyPlainText(

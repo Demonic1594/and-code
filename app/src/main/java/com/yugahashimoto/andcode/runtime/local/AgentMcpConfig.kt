@@ -310,6 +310,8 @@ class AgentMcpConfig(
                 "and-code-android",
                 "and-code-browser",
                 "and-code-chat",
+                "and-code-checkpoints",
+                "and-code-deps",
                 "and-code-files",
                 "and-code-schedule",
                 "and-code-settings",

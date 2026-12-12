@@ -89,9 +89,9 @@ any page you open would; AndCode does not relay them.
 
 ## 4. MCP servers and voice services
 
-- **Built-in MCP servers.** AndCode automatically registers six Model Context Protocol (MCP)
-  servers of its own — `and-code-android`, `and-code-browser`, `and-code-files`, `and-code-schedule`, `and-code-settings`,
-  and `and-code-watch` — in the
+- **Built-in MCP servers.** AndCode automatically registers nine Model Context Protocol (MCP)
+  servers of its own — `and-code-android`, `and-code-browser`, `and-code-chat`, `and-code-checkpoints`,
+  `and-code-deps`, `and-code-files`, `and-code-schedule`, `and-code-settings`, and `and-code-watch` — in the
   OpenCode, Claude Code, and Antigravity configurations inside the on-device runtime (not Codex's),
   when it sets up the runtime and when the local runtime starts (Antigravity gets `and-code-settings`
   only at such a start, which a setup without OpenCode may never perform). They are programs that run
@@ -121,6 +121,16 @@ any page you open would; AndCode does not relay them.
   To answer call-graph questions faster it caches each source file's list of definitions, imports
   and comment positions in `~/.cache/andcode/graph` inside the runtime (not in your project); entries
   unused for 30 days are dropped, and uninstalling the app removes it with the rest of the runtime.
+  The checkpoint server (`and-code-checkpoints`) lets an agent save copies of the project's files and
+  put them back; the copies stay on your device, in the same app-owned history as the restore points
+  taken before each message (Antigravity keeps its own, inside its guest), and the newest 30 are kept.
+  The dependency server (`and-code-deps`) looks up a library when an agent asks: it sends that
+  package's name and version from the device straight to the package's public registry (npm,
+  PyPI, Maven Central, Google Maven, crates.io, the Go module proxy, RubyGems, Packagist, NuGet or
+  pub.dev), to OSV (`api.osv.dev`) for known vulnerabilities, and to the package's README host
+  (jsDelivr or GitHub). With `audit: true` it sends the names and versions of the project's pinned
+  dependencies to OSV. No code, prompt, account or token is sent, and answers are cached in the
+  runtime for an hour.
 - **Other MCP servers.** If you add an MCP server (local command or remote URL) in **Settings →
   Agents → (agent) → MCP servers**, the agent CLI or OpenCode server it is added to starts or
   contacts it. An agent can also register a server through the built-in settings server, and a CLI
