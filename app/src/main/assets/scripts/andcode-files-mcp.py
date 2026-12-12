@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """AndCode guest files MCP server (stdlib only).
 
-Code-navigation tools (read-only, files_lint and the test runner aside) that every agent AndCode hosts gets the same way,
-on top of the read, grep and glob tools each agent already brings:
+Code-navigation and editing tools that every agent AndCode hosts gets the same way, on top of
+the read, edit, grep and glob tools each agent already brings. All are read-only except files_lint
+and the test runner, which run project code, and the editing tools, which write files:
 
 - ``files_project_map``: a compact map of a project's source files and the
   classes and functions each defines, so an agent can orient itself without
@@ -29,6 +30,12 @@ on top of the read, grep and glob tools each agent already brings:
   changed files (or all of them) with the project's own runner, from
   andcode-files-tests.py beside this script, and get back a short list of
   failures. Like files_lint, these run project code.
+- ``files_edit``, ``files_apply_patch``, ``files_structural_replace`` and
+  ``files_rename_symbol``: several edits at once (matched loosely when the
+  text is off by whitespace or indentation), a unified diff placed by its
+  text, an ast-grep rewrite and a rename across files, from
+  andcode-files-edit.py beside this script. Each writes all of its files or
+  none and returns the diff; the rewrite and the rename preview by default.
 
 The guest image ships ripgrep, fd and universal-ctags, and setup adds tgrep when
 its download works. Every tool still works without them (ast-grep aside),
@@ -67,7 +74,7 @@ import time
 from pathlib import Path
 
 SERVER_NAME = "and-code-files"
-SERVER_VERSION = "1.2.0"
+SERVER_VERSION = "1.3.0"
 
 # Below the agents' 120 s MCP timeout, so a slow search reports instead of being killed.
 COMMAND_TIMEOUT_S = 90
@@ -1759,8 +1766,13 @@ HANDLERS = {
 
 
 # Tool modules beside this script, each loaded when it is there: the call graph, then the test
-# runner, which asks the call graph for the tests that reach changed code.
-TOOL_MODULES = (("andcode-files-graph.py", "andcode_files_graph"), ("andcode-files-tests.py", "andcode_files_tests"))
+# runner, which asks the call graph for the tests that reach changed code, then the editing tools,
+# whose rename uses the call graph too.
+TOOL_MODULES = (
+    ("andcode-files-graph.py", "andcode_files_graph"),
+    ("andcode-files-tests.py", "andcode_files_tests"),
+    ("andcode-files-edit.py", "andcode_files_edit"),
+)
 MODULES = {}
 
 

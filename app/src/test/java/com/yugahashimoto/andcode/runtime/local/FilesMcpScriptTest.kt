@@ -425,7 +425,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `the server lists its tools, read-only but for files_lint and the test runner, and reports bad calls as tool errors`() {
+    fun `the server lists its tools, read-only but for files_lint, tests and editors, and reports bad calls as tool errors`() {
         val replies =
             serve(
                 """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""",
@@ -458,15 +458,21 @@ class FilesMcpScriptTest {
                 "files_call_path",
                 "files_run_tests",
                 "files_test_results",
+                "files_edit",
+                "files_apply_patch",
+                "files_structural_replace",
+                "files_rename_symbol",
             ),
             names,
         )
+        val writers = setOf("files_edit", "files_apply_patch", "files_structural_replace", "files_rename_symbol")
         (0 until tools.length()).forEach {
             val annotations = tools.getJSONObject(it).getJSONObject("annotations")
-            // files_lint runs programs the repository ships and the test runner runs project code, so a client asks first.
-            val notReadOnly = setOf("files_lint", "files_run_tests", "files_test_results")
+            // files_lint runs programs the repository ships, the test runner runs project code and the editors
+            // write files, so none of them may pass for read-only.
+            val notReadOnly = setOf("files_lint", "files_run_tests", "files_test_results") + writers
             assertEquals(names[it] !in notReadOnly, annotations.getBoolean("readOnlyHint"))
-            assertFalse(annotations.getBoolean("destructiveHint"))
+            assertEquals(names[it] in writers, annotations.getBoolean("destructiveHint"))
         }
         // A Codex side question never asks, so it may call exactly the read-only tools.
         val readOnly = (0 until tools.length()).filter { tools.getJSONObject(it).getJSONObject("annotations").getBoolean("readOnlyHint") }
