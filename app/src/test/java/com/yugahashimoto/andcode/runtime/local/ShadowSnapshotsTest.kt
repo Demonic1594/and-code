@@ -349,7 +349,6 @@ class ShadowSnapshotsTest {
             assumeTrue("git is needed for these tests", gitAvailable())
             val workspace = temp.newFolder("checkpoint-race")
             val root = temp.newFolder("checkpoint-race-snapshots")
-            val gitDir = ShadowSnapshots.gitDir(root.path, workspace.path)
             val git = ShadowSnapshots.git(root.path, workspace.path)
             // Enough snapshots for the next one to prune, as in the test above.
             val snapshots = ShadowSnapshots(shell(), Dispatchers.Unconfined, root = root.path, keep = 2, pruneSlack = 1, pruneEvery = 1)
