@@ -69,6 +69,16 @@ class RunMcpScriptTest {
     }
 
     @Test
+    fun `only the tools that read are marked read-only, so Codex asks before the rest`() {
+        val readOnly =
+            run(
+                "def bridge(op, args): raise AssertionError(op)",
+                "print(','.join(sorted(t['name'] for t in m.TOOLS if t['annotations']['readOnlyHint'])))",
+            )
+        assertEquals("run_list,run_logs", readOnly)
+    }
+
+    @Test
     fun `a start waits until its port accepts connections`() {
         val result =
             run(

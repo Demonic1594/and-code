@@ -102,8 +102,10 @@ the emulator against the installed 0.155.1, where `config.toml` gained and lost 
 `config/mcpServer/reload` (params `null` per the schema). Like Claude Code and Antigravity, a configured
 server is always used, so the screen offers removal rather than a connect toggle.
 
-AndCode's own `and-code-files` server (the shared, read-only file tools the other agents get from the
-installer) is not written to `config.toml` either. `CodexSandboxLauncher` passes it to every `codex`
+AndCode's own `and-code-files` server (the shared file tools the other agents get from the installer;
+all read-only but `files_lint`), with `and-code-chat` and `and-code-run` (kept processes and
+`run_shell`; only `run_list` and `run_logs` are marked read-only, so Codex asks before the rest),
+is not written to `config.toml` either. `CodexSandboxLauncher` passes it to every `codex`
 process as `-c mcp_servers.and-code-files.*` overrides (`CodexMcp.BUILT_IN_OVERRIDES`), and the list
 command carries the same overrides so the screen shows it. Codex loads `-c` values as its
 highest-precedence "session flags" layer, never writes them back, and keeps them across
@@ -315,8 +317,12 @@ follows Codex's own `/side`:
 
 1. `thread/fork` on the chat's thread with `ephemeral: true` (kept in memory, no rollout file),
    `sandbox: "read-only"`, `approvalPolicy: "never"`, `developerInstructions` saying to answer
-   without running anything, and `excludeTurns: true` so the reply does not carry the whole chat
-   back (`codexSideForkParams`).
+   without running anything, `excludeTurns: true` so the reply does not carry the whole chat
+   back, and a `config` override that registers only the read-only tools of the built-in
+   `and-code-files` server (`mcp_servers.and-code-files.enabled_tools`,
+   `CodexMcp.SIDE_QUESTION_FILES_TOOLS`): MCP tools run outside Codex's sandbox and the fork never
+   asks, so `files_lint`, which runs the project's own code, stays out (`codexSideForkParams`). The
+   same override turns the `and-code-chat` and `and-code-run` servers off for the fork.
 2. `turn/start` on the fork with the question, and the model, effort and tier the chat's last turn
    was sent with (none, so Codex's own defaults, when the chat has had no turn since AndCode
    started). Every notification whose `threadId` is the fork's goes to its `CodexSideAnswer`, never

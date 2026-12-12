@@ -10,7 +10,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -29,6 +31,14 @@ class CodexSideQuestionTest {
         assertEquals(JsonPrimitive("never"), params["approvalPolicy"])
         assertEquals(JsonPrimitive(CODEX_SIDE_QUESTION_INSTRUCTIONS), params["developerInstructions"])
         assertEquals(JsonPrimitive(true), params["excludeTurns"])
+        // MCP tools run outside the sandbox: the fork gets only the files server's read-only tools.
+        val tools = params["config"]!!.jsonObject["mcp_servers.and-code-files.enabled_tools"]!!.jsonArray
+        assertEquals(CodexMcp.SIDE_QUESTION_FILES_TOOLS, tools.map { it.jsonPrimitive.content })
+        assertFalse(tools.contains(JsonPrimitive("files_lint")))
+        // Its events never reach the chat, so a message to the user from it would be lost.
+        assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-chat.enabled"])
+        // The run server starts, stops and runs commands, none of which a side question should do.
+        assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-run.enabled"])
     }
 
     @Test

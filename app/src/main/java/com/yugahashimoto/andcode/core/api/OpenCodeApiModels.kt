@@ -3,7 +3,9 @@ package com.yugahashimoto.andcode.core.api
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 
 @Serializable
 data class OpenCodeHealth(
@@ -92,7 +94,8 @@ data class OpenCodeMessageInfo(
      * The nested `model` object is not the only shape a server sends: the local runtime's
      * OpenCode (1.18.x) stores and serves `modelID`/`providerID` as top-level message fields,
      * verified against its own sqlite store. [effectiveModel] reads either shape, so the usage
-     * breakdown and the reply-model lookup do not come back empty for every local turn.
+     * breakdown, the reply-model lookup and the transport-resume scheduler do not come back empty
+     * for every local turn.
      */
     @SerialName("modelID") private val topLevelModelId: String? = null,
     @SerialName("providerID") private val topLevelProviderId: String? = null,
@@ -201,7 +204,22 @@ data class OpenCodeModel(
      * multi-agent workflow mode. Named so no OpenCode payload carries the key.
      */
     val claudeUltracode: Boolean = false,
-)
+    /**
+     * OpenCode's `capabilities` object for the model, kept raw so an unexpected shape never fails
+     * the whole catalogue. Read through [acceptsInput].
+     */
+    val capabilities: JsonElement? = null,
+) {
+    /**
+     * Whether the model takes [kind] (`pdf`, `image`, ...) as input, from `capabilities.input`, or
+     * null when the server did not say. Only a definite false is acted on.
+     */
+    fun acceptsInput(kind: String): Boolean? {
+        val input = (capabilities as? JsonObject)?.get("input") as? JsonObject ?: return null
+        val value = input[kind] as? JsonPrimitive ?: return null
+        return value.booleanOrNull
+    }
+}
 
 @Serializable
 data class OpenCodeModelLimit(
@@ -399,8 +417,9 @@ data class PromptAttachment(
     val mime: String,
     val url: String,
     /**
-     * Guest path of a copy of this file inside the workspace, set when the file's MIME type cannot
-     * be sent as a model file part. The agent reads it from disk instead; [url] is blank then.
+     * Guest path of a copy of this file inside a local runtime's workspace, so the agent can open it
+     * with its own tools. [url] is blank when the file's MIME type cannot be sent as a model file
+     * part; an image or PDF keeps its inline [url] as well.
      */
     val workspacePath: String? = null,
 )
@@ -522,6 +541,8 @@ sealed interface OpenCodeEvent {
 
     data class QuestionAsked(val request: QuestionRequest) : OpenCodeEvent
 
+    data class QuestionReplied(val sessionId: String, val requestId: String) : OpenCodeEvent
+
     data class SessionIdle(val sessionId: String) : OpenCodeEvent
 
     /** A new session appeared. Its [OpenCodeSession.parentId] names the session that spawned it. */
@@ -568,6 +589,7 @@ fun OpenCodeEvent.sessionIdOrNull(): String? =
         is OpenCodeEvent.PermissionAsked -> request.sessionId
         is OpenCodeEvent.PermissionReplied -> sessionId
         is OpenCodeEvent.QuestionAsked -> request.sessionId
+        is OpenCodeEvent.QuestionReplied -> sessionId
         is OpenCodeEvent.SessionIdle -> sessionId
         is OpenCodeEvent.SessionCreated -> session.id
         is OpenCodeEvent.SessionUpdated -> session.id

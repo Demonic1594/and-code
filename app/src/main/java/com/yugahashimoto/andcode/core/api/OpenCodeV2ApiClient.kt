@@ -1342,6 +1342,7 @@ private fun V2Model.toOpenCodeModel(): OpenCodeModel =
         status = status,
         limit = limit,
         variants = variants.associate { variant -> variant.id to (variant.settings ?: JsonObject(emptyMap())) },
+        capabilities = capabilities,
     )
 
 private fun V2FileChange.toFileChange(): OpenCodeFileChange =
@@ -1670,6 +1671,7 @@ private data class V2Model(
     val enabled: Boolean? = null,
     val limit: OpenCodeModelLimit? = null,
     val variants: List<V2Variant> = emptyList(),
+    val capabilities: JsonElement? = null,
 )
 
 @Serializable
