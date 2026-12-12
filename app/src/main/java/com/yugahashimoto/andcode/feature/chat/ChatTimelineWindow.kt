@@ -51,6 +51,26 @@ internal fun earlierWindowStart(
 ): Int = if (start <= 0) 0 else transcriptWindowStartShowing(entries, (start - TRANSCRIPT_PAGE_ROWS).coerceAtLeast(0))
 
 /**
+ * The `(index, scrollOffset)` to request on `LazyListState` when widening the window from
+ * [windowStart] to [newStart] while keeping the visible anchor item in view. `scrollOffset` is
+ * clamped to at least 0 because `LazyListState.requestScrollToItem` rejects negative offsets
+ * (which otherwise occur when the Show earlier row is visible above the anchor).
+ */
+internal fun earlierWindowScrollTarget(
+    windowStart: Int,
+    newStart: Int,
+    rowsOffset: Int,
+    anchorIndex: Int,
+    anchorOffset: Int,
+    totalEntries: Int,
+): Pair<Int, Int>? {
+    val anchorEntry = windowStart + anchorIndex - rowsOffset
+    if (anchorEntry !in 0 until totalEntries) return null
+    val newIndex = anchorEntry - newStart + (if (newStart > 0) 1 else 0)
+    return newIndex to (-anchorOffset).coerceAtLeast(0)
+}
+
+/**
  * The latest prompt at or before [row], where a window that shows [row] starts; zero when no prompt
  * comes before it. Used for an older find match, or a row a search opened the chat on.
  */

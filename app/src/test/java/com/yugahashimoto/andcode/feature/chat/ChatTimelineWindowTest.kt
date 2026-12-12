@@ -231,6 +231,46 @@ class ChatTimelineWindowTest {
     }
 
     @Test
+    fun `earlier window scroll target clamps negative scroll offsets when anchor is below the Show earlier row`() {
+        // Tapping "Show earlier messages": anchor is the first real row below the button, so its offset is positive.
+        assertEquals(
+            61 to 0,
+            earlierWindowScrollTarget(
+                windowStart = 120,
+                newStart = 60,
+                rowsOffset = 1,
+                anchorIndex = 1,
+                anchorOffset = 140,
+                totalEntries = 200,
+            ),
+        )
+        // Prefetching while scrolled partly past an anchor: negative item offset translates to a positive scrollOffset.
+        assertEquals(
+            63 to 45,
+            earlierWindowScrollTarget(
+                windowStart = 120,
+                newStart = 60,
+                rowsOffset = 1,
+                anchorIndex = 4,
+                anchorOffset = -45,
+                totalEntries = 200,
+            ),
+        )
+        // Reaching the very beginning drops the Show earlier row (no +1 offset).
+        assertEquals(
+            60 to 0,
+            earlierWindowScrollTarget(
+                windowStart = 60,
+                newStart = 0,
+                rowsOffset = 1,
+                anchorIndex = 1,
+                anchorOffset = 120,
+                totalEntries = 200,
+            ),
+        )
+    }
+
+    @Test
     fun `activity parts come from the rows already grouped`() {
         val tools = arrayOf<ChatPart>(ChatPart.Tool("t1", "read", ToolStatus.COMPLETED), ChatPart.Tool("t2", "bash", ToolStatus.COMPLETED))
         val entries = groupConversationTimeline(listOf(user("u"), reply("a", *tools)))

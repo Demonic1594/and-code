@@ -530,9 +530,16 @@ fun ChatHomeScreen(
             scrollAnchor = scrollAnchor.copy(stickToBottom = false)
             windowPinnedId = timelineEntries[start].id
             if (anchor != null) {
-                val anchorEntry = windowStart + anchor.index - rowsOffset
-                val newIndex = anchorEntry - start + (if (start > 0) 1 else 0)
-                if (anchorEntry in timelineEntries.indices) listState.requestScrollToItem(newIndex, -anchor.offset)
+                earlierWindowScrollTarget(
+                    windowStart = windowStart,
+                    newStart = start,
+                    rowsOffset = rowsOffset,
+                    anchorIndex = anchor.index,
+                    anchorOffset = anchor.offset,
+                    totalEntries = timelineEntries.size,
+                )?.let { (newIndex, scrollOffset) ->
+                    listState.requestScrollToItem(newIndex, scrollOffset)
+                }
             }
         }
     }
