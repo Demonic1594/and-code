@@ -8,6 +8,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -32,7 +33,10 @@ internal const val CODEX_SIDE_QUESTION_INSTRUCTIONS =
  * rollout file, so it never shows up in the chat list), the read-only sandbox and the `never`
  * approval policy keep it from changing anything or asking the user, and the fork's past turns are
  * left out of the response, which would otherwise carry the whole chat back over the pipe. This is
- * the same fork Codex's own `/side` makes.
+ * the same fork Codex's own `/side` makes. MCP tools run outside the sandbox, so the fork gets only
+ * the read-only tools of the built-in files server ([CodexMcp.SIDE_QUESTION_FILES_TOOLS]), and
+ * none of the chat server's: the fork's events never reach the chat, so a message it sent the user
+ * would be acknowledged but never shown.
  */
 internal fun codexSideForkParams(threadId: String): JsonObject =
     buildJsonObject {
@@ -42,6 +46,16 @@ internal fun codexSideForkParams(threadId: String): JsonObject =
         put("approvalPolicy", JsonPrimitive("never"))
         put("developerInstructions", JsonPrimitive(CODEX_SIDE_QUESTION_INSTRUCTIONS))
         put("excludeTurns", JsonPrimitive(true))
+        put(
+            "config",
+            buildJsonObject {
+                put(
+                    "mcp_servers.${LocalRuntimeInstaller.FILES_MCP_NAME}.enabled_tools",
+                    JsonArray(CodexMcp.SIDE_QUESTION_FILES_TOOLS.map(::JsonPrimitive)),
+                )
+                put("mcp_servers.${LocalRuntimeInstaller.CHAT_MCP_NAME}.enabled", JsonPrimitive(false))
+            },
+        )
     }
 
 /** One app-server request: a method and its params, answered with the result. */
