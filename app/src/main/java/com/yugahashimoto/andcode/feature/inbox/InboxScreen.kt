@@ -33,6 +33,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.stateDescription
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.feature.agentchat.AgentChatLimits
 import com.yugahashimoto.andcode.feature.chat.PermissionCard
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.ui.components.HapticEvent
@@ -119,7 +120,9 @@ fun InboxScreen(
                         modifier = Modifier.animateItem(),
                         verticalArrangement = Arrangement.spacedBy(Spacing.xs),
                     ) {
-                        ChatLine(approval.chat, onOpen = { onOpen(approval.chat) })
+                        // An approval with no chat behind it (a new chat an agent asked for, from a chat the
+                        // app could not name) is answered here; its title leads nowhere.
+                        ChatLine(approval.chat, onOpen = { if (approval.chat.sessionId != AgentChatLimits.NO_CHAT) onOpen(approval.chat) })
                         val busy = approval.request.id in state.busyIds
                         val sendingLabel = stringResource(R.string.inbox_sending)
                         Box(

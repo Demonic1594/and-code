@@ -7,13 +7,14 @@ import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
 
 private const val UNREAD_HINT = "the chat's messages did not arrive in time; try again"
 
-/** One message the app delivered into a chat: when, and from which chat (null when that was not known). */
+/** One message the app delivered into a chat: when, and the ticket its sender was given for the reply. */
 private data class Delivery(
     val at: Long,
-    val from: String?,
+    val ticket: String,
 )
 
 /**
@@ -32,8 +33,8 @@ internal class AgentChats(
     private val lock = Any()
 
     /**
-     * The messages the app delivered into each chat. The rate limit reads them, and they let a
-     * reply back out to the chat that asked for it.
+     * The messages the app delivered into each chat. The rate limit reads them, and each one's
+     * ticket lets its sender fetch the reply without a separate allow to read the chat.
      */
     private val deliveries = mutableMapOf<String, MutableList<Delivery>>()
 
@@ -114,7 +115,7 @@ internal class AgentChats(
         sender: AgentChatSender,
     ): Int {
         val fromSender = sender.ref?.let { hopOf(registry.target(it.runtimeId), it.session.id, askedBy = null) } ?: 0
-        val fromTarget = hopOf(target, ref.session.id, askedBy = sender.ref?.session?.id)
+        val fromTarget = hopOf(target, ref.session.id, askedBy = sender)
         val hop = maxOf(fromSender, fromTarget) + 1
         if (hop > MAX_HOPS) {
             throw AgentChatRefused(
@@ -128,13 +129,13 @@ internal class AgentChats(
     /**
      * The hop of the latest message the app delivered into [sessionId], so long as nothing the user
      * typed came after it (the user stepped in, and the exchange starts over) and it was not
-     * delivered by [askedBy] itself: the same chat asking again is a new question, not an answer
-     * going back and forth.
+     * delivered by [askedBy] itself, by its chat or by its own word for itself where its chat is
+     * not known: the same sender asking again is a new question, not an answer going back and forth.
      */
     private suspend fun hopOf(
         target: RuntimeTarget?,
         sessionId: String,
-        askedBy: String?,
+        askedBy: AgentChatSender?,
     ): Int {
         if (target == null) return 0
         val newestUser =
@@ -147,8 +148,9 @@ internal class AgentChats(
                 null
             }
         val text = newestUser?.text ?: return 0
-        val deliveredBy = agentMessageSender(text)
-        return if (deliveredBy == null || deliveredBy != askedBy) agentMessageHop(text) ?: 0 else 0
+        val sameChat = agentMessageSender(text)?.let { it == askedBy?.ref?.session?.id } == true
+        val sameAgent = agentMessageCaller(text)?.let { it == askedBy?.caller } == true
+        return if (sameChat || sameAgent) 0 else agentMessageHop(text) ?: 0
     }
 
     /** Refuses a chat that has had its fill of messages from agents in a short while. */
@@ -166,26 +168,31 @@ internal class AgentChats(
         }
     }
 
-    fun noteDelivered(
-        sessionId: String,
-        from: String?,
-    ) {
+    /** Records a message delivered into [sessionId], and gives the ticket its sender fetches the reply with. */
+    fun noteDelivered(sessionId: String): String {
         val time = now()
+        val ticket = UUID.randomUUID().toString()
         synchronized(lock) {
             val kept = deliveries[sessionId].orEmpty().filter { time - it.at < AgentChatLimits.DELIVERY_MEMORY_MILLIS }
-            deliveries[sessionId] = kept.toMutableList().also { it += Delivery(time, from) }
+            deliveries[sessionId] = kept.toMutableList().also { it += Delivery(time, ticket) }
         }
+        return ticket
     }
 
-    /** A chat that answered a message from [from] lets that reply back out: the user approved that message going there. */
-    fun recentlyDelivered(
+    /**
+     * Whether [ticket] was given for a message delivered into [sessionId] lately. That reply is
+     * the caller's own, sent for after the user approved the message, so it goes back without a
+     * separate allow to read the chat.
+     */
+    fun holdsTicket(
         sessionId: String,
-        from: String?,
+        ticket: String,
     ): Boolean {
         val time = now()
-        return synchronized(lock) {
-            deliveries[sessionId].orEmpty().any { time - it.at < AgentChatLimits.DELIVERY_MEMORY_MILLIS && it.from == from }
-        }
+        return ticket.isNotEmpty() &&
+            synchronized(lock) {
+                deliveries[sessionId].orEmpty().any { time - it.at < AgentChatLimits.DELIVERY_MEMORY_MILLIS && it.ticket == ticket }
+            }
     }
 
     /** Brings a local agent to the point it can take a chat, or says why it cannot. */

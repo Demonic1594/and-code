@@ -23,15 +23,23 @@ class AgentChatMarkupTest {
     }
 
     @Test
-    fun `the mark names the chat the message came from, when the app knows it`() {
-        val named = agentMessage(2, "A message from another agent.", "Which file?", from = "ses_a")
+    fun `the mark names the chat and the agent the message came from, as far as the app knows them`() {
+        val both = agentMessage(2, "A message from another agent.", "Which file?", from = "ses_a", by = "9f3a")
+        val chatOnly = agentMessage(2, "A message from another agent.", "Which file?", from = "ses_a")
+        val nobody = agentMessage(1, "A message from another agent.", "Which file?")
 
-        assertEquals("[agent-message hop=2/3 from=ses_a]", named.substringBefore('\n'))
-        assertEquals("ses_a", agentMessageSender(named))
-        assertNull(agentMessageSender(agentMessage(1, "A message from another agent.", "Which file?")))
-        assertEquals("ses_a", markableChatId("ses_a"))
-        assertNull(markableChatId(null))
-        assertNull(markableChatId("ses a]"))
+        assertEquals("[agent-message hop=2/3 from=ses_a by=9f3a]", both.substringBefore('\n'))
+        assertEquals("ses_a", agentMessageSender(both))
+        assertEquals("9f3a", agentMessageCaller(both))
+        assertEquals("[agent-message hop=2/3 from=ses_a]", chatOnly.substringBefore('\n'))
+        assertNull(agentMessageCaller(chatOnly))
+        assertEquals("[agent-message hop=1/3]", nobody.substringBefore('\n'))
+        assertNull(agentMessageSender(nobody))
+        assertEquals(2, agentMessageHop(both))
+        assertEquals("ses_a", markableId("ses_a"))
+        assertNull(markableId(null))
+        assertNull(markableId("ses a]"))
+        assertNull(markableId("a=b"))
     }
 
     @Test

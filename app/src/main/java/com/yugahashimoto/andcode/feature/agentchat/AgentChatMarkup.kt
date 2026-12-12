@@ -15,20 +15,21 @@ internal const val MAX_HOPS = 3
 
 /**
  * Starts the first line of every message the app delivers to a chat, with the hop it is on and,
- * when the app knows it, the chat it came from. The next send into or out of either chat reads
- * them from it, so a conversation between agents is counted, not guessed.
+ * as far as the app knows it, the chat and the agent it came from. The next send into or out of
+ * either chat reads them from it, so a conversation between agents is counted, not guessed.
  */
 internal const val AGENT_MESSAGE_MARK = "[agent-message hop="
-private const val AGENT_MESSAGE_FROM = " from="
 
-/** A chat id as the mark may carry it: short, and nothing that would end the line early. */
-internal fun markableChatId(sessionId: String?): String? =
-    sessionId?.takeIf { it.isNotEmpty() && it.length <= 200 && it.none { ch -> ch == ']' || ch.isWhitespace() } }
+/** A chat id, or an agent's word for itself, as the mark may carry it: short, and nothing that would cut a field short. */
+internal fun markableId(value: String?): String? =
+    value?.takeIf { it.isNotEmpty() && it.length <= 200 && it.none { ch -> ch == ']' || ch == '=' || ch.isWhitespace() } }
 
+/** `[agent-message hop=2/3 from=<chat> by=<agent>]`, the last two fields only when they are known. */
 internal fun agentMessageMark(
     hop: Int,
     from: String?,
-): String = "$AGENT_MESSAGE_MARK$hop/$MAX_HOPS" + (from?.let { "$AGENT_MESSAGE_FROM$it" } ?: "") + "]"
+    by: String?,
+): String = "$AGENT_MESSAGE_MARK${markText("hop=$hop/$MAX_HOPS", "from", from, "by", by)}]"
 
 /** The message a chat receives: the mark, a note naming the sender, a blank line, then the agent's words. */
 internal fun agentMessage(
@@ -36,18 +37,38 @@ internal fun agentMessage(
     note: String,
     text: String,
     from: String? = null,
-): String = "${agentMessageMark(hop, from)}\n$note\n\n${text.trim()}"
+    by: String? = null,
+): String = "${agentMessageMark(hop, from, by)}\n$note\n\n${text.trim()}"
 
 /** The hop of a message the app delivered, or null for text that did not come from another agent. */
-internal fun agentMessageHop(text: String): Int? =
-    markLine(text)?.substringAfter("hop=")?.substringBefore('/')?.toIntOrNull()?.takeIf { it > 0 }
+internal fun agentMessageHop(text: String): Int? = markFields(text)?.get("hop")?.substringBefore('/')?.toIntOrNull()?.takeIf { it > 0 }
 
-/** The chat a delivered message says it came from, or null when it names none (the app did not know). */
-internal fun agentMessageSender(text: String): String? =
-    markLine(text)?.substringAfter(AGENT_MESSAGE_FROM, "")?.substringBefore(']')?.takeIf(String::isNotEmpty)
+/** The chat a delivered message says it came from, or null when it names none. */
+internal fun agentMessageSender(text: String): String? = markFields(text)?.get("from")
 
-/** The first line of [text] when it is a delivered message's mark; only the app writes that line. */
-private fun markLine(text: String): String? = text.substringBefore('\n').takeIf { it.startsWith(AGENT_MESSAGE_MARK) }
+/** The agent a delivered message says it came from, as that agent's own word for itself; null when it names none. */
+internal fun agentMessageCaller(text: String): String? = markFields(text)?.get("by")
+
+/** The mark line's `key=value` fields; null for a first line that is not a delivered message's mark. */
+private fun markFields(text: String): Map<String, String>? {
+    val line = text.substringBefore('\n')
+    if (!line.startsWith(AGENT_MESSAGE_MARK) || !line.endsWith("]")) return null
+    return line
+        .removePrefix(AGENT_MESSAGE_MARK)
+        .removeSuffix("]")
+        .split(' ')
+        .mapNotNull { field ->
+            field.substringBefore('=').takeIf(String::isNotEmpty)?.let { it to field.substringAfter('=') }
+        }.toMap()
+}
+
+/** The fields of a mark, in the order given as name-value pairs, leaving out those with nothing to say. */
+private fun markText(vararg fields: String?): String =
+    fields
+        .toList()
+        .chunked(2)
+        .filter { (_, value) -> markableId(value) != null }
+        .joinToString(" ") { (name, value) -> "$name=${markableId(value)}" }
 
 /** The last [limit] things said in a chat, oldest first, within [maxTotalChars] (the oldest go first). */
 internal fun transcriptJson(

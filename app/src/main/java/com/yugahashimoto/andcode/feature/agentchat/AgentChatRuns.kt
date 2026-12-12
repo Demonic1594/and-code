@@ -41,8 +41,8 @@ private fun ScheduleCompletion.toTurnEnd(): TurnEnd =
     }
 
 private const val RUNNING_HINT =
-    "The chat is still working on it. Call session_wait for it; each call waits up to 60 seconds" +
-        " and the reply comes back when the turn ends."
+    "The chat is still working on it. Call session_wait for it with the replyTicket; each call waits up to" +
+        " 60 seconds and the reply comes back when the turn ends."
 private const val IDLE_HINT =
     "The chat was not running, so this is its latest reply. Sent it a message only just now? It may not have started yet:" +
         " call session_wait again."
@@ -61,17 +61,16 @@ internal class AgentChatRuns(
     private val scope: CoroutineScope,
 ) {
     /**
-     * Puts [text] into [ref]'s chat, from [sender]'s, and, when asked, waits for the turn it
-     * starts. The message goes out with the agent and model the chat last used ([carrySettings]),
-     * as a reply from the notification shade does; a chat that has just been made has none to carry.
+     * Puts [text] into [ref]'s chat and, when asked, waits for the turn it starts. The message
+     * goes out with the agent and model the chat last used ([carrySettings]), as a reply from the
+     * notification shade does; a chat that has just been made has none to carry.
      *
-     * When the caller is still on the line ([callDeadline]) the wait for the reply is cut to what is
-     * left of its call, so the agent hears `running` from the app, not a timeout from the guest.
+     * When the caller is still on the line ([callDeadline]) the wait for the reply is cut to what
+     * is left of its call, so the agent hears `running` from the app, not a timeout from the guest.
      */
     suspend fun deliver(
         target: RuntimeTarget,
         ref: RuntimeSessionRef,
-        sender: AgentChatSender,
         text: String,
         carrySettings: Boolean,
         waitForReply: Boolean,
@@ -91,22 +90,26 @@ internal class AgentChatRuns(
         try {
             target.sendMessage(ref.session.id, prompt)
         } catch (cancellation: CancellationException) {
+            // The app is shutting down: the chat must not stay counted as running.
+            watcher.cancel()
+            activity.markFinished(ref.session.id, unread = false)
             throw cancellation
         } catch (failure: Exception) {
             watcher.cancel()
             activity.markFinished(ref.session.id, unread = false)
             throw AgentChatRefused("the message could not be sent: ${described(failure)}")
         }
-        chats.noteDelivered(ref.session.id, markableChatId(sender.ref?.session?.id))
+        val ticket = chats.noteDelivered(ref.session.id)
         if (!waitForReply) {
             settleLater(target, ref, watcher)
-            return resultOf(ref).put("status", "sent")
+            return resultOf(ref).put("status", "sent").put("replyTicket", ticket)
         }
-        val waitMillis = minOf(replyTimeoutMillis, callDeadline?.remainingMillis() ?: replyTimeoutMillis)
+        val waitMillis =
+            minOf(replyTimeoutMillis, callDeadline?.remainingMillis() ?: replyTimeoutMillis)
         val end = withTimeoutOrNull(waitMillis) { watcher.await() }
         if (end == null) {
             settleLater(target, ref, watcher)
-            return resultOf(ref).put("status", "running").put("hint", RUNNING_HINT)
+            return resultOf(ref).put("status", "running").put("replyTicket", ticket).put("hint", RUNNING_HINT)
         }
         settleRun(target, ref, end)
         return replyJson(ref, end, target, status = "replied")

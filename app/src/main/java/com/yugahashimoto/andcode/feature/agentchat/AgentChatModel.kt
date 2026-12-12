@@ -23,9 +23,15 @@ internal data class AgentChatAnchor(
     val title: String?,
 )
 
-/** The chat an agent says it calls from, when that is one the app knows. Only a claim: see [AgentChatService]. */
+/**
+ * What an agent says of itself: the chat it calls from, when that is one the app knows, and a word
+ * its MCP server picked at random that stays the same for its calls. Both are only claims (the
+ * guest writes them): they name the sender to the user, and tell an agent asking a chat again from
+ * one answering back. Nothing is allowed on them; see [AgentChatService].
+ */
 internal data class AgentChatSender(
     val ref: RuntimeSessionRef?,
+    val caller: String?,
 )
 
 /** How much of one call's time is left; see [AgentChatLimits.CALL_BUDGET_MILLIS]. */

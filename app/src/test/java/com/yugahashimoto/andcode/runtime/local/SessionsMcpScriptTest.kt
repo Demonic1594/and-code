@@ -101,6 +101,9 @@ class SessionsMcpScriptTest {
         val send = requests.getJSONObject(1)
         assertEquals("send", send.getString("op"))
         assertEquals("th_9", send.getString("chat"))
+        // One word per server process, the same on all its calls.
+        assertEquals(list.getString("caller"), send.getString("caller"))
+        assertTrue(send.getString("caller").isNotEmpty())
         assertEquals("local-android", send.getJSONObject("args").getString("runtimeId"))
         assertFalse(send.getJSONObject("args").getBoolean("waitForReply"))
     }

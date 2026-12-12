@@ -54,6 +54,11 @@ OPENCODE_SESSION_META = "ai.opencode/sessionID"
 CODEX_TURN_META = "x-codex-turn-metadata"
 MAX_CHAT_ID_CHARS = 200
 
+# What tells this server's calls apart from another agent's. Nothing secret (any process in the
+# guest could say the same): it lets the app tell an agent asking a chat again from one answering
+# back, for an agent whose chat it is not told of (see ``_chat_hint``).
+CALLER_ID = uuid.uuid4().hex
+
 APPROVAL_NOTE = (
     " The user approves this in the AndCode app (a card and a notification) unless they already"
     " allowed it for that chat. Without an answer in time the call returns status"
@@ -85,6 +90,7 @@ def _call(op: str, args: dict, chat: Optional[str] = None) -> str:
         "op": op,
         "args": args or {},
         "createdAtMs": int(time.time() * 1000),
+        "caller": CALLER_ID,
     }
     if chat:
         request["chat"] = chat
@@ -201,6 +207,9 @@ def tool_wait(args: dict, chat: Optional[str] = None) -> str:
     else:
         call_args["runtimeId"] = _required_string(args, "runtimeId")
         call_args["sessionId"] = _required_string(args, "sessionId")
+        ticket = _optional_string(args, "replyTicket", MAX_CHAT_ID_CHARS)
+        if ticket is not None:
+            call_args["ticket"] = ticket
     return _call("wait", call_args, chat)
 
 
@@ -278,7 +287,9 @@ TOOLS = [
             " turn on it. The user approves it unless they already allowed messages for that chat."
             + APPROVAL_NOTE
             + " With waitForReply the call waits for the answer, up to timeoutSeconds, and returns it;"
-            " status \"running\" means it is still working (session_wait returns the reply later)." + BUSY_NOTE
+            " status \"running\" means it is still working (session_wait returns the reply later)."
+            " The result carries a replyTicket: pass it to session_wait to fetch the answer when the"
+            " user has not allowed reading that chat." + BUSY_NOTE
         ),
         "inputSchema": {
             "type": "object",
@@ -303,13 +314,16 @@ TOOLS = [
         "description": (
             "Wait for a chat's running turn to end and return its latest reply. Returns at once when"
             " the chat is idle. With approvalId (from a call that answered \"pending_approval\") it"
-            " waits for the user's answer to that call instead and returns what it did."
+            " waits for the user's answer to that call instead and returns what it did. Reading a"
+            " chat's reply needs the user's allow; the replyTicket that session_send or session_create"
+            " returned lets the call that sent the message fetch its own answer."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 **TARGET_PROPERTIES,
                 "approvalId": {"type": "string", "description": "The approvalId of a call that answered pending_approval."},
+                "replyTicket": {"type": "string", "description": "The replyTicket that session_send or session_create returned."},
                 "timeoutSeconds": _TIMEOUT_PROPERTY,
             },
         },

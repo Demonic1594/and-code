@@ -131,7 +131,7 @@ internal class AgentChatApprovals(
     }
 
     /** Shows it to the user and watches for the answer, then runs the call and takes the card back. */
-    private fun start(
+    private suspend fun start(
         approval: Approval,
         anchor: AgentChatAnchor,
         card: (approvalId: String) -> PermissionRequest,
