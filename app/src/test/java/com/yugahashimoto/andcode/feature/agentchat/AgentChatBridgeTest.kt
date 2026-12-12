@@ -22,9 +22,10 @@ class AgentChatBridgeTest {
 
     private val now = 1_000_000L
 
+    // The handler is last so a test can pass it as a trailing lambda.
     private fun TestScope.bridge(
-        handler: suspend (JSONObject) -> JSONObject,
         clock: () -> Long = { now },
+        handler: suspend (JSONObject) -> JSONObject,
     ) = AgentChatBridge(folder.root, handler, this, clock = clock)
 
     @Test
