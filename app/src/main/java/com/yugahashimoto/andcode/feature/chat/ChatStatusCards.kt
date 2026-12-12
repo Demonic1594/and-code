@@ -131,6 +131,8 @@ internal fun ChatErrorCard(
     onOpenLocalSetup: () -> Unit,
     onOpenRemoteSetup: () -> Unit,
     onOpenProviderSettings: (() -> Unit)?,
+    historyLoadFailed: Boolean = false,
+    onRetryHistoryLoad: () -> Unit = {},
 ) {
     Surface(
         shape = AppShapes.lg,
@@ -194,10 +196,25 @@ internal fun ChatErrorCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (historyLoadFailed) {
+                    HistoryLoadRetryButton(onRetryHistoryLoad)
+                }
             } else {
                 Text(text = error, color = MaterialTheme.colorScheme.error)
+                if (historyLoadFailed) {
+                    HistoryLoadRetryButton(onRetryHistoryLoad)
+                }
             }
         }
+    }
+}
+
+/** The Try again button offered when the initial transcript read failed or timed out (#652). */
+@Composable
+private fun HistoryLoadRetryButton(onRetry: () -> Unit) {
+    Spacer(Modifier.height(8.dp))
+    OutlinedButton(onClick = onRetry) {
+        Text(stringResource(R.string.chat_reconnect_retry))
     }
 }
 
