@@ -312,6 +312,127 @@ class FilesEditScriptTest {
 
     private fun read(path: String) = File(project, path).readText()
 
+    @Test
+    fun `a patch keeps the line endings and characters it did not touch`() {
+        // A form feed and a Unicode line separator are not newlines; splitlines() would cut the file
+        // at them and join it back with the file's newline, changing every one.
+        val formFeed = "alpha\u000Cbeta\ngamma\n"
+        File(project, "ff.txt").writeText(formFeed)
+        tool(
+            "files_apply_patch",
+            """{"patch": "--- a/ff.txt\n+++ b/ff.txt\n@@ -1,3 +1,3 @@\n alpha\u000Cbeta\n-gamma\n+GAMMA\n"}""",
+        )
+        assertEquals("alpha\u000Cbeta\nGAMMA\n", File(project, "ff.txt").readText())
+
+        val separator = "a\u2028b\nc\n"
+        File(project, "sep.txt").writeText(separator)
+        tool("files_apply_patch", """{"patch": "--- a/sep.txt\n+++ b/sep.txt\n@@ -1,2 +1,2 @@\n a\u2028b\n-c\n+C\n"}""")
+        assertEquals("a\u2028b\nC\n", File(project, "sep.txt").readText())
+
+        // One CRLF line among LF lines keeps its CR; the others keep theirs.
+        File(project, "mixed.txt").writeBytes("one\ntwo\r\nthree\n".toByteArray())
+        tool("files_apply_patch", """{"patch": "--- a/mixed.txt\n+++ b/mixed.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"}""")
+        assertEquals("one\nTWO\r\nthree\n", File(project, "mixed.txt").readBytes().decodeToString())
+
+        // An edit of one line in a CRLF file leaves no LF line inside it.
+        File(project, "crlf.txt").writeBytes("a\r\nb\r\nc\r\n".toByteArray())
+        tool("files_apply_patch", """{"patch": "--- a/crlf.txt\n+++ b/crlf.txt\n@@ -1,3 +1,4 @@\n a\n-b\n+B1\n+B2\n c\n"}""")
+        assertEquals("a\r\nB1\r\nB2\r\nc\r\n", File(project, "crlf.txt").readBytes().decodeToString())
+    }
+
+    @Test
+    fun `a patch adds or removes a final newline only when it says so`() {
+        fun patchOf(old: String,
+            new: String,
+        ): String {
+            // As git writes it, on a line of its own right after the last line it refers to.
+            val marker = "\\ No newline at end of file\n"
+            val body =
+                if (old.endsWith("\n") && !new.endsWith("\n")) {
+                    " one\n-two\n+two\n$marker"
+                } else if (!old.endsWith("\n") && new.endsWith("\n")) {
+                    " one\n-two\n$marker+two\n"
+                } else {
+                    " one\n-two\n+TWO\n$marker"
+                }
+            return "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n$body"
+        }
+
+        File(project, "f.txt").writeText("one\ntwo\n")
+        tool("files_apply_patch", """{"patch": ${JSONObject.quote(patchOf("one\ntwo\n", "one\ntwo"))}}""")
+        assertEquals("one\ntwo", File(project, "f.txt").readText())
+
+        File(project, "f.txt").writeText("one\ntwo")
+        tool("files_apply_patch", """{"patch": ${JSONObject.quote(patchOf("one\ntwo", "one\ntwo\n"))}}""")
+        assertEquals("one\ntwo\n", File(project, "f.txt").readText())
+
+        File(project, "f.txt").writeText("one\ntwo")
+        tool("files_apply_patch", """{"patch": ${JSONObject.quote(patchOf("one\ntwo", "one\nTWO"))}}""")
+        assertEquals("one\nTWO", File(project, "f.txt").readText())
+
+        // A file that ends with a newline and whose hunk does not touch the end keeps it.
+        File(project, "f.txt").writeText("one\ntwo\nthree\n")
+        tool("files_apply_patch", """{"patch": "--- a/f.txt\n+++ b/f.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"}""")
+        assertEquals("one\nTWO\nthree\n", File(project, "f.txt").readText())
+    }
+
+    @Test
+    fun `a patch renames files and keeps their modes`() {
+        File(project, "f.txt").writeText("line one\nline two\n")
+        File(project, "run.sh").writeText("echo hi\n")
+        File(project, "run.sh").setExecutable(true)
+        File(project, "g.txt").writeText("line one\nline two\n")
+
+        // A rename that changed no line has no hunks: git writes only its header and the rename lines.
+        val pureRename = "diff --git a/f.txt b/renamed.txt\nsimilarity index 100%\nrename from f.txt\nrename to renamed.txt\n"
+        tool("files_apply_patch", """{"patch": ${JSONObject.quote(pureRename)}}""")
+        assertFalse(File(project, "f.txt").exists())
+        assertEquals("line one\nline two\n", read("renamed.txt"))
+
+        // The same rename next to another file's hunks is not dropped from the patch.
+        val renameNextToHunks =
+            "diff --git a/g.txt b/g.txt\n--- a/g.txt\n+++ b/g.txt\n@@ -1,2 +1,3 @@\n line one\n line two\n" +
+                "+line three\ndiff --git a/run.sh b/go.sh\nsimilarity index 100%\nrename from run.sh\nrename to go.sh\n"
+        tool("files_apply_patch", """{"patch": ${JSONObject.quote(renameNextToHunks)}}""")
+        assertEquals("line one\nline two\nline three\n", read("g.txt"))
+        assertTrue("a renamed script stays executable", File(project, "go.sh").canExecute())
+        assertFalse(File(project, "run.sh").exists())
+
+        // A file the patch creates gets the mode the patch names, not the private one of a new file.
+        val newScript =
+            "diff --git a/added.sh b/added.sh\nnew file mode 100755\n--- /dev/null\n+++ b/added.sh\n" +
+                "@@ -0,0 +1,1 @@\n+echo new\n"
+        tool("files_apply_patch", """{"patch": ${JSONObject.quote(newScript)}}""")
+        assertTrue(File(project, "added.sh").canExecute())
+    }
+
+    @Test
+    fun `an agent's settings inside the project are not edited`() {
+        val settings =
+            listOf(
+                ".claude/settings.json",
+                ".claude/skills/x/SKILL.md",
+                ".mcp.json",
+                "sub/.claude/settings.json",
+                "sub/.mcp.json",
+                ".git/config",
+            )
+        for (path in settings) {
+            write(path, "old")
+            val reply = callTool("files_edit", """{"edits": [{"path": "$path", "old_text": "old", "new_text": "new"}]}""")
+            assertTrue("$path was open to the tool: $reply", reply.startsWith("ERROR "))
+            assertEquals("$path was changed", "old\n", read(path))
+        }
+
+        // A folder that merely sits inside .claude is not a settings file.
+        write("docs/.claude/notes.md", "old")
+        callTool("files_edit", """{"edits": [{"path": "docs/.claude/notes.md", "old_text": "old", "new_text": "new"}]}""")
+        // An ordinary file is still edited.
+        write("src/plain.txt", "old")
+        tool("files_edit", """{"edits": [{"path": "src/plain.txt", "old_text": "old", "new_text": "new"}]}""")
+        assertEquals("new\n", read("src/plain.txt"))
+    }
+
     /** A tool's reply text, failing the test if the tool reported an error. */
     private fun tool(
         name: String,
