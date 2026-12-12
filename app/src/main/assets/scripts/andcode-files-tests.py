@@ -19,6 +19,7 @@ result is fetched with files_test_results. The full output stays in the runtime'
 ``~/.cache/andcode/tests`` (never in the project); the reply carries only the failures.
 """
 
+import atexit
 import json
 import os
 import re
@@ -42,6 +43,9 @@ DEFAULT_MAX_FAILURES = 10
 DEFAULT_CHARS = 6000
 KEEP_JOBS = 10
 LOG_TAIL_LINES = 30
+# Each run's output on disk: its start as it comes, then only its end once it passes LOG_HEAD_BYTES.
+LOG_HEAD_BYTES = 6 * 1024 * 1024
+LOG_TAIL_BYTES = 2 * 1024 * 1024
 MESSAGE_LINES = 8
 MAX_GRAPH_FILES = 200
 MAX_SELECTED_FILES = 200
@@ -306,6 +310,12 @@ def _jvm_class(path):
     return f"{package.group(1)}.{name}" if package else name
 
 
+def _arg_path(path, home):
+    """[path] relative to [home], never read as an option."""
+    rel = S._rel(path, home)
+    return "./" + rel if rel.startswith("-") else rel
+
+
 def _plan_gradle(plan, modules, root, args, everything):
     """[modules]: {module dir: set of test files, or None for all its tests}."""
     by_root = {}
@@ -360,9 +370,9 @@ def _plan_python(plan, homes, args, job_dir):
         report = job_dir / f"pytest-{index}.xml"
         cmd = [python, "-m", "pytest", "-q", "--tb=short", "-rfE", f"--junitxml={report}"]
         if args.get("name"):
-            cmd += ["-k", str(args["name"])]
+            cmd += [f"-k{args['name']}"]
         if tests is not None:
-            cmd += [S._rel(t, home) for t in sorted(tests)]
+            cmd += [_arg_path(t, home) for t in sorted(tests)]
         label = "pytest" + (f" ({len(tests)} file(s))" if tests is not None else "") + (f" in {S._show(home)}" if len(homes) > 1 else "")
         plan.runs.append(Run(label, cmd, home, "junit", report=report, selected=len(tests or ())))
 
@@ -401,7 +411,7 @@ def _plan_js(plan, homes, root, args, job_dir, everything):
         if base_cmd is None:
             plan.notes.append(f"{where}: {runner} is not installed (run the package manager's install first).")
             continue
-        files = [S._rel(s, home) for s in sorted(sources or ())]
+        files = [_arg_path(s, home) for s in sorted(sources or ())]
         name = args.get("name")
         if runner == "jest":
             report = job_dir / f"jest-{index}.json"
@@ -409,14 +419,14 @@ def _plan_js(plan, homes, root, args, job_dir, everything):
             if not everything:
                 cmd += ["--findRelatedTests", *files]
             if name:
-                cmd += ["-t", str(name)]
+                cmd += [f"--testNamePattern={name}"]
             parser = "jest"
         else:
             report = job_dir / f"vitest-{index}.xml"
             cmd = base_cmd + (["run"] if everything else ["related", "--run", *files])
             cmd += ["--passWithNoTests", "--reporter=default", "--reporter=junit", f"--outputFile.junit={report}"]
             if name:
-                cmd += ["-t", str(name)]
+                cmd += [f"--testNamePattern={name}"]
             parser = "junit"
         label = f"{runner} " + ("(all)" if everything else f"related to {len(files)} file(s)") + (f" in {where}" if len(homes) > 1 else "")
         plan.runs.append(Run(label, cmd, home, parser, report=report))
@@ -432,7 +442,7 @@ def _plan_go(plan, homes, args):
         packages = ["./..."] if dirs is None else sorted({"./" + S._rel(d, home).replace(os.sep, "/") if S._rel(d, home) != "." else "." for d in dirs})
         cmd = [go, "test", "-json", *packages]
         if args.get("name"):
-            cmd += ["-run", str(args["name"])]
+            cmd += [f"-run={args['name']}"]
         plan.runs.append(Run(f"go test {' '.join(packages[:6])}{' …' if len(packages) > 6 else ''}", cmd, home, "go"))
 
 
@@ -445,7 +455,7 @@ def _plan_cargo(plan, homes, args):
     for home in sorted(homes, key=str):
         cmd = [cargo, "test", "--manifest-path", str(home / "Cargo.toml"), "--color", "never"]
         if args.get("name"):
-            cmd.append(str(args["name"]))
+            cmd.append(str(args["name"]))  # checked not to start with "-" in tool_run_tests
         text = S._read_text(home / "Cargo.toml") or ""
         crate = CARGO_NAME.search(text)
         plan.runs.append(Run(f"cargo test {crate.group(1) if crate else S._show(home)}", cmd, home, "cargo"))
@@ -628,7 +638,7 @@ def _parse_junit(paths, outcome):
                 outcome.passed += 1
 
 
-def _parse_jest(path, outcome):
+def _parse_jest(path, outcome, cwd):
     if path is None:
         return
     try:
@@ -653,7 +663,7 @@ def _parse_jest(path, outcome):
             # A suite that failed to load (a syntax error, a missing import) has no tests.
             outcome.failed += 1
             text = suite.get("message") or suite.get("failureMessage") or ""
-            outcome.failures.append((S._rel(suite.get("name", ""), Path.cwd()), "", _trim(text)))
+            outcome.failures.append((S._rel(suite.get("name", ""), cwd), "", _trim(text)))
 
 
 def _parse_go(lines, outcome):
@@ -740,6 +750,62 @@ def _prune(base):
         shutil.rmtree(old, ignore_errors=True)
 
 
+def _die_with_parent():
+    # Runs in the child before exec: the kernel sends it SIGTERM when the thread that started it dies
+    # (PR_SET_PDEATHSIG = 1), so a run never outlives a files server that was killed outright.
+    try:
+        import ctypes
+
+        ctypes.CDLL(None).prctl(1, signal.SIGTERM)
+    except Exception:  # noqa: BLE001, S110 - best effort; the atexit hook still stops it
+        pass
+
+
+def _copy_capped(stream, log):
+    """Copies a run's output to [log]: the first LOG_HEAD_BYTES as they come, then only the last LOG_TAIL_BYTES."""
+    written, dropped, tail = 0, 0, bytearray()
+    try:
+        while True:
+            chunk = stream.read1(65536)
+            if not chunk:
+                break
+            room = LOG_HEAD_BYTES - written
+            if room > 0:
+                log.write(chunk[:room])
+                log.flush()
+                written += min(room, len(chunk))
+                chunk = chunk[room:]
+            if chunk:
+                tail += chunk
+                if len(tail) > LOG_TAIL_BYTES:
+                    dropped += len(tail) - LOG_TAIL_BYTES
+                    del tail[: len(tail) - LOG_TAIL_BYTES]
+    except (OSError, ValueError):
+        pass
+    finally:
+        if dropped:
+            # Start the kept end on a whole line.
+            cut = tail.find(b"\n") + 1
+            dropped += cut
+            del tail[:cut]
+            log.write(f"\n[... {dropped} bytes of output left out ...]\n".encode())
+        log.write(bytes(tail))
+        log.flush()
+        stream.close()
+
+
+def _stop_all_jobs():
+    """Stops every run still going when the files server exits (stdin closed, or SIGTERM)."""
+    with _JOBS_LOCK:
+        jobs = [job for job in _JOBS.values() if job.running()]
+    for job in jobs:
+        job.cancelled = True
+        job._stop(grace=2)
+
+
+atexit.register(_stop_all_jobs)
+
+
 class Job:
     def __init__(self, job_id, root, plan, job_dir, timeout, max_failures, max_chars):
         self.id = job_id
@@ -766,11 +832,11 @@ class Job:
 
     def _work(self):
         try:
-            with open(self.log, "w", encoding="utf-8", errors="replace") as log:
+            with open(self.log, "wb") as log:
                 for run in self.plan.runs:
                     if self.cancelled or self.timed_out:
                         break
-                    log.write(f"$ (cd {run.cwd} && {' '.join(run.cmd)})\n")
+                    log.write(f"$ (cd {run.cwd} && {' '.join(run.cmd)})\n".encode())
                     log.flush()
                     run_started = time.time()
                     start = log.tell()
@@ -785,28 +851,36 @@ class Job:
 
     def _execute(self, run, log):
         try:
+            # Its own process group, so a stop reaches everything it started; and the kernel stops it if
+            # the files server dies without cleaning up (the atexit hook below covers a normal exit).
             self.proc = subprocess.Popen(
-                run.cmd, cwd=str(run.cwd), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                env=self._env(), start_new_session=True,
+                run.cmd, cwd=str(run.cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                env=self._env(), start_new_session=True, preexec_fn=_die_with_parent,  # noqa: PLW1509 - it only calls prctl
             )
         except OSError as exc:
-            log.write(f"could not start {run.cmd[0]}: {exc}\n")
+            log.write(f"could not start {run.cmd[0]}: {exc}\n".encode())
             return 127
-        while True:
+        pump = threading.Thread(target=_copy_capped, args=(self.proc.stdout, log), daemon=True)
+        pump.start()
+        code = None
+        while code is None:
             left = self.started + self.timeout - time.time()
             try:
-                return self.proc.wait(timeout=max(0.1, min(1.0, left)))
+                code = self.proc.wait(timeout=max(0.1, min(1.0, left)))
             except subprocess.TimeoutExpired:
                 if self.cancelled or left <= 0:
                     self.timed_out = not self.cancelled
                     self._stop()
-                    return self.proc.wait()
+                    code = self.proc.wait()
+        # A process the run left behind (a daemon) may hold the pipe open; don't wait on it for long.
+        pump.join(timeout=10)
+        return code
 
-    def _stop(self):
+    def _stop(self, grace=5):
         proc = self.proc
         if proc is None or proc.poll() is not None:
             return
-        for sig, grace in ((signal.SIGTERM, 5), (signal.SIGKILL, 5)):
+        for sig in (signal.SIGTERM, signal.SIGKILL):
             try:
                 os.killpg(proc.pid, sig)
             except (ProcessLookupError, PermissionError):
@@ -819,9 +893,9 @@ class Job:
 
     def _outcome(self, run, start, run_started):
         outcome = Outcome()
-        with open(self.log, encoding="utf-8", errors="replace") as log:
+        with open(self.log, "rb") as log:
             log.seek(start)
-            lines = log.read().splitlines()
+            lines = log.read().decode("utf-8", errors="replace").splitlines()
         if run.parser == "junit":
             paths = []
             if run.report is not None and run.report.is_file():
@@ -831,7 +905,7 @@ class Job:
                     paths += [p for p in directory.glob("*/TEST-*.xml") if p.stat().st_mtime >= run_started - 1]
             _parse_junit(sorted(paths), outcome)
         elif run.parser == "jest":
-            _parse_jest(run.report, outcome)
+            _parse_jest(run.report, outcome, run.cwd)
         elif run.parser == "go":
             _parse_go(lines, outcome)
         elif run.parser == "cargo":
@@ -910,6 +984,8 @@ def tool_run_tests(args):
     timeout = S._int(args, "timeout", DEFAULT_TIMEOUT_S, low=10, high=MAX_TIMEOUT_S)
     max_failures = S._int(args, "max_failures", DEFAULT_MAX_FAILURES, high=100)
     max_chars = S._int(args, "max_chars", DEFAULT_CHARS, low=500, high=100000)
+    if str(args.get("name") or "").strip().startswith("-"):
+        raise S.ToolError("name can't start with '-' (it would be read as an option)")
     with _JOBS_LOCK:
         for job in _JOBS.values():
             if job.running() and (job.root == root or root in job.root.parents or job.root in root.parents):
