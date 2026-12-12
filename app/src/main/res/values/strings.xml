@@ -944,6 +944,7 @@
     <string name="reply_copied">Copied</string>
     <string name="reply_copy_too_long">This reply is too long for the clipboard, so it is being shared as a file instead.</string>
     <string name="reply_action_retry">Retry</string>
+    <string name="reply_action_undo_changes">Undo this reply’s file changes</string>
     <string name="reply_action_read_aloud">Read aloud</string>
     <string name="reply_action_stop_reading">Stop reading aloud</string>
     <string name="reply_action_share">Share reply</string>

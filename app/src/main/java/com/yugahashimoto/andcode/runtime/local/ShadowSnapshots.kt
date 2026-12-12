@@ -216,6 +216,13 @@ class ShadowSnapshots(
         /** Snapshots between two prune checks of the same workspace. */
         private const val PRUNE_EVERY = 20
 
+        /**
+         * How long after its last change an object must be to be pruned, however unreachable it is.
+         * The guest's checkpoint server names its commits within seconds of writing them (see
+         * [pruneScript]); a save, a restore or a diff of a big folder stays well inside this.
+         */
+        private const val PRUNE_GRACE = "2.minutes.ago"
+
         /** The file in each history naming its workspace. */
         private const val WORKSPACE_FILE = "andcode-workspace"
         private const val SKIP_AFTER_TIMEOUT_MILLIS = 5 * 60_000L
@@ -354,7 +361,12 @@ class ShadowSnapshots(
                     // HEAD's snapshot counts as one of the [keep], whatever its date.
                     "$git for-each-ref --sort=-committerdate --format='%(objectname)' refs/snapshots | grep -vx \"${'$'}head\" | " +
                     "tail -n +$keep | while read -r c; do $git update-ref -d \"refs/snapshots/${'$'}c\"; done; " +
-                    "$git reflog expire --expire=now --all; $git gc -q --prune=now; fi",
+                    // Objects newer than the grace period are kept though nothing names them yet. The
+                    // guest's checkpoint server writes into the same history outside this class's lock
+                    // (`andcode-checkpoint-mcp.py`), and for the moment between its `commit-tree` and
+                    // `update-ref` its commit is reachable from nothing: pruned at once, the checkpoint
+                    // it then reports is gone. Anything still unnamed after the grace period is garbage.
+                    "$git reflog expire --expire=now --all; $git gc -q --prune=$PRUNE_GRACE; fi",
                 "for d in $quotedRoot/*/; do w=$(cat \"${'$'}{d}$WORKSPACE_FILE\" 2>/dev/null) || continue; " +
                     "if [ -n \"${'$'}w\" ] && [ ! -d \"${'$'}w\" ] && [ -d \"$(dirname \"${'$'}w\")\" ]; then rm -rf \"${'$'}d\"; fi; done",
                 "true",
