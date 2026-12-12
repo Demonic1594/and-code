@@ -691,7 +691,7 @@ class LocalRuntimeInstaller(
     }
 
     /**
-     * Re-seeds the guest MCP servers (browser, schedule, settings, Android, files, checkpoints, deps) and agent registrations on
+     * Re-seeds the guest MCP servers (browser, schedule, settings, Android, files, checkpoints, deps, watch) and agent registrations on
      * runtimes that were installed before the provisioning existed. Idempotent and safe to call on
      * every start. Called on app start as well as on the OpenCode start, because a runtime without
      * OpenCode never starts the latter (#609). Synchronized so the two calls never interleave their
@@ -1045,6 +1045,7 @@ class LocalRuntimeInstaller(
         // files back, each step under its own limit: usually well inside this, so the answer and its
         // undo id arrive first.
         private const val CHECKPOINT_MCP_TIMEOUT_MILLIS = 360000
+
         // Internal for the same reason as the files server: Codex gets it through CodexMcp.
         internal const val WATCH_MCP_NAME = "and-code-watch"
         internal const val WATCH_MCP_BIN = "/usr/local/bin/andcode-watch-mcp.py"
