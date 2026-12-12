@@ -309,9 +309,15 @@ class BrowserAgentToolsTest {
                     },
                   };
                 }
-                const header = makeNode('header', 'top', { left: 0, top: -480, right: 412, bottom: -420, width: 412, height: 60 }, 'static');
-                const offLeft = makeNode('div', 'off', { left: -300, top: 10, right: -100, bottom: 50, width: 200, height: 40 }, 'static');
-                const offFixed = makeNode('div', 'bar', { left: 0, top: -80, right: 412, bottom: -20, width: 412, height: 60 }, 'fixed');
+                const header = makeNode(
+                  'header', 'top', { left: 0, top: -480, right: 412, bottom: -420, width: 412, height: 60 }, 'static',
+                );
+                const offLeft = makeNode(
+                  'div', 'off', { left: -300, top: 10, right: -100, bottom: 50, width: 200, height: 40 }, 'static',
+                );
+                const offFixed = makeNode(
+                  'div', 'bar', { left: 0, top: -80, right: 412, bottom: -20, width: 412, height: 60 }, 'fixed',
+                );
                 page.getComputedStyle = (n) => n._style;
                 page.document.querySelectorAll = (sel) => {
                   if (sel === '#top') return [header];
