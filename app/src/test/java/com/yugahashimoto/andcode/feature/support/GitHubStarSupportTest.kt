@@ -28,11 +28,26 @@ class GitHubStarSupportTest {
     }
 
     @Test
-    fun `project links point to the AndCode repository`() {
-        assertEquals("https://github.com/yuga-hashimoto/and-code", ProjectLinks.GITHUB_REPOSITORY)
-        assertEquals("https://github.com/yuga-hashimoto/and-code/issues", ProjectLinks.GITHUB_ISSUES)
-        assertEquals("https://github.com/yuga-hashimoto/and-code/releases", ProjectLinks.GITHUB_RELEASES)
+    fun `project links point to this fork's repository`() {
+        assertEquals("https://github.com/Demonic1594/and-code", ProjectLinks.GITHUB_REPOSITORY)
+        assertEquals("https://github.com/Demonic1594/and-code/issues", ProjectLinks.GITHUB_ISSUES)
+        assertEquals("https://github.com/Demonic1594/and-code/releases", ProjectLinks.GITHUB_RELEASES)
+        assertEquals("https://github.com/Demonic1594/and-code/blob/main/LICENSE", ProjectLinks.LICENSE)
     }
+
+    @Test
+    fun `star requests ask GitHub about the repository the support links open`() =
+        runBlocking {
+            server.enqueue(MockResponse().setBody("""{"stargazers_count":3}"""))
+            server.enqueue(MockResponse().setResponseCode(204))
+            val service = service(token = "token-123")
+
+            service.fetch()
+
+            val slug = ProjectLinks.GITHUB_REPOSITORY.removePrefix("https://github.com/")
+            assertEquals("/repos/$slug", server.takeRequest().path)
+            assertEquals("/user/starred/$slug", server.takeRequest().path)
+        }
 
     @Test
     fun `initial prompt is only eligible before onboarding and before a previous response`() {
@@ -73,7 +88,7 @@ class GitHubStarSupportTest {
             assertEquals(846, snapshot.stargazersCount)
             assertNull(snapshot.starred)
             val request = server.takeRequest()
-            assertEquals("/repos/yuga-hashimoto/and-code", request.path)
+            assertEquals("/repos/Demonic1594/and-code", request.path)
             assertNull(request.getHeader("Authorization"))
         }
 
@@ -90,7 +105,7 @@ class GitHubStarSupportTest {
             assertEquals(true, snapshot.starred)
             server.takeRequest()
             val starRequest = server.takeRequest()
-            assertEquals("/user/starred/yuga-hashimoto/and-code", starRequest.path)
+            assertEquals("/user/starred/Demonic1594/and-code", starRequest.path)
             assertEquals("Bearer token-123", starRequest.getHeader("Authorization"))
         }
 
