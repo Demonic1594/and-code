@@ -139,16 +139,23 @@ internal class GitHubWatchChecks(
 
     /**
      * One entry per [name], the newest. GitHub lists every status a commit was given and every check
-     * run made for it, newest first, so one that was re-run appears twice: `pending` before `success`,
-     * or `failure` before it. Counted as they come, a re-run either never finishes or never stops
-     * failing.
+     * run made for it, so one that was re-run appears twice: `pending` before `success`, or `failure`
+     * before it. Counted as they come, a re-run either never finishes or never stops failing. The
+     * newest is the one with the greatest `id`, which GitHub increases over time, and not simply the
+     * first listed: the order of the list is not something GitHub promises.
      */
-    private fun <T> newestPerName(
-        items: List<T>,
-        name: (T) -> String,
-    ): List<T> {
-        val seen = HashSet<String>()
-        return items.filter { seen.add(name(it)) }
+    private fun newestPerName(
+        items: List<JSONObject>,
+        name: (JSONObject) -> String,
+    ): List<JSONObject> {
+        val newest = HashMap<String, JSONObject>()
+        for (item in items) {
+            val key = name(item)
+            val known = newest[key]
+            if (known == null || item.optLong("id", 0L) > known.optLong("id", 0L)) newest[key] = item
+        }
+        // Listed order, so the names keep the order GitHub gave them.
+        return items.filter { item -> newest[name(item)] === item }
     }
 
     private fun review(
@@ -325,6 +332,8 @@ internal class GitHubWatchChecks(
             if (reply.code == WatchChecker.HTTP_NOT_MODIFIED) {
                 return@guarded CheckResult.Waiting("no new notifications", memo, retryAfter)
             }
+            // A refused or rate-limited token is reported as such, not as an unreadable answer.
+            requireOk(reply)
             val array = JSONArray(reply.body)
             val fresh =
                 (0 until array.length()).mapNotNull(array::optJSONObject).filter { item ->
