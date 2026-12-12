@@ -100,10 +100,13 @@ class CodexMcpTest {
                 "mcp_servers.and-code-chat.command=\"/usr/local/bin/andcode-chat-mcp.py\"",
                 "mcp_servers.and-code-chat.startup_timeout_sec=30",
                 "mcp_servers.and-code-chat.tool_timeout_sec=30",
+                "mcp_servers.and-code-run.command=\"/usr/local/bin/andcode-run-mcp.py\"",
+                "mcp_servers.and-code-run.startup_timeout_sec=30",
+                "mcp_servers.and-code-run.tool_timeout_sec=120",
             ),
             CodexMcp.BUILT_IN_OVERRIDES,
         )
-        assertEquals(setOf("and-code-files", "and-code-chat"), CodexMcp.BUILT_IN)
+        assertEquals(setOf("and-code-files", "and-code-chat", "and-code-run"), CodexMcp.BUILT_IN)
         // The same servers, scripts and timeouts every other agent gets from the installer.
         assertTrue(AgentMcpConfig.BUILT_IN.containsAll(CodexMcp.BUILT_IN))
     }
@@ -129,6 +132,9 @@ class CodexMcpTest {
                 "'-c' 'mcp_servers.and-code-chat.command=\"/usr/local/bin/andcode-chat-mcp.py\"' " +
                 "'-c' 'mcp_servers.and-code-chat.startup_timeout_sec=30' " +
                 "'-c' 'mcp_servers.and-code-chat.tool_timeout_sec=30' " +
+                "'-c' 'mcp_servers.and-code-run.command=\"/usr/local/bin/andcode-run-mcp.py\"' " +
+                "'-c' 'mcp_servers.and-code-run.startup_timeout_sec=30' " +
+                "'-c' 'mcp_servers.and-code-run.tool_timeout_sec=120' " +
                 "mcp list --json 2>/dev/null",
             CodexMcp.LIST_SCRIPT,
         )
