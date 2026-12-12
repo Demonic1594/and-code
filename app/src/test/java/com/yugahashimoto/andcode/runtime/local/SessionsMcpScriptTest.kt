@@ -250,7 +250,7 @@ class SessionsMcpScriptTest {
             def app():
                 seen = []
                 deadline = time.monotonic() + 30
-                while len(seen) < 3 and time.monotonic() < deadline:
+                while time.monotonic() < deadline:
                     files = sorted(m.PENDING_DIR.glob("*.json")) if m.PENDING_DIR.is_dir() else []
                     for file in files:
                         try:

@@ -631,7 +631,7 @@ class SecureSettingsRepository(context: Context) :
 
     /**
      * Per chat, what agents may do there without asking, as `runtimeId/sessionId:grant` entries
-     * ([AgentChatGrantCodec] reads and writes them).
+     * (`AgentChatGrantCodec` reads and writes them).
      */
     var agentChatGrants: Set<String>
         get() = preferences.getStringSet(KEY_AGENT_CHAT_GRANTS, emptySet()).orEmpty().toSet()

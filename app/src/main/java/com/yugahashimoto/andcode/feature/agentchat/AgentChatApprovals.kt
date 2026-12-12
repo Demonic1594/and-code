@@ -164,10 +164,10 @@ internal class AgentChatApprovals(
                         approval.answer.complete(PermissionResponse.REJECT)
                         JSONObject().put("status", "expired")
                     }
-                    PermissionResponse.ONCE -> perform(run)
+                    PermissionResponse.ONCE -> allowed(run)
                     PermissionResponse.ALWAYS -> {
                         approval.grantTo?.let { (runtimeId, sessionId) -> approval.grant?.let { access.grant(runtimeId, sessionId, it) } }
-                        perform(run)
+                        allowed(run)
                     }
                 }
             synchronized(lock) { approval.settledAt = timing.now() }
@@ -175,6 +175,14 @@ internal class AgentChatApprovals(
             activity.resolvePermission(approval.id)
         }
     }
+
+    /** The action once the user said yes, unless they switched the whole feature off while the card waited. */
+    private suspend fun allowed(run: suspend () -> JSONObject): JSONObject =
+        if (access.enabled) {
+            perform(run)
+        } else {
+            JSONObject().put("status", "failed").put("error", TURNED_OFF_HINT)
+        }
 
     /** The action, with a refusal of the agent turned into a result so it is told rather than left waiting. */
     private suspend fun perform(run: suspend () -> JSONObject): JSONObject =
@@ -247,6 +255,7 @@ internal class AgentChatApprovals(
             "The user has not answered yet, so nothing has happened. The approval stays open in AndCode for %d minutes:" +
                 " call session_wait with this approvalId to wait for it, which returns what the call then did." +
                 " Sending the same request again only waits on this same approval."
+        const val TURNED_OFF_HINT = "the user switched Agent-to-agent messaging off in AndCode before answering, so nothing was done."
         const val APPROVAL_UNKNOWN_HINT =
             "no approval with that id is known here: it expired, or AndCode restarted. Ask the user in your reply."
         const val REFUSED_AGAIN_HINT =

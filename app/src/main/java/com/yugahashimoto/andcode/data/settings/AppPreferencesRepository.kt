@@ -559,7 +559,7 @@ class AppPreferencesRepository(
         sessionId: String,
         grant: AgentChatGrant,
         allowed: Boolean,
-    ) {
+    ) = synchronized(agentChatGrantsLock) {
         val key = AgentChatGrantCodec.chatKey(runtimeId, sessionId)
         val current = mutableState.value.agentChatGrants[key].orEmpty()
         writeAgentChatGrants(mutableState.value.agentChatGrants + (key to if (allowed) current + grant else current - grant))
@@ -570,10 +570,17 @@ class AppPreferencesRepository(
         runtimeId: String,
         sessionId: String,
         access: AgentChatAccess,
-    ) {
+    ) = synchronized(agentChatGrantsLock) {
         val key = AgentChatGrantCodec.chatKey(runtimeId, sessionId)
         writeAgentChatGrants(mutableState.value.agentChatGrants + (key to AgentChatGrants.of(access).encode()))
     }
+
+    /**
+     * The grants are read, changed and written back as one map. An approval answered on a worker
+     * thread and the Tools panel on the main one can change two chats at once, so each update is
+     * kept whole.
+     */
+    private val agentChatGrantsLock = Any()
 
     /** An ask with nothing else stored is the default, so it needs no entry. */
     private fun writeAgentChatGrants(grants: Map<String, Set<AgentChatGrant>>) {

@@ -177,7 +177,7 @@ internal class AgentChatRuns(
      * after [AgentChatLimits.SUPERVISION_MAX_MILLIS]. Null when neither the stream nor the
      * transcript ever showed the end.
      */
-    suspend fun awaitTurnEnd(
+    private suspend fun awaitTurnEnd(
         target: RuntimeTarget,
         ref: RuntimeSessionRef,
     ): TurnEnd? =
@@ -273,7 +273,7 @@ internal class AgentChatRuns(
     }
 
     /** The end of the turn and, whatever it was, the latest thing the agent said. */
-    suspend fun replyJson(
+    private suspend fun replyJson(
         ref: RuntimeSessionRef,
         end: TurnEnd,
         target: RuntimeTarget,

@@ -126,6 +126,24 @@ class AgentChatApprovalsServiceTest {
         }
 
     @Test
+    fun `switching the feature off while an approval waits means a late allow does nothing`() =
+        runTest {
+            val f = fixture()
+            val call = async { f.service.handle(f.send("Still worth sending?")) }
+            runCurrent()
+            f.access.enabled = false
+
+            f.service.respond(f.raised.id, PermissionResponse.ONCE)
+            runCurrent()
+
+            val data = call.await()
+            assertEquals("failed", data.getString("status"))
+            assertTrue(data.getString("error"), data.getString("error").contains("switched Agent-to-agent messaging off"))
+            assertTrue(f.claude.prompts.isEmpty())
+            assertTrue(f.activity.raised.isEmpty())
+        }
+
+    @Test
     fun `an approval nobody answers expires and takes its card with it`() =
         runTest {
             val f = fixture()
