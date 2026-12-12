@@ -14,7 +14,7 @@ AndCodeはAIコーディングエージェントをスマートフォンで快�
 
 [フォークのリリース](https://github.com/Demonic1594/and-code/releases/latest) · [アップストリームのリリース](https://github.com/yuga-hashimoto/and-code/releases/latest) · [フォーク独自の機能](docs/FEATURES.md) · [フォークのメモ](docs/FORK.md)
 
-[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md)（日本語と英語以外の翻訳はアップストリームのもので、このフォーク独自の機能は含みません）
+[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md)（日本語と英語以外の翻訳はアップストリームのもので、このフォーク独自の機能は含みません）
 
 ## このフォークについて
 
@@ -36,11 +36,11 @@ AndCodeはAIコーディングエージェントをスマートフォンで快�
 
 このフォークのビルドは独自のパッケージID（`com.amatsuhara.andcode`）を持つ**AndCode**としてアップストリーム版と並べてインストールでき、データもローカルランタイムのポートも別なので衝突しません。このリポジトリの[リリース](https://github.com/Demonic1594/and-code/releases/latest)からダウンロードするか、自分で[ビルド](#ビルド)するか、プルリクエストの`build-apk`ラベルまたは**PR APK Build**ワークフローで入手できます。最新のリリース以降にマージされた機能は次のリリースに入ります。ビルドの種類とリリースの作り方は[docs/FORK.md](docs/FORK.md)（英語）にあります。
 
+> 独立したローカルファーストのMITクライアントです（ご自身のアカウント／APIキーで利用）。OpenCode、Anthropic、Google、OpenAIとは無関係であり、プロンプトやトークンを独自サーバーへ中継しません。詳細は[法的情報・第三者ソフトウェア](#法的情報第三者ソフトウェア)を参照してください。
+
 <div align="center">
 
-<p align="center">
-  <img src="screenshots/demo.gif" width="260" alt="AndCode デモ：ナビゲーション、モデル選択、リポジトリチャット、画像生成、スケジュール">
-</p>
+### スクリーンショット
 
 <details>
 <summary><strong>スクリーンショット（15枚）を見る</strong>（チャット、受信トレイ、レビュー、巻き戻し、アーティファクト、ブラウザ、エディタ、Git、使用量、ストレージなど）</summary>
@@ -77,8 +77,6 @@ AndCodeはAIコーディングエージェントをスマートフォンで快�
 <sub>アプリ自身の画面をサンプルデータで描画したもので、現在のUIと一致します。ブラウザ内のページは、この描画では表示されません。</sub>
 
 </div>
-
-> 独立したローカルファーストのMITクライアントです（ご自身のアカウント／APIキーで利用）。OpenCode、Anthropic、Google、OpenAIとは無関係であり、プロンプトやトークンを独自サーバーへ中継しません。詳細は[法的情報・第三者ソフトウェア](#法的情報第三者ソフトウェア)を参照してください。
 
 ---
 
@@ -152,7 +150,7 @@ AndCodeはAIコーディングエージェントをスマートフォンで快�
 - **デジタルアシスタント** — Androidの既定アシスタントとして登録（ホームジェスチャー／コーナースワイプ）
 - **ホーム画面ウィジェット** — アプリを開かずにランチャーから直接プロンプトを送信
 - **安全な保存** — 接続情報をAndroid Keystoreで暗号化
-- **多言語UI** — 英語、日本語、中国語（簡体字）、ロシア語、スペイン語、フランス語、ポルトガル語（ブラジル）、アラビア語、ベンガル語に対応。設定画面から切替可能
+- **多言語UI** — [対応言語](docs/TRANSLATION.md#currently-supported-languages)は設定画面で切り替え可能
 
 ### このフォークで追加した機能
 

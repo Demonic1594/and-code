@@ -139,7 +139,13 @@ internal class ChatTurnEnd(
                     uiState.update { state ->
                         if (state.sessionId != sessionId) return@update state
                         val uiMessages =
-                            mergeReloadedMessages(reloaded, state.messages, retainIds = retainIds, retainUserIds = retainUserIds)
+                            mergeReloadedMessages(
+                                reloaded,
+                                state.messages,
+                                retainIds = retainIds,
+                                retainUserIds = retainUserIds,
+                                retainMissingAssistant = true,
+                            )
                         if (uiMessages.isNotEmpty()) state.copy(messages = uiMessages) else state
                     }
                 }
