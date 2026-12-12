@@ -106,10 +106,18 @@ class WatchMcpScriptTest {
     }
 
     @Test
-    fun `lists four tools`() {
+    fun `lists the watch and autopilot tools`() {
         val tools = rpc("tools/list", JSONObject()).getJSONObject("result").getJSONArray("tools")
         assertEquals(
-            listOf("watch_create", "watch_wait", "watch_list", "watch_cancel"),
+            listOf(
+                "watch_create",
+                "watch_wait",
+                "watch_list",
+                "watch_cancel",
+                "autopilot_start",
+                "autopilot_report",
+                "autopilot_status",
+            ),
             (0 until tools.length()).map {
                 tools.getJSONObject(it).getString("name")
             },
