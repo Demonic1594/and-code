@@ -224,7 +224,7 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 ゲスト内エージェント（OpenCode・Claude Code・Antigravity）からスケジュール設定を参照・作成・編集・削除・有効/無効切り替え・即時実行できるようにする。スケジュールはアプリの暗号化設定に保存されており、ゲストからは直接読めないため、既存のブラウザMCPと同じ方式でファイルブリッジを介する。
 
 - `andcode-schedule-mcp.py` が `/usr/local/bin` に入り、全エージェントのMCP設定（OpenCodeの`opencode.json`、Claude Codeの`.claude.json`、Antigravityの`mcp_config.json`）へ `and-code-schedule` サーバーとして登録される
-- サーバーは `/workspace/.and-code/schedule-bridge/pending/<id>.json` へリクエストを書き、アプリ側の`ScheduleBridge`がポーリングして実行し、`responses/<id>.json` へ結果を書き戻す
+- サーバーは `/root/.local/share/and-code/schedule-bridge/pending/<id>.json` へリクエストを書き、アプリ側の`ScheduleBridge`がポーリングして実行し、`responses/<id>.json` へ結果を書き戻す
 - ポーリングは、アプリが前面にあるか、ランタイムが作業中（チャットのセッション実行・スケジュール実行など）の間だけ動く。どちらでもないときは端末がスリープでき、ゲストも止まっているため待機し、前面に戻るか作業が始まった時点で即座に処理する。ゲスト側の応答待ち（90秒）を過ぎた古いリクエストは、実行せず期限切れエラーで破棄する
 - 書き込み系はスケジューリングUIと同じく暗号化リポジトリとアラーム（`ScheduleManager`）を通るため、変更はアプリのスケジュール画面へ即反映される
 - 提供ツール: `schedule_list` / `schedule_get` / `schedule_runs` / `schedule_create` / `schedule_update` / `schedule_delete` / `schedule_set_enabled` / `schedule_run_now`
@@ -240,7 +240,7 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 `andcode-run` コマンドと同じ常駐プロセス（開発サーバー・ウォッチャー）を、エージェントのネイティブツールとして使えるようにする。プロセスはどちらから起動しても同じ `ProcessSupervisor` が管理し、プロセス画面と通知にも同じように出る。
 
 - `andcode-run-mcp.py` が `/usr/local/bin` に入り、OpenCode・Claude Code・Antigravity のMCP設定へ `and-code-run` サーバーとして登録される。Codex には `and-code-files` と同じく `CodexMcp` の `-c` 上書きで渡す（Codex は PRoot 内で full access で動くので、ブリッジとシェルのログ用フォルダに書き込める）
-- 通信は `andcode-run` と同じ `/workspace/.and-code/run-bridge` のファイルブリッジ（`RunBridge`）。MCP からの要求には `"client": "mcp"` が付き、エラー文はコマンドではなくツール名で次の手順を示す
+- 通信は `andcode-run` と同じ `/root/.local/share/and-code/run-bridge` のファイルブリッジ（`RunBridge`）。MCP からの要求には `"client": "mcp"` が付き、エラー文はコマンドではなくツール名で次の手順を示す
 - 提供ツール: `run_start` / `run_logs` / `run_list` / `run_stop` / `run_restart` / `run_shell` / `run_shell_job`
 - 準備完了の判定はゲスト側（MCPサーバー）で 127.0.0.1 に対して行う。`wait_for` は `port`（接続を受け付ける）、`http`（`http_path` への GET が 500 未満）、`log`（出力が `log_pattern` に一致）、`none`、`auto`（既定）。プロセスが落ちたら待たずに終了コードと直近の出力を返し、時間切れ（最大100秒）ならプロセスは動かしたまま理由を返す。プロキシ環境変数は使わない
 - ログカーソルは「起動ごとの世代-バイト位置」。ログの切り詰めで捨てたバイト数を数えるので切り詰め後も同じ出力を指し、再起動後の古いカーソルは新しい起動の先頭から読み直す（`reset`）。`run_logs` は `filter`（正規表現で行を絞る）と `wait_s`（新しい出力を待つ）を取る
@@ -262,12 +262,20 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 - 待機時のメモリは本体の Python が約17〜24MB、スタブが約4MB（x86_64で計測）
 - サーバー名・ツール名・登録は変わらないので、ツール名で動くアプリ側の処理（`AgentMessages` など）や権限設定はそのまま。考え方は developit/mcp-later（MIT、`THIRD_PARTY_NOTICES.md`）から。複数サーバーを1プロセスに束ねる方式（TBXark/mcp-proxy、lazy-mcp）は、ツール名が変わる・チャット間で状態を共有する・1つの不具合で全部止まる・HTTP 転送が要る、という理由で採らなかった
 
+## ファイルブリッジの置き場所とチャットID
+
+実行・Android・スケジュール・設定の各サーバーと `andcode-run` コマンドは、共通のモジュール `andcode_bridge.py`（`/usr/local/bin` に同梱）でアプリとやり取りする。以前は5か所に同じ処理のコピーがあった。
+
+- ブリッジのフォルダは `/workspace/.and-code/<名前>-bridge` から、ブラウザのファイルと同じ `/root/.local/share/and-code/<名前>-bridge` へ移した。プロジェクト側のツール、`git add -A`、ワークスペース全体の検索に出てこず、フォルダは 0700、要求ファイルは 0600 で作る。Android のスクリーンショットだけは、エージェントが開けるよう `/workspace/.and-code/android-bridge/screenshots/` のまま
+- `/root` は rootfs ごとに別なので、アプリ側の各ブリッジ（`RunBridge`・`ScheduleBridge`・`AgentSettingsBridge`・`AndroidControlBridge`）は rootfs（`environment/rootfs` と `environment/antigravity-rootfs`、`AgentBridgeRoot`）ごとに1つずつ動く。rootfs が無い間はフォルダの有無を1回見るだけ
+- 要求には分かる限り `chat`（AndCode のチャットID）が付く。OpenCode は `tools/call` の `_meta` の `ai.opencode/sessionID`、Codex は `_meta` の `x-codex-turn-metadata` の `session_id`（AndCode が使うスレッドIDと同じ）を送るのでそれを使い、無ければプロセスの環境変数 `ANDCODE_ANDROID_SESSION_ID`（Claude Code はチャットごとのプロセスに設定）を使う。Antigravity は全チャットで1つの `agy acp` サーバーを共有するので、環境変数ではチャットを区別できず、今は `chat` が付かない。アプリ側は `BridgeChat` で読み、実行中のチャットに一致するときだけ受け取る。値が無い・一致しないときに「動いているチャットが1つならそれ」と推測はしない
+
 ## 設定MCPツール
 
 ゲスト内エージェント（OpenCode・Claude Code・Antigravity）に頼むだけで、AndCode自体の設定変更と、全エージェント共通のMCPサーバー管理ができるようにする。設定はアプリの暗号化設定に保存されておりゲストからは直接読めないため、スケジュールMCPと同じファイルブリッジ方式を取る。
 
 - `andcode-settings-mcp.py` が `/usr/local/bin` に入り、全エージェントのMCP設定へ `and-code-settings` サーバーとして登録される（既存インストールも起動時に補完される）
-- サーバーは `/workspace/.and-code/settings-bridge/pending/<id>.json` へリクエストを書き、アプリ側の`AgentSettingsBridge`が実行して `responses/<id>.json` へ書き戻す。ポーリングの条件、期限切れリクエストの破棄はスケジュールブリッジと同じ
+- サーバーは `/root/.local/share/and-code/settings-bridge/pending/<id>.json` へリクエストを書き、アプリ側の`AgentSettingsBridge`が実行して `responses/<id>.json` へ書き戻す。ポーリングの条件、期限切れリクエストの破棄はスケジュールブリッジと同じ
 - 設定の項目・型・取り得る値・範囲・既定値は `AgentSettingsCatalog` に宣言されており、`settings_list` で実行時に取得できる。書き込みは入力を検証してから `AppPreferencesRepository` を通すので、画面は即時に追従する。`settings_set_many` は全件を検証してから適用し、1件でも不正なら何も変更しない
 - カテゴリ: `model`（モデル・エージェント選択、お気に入り、非表示）/ `appearance`（テーマ・フォント・言語）/ `chat` / `sessions`（ピン留め、自動アーカイブ）/ `runtime` / `voice`（TTS・ウェイクワード）/ `security`
 - **エージェントからは読み取り専用**: 権限リクエストの自動承認（`autoAcceptPermissions`）、ゲストブラウザの操作許可（`guestBrowserAgentControlEnabled`）、アナリティクス（`analyticsEnabled`）は、エージェント自身の権限を広げる／ユーザーの同意が前提なので、ユーザーがアプリの設定画面で変更する。マイク権限とサービス起動が要るウェイクワードの有効化（`wakeWordEnabled`）も同様。`settings_list` では `writable: false` と理由が返る

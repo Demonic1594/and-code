@@ -10,21 +10,21 @@ import java.io.File
 /**
  * Request/response file bridge between the guest `andcode-run` command (and the `and-code-run` MCP
  * server's `run_*` tools) and [ProcessSupervisor], the same mechanism as the schedule bridge: the
- * guest writes `pending/<id>.json` under `/workspace/.and-code/run-bridge`, the app handles it and
- * writes `responses/<id>.json`. A request with `"client": "mcp"` gets replies that name the tools
- * instead of the command.
+ * guest writes `pending/<id>.json` under `/root/.local/share/and-code/run-bridge` ([AgentBridgeRoot]),
+ * the app handles it and writes `responses/<id>.json`. One bridge serves one rootfs ([rootfsDir]). A
+ * request with `"client": "mcp"` gets replies that name the tools instead of the command.
  *
  * Replies are written for an agent to read. A refusal says what to do next (a port taken names the
  * process holding it, the limit names how to stop one), because the reply is where an agent that
  * skimmed its instructions learns how this works.
  */
 class RunBridge(
-    private val workspaceDir: File,
+    private val rootfsDir: File,
     private val supervisor: ProcessSupervisor,
     private val pollIntervalMillis: Long = POLL_INTERVAL_MILLIS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    val bridgeDir: File = File(workspaceDir, BRIDGE_RELATIVE_PATH)
+    val bridgeDir: File = File(rootfsDir, BRIDGE_RELATIVE_PATH)
 
     /** Polls while [active] says the guest could be asking; see the schedule bridge for why it is required. */
     suspend fun run(active: Flow<Boolean>) {
@@ -33,16 +33,16 @@ class RunBridge(
 
     /**
      * Handles every pending request and prunes old files. The guest writes this tree, so every file
-     * in it goes through [GuestFiles], relative to the workspace, and a request is read only up to
+     * in it goes through [GuestFiles], relative to the rootfs, and a request is read only up to
      * [MAX_REQUEST_BYTES]; see the schedule bridge, which works the same way.
      */
     suspend fun pollOnce() {
         if (!bridgeDir.isDirectory) return
         val now = clock()
-        GuestFiles.listFiles(workspaceDir, PENDING).filter { File(it.name).extension == "json" }.sortedBy { it.name }.forEach { entry ->
+        GuestFiles.listFiles(rootfsDir, PENDING).filter { File(it.name).extension == "json" }.sortedBy { it.name }.forEach { entry ->
             val requestId = File(entry.name).nameWithoutExtension
             val pending = "$PENDING/${entry.name}"
-            val request = runCatching { GuestFiles.readText(workspaceDir, pending, MAX_REQUEST_BYTES)?.let(::JSONObject) }.getOrNull()
+            val request = runCatching { GuestFiles.readText(rootfsDir, pending, MAX_REQUEST_BYTES)?.let(::JSONObject) }.getOrNull()
             val createdAt = request?.optLong("createdAtMs", 0L) ?: 0L
             val response =
                 when {
@@ -65,7 +65,7 @@ class RunBridge(
                         }
                 }
             // The request goes before the reply, so a crash in between never runs a start twice.
-            GuestFiles.delete(workspaceDir, pending)
+            GuestFiles.delete(rootfsDir, pending)
             write(requestId, response)
         }
         prune(PENDING, now)
@@ -240,7 +240,7 @@ class RunBridge(
         requestId: String,
         response: JSONObject,
     ) {
-        GuestFiles.write(workspaceDir, "$RESPONSES/$requestId.json", response.toString())
+        GuestFiles.write(rootfsDir, "$RESPONSES/$requestId.json", response.toString())
     }
 
     private fun prune(
@@ -248,13 +248,13 @@ class RunBridge(
         now: Long,
     ) {
         GuestFiles
-            .listFiles(workspaceDir, relativeDirectory)
+            .listFiles(rootfsDir, relativeDirectory)
             .filter { now - it.lastModifiedMillis > STALE_AFTER_MILLIS }
-            .forEach { GuestFiles.delete(workspaceDir, "$relativeDirectory/${it.name}") }
+            .forEach { GuestFiles.delete(rootfsDir, "$relativeDirectory/${it.name}") }
     }
 
     companion object {
-        const val BRIDGE_RELATIVE_PATH = ".and-code/run-bridge"
+        const val BRIDGE_RELATIVE_PATH = "${AgentBridgeRoot.RELATIVE_ROOT}/run-bridge"
         private const val PENDING = "$BRIDGE_RELATIVE_PATH/pending"
         private const val RESPONSES = "$BRIDGE_RELATIVE_PATH/responses"
 

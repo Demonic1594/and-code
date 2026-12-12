@@ -6,6 +6,7 @@ import com.yugahashimoto.andcode.data.settings.AgentSettingType
 import com.yugahashimoto.andcode.data.settings.AgentSettingsCatalog
 import com.yugahashimoto.andcode.data.settings.AppPreferences
 import com.yugahashimoto.andcode.data.settings.AppPreferencesRepository
+import com.yugahashimoto.andcode.runtime.local.AgentBridgeRoot
 import com.yugahashimoto.andcode.runtime.local.AgentMcpConfig
 import com.yugahashimoto.andcode.runtime.local.McpConfigStore
 import com.yugahashimoto.andcode.runtime.local.McpServerSpec
@@ -105,19 +106,19 @@ class AppAgentSettingsStore(
  * Request/response file bridge between the guest `and-code-settings` MCP server and the app.
  *
  * It follows the same protocol as the schedule bridge: the server writes `pending/<id>.json`
- * under [workspaceDir]/.and-code/settings-bridge (the guest sees `/workspace/.and-code/settings-bridge`),
+ * under `/root/.local/share/and-code/settings-bridge` of [rootfsDir] ([AgentBridgeRoot]),
  * [pollOnce]/[run] execute it and write `responses/<id>.json`. Settings go through [AgentSettingsCatalog]
  * for validation and [AgentSettingsStore] for storage; MCP server registration goes through [mcp].
  */
 class AgentSettingsBridge(
-    private val workspaceDir: File,
+    private val rootfsDir: File,
     private val store: AgentSettingsStore,
     private val mcp: McpConfigStore,
     private val pollIntervalMillis: Long = POLL_INTERVAL_MILLIS,
     private val staleAfterMillis: Long = STALE_AFTER_MILLIS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    val bridgeDir: File = File(workspaceDir, BRIDGE_RELATIVE_PATH)
+    val bridgeDir: File = File(rootfsDir, BRIDGE_RELATIVE_PATH)
 
     /** Runs until cancelled. [active] says whether the guest could be talking to the bridge right now. */
     suspend fun run(active: Flow<Boolean>) {
@@ -354,7 +355,7 @@ class AgentSettingsBridge(
 
     companion object {
         /** Path under the workspace (guest-visible at /workspace) where the MCP server writes. */
-        const val BRIDGE_RELATIVE_PATH = ".and-code/settings-bridge"
+        const val BRIDGE_RELATIVE_PATH = "${AgentBridgeRoot.RELATIVE_ROOT}/settings-bridge"
         const val POLL_INTERVAL_MILLIS = 800L
         const val STALE_AFTER_MILLIS = 15 * 60_000L
 

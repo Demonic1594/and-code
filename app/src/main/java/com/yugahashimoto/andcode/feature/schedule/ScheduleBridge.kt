@@ -7,6 +7,7 @@ import com.yugahashimoto.andcode.data.schedule.ScheduleAgentChange
 import com.yugahashimoto.andcode.data.schedule.ScheduleRepository
 import com.yugahashimoto.andcode.data.schedule.ScheduleRun
 import com.yugahashimoto.andcode.runtime.SessionApproval
+import com.yugahashimoto.andcode.runtime.local.AgentBridgeRoot
 import com.yugahashimoto.andcode.runtime.local.GuestFiles
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
@@ -94,8 +95,8 @@ class AppScheduleStore(
  * schedule store.
  *
  * The server and the guest cannot reach the app's private encrypted preferences, so the server
- * writes a request under `pending/<id>.json` inside [workspaceDir]/.and-code/schedule-bridge (the
- * guest sees the same tree at `/workspace/.and-code/schedule-bridge`) and [pollOnce]/[run] pick it
+ * writes a request under `pending/<id>.json` inside `/root/.local/share/and-code/schedule-bridge` of
+ * [rootfsDir] ([AgentBridgeRoot]) and [pollOnce]/[run] pick it
  * up, execute it through [ScheduleStore], and write `responses/<id>.json` for the server to read.
  *
  * Nothing here asks the user first, so whatever adds to what runs - a new schedule, a change to what
@@ -104,7 +105,7 @@ class AppScheduleStore(
  * Deleting gets a quieter notice; turning off and renaming only take away, and are not told.
  */
 class ScheduleBridge(
-    private val workspaceDir: File,
+    private val rootfsDir: File,
     private val store: ScheduleStore,
     private val notifier: ScheduleChangeNotifier,
     private val approvals: ScheduleApprovalSettings,
@@ -112,7 +113,7 @@ class ScheduleBridge(
     private val staleAfterMillis: Long = STALE_AFTER_MILLIS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    val bridgeDir: File = File(workspaceDir, BRIDGE_RELATIVE_PATH)
+    val bridgeDir: File = File(rootfsDir, BRIDGE_RELATIVE_PATH)
 
     /**
      * Runs the poll loop until cancelled; typically launched on the application scope.
@@ -131,7 +132,7 @@ class ScheduleBridge(
      * Handles every currently pending request and prunes stale files.
      *
      * The guest writes this tree, so every file in it goes through [GuestFiles], relative to
-     * [workspaceDir]: a request, a reply or either folder that the guest made a link to one of the
+     * [rootfsDir]: a request, a reply or either folder that the guest made a link to one of the
      * app's own files is never read, written or pruned through, and a request is read only up to
      * [MAX_REQUEST_BYTES] (a fifo or an endless file would otherwise stall or exhaust the app).
      * A linked folder throws, which [run] absorbs like any other failed poll.
@@ -141,7 +142,7 @@ class ScheduleBridge(
         // for one directory stat per poll instead of keeping the bridge populated forever.
         if (!bridgeDir.isDirectory) return
         val now = clock()
-        for (entry in GuestFiles.listFiles(workspaceDir, PENDING).filter { File(it.name).extension == "json" }.sortedBy { it.name }) {
+        for (entry in GuestFiles.listFiles(rootfsDir, PENDING).filter { File(it.name).extension == "json" }.sortedBy { it.name }) {
             handlePending(entry.name, now)
         }
         pruneStale(PENDING, now)
@@ -154,9 +155,9 @@ class ScheduleBridge(
     ) {
         val requestId = File(fileName).nameWithoutExtension
         val pending = "$PENDING/$fileName"
-        val request = runCatching { GuestFiles.readText(workspaceDir, pending, MAX_REQUEST_BYTES)?.let(::JSONObject) }.getOrNull()
+        val request = runCatching { GuestFiles.readText(rootfsDir, pending, MAX_REQUEST_BYTES)?.let(::JSONObject) }.getOrNull()
         if (request == null) {
-            GuestFiles.delete(workspaceDir, pending)
+            GuestFiles.delete(rootfsDir, pending)
             writeResponse(requestId, errorResponse("Malformed request"), now)
             return
         }
@@ -166,7 +167,7 @@ class ScheduleBridge(
         // anyway. A missing or zero timestamp is "unknown", not "ancient", so it still runs.
         val createdAtMs = request.optLong("createdAtMs", 0L)
         if (createdAtMs > 0L && now - createdAtMs > REQUEST_EXPIRES_AFTER_MILLIS) {
-            GuestFiles.delete(workspaceDir, pending)
+            GuestFiles.delete(rootfsDir, pending)
             writeResponse(requestId, errorResponse("Request expired before the AndCode app could handle it"), now)
             return
         }
@@ -178,7 +179,7 @@ class ScheduleBridge(
             }
         // Drop the request before the reply so a crash in between can never re-run a mutating
         // operation (create/delete/runNow) after the response was already consumed.
-        GuestFiles.delete(workspaceDir, pending)
+        GuestFiles.delete(rootfsDir, pending)
         writeResponse(requestId, response, now)
     }
 
@@ -413,7 +414,7 @@ class ScheduleBridge(
         payload: JSONObject,
         now: Long,
     ) {
-        GuestFiles.write(workspaceDir, "$RESPONSES/$requestId.json", payload.put("at", now).toString())
+        GuestFiles.write(rootfsDir, "$RESPONSES/$requestId.json", payload.put("at", now).toString())
     }
 
     /** Old replies and requests, and a temporary file a crash left behind; links are left alone. */
@@ -422,10 +423,10 @@ class ScheduleBridge(
         now: Long,
     ) {
         GuestFiles
-            .listFiles(workspaceDir, relativeDirectory)
+            .listFiles(rootfsDir, relativeDirectory)
             .filter { it.name.endsWith(".json") || it.name.endsWith(".tmp") }
             .filter { now - it.lastModifiedMillis > staleAfterMillis }
-            .forEach { GuestFiles.delete(workspaceDir, "$relativeDirectory/${it.name}") }
+            .forEach { GuestFiles.delete(rootfsDir, "$relativeDirectory/${it.name}") }
     }
 
     private fun ok(vararg pairs: Pair<String, Any>): JSONObject {
@@ -467,7 +468,7 @@ class ScheduleBridge(
 
     companion object {
         /** Path under the workspace (guest-visible at /workspace) where the MCP server writes. */
-        const val BRIDGE_RELATIVE_PATH = ".and-code/schedule-bridge"
+        const val BRIDGE_RELATIVE_PATH = "${AgentBridgeRoot.RELATIVE_ROOT}/schedule-bridge"
         private const val PENDING = "$BRIDGE_RELATIVE_PATH/pending"
         private const val RESPONSES = "$BRIDGE_RELATIVE_PATH/responses"
 

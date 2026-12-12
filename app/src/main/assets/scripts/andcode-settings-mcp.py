@@ -6,8 +6,8 @@ registered with every agent:
 
 - Agents run inside the app's embedded Linux guest, where the app's settings live in private
   encrypted preferences and are unreachable.
-- This server routes every call through a request/response file bridge under the workspace
-  (``/workspace/.and-code/settings-bridge``). The app polls ``pending/``, validates and applies the
+- This server routes every call through a request/response file bridge in a private folder
+  (``/root/.local/share/and-code/settings-bridge``). The app polls ``pending/``, validates and applies the
   operation against its real settings store, and writes the reply into ``responses/``.
 
 Security-sensitive settings (permission auto-approval, browser control, analytics) and settings
@@ -19,13 +19,14 @@ bare runtime rootfs python3.
 """
 
 import json
-import os
 import sys
-import time
-import uuid
 from pathlib import Path
 
-BRIDGE_ROOT = Path("/workspace/.and-code/settings-bridge")
+# The shared bridge module is installed next to this script; -I leaves the script's folder off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import andcode_bridge  # noqa: E402
+
+BRIDGE_ROOT = andcode_bridge.bridge_dir("settings")
 PENDING_DIR = BRIDGE_ROOT / "pending"
 RESPONSES_DIR = BRIDGE_ROOT / "responses"
 
@@ -34,39 +35,13 @@ RESPONSE_TIMEOUT_S = 90
 POLL_INTERVAL_S = 0.3
 
 
-class BridgeError(RuntimeError):
-    pass
-
-
-def _write_atomic(file: Path, payload: dict) -> None:
-    file.parent.mkdir(parents=True, exist_ok=True)
-    tmp = file.with_name(file.name + ".tmp")
-    tmp.write_text(json.dumps(payload), encoding="utf-8")
-    os.replace(tmp, file)
+BridgeError = andcode_bridge.BridgeError
 
 
 def _call(op: str, args: dict) -> str:
     """Writes a request for the AndCode app and waits for its reply."""
-    PENDING_DIR.mkdir(parents=True, exist_ok=True)
-    request_id = uuid.uuid4().hex
-    _write_atomic(
-        PENDING_DIR / f"{request_id}.json",
-        {"op": op, "args": args or {}, "createdAtMs": int(time.time() * 1000)},
-    )
-    response_file = RESPONSES_DIR / f"{request_id}.json"
-    deadline = time.monotonic() + RESPONSE_TIMEOUT_S
-    while time.monotonic() < deadline:
-        if response_file.is_file():
-            payload = json.loads(response_file.read_text(encoding="utf-8"))
-            try:
-                response_file.unlink()
-            except OSError:
-                pass
-            if payload.get("ok"):
-                return json.dumps(payload.get("data"), ensure_ascii=False, indent=2)
-            raise BridgeError(payload.get("error") or "the app rejected the request")
-        time.sleep(POLL_INTERVAL_S)
-    raise BridgeError(f"no reply from the AndCode app within {RESPONSE_TIMEOUT_S} s")
+    data = andcode_bridge.request(PENDING_DIR, RESPONSES_DIR, op, args, RESPONSE_TIMEOUT_S, POLL_INTERVAL_S)
+    return json.dumps(data, ensure_ascii=False, indent=2)
 
 
 def _tool(name: str, description: str, properties: dict, required: list = None) -> dict:
@@ -213,6 +188,7 @@ def main() -> None:
             respond({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
         elif method == "tools/call":
             params = msg.get("params", {})
+            andcode_bridge.note_call(params)
             name = params.get("name")
             args = params.get("arguments", {}) or {}
             handler = HANDLERS.get(name)

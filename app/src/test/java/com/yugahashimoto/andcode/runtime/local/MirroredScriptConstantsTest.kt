@@ -29,8 +29,18 @@ class MirroredScriptConstantsTest {
             "andcode-schedule-mcp.py" to ScheduleBridge.BRIDGE_RELATIVE_PATH,
             "andcode-settings-mcp.py" to AgentSettingsBridge.BRIDGE_RELATIVE_PATH,
         ).forEach { (script, relative) ->
-            assertEquals(script, "/workspace/$relative", constant(script, "BRIDGE_ROOT"))
+            val name = BRIDGE_DIR.matchEntire(rawValue(script, "BRIDGE_ROOT"))?.groupValues?.get(2) ?: error("$script: BRIDGE_ROOT")
+            assertEquals(script, "/$relative", "${constant(BRIDGE_MODULE, "ROOT")}/$name-bridge")
         }
+        assertEquals(AgentBridgeRoot.GUEST_ROOT, constant(BRIDGE_MODULE, "ROOT"))
+        assertEquals("/${AgentBridgeRoot.RELATIVE_ROOT}", AgentBridgeRoot.GUEST_ROOT)
+    }
+
+    @Test
+    fun `the bridge module names the chat the way the app reads it`() {
+        assertEquals(BridgeChat.SESSION_ENV, constant(BRIDGE_MODULE, "SESSION_ENV"))
+        assertEquals(BridgeChat.MAX_LENGTH.toString(), constant(BRIDGE_MODULE, "MAX_CHAT_LENGTH"))
+        assertTrue(source(BRIDGE_MODULE).contains("payload[\"${BridgeChat.KEY}\"] = chat"))
     }
 
     @Test
@@ -90,14 +100,21 @@ class MirroredScriptConstantsTest {
         script: String,
         name: String,
     ): String {
-        val line =
-            source(script).lineSequence().firstOrNull { it.startsWith("$name = ") }
-                ?: error("$script has no top-level $name")
-        val value = line.substringAfter("= ").substringBefore("  #").trim()
+        val value = rawValue(script, name)
         STRING.matchEntire(value)?.let { return it.groupValues[2] }
         PATH.matchEntire(value)?.let { return it.groupValues[2] }
         check(NUMBER.matches(value)) { "$script: $name = $value is not a plain literal" }
         return value.replace("_", "")
+    }
+
+    private fun rawValue(
+        script: String,
+        name: String,
+    ): String {
+        val line =
+            source(script).lineSequence().firstOrNull { it.startsWith("$name = ") }
+                ?: error("$script has no top-level $name")
+        return line.substringAfter("= ").substringBefore("  #").trim()
     }
 
     private fun source(script: String): String =
@@ -110,5 +127,7 @@ class MirroredScriptConstantsTest {
         val STRING = Regex("""(["'])(.*)\1""")
         val PATH = Regex("""Path\((["'])(.*)\1\)""")
         val NUMBER = Regex("""\d[\d_]*(\.\d+)?""")
+        val BRIDGE_DIR = Regex("""andcode_bridge\.bridge_dir\((["'])([a-z]+)\1\)""")
+        const val BRIDGE_MODULE = "andcode_bridge.py"
     }
 }

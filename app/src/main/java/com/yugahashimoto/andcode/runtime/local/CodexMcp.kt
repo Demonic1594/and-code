@@ -50,18 +50,16 @@ object CodexMcp {
         setOf(LocalRuntimeInstaller.FILES_MCP_NAME, LocalRuntimeInstaller.CHAT_MCP_NAME, LocalRuntimeInstaller.RUN_MCP_NAME)
 
     /**
-     * `mcp_servers.<name>.<key>=<TOML value>` overrides that register [BUILT_IN] with Codex: the same
-     * `and-code-files` script the other agents run (its tools that write or run the project's code are
-     * not marked read-only, so Codex asks before them, and a side question cannot call them:
-     * [SIDE_QUESTION_FILES_TOOLS]), `and-code-chat`, whose one tool lets the agent message the user
-     * mid-turn, and `and-code-run`, which reaches the app's kept processes through the run bridge under
-     * /workspace (Codex runs with full access inside PRoot, so it can write there; only run_list and
-     * run_logs are marked read-only, and a side question gets none of its tools). Codex starts each
-     * per thread in the thread's own directory, so relative paths resolve against the chat's project.
-     * Each goes through the same lazy starter as for the other agents, so Python starts only on the
-     * first tool call. The startup allowance is above Codex's 10 s default because the first start
-     * after an update asks Python for the tool list, and Python starts slowly under PRoot; the tool
-     * timeouts match the other agents'.
+     * `mcp_servers.<name>.<key>=<TOML value>` overrides that register [BUILT_IN] with Codex: the same `and-code-files`
+     * script the other agents run (its tools that write or run the project's code are not marked read-only, so Codex
+     * asks before them, and a side question cannot call them: [SIDE_QUESTION_FILES_TOOLS]), `and-code-chat`, whose one
+     * tool lets the agent message the user mid-turn, and `and-code-run`, which reaches the app's kept processes through
+     * the run bridge under /root/.local/share/and-code (Codex runs with full access inside PRoot, so it can write
+     * there; only run_list and run_logs are marked read-only, and a side question gets none of its tools). Codex starts
+     * each per thread in the thread's own directory, so relative paths resolve against the chat's project. Each goes
+     * through the same lazy starter as for the other agents, so Python starts only on the first tool call. The startup
+     * allowance is above Codex's 10 s default because the first start after an update asks Python for the tool list,
+     * and Python starts slowly under PRoot; the tool timeouts match the other agents'.
      */
     val BUILT_IN_OVERRIDES: List<String> =
         with(LocalRuntimeInstaller) {

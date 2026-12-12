@@ -25,6 +25,7 @@ import com.yugahashimoto.andcode.core.util.pollWhileActive
 import com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay.AgentDisplayStatus
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionState
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
+import com.yugahashimoto.andcode.runtime.local.AgentBridgeRoot
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -471,13 +472,17 @@ class AppAndroidControlExecutor(
  * Request/response file bridge between the guest `and-code-android` MCP server and the Android host.
  *
  * Follows the same protocol as [com.yugahashimoto.andcode.feature.settings.AgentSettingsBridge]:
- * the guest MCP server writes `pending/<id>.json` under `[workspaceDir]/.and-code/android-bridge`,
- * and [pollOnce]/[run] execute it and write `responses/<id>.json`.
+ * the guest MCP server writes `pending/<id>.json` under `/root/.local/share/and-code/android-bridge` in
+ * [rootfsDir] ([AgentBridgeRoot]), and [pollOnce]/[run] execute it and write `responses/<id>.json`.
+ * Screenshots and APKs stay in [workspaceDir], where the agent can open them.
  *
  * When [isEnabled] returns `false` (default), every request is rejected immediately without
  * touching [executor].
  */
 class AndroidControlBridge(
+    /** The rootfs whose `/root/.local/share/and-code/android-bridge` this bridge answers. */
+    private val rootfsDir: File,
+    /** The host side of `/workspace`, for screenshots and APKs. */
     private val workspaceDir: File,
     private val isEnabled: () -> Boolean,
     private val executor: AndroidControlExecutor,
@@ -487,7 +492,7 @@ class AndroidControlBridge(
     private val staleAfterMillis: Long = STALE_AFTER_MILLIS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    val bridgeDir: File = File(workspaceDir, BRIDGE_RELATIVE_PATH)
+    val bridgeDir: File = File(rootfsDir, BRIDGE_RELATIVE_PATH)
 
     suspend fun run(active: Flow<Boolean>) {
         active.pollWhileActive(pollIntervalMillis) { runCatching { pollOnce() } }
@@ -703,7 +708,7 @@ class AndroidControlBridge(
                 ok("lines" to lines, "output" to output)
             }
             "adbScreenshot" -> {
-                val guestPath = "/workspace/$BRIDGE_RELATIVE_PATH/screenshots/screen-$now.png"
+                val guestPath = "$SCREENSHOT_GUEST_DIR/screen-$now.png"
                 val savedPath = executor.adbScreenshot(guestPath)
                 ok("path" to savedPath)
             }
@@ -858,7 +863,10 @@ class AndroidControlBridge(
     ): Boolean = args.has(key) && !args.isNull(key)
 
     companion object {
-        const val BRIDGE_RELATIVE_PATH = ".and-code/android-bridge"
+        const val BRIDGE_RELATIVE_PATH = "${AgentBridgeRoot.RELATIVE_ROOT}/android-bridge"
+
+        /** In the workspace, so the agent can open a screenshot with its own file tools. */
+        const val SCREENSHOT_GUEST_DIR = "/workspace/.and-code/android-bridge/screenshots"
         const val POLL_INTERVAL_MILLIS = 800L
         const val STALE_AFTER_MILLIS = 15 * 60_000L
 

@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.feature.browser
 import android.os.Build
 import android.os.FileObserver
 import androidx.annotation.RequiresApi
+import com.yugahashimoto.andcode.runtime.local.AgentBridgeRoot
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -39,7 +40,7 @@ internal class BrowserCommandObserver(
 
     @Synchronized
     private fun watchCommandFolders() {
-        ROOTFS_FOLDERS
+        AgentBridgeRoot.ROOTFS_FOLDERS
             .mapNotNull { rootfs -> File(runtimeDirectory, rootfs).resolve(BROWSER_COMMAND_PATH).parentFile }
             .filter { folder -> folder.absolutePath !in observers && folder.isDirectory }
             .forEach { folder -> observers[folder.absolutePath] = observer(folder).also(FileObserver::startWatching) }
@@ -78,8 +79,6 @@ internal class BrowserCommandObserver(
     }
 
     private companion object {
-        /** Where local agents run: the shared Alpine rootfs and Antigravity's own Debian one ([guestRootfs]). */
-        val ROOTFS_FOLDERS = listOf("environment/rootfs", "environment/antigravity-rootfs")
         val COMMAND_FILE_NAME = File(BROWSER_COMMAND_PATH).name
         const val MASK = FileObserver.MOVED_TO or FileObserver.CLOSE_WRITE or FileObserver.DELETE_SELF or FileObserver.MOVE_SELF
     }
