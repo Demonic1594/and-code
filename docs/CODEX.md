@@ -103,9 +103,9 @@ the emulator against the installed 0.155.1, where `config.toml` gained and lost 
 server is always used, so the screen offers removal rather than a connect toggle.
 
 AndCode's own `and-code-files` server (the shared file tools the other agents get from the installer;
-all read-only but `files_lint`) and `and-code-watch` server (waiting for PR checks, merges and other
-events) are not written to `config.toml` either. `CodexSandboxLauncher` passes them to every `codex`
-process as `-c mcp_servers.and-code-files.*` and `-c mcp_servers.and-code-watch.*` overrides
+all read-only but `files_lint` and the test runner) and `and-code-watch` server (waiting for PR checks,
+merges and other events) are not written to `config.toml` either. `CodexSandboxLauncher` passes them to
+every `codex` process as `-c mcp_servers.and-code-files.*` and `-c mcp_servers.and-code-watch.*` overrides
 (`CodexMcp.BUILT_IN_OVERRIDES`), and the list command carries the same overrides so the screen shows
 them. Codex loads `-c` values as its
 highest-precedence "session flags" layer, never writes them back, and keeps them across

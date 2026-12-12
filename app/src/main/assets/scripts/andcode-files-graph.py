@@ -1395,20 +1395,9 @@ def _innermost_changed(model, ranges):
     return changed
 
 
-def tool_change_impact(args):
-    root = _project_root(args)
-    base = str(args.get("base") or "HEAD").strip()
-    if base.startswith("-"):
-        raise S.ToolError("base must be a git ref, like HEAD or main")
-    max_depth = S._int(args, "depth", 2, high=4)
-    min_level = _level_arg(args, "min_confidence", "likely")
-    max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=500, high=100000)
-    if S._git_root(root) is None:
-        raise S.ToolError(f"{S._show(root)} is not inside a git work tree")
-    started = time.monotonic()
+def _changed_definitions(root, base):
+    """The source files changed against [base], with the definitions changed in them, those removed, and new files."""
     files = _diff_files(root, base)
-    if not files:
-        return f"No changes to source files against {base}."
     changed_nodes, removed_nodes, added = [], [], []
     summary = []
     for entry in files:
@@ -1440,6 +1429,44 @@ def tool_change_impact(args):
             if removed:
                 bits.append("removed " + ", ".join(removed[:8]))
             summary.append(f"  {S._show(entry['new'] or entry['old'])}: " + "; ".join(bits))
+    return files, changed_nodes, removed_nodes, added, summary
+
+
+def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]):
+    """{test file: [test functions]} that reach what changed against [base], for the test runner.
+
+    Changed definitions inside test files count too. Raises S.ToolError as files_change_impact does."""
+    _, changed_nodes, removed_nodes, _, _ = _changed_definitions(root, base)
+    starts = changed_nodes + removed_nodes
+    tests = {}
+    for node in starts:
+        if _is_test(node.path, root):
+            tests.setdefault(str(node.path), []).append(node.label)
+    if not starts:
+        return tests
+    walk = Walk(root, min_level, max(min_level, 2))
+    walk.run(starts, max_depth)
+    for key, depth in walk.depth.items():
+        node = walk.nodes[key]
+        if depth > 0 and _is_test(node.path, root):
+            tests.setdefault(str(node.path), []).append(node.label)
+    return tests
+
+
+def tool_change_impact(args):
+    root = _project_root(args)
+    base = str(args.get("base") or "HEAD").strip()
+    if base.startswith("-"):
+        raise S.ToolError("base must be a git ref, like HEAD or main")
+    max_depth = S._int(args, "depth", 2, high=4)
+    min_level = _level_arg(args, "min_confidence", "likely")
+    max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=500, high=100000)
+    if S._git_root(root) is None:
+        raise S.ToolError(f"{S._show(root)} is not inside a git work tree")
+    started = time.monotonic()
+    files, changed_nodes, removed_nodes, added, summary = _changed_definitions(root, base)
+    if not files:
+        return f"No changes to source files against {base}."
     starts = changed_nodes + removed_nodes
     removed_keys = {n.key for n in removed_nodes}
     header = [f"Changes against {base}: {len(changed_nodes)} changed and {len(removed_nodes)} removed definition(s) in {len(files)} file(s)."]
