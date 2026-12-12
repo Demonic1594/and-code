@@ -944,6 +944,7 @@
     <string name="reply_copied">Copied</string>
     <string name="reply_copy_too_long">This reply is too long for the clipboard, so it is being shared as a file instead.</string>
     <string name="reply_action_retry">Retry</string>
+    <string name="reply_action_undo_changes">Undo this reply’s file changes</string>
     <string name="reply_action_read_aloud">Read aloud</string>
     <string name="reply_action_stop_reading">Stop reading aloud</string>
     <string name="reply_action_share">Share reply</string>
@@ -1782,6 +1783,7 @@
     <string name="chat_action_reason_unsupported">this agent or server version can\'t do that</string>
     <string name="chat_action_reason_not_found">the chat wasn\'t found on its agent</string>
     <string name="chat_find_open">Find in chat</string>
+    <string name="chat_show_earlier_messages">Show earlier messages</string>
     <string name="chat_find_none">No matches</string>
     <string name="chat_find_position">%1$d of %2$d</string>
     <string name="chat_find_older">Previous match</string>

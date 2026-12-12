@@ -955,6 +955,7 @@
     <string name="reply_copied">Copiado</string>
     <string name="reply_copy_too_long">Esta respuesta es demasiado larga para el portapapeles, así que se compartirá como archivo.</string>
     <string name="reply_action_retry">Reintentar</string>
+    <string name="reply_action_undo_changes">Deshacer los cambios de archivos de esta respuesta</string>
     <string name="reply_action_read_aloud">Leer en voz alta</string>
     <string name="reply_action_stop_reading">Dejar de leer en voz alta</string>
     <string name="reply_action_share">Compartir respuesta</string>
@@ -1757,6 +1758,7 @@
     <string name="chat_action_reason_unsupported">esta versión del agente o del servidor no lo permite</string>
     <string name="chat_action_reason_not_found">no se encontró el chat en su agente</string>
     <string name="chat_find_open">Buscar en el chat</string>
+    <string name="chat_show_earlier_messages">Mostrar mensajes anteriores</string>
     <string name="chat_find_none">Sin coincidencias</string>
     <string name="chat_find_position">%1$d de %2$d</string>
     <string name="chat_find_older">Coincidencia anterior</string>

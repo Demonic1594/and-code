@@ -971,6 +971,7 @@
     <string name="reply_copied">Скопировано</string>
     <string name="reply_copy_too_long">Этот ответ слишком длинный для буфера обмена, поэтому он будет отправлен файлом.</string>
     <string name="reply_action_retry">Повторить</string>
+    <string name="reply_action_undo_changes">Отменить изменения файлов в этом ответе</string>
     <string name="reply_action_read_aloud">Прочитать вслух</string>
     <string name="reply_action_stop_reading">Остановить чтение вслух</string>
     <string name="reply_action_share">Поделиться ответом</string>
@@ -1784,6 +1785,7 @@
     <string name="chat_action_reason_unsupported">эта версия агента или сервера этого не поддерживает</string>
     <string name="chat_action_reason_not_found">чат не найден у его агента</string>
     <string name="chat_find_open">Найти в чате</string>
+    <string name="chat_show_earlier_messages">Показать более ранние сообщения</string>
     <string name="chat_find_none">Нет совпадений</string>
     <string name="chat_find_position">%1$d из %2$d</string>
     <string name="chat_find_older">Предыдущее совпадение</string>

@@ -955,6 +955,7 @@
     <string name="reply_copied">Copié</string>
     <string name="reply_copy_too_long">Cette réponse est trop longue pour le presse-papiers ; elle est donc partagée sous forme de fichier.</string>
     <string name="reply_action_retry">Réessayer</string>
+    <string name="reply_action_undo_changes">Annuler les modifications de fichiers de cette réponse</string>
     <string name="reply_action_read_aloud">Lire à voix haute</string>
     <string name="reply_action_stop_reading">Arrêter la lecture à voix haute</string>
     <string name="reply_action_share">Partager la réponse</string>
@@ -1757,6 +1758,7 @@
     <string name="chat_action_reason_unsupported">cette version de l\'agent ou du serveur ne le permet pas</string>
     <string name="chat_action_reason_not_found">la discussion est introuvable sur son agent</string>
     <string name="chat_find_open">Rechercher dans la discussion</string>
+    <string name="chat_show_earlier_messages">Afficher les messages précédents</string>
     <string name="chat_find_none">Aucun résultat</string>
     <string name="chat_find_position">%1$d sur %2$d</string>
     <string name="chat_find_older">Résultat précédent</string>
