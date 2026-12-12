@@ -15,10 +15,76 @@ import kotlinx.serialization.json.contentOrNull
  * user's Codex configuration, so this never edits that file directly: `codex mcp add/remove` rewrite
  * it safely and `codex mcp list --json` reads it back. Like Claude Code and Antigravity, a configured
  * server is simply used - there is no separate connect/disconnect - so removal deletes the entry.
+ *
+ * AndCode's own built-in servers are not written there either. They reach Codex as `-c` overrides
+ * on its command line ([builtInConfigArguments]): Codex loads those as its highest-precedence
+ * "session flags" layer, never writes them back to `config.toml`, and keeps them when the app-server
+ * reloads its configuration. That matches the other agents, whose built-ins the installer re-seeds
+ * on every start and which cannot be removed for good.
  */
 object CodexMcp {
-    /** `codex mcp list --json`: a JSON array, `[]` when nothing is configured (verified, 0.142.5). */
-    const val LIST_SCRIPT = "${CodexSandboxLauncher.CODEX_BINARY} mcp list --json 2>/dev/null"
+    /**
+     * The `and-code-files` tools a side question's fork may call: the read-only ones. MCP tools run
+     * outside Codex's sandbox and the fork never asks, so a tool that writes or runs the project's code
+     * (files_lint and any later one) must stay out. FilesMcpScriptTest checks this list against the
+     * tools the script marks read-only.
+     */
+    val SIDE_QUESTION_FILES_TOOLS: List<String> =
+        listOf(
+            "files_project_map",
+            "files_outline",
+            "files_find_symbol",
+            "files_find_references",
+            "files_search",
+            "files_find",
+            "files_check",
+            "files_structural_search",
+            "files_impact",
+            "files_callees",
+            "files_change_impact",
+            "files_call_path",
+        )
+
+    /** The built-in servers Codex gets; adding or removing one of these through `codex mcp` is refused. */
+    val BUILT_IN: Set<String> = setOf(LocalRuntimeInstaller.FILES_MCP_NAME, LocalRuntimeInstaller.CHAT_MCP_NAME)
+
+    /**
+     * `mcp_servers.<name>.<key>=<TOML value>` overrides that register [BUILT_IN] with Codex: the same
+     * `and-code-files` script the other agents run (its tools that write or run the project's code are
+     * not marked read-only, so Codex asks before them, and a side question cannot call them:
+     * [SIDE_QUESTION_FILES_TOOLS]), and `and-code-chat`, whose one tool lets the agent message the
+     * user mid-turn. Codex starts each per thread in the thread's own directory, so relative paths
+     * resolve against the chat's project. The startup allowance is above Codex's 10 s default because
+     * Python starts slowly under PRoot; the tool timeouts match the other agents'.
+     */
+    val BUILT_IN_OVERRIDES: List<String> =
+        with(LocalRuntimeInstaller) {
+            listOf(
+                Triple(FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS),
+                Triple(CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS),
+            )
+        }.flatMap { (name, bin, timeoutMillis) ->
+            listOf(
+                "mcp_servers.$name.command=${tomlString(bin)}",
+                "mcp_servers.$name.startup_timeout_sec=$BUILT_IN_STARTUP_TIMEOUT_SECONDS",
+                "mcp_servers.$name.tool_timeout_sec=${timeoutMillis / 1000}",
+            )
+        }
+
+    /** [BUILT_IN_OVERRIDES] as `codex` arguments, to go before the subcommand (`codex -c k=v app-server`). */
+    fun builtInConfigArguments(): List<String> = BUILT_IN_OVERRIDES.flatMap { listOf("-c", it) }
+
+    /**
+     * `codex mcp list --json`: a JSON array, `[]` when nothing is configured (verified, 0.142.5).
+     * Carries the built-in overrides so the MCP screen lists the servers a turn actually gets.
+     */
+    val LIST_SCRIPT: String =
+        listOf(CodexSandboxLauncher.CODEX_BINARY)
+            .plus(builtInConfigArguments().map(::shellQuote))
+            .plus("mcp list --json 2>/dev/null")
+            .joinToString(" ")
+
+    private const val BUILT_IN_STARTUP_TIMEOUT_SECONDS = 30
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -64,6 +130,7 @@ object CodexMcp {
         url: String?,
         command: String?,
     ): String? {
+        requireNotBuiltIn(name, "replaced")
         val safeName = shellQuote(name)
         return when {
             !url.isNullOrBlank() -> "${CodexSandboxLauncher.CODEX_BINARY} mcp add $safeName --url ${shellQuote(url.trim())} 2>&1"
@@ -72,7 +139,24 @@ object CodexMcp {
         }
     }
 
-    fun removeScript(name: String): String = "${CodexSandboxLauncher.CODEX_BINARY} mcp remove ${shellQuote(name)} 2>&1"
+    fun removeScript(name: String): String {
+        requireNotBuiltIn(name, "removed")
+        return "${CodexSandboxLauncher.CODEX_BINARY} mcp remove ${shellQuote(name)} 2>&1"
+    }
+
+    /**
+     * A built-in comes from the command line, not `config.toml`: `codex mcp remove` would fail with
+     * "not found", and a server added under the same name would be hidden by the override.
+     */
+    private fun requireNotBuiltIn(
+        name: String,
+        action: String,
+    ) {
+        require(name.trim() !in BUILT_IN) { "${name.trim()} is a built-in AndCode server and cannot be $action" }
+    }
+
+    /** A TOML basic string, for a `-c` value. */
+    private fun tomlString(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
     private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 

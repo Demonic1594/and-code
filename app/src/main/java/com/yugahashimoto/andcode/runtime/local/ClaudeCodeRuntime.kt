@@ -60,6 +60,8 @@ class ClaudeCodeRuntime(
     private val githubToken: () -> String? = { null },
     /** The hook script this app version ships, to bring the guest's copy up to date; see [ClaudePermissionHooks.refreshScript]. */
     private val permissionHookScript: () -> String? = { null },
+    /** Ends a background guest tool update, whose apk would hold the package database this install needs. */
+    private val stopGuestToolUpdate: () -> Unit = {},
 ) {
     private val json =
         Json {
@@ -324,6 +326,7 @@ class ClaudeCodeRuntime(
         val runtime = installedRuntimeProvider() ?: error(messages.runtimeMissing)
         cachedVersion = null
         accessCoordinator.write {
+            stopGuestToolUpdate()
             ClaudeCodeInstaller.installInto(runtime.rootfs, runtime.commandSuite, runtimeDirectory, onStep)
         }
         refreshModelCatalog(force = true)
@@ -462,6 +465,7 @@ class ClaudeCodeRuntime(
         val runtime = installedRuntimeProvider() ?: error(messages.runtimeMissing)
         cachedVersion = null
         accessCoordinator.write {
+            stopGuestToolUpdate()
             ClaudeCodeInstaller.updateIn(runtime.rootfs, runtime.commandSuite, runtimeDirectory)
         }
         refreshModelCatalog(force = true)
@@ -823,10 +827,8 @@ class ClaudeCodeRuntime(
             if (supportsForwardSubagentText(version())) add(FORWARD_SUBAGENT_TEXT)
             add("--permission-mode")
             add(permissionMode.cliValue)
-            permissionMode.allowedTools.takeIf(List<String>::isNotEmpty)?.let { tools ->
-                add("--allowedTools")
-                addAll(tools)
-            }
+            add("--allowedTools")
+            addAll(permissionMode.sessionAllowedTools)
             ClaudeModels.cliModel(model)?.let {
                 add("--model")
                 add(it)

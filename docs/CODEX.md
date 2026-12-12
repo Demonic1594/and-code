@@ -102,6 +102,17 @@ the emulator against the installed 0.155.1, where `config.toml` gained and lost 
 `config/mcpServer/reload` (params `null` per the schema). Like Claude Code and Antigravity, a configured
 server is always used, so the screen offers removal rather than a connect toggle.
 
+AndCode's own `and-code-files` server (the shared file tools the other agents get from the installer;
+all read-only but `files_lint`) is not written to `config.toml` either. `CodexSandboxLauncher` passes it to every `codex`
+process as `-c mcp_servers.and-code-files.*` overrides (`CodexMcp.BUILT_IN_OVERRIDES`), and the list
+command carries the same overrides so the screen shows it. Codex loads `-c` values as its
+highest-precedence "session flags" layer, never writes them back, and keeps them across
+`config/mcpServer/reload`; it starts the server per thread in the thread's own `cwd`. So the user's file
+stays untouched, the server cannot drift out of date, and like the other agents' built-ins it cannot be
+removed: `CodexMcp` refuses to add or remove a server under that name. A `codex` started by hand in the
+terminal does not get it. Behaviour taken from Codex's source (config loader, `stdio_server_launcher.rs`,
+`config_processor.rs`), not yet run against a device.
+
 ## Why this is more tractable than Antigravity's integration
 
 Antigravity's CLI is a full-screen terminal program with no scriptable protocol, so that integration
@@ -304,8 +315,11 @@ follows Codex's own `/side`:
 
 1. `thread/fork` on the chat's thread with `ephemeral: true` (kept in memory, no rollout file),
    `sandbox: "read-only"`, `approvalPolicy: "never"`, `developerInstructions` saying to answer
-   without running anything, and `excludeTurns: true` so the reply does not carry the whole chat
-   back (`codexSideForkParams`).
+   without running anything, `excludeTurns: true` so the reply does not carry the whole chat
+   back, and a `config` override that registers only the read-only tools of the built-in
+   `and-code-files` server (`mcp_servers.and-code-files.enabled_tools`,
+   `CodexMcp.SIDE_QUESTION_FILES_TOOLS`): MCP tools run outside Codex's sandbox and the fork never
+   asks, so `files_lint`, which runs the project's own code, stays out (`codexSideForkParams`).
 2. `turn/start` on the fork with the question, and the model, effort and tier the chat's last turn
    was sent with (none, so Codex's own defaults, when the chat has had no turn since AndCode
    started). Every notification whose `threadId` is the fork's goes to its `CodexSideAnswer`, never

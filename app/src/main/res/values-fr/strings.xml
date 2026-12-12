@@ -27,6 +27,7 @@
     <string name="chat_reconnecting">La connexion à l’environnement a été interrompue. Reconnexion…</string>
     <string name="chat_reconnect_stalled">Impossible de se reconnecter à l’environnement.</string>
     <string name="chat_reconnect_retry">Réessayer</string>
+    <string name="chat_history_load_timeout">Le chargement de l’historique de discussion a pris trop de temps. Vérifiez la connexion et réessayez.</string>
     <string name="chat_welcome_title">Sur quoi travaille-t-on ?</string>
     <string name="chat_welcome_subtitle">Posez une question sur le code, corrigez un bug ou commencez quelque chose de nouveau.</string>
     <string name="chat_suggest_explain">Explique comment ce projet est structuré</string>
@@ -137,6 +138,10 @@
     <string name="notification_approval_title">Approbation requise</string>
     <string name="notification_question_title">Réponse requise</string>
     <string name="notification_question_body">L’agent pose une question</string>
+    <string name="notification_question_answer">Réponse</string>
+    <string name="notification_question_answer_hint">Saisissez votre réponse</string>
+    <string name="notification_question_answer_failed">Nous n\'avons pas pu envoyer votre réponse. Veuillez réessayer ou ouvrir la fenêtre de discussion.</string>
+    <string name="notification_question_answer_not_option">Choisissez l\'une des options ou saisissez son numéro.</string>
     <string name="notification_complete_title">Exécution terminée</string>
     <string name="notification_complete_body">Le chat %1$s est inactif</string>
     <string name="permission_chat_confirmation">Cette conversation attend votre approbation. Choisissez ce que l’agent peut faire :</string>
@@ -299,7 +304,6 @@
     <string name="rollback_failed_restored_detail">%1$s n\'a pas pu démarrer, il a donc été restauré à %2$s. %3$s</string>
     <string name="operation_failed_generic">Échec de %1$s</string>
     <string name="runtime_status_label">État</string>
-    <string name="port_label">Port</string>
     <string name="unavailable_value">N/D</string>
     <string name="memory_label">Mémoire</string>
     <string name="uptime_label">Temps de fonctionnement</string>
@@ -307,9 +311,6 @@
     <string name="runtime_usage_label">Utilisation de l\'environnement d\'exécution</string>
     <string name="device_free_space_label">Espace libre de l\'appareil</string>
     <string name="opencode_update_title">Mises à jour OpenCode</string>
-    <string name="runtime_start_button">Démarrer</string>
-    <string name="runtime_stop_button">Arrêter</string>
-    <string name="runtime_restart_button">Redémarrer</string>
     <string name="agent_version_label">Version</string>
     <string name="agent_status_ready">Prêt</string>
     <string name="agent_status_sign_in_required">Connexion requise</string>
@@ -381,8 +382,6 @@
     <string name="connecting_at">Connexion · %1$s</string>
     <string name="setting_up_with_step">Configuration · %1$s</string>
     <string name="updating_with_step">OpenCode %1$s → %2$s · %3$s</string>
-    <string name="installed_stopped">Installé · OpenCode %1$s · Arrêté</string>
-    <string name="ready_running">OpenCode %1$s · En cours d\'exécution</string>
     <string name="generic_runtime_problem">Un problème est survenu avec l\'environnement d\'exécution local</string>
 
     <string name="connected_label">Connecté</string>
@@ -422,7 +421,6 @@
     <string name="notification_runtime_updating">Mise à jour d\'OpenCode local</string>
     <string name="notification_runtime_stopped">OpenCode local est arrêté</string>
     <string name="notification_runtime_ready">OpenCode local est en cours d\'exécution</string>
-    <string name="notification_runtime_ready_detail">OpenCode %1$s · 127.0.0.1:%2$d</string>
     <string name="notification_runtime_broken">OpenCode local a un problème</string>
     <string name="notification_runtime_unsupported_device">Non disponible sur cet appareil</string>
     <string name="notification_channel_local_runtime_description">État d\'OpenCode s\'exécutant sur cet appareil Android</string>
@@ -635,6 +633,7 @@
     <string name="language_portuguese">Português (Brasil)</string>
     <string name="language_arabic">العربية</string>
     <string name="language_bengali">বাংলা</string>
+    <string name="language_persian">فارسی</string>
     <string name="ui_font_size_row">Taille de police de l\'interface</string>
     <string name="code_font_size_row">Taille de police du code</string>
     <string name="section_chat_settings">Discussion</string>
@@ -1180,6 +1179,7 @@
     <string name="codex_error_process_exited">Codex s’est arrêté avant de terminer le tour (%1$s)</string>
     <string name="codex_error_stopped">Codex a été arrêté avant la fin du tour</string>
     <string name="codex_installed_version">Codex %1$s</string>
+    <string name="opencode_installed_version">OpenCode %1$s</string>
     <string name="setup_agent_codex_desc">Connectez-vous avec votre compte ChatGPT ou une clé API OpenAI. Télécharge environ 140 Mo.</string>
     <string name="install_step_downloading_codex">Téléchargement de Codex</string>
     <string name="codex_install_button">Installer Codex</string>
@@ -1289,6 +1289,8 @@
     <string name="notification_channel_schedule_agent_changes_description">Quand un agent ajoute, modifie ou supprime une planification sans vous demander</string>
     <string name="notification_channel_agent_browsing">Navigation de l\'agent</string>
     <string name="notification_channel_agent_browsing_description">Lorsqu\'un agent consulte une page hors de votre champ de vision, dans son navigateur masqué, ou qu\'il en ouvre une pour vous pendant que vous êtes absent</string>
+    <string name="notification_channel_agent_messages">Messages de l\'agent</string>
+    <string name="notification_channel_agent_messages_description">Ce qu\'un agent vous indique pendant qu\'il continue de travailler, lorsque AndCode est en arrière-plan</string>
     <string name="notification_schedule_agent_created_title">Un agent a ajouté une planification : %1$s</string>
     <string name="notification_schedule_agent_changed_title">Un agent a modifié une planification : %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Un agent a supprimé une planification : %1$s</string>
@@ -1346,6 +1348,7 @@
     <string name="adb_discovery_failed">Impossible de démarrer la découverte</string>
     <string name="adb_discovery_start_failed">Impossible de démarrer la découverte (code %1$d)</string>
     <string name="adb_pair_failed">Échec de l’association</string>
+    <string name="adb_pair_code_expired_hint">Le code d’association a probablement expiré : Android le ferme dès que la boîte de dialogue d’association des Paramètres se ferme. Utilisez l’écran partagé ou une fenêtre contextuelle pour la garder ouverte, puis saisissez le nouveau code.</string>
     <string name="adb_connect_failed">Échec de la connexion</string>
     <string name="diagnostics_tool_available">Disponible</string>
     <string name="diagnostics_tool_exit_code">Code de sortie %1$d</string>
@@ -1572,6 +1575,17 @@
     <string name="saved_prompts_name_invalid">Utilisez des lettres, des chiffres, - ou _</string>
     <string name="saved_prompts_name_taken">%1$s est déjà utilisé</string>
     <string name="saved_prompts_text_label">Invite</string>
+    <string name="slash_saved_from_project">Projet · %1$s</string>
+    <string name="saved_prompts_project_header">Dans %1$s</string>
+    <string name="saved_prompts_project_caption">Fichiers de %1$s dans ce projet. Ils sont conservés dans le dépôt avec le code : faites un commit pour les partager.</string>
+    <string name="saved_prompts_project_empty">Ce projet n\'a pas encore de prompts enregistrés. Copiez-y l\'un des vôtres pour le partager.</string>
+    <string name="saved_prompts_device_header">Sur cet appareil</string>
+    <string name="saved_prompts_open_file">Ouvrir %1$s</string>
+    <string name="saved_prompts_copy_to_project">Copier dans le projet</string>
+    <string name="saved_prompts_copied">Copié dans %1$s. Faites un commit pour le partager.</string>
+    <string name="saved_prompts_copy_exists">%1$s existe déjà dans ce projet.</string>
+    <string name="saved_prompts_copy_failed">Impossible de créer %1$s dans ce projet.</string>
+    <string name="saved_prompts_no_project">Ouvrez d\'abord un projet dans un chat sur ce téléphone : ses prompts se trouvent dans son dossier.</string>
     <string name="chat_menu_more">Plus d’options</string>
     <string name="chat_menu_share">Partager la discussion</string>
     <string name="chat_menu_copy_markdown">Copier en Markdown</string>
@@ -2002,6 +2016,7 @@
     <string name="restore_files_refused">Rien n’a été modifié : la restauration écraserait %1$s, que les instantanés ne conservent pas. Déplacez-le puis réessayez.</string>
     <string name="restore_files_refused_unknown">Rien n’a été modifié : la restauration écraserait un fichier que les instantanés ne conservent pas.</string>
     <string name="chat_menu_open_github">Ouvrir sur GitHub</string>
+    <string name="chat_delete_confirm_body">Cette discussion et la copie conservée par l\'agent seront supprimées. Vous aurez quelques secondes pour annuler.</string>
     <string name="section_privacy_settings">Confidentialité</string>
     <string name="app_lock_row">Exiger le déverrouillage à l\'ouverture</string>
     <string name="app_lock_row_description">Demande votre empreinte, votre visage ou le verrouillage de l\'écran à l\'ouverture d\'AndCode, ou après plus de 30 secondes en arrière-plan.</string>
@@ -2038,6 +2053,7 @@
     <string name="run_settings_ultracode_description">Claude planifie le travail et l\'exécute avec plusieurs agents. Plus rigoureux, mais plus lent, et vos limites s\'épuisent plus vite. S\'applique dès votre prochain message ; une commande slash ou une compétence envoyée ensuite garde l\'ancien réglage.</string>
     <string name="run_settings_worktree">Worktree dédié</string>
     <string name="run_settings_worktree_description">Démarre ce chat dans une copie du projet, sur sa propre branche (andcode/…), pour qu\'il ne touche jamais aux fichiers des autres chats. Supprimer le chat supprime la copie si elle ne contient rien de non commité.</string>
+    <string name="run_settings_worktree_server_description">Démarre ce chat dans une copie du projet, sur sa propre branche, créée par le serveur OpenCode qui choisit son nom et son emplacement, pour qu\'il ne touche jamais aux fichiers des autres chats. Supprimer le chat supprime la copie si elle ne contient rien de non commité ni de non fusionné.</string>
     <string name="chat_retry_attempt_of">Nouvelle tentative automatique · tentative %1$d sur %2$d</string>
     <string name="chat_retry_reason_rate_limited">Le fournisseur du modèle limite le débit de ce compte.</string>
     <string name="chat_retry_reason_overloaded">Le modèle est surchargé.</string>
@@ -2187,6 +2203,14 @@
     <string name="mcp_opt_in_android_description">AndCode inclut le serveur MCP optionnel and-code-android permettant aux agents de lire les infos de l\'appareil, le presse-papiers, lancer des apps et (si vous accordez aussi les autorisations système) automatiser l\'interface, les notifications ou ADB sans fil. Désactivé par défaut, modifiable à tout moment dans les Paramètres.</string>
     <string name="android_apk_install_title">Autoriser l\'installation d\'APK</string>
     <string name="android_apk_install_subtitle">Permet aux agents d\'installer des APK sur cet appareil via le débogage sans fil. Android ne demande aucune confirmation pour ces installations : activez-le seulement quand vous en avez besoin. Désactivé par défaut.</string>
+    <string name="android_agent_display_title">Exécuter les applis de l\'agent en arrière-plan</string>
+    <string name="android_agent_display_subtitle">Les applis que l\'agent ouvre s\'exécutent sur un écran invisible, ce qui vous permet de continuer à utiliser votre écran. Nécessite le débogage sans fil et Android 11 ou version ultérieure. Désactivé par défaut.</string>
+    <string name="android_agent_display_needs_control">Activez d\'abord le contrôle de l\'appareil Android.</string>
+    <string name="android_agent_display_needs_android_11">Nécessite Android 11 ou version ultérieure.</string>
+    <string name="android_agent_display_needs_adb">Connectez d\'abord le débogage sans fil.</string>
+    <string name="android_agent_display_status_running">En cours (écran %1$d)</string>
+    <string name="android_agent_display_status_starting">Démarrage…</string>
+    <string name="android_agent_display_status_lost">Arrêté : %1$s</string>
     <string name="interrupted_run_title">Une exécution a été interrompue</string>
     <string name="interrupted_run_body">Android a fermé AndCode pendant une exécution, qui s\'est donc arrêtée. Votre conversation est enregistrée : envoyez \"continue\" dans cette discussion pour reprendre au dernier point enregistré.</string>
     <string name="interrupted_run_reason_low_memory">Raison : l\'appareil manquait de mémoire.</string>

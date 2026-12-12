@@ -14,9 +14,12 @@ import com.yugahashimoto.andcode.core.diagnostics.diagnoseStall
 import com.yugahashimoto.andcode.core.diagnostics.inspectRun
 import com.yugahashimoto.andcode.core.diagnostics.provesRunProgress
 import com.yugahashimoto.andcode.core.util.safeMessage
+import com.yugahashimoto.andcode.feature.chat.ChatErrorKind
+import com.yugahashimoto.andcode.feature.chat.classifyChatError
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
+import com.yugahashimoto.andcode.runtime.local.AgentMessages
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
@@ -70,6 +73,15 @@ data class RuntimeActivityState(
     val currentSteps: Map<String, String> = emptyMap(),
 )
 
+/** A message an agent sent the user in the middle of its turn ([AgentMessages]). */
+data class AgentMessage(
+    val sessionId: String,
+    val chatTitle: String?,
+    val text: String,
+    val runtimeId: String,
+)
+
+@Suppress("LongParameterList")
 class RuntimeActivityRepository(
     registry: RuntimeRegistry,
     scope: CoroutineScope,
@@ -85,6 +97,7 @@ class RuntimeActivityRepository(
      */
     private val onSessionError: ((String?, String?, String?, String) -> Unit)? = null,
     private val onQuestionAsked: ((QuestionRequest, String?, String) -> Unit)? = null,
+    private val onQuestionResolved: ((String) -> Unit)? = null,
     /**
      * Reports a run that has stopped producing events, with the runtime's answer for why. Also
      * what turns the stall watchdog on: without a listener there is nobody to tell, so the poll
@@ -122,6 +135,7 @@ class RuntimeActivityRepository(
      */
     private val foreground: Flow<Boolean>? = null,
     private val reconnectAfterBackgroundMillis: Long = 10_000L,
+    private val transportResumeDelaysMillis: List<Long> = DEFAULT_TRANSPORT_RESUME_DELAYS_MILLIS,
 ) {
     init {
         require(retryDelayMillis >= 0L)
@@ -129,6 +143,7 @@ class RuntimeActivityRepository(
         require(stallThresholdMillis > 0L)
         require(stallCheckIntervalMillis > 0L)
         require(stallSettleAfterMillis > 0L)
+        require(transportResumeDelaysMillis.all { it >= 0L })
     }
 
     // Unread markers outlive the process: a chat that finished while the app was closed is still
@@ -163,6 +178,22 @@ class RuntimeActivityRepository(
     private val mutableResolvedPermissions = MutableSharedFlow<String>(extraBufferCapacity = 64)
     val resolvedPermissions: SharedFlow<String> = mutableResolvedPermissions.asSharedFlow()
 
+    private val mutableAgentMessages = MutableSharedFlow<AgentMessage>(extraBufferCapacity = 16)
+
+    /**
+     * Messages agents send the user mid-turn ([AgentMessages]), once per call and for top-level
+     * chats only: a subagent's message stays in its own transcript. The chat shows each one from
+     * its own event stream; this is for telling the user while they are away.
+     */
+    val agentMessages: SharedFlow<AgentMessage> = mutableAgentMessages.asSharedFlow()
+
+    /**
+     * Question ids answered outside the chat (from the notification). No runtime sends an event
+     * when a question is answered, so this is how an open chat learns to drop its card.
+     */
+    private val mutableResolvedQuestions = MutableSharedFlow<String>(extraBufferCapacity = 64)
+    val resolvedQuestions: SharedFlow<String> = mutableResolvedQuestions.asSharedFlow()
+
     /**
      * Child session id to the session that spawned it, learned from `session.created` /
      * `session.updated` events and resolved through the runtime API when the stream missed the
@@ -174,6 +205,9 @@ class RuntimeActivityRepository(
      */
     private val parentIds = mutableMapOf<String, String?>()
     private val parentLock = Any()
+
+    /** Tool calls already reported to [agentMessages], so a call's later updates do not report it again. */
+    private val reportedAgentMessageIds = LinkedHashSet<String>()
 
     /**
      * Sessions the runtime itself reported as no longer running. Subagent events must not
@@ -219,6 +253,22 @@ class RuntimeActivityRepository(
      */
     private val wedgedSessionIds = mutableSetOf<String>()
     private val activityLock = Any()
+
+    /**
+     * Resumes turns whose provider stream dropped mid-answer - the drops take every session
+     * sharing the device's network path at once, so this lives here rather than in whichever
+     * chat happens to be open. See [TransportResumeScheduler].
+     */
+    private val transportResumeScheduler =
+        TransportResumeScheduler(
+            scope = scope,
+            delaysMillis = transportResumeDelaysMillis,
+            isActive = { sessionId -> sessionId in mutableState.value.activeSessionIds },
+            onGaveUp = { target, sessionId, failure ->
+                if (!failure.alreadyLogged) appendLog(messages.eventError, failure.message, sessionId)
+                onSessionError?.invoke(sessionId, failure.message, failure.name, target.id)
+            },
+        )
 
     init {
         scope.launch {
@@ -536,6 +586,10 @@ class RuntimeActivityRepository(
         onPermissionResolved?.invoke(permissionId)
     }
 
+    fun resolveQuestion(questionId: String) {
+        mutableResolvedQuestions.tryEmit(questionId)
+    }
+
     fun markSessionRead(sessionId: String) {
         mutableState.update { current ->
             current.copy(completedSessionIds = current.completedSessionIds - sessionId)
@@ -631,6 +685,7 @@ class RuntimeActivityRepository(
                                     if (step != null) current.currentSteps + (sessionId to step) else current.currentSteps - sessionId,
                             )
                         }
+                        reportAgentMessage(target, sessionId, event.part)
                     }
                     "reasoning" -> appendLog(messages.eventReasoning, null, sessionId)
                 }
@@ -649,27 +704,7 @@ class RuntimeActivityRepository(
                     target.id,
                 )
             }
-            is OpenCodeEvent.SessionIdle -> {
-                markRuntimeIdle(event.sessionId)
-                var muted = false
-                mutableState.update { current ->
-                    muted = event.sessionId in current.mutedSessionIds
-                    current.copy(
-                        activeSessionIds = current.activeSessionIds - event.sessionId,
-                        completedSessionIds = current.completedSessionIds + event.sessionId,
-                        settledSessionIds = current.settledSessionIds + event.sessionId,
-                        mutedSessionIds = current.mutedSessionIds - event.sessionId,
-                        currentSteps = current.currentSteps - event.sessionId,
-                    )
-                }
-                appendLog(messages.eventCompleted, null, event.sessionId)
-                if (muted) return
-                parentResolutionOf(target, event.sessionId).onSuccess { parentId ->
-                    if (parentId == null) {
-                        onSessionIdle?.invoke(event.sessionId, sessionTitle(target, event.sessionId), target.id)
-                    }
-                }
-            }
+            is OpenCodeEvent.SessionIdle -> handleSessionIdle(target, event.sessionId)
             is OpenCodeEvent.MessageUpdated -> activateSession(target, event.info.sessionId)
             is OpenCodeEvent.PermissionReplied -> {
                 mutableState.update { current ->
@@ -678,61 +713,8 @@ class RuntimeActivityRepository(
                 mutableResolvedPermissions.tryEmit(event.requestId)
                 onPermissionResolved?.invoke(event.requestId)
             }
-            is OpenCodeEvent.SessionStatusChanged -> {
-                if (event.status == "idle") {
-                    markRuntimeIdle(event.sessionId)
-                } else {
-                    markRuntimeRunning(event.sessionId)
-                }
-                mutableState.update { current ->
-                    current.copy(
-                        activeSessionIds =
-                            if (event.status == "idle") {
-                                current.activeSessionIds - event.sessionId
-                            } else {
-                                current.activeSessionIds + event.sessionId
-                            },
-                        currentSteps = if (event.status == "idle") current.currentSteps - event.sessionId else current.currentSteps,
-                        completedSessionIds =
-                            if (event.status == "idle") {
-                                current.completedSessionIds + event.sessionId
-                            } else if (event.sessionId in current.completedSessionIds) {
-                                current.completedSessionIds - event.sessionId
-                            } else {
-                                current.completedSessionIds
-                            },
-                        settledSessionIds =
-                            if (event.status == "idle") {
-                                current.settledSessionIds + event.sessionId
-                            } else {
-                                current.settledSessionIds - event.sessionId
-                            },
-                        mutedSessionIds = current.mutedSessionIds - event.sessionId,
-                    )
-                }
-                if (event.status != "idle") {
-                    activateAncestors(target, event.sessionId)
-                }
-            }
-            is OpenCodeEvent.SessionError -> {
-                event.sessionId?.let { sessionId ->
-                    markRuntimeIdle(sessionId)
-                    mutableState.update { current ->
-                        current.copy(
-                            activeSessionIds = current.activeSessionIds - sessionId,
-                            currentSteps = current.currentSteps - sessionId,
-                            settledSessionIds = current.settledSessionIds + sessionId,
-                            mutedSessionIds = current.mutedSessionIds + sessionId,
-                        )
-                    }
-                }
-                // Stopping a run on purpose is a decision, not a failure: reporting it as an error
-                // left a red card up forever and notified the user of every stop. The abort paths
-                // settle their own state; there is nothing to log or notify here.
-                if (event.isAbort) return
-                appendLog(messages.eventError, event.message, event.sessionId)
-                onSessionError?.invoke(event.sessionId, event.message, event.name, target.id)
-            }
+            is OpenCodeEvent.SessionStatusChanged -> handleSessionStatusChanged(target, event)
+            is OpenCodeEvent.SessionError -> handleSessionError(target, event)
             is OpenCodeEvent.QuestionAsked -> {
                 activateSession(target, event.request.sessionId, force = true)
                 appendLog(messages.eventQuestion, event.request.questions.firstOrNull()?.question, event.request.sessionId)
@@ -744,6 +726,9 @@ class RuntimeActivityRepository(
             }
             // Compacting or a model switch happens inside a run, like streamed output.
             is OpenCodeEvent.RunActivityChanged -> activateSession(target, event.sessionId)
+            is OpenCodeEvent.QuestionReplied -> {
+                onQuestionResolved?.invoke(event.requestId)
+            }
             is OpenCodeEvent.Unknown -> appendLog(messages.eventUnknown, event.type)
         }
     }
@@ -811,6 +796,156 @@ class RuntimeActivityRepository(
                 true
             }
         if (restored) activateAncestors(target, sessionId)
+    }
+
+    /**
+     * Applies a runtime-reported status change: settles the session on idle, resurrects it
+     * (and its ancestors, which may be blocked on it) on busy/retry.
+     */
+    private suspend fun handleSessionStatusChanged(
+        target: RuntimeTarget,
+        event: OpenCodeEvent.SessionStatusChanged,
+    ) {
+        if (event.status == "idle") {
+            markRuntimeIdle(event.sessionId)
+        } else {
+            markRuntimeRunning(event.sessionId)
+        }
+        mutableState.update { current ->
+            current.copy(
+                activeSessionIds =
+                    if (event.status == "idle") {
+                        current.activeSessionIds - event.sessionId
+                    } else {
+                        current.activeSessionIds + event.sessionId
+                    },
+                currentSteps = if (event.status == "idle") current.currentSteps - event.sessionId else current.currentSteps,
+                completedSessionIds =
+                    if (event.status == "idle") {
+                        current.completedSessionIds + event.sessionId
+                    } else if (event.sessionId in current.completedSessionIds) {
+                        current.completedSessionIds - event.sessionId
+                    } else {
+                        current.completedSessionIds
+                    },
+                settledSessionIds =
+                    if (event.status == "idle") {
+                        current.settledSessionIds + event.sessionId
+                    } else {
+                        current.settledSessionIds - event.sessionId
+                    },
+                mutedSessionIds = current.mutedSessionIds - event.sessionId,
+            )
+        }
+        if (event.status != "idle") {
+            activateAncestors(target, event.sessionId)
+        }
+    }
+
+    /**
+     * Settles a session the runtime reported failed, resuming its turn instead when the
+     * failure is a dropped provider stream.
+     */
+    private fun handleSessionError(
+        target: RuntimeTarget,
+        event: OpenCodeEvent.SessionError,
+    ) {
+        event.sessionId?.let { sessionId ->
+            markRuntimeIdle(sessionId)
+            mutableState.update { current ->
+                current.copy(
+                    activeSessionIds = current.activeSessionIds - sessionId,
+                    currentSteps = current.currentSteps - sessionId,
+                    settledSessionIds = current.settledSessionIds + sessionId,
+                    mutedSessionIds = current.mutedSessionIds + sessionId,
+                )
+            }
+        }
+        // Stopping a run on purpose is a decision, not a failure: reporting it as an error
+        // left a red card up forever and notified the user of every stop. The abort paths
+        // settle their own state; there is nothing to log or notify here.
+        if (event.isAbort) return
+        appendLog(messages.eventError, event.message, event.sessionId)
+        // A dropped provider stream (ECONNRESET while reading the response) is transient
+        // by nature: the runtime, the model and the task are all fine, only the socket
+        // died - and it dies for every session sharing the device's network path at the
+        // same instant. Resuming the turn is worth more than notifying about it, so the
+        // failure notification is skipped for exactly the failures the resume covers;
+        // the transcript keeps the error card and the activity log keeps the entry either
+        // way. Anything else - including a streak whose resumes are exhausted - keeps
+        // its notification. Skipping the notification also skips the crash/analytics
+        // recording behind it, which is intended: a drop that resumed is not a failure,
+        // and an exhausted streak reports on the failure that finally surfaces.
+        val sessionId = event.sessionId
+        if (sessionId != null &&
+            classifyChatError(event.message) == ChatErrorKind.TRANSIENT_CONNECTION &&
+            transportResumeScheduler.canResume(sessionId)
+        ) {
+            transportResumeScheduler.schedule(
+                target,
+                sessionId,
+                ResumeFailure(message = event.message, name = event.name, alreadyLogged = true),
+            )
+        } else {
+            onSessionError?.invoke(event.sessionId, event.message, event.name, target.id)
+        }
+    }
+
+    /**
+     * Settles a session the runtime reported idle, resuming its turn instead when the idle
+     * turns out to be a dropped provider stream.
+     *
+     * A turn that ended that way looks exactly like this idle: the error is persisted on the
+     * message rather than announced, so the idle is the only event some runtimes reliably send
+     * for it. Resume it instead of announcing a completion that never happened; the scheduler
+     * dedupes against the session error's own schedule when both signals arrive. A streak
+     * whose resumes are exhausted surfaces as the failure it is instead - silently swallowing
+     * it here would leave the turn dead with neither a resume nor a report. Asking for the
+     * plan is also what ends the streak when the transcript settled cleanly, so a later drop
+     * resumes at the first backoff again.
+     */
+    private suspend fun handleSessionIdle(
+        target: RuntimeTarget,
+        sessionId: String,
+    ) {
+        markRuntimeIdle(sessionId)
+        var muted = false
+        mutableState.update { current ->
+            muted = sessionId in current.mutedSessionIds
+            current.copy(
+                activeSessionIds = current.activeSessionIds - sessionId,
+                completedSessionIds = current.completedSessionIds + sessionId,
+                settledSessionIds = current.settledSessionIds + sessionId,
+                mutedSessionIds = current.mutedSessionIds - sessionId,
+                currentSteps = current.currentSteps - sessionId,
+            )
+        }
+        val resume = transportResumeScheduler.resumePlan(target, sessionId)
+        if (resume != null && transportResumeScheduler.canResume(sessionId)) {
+            transportResumeScheduler.schedule(
+                target,
+                sessionId,
+                ResumeFailure(message = resume.errorMessage, name = resume.errorName),
+            )
+            return
+        }
+        if (resume != null) {
+            // Muted means the session error for this same death already ran: it reported the
+            // exhausted streak (or scheduled its last resume), so reporting again here would
+            // double the log entry and the crash record.
+            if (!muted) {
+                appendLog(messages.eventError, resume.errorMessage, sessionId)
+                onSessionError?.invoke(sessionId, resume.errorMessage, resume.errorName, target.id)
+            }
+            return
+        }
+        appendLog(messages.eventCompleted, null, sessionId)
+        if (muted) return
+        parentResolutionOf(target, sessionId).onSuccess { parentId ->
+            if (parentId == null) {
+                onSessionIdle?.invoke(sessionId, sessionTitle(target, sessionId), target.id)
+            }
+        }
     }
 
     /**
@@ -923,6 +1058,31 @@ class RuntimeActivityRepository(
 
     private fun isRuntimeIdle(sessionId: String): Boolean = synchronized(parentLock) { sessionId in runtimeIdleSessionIds }
 
+    /**
+     * Reports [part] to [agentMessages] when it is the agent's mid-turn message to the user, the
+     * first time one of its updates carries the message. A call that failed reached nobody.
+     */
+    private suspend fun reportAgentMessage(
+        target: RuntimeTarget,
+        sessionId: String,
+        part: OpenCodePart,
+    ) {
+        val message = agentMessage(part) ?: return
+        val callId = part.id ?: part.callID ?: return
+        val first =
+            synchronized(parentLock) {
+                reportedAgentMessageIds.add(callId).also {
+                    if (reportedAgentMessageIds.size > MAX_REPORTED_AGENT_MESSAGES) {
+                        reportedAgentMessageIds.remove(reportedAgentMessageIds.first())
+                    }
+                }
+            }
+        if (!first) return
+        parentResolutionOf(target, sessionId).onSuccess { parentId ->
+            if (parentId == null) mutableAgentMessages.tryEmit(AgentMessage(sessionId, sessionTitle(target, sessionId), message, target.id))
+        }
+    }
+
     private suspend fun sessionTitle(
         target: RuntimeTarget,
         sessionId: String,
@@ -946,6 +1106,7 @@ class RuntimeActivityRepository(
 
     companion object {
         private const val MAX_LOGS = 100
+        private const val MAX_REPORTED_AGENT_MESSAGES = 256
 
         /** How long a reconnect waits for the runtime to say what is running before going on without. */
         private const val BUSY_SESSIONS_TIMEOUT_MILLIS = 5_000L
@@ -964,4 +1125,15 @@ internal fun toolStep(part: OpenCodePart): String? {
     if (status == "completed" || status == "error") return null
     val title = (state["title"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotBlank)
     return if (title == null || title == tool) tool else "$tool · $title"
+}
+
+/**
+ * The agent's mid-turn message to the user in [part] ([AgentMessages]), or null for any other part,
+ * for a call whose message has not arrived yet, and for one that failed.
+ */
+internal fun agentMessage(part: OpenCodePart): String? {
+    val state = part.state.orEmpty()
+    val status = (state["status"] as? JsonPrimitive)?.contentOrNull
+    if (status == "error") return null
+    return AgentMessages.messageText(part.tool, state["input"])
 }

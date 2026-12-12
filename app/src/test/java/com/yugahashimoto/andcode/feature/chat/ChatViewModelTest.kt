@@ -8,6 +8,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeCommand
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeHealth
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
+import com.yugahashimoto.andcode.core.api.OpenCodeMessageError
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
 import com.yugahashimoto.andcode.core.api.OpenCodeModel
 import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
@@ -1024,6 +1025,70 @@ class ChatViewModelTest {
             assertTrue(viewModel.uiState.value.messages.any { it.parts.any { part -> part is ChatPart.Tool } })
         }
 
+    /**
+     * OpenCode persists a provider stream that dropped mid-answer as `info.error` on the assistant
+     * message, often without `time.completed`. The fallback poll is the only thing that sees that
+     * turn, so unless it treats the error as the end of the run, the transcript shows the red
+     * "session failed" card while the composer stays on the stop button for the full two-minute
+     * poll timeout.
+     */
+    @Test
+    fun `a provider error persisted on the reply ends the turn before the poll timeout`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.sendMessage("Hello")
+            runCurrent()
+
+            backend.historyMessages =
+                listOf(
+                    OpenCodeMessage(
+                        info =
+                            OpenCodeMessageInfo(
+                                id = "m-assistant",
+                                sessionId = "s1",
+                                role = "assistant",
+                                time = OpenCodeTime(created = 2L),
+                                error =
+                                    OpenCodeMessageError(
+                                        name = "UnknownError",
+                                        data =
+                                            mapOf(
+                                                "message" to
+                                                    JsonPrimitive(
+                                                        "Connection lost while reading the response: " +
+                                                            "ECONNRESET: The socket connection was closed unexpectedly.",
+                                                    ),
+                                            ),
+                                    ),
+                            ),
+                        parts =
+                            listOf(
+                                OpenCodePart(
+                                    id = "p1",
+                                    sessionId = "s1",
+                                    messageId = "m-assistant",
+                                    type = "text",
+                                    text = "half an answer",
+                                ),
+                            ),
+                    ),
+                )
+
+            // A single fallback poll is enough; the two-minute timeout must not be what frees it.
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS + 1L)
+            runCurrent()
+
+            assertFalse(viewModel.uiState.value.isRunning)
+            assertFalse(viewModel.uiState.value.isThinking)
+            assertTrue(
+                viewModel.uiState.value.messages.any { message ->
+                    message.parts.any { part -> part is ChatPart.Error }
+                },
+            )
+        }
+
     @Test
     fun `multiple streamed text parts are combined into one assistant message`() =
         runTest(dispatcher) {
@@ -1189,7 +1254,7 @@ class ChatViewModelTest {
                     ),
             )
 
-        val reasoning = part.toChatPart("m1") as ChatPart.Reasoning
+        val reasoning = (part.toChatPart("m1") ?: error("null assertion message")) as ChatPart.Reasoning
         assertEquals("Deep thought", reasoning.text)
     }
 
@@ -1205,7 +1270,7 @@ class ChatViewModelTest {
                 state = mapOf("text" to JsonPrimitive("State fallback")),
             )
 
-        val reasoning = part.toChatPart("m1") as ChatPart.Reasoning
+        val reasoning = (part.toChatPart("m1") ?: error("null assertion message")) as ChatPart.Reasoning
         assertEquals("Top level", reasoning.text)
     }
 
@@ -3921,6 +3986,169 @@ class ChatViewModelTest {
             assertEquals("high", viewModel.uiState.value.selectedVariant)
         }
 
+    /** A catalogue whose models offer [levels] as their thinking variants. */
+    private fun catalogueOffering(
+        runtimeId: String,
+        vararg models: Pair<Pair<String, String>, List<String>>,
+    ): RuntimeModelCatalogue {
+        val byProvider = models.groupBy({ it.first.first }, { it.first.second to it.second })
+        return RuntimeModelCatalogue(
+            runtimeId = runtimeId,
+            providers =
+                ProviderCatalog(
+                    all =
+                        byProvider.map { (providerId, entries) ->
+                            OpenCodeProvider(
+                                providerId,
+                                models =
+                                    entries.associate { (modelId, levels) ->
+                                        modelId to OpenCodeModel(modelId, variants = levels.associateWith { JsonPrimitive(true) })
+                                    },
+                            )
+                        },
+                    connected = byProvider.keys.toList(),
+                ),
+            isRefreshing = false,
+        )
+    }
+
+    @Test
+    fun `switching back to a model brings back the thinking level picked for it`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val catalogue =
+                catalogueOffering(
+                    backend.id,
+                    ("claude-code" to "sonnet") to listOf("low", "high"),
+                    ("claude-code" to "opus") to listOf("low", "medium", "max"),
+                )
+            val viewModel = ChatViewModel(backend, runtimeCatalogue = { catalogue })
+            advanceUntilIdle()
+
+            viewModel.selectConfiguration("claude-code", "sonnet", agentId = null)
+            viewModel.selectVariant("high")
+            viewModel.selectConfiguration("claude-code", "opus", agentId = null)
+            assertNull(viewModel.uiState.value.selectedVariant)
+            viewModel.selectVariant("max")
+
+            viewModel.selectConfiguration("claude-code", "sonnet", agentId = null)
+            assertEquals("high", viewModel.uiState.value.selectedVariant)
+            viewModel.selectConfiguration("claude-code", "opus", agentId = null)
+            assertEquals("max", viewModel.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `a thinking level is saved per model and Default forgets it`() =
+        runTest(dispatcher) {
+            val saved = mutableListOf<Triple<String, String, String?>>()
+            val viewModel =
+                ChatViewModel(
+                    FakeBackend(),
+                    onThinkingLevelChanged = { providerId, modelId, level -> saved += Triple(providerId, modelId, level) },
+                )
+            advanceUntilIdle()
+
+            viewModel.selectConfiguration("openai", "gpt-6-astra", agentId = null)
+            viewModel.selectVariant("xhigh")
+            viewModel.selectVariant("xhigh")
+            viewModel.selectVariant(null)
+
+            assertEquals(
+                listOf(Triple("openai", "gpt-6-astra", "xhigh"), Triple("openai", "gpt-6-astra", null)),
+                saved,
+            )
+        }
+
+    @Test
+    fun `a model turned back to Default stays at Default when picked again`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val catalogue =
+                catalogueOffering(
+                    backend.id,
+                    ("claude-code" to "sonnet") to listOf("high"),
+                    ("claude-code" to "opus") to listOf("high"),
+                )
+            val viewModel = ChatViewModel(backend, runtimeCatalogue = { catalogue })
+            advanceUntilIdle()
+
+            viewModel.selectConfiguration("claude-code", "sonnet", agentId = null)
+            viewModel.selectVariant("high")
+            viewModel.selectVariant(null)
+            viewModel.selectConfiguration("claude-code", "opus", agentId = null)
+            viewModel.selectConfiguration("claude-code", "sonnet", agentId = null)
+
+            assertNull(viewModel.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `a remembered level the model no longer offers is not sent`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val catalogue = catalogueOffering(backend.id, ("antigravity" to "gemini-3.6-flash") to listOf("low", "medium"))
+            val viewModel =
+                ChatViewModel(
+                    backend,
+                    runtimeCatalogue = { catalogue },
+                    initialThinkingLevels = mapOf("antigravity/gemini-3.6-flash" to "high"),
+                )
+            advanceUntilIdle()
+
+            viewModel.selectConfiguration("antigravity", "gemini-3.6-flash", agentId = null)
+
+            assertNull(viewModel.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `a saved level comes back once the catalogue confirms the model offers it`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            var catalogue: RuntimeModelCatalogue? = null
+            val viewModel =
+                ChatViewModel(
+                    backend,
+                    runtimeCatalogue = { catalogue },
+                    initialThinkingLevels = mapOf("openai/gpt-6-astra" to "high"),
+                )
+            advanceUntilIdle()
+
+            viewModel.selectConfiguration("openai", "gpt-6-astra", agentId = null)
+            assertNull(viewModel.uiState.value.selectedVariant)
+
+            catalogue = catalogueOffering(backend.id, ("openai" to "gpt-6-astra") to listOf("low", "high"))
+            viewModel.revalidateModelSelection()
+
+            assertEquals("high", viewModel.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `opening a chat on another model swaps in that model's level`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.historyMessages = historyWithModel("claude-code", "opus")
+            val catalogue =
+                catalogueOffering(
+                    backend.id,
+                    ("claude-code" to "sonnet") to listOf("low", "high"),
+                    ("claude-code" to "opus") to listOf("low", "max"),
+                )
+            val viewModel =
+                ChatViewModel(
+                    backend,
+                    runtimeCatalogue = { catalogue },
+                    initialThinkingLevels = mapOf("claude-code/opus" to "max"),
+                )
+            advanceUntilIdle()
+            viewModel.selectConfiguration("claude-code", "sonnet", agentId = null)
+            viewModel.selectVariant("high")
+
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+
+            assertEquals("opus", viewModel.uiState.value.selectedModelId)
+            assertEquals("max", viewModel.uiState.value.selectedVariant)
+        }
+
     @Test
     fun `a model with a fast tier shows fast mode off when the user has no choice`() =
         runTest(dispatcher) {
@@ -4184,6 +4412,149 @@ class ChatViewModelTest {
             val request = backend.sentPrompts.single().second
             assertEquals(listOf("photo.png"), request.attachments.map { it.filename })
             assertEquals("look", request.text)
+        }
+
+    @Test
+    fun `an image copied to the workspace is sent inline and referenced by path`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val viewModel =
+                ChatViewModel(backend, workspaceAttachmentNoteTemplate = "[file: %s]")
+            advanceUntilIdle()
+            viewModel.addAttachment(
+                PromptAttachment(
+                    filename = "photo.png",
+                    mime = "image/png",
+                    url = "data:image/png;base64,AAAA",
+                    workspacePath = "/workspace/proj/.andcode-attachments/photo.png",
+                ),
+            )
+
+            viewModel.sendMessage("clean this up")
+            advanceUntilIdle()
+
+            val request = backend.sentPrompts.single().second
+            assertEquals(listOf("photo.png"), request.attachments.map { it.filename })
+            assertNull(request.attachments.single().workspacePath)
+            assertEquals(
+                "clean this up\n\n[file: /workspace/proj/.andcode-attachments/photo.png]",
+                request.text,
+            )
+        }
+
+    @Test
+    fun `a pdf the selected model cannot read goes only by its workspace path`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val textAndImage =
+                buildJsonObject {
+                    put(
+                        "input",
+                        buildJsonObject {
+                            put("text", JsonPrimitive(true))
+                            put("image", JsonPrimitive(true))
+                            put("pdf", JsonPrimitive(false))
+                        },
+                    )
+                }
+            val catalogue =
+                RuntimeModelCatalogue(
+                    runtimeId = backend.id,
+                    providers =
+                        ProviderCatalog(
+                            all =
+                                listOf(
+                                    OpenCodeProvider(
+                                        "p",
+                                        models = mapOf("m" to OpenCodeModel("m", capabilities = textAndImage)),
+                                    ),
+                                ),
+                        ),
+                    isRefreshing = false,
+                )
+            val viewModel =
+                ChatViewModel(backend, runtimeCatalogue = { catalogue }, workspaceAttachmentNoteTemplate = "[file: %s]")
+            advanceUntilIdle()
+            viewModel.selectConfiguration("p", "m", null)
+            viewModel.addAttachment(
+                PromptAttachment(
+                    filename = "spec.pdf",
+                    mime = "application/pdf",
+                    url = "data:application/pdf;base64,AAAA",
+                    workspacePath = "/workspace/proj/.andcode-attachments/spec.pdf",
+                ),
+            )
+            viewModel.addAttachment(
+                PromptAttachment(
+                    filename = "photo.png",
+                    mime = "image/png",
+                    url = "data:image/png;base64,AAAA",
+                    workspacePath = "/workspace/proj/.andcode-attachments/photo.png",
+                ),
+            )
+
+            viewModel.sendMessage("summarise")
+            advanceUntilIdle()
+
+            val request = backend.sentPrompts.single().second
+            assertEquals(listOf("photo.png"), request.attachments.map { it.filename })
+            assertEquals(
+                "summarise\n\n[file: /workspace/proj/.andcode-attachments/spec.pdf]\n" +
+                    "[file: /workspace/proj/.andcode-attachments/photo.png]",
+                request.text,
+            )
+        }
+
+    @Test
+    fun `a queued pdf falls back to its workspace path when the model changes before it is sent`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(forcesQueue = true))
+
+            fun pdfInput(accepted: Boolean) = buildJsonObject { put("input", buildJsonObject { put("pdf", JsonPrimitive(accepted)) }) }
+            val catalogue =
+                RuntimeModelCatalogue(
+                    runtimeId = backend.id,
+                    providers =
+                        ProviderCatalog(
+                            all =
+                                listOf(
+                                    OpenCodeProvider(
+                                        "p",
+                                        models =
+                                            mapOf(
+                                                "reads-pdf" to OpenCodeModel("reads-pdf", capabilities = pdfInput(true)),
+                                                "no-pdf" to OpenCodeModel("no-pdf", capabilities = pdfInput(false)),
+                                            ),
+                                    ),
+                                ),
+                        ),
+                    isRefreshing = false,
+                )
+            val viewModel =
+                ChatViewModel(backend, runtimeCatalogue = { catalogue }, workspaceAttachmentNoteTemplate = "[file: %s]")
+            advanceUntilIdle()
+            viewModel.selectConfiguration("p", "reads-pdf", null)
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+            viewModel.addAttachment(
+                PromptAttachment(
+                    filename = "spec.pdf",
+                    mime = "application/pdf",
+                    url = "data:application/pdf;base64,AAAA",
+                    workspacePath = "/workspace/proj/.andcode-attachments/spec.pdf",
+                ),
+            )
+            viewModel.sendMessage("summarise")
+            advanceUntilIdle()
+            viewModel.selectConfiguration("p", "no-pdf", null)
+
+            backend.events.tryEmit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+
+            val request = backend.sentPrompts.last().second
+            assertEquals("no-pdf", request.modelId)
+            assertTrue(request.attachments.isEmpty())
+            assertEquals("summarise\n\n[file: /workspace/proj/.andcode-attachments/spec.pdf]", request.text)
         }
 
     @Test

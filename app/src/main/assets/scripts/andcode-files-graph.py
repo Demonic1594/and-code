@@ -1,0 +1,1625 @@
+"""Call graph and impact tools for the and-code-files MCP server (stdlib only).
+
+Loaded by ``andcode-files-mcp.py`` from the same folder. It adds:
+
+- ``files_impact``: what calls a function, method or class, level by level up
+  to a depth ("what breaks if I change this"), with the tests that reach it.
+- ``files_callees``: what a function calls, resolved to project definitions.
+- ``files_change_impact``: the functions changed or removed in the git working
+  tree (or since a ref) and everything that calls them, with the tests to run.
+- ``files_call_path``: how one function reaches another through calls.
+
+Built for a phone, where a long first index and a background watcher are both
+costly (Android stops background processes):
+
+- Nothing is indexed up front. Each depth level is one ripgrep pass over every
+  name still to look up, and each hit is placed in the function around it, so
+  the cost follows the size of the answer, not the size of the project.
+- What a file defines, imports and declares is kept per file, keyed by its
+  modification time and size, in memory and in ``~/.cache/andcode/graph``
+  (SQLite), never in the project. An edit is seen on the next call.
+- Every edge is labelled exact, likely or possible from evidence in the
+  caller's file: same file or class, imports, package, a receiver whose type
+  is declared, and whether the name has a single definition. Same-named code
+  in another language, or in a package the caller cannot see, is dropped.
+- Replies stay within a character budget.
+
+Without full type resolution, calls through interfaces, overloads and dynamic
+dispatch come back as likely or possible rather than exact.
+"""
+
+import bisect
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+MODEL_VERSION = 3
+LEVELS = {"possible": 1, "likely": 2, "exact": 3}
+LEVEL_NAMES = {value: key for key, value in LEVELS.items()}
+DEFAULT_GRAPH_CHARS = 8000
+# Names used more often than this are not traced further: following `get` or `run` drowns the answer.
+MAX_HITS_TO_EXPAND = 400
+MAX_EXPAND_PER_LEVEL = 40
+CACHE_ENV = "ANDCODE_GRAPH_CACHE"
+CACHE_PRUNE_DAYS = 30
+
+FAMILY = {"kotlin": "jvm", "java": "jvm", "scala": "jvm", "javascript": "js", "typescript": "js", "c": "c", "cpp": "c"}
+C_LIKE = {"kotlin", "java", "javascript", "typescript", "go", "rust", "swift", "c", "cpp", "csharp", "dart", "scala", "php"}
+CHAR_QUOTE = {"kotlin", "java", "rust", "c", "cpp", "csharp", "go", "scala"}
+TRAILING_LAMBDA = {"kotlin", "swift", "scala", "groovy"}
+CLASS_KINDS = {"class", "interface", "object", "struct", "enum", "trait", "record", "type", "typealias", "protocol", "union"}
+
+KEYWORDS = set(
+    """
+    if else for while do switch when case catch try finally return throw new delete typeof instanceof in is as
+    fun def function func fn class interface object struct enum trait type typealias protocol record module
+    val var let const static public private protected internal override open abstract final sealed data
+    super this self import package from with yield await async sizeof assert elif except lambda not and or
+    print println require init constructor get set where match loop unsafe impl pub use mod go defer select
+    """.split()
+)
+
+TEST_PATH = re.compile(
+    r"(^|/)(tests?|__tests__|spec|specs|androidTest|testFixtures|testDebug|testRelease)/"
+    r"|(^|/)test_[^/]*\.py$|_test\.(py|go)$|(Test|Tests|Spec|IT)\.(kt|kts|java|scala|swift|cs)$"
+    r"|\.(test|spec)\.[cm]?[jt]sx?$"
+)
+
+_RECEIVER = re.compile(r"([\w$]+)\s*(?:\?\.|!!\.|\.|::|->)\s*$")
+_QUALIFIED = re.compile(r"((?:[\w$]+\.)+)\s*$")
+_CHAIN = re.compile(r"[)\]>}]\s*(?:\?\.|!!\.|\.)\s*$")
+# `Report().render(` and `new Report(x).render(`: the receiver is a fresh instance of that class.
+_CTOR_CHAIN = re.compile(r"(?<![\w$.])(?:new\s+)?([A-Z][\w$]*)\s*(?:<[^<>()]*>)?\s*\([^()]*\)\s*(?:\?\.|\.)\s*$")
+_IMPORT_LINE = re.compile(
+    r"^\s*(?:import\b|package\b|from\s+\S+\s+import\b|using\b|#\s*include\b|export\s+(?:\*|\{[^}]*\})\s+from\b|use\b)"
+    r"|\brequire\s*\(\s*['\"]"
+)
+_STRINGS_IN_LINE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`')
+_CALL_AFTER = re.compile(r"\s*(?:<[^<>()=;]*>)?\s*\(")
+_LAMBDA_AFTER = re.compile(r"\s*\{")
+
+
+class _Server:
+    """The live globals of the files server, so a patched helper there is seen here too."""
+
+    def __init__(self, namespace):
+        self.__dict__["_ns"] = namespace
+
+    def __getattr__(self, name):
+        return self._ns[name]
+
+
+S = None  # set by register()
+
+
+# ----------------------------------------------------------------------------- per-file models
+
+
+def _indent(line):
+    return len(line) - len(line.lstrip())
+
+
+_TOKEN_CACHE = {}
+
+
+def _token_regex(lang):
+    regex = _TOKEN_CACHE.get(lang)
+    if regex is not None:
+        return regex
+    parts = []
+    if lang in C_LIKE:
+        parts += [r"/\*[\s\S]*?(?:\*/|\Z)", r"//[^\n]*"]
+    if lang in ("python", "ruby", "shell", "php"):
+        parts.append(r"#[^\n]*")
+    if lang == "python":
+        parts += [r'"""[\s\S]*?(?:"""|\Z)', r"'''[\s\S]*?(?:'''|\Z)"]
+    if lang in ("kotlin", "java", "swift", "scala", "dart"):
+        parts.append(r'"""[\s\S]*?(?:"""|\Z)')
+    parts.append(r'"(?:\\.|[^"\\\n])*"')
+    if lang in CHAR_QUOTE:
+        parts.append(r"'(?:\\.[^'\n]{0,5}|[^'\\\n])'")
+    else:
+        parts.append(r"'(?:\\.|[^'\\\n])*'")
+    if lang in ("javascript", "typescript", "go"):
+        parts.append(r"`(?:\\.|[^`\\])*`")
+    parts.append(r"[{}]")
+    regex = _TOKEN_CACHE[lang] = re.compile("|".join(parts))
+    return regex
+
+
+def _scan(text, lang):
+    """
+    One pass over [text] with a regex for comments, strings and braces. Returns the line ranges that
+    lie wholly inside a comment or string, the brace pairs as {line of `{`: [line of its `}`, ...]},
+    and the text with every comment and string blanked out (same length, newlines kept).
+    """
+    newlines = [m.start() for m in re.finditer("\n", text)]
+
+    def line_of(pos):
+        return bisect.bisect_left(newlines, pos) + 1
+
+    def line_start(number):
+        return newlines[number - 2] + 1 if number > 1 else 0
+
+    def line_end(number):
+        return newlines[number - 1] if number - 1 < len(newlines) else len(text)
+
+    quiet = []
+    pairs = {}
+    stack = []
+    masked = []
+    last = 0
+    for match in _token_regex(lang).finditer(text):
+        token = match.group(0)
+        if token == "{":
+            stack.append(line_of(match.start()))
+            continue
+        if token == "}":
+            if stack:
+                pairs.setdefault(stack.pop(), []).append(line_of(match.start()))
+            continue
+        start, end = match.start(), match.end()
+        masked.append(text[last:start])
+        masked.append(re.sub(r"[^\n]", " ", token))
+        last = end
+        first, final = line_of(start), line_of(max(start, end - 1))
+        low = first if not text[line_start(first) : start].strip() else first + 1
+        high = final if not text[end : line_end(final)].strip() else final - 1
+        if low <= high:
+            if quiet and quiet[-1][1] >= low - 1:
+                quiet[-1][1] = max(quiet[-1][1], high)
+            else:
+                quiet.append([low, high])
+    masked.append(text[last:])
+    return quiet, pairs, "".join(masked)
+
+
+def _assign_ends(symbols, lines, pairs, lang):
+    """Fills each symbol's last line: its brace block in brace languages, else its indented body."""
+    starts = sorted({s["s"] for s in symbols})
+    for symbol in symbols:
+        if symbol.get("e"):
+            continue
+        start = symbol["s"]
+        later = starts[bisect.bisect_right(starts, start) :]
+        bound = later[0] if later else len(lines) + 1
+        end = None
+        if lang in C_LIKE:
+            for number in range(start, min(start + 8, max(bound, start + 1))):
+                if number in pairs:
+                    end = max(pairs[number])
+                    break
+        if end is None:
+            base = _indent(lines[start - 1]) if start - 1 < len(lines) else 0
+            end = start
+            for number in range(start + 1, len(lines) + 1):
+                line = lines[number - 1]
+                if not line.strip():
+                    continue
+                if _indent(line) > base:
+                    end = number
+                else:
+                    break
+        symbol["e"] = max(end, start)
+
+
+_KT_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)", re.MULTILINE)
+_KT_IMPORT = re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+?)(\.\*)?(?:\s+as\s+(\w+))?\s*;?\s*$", re.MULTILINE)
+_GO_PACKAGE = re.compile(r"^package\s+(\w+)", re.MULTILINE)
+_GO_IMPORT_ONE = re.compile(r'^\s*import\s+(?:(\w+|\.)\s+)?"([^"]+)"', re.MULTILINE)
+_GO_IMPORT_BLOCK = re.compile(r"^\s*import\s*\(([^)]*)\)", re.MULTILINE)
+_GO_IMPORT_ITEM = re.compile(r'^\s*(?:(\w+|\.)\s+)?"([^"]+)"', re.MULTILINE)
+_PY_IMPORT = re.compile(r"^[ \t]*import[ \t]+([^\n#]+)", re.MULTILINE)
+_PY_FROM = re.compile(r"^[ \t]*from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n#]+)", re.MULTILINE)
+_JS_IMPORT = re.compile(r"\bimport\s+(?:type\s+)?([\w$*{}\s,]+?)\s+from\s+['\"]([^'\"]+)['\"]")
+_JS_REQUIRE = re.compile(r"\b(?:const|let|var)\s+(\{[^}]*\}|[\w$]+)\s*=\s*require\(\s*['\"]([^'\"]+)['\"]\s*\)")
+
+
+def _imports(text, lang):
+    model = {}
+    family = FAMILY.get(lang, lang)
+    if family == "jvm":
+        package = _KT_PACKAGE.search(text)
+        model["pkg"] = package.group(1) if package else ""
+        model["imp"] = [[m.group(1), m.group(3) or "", bool(m.group(2))] for m in _KT_IMPORT.finditer(text)]
+    elif lang == "go":
+        package = _GO_PACKAGE.search(text)
+        model["pkg"] = package.group(1) if package else ""
+        items = [[m.group(2), m.group(1) or ""] for m in _GO_IMPORT_ONE.finditer(text)]
+        for block in _GO_IMPORT_BLOCK.finditer(text):
+            items += [[m.group(2), m.group(1) or ""] for m in _GO_IMPORT_ITEM.finditer(block.group(1))]
+        model["imp"] = items
+    elif lang == "python":
+        names = {}
+        star = []
+        for match in _PY_IMPORT.finditer(text):
+            for item in match.group(1).split(","):
+                bits = item.split()
+                if not bits:
+                    continue
+                if len(bits) >= 3 and bits[1] == "as":
+                    names[bits[2]] = [bits[0], ""]
+                else:
+                    top = bits[0].split(".")[0]
+                    names[top] = [top, ""]
+        for match in _PY_FROM.finditer(text):
+            module = match.group(1)
+            for item in match.group(2).strip("() \t\n").replace("\n", ",").split(","):
+                bits = item.split()
+                if not bits:
+                    continue
+                if bits[0] == "*":
+                    star.append(module)
+                    continue
+                alias = bits[2] if len(bits) >= 3 and bits[1] == "as" else bits[0]
+                names[alias] = [module, bits[0]]
+        model["py"] = names
+        model["star"] = star
+    elif family == "js":
+        names = {}
+        for match in list(_JS_IMPORT.finditer(text)) + list(_JS_REQUIRE.finditer(text)):
+            clause, spec = match.group(1).strip(), match.group(2)
+            braced = re.search(r"\{([^}]*)\}", clause)
+            if braced:
+                for item in braced.group(1).split(","):
+                    bits = item.replace("type ", "").split()
+                    if bits:
+                        names[bits[2] if len(bits) >= 3 and bits[1] == "as" else bits[0].rstrip(":")] = [spec, bits[0].rstrip(":")]
+                clause = clause.replace(braced.group(0), "")
+            star = re.search(r"\*\s*as\s+([\w$]+)", clause)
+            if star:
+                names[star.group(1)] = [spec, "*"]
+                clause = clause.replace(star.group(0), "")
+            default = re.search(r"[\w$]+", clause)
+            if default:
+                names[default.group(0)] = [spec, "default" if match.re is _JS_IMPORT else "*"]
+        model["js"] = names
+    return model
+
+
+_VAR_PATTERNS = {
+    "jvm": [
+        re.compile(r"\b([a-z_][\w]*)\s*:\s*([A-Z]\w*)"),
+        re.compile(r"\b(?:val|var)\s+([a-z_]\w*)\s*=\s*([A-Z]\w*)\s*[(<{]"),
+        re.compile(r"\b([A-Z]\w*)(?:<[^;()=]*?>)?\s+([a-z_]\w*)\s*[=;,)]"),
+        re.compile(r"\b([a-z_]\w*)\s*=\s*new\s+([A-Z]\w*)"),
+    ],
+    "python": [
+        re.compile(r"\b(self\.[a-z_]\w*|[a-z_]\w*)\s*(?::\s*[\"']?([A-Z]\w*)[^=\n]*)?=\s*([A-Z]\w*)\("),
+        re.compile(r"\b([a-z_]\w*)\s*:\s*[\"']?([A-Z]\w*)"),
+    ],
+    "js": [
+        re.compile(r"\b([a-z_$][\w$]*)\s*\??:\s*([A-Z][\w$]*)"),
+        re.compile(r"\b(?:const|let|var)\s+([a-z_$][\w$]*)\s*(?::\s*[\w$<>]+\s*)?=\s*new\s+([A-Z][\w$]*)"),
+        re.compile(r"\b(this\.[\w$]+)\s*=\s*new\s+([A-Z][\w$]*)"),
+    ],
+    "go": [
+        re.compile(r"\b([a-z_]\w*)\s*:=\s*&?([A-Z]\w*)\s*\{"),
+        re.compile(r"\b([a-z_]\w*)\s*:=\s*(?:\w+\.)?New([A-Z]\w*)\s*\("),
+        re.compile(r"[(,]\s*([a-z_]\w*)\s+\*?(?:\w+\.)?([A-Z]\w*)\s*[,)]"),
+    ],
+}
+
+
+_KOTLIN_LAMBDA_ALIAS = re.compile(r"\b([a-z_]\w*)\s*\??\.\s*(?:let|also|takeIf|takeUnless)\s*\{\s*([a-z_]\w*)\s*->")
+
+
+def _vars(masked, lang):
+    """Variable name -> declared or constructed type, file-wide; '' where declarations disagree."""
+    family = FAMILY.get(lang, lang)
+    found = {}
+    for pattern in _VAR_PATTERNS.get(family, []):
+        for match in pattern.finditer(masked):
+            groups = match.groups()
+            if family == "jvm" and pattern is _VAR_PATTERNS["jvm"][2]:
+                name, kind = groups[1], groups[0]
+            elif family == "python" and len(groups) == 3:
+                name, kind = groups[0], groups[1] or groups[2]
+            else:
+                name, kind = groups[0], groups[1]
+            if not kind:
+                continue
+            if found.get(name, kind) != kind:
+                found[name] = ""
+            else:
+                found[name] = kind
+    if family == "jvm":
+        # Kotlin scope functions: `config?.let { store -> store.remove(...) }` gives store config's type.
+        for match in _KOTLIN_LAMBDA_ALIAS.finditer(masked):
+            kind = found.get(match.group(1))
+            if kind and found.get(match.group(2), kind) == kind:
+                found[match.group(2)] = kind
+    return {k: v for k, v in found.items() if v}
+
+
+# Methods the files server's line patterns skip: class methods in JavaScript/TypeScript, and Java
+# methods without a modifier. Only taken inside a class, and only from the comment-free text.
+_EXTRA_METHODS = {
+    "javascript": re.compile(
+        r"^[ \t]+(?:(?:public|private|protected|static|async|get|set|override|readonly|abstract)[ \t]+)*\*?[ \t]*"
+        r"([A-Za-z_$#][\w$]*)[ \t]*(?:<[^>\n]*>)?[ \t]*\([^;\n]*\)[ \t]*(?::[^={;\n]+)?\{[ \t]*$",
+        re.MULTILINE,
+    ),
+    "java": re.compile(
+        r"^[ \t]+(?:@\w+(?:\([^)\n]*\))?[ \t]+)*([\w<>\[\],.?]+)[ \t]+([a-z_]\w*)[ \t]*\([^;\n]*$",
+        re.MULTILINE,
+    ),
+}
+_EXTRA_METHODS["typescript"] = _EXTRA_METHODS["javascript"]
+
+
+def _extra_methods(masked, lang, syms, lines, pairs):
+    pattern = _EXTRA_METHODS.get(lang)
+    if pattern is None:
+        return
+    taken = {(s["s"], s["n"]) for s in syms}
+    classes = [s for s in syms if s["k"] in CLASS_KINDS]
+    added = []
+    for match in pattern.finditer(masked):
+        name = match.group(match.lastindex)
+        if lang == "java" and match.group(1) in KEYWORDS | {"return", "new", "else", "throw"}:
+            continue
+        if name in KEYWORDS:
+            continue
+        number = masked.count("\n", 0, match.start()) + 1
+        owners = [c for c in classes if c["s"] < number <= c["e"]]
+        if not owners or (number, name) in taken:
+            continue
+        owner = max(owners, key=lambda c: c["s"])
+        scope = f"{owner['sc']}.{owner['n']}" if owner["sc"] else owner["n"]
+        added.append({"n": name, "k": "method", "s": number, "e": None, "sc": scope})
+    if added:
+        _assign_ends(added, lines, pairs, lang)
+        syms.extend(added)
+        syms.sort(key=lambda s: s["s"])
+
+
+_CLASS_HEAD = re.compile(r"\b(?:class|interface|object|struct|trait|enum\s+class|record)\s+([A-Za-z_$][\w$]*)")
+_SUPER_NAME = re.compile(r"(?:[\w$]+\.)*([A-Z][\w$]*)")
+
+
+def _supers(masked, lang):
+    """Class name -> the simple names of the types it extends or implements, read from its header."""
+    family = FAMILY.get(lang, lang)
+    if family not in ("jvm", "python", "js"):
+        return {}
+    found = {}
+    for match in _CLASS_HEAD.finditer(masked):
+        i = j = match.end()
+        stop, depth = min(len(masked), i + 600), 0
+        # Read up to the body; generic parameters and a Kotlin primary constructor can span lines.
+        while j < stop:
+            ch = masked[j]
+            if ch in "(<":
+                depth += 1
+            elif ch == ")" or (ch == ">" and masked[j - 1] != "-"):
+                depth -= 1
+            elif depth <= 0 and ch in "{;=":
+                break
+            elif depth <= 0 and ch == "\n":
+                so_far, rest = masked[i:j].rstrip(), masked[j:stop].lstrip()
+                if not so_far.endswith((",", ":")) and not rest.startswith((":", ",", "extends", "implements")):
+                    break
+            j += 1
+        header = masked[i:j]
+        if family == "python":
+            names = header.strip().lstrip("(").split(")")[0] if header.strip().startswith("(") else ""
+        elif family == "js":
+            names = " ".join(re.findall(r"\b(?:extends|implements)\s+([^{]+)", header))
+        else:
+            k = 0
+            depth = 0
+            while k < len(header):
+                if header[k] in "(<":
+                    depth += 1
+                elif header[k] == ")" or (header[k] == ">" and header[k - 1] != "-"):
+                    depth -= 1
+                elif depth == 0 and header[k] == ":":
+                    break
+                k += 1
+            names = header[k + 1 :] if k < len(header) else ""
+            names += " " + " ".join(re.findall(r"\b(?:extends|implements)\s+([^{]+)", header))
+        names = re.sub(r"<[^<>]*>", "", re.sub(r"<[^<>]*>", "", names))
+        names = re.sub(r"\([^()]*\)", "", names)
+        supers = {m.group(1) for m in _SUPER_NAME.finditer(names)} - {match.group(1)}
+        supers -= {"extends", "implements", "by"}
+        if supers:
+            found.setdefault(match.group(1), []).extend(sorted(supers))
+    return found
+
+
+def _build_model(text, lang, symbols):
+    lines = text.splitlines()
+    quiet, pairs, masked = _scan(text, lang)
+    syms = []
+    for symbol in symbols:
+        syms.append({"n": symbol["name"], "k": symbol["kind"], "s": symbol["line"], "e": symbol.get("end"), "sc": symbol.get("scope") or ""})
+    _assign_ends(syms, lines, pairs, lang)
+    _extra_methods(masked, lang, syms, lines, pairs)
+    model = {"v": MODEL_VERSION, "lang": lang, "syms": syms, "quiet": quiet, "vars": _vars(masked, lang), "sup": _supers(masked, lang)}
+    model.update(_imports(masked if lang not in ("javascript", "typescript", "go") else text, lang))
+    return model
+
+
+class _DiskCache:
+    """Per-file models in SQLite under the runtime's cache folder; any failure just turns it off."""
+
+    def __init__(self):
+        self.db = None
+        setting = os.environ.get(CACHE_ENV, "")
+        if setting.lower() in ("off", "0", "false", "none"):
+            return
+        try:
+            import sqlite3
+
+            folder = Path(setting) if setting else Path.home() / ".cache" / "andcode" / "graph"
+            folder.mkdir(parents=True, exist_ok=True)
+            self.db = sqlite3.connect(str(folder / f"models-v{MODEL_VERSION}.sqlite"), timeout=5)
+            self.db.execute("PRAGMA synchronous=OFF")
+            self.db.execute("CREATE TABLE IF NOT EXISTS models (path TEXT PRIMARY KEY, mtime INTEGER, size INTEGER, used INTEGER, data TEXT)")
+            cutoff = int(time.time()) - CACHE_PRUNE_DAYS * 86400
+            self.db.execute("DELETE FROM models WHERE used < ?", (cutoff,))
+            self.db.commit()
+        except Exception:  # noqa: BLE001 - a cache must never break a tool
+            self.db = None
+
+    def get(self, keys):
+        """{path: (mtime, size, model)} for the paths in [keys] found in the cache."""
+        if self.db is None or not keys:
+            return {}
+        found = {}
+        try:
+            keys = list(keys)
+            for i in range(0, len(keys), 500):
+                chunk = keys[i : i + 500]
+                rows = self.db.execute(f"SELECT path, mtime, size, data FROM models WHERE path IN ({','.join('?' * len(chunk))})", chunk)
+                for path, mtime, size, data in rows:
+                    found[path] = (mtime, size, json.loads(data))
+        except Exception:  # noqa: BLE001
+            return {}
+        return found
+
+    def put(self, rows):
+        if self.db is None or not rows:
+            return
+        now = int(time.time())
+        try:
+            self.db.executemany(
+                "INSERT OR REPLACE INTO models (path, mtime, size, used, data) VALUES (?, ?, ?, ?, ?)",
+                [(path, mtime, size, now, json.dumps(model, separators=(",", ":"))) for path, (mtime, size, model) in rows.items()],
+            )
+            self.db.commit()
+        except Exception:  # noqa: BLE001, S110 - a cache that cannot be written is simply skipped
+            pass
+
+
+_MEMORY = {}
+_DISK = None
+
+
+def _disk():
+    global _DISK
+    if _DISK is None:
+        _DISK = _DiskCache()
+    return _DISK
+
+
+def _language(path):
+    return S.SOURCE_EXTENSIONS.get(Path(path).suffix.lower())
+
+
+def models_for(paths):
+    """{path: model} for the source files in [paths], parsing only what changed since last seen."""
+    result = {}
+    stats = {}
+    for path in paths:
+        key = str(path)
+        if key in result or not _language(key):
+            continue
+        try:
+            st = os.stat(key)
+        except OSError:
+            continue
+        stats[key] = (st.st_mtime_ns, st.st_size)
+        held = _MEMORY.get(key)
+        if held and held[0] == st.st_mtime_ns and held[1] == st.st_size:
+            result[key] = held[2]
+    missing = [key for key in stats if key not in result]
+    for key, (mtime, size, model) in _disk().get(missing).items():
+        if (mtime, size) == stats[key] and model.get("v") == MODEL_VERSION:
+            result[key] = model
+            _MEMORY[key] = (mtime, size, model)
+    fresh = {}
+    for_ctags = {}
+    for key in stats:
+        if key in result:
+            continue
+        lang = _language(key)
+        text = S._read_text(key)
+        if text is None:
+            continue
+        if lang == "python":
+            symbols = S._python_symbols(text)
+        elif lang in S.REGEX_SYMBOLS:
+            symbols = S._regex_symbols(text, lang)
+        else:
+            for_ctags[key] = text
+            continue
+        fresh[key] = _build_model(text, lang, symbols)
+    if for_ctags:
+        tagged = S.symbols_for([Path(key) for key in for_ctags])
+        for key, text in for_ctags.items():
+            fresh[key] = _build_model(text, _language(key), tagged.get(str(Path(key).resolve()), []))
+    rows = {}
+    for key, model in fresh.items():
+        result[key] = model
+        _MEMORY[key] = (stats[key][0], stats[key][1], model)
+        rows[key] = _MEMORY[key]
+    _disk().put(rows)
+    return result
+
+
+def _enclosing(model, line):
+    """The innermost symbol whose lines hold [line], or None at file level."""
+    best = None
+    for symbol in model["syms"]:
+        if symbol["s"] <= line <= symbol["e"] and (best is None or symbol["s"] >= best["s"]):
+            best = symbol
+    return best
+
+
+def _quiet(model, line):
+    for low, high in model["quiet"]:
+        if low <= line <= high:
+            return True
+        if low > line:
+            break
+    return False
+
+
+# ----------------------------------------------------------------------------- search
+
+
+def _source_globs():
+    globs = []
+    for ext in sorted(S.SOURCE_EXTENSIONS):
+        globs += ["-g", f"*{ext}"]
+    return globs
+
+
+def grep_names(root, names):
+    """{path: [(line, text, [(name, column), ...])]} for every whole-word use of [names] under [root]."""
+    names = sorted({n for n in names if n})
+    if not names:
+        return {}
+    hits = {}
+    rg = S._rg()
+    if rg:
+        cmd = [rg, "--json", "-w", "-F", "--no-messages", "--max-columns", "400", "--max-filesize", "1M", *_source_globs()]
+        for name in names:
+            cmd += ["-e", name]
+        result = S._run(cmd + ["--", str(root)], cwd=str(root))
+        if result is not None:
+            code, out, err = result
+            if code not in (0, 1):
+                raise S.ToolError(err.strip() or f"ripgrep exited with {code}")
+            for raw in out.splitlines():
+                if not raw.startswith('{"type":"match"'):
+                    continue
+                try:
+                    data = json.loads(raw)["data"]
+                except (ValueError, KeyError):
+                    continue
+                text = data.get("lines", {}).get("text")
+                path = data.get("path", {}).get("text")
+                if text is None or path is None:
+                    continue
+                text = text.rstrip("\n")
+                encoded = text.encode("utf-8", "replace")
+                found = []
+                for sub in data.get("submatches", []):
+                    word = sub.get("match", {}).get("text")
+                    if word in names:
+                        found.append((word, len(encoded[: sub["start"]].decode("utf-8", "replace"))))
+                if found:
+                    full = str(Path(root, path)) if not os.path.isabs(path) else path
+                    hits.setdefault(full, []).append((data.get("line_number") or 0, text, found))
+            return hits
+    pattern = re.compile(r"(?<![\w$])(" + "|".join(re.escape(n) for n in names) + r")(?![\w$])")
+    for path in S.list_files(root):
+        if not _language(path):
+            continue
+        text = S._read_text(path)
+        if text is None:
+            continue
+        for number, line in enumerate(text.splitlines(), start=1):
+            found = [(m.group(1), m.start()) for m in pattern.finditer(line)]
+            if found:
+                hits.setdefault(str(path), []).append((number, line, found))
+    return hits
+
+
+_DEF_HINTS = {}
+
+
+def hits_names(hits):
+    """The names that matched anywhere in [hits]."""
+    return {name for lines in hits.values() for _, _, found in lines for name, _ in found}
+
+
+def _definition_hint(name):
+    """A loose test for a line that may define [name]; the file's parsed symbols have the last word."""
+    regex = _DEF_HINTS.get(name)
+    if regex is None:
+        n = re.escape(name)
+        regex = _DEF_HINTS[name] = re.compile(
+            r"\b(?:fun|def|function|func|fn|class|interface|object|struct|enum|trait|type|typealias|protocol|record|module|"
+            r"union|impl|extension|actor)\s+(?:\([^)]*\)\s*)?(?:<[^>]*>\s*)?(?:[\w$.<>?,* ]+\.)?" + n + r"\b"
+            r"|^\s*(?:@\S+\s+)*(?:(?:public|private|protected|internal|static|final|abstract|synchronized|native|default|"
+            r"override|open|virtual|inline|extern|const|unsafe|async|readonly|export|get|set)\s+)*"
+            r"(?:(?!return\b|new\b|else\b|throw\b|await\b|yield\b|case\b|delete\b|typeof\b|echo\b|in\b)[\w$<>\[\],.?*&]+\s+)?" + n + r"\s*(?:<[^>]*>)?\s*\("
+            r"|\b" + n + r"\s*[:=]\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|[\w$]+\s*=>)"
+        )
+    return regex
+
+
+def definitions_in(hits, names):
+    """{name: [(path, symbol)]} for the definitions of [names] among the files in [hits]."""
+    candidates = set()
+    for path, lines in hits.items():
+        for _, text, found in lines:
+            if any(_definition_hint(name).search(text) for name, _ in found):
+                candidates.add(path)
+                break
+    defs = {name: [] for name in names}
+    for path, model in models_for(sorted(candidates)).items():
+        for symbol in model["syms"]:
+            if symbol["n"] in defs:
+                defs[symbol["n"]].append((path, symbol))
+    return defs
+
+
+# ----------------------------------------------------------------------------- nodes and evidence
+
+
+class Node:
+    """A function, method or class (or a file's top level, where line is 0) in the graph."""
+
+    __slots__ = ("end", "kind", "lang", "lines", "name", "path", "scope")
+
+    def __init__(self, path, symbol, lang):
+        self.path = path
+        self.lang = lang
+        if symbol is None:
+            self.name, self.scope, self.kind, self.lines, self.end = "", "", "file", (0,), 0
+        else:
+            self.name, self.scope, self.kind = symbol["n"], symbol["sc"], symbol["k"]
+            self.lines, self.end = (symbol["s"],), symbol["e"]
+
+    @property
+    def key(self):
+        return (self.path, self.scope, self.name, self.lines[0] if self.kind == "file" else 0)
+
+    @property
+    def line(self):
+        return self.lines[0]
+
+    @property
+    def label(self):
+        if self.kind == "file":
+            return "(top level)"
+        return f"{self.scope}.{self.name}" if self.scope else self.name
+
+    @property
+    def is_class(self):
+        return self.kind in CLASS_KINDS
+
+    @property
+    def member(self):
+        return bool(self.scope) and not self.is_class
+
+    @property
+    def search_name(self):
+        if self.name in ("__init__", "constructor") and self.scope:
+            return self.scope.split(".")[-1]
+        return self.name
+
+    def contains(self, line):
+        return self.kind != "file" and min(self.lines) <= line <= self.end
+
+
+def _is_test(path, root):
+    return bool(TEST_PATH.search(S._rel(path, root).replace(os.sep, "/")))
+
+
+def _family(lang):
+    return FAMILY.get(lang, lang)
+
+
+def _parts_without_suffix(path, root):
+    rel = Path(S._rel(path, root))
+    parts = list(rel.with_suffix("").parts)
+    if parts and parts[-1] in ("__init__", "index", "mod"):
+        parts.pop()
+    return parts
+
+
+def _py_module_matches(module, caller_path, target_parts, root):
+    dots = len(module) - len(module.lstrip("."))
+    rest = [p for p in module.lstrip(".").split(".") if p]
+    if dots:
+        base = list(Path(S._rel(caller_path, root)).parent.parts)
+        if dots > 1:
+            base = base[: len(base) - (dots - 1)] if dots - 1 <= len(base) else []
+        rest = base + rest
+    return bool(rest) and target_parts[-len(rest) :] == rest
+
+
+def _js_spec_matches(spec, caller_path, target_path, root):
+    target = Path(target_path).with_suffix("")
+    targets = {str(target)}
+    if target.name == "index":
+        targets.add(str(target.parent))
+    if spec.startswith("."):
+        resolved = os.path.normpath(os.path.join(os.path.dirname(caller_path), spec))
+        resolved = re.sub(r"\.[cm]?[jt]sx?$", "", resolved)
+        return resolved in targets
+    parts = [p for p in re.sub(r"^[@~#]/", "", spec).split("/") if p]
+    target_parts = _parts_without_suffix(target_path, root)
+    return bool(parts) and (target_parts[-len(parts) :] == parts or list(target.parts[-len(parts) :]) == parts)
+
+
+def _jvm_visibility(model, package, top_name):
+    """How a JVM caller file can see [package].[top_name]: explicit, package, wildcard, other (a clash) or None."""
+    if model.get("pkg", "") == package:
+        seen = "package"
+    else:
+        seen = None
+    wanted = f"{package}.{top_name}" if package else top_name
+    for fq, alias, wildcard in model.get("imp", []):
+        if wildcard:
+            if fq == package and seen is None:
+                seen = "wildcard"
+            continue
+        last = alias or fq.rsplit(".", 1)[-1]
+        if fq == wanted or fq.startswith(wanted + "."):
+            return "explicit"
+        if last == top_name:
+            seen = "other"
+    return seen
+
+
+def assess(site, target, model, caller, root, unique):
+    """
+    The confidence (1 possible, 2 likely, 3 exact) that [site] in a file described by [model] uses
+    [target], or None when the evidence says it is something else.
+    """
+    if _family(model["lang"]) != _family(target.lang):
+        return None
+    kind, receiver, qualified = site["kind"], site["receiver"], site["qualified"]
+    same_file = site["path"] == target.path
+    lang = model["lang"]
+    family = _family(lang)
+    caller_scope = []
+    if caller is not None and caller.kind != "file":
+        caller_scope = (caller.scope.split(".") if caller.scope else []) + [caller.name]
+    plain_mention = kind == "use" and not target.is_class
+
+    if target.member:
+        cls = target.scope.split(".")[-1]
+        if receiver in (None, "this", "self", "super", "cls", "static") or receiver == cls:
+            if receiver == cls or (same_file and cls in caller_scope):
+                level = 3
+            elif same_file and receiver is None and family == "jvm":
+                level = 2
+            elif receiver is None and family in ("python", "js", "go"):
+                return None
+            else:
+                level = 2 if unique else 1
+        else:
+            if receiver.startswith("<new>:"):
+                declared = receiver[6:]
+            else:
+                declared = model["vars"].get(receiver) or model["vars"].get(f"self.{receiver}") or model["vars"].get(f"this.{receiver}")
+            if declared == cls:
+                level = 3
+            elif declared and declared in _TARGET_MODELS.get(target.path, {}).get("sup", {}).get(cls, ()):
+                # Called through an interface or base class the target's class implements.
+                level = 2
+            elif declared:
+                level = 1
+            else:
+                level = 2 if unique else 1
+        if plain_mention and family == "jvm":
+            level = min(level, 1)
+        return level
+
+    # Top-level function, class or object.
+    if same_file and receiver in (None, "this", "self"):
+        return 3
+    if receiver and receiver.startswith("<new>:"):
+        return None
+    if family == "jvm":
+        package = _TARGET_MODELS.get(target.path, {}).get("pkg", "")
+        top = target.scope.split(".")[0] if target.scope else target.name
+        if qualified and package and qualified.rstrip(".") in (package, f"{package}.{top}"):
+            return 3
+        if package and receiver == package and receiver not in model["vars"]:
+            # `demo.greetAll()`: a one-part package name reads like a receiver.
+            return 3
+        if receiver and receiver[:1].islower() and receiver not in model["vars"]:
+            # `other.greetAll()` names another package's function, not this one.
+            packages = {m.get("pkg", "").split(".")[0] for m in _TARGET_MODELS.values()}
+            packages.update(fq.split(".")[0] for fq, _, _ in model.get("imp", []))
+            if receiver in packages - {""}:
+                return None
+        seen = _jvm_visibility(model, package, top)
+        if seen in (None, "other"):
+            return None
+        if receiver not in (None, "this", "super") and not target.is_class and lang == "java":
+            return None
+        level = 3 if seen == "explicit" else (3 if unique else 2)
+        if plain_mention:
+            level = min(level, 1)
+        return level
+    if family == "python":
+        target_parts = _parts_without_suffix(target.path, root)
+        imported = model.get("py", {})
+        if receiver is None:
+            entry = imported.get(target.name)
+            if entry:
+                return 3 if entry[1] == target.name and _py_module_matches(entry[0], site["path"], target_parts, root) else None
+            if any(_py_module_matches(m, site["path"], target_parts, root) for m in model.get("star", [])):
+                return 2
+            return None
+        if receiver.startswith("<new>:"):
+            return None
+        if qualified and _py_module_matches(qualified.rstrip("."), site["path"], target_parts, root):
+            return 3
+        entry = imported.get(receiver)
+        if entry:
+            module = entry[0] + ("" if not entry[1] else ("" if entry[0].endswith(".") else ".") + entry[1])
+            return 3 if _py_module_matches(module, site["path"], target_parts, root) else None
+        return 1
+    if family == "js":
+        imported = model.get("js", {})
+        if receiver is None:
+            entry = imported.get(target.name)
+            if entry:
+                return 3 if _js_spec_matches(entry[0], site["path"], target.path, root) else None
+            return 1 if not imported else None
+        entry = imported.get(receiver)
+        if entry:
+            return 3 if entry[1] in ("*", "default") and _js_spec_matches(entry[0], site["path"], target.path, root) else None
+        return 1
+    if lang == "go":
+        if os.path.dirname(site["path"]) == os.path.dirname(target.path):
+            return 3 if receiver is None else 2
+        if receiver is None:
+            return None
+        target_dir = Path(S._rel(os.path.dirname(target.path), root)).parts
+        for path, alias in model.get("imp", []):
+            name = alias or path.rsplit("/", 1)[-1]
+            if name == receiver:
+                tail = path.split("/")[-min(3, len(target_dir)) :] if target_dir else []
+                return 3 if tail and list(target_dir[-len(tail) :]) == tail else None
+        # A method on a value (Go methods are top-level functions with a receiver).
+        return 2 if unique else 1
+    # Other languages: name only.
+    if os.path.dirname(site["path"]) == os.path.dirname(target.path):
+        return 2
+    return 2 if unique else 1
+
+
+_TARGET_MODELS = {}
+
+
+def classify(model, path, number, text, name, column):
+    """What a whole-word hit is: None (comment, string, import or definition) or a site dict."""
+    if _quiet(model, number):
+        return None
+    pre, post = text[:column], text[column + len(name) :]
+    cleaned = _STRINGS_IN_LINE.sub('""', pre)
+    if re.search(r"[\"'`]", cleaned.replace('""', "")):
+        return None
+    lang = model["lang"]
+    if (lang in C_LIKE and ("//" in cleaned or "/*" in cleaned)) or (lang in ("python", "ruby", "shell") and "#" in cleaned):
+        return None
+    if _IMPORT_LINE.search(text):
+        return None
+    for symbol in model["syms"]:
+        if symbol["s"] == number and symbol["n"] == name:
+            return None
+    stripped = pre.rstrip()
+    if stripped.endswith("::"):
+        kind = "ref"
+    elif (
+        _CALL_AFTER.match(post)
+        or re.search(r"\bnew\s+$", pre)
+        or (lang in TRAILING_LAMBDA and _LAMBDA_AFTER.match(post) and not re.search(r"\b(?:class|object|interface)\b", pre))
+    ):
+        kind = "call"
+    else:
+        kind = "use"
+    receiver = None
+    match = _RECEIVER.search(pre)
+    built = _CTOR_CHAIN.search(pre)
+    if built:
+        receiver = "<new>:" + built.group(1)
+    elif match:
+        receiver = match.group(1)
+    elif _CHAIN.search(pre):
+        receiver = "<expr>"
+    qualified = None
+    dotted = _QUALIFIED.search(pre)
+    if dotted and dotted.group(1).count(".") > 1:
+        qualified = dotted.group(1)
+    return {"path": path, "line": number, "text": text, "kind": kind, "receiver": receiver, "qualified": qualified}
+
+
+# ----------------------------------------------------------------------------- graph walk
+
+
+class Walk:
+    """Callers of a set of nodes, level by level, with the best confidence for each."""
+
+    def __init__(self, root, min_level, expand_level):
+        self.root = root
+        self.min_level = min_level
+        self.expand_level = expand_level
+        self.nodes = {}  # key -> Node
+        self.depth = {}  # key -> depth
+        self.level = {}  # key -> confidence of the path from the start
+        self.via = {}  # key -> (target key, site, edge level)
+        self.hidden = 0
+        self.too_common = []
+        self.not_followed = 0
+        self.watch = set()  # keys of removed definitions: a changed start that still uses one is reported
+        self.start_uses = []  # (start key, removed key, site)
+
+    def start(self, nodes):
+        for node in nodes:
+            self.nodes[node.key] = node
+            self.depth[node.key] = 0
+            self.level[node.key] = 3
+            model = models_for([node.path]).get(node.path)
+            if model:
+                _TARGET_MODELS[node.path] = model
+
+    def callers(self, frontier, depth, hits=None):
+        """Adds the callers of [frontier] at [depth]; returns the keys of the new nodes."""
+        names = {}
+        for key in frontier:
+            node = self.nodes[key]
+            names.setdefault(node.search_name, []).append(node)
+        for path, model in models_for(sorted({n.path for nodes in names.values() for n in nodes})).items():
+            _TARGET_MODELS.setdefault(path, model)
+        if hits is None or set(hits_names(hits)) - set(names):
+            hits = grep_names(self.root, names)
+        defs = definitions_in(hits, list(names))
+        families = {}
+        for name, found_defs in defs.items():
+            langs = models_for(sorted({d[0] for d in found_defs}))
+            for path, _ in found_defs:
+                family = _family(langs.get(path, {}).get("lang"))
+                families[(name, family)] = families.get((name, family), 0) + 1
+        counts = {}
+        for lines in hits.values():
+            for _, _, found in lines:
+                for name, _ in found:
+                    counts[name] = counts.get(name, 0) + 1
+        models = models_for(sorted(hits))
+        found_new = []
+        for path, lines in hits.items():
+            model = models.get(path)
+            if model is None:
+                continue
+            for number, text, found in lines:
+                for name, column in found:
+                    site = classify(model, path, number, text, name, column)
+                    if site is None:
+                        continue
+                    symbol = _enclosing(model, number)
+                    caller = Node(path, symbol, model["lang"])
+                    if symbol is None:
+                        caller.lines = (number,)
+                    for target in names.get(name, []):
+                        if target.contains(number) and target.path == path:
+                            continue
+                        unique = families.get((name, _family(target.lang)), 0) <= 1
+                        edge = assess(site, target, model, caller, self.root, unique)
+                        if edge is None:
+                            continue
+                        level = min(edge, self.level[target.key])
+                        if level < self.min_level:
+                            self.hidden += 1
+                            continue
+                        key = caller.key
+                        if key in self.depth and self.depth[key] < depth:
+                            if self.depth[key] == 0 and target.key in self.watch and key != target.key:
+                                self.start_uses.append((key, target.key, site))
+                            continue
+                        if key not in self.nodes:
+                            self.nodes[key] = caller
+                            self.depth[key] = depth
+                            found_new.append(key)
+                        if level > self.level.get(key, 0):
+                            self.level[key] = level
+                            self.via[key] = (target.key, site, edge)
+        for name, count in counts.items():
+            if count > MAX_HITS_TO_EXPAND:
+                self.too_common.append((name, count))
+        return found_new
+
+    def next_frontier(self, keys):
+        common = {name for name, _ in self.too_common}
+        ready = []
+        for key in keys:
+            node = self.nodes[key]
+            if node.kind == "file" or _is_test(node.path, self.root) or node.search_name in common or node.search_name in KEYWORDS:
+                continue
+            if self.level[key] < self.expand_level:
+                self.not_followed += 1
+                continue
+            ready.append(key)
+        ready.sort(key=lambda k: (-self.level[k], self.nodes[k].path, self.nodes[k].line))
+        if len(ready) > MAX_EXPAND_PER_LEVEL:
+            self.not_followed += len(ready) - MAX_EXPAND_PER_LEVEL
+            ready = ready[:MAX_EXPAND_PER_LEVEL]
+        return ready
+
+    def run(self, starts, max_depth, first_hits=None):
+        self.start(starts)
+        frontier = [n.key for n in starts]
+        for depth in range(1, max_depth + 1):
+            if not frontier:
+                break
+            new = self.callers(frontier, depth, first_hits if depth == 1 else None)
+            frontier = self.next_frontier(new) if depth < max_depth else []
+        return self
+
+
+# ----------------------------------------------------------------------------- targets
+
+
+def _project_root(args):
+    root = S._resolve(args.get("path"))
+    return root if root.is_dir() else root.parent
+
+
+def resolve_targets(root, symbol, file=None, line=None):
+    """(nodes for the definition of [symbol], the grep hits for its name) or a ToolError."""
+    symbol = str(symbol or "").strip()
+    if not symbol:
+        raise S.ToolError("symbol is required, like 'render', 'Report.render' or 'tools.report.render'")
+    parts = [p for p in re.split(r"\.|::|#", symbol) if p]
+    name, qualifier = parts[-1], parts[:-1]
+    hits = grep_names(root, [name])
+    paths = set(hits)
+    wanted_file = None
+    if file:
+        wanted_file = str(S._resolve(file))
+        paths.add(wanted_file)
+    found = []
+    for path, model in models_for(sorted(paths)).items():
+        if wanted_file and path != wanted_file:
+            continue
+        for sym in model["syms"]:
+            if sym["n"] != name:
+                continue
+            if qualifier:
+                scope = sym["sc"].split(".") if sym["sc"] else []
+                chains = [scope, _parts_without_suffix(path, root) + scope, model.get("pkg", "").split(".") + scope]
+                if not any(chain[-len(qualifier) :] == qualifier for chain in chains):
+                    continue
+            if line and not (sym["s"] <= int(line) <= sym["e"]):
+                continue
+            found.append(Node(path, sym, model["lang"]))
+    if not found:
+        where = f" in {S._show(wanted_file)}" if wanted_file else ""
+        raise S.ToolError(f"No definition of {symbol!r} found{where}. files_find_symbol lists close matches.")
+    groups = {}
+    for node in found:
+        groups.setdefault((node.path, node.scope, node.name), []).append(node)
+    if len(groups) > 1:
+        lines = [f"{symbol!r} has {len(groups)} definitions; pass file (and line) or a qualified name like Class.{name}:"]
+        for (path, scope, _), nodes in sorted(groups.items())[:15]:
+            label = f"{scope}.{name}" if scope else name
+            lines.append(f"  {S._show(path)}:{nodes[0].line} {nodes[0].kind} {label}")
+        raise S.ToolError("\n".join(lines))
+    nodes = next(iter(groups.values()))
+    merged = nodes[0]
+    merged.lines = tuple(sorted(n.line for n in nodes))
+    merged.end = max(n.end for n in nodes)
+    return [merged], hits
+
+
+# ----------------------------------------------------------------------------- formatting
+
+
+def _level_arg(args, key, default):
+    value = str(args.get(key) or default).strip().lower()
+    if value not in LEVELS:
+        raise S.ToolError(f"{key} must be exact, likely or possible")
+    return LEVELS[value]
+
+
+def _describe(node):
+    span = f"{node.line}-{node.end}" if node.end and node.end != node.line else str(node.line)
+    return f"{node.kind} {node.label} ({S._show(node.path)}:{span})"
+
+
+def _fit(sections, max_chars, header, footer):
+    """Joins sections of lines, shortening the longest lists until the reply fits [max_chars]."""
+    for limit in (10**6, 40, 20, 10, 5, 2):
+        out = list(header)
+        for title, lines in sections:
+            if not lines:
+                continue
+            out.append(title)
+            out.extend(lines[:limit])
+            if len(lines) > limit:
+                out.append(f"  … {len(lines) - limit} more")
+        out.extend(footer)
+        text = "\n".join(out)
+        if len(text) <= max_chars:
+            return text
+    # Leave room for the clip notice, so the reply stays within the budget.
+    return S._clip(text, max(max_chars - 80, 200))
+
+
+def _walk_report(walk, root, max_depth, starts, skip=()):
+    by_depth = {}
+    for key, depth in walk.depth.items():
+        if depth > 0:
+            by_depth.setdefault(depth, []).append(key)
+    sections = []
+    tests = {}
+    for depth in sorted(by_depth):
+        # One heading per file, its callers under it: long paths are written once.
+        files = {}
+        for key in by_depth[depth]:
+            if key in skip:
+                continue
+            files.setdefault(walk.nodes[key].path, []).append(key)
+        order = sorted(files, key=lambda p: (-max(walk.level[k] for k in files[p]), p))
+        rows = []
+        for path in order:
+            test = _is_test(path, root)
+            entries = []
+            for key in sorted(files[path], key=lambda k: (-walk.level[k], walk.via[k][1]["line"])):
+                node = walk.nodes[key]
+                target_key, site, _ = walk.via[key]
+                target = walk.nodes[target_key]
+                if test:
+                    tests.setdefault(S._show(path), []).append(node.label)
+                via = f" → {target.label}" if depth > 1 or len(starts) > 1 else ""
+                kind = "" if site["kind"] == "call" else f" ({site['kind']})"
+                entries.append(f"    {site['line']} {LEVEL_NAMES[walk.level[key]]}: {node.label}{via}{kind} — {S._shorten(site['text'].strip(), 90)}")
+            rows.append(f"  {S._show(path)}{' [test]' if test else ''}\n" + "\n".join(entries))
+        title = "Depth 1, direct callers (break if the signature or behaviour changes):" if depth == 1 else f"Depth {depth}, indirect:"
+        sections.append((title, rows))
+    footer = []
+    if tests:
+        listed = sorted(tests.items())
+        more = f"; and {len(listed) - 12} more file(s)" if len(listed) > 12 else ""
+        footer.append("Tests that reach it: " + "; ".join(f"{path} ({', '.join(sorted(set(names))[:3])})" for path, names in listed[:12]) + more)
+    if walk.hidden:
+        footer.append(f"Left out: {walk.hidden} use(s) below min_confidence.")
+    if walk.too_common:
+        names = ", ".join(f"{name} ({count} uses)" for name, count in sorted(set(walk.too_common))[:5])
+        footer.append(f"Not traced further, too common: {names}.")
+    if walk.not_followed:
+        footer.append(f"{walk.not_followed} caller(s) not followed further (low confidence or past {MAX_EXPAND_PER_LEVEL} a level).")
+    return sections, footer, tests
+
+
+# ----------------------------------------------------------------------------- tools
+
+
+def tool_impact(args):
+    root = _project_root(args)
+    max_depth = S._int(args, "depth", 2, high=5)
+    min_level = _level_arg(args, "min_confidence", "likely")
+    max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=500, high=100000)
+    started = time.monotonic()
+    starts, hits = resolve_targets(root, args.get("symbol"), args.get("file"), args.get("line"))
+    walk = Walk(root, min_level, max(min_level, 2)).run(starts, max_depth, hits)
+    sections, footer, tests = _walk_report(walk, root, max_depth, starts)
+    affected = [k for k, d in walk.depth.items() if d > 0]
+    files = {walk.nodes[k].path for k in affected}
+    header = [
+        f"Impact of {_describe(starts[0])}, callers to depth {max_depth}:",
+        f"{len(affected)} caller(s) in {len(files)} file(s), {sum(len(v) for v in tests.values())} in tests ({time.monotonic() - started:.1f} s)."
+        if affected
+        else "No callers found.",
+    ]
+    return _fit(sections, max_chars, header, footer)
+
+
+_CALL_SITE = re.compile(r"(?<![\w$])(new\s+)?([A-Za-z_$][\w$]*)\s*(?:<[^<>()=;]*>)?\s*\(")
+_LAMBDA_SITE = re.compile(r"(?<![\w$])([a-z_][\w]*)\s*\{")
+
+
+def tool_callees(args):
+    root = _project_root(args)
+    max_depth = S._int(args, "depth", 1, high=3)
+    min_level = _level_arg(args, "min_confidence", "likely")
+    max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=500, high=100000)
+    starts, _ = resolve_targets(root, args.get("symbol"), args.get("file"), args.get("line"))
+    sections = []
+    external = set()
+    seen = {starts[0].path + ":" + starts[0].label}
+    frontier = starts
+    for depth in range(1, max_depth + 1):
+        rows, next_frontier = [], []
+        sites = []
+        for node in frontier:
+            model = models_for([node.path]).get(node.path)
+            text = S._read_text(node.path)
+            if model is None or text is None:
+                continue
+            _TARGET_MODELS[node.path] = model
+            _, _, masked = _scan(text, model["lang"])
+            lines = masked.splitlines()
+            raw = text.splitlines()
+            nested = [s for s in model["syms"] if s["s"] > min(node.lines) and s["e"] <= node.end and not (s["s"] in node.lines)]
+            for number in range(min(node.lines), min(node.end, len(lines)) + 1):
+                if any(s["s"] <= number <= s["e"] for s in nested):
+                    continue
+                line = lines[number - 1]
+                patterns = [_CALL_SITE] + ([_LAMBDA_SITE] if model["lang"] in TRAILING_LAMBDA else [])
+                for pattern in patterns:
+                    for match in pattern.finditer(line):
+                        name = match.group(match.lastindex)
+                        if name in KEYWORDS or (number in node.lines and name == node.name):
+                            continue
+                        site = classify(model, node.path, number, raw[number - 1], name, match.start(match.lastindex))
+                        if site is None:
+                            continue
+                        sites.append((node, site, name))
+        names = sorted({name for _, _, name in sites})
+        hits = grep_names(root, names)
+        defs = definitions_in(hits, names)
+        best = {}
+        for node, site, name in sites:
+            model = models_for([node.path])[node.path]
+            candidates = []
+            for path, symbol in defs.get(name, []):
+                lang = models_for([path]).get(path, {}).get("lang")
+                if lang:
+                    candidates.append(Node(path, symbol, lang))
+            for candidate in candidates:
+                _TARGET_MODELS.setdefault(candidate.path, models_for([candidate.path]).get(candidate.path, {}))
+            unique = len([c for c in candidates if _family(c.lang) == _family(model["lang"])]) <= 1
+            matched = False
+            for candidate in candidates:
+                level = assess(site, candidate, model, node, root, unique)
+                if level is None:
+                    continue
+                matched = True
+                key = (candidate.path, candidate.label)
+                if level >= min_level and level > best.get(key, (0,))[0]:
+                    best[key] = (level, candidate, site, node)
+            if not matched:
+                external.add(f"{site['receiver']}.{name}" if site["receiver"] and site["receiver"] not in ("this", "self", "<expr>") else name)
+        for key, (level, candidate, site, node) in sorted(best.items(), key=lambda item: (item[1][2]["line"], item[0])):
+            label = f"{S._show(candidate.path)}:{candidate.line} {candidate.kind} {candidate.label}"
+            via = f"{node.label} → " if depth > 1 else ""
+            rows.append(f"  {LEVEL_NAMES[level]:<8} line {site['line']}: {via}{label}")
+            marker = candidate.path + ":" + candidate.label
+            if marker not in seen and level >= 2 and not candidate.is_class:
+                seen.add(marker)
+                next_frontier.append(candidate)
+        title = "Calls (resolved in this project):" if depth == 1 else f"Depth {depth}, what those call:"
+        sections.append((title, rows))
+        frontier = next_frontier[:MAX_EXPAND_PER_LEVEL]
+        if not frontier:
+            break
+    footer = []
+    if external:
+        footer.append("Also calls (no definition found in this project): " + ", ".join(sorted(external)[:40]))
+    header = [f"What {_describe(starts[0])} calls:"]
+    if not any(rows for _, rows in sections) and not external:
+        header.append("It calls nothing found by name.")
+    return _fit(sections, max_chars, header, footer)
+
+
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def _diff_files(root, base):
+    """[(new path or None, old path or None, new ranges, old ranges)] from git diff -U0 against [base]."""
+    result = S._run(["git", "-C", str(root), "diff", "-U0", "--no-color", "--no-ext-diff", "-M", base, "--", "."])
+    if result is None:
+        raise S.ToolError("git is not installed")
+    code, out, err = result
+    if code != 0:
+        raise S.ToolError(err.strip() or f"git diff exited with {code}")
+    top = S._git_root(root)
+    files = []
+    current = None
+    for line in out.splitlines():
+        if line.startswith("diff --git "):
+            current = {"new": None, "old": None, "new_ranges": [], "old_ranges": []}
+            files.append(current)
+        elif current is None:
+            continue
+        elif line.startswith("--- "):
+            current["old"] = None if line[4:] == "/dev/null" else str(Path(top, line[6:]))
+        elif line.startswith("+++ "):
+            current["new"] = None if line[4:] == "/dev/null" else str(Path(top, line[6:]))
+        else:
+            match = _HUNK.match(line)
+            if match:
+                old_start, old_len = int(match.group(1)), int(match.group(2) if match.group(2) is not None else 1)
+                new_start, new_len = int(match.group(3)), int(match.group(4) if match.group(4) is not None else 1)
+                if old_len:
+                    current["old_ranges"].append((old_start, old_start + old_len - 1))
+                current["new_ranges"].append((new_start, new_start + new_len - 1) if new_len else (new_start, new_start + 1))
+    untracked = S._run(["git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "--", "."])
+    if untracked and untracked[0] == 0:
+        for name in untracked[1].splitlines():
+            path = str(Path(root, name))
+            files.append({"new": path, "old": None, "new_ranges": [(1, 10**9)], "old_ranges": [], "untracked": True})
+    return [f for f in files if _language(f["new"] or f["old"] or "")]
+
+
+def _old_model(root, base, old_path):
+    top = S._git_root(root)
+    rel = S._rel(old_path, top)
+    result = S._run(["git", "-C", str(top), "show", f"{base}:{rel}"])
+    if result is None or result[0] != 0:
+        return None
+    text = result[1]
+    lang = _language(old_path)
+    if lang == "python":
+        symbols = S._python_symbols(text)
+    elif lang in S.REGEX_SYMBOLS:
+        symbols = S._regex_symbols(text, lang)
+    else:
+        return None
+    return _build_model(text, lang, symbols)
+
+
+def _innermost_changed(model, ranges):
+    changed = {}
+    for low, high in ranges:
+        for symbol in model["syms"]:
+            if symbol["s"] <= high and symbol["e"] >= low:
+                inner = [s for s in model["syms"] if s is not symbol and symbol["s"] <= s["s"] and s["e"] <= symbol["e"] and s["s"] <= high and s["e"] >= low]
+                if not inner:
+                    changed[(symbol["sc"], symbol["n"])] = symbol
+    return changed
+
+
+def tool_change_impact(args):
+    root = _project_root(args)
+    base = str(args.get("base") or "HEAD").strip()
+    if base.startswith("-"):
+        raise S.ToolError("base must be a git ref, like HEAD or main")
+    max_depth = S._int(args, "depth", 2, high=4)
+    min_level = _level_arg(args, "min_confidence", "likely")
+    max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=500, high=100000)
+    if S._git_root(root) is None:
+        raise S.ToolError(f"{S._show(root)} is not inside a git work tree")
+    started = time.monotonic()
+    files = _diff_files(root, base)
+    if not files:
+        return f"No changes to source files against {base}."
+    changed_nodes, removed_nodes, added = [], [], []
+    summary = []
+    for entry in files:
+        new_model = models_for([entry["new"]]).get(entry["new"]) if entry["new"] else None
+        old_model = _old_model(root, base, entry["old"]) if entry["old"] else None
+        new_keys = {(s["sc"], s["n"]) for s in new_model["syms"]} if new_model else set()
+        names = []
+        if new_model and not entry.get("untracked"):
+            for symbol in _innermost_changed(new_model, entry["new_ranges"]).values():
+                node = Node(entry["new"], symbol, new_model["lang"])
+                changed_nodes.append(node)
+                names.append(node.label)
+        if entry.get("untracked") and new_model:
+            added.append(S._show(entry["new"]))
+        removed = []
+        if old_model:
+            for symbol in old_model["syms"]:
+                if (symbol["sc"], symbol["n"]) not in new_keys:
+                    node = Node(entry["new"] or entry["old"], symbol, old_model["lang"])
+                    node.lines, node.end = (symbol["s"],), 0  # its old lines say nothing about the new file
+                    removed_nodes.append(node)
+                    removed.append(node.label)
+            if entry["new"] is None or not new_model:
+                _TARGET_MODELS[entry["old"]] = old_model
+        if names or removed:
+            bits = []
+            if names:
+                bits.append("changed " + ", ".join(names[:8]) + (f" (+{len(names) - 8})" if len(names) > 8 else ""))
+            if removed:
+                bits.append("removed " + ", ".join(removed[:8]))
+            summary.append(f"  {S._show(entry['new'] or entry['old'])}: " + "; ".join(bits))
+    starts = changed_nodes + removed_nodes
+    removed_keys = {n.key for n in removed_nodes}
+    header = [f"Changes against {base}: {len(changed_nodes)} changed and {len(removed_nodes)} removed definition(s) in {len(files)} file(s)."]
+    header += summary
+    if added:
+        header.append("New files (not traced): " + ", ".join(added[:10]))
+    if not starts:
+        header.append("No changed functions or classes found (changes are outside any definition).")
+        return S._clip("\n".join(header), max_chars)
+    walk = Walk(root, min_level, max(min_level, 2))
+    walk.watch = removed_keys
+    walk.run(starts, max_depth)
+    breaking = [k for k, d in walk.depth.items() if d == 1 and walk.via.get(k, (None,))[0] in removed_keys]
+    sections, footer, tests = _walk_report(walk, root, max_depth, starts, set(breaking))
+    uses = [(key, walk.via[key][0], walk.via[key][1]) for key in breaking] + walk.start_uses
+    if uses:
+        rows, seen = [], set()
+        for key, target_key, site in uses:
+            node = walk.nodes[key]
+            row = f"  {S._show(node.path)}:{site['line']} {node.label} still uses removed {walk.nodes[target_key].label}"
+            if row not in seen:
+                seen.add(row)
+                rows.append(row)
+        sections.insert(0, ("Will break (uses a removed definition):", rows))
+    affected = [k for k, d in walk.depth.items() if d > 0]
+    header.append(f"{len(affected)} caller(s) affected to depth {max_depth} ({time.monotonic() - started:.1f} s).")
+    if tests:
+        footer.insert(0, "Tests to run: " + ", ".join(sorted(tests)))
+    return _fit(sections, max_chars, header, footer)
+
+
+def tool_call_path(args):
+    root = _project_root(args)
+    max_depth = S._int(args, "max_depth", 4, high=6)
+    min_level = _level_arg(args, "min_confidence", "possible")
+    sources, _ = resolve_targets(root, args.get("from"), args.get("from_file"), None)
+    targets, hits = resolve_targets(root, args.get("to"), args.get("to_file"), None)
+    source = sources[0]
+    walk = Walk(root, min_level, min_level)
+    walk.start(targets)
+    frontier = [n.key for n in targets]
+    found = None
+    for depth in range(1, max_depth + 1):
+        new = walk.callers(frontier, depth, hits if depth == 1 else None)
+        for key in new:
+            node = walk.nodes[key]
+            if node.path == source.path and node.name == source.name and node.scope == source.scope:
+                found = key
+                break
+        if found or not new:
+            break
+        frontier = walk.next_frontier(new)
+    if found is None:
+        return (
+            f"No call path from {source.label} to {targets[0].label} within {max_depth} call(s) "
+            f"at {LEVEL_NAMES[min_level]} confidence or better. Raise max_depth, or check files_impact on {targets[0].label}."
+        )
+    hops = []
+    key = found
+    lowest = 3
+    while key in walk.via:
+        target_key, site, edge = walk.via[key]
+        lowest = min(lowest, edge)
+        hops.append(
+            f"  {walk.nodes[key].label} calls {walk.nodes[target_key].label} at {S._show(site['path'])}:{site['line']} ({LEVEL_NAMES[edge]}) — {S._shorten(site['text'].strip(), 90)}"
+        )
+        key = target_key
+    return "\n".join([f"{source.label} reaches {targets[0].label} in {len(hops)} call(s), confidence {LEVEL_NAMES[lowest]}:"] + hops)
+
+
+# ----------------------------------------------------------------------------- registration
+
+
+def _tools():
+    read_only = S.READ_ONLY
+    path = S.PATH_PROP
+    symbol = {
+        "type": "string",
+        "description": "Function, method or class: 'render', 'Report.render' (class-qualified) or 'tools.report.render' (module-qualified).",
+    }
+    file = {"type": "string", "description": "File that defines the symbol, when the name has several definitions."}
+    line = {"type": "integer", "description": "A line inside the wanted definition, to pick one overload or same-named function in that file."}
+    confidence = {
+        "type": "string",
+        "enum": ["exact", "likely", "possible"],
+        "description": "Lowest confidence to show: exact (same file or class, an import of it, or a receiver declared as its class), "
+        "likely (visible and the only definition of the name), possible (name match only). Default likely.",
+    }
+    max_chars = {
+        "type": "integer",
+        "description": f"Reply budget in characters (default {DEFAULT_GRAPH_CHARS}); longer lists are shortened, never cut mid-line.",
+    }
+    return [
+        {
+            "name": "files_impact",
+            "description": "What breaks if a function, method or class changes: its callers level by level (depth 1 = direct callers), each with "
+            "file:line, the calling function, a confidence label and the call line, plus the tests that reach it. Kotlin, Java, Python, "
+            "JavaScript/TypeScript and Go use imports and packages to drop same-named code; other languages match by name. Read-only; "
+            "no index to build, so it is current after every edit.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "symbol": symbol,
+                    "file": file,
+                    "line": line,
+                    "depth": {"type": "integer", "description": "Levels of callers to follow, 1-5 (default 2)."},
+                    "min_confidence": confidence,
+                    "max_chars": max_chars,
+                    "path": path,
+                },
+                "required": ["symbol"],
+            },
+            "annotations": {"title": "Impact of a change", **read_only},
+        },
+        {
+            "name": "files_callees",
+            "description": "What a function or method calls, resolved to their definitions in this project with confidence labels and the call "
+            "line; calls with no definition here (libraries, the standard library) are listed by name. depth 2 or 3 follows those calls too.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "symbol": symbol,
+                    "file": file,
+                    "line": line,
+                    "depth": {"type": "integer", "description": "Levels to follow, 1-3 (default 1)."},
+                    "min_confidence": confidence,
+                    "max_chars": max_chars,
+                    "path": path,
+                },
+                "required": ["symbol"],
+            },
+            "annotations": {"title": "What a function calls", **read_only},
+        },
+        {
+            "name": "files_change_impact",
+            "description": "The functions and classes changed or removed in the git working tree (staged or not) against a ref, and every "
+            "caller they reach: callers of removed definitions are listed as will-break, followed by the tests to run. Use before "
+            "finishing a change or when reviewing one.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "base": {"type": "string", "description": "Git ref to compare the working tree with (default HEAD; e.g. main or HEAD~3)."},
+                    "depth": {"type": "integer", "description": "Levels of callers to follow, 1-4 (default 2)."},
+                    "min_confidence": confidence,
+                    "max_chars": max_chars,
+                    "path": path,
+                },
+            },
+            "annotations": {"title": "Impact of uncommitted changes", **read_only},
+        },
+        {
+            "name": "files_call_path",
+            "description": "How one function reaches another: the shortest chain of calls from `from` to `to`, each hop with file:line and "
+            "confidence. Answers 'does this code path run that function?'.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "from": {"type": "string", "description": "The calling end, e.g. 'main' or 'MainActivity.onCreate'."},
+                    "to": {"type": "string", "description": "The function reached, e.g. 'Repository.save'."},
+                    "from_file": {"type": "string", "description": "File that defines `from`, when its name is ambiguous."},
+                    "to_file": {"type": "string", "description": "File that defines `to`, when its name is ambiguous."},
+                    "max_depth": {"type": "integer", "description": "Longest chain to look for, 1-6 (default 4)."},
+                    "min_confidence": {**confidence, "description": "Lowest confidence a hop may have (default possible)."},
+                    "path": path,
+                },
+                "required": ["from", "to"],
+            },
+            "annotations": {"title": "Call path between functions", **read_only},
+        },
+    ]
+
+
+def register(namespace):
+    """Called by the files server with its globals(); returns (tool definitions, handlers)."""
+    global S
+    S = _Server(namespace)
+    handlers = {
+        "files_impact": tool_impact,
+        "files_callees": tool_callees,
+        "files_change_impact": tool_change_impact,
+        "files_call_path": tool_call_path,
+    }
+    return _tools(), handlers
