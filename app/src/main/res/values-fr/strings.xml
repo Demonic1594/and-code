@@ -1305,6 +1305,17 @@
     <string name="notification_watch_body_process">Le processus s\'est terminé.</string>
     <string name="notification_watch_body_expired">Le délai s\'est écoulé avant que cela ne se produise.</string>
     <string name="notification_watch_body_failed">AndCode ne pouvait plus détecter cet événement.</string>
+    <string name="notification_autopilot_green_title">La PR #%1$s de %2$s a passé toutes les vérifications</string>
+    <string name="notification_autopilot_blocked_title">La PR #%1$s de %2$s a besoin de vous</string>
+    <string name="notification_autopilot_waiting_title">Ouvrez AndCode pour continuer à corriger la PR #%1$s de %2$s</string>
+    <string name="notification_autopilot_waiting_text">Ses vérifications ont échoué et l\'agent ne peut pas commencer la correction tant qu\'AndCode n\'est pas ouvert.</string>
+    <string name="notification_autopilot_body_green">Toutes les vérifications sont passées. AndCode ne l\'a pas fusionnée, elle est donc prête pour votre relecture.</string>
+    <string name="notification_autopilot_body_agent">L\'agent indique qu\'il ne peut pas continuer sans vous. Ouvrez la discussion pour savoir pourquoi.</string>
+    <string name="notification_autopilot_body_out_of_fixes">Ses vérifications échouent encore après toutes les corrections permises à l\'agent.</string>
+    <string name="notification_autopilot_body_out_of_time">Le délai a expiré avant que ses vérifications ne passent.</string>
+    <string name="notification_autopilot_body_no_fix">L\'agent s\'est arrêté sans pousser de correction pour les vérifications en échec.</string>
+    <string name="notification_autopilot_body_chat">AndCode n\'a pas pu joindre la discussion pour lancer une correction.</string>
+    <string name="notification_autopilot_body_checks_lost">AndCode ne peut plus vérifier cette pull request.</string>
     <string name="notification_schedule_agent_created_title">Un agent a ajouté une planification : %1$s</string>
     <string name="notification_schedule_agent_changed_title">Un agent a modifié une planification : %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Un agent a supprimé une planification : %1$s</string>

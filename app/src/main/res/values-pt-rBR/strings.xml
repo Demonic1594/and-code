@@ -1305,6 +1305,17 @@
     <string name="notification_watch_body_process">O processo foi concluído.</string>
     <string name="notification_watch_body_expired">O prazo expirou antes que isso acontecesse.</string>
     <string name="notification_watch_body_failed">O AndCode não conseguiu mais verificar esse evento.</string>
+    <string name="notification_autopilot_green_title">O PR #%1$s de %2$s passou em todas as verificações</string>
+    <string name="notification_autopilot_blocked_title">O PR #%1$s de %2$s precisa de você</string>
+    <string name="notification_autopilot_waiting_title">Abra o AndCode para continuar corrigindo o PR #%1$s de %2$s</string>
+    <string name="notification_autopilot_waiting_text">As verificações falharam e o agente só pode começar a correção quando o AndCode for aberto.</string>
+    <string name="notification_autopilot_body_green">Todas as verificações passaram. O AndCode não fez o merge, então ela está pronta para sua revisão.</string>
+    <string name="notification_autopilot_body_agent">O agente diz que não pode continuar sem você. Abra o chat para ver o motivo.</string>
+    <string name="notification_autopilot_body_out_of_fixes">As verificações ainda falham depois de todas as correções permitidas ao agente.</string>
+    <string name="notification_autopilot_body_out_of_time">O tempo limite acabou antes de as verificações passarem.</string>
+    <string name="notification_autopilot_body_no_fix">O agente parou sem enviar uma correção para as verificações com falha.</string>
+    <string name="notification_autopilot_body_chat">O AndCode não conseguiu acessar o chat para começar uma correção.</string>
+    <string name="notification_autopilot_body_checks_lost">O AndCode não conseguiu mais verificar este pull request.</string>
     <string name="notification_schedule_agent_created_title">Um agente adicionou um agendamento: %1$s</string>
     <string name="notification_schedule_agent_changed_title">Um agente alterou um agendamento: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Um agente excluiu um agendamento: %1$s</string>

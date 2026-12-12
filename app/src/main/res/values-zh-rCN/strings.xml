@@ -1272,6 +1272,17 @@
     <string name="notification_watch_body_process">该过程已结束。</string>
     <string name="notification_watch_body_expired">这还没发生，时间就到了。</string>
     <string name="notification_watch_body_failed">AndCode 无法再检测此事件。</string>
+    <string name="notification_autopilot_green_title">%2$s 的 PR #%1$s 已通过全部检查</string>
+    <string name="notification_autopilot_blocked_title">%2$s 的 PR #%1$s 需要你处理</string>
+    <string name="notification_autopilot_waiting_title">打开 AndCode 以继续修复 %2$s 的 PR #%1$s</string>
+    <string name="notification_autopilot_waiting_text">检查未通过，打开 AndCode 后智能体才能开始修复。</string>
+    <string name="notification_autopilot_body_green">所有检查都已通过。AndCode 没有合并它，你可以开始审查了。</string>
+    <string name="notification_autopilot_body_agent">智能体表示没有你就无法继续。打开对话查看原因。</string>
+    <string name="notification_autopilot_body_out_of_fixes">在智能体用完所有允许的修复次数后，检查仍然失败。</string>
+    <string name="notification_autopilot_body_out_of_time">检查通过之前已超出时间限制。</string>
+    <string name="notification_autopilot_body_no_fix">智能体停止了，但没有为失败的检查推送修复。</string>
+    <string name="notification_autopilot_body_chat">AndCode 无法连接到对话来开始修复。</string>
+    <string name="notification_autopilot_body_checks_lost">AndCode 无法再检查这个拉取请求。</string>
     <string name="notification_schedule_agent_created_title">智能体添加了计划：%1$s</string>
     <string name="notification_schedule_agent_changed_title">智能体更改了计划：%1$s</string>
     <string name="notification_schedule_agent_deleted_title">智能体删除了计划：%1$s</string>

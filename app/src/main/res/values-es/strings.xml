@@ -1305,6 +1305,17 @@
     <string name="notification_watch_body_process">El proceso ha finalizado.</string>
     <string name="notification_watch_body_expired">El plazo se agotó antes de que eso ocurriera.</string>
     <string name="notification_watch_body_failed">AndCode ya no podía comprobar si se había producido este evento.</string>
+    <string name="notification_autopilot_green_title">El PR #%1$s de %2$s pasó todas las comprobaciones</string>
+    <string name="notification_autopilot_blocked_title">El PR #%1$s de %2$s necesita tu atención</string>
+    <string name="notification_autopilot_waiting_title">Abre AndCode para seguir corrigiendo el PR #%1$s de %2$s</string>
+    <string name="notification_autopilot_waiting_text">Sus comprobaciones fallaron y el agente no puede empezar la corrección hasta que abras AndCode.</string>
+    <string name="notification_autopilot_body_green">Todas las comprobaciones pasaron. AndCode no la fusionó, así que está lista para que la revises.</string>
+    <string name="notification_autopilot_body_agent">El agente dice que no puede seguir sin ti. Abre el chat para ver por qué.</string>
+    <string name="notification_autopilot_body_out_of_fixes">Sus comprobaciones siguen fallando después de todas las correcciones permitidas al agente.</string>
+    <string name="notification_autopilot_body_out_of_time">El tiempo límite se agotó antes de que pasaran sus comprobaciones.</string>
+    <string name="notification_autopilot_body_no_fix">El agente se detuvo sin subir una corrección para las comprobaciones fallidas.</string>
+    <string name="notification_autopilot_body_chat">AndCode no pudo llegar al chat para empezar una corrección.</string>
+    <string name="notification_autopilot_body_checks_lost">AndCode ya no pudo comprobar esta solicitud de incorporación de cambios.</string>
     <string name="notification_schedule_agent_created_title">Un agente añadió una programación: %1$s</string>
     <string name="notification_schedule_agent_changed_title">Un agente cambió una programación: %1$s</string>
     <string name="notification_schedule_agent_deleted_title">Un agente eliminó una programación: %1$s</string>
