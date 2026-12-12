@@ -90,9 +90,10 @@ class SessionsMcpScriptTest {
 
     @Test
     fun `a call goes through the bridge naming the chat its agent named, and the reply comes back`() {
-        val requests = JSONArray(drive(false, listOf(INITIALIZE, LIST_WITH_OPENCODE_CHAT, SEND_WITH_CODEX_CHAT)).requests.readText())
+        val calls = listOf(INITIALIZE, LIST_WITH_OPENCODE_CHAT, SEND_WITH_CODEX_CHAT, WAIT_WITH_TICKET)
+        val requests = JSONArray(drive(false, calls).requests.readText())
 
-        assertEquals(2, requests.length())
+        assertEquals(3, requests.length())
         val list = requests.getJSONObject(0)
         assertEquals("list", list.getString("op"))
         assertEquals("ses_abc", list.getString("chat"))
@@ -106,6 +107,25 @@ class SessionsMcpScriptTest {
         assertTrue(send.getString("caller").isNotEmpty())
         assertEquals("local-android", send.getJSONObject("args").getString("runtimeId"))
         assertFalse(send.getJSONObject("args").getBoolean("waitForReply"))
+        // The ticket a send returned is what lets its sender fetch the reply.
+        val wait = requests.getJSONObject(2)
+        assertEquals("wait", wait.getString("op"))
+        assertEquals("tk_1", wait.getJSONObject("args").getString("ticket"))
+        assertEquals(list.getString("caller"), wait.getString("caller"))
+    }
+
+    @Test
+    fun `a call from Claude Code's server names the chat its own process was started for`() {
+        val requests =
+            JSONArray(
+                drive(
+                    false,
+                    listOf(INITIALIZE, LIST_WITH_OPENCODE_CHAT),
+                    env = mapOf("ANDCODE_ANDROID_SESSION_ID" to "claude-sess-7"),
+                ).requests.readText(),
+            )
+
+        assertEquals("claude-sess-7", requests.getJSONObject(0).getString("chat"))
     }
 
     @Test
@@ -129,6 +149,8 @@ class SessionsMcpScriptTest {
         assertTrue(reply.toString(), reply.optBoolean("isError"))
         assertEquals("BridgeError: no reply from the AndCode app within 1 s", text(reply))
     }
+
+    private fun text(result: JSONObject): String = result.getJSONArray("content").getJSONObject(0).getString("text")
 
     private fun tool(
         tools: JSONArray,
@@ -160,12 +182,13 @@ class SessionsMcpScriptTest {
     private fun drive(
         silent: Boolean,
         requests: List<String>,
+        env: Map<String, String> = emptyMap(),
     ): Run {
         val driver = folder.newFile().apply { writeText(DRIVER) }
         val input = folder.newFile().apply { writeText(requests.joinToString("\n", postfix = "\n")) }
         val bridge = folder.newFolder()
         val log = folder.newFile()
-        val process =
+        val builder =
             ProcessBuilder(
                 "python3",
                 // -I: the isolated mode the runtime starts the built-in servers in.
@@ -177,7 +200,9 @@ class SessionsMcpScriptTest {
                 bridge.absolutePath,
                 log.absolutePath,
                 if (silent) "silent" else "answering",
-            ).redirectInput(input).redirectErrorStream(true).start()
+            ).redirectInput(input).redirectErrorStream(true)
+        builder.environment().putAll(env)
+        val process = builder.start()
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor(60, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
         return Run(output, log)
@@ -199,6 +224,9 @@ class SessionsMcpScriptTest {
             """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_send",""" +
                 """"arguments":{"runtimeId":"local-android","sessionId":"ses_1","message":"hi"},""" +
                 """"_meta":{"x-codex-turn-metadata":"{\"session_id\":\"th_9\"}"}}}"""
+        const val WAIT_WITH_TICKET =
+            """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"session_wait",""" +
+                """"arguments":{"runtimeId":"local-android","sessionId":"ses_1","replyTicket":"tk_1"}}}"""
 
         /**
          * Loads the script as a module, points its bridge at the temporary folder and shortens its
@@ -222,7 +250,7 @@ class SessionsMcpScriptTest {
             def app():
                 seen = []
                 deadline = time.monotonic() + 30
-                while len(seen) < 2 and time.monotonic() < deadline:
+                while len(seen) < 3 and time.monotonic() < deadline:
                     files = sorted(m.PENDING_DIR.glob("*.json")) if m.PENDING_DIR.is_dir() else []
                     for file in files:
                         try:

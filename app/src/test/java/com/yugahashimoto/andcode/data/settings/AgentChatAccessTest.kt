@@ -8,7 +8,7 @@ import org.junit.Test
 class AgentChatAccessTest {
     @Test
     fun `a chat with nothing stored asks for everything`() {
-        val grants = AgentChatGrantCodec.decode(emptySet())["local-android/ses_1"]?.let(AgentChatGrants::of) ?: AgentChatGrants.ASKING
+        val grants = AgentChatGrantCodec.decode(emptySet())["local-android/ses_1"]?.let { AgentChatGrants.of(it) } ?: AgentChatGrants.ASKING
 
         assertEquals(AgentChatAccess.ASK, grants.access)
         assertFalse(grants.allows(AgentChatGrant.READ))
