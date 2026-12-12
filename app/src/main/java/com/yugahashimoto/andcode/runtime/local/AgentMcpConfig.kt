@@ -315,6 +315,7 @@ class AgentMcpConfig(
                 "and-code-files",
                 "and-code-schedule",
                 "and-code-settings",
+                "and-code-watch",
             )
 
         private val NAME_PATTERN = Regex("[A-Za-z0-9_-]{1,64}")
