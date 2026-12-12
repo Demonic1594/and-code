@@ -1002,7 +1002,11 @@ class LocalRuntimeInstaller(
         private const val SETTINGS_MCP_TIMEOUT_MILLIS = 120000
         private const val ANDROID_MCP_NAME = "and-code-android"
         private const val ANDROID_MCP_BIN = "/usr/local/bin/andcode-android-mcp.py"
-        private const val ANDROID_MCP_TIMEOUT_MILLIS = 120000
+
+        // Above android_adb_run_tests's own 990 s deadline (up to 900 s test run + 90 s bridge
+        // margin), so long instrumentation runs return their summary instead of hitting the client
+        // timeout. Every other Android tool still self-limits to 90 s in the guest script.
+        private const val ANDROID_MCP_TIMEOUT_MILLIS = 1_020_000
 
         // Internal: Codex gets the same server through CodexMcp's command-line overrides.
         internal const val FILES_MCP_NAME = "and-code-files"

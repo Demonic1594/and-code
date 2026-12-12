@@ -103,7 +103,8 @@ any page you open would; AndCode does not relay them.
   Android control server (`and-code-android`) lets an agent read device status or clipboard, launch
   apps, open URLs, share text, post notifications, and — when you also grant Android Accessibility
   Service, Notification Access, or Wireless Debugging ADB — inspect/operate the screen, read/reply
-  to notifications, capture screenshots, read `logcat`, or install workspace APKs; it is disabled by
+  to notifications, capture screenshots, read `logcat` and app crashes, dump the on-screen UI, open
+  deep links, run instrumentation tests, reset debuggable apps' data, or install workspace APKs; it is disabled by
   default and only runs if you turn on **Let the agent control this Android device** (the settings
   server cannot change it). Password fields are redacted and password managers are blocked during UI
   snapshots. The files server (`and-code-files`) only reads files inside the runtime to find, search
