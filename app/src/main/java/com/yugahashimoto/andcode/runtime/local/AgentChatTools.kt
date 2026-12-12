@@ -1,0 +1,19 @@
+package com.yugahashimoto.andcode.runtime.local
+
+/**
+ * The tools of the built-in `and-code-sessions` MCP server
+ * (assets/scripts/andcode-sessions-mcp.py), through which an agent reaches the user's other chats.
+ * The app side, and the approvals behind them, is `feature.agentchat.AgentChatService`.
+ */
+object AgentChatTools {
+    const val LIST = "sessions_list"
+    const val READ = "session_read"
+    const val SEND = "session_send"
+    const val WAIT = "session_wait"
+    const val CREATE = "session_create"
+
+    val ALL: List<String> = listOf(LIST, READ, SEND, WAIT, CREATE)
+
+    /** Each as Claude Code names it, for `--allowedTools`. */
+    val CLAUDE_TOOL_NAMES: List<String> = ALL.map { "mcp__${LocalRuntimeInstaller.SESSIONS_MCP_NAME}__$it" }
+}

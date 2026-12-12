@@ -27,6 +27,12 @@ enum class ToolRisk {
  * is not "safe" - a program can do anything the sandbox allows. Errors lean towards destructive.
  */
 object ToolRisks {
+    /**
+     * Metadata key under which an approval the app raised itself (see
+     * `feature.agentchat.AgentChatService`) names its [ToolRisk], as the name of the entry.
+     */
+    const val APP_RAISED_RISK = "andcodeRisk"
+
     private val readOnly =
         setOf("read", "grep", "glob", "ls", "list", "notebookread", "webfetch", "websearch", "todoread", "todowrite")
     private val writing = setOf("write", "edit", "multiedit", "notebookedit", "patch")
@@ -53,6 +59,11 @@ object ToolRisks {
 
     /** The class of an approval as the chat shows it: Claude Code's tool and input, or OpenCode's permission. */
     fun of(permission: PermissionRequest): ToolRisk {
+        // An approval the app raises itself (an agent asking to reach another chat) is no call of the
+        // runtime's, so there is no tool to read a class off: it names its own.
+        (permission.metadata[APP_RAISED_RISK] as? JsonPrimitive)?.content?.let { named ->
+            ToolRisk.entries.firstOrNull { it.name == named }?.let { return it }
+        }
         val toolName = (permission.metadata["toolName"] as? JsonPrimitive)?.content ?: permission.permission
         val input = permission.metadata["toolInput"] as? JsonObject
         val command = commandText(input?.get("command")) ?: commandText(permission.metadata["command"])

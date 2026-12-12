@@ -60,6 +60,9 @@ import com.yugahashimoto.andcode.core.UrlLauncher
 import com.yugahashimoto.andcode.core.diagnostics.CrashLog
 import com.yugahashimoto.andcode.core.locale.AppLanguage
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
+import com.yugahashimoto.andcode.data.settings.AgentChatAccess
+import com.yugahashimoto.andcode.data.settings.AgentChatGrantCodec
+import com.yugahashimoto.andcode.data.settings.AgentChatGrants
 import com.yugahashimoto.andcode.data.settings.BuiltInMcpOptInCatalog
 import com.yugahashimoto.andcode.data.settings.DraftRepository
 import com.yugahashimoto.andcode.data.settings.RepoPrompts
@@ -83,6 +86,7 @@ import com.yugahashimoto.andcode.feature.chat.SessionToolsUiState
 import com.yugahashimoto.andcode.feature.chat.SubagentInfo
 import com.yugahashimoto.andcode.feature.chat.buildHandoffPrompt
 import com.yugahashimoto.andcode.feature.chat.loopbackPreviewTargets
+import com.yugahashimoto.andcode.feature.chat.manageableChatId
 import com.yugahashimoto.andcode.feature.chat.runningSessionPreviewTargets
 import com.yugahashimoto.andcode.feature.chat.runtimeModelCatalogue
 import com.yugahashimoto.andcode.feature.git.GitClient
@@ -264,6 +268,8 @@ fun AndCodeApp(
                         registry = app.runtimeRegistry,
                         pendingDeletion = app.chatLifecycle.pendingDeletion,
                         onStopped = app.notifications::cancelStalled,
+                        // An approval the app raised for a message to another chat is answered by the service behind it.
+                        appApprovals = app.agentChat,
                     )
                 },
         )
@@ -362,6 +368,9 @@ fun AndCodeApp(
                         },
                         eventFlow = app.activityRepository.events,
                         onPermissionResolved = app.activityRepository::resolvePermission,
+                        // Approvals the app raises itself (an agent asking to message another chat) are
+                        // not the runtime's to answer. Keep in step with di/ViewModelModule.kt.
+                        appApprovals = app.agentChat,
                         onQuestionResolved = app.notifications::cancelQuestion,
                         onSessionCreated = app.catalogRepository::refreshSessionsOnly,
                         // Only Claude Code carries a system prompt, so the chat view model holds
@@ -1423,6 +1432,16 @@ fun AndCodeApp(
                             val actionsDirectory = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
                             val actionsShown = actionsDirectory != null && projectActionsState.directory == actionsDirectory
                             val chatIsLocal = selectedRuntime?.kind == BackendKind.LOCAL
+                            // Agents reaching the open chat: a chat on this device that the user can change.
+                            val chatRuntime = selectedRuntime
+                            val agentChatGrants =
+                                if (chatIsLocal && chatRuntime != null && chatState.manageableChatId != null) {
+                                    chatState.sessionId?.let { sessionId ->
+                                        preferences.agentChatGrants[AgentChatGrantCodec.chatKey(chatRuntime.id, sessionId)]
+                                    } ?: AgentChatGrants()
+                                } else {
+                                    null
+                                }
                             ChatRoute(
                                 deps =
                                     ChatRouteDeps(
@@ -1517,6 +1536,8 @@ fun AndCodeApp(
                                                 // the previous chat's until the panel's refresh has read this one.
                                                 projectActions = projectActionsState.actions.takeIf { actionsShown }.orEmpty(),
                                                 projectActionsMalformed = projectActionsState.projectFileMalformed && actionsShown,
+                                                agentChatEnabled = preferences.agentChatEnabled,
+                                                agentChatGrants = agentChatGrants,
                                             ),
                                         actions =
                                             SessionToolsActions(
@@ -1558,6 +1579,13 @@ fun AndCodeApp(
                                                 onRefreshProjectActions = { projectActionsViewModel.refresh(actionsDirectory) },
                                                 onRefreshGit = { chatToolsGit.refresh(actionsDirectory, chatIsLocal) },
                                                 onRunProjectAction = projectActionsViewModel::select,
+                                                onSetAgentChatAccess = { access: AgentChatAccess ->
+                                                    val runtimeId = chatRuntime?.id
+                                                    val sessionId = chatState.manageableChatId
+                                                    if (runtimeId != null && sessionId != null) {
+                                                        app.preferences.setAgentChatAccess(runtimeId, sessionId, access)
+                                                    }
+                                                },
                                             ),
                                     ),
                             )

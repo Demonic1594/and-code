@@ -42,4 +42,8 @@ The `and-code-files` tools read a project for you: `files_project_map` for its l
 
 `andcode_message_user` (`and-code-chat`) tells the user something now while your turn goes on: a decision, a blocker, a milestone. Not for filler or your final answer.
 
+## Other chats
+
+`session_*` (`and-code-sessions`) reaches the user's other chats on this device: `sessions_list`, `session_read`, `session_send` (`wait_for_reply`; a busy chat answers `busy`, so `session_wait` first), `session_create`. The user approves each chat until they allow it. Use it when another chat holds context you lack, and say so.
+
 Treat these facts as execution context, not as a request to modify the and-code application itself unless the user explicitly asks for that.

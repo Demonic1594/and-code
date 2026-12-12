@@ -2284,4 +2284,35 @@
         <item quantity="one">%1$d فایل دیگر</item>
         <item quantity="other">%1$d فایل دیگر</item>
     </plurals>
+    <!-- Agents messaging other chats (the and-code-sessions MCP server): added in the fork and not yet reviewed by a speaker of this language; corrections are welcome. -->
+    <string name="agent_chat_setting_title">اجازه دادن به عامل‌ها برای پیام دادن به گفتگوهای دیگر</string>
+    <string name="agent_chat_setting_subtitle">خادم داخلی and-code-sessions (MCP) را روشن می‌کند: یک عامل می‌تواند فهرست گفتگوهای این دستگاه را ببیند، یکی را بخواند، به آن پیام بدهد یا گفتگوی تازه‌ای را آغاز کند، روی هر عامل‌ای. تا آن را مجاز نکنید، هر گفتگو تأیید شما را می‌خواهد، و آغاز گفتگوی تازه همیشه می‌پرسد. به‌طور پیش‌فرض خاموش است.</string>
+    <string name="mcp_opt_in_agent_chat_title">عامل‌ها بتوانند به یکدیگر پیام بدهند؟</string>
+    <string name="mcp_opt_in_agent_chat_description">AndCode خادم اختیاری and-code-sessions (MCP) را در خود دارد تا یک عامل بتواند گفتگوهای دیگر این دستگاه را بخواند، به آن‌ها پیام بدهد و گفتگوی تازه آغاز کند. تا مجاز نکنید، هر گفتگو تأیید شما را می‌خواهد، و آغاز گفتگو همیشه می‌پرسد. به‌طور پیش‌فرض خاموش است و می‌توانید هر زمان در تنظیمات آن را تغییر دهید.</string>
+    <string name="agent_chat_access_title">پیام‌های عامل‌ها</string>
+    <string name="agent_chat_access_off">خاموش. در تنظیمات › سیستم روشنش کنید</string>
+    <string name="agent_chat_access_ask">هر بار می‌پرسد</string>
+    <string name="agent_chat_access_allowed">بدون پرسش مجاز</string>
+    <string name="agent_chat_access_blocked">مسدود</string>
+    <string name="agent_chat_access_read_only">خواندن مجاز است، پیام‌ها می‌پرسند</string>
+    <string name="agent_chat_access_send_only">پیام‌ها مجازند، خواندن می‌پرسد</string>
+    <string name="agent_chat_access_option_ask">هر بار بپرس</string>
+    <string name="agent_chat_access_option_ask_desc">هر خواندن و هر پیام را تأیید می‌کنید.</string>
+    <string name="agent_chat_access_option_allow">مجاز</string>
+    <string name="agent_chat_access_option_allow_desc">عامل‌ها می‌توانند بدون پرسش این گفتگو را بخوانند و به آن پیام بدهند. آغاز گفتگوی تازه همچنان می‌پرسد.</string>
+    <string name="agent_chat_access_option_block">مسدود</string>
+    <string name="agent_chat_access_option_block_desc">هیچ عامل‌ای نمی‌تواند این گفتگو را بخواند یا به آن پیام بدهد.</string>
+    <string name="agent_chat_approval_target">«%1$s» (%2$s)</string>
+    <string name="agent_chat_approval_read">خواندن گفتگو %1$s</string>
+    <string name="agent_chat_approval_send">پیام به گفتگو %1$s</string>
+    <string name="agent_chat_approval_create">گفتگوی تازه روی %1$s</string>
+    <string name="agent_chat_chat_label">%1$s · «%2$s»</string>
+    <string name="agent_chat_approval_from">از: %1$s</string>
+    <string name="agent_chat_approval_from_unknown">از: عاملی که گفتگویش شناسایی نشده است</string>
+    <string name="agent_chat_approval_to">به: %1$s</string>
+    <string name="agent_chat_approval_to_new">به: گفتگوی تازه روی %1$s</string>
+    <string name="agent_chat_approval_folder">پوشه: %1$s</string>
+    <string name="agent_chat_approval_title">عنوان: %1$s</string>
+    <string name="agent_chat_approval_first_message">نخستین پیام:</string>
+    <string name="agent_chat_approval_no_asking">%1$s ممکن است آنچه به آن فرستاده می‌شود را بدون پرسیدن تأیید اجرا کند.</string>
 </resources>

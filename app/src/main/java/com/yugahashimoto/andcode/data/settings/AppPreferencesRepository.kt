@@ -79,6 +79,10 @@ data class AppPreferences(
     val androidDeviceControlEnabled: Boolean = false,
     val androidApkInstallEnabled: Boolean = false,
     val androidAgentDisplayEnabled: Boolean = false,
+    /** Lets agents reach other chats through the `and-code-sessions` MCP server; off until the user turns it on. */
+    val agentChatEnabled: Boolean = false,
+    /** Per chat (`runtimeId/sessionId`), what agents may do there without asking; see [AgentChatGrants]. */
+    val agentChatGrants: Map<String, Set<AgentChatGrant>> = emptyMap(),
     val promptedMcpOptInIds: Set<String> = emptySet(),
     val localRuntimeIdleStopEnabled: Boolean = true,
     val autoArchiveStaleEnabled: Boolean = false,
@@ -148,6 +152,8 @@ class AppPreferencesRepository(
                 androidDeviceControlEnabled = settings.androidDeviceControlEnabled,
                 androidApkInstallEnabled = settings.androidApkInstallEnabled,
                 androidAgentDisplayEnabled = settings.androidAgentDisplayEnabled,
+                agentChatEnabled = settings.agentChatEnabled,
+                agentChatGrants = AgentChatGrantCodec.decode(settings.agentChatGrants),
                 promptedMcpOptInIds = settings.promptedMcpOptInIds,
                 localRuntimeIdleStopEnabled = settings.localRuntimeIdleStopEnabled,
                 autoArchiveStaleEnabled = settings.autoArchiveStaleEnabled,
@@ -540,6 +546,40 @@ class AppPreferencesRepository(
     fun setAndroidAgentDisplayEnabled(enabled: Boolean) {
         settings.androidAgentDisplayEnabled = enabled
         mutableState.update { it.copy(androidAgentDisplayEnabled = enabled) }
+    }
+
+    fun setAgentChatEnabled(enabled: Boolean) {
+        settings.agentChatEnabled = enabled
+        mutableState.update { it.copy(agentChatEnabled = enabled) }
+    }
+
+    /** Grants or takes back one favour for a chat, as "Always allow" on an approval does. */
+    fun setAgentChatGrant(
+        runtimeId: String,
+        sessionId: String,
+        grant: AgentChatGrant,
+        allowed: Boolean,
+    ) {
+        val key = AgentChatGrantCodec.chatKey(runtimeId, sessionId)
+        val current = mutableState.value.agentChatGrants[key].orEmpty()
+        writeAgentChatGrants(mutableState.value.agentChatGrants + (key to if (allowed) current + grant else current - grant))
+    }
+
+    /** Puts a chat in one of the three states the Tools panel offers, replacing whatever it had. */
+    fun setAgentChatAccess(
+        runtimeId: String,
+        sessionId: String,
+        access: AgentChatAccess,
+    ) {
+        val key = AgentChatGrantCodec.chatKey(runtimeId, sessionId)
+        writeAgentChatGrants(mutableState.value.agentChatGrants + (key to AgentChatGrants.of(access).encode()))
+    }
+
+    /** An ask with nothing else stored is the default, so it needs no entry. */
+    private fun writeAgentChatGrants(grants: Map<String, Set<AgentChatGrant>>) {
+        val stored = grants.filterValues { it.isNotEmpty() }
+        settings.agentChatGrants = AgentChatGrantCodec.encode(stored)
+        mutableState.update { it.copy(agentChatGrants = stored) }
     }
 
     fun markMcpOptInPrompted(mcpId: String) {

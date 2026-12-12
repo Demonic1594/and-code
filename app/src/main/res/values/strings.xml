@@ -2306,4 +2306,38 @@
     <string name="diagnostics_android">Android</string>
     <string name="diagnostics_share_button">Share Diagnostics</string>
     <string name="diagnostics_share_subject">AndCode diagnostics</string>
+    <!-- Agents messaging other chats (the and-code-sessions MCP server): the switch, the per-chat control in the chat's Tools panel, and the approvals. -->
+    <string name="agent_chat_setting_title">Let agents message other chats</string>
+    <string name="agent_chat_setting_subtitle">Turns on the built-in and-code-sessions MCP server: an agent can list the chats on this device, read one, message it or start a new one, on any agent. You approve each chat until you allow it, and a new chat always asks. Off by default.</string>
+    <string name="mcp_opt_in_agent_chat_title">Let agents message each other?</string>
+    <string name="mcp_opt_in_agent_chat_description">AndCode includes the optional and-code-sessions MCP server so an agent can read other chats on this device, message them and start new ones. You approve every chat until you allow it, and starting a chat always asks. It is off by default and you can change this anytime in Settings.</string>
+    <string name="agent_chat_access_title">Messages from agents</string>
+    <string name="agent_chat_access_off">Off. Turn it on in Settings › System</string>
+    <string name="agent_chat_access_ask">Asks you each time</string>
+    <string name="agent_chat_access_allowed">Allowed without asking</string>
+    <string name="agent_chat_access_blocked">Blocked</string>
+    <string name="agent_chat_access_read_only">Reading allowed, messages ask</string>
+    <string name="agent_chat_access_send_only">Messages allowed, reading asks</string>
+    <string name="agent_chat_access_option_ask">Ask each time</string>
+    <string name="agent_chat_access_option_ask_desc">You approve every read and every message.</string>
+    <string name="agent_chat_access_option_allow">Allow</string>
+    <string name="agent_chat_access_option_allow_desc">Agents can read this chat and message it without asking. Starting a new chat still asks.</string>
+    <string name="agent_chat_access_option_block">Block</string>
+    <string name="agent_chat_access_option_block_desc">No agent can read this chat or message it.</string>
+    <string name="agent_chat_approval_target">“%1$s” (%2$s)</string>
+    <string name="agent_chat_approval_read">Read chat %1$s</string>
+    <string name="agent_chat_approval_send">Message chat %1$s</string>
+    <string name="agent_chat_approval_create">New chat on %1$s</string>
+    <string name="agent_chat_chat_label">%1$s · “%2$s”</string>
+    <string name="agent_chat_approval_from">From: %1$s</string>
+    <string name="agent_chat_approval_from_unknown">From: an agent whose chat is not identified</string>
+    <string name="agent_chat_approval_to">To: %1$s</string>
+    <string name="agent_chat_approval_to_new">To: a new chat on %1$s</string>
+    <string name="agent_chat_approval_folder">Folder: %1$s</string>
+    <string name="agent_chat_approval_title">Title: %1$s</string>
+    <string name="agent_chat_approval_first_message">First message:</string>
+    <string name="agent_chat_approval_no_asking">%1$s may run what it is sent without asking for approval.</string>
+    <string name="agent_chat_sender" translatable="false">%1$s chat “%2$s”</string>
+    <string name="agent_chat_sender_unknown" translatable="false">an agent whose chat is not identified</string>
+    <string name="agent_chat_delivery_note" translatable="false">A message from another agent, which the user approved. From: %1$s. Answer here as you would to the user; the sender reads your reply.</string>
 </resources>

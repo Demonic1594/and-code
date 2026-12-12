@@ -621,6 +621,22 @@ class SecureSettingsRepository(context: Context) :
         get() = preferences.getBoolean(KEY_ANDROID_AGENT_DISPLAY, false)
         set(value) = preferences.edit().putBoolean(KEY_ANDROID_AGENT_DISPLAY, value).apply()
 
+    /**
+     * Lets in-guest agents reach the user's other chats through the `and-code-sessions` MCP server.
+     * Opt-in (default OFF) and user-only, so an agent cannot switch it on itself.
+     */
+    var agentChatEnabled: Boolean
+        get() = preferences.getBoolean(KEY_AGENT_CHAT_ENABLED, false)
+        set(value) = preferences.edit().putBoolean(KEY_AGENT_CHAT_ENABLED, value).apply()
+
+    /**
+     * Per chat, what agents may do there without asking, as `runtimeId/sessionId:grant` entries
+     * ([AgentChatGrantCodec] reads and writes them).
+     */
+    var agentChatGrants: Set<String>
+        get() = preferences.getStringSet(KEY_AGENT_CHAT_GRANTS, emptySet()).orEmpty().toSet()
+        set(value) = preferences.edit().putStringSet(KEY_AGENT_CHAT_GRANTS, value.toSet()).apply()
+
     /** IDs of opt-in built-in MCP servers the user has already been prompted about. */
     var promptedMcpOptInIds: Set<String>
         get() = preferences.getStringSet(KEY_PROMPTED_MCP_OPT_IN_IDS, emptySet()).orEmpty().toSet()
@@ -774,6 +790,8 @@ class SecureSettingsRepository(context: Context) :
         private const val KEY_ANDROID_DEVICE_CONTROL = "android_device_control"
         private const val KEY_ANDROID_APK_INSTALL = "android_apk_install"
         private const val KEY_ANDROID_AGENT_DISPLAY = "android_agent_display"
+        private const val KEY_AGENT_CHAT_ENABLED = "agent_chat_enabled"
+        private const val KEY_AGENT_CHAT_GRANTS = "agent_chat_grants"
         private const val KEY_PROMPTED_MCP_OPT_IN_IDS = "prompted_mcp_opt_in_ids"
         private const val KEY_LOCAL_RUNTIME_IDLE_STOP_ENABLED = "local_runtime_idle_stop_enabled"
         private const val KEY_COLLAPSED_SIDEBAR_SECTIONS = "collapsed_sidebar_sections"

@@ -111,6 +111,7 @@ The fork's build installs as **AndCode** with its own package ID (`com.amatsuhar
 | Inline live preview card with auto-reload & agent-driven browser | ✓ | — | — |
 | Mid-conversation handoff between phone & PC/Mac/Linux | ✓ | — | — |
 | Built-in opt-in Android device control MCP (`and-code-android`) | ✓ | — | — |
+| Opt-in agents messaging other chats MCP (`and-code-sessions`) | ✓ | — | — |
 | Cron scheduled prompts, voice/wake word & home widget | ✓ | Manual | — |
 
 ## Supported Agents
@@ -141,6 +142,7 @@ On-device agents run inside a Linux environment via PRoot. OpenCode, Claude Code
 - **Scheduled tasks** — Run prompts automatically on a one-time or recurring (cron) schedule, with run history
 - **Agent-managed settings** — Ask any agent to change AndCode's settings (theme, fonts, model picks, voice, auto-archive, ...) or to register an MCP server with all agents, via the built-in `and-code-settings` MCP server. Security-sensitive switches stay user-only
 - **Android device control MCP (opt-in)** — Enable the built-in `and-code-android` MCP server to let agents automate UI interactions (Accessibility), read notifications, or run wireless ADB dev/QA loops directly on-device (off by default)
+- **Agents messaging other chats (opt-in)** — Turn on the built-in `and-code-sessions` MCP server to let an agent list your chats on this device, read one, message it or start a new one, on any agent. Each chat asks before it is read or messaged until you allow it, and a new chat always asks (off by default)
 - **Code navigation tools for every agent** — The built-in `and-code-files` MCP server gives every on-device agent the same read-only tools: a project map of files and their classes and functions, a file outline, find definition, find references, ripgrep search with globs and context, file finding by name, size or age, syntax checks for changed files (Python, JSON, TOML, XML, shell, JavaScript, merge-conflict markers) followed by whichever linters and type checkers are installed (ruff or flake8, shellcheck, ktlint, and tsc and pyright where the project configures them), ast-grep structural search, a call graph that answers what breaks if a function changes (callers by depth with a confidence for each, tests to run, and the same for uncommitted changes), and `files_lint`, which is not read-only, for the linters that run the project's own code (its own copies, eslint, mypy). The runtime ships `fd`, universal-ctags and tgrep, whose index speeds up searches in git projects of 5,000 files or more; ast-grep comes with the full development toolchain
 - **Dynamic models** — Models, providers, and agents fetched live from your connected agent instance
 - **Real-time streaming** — SSE-based live responses, tool execution, and approval requests

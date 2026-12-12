@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.HistoryToggleOff
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Insights
@@ -123,6 +124,8 @@ fun SettingsScreenV2(
     onToggleAndroidDeviceControl: (Boolean) -> Unit = {},
     androidApkInstallEnabled: Boolean = false,
     onToggleAndroidApkInstall: (Boolean) -> Unit = {},
+    agentChatEnabled: Boolean = false,
+    onToggleAgentChat: (Boolean) -> Unit = {},
     onOpenAndroidAccessibilitySettings: () -> Unit = {},
     onOpenAndroidNotificationAccessSettings: () -> Unit = {},
     onOpenRemoteConnection: () -> Unit,
@@ -520,6 +523,14 @@ fun SettingsScreenV2(
                         adbConnected = androidControlStatus.adbConnected,
                     )
                 }
+                SettingsDivider()
+                SettingsToggleRow(
+                    icon = Icons.Default.Forum,
+                    title = stringResource(R.string.agent_chat_setting_title),
+                    subtitle = stringResource(R.string.agent_chat_setting_subtitle),
+                    checked = agentChatEnabled,
+                    onCheckedChange = onToggleAgentChat,
+                )
                 SettingsDivider()
                 SettingsRow(
                     icon = Icons.Default.Router,

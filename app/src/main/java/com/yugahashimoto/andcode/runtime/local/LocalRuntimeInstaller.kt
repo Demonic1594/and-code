@@ -713,6 +713,7 @@ class LocalRuntimeInstaller(
                 runCatching { provisionAndroidMcp(rootfs) }
                 runCatching { provisionFilesMcp(rootfs) }
                 runCatching { provisionChatMcp(rootfs) }
+                runCatching { provisionSessionsMcp(rootfs) }
                 provisionClaudePermissionHook(rootfs)
             }
     }
@@ -880,6 +881,7 @@ class LocalRuntimeInstaller(
         provisionAndroidMcp(rootfs)
         provisionFilesMcp(rootfs)
         provisionChatMcp(rootfs)
+        provisionSessionsMcp(rootfs)
     }
 
     private fun provisionBrowserMcp(rootfs: File) =
@@ -897,6 +899,9 @@ class LocalRuntimeInstaller(
     private fun provisionFilesMcp(rootfs: File) = provisionBuiltInMcp(rootfs, FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS)
 
     private fun provisionChatMcp(rootfs: File) = provisionBuiltInMcp(rootfs, CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionSessionsMcp(rootfs: File) =
+        provisionBuiltInMcp(rootfs, SESSIONS_MCP_NAME, SESSIONS_MCP_BIN, SESSIONS_MCP_TIMEOUT_MILLIS)
 
     /**
      * Registers a built-in guest MCP server with every agent (OpenCode, Claude Code, Antigravity)
@@ -961,6 +966,7 @@ class LocalRuntimeInstaller(
             "andcode-files-mcp.py" to "andcode-files-mcp.py",
             "andcode-files-graph.py" to "andcode-files-graph.py",
             "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
+            "andcode-sessions-mcp.py" to "andcode-sessions-mcp.py",
         ).forEach {
                 (assetName, scriptName) ->
             context.assets.open("scripts/$assetName").use { input -> replaceGuestScript(rootfs, "usr/local/bin/$scriptName", input) }
@@ -1015,6 +1021,15 @@ class LocalRuntimeInstaller(
         internal const val CHAT_MCP_NAME = "and-code-chat"
         internal const val CHAT_MCP_BIN = "/usr/local/bin/andcode-chat-mcp.py"
         internal const val CHAT_MCP_TIMEOUT_MILLIS = 30000
+
+        // Agents reaching the user's other chats (feature/agentchat). Internal: Codex gets the same
+        // server through CodexMcp's command-line overrides.
+        internal const val SESSIONS_MCP_NAME = "and-code-sessions"
+        internal const val SESSIONS_MCP_BIN = "/usr/local/bin/andcode-sessions-mcp.py"
+
+        // Above the server's own 75 s limit on a call, so one that waits says what is pending
+        // instead of being killed.
+        internal const val SESSIONS_MCP_TIMEOUT_MILLIS = 120000
 
         /** Required by OpenCode and AndCode's built-in Git, MCP, and Android-device features. */
         val REQUIRED_RUNTIME_PACKAGES =

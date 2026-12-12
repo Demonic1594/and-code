@@ -2237,4 +2237,35 @@
     <string name="diagnostics_android">Android</string>
     <string name="diagnostics_share_button">診断情報を共有</string>
     <string name="diagnostics_share_subject">AndCode の診断情報</string>
+    <!-- Agents messaging other chats (the and-code-sessions MCP server): added in the fork and not yet reviewed by a speaker of this language; corrections are welcome. -->
+    <string name="agent_chat_setting_title">エージェントに他のチャットへのメッセージを許可</string>
+    <string name="agent_chat_setting_subtitle">組み込みのand-code-sessions MCPサーバーを有効にします。エージェントは、この端末上のどのエージェントのチャットでも、一覧の取得、読み取り、メッセージの送信、新規チャットの開始ができます。あなたが許可するまでチャットごとに承認を求め、新しいチャットの開始は毎回承認を求めます。既定はオフです。</string>
+    <string name="mcp_opt_in_agent_chat_title">エージェント同士でメッセージをやり取りさせますか？</string>
+    <string name="mcp_opt_in_agent_chat_description">AndCodeには省略可能なand-code-sessions MCPサーバーが含まれており、エージェントはこの端末上の他のチャットの読み取り、メッセージの送信、新しいチャットの開始ができます。あなたが許可するまでチャットごとに承認を求め、チャットの開始は毎回承認を求めます。既定はオフで、設定からいつでも変更できます。</string>
+    <string name="agent_chat_access_title">エージェントからのメッセージ</string>
+    <string name="agent_chat_access_off">オフ。設定 › システムでオンにします</string>
+    <string name="agent_chat_access_ask">毎回確認します</string>
+    <string name="agent_chat_access_allowed">確認なしで許可</string>
+    <string name="agent_chat_access_blocked">ブロック中</string>
+    <string name="agent_chat_access_read_only">読み取りは許可、メッセージは確認</string>
+    <string name="agent_chat_access_send_only">メッセージは許可、読み取りは確認</string>
+    <string name="agent_chat_access_option_ask">毎回確認</string>
+    <string name="agent_chat_access_option_ask_desc">読み取りもメッセージも毎回承認します。</string>
+    <string name="agent_chat_access_option_allow">許可</string>
+    <string name="agent_chat_access_option_allow_desc">エージェントはこのチャットの読み取りとメッセージの送信を確認なしで行えます。新しいチャットの開始は毎回確認します。</string>
+    <string name="agent_chat_access_option_block">ブロック</string>
+    <string name="agent_chat_access_option_block_desc">どのエージェントもこのチャットの読み取りもメッセージの送信もできません。</string>
+    <string name="agent_chat_approval_target">「%1$s」（%2$s）</string>
+    <string name="agent_chat_approval_read">チャットを読み取り: %1$s</string>
+    <string name="agent_chat_approval_send">チャットにメッセージを送信: %1$s</string>
+    <string name="agent_chat_approval_create">%1$sで新しいチャット</string>
+    <string name="agent_chat_chat_label">%1$s · 「%2$s」</string>
+    <string name="agent_chat_approval_from">送信元: %1$s</string>
+    <string name="agent_chat_approval_from_unknown">送信元: チャットが特定できないエージェント</string>
+    <string name="agent_chat_approval_to">送信先: %1$s</string>
+    <string name="agent_chat_approval_to_new">送信先: %1$sの新しいチャット</string>
+    <string name="agent_chat_approval_folder">フォルダー: %1$s</string>
+    <string name="agent_chat_approval_title">タイトル: %1$s</string>
+    <string name="agent_chat_approval_first_message">最初のメッセージ:</string>
+    <string name="agent_chat_approval_no_asking">%1$sは、送られた内容を承認なしで実行する場合があります。</string>
 </resources>

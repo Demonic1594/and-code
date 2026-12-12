@@ -384,6 +384,14 @@ object AgentSettingsCatalog {
                 protectedReason = PROTECTED_SECURITY,
             ),
             AgentSettingDescriptor(
+                key = "agentChatEnabled",
+                category = "security",
+                description = "Let agents read, message and start other chats through the and-code-sessions MCP server.",
+                type = AgentSettingType.BOOLEAN,
+                read = { it.agentChatEnabled },
+                protectedReason = PROTECTED_SECURITY,
+            ),
+            AgentSettingDescriptor(
                 key = "analyticsEnabled",
                 category = "security",
                 description = "Send anonymous usage analytics and crash reports.",

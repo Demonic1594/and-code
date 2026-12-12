@@ -54,6 +54,8 @@ internal fun codexSideForkParams(threadId: String): JsonObject =
                     JsonArray(CodexMcp.SIDE_QUESTION_FILES_TOOLS.map(::JsonPrimitive)),
                 )
                 put("mcp_servers.${LocalRuntimeInstaller.CHAT_MCP_NAME}.enabled", JsonPrimitive(false))
+                // Nor one to another chat: the fork must not message anything on the chat's behalf.
+                put("mcp_servers.${LocalRuntimeInstaller.SESSIONS_MCP_NAME}.enabled", JsonPrimitive(false))
             },
         )
     }

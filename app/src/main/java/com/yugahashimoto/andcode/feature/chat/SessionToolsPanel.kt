@@ -131,6 +131,7 @@ fun SessionToolsPanel(
                             onOpenArtifacts = closing(chatActions.onOpenArtifacts),
                         ),
                     onOpenUsage = actions.onOpenUsage?.let(closing),
+                    onSetAgentChatAccess = actions.onSetAgentChatAccess,
                 )
             }
             state.workspaceLabel?.takeIf { it.isNotBlank() }?.let { workspace ->

@@ -47,12 +47,18 @@ class PermissionActionReceiver : BroadcastReceiver() {
                         // goAsync() only keeps the process alive for a short window, so a hung
                         // request must not outlive it.
                         withTimeout(RESPONSE_TIMEOUT_MS) {
-                            val backend =
-                                runtimeId
-                                    ?.let(app.runtimeRegistry::target)
-                                    ?: app.runtimeRegistry.selected.value
-                                    ?: error("No OpenCode runtime is selected")
-                            backend.respondToPermission(sessionId, permissionId, response, remember)
+                            // An approval the app raised itself (an agent asking to reach another chat)
+                            // is answered by the service that waits for it, not by a runtime.
+                            if (app.agentChat.owns(permissionId)) {
+                                app.agentChat.respond(permissionId, response)
+                            } else {
+                                val backend =
+                                    runtimeId
+                                        ?.let(app.runtimeRegistry::target)
+                                        ?: app.runtimeRegistry.selected.value
+                                        ?: error("No OpenCode runtime is selected")
+                                backend.respondToPermission(sessionId, permissionId, response, remember)
+                            }
                         }
                     }
 
@@ -60,6 +66,9 @@ class PermissionActionReceiver : BroadcastReceiver() {
                     .onSuccess { accepted ->
                         if (accepted) {
                             runCatching { app.activityRepository.resolvePermission(permissionId) }
+                        } else if (app.agentChat.owns(permissionId)) {
+                            // Its card is gone (it expired, or AndCode restarted): the buttons lead nowhere.
+                            app.notifications.cancelPermission(permissionId)
                         }
                     }
                     .onFailure { error ->

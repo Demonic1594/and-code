@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.yugahashimoto.andcode.core.api.PermissionRequest
 import com.yugahashimoto.andcode.data.repository.RuntimeActivityRepository
 import com.yugahashimoto.andcode.data.repository.RuntimeCatalogRepository
+import com.yugahashimoto.andcode.feature.agentchat.AppApprovals
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
@@ -40,6 +41,8 @@ class InboxViewModel(
     pendingDeletion: StateFlow<Set<String>>,
     /** Told of each stop, so a "this run looks stuck" notice for the chat can go too. */
     private val onStopped: (String) -> Unit = {},
+    /** Answers the approvals the app raises itself (an agent asking to reach another chat). */
+    private val appApprovals: AppApprovals? = null,
 ) : ViewModel() {
     private val actions = MutableStateFlow(InboxUiState())
 
@@ -68,7 +71,9 @@ class InboxViewModel(
         response: PermissionResponse,
         remember: Boolean,
     ) = act(request.id, InboxFailure.APPROVAL, runtimeId = null) { backend ->
-        val accepted = backend.respondToPermission(request.sessionId, request.id, response, remember)
+        val accepted =
+            appApprovals?.takeIf { it.owns(request.id) }?.respond(request.id, response)
+                ?: backend.respondToPermission(request.sessionId, request.id, response, remember)
         check(accepted) { "Permission ${request.id} was not accepted" }
         activity.resolvePermission(request.id)
     }

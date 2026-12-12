@@ -2343,4 +2343,35 @@
     <string name="diagnostics_android">Android</string>
     <string name="diagnostics_share_button">Поделиться диагностикой</string>
     <string name="diagnostics_share_subject">Диагностика AndCode</string>
+    <!-- Agents messaging other chats (the and-code-sessions MCP server): added in the fork and not yet reviewed by a speaker of this language; corrections are welcome. -->
+    <string name="agent_chat_setting_title">Разрешить агентам писать в другие чаты</string>
+    <string name="agent_chat_setting_subtitle">Включает встроенный MCP-сервер and-code-sessions: агент может просматривать чаты на этом устройстве, читать их, отправлять в них сообщения или создавать новые, у любого агента. Вы подтверждаете доступ к каждому чату, пока не разрешите его, а новый чат всегда создаётся с подтверждением. По умолчанию выключено.</string>
+    <string name="mcp_opt_in_agent_chat_title">Разрешить агентам переписываться между собой?</string>
+    <string name="mcp_opt_in_agent_chat_description">В AndCode есть необязательный MCP-сервер and-code-sessions: с ним агент может читать другие чаты на этом устройстве, отправлять в них сообщения и создавать новые. Вы подтверждаете доступ к каждому чату, пока не разрешите его, а создание чата всегда требует подтверждения. По умолчанию он выключен, и его можно включить в настройках в любой момент.</string>
+    <string name="agent_chat_access_title">Сообщения от агентов</string>
+    <string name="agent_chat_access_off">Выключено. Включите в разделе Настройки › Система</string>
+    <string name="agent_chat_access_ask">Спрашивает каждый раз</string>
+    <string name="agent_chat_access_allowed">Разрешено без запроса</string>
+    <string name="agent_chat_access_blocked">Заблокировано</string>
+    <string name="agent_chat_access_read_only">Чтение разрешено, сообщения — с запросом</string>
+    <string name="agent_chat_access_send_only">Сообщения разрешены, чтение — с запросом</string>
+    <string name="agent_chat_access_option_ask">Спрашивать каждый раз</string>
+    <string name="agent_chat_access_option_ask_desc">Вы подтверждаете каждое чтение и каждое сообщение.</string>
+    <string name="agent_chat_access_option_allow">Разрешить</string>
+    <string name="agent_chat_access_option_allow_desc">Агенты могут читать этот чат и отправлять в него сообщения без запроса. Создание нового чата всё равно требует подтверждения.</string>
+    <string name="agent_chat_access_option_block">Заблокировать</string>
+    <string name="agent_chat_access_option_block_desc">Ни один агент не может читать этот чат или отправлять в него сообщения.</string>
+    <string name="agent_chat_approval_target">«%1$s» (%2$s)</string>
+    <string name="agent_chat_approval_read">Прочитать чат %1$s</string>
+    <string name="agent_chat_approval_send">Отправить сообщение в чат %1$s</string>
+    <string name="agent_chat_approval_create">Новый чат у агента %1$s</string>
+    <string name="agent_chat_chat_label">%1$s · «%2$s»</string>
+    <string name="agent_chat_approval_from">От: %1$s</string>
+    <string name="agent_chat_approval_from_unknown">От: агент, чат которого не определён</string>
+    <string name="agent_chat_approval_to">Кому: %1$s</string>
+    <string name="agent_chat_approval_to_new">Кому: новый чат у агента %1$s</string>
+    <string name="agent_chat_approval_folder">Папка: %1$s</string>
+    <string name="agent_chat_approval_title">Название: %1$s</string>
+    <string name="agent_chat_approval_first_message">Первое сообщение:</string>
+    <string name="agent_chat_approval_no_asking">%1$s может выполнить отправленное без запроса разрешения.</string>
 </resources>

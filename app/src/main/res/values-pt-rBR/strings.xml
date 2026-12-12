@@ -2299,4 +2299,35 @@
     <string name="diagnostics_android">Android</string>
     <string name="diagnostics_share_button">Compartilhar diagnóstico</string>
     <string name="diagnostics_share_subject">Diagnóstico do AndCode</string>
+    <!-- Agents messaging other chats (the and-code-sessions MCP server): added in the fork and not yet reviewed by a speaker of this language; corrections are welcome. -->
+    <string name="agent_chat_setting_title">Permitir que os agentes enviem mensagens para outros chats</string>
+    <string name="agent_chat_setting_subtitle">Ativa o servidor MCP integrado and-code-sessions: um agente pode listar os chats deste aparelho, ler um, enviar uma mensagem para ele ou iniciar um novo, em qualquer agente. Você aprova cada chat até permiti-lo, e um chat novo sempre pede aprovação. Desativado por padrão.</string>
+    <string name="mcp_opt_in_agent_chat_title">Permitir que os agentes troquem mensagens entre si?</string>
+    <string name="mcp_opt_in_agent_chat_description">O AndCode inclui o servidor MCP opcional and-code-sessions para que um agente possa ler outros chats deste aparelho, enviar mensagens a eles e iniciar novos. Você aprova cada chat até permiti-lo, e iniciar um chat sempre pede aprovação. Ele está desativado por padrão e você pode mudar isso a qualquer momento nas Configurações.</string>
+    <string name="agent_chat_access_title">Mensagens de agentes</string>
+    <string name="agent_chat_access_off">Desativado. Ative em Configurações › Sistema</string>
+    <string name="agent_chat_access_ask">Pergunta toda vez</string>
+    <string name="agent_chat_access_allowed">Permitido sem perguntar</string>
+    <string name="agent_chat_access_blocked">Bloqueado</string>
+    <string name="agent_chat_access_read_only">Leitura permitida, mensagens perguntam</string>
+    <string name="agent_chat_access_send_only">Mensagens permitidas, leitura pergunta</string>
+    <string name="agent_chat_access_option_ask">Perguntar toda vez</string>
+    <string name="agent_chat_access_option_ask_desc">Você aprova cada leitura e cada mensagem.</string>
+    <string name="agent_chat_access_option_allow">Permitir</string>
+    <string name="agent_chat_access_option_allow_desc">Os agentes podem ler este chat e enviar mensagens para ele sem perguntar. Iniciar um chat novo ainda pede aprovação.</string>
+    <string name="agent_chat_access_option_block">Bloquear</string>
+    <string name="agent_chat_access_option_block_desc">Nenhum agente pode ler este chat nem enviar mensagens para ele.</string>
+    <string name="agent_chat_approval_target">“%1$s” (%2$s)</string>
+    <string name="agent_chat_approval_read">Ler o chat %1$s</string>
+    <string name="agent_chat_approval_send">Enviar mensagem ao chat %1$s</string>
+    <string name="agent_chat_approval_create">Novo chat em %1$s</string>
+    <string name="agent_chat_chat_label">%1$s · “%2$s”</string>
+    <string name="agent_chat_approval_from">De: %1$s</string>
+    <string name="agent_chat_approval_from_unknown">De: um agente cujo chat não foi identificado</string>
+    <string name="agent_chat_approval_to">Para: %1$s</string>
+    <string name="agent_chat_approval_to_new">Para: um novo chat em %1$s</string>
+    <string name="agent_chat_approval_folder">Pasta: %1$s</string>
+    <string name="agent_chat_approval_title">Título: %1$s</string>
+    <string name="agent_chat_approval_first_message">Primeira mensagem:</string>
+    <string name="agent_chat_approval_no_asking">%1$s pode executar o que recebe sem pedir aprovação.</string>
 </resources>

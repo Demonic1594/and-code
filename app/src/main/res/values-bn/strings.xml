@@ -2190,4 +2190,35 @@
         <item quantity="one">আরও %1$dটি পুল রিকোয়েস্ট দেখান</item>
         <item quantity="other">আরও %1$dটি পুল রিকোয়েস্ট দেখান</item>
     </plurals>
+    <!-- Agents messaging other chats (the and-code-sessions MCP server): added in the fork and not yet reviewed by a speaker of this language; corrections are welcome. -->
+    <string name="agent_chat_setting_title">এজেন্টদের অন্য চ্যাটে বার্তা পাঠাতে দিন</string>
+    <string name="agent_chat_setting_subtitle">অন্তর্নির্মিত and-code-sessions MCP সার্ভার চালু করে: একটি এজেন্ট এই ডিভাইসের চ্যাটগুলির তালিকা দেখতে, একটি পড়তে, সেখানে বার্তা পাঠাতে বা নতুন চ্যাট শুরু করতে পারে, যেকোনো এজেন্টের জন্য। আপনি অনুমতি না দেওয়া পর্যন্ত প্রতিটি চ্যাটের জন্য আপনার অনুমোদন লাগে, আর নতুন চ্যাট শুরু করতে সবসময় জিজ্ঞাসা করা হয়। ডিফল্টভাবে বন্ধ।</string>
+    <string name="mcp_opt_in_agent_chat_title">এজেন্টদের পরস্পর বার্তা পাঠাতে দেবেন?</string>
+    <string name="mcp_opt_in_agent_chat_description">AndCode-এ ঐচ্ছিক and-code-sessions MCP সার্ভার অন্তর্ভুক্ত আছে, যার দ্বারা একটি এজেন্ট এই ডিভাইসের অন্য চ্যাট পড়তে, সেখানে বার্তা পাঠাতে ও নতুন চ্যাট শুরু করতে পারে। আপনি অনুমতি না দেওয়া পর্যন্ত প্রতিটি চ্যাটের জন্য আপনার অনুমোদন লাগে, আর চ্যাট শুরু করতে সবসময় জিজ্ঞাসা করা হয়। এটি ডিফল্টভাবে বন্ধ থাকে এবং সেটিংসে যেকোনো সময় বদলাতে পারেন।</string>
+    <string name="agent_chat_access_title">এজেন্টদের বার্তা</string>
+    <string name="agent_chat_access_off">বন্ধ। সেটিংস › সিস্টেমে চালু করুন</string>
+    <string name="agent_chat_access_ask">প্রতিবার জিজ্ঞাসা করে</string>
+    <string name="agent_chat_access_allowed">না জিজ্ঞাসা করেই অনুমোদিত</string>
+    <string name="agent_chat_access_blocked">অবরুদ্ধ</string>
+    <string name="agent_chat_access_read_only">পড়া অনুমোদিত, বার্তায় জিজ্ঞাসা করে</string>
+    <string name="agent_chat_access_send_only">বার্তা অনুমোদিত, পড়ায় জিজ্ঞাসা করে</string>
+    <string name="agent_chat_access_option_ask">প্রতিবার জিজ্ঞাসা করুন</string>
+    <string name="agent_chat_access_option_ask_desc">প্রতিটি পড়া ও প্রতিটি বার্তার জন্য আপনি অনুমোদন দেন।</string>
+    <string name="agent_chat_access_option_allow">অনুমতি দিন</string>
+    <string name="agent_chat_access_option_allow_desc">এজেন্টরা না জিজ্ঞাসা করেই এই চ্যাট পড়তে ও এখানে বার্তা পাঠাতে পারে। নতুন চ্যাট শুরু করতে এখনও জিজ্ঞাসা করা হয়।</string>
+    <string name="agent_chat_access_option_block">অবরুদ্ধ করুন</string>
+    <string name="agent_chat_access_option_block_desc">কোনো এজেন্ট এই চ্যাট পড়তে বা এখানে বার্তা পাঠাতে পারে না।</string>
+    <string name="agent_chat_approval_target">“%1$s” (%2$s)</string>
+    <string name="agent_chat_approval_read">চ্যাট পড়ুন: %1$s</string>
+    <string name="agent_chat_approval_send">চ্যাটে বার্তা পাঠান: %1$s</string>
+    <string name="agent_chat_approval_create">%1$s-এ নতুন চ্যাট</string>
+    <string name="agent_chat_chat_label">%1$s · “%2$s”</string>
+    <string name="agent_chat_approval_from">প্রেরক: %1$s</string>
+    <string name="agent_chat_approval_from_unknown">প্রেরক: এমন একটি এজেন্ট যার চ্যাট শনাক্ত করা যায়নি</string>
+    <string name="agent_chat_approval_to">প্রাপক: %1$s</string>
+    <string name="agent_chat_approval_to_new">প্রাপক: %1$s-এ নতুন চ্যাট</string>
+    <string name="agent_chat_approval_folder">ফোল্ডার: %1$s</string>
+    <string name="agent_chat_approval_title">শিরোনাম: %1$s</string>
+    <string name="agent_chat_approval_first_message">প্রথম বার্তা:</string>
+    <string name="agent_chat_approval_no_asking">%1$s অনুমোদন না নিয়েই পাঠানো বিষয়টি চালাতে পারে।</string>
 </resources>

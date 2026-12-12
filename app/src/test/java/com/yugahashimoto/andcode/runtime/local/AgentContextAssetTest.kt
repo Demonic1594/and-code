@@ -104,6 +104,13 @@ class AgentContextAssetTest {
     }
 
     @Test
+    fun `the tools that reach other chats are named`() {
+        listOf("and-code-sessions", "sessions_list", "session_read", "session_send", "session_wait", "session_create").forEach { tool ->
+            assertTrue("missing: $tool", text.contains(tool))
+        }
+    }
+
+    @Test
     fun `the text stays within its length budget`() {
         // About 1,000 tokens at four characters a token; the details live in the skills. Growing past
         // this is a decision, not an accident.

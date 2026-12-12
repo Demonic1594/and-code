@@ -46,14 +46,16 @@ object CodexMcp {
         )
 
     /** The built-in servers Codex gets; adding or removing one of these through `codex mcp` is refused. */
-    val BUILT_IN: Set<String> = setOf(LocalRuntimeInstaller.FILES_MCP_NAME, LocalRuntimeInstaller.CHAT_MCP_NAME)
+    val BUILT_IN: Set<String> =
+        setOf(LocalRuntimeInstaller.FILES_MCP_NAME, LocalRuntimeInstaller.CHAT_MCP_NAME, LocalRuntimeInstaller.SESSIONS_MCP_NAME)
 
     /**
      * `mcp_servers.<name>.<key>=<TOML value>` overrides that register [BUILT_IN] with Codex: the same
      * `and-code-files` script the other agents run (its tools that write or run the project's code are
      * not marked read-only, so Codex asks before them, and a side question cannot call them:
-     * [SIDE_QUESTION_FILES_TOOLS]), and `and-code-chat`, whose one tool lets the agent message the
-     * user mid-turn. Codex starts each per thread in the thread's own directory, so relative paths
+     * [SIDE_QUESTION_FILES_TOOLS]), `and-code-chat`, whose one tool lets the agent message the
+     * user mid-turn, and `and-code-sessions`, through which an agent reaches the user's other chats
+     * behind the app's approvals. Codex starts each per thread in the thread's own directory, so relative paths
      * resolve against the chat's project. The startup allowance is above Codex's 10 s default because
      * Python starts slowly under PRoot; the tool timeouts match the other agents'.
      */
@@ -62,6 +64,7 @@ object CodexMcp {
             listOf(
                 Triple(FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS),
                 Triple(CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS),
+                Triple(SESSIONS_MCP_NAME, SESSIONS_MCP_BIN, SESSIONS_MCP_TIMEOUT_MILLIS),
             )
         }.flatMap { (name, bin, timeoutMillis) ->
             listOf(

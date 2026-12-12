@@ -2217,4 +2217,35 @@
     <string name="diagnostics_android">Android</string>
     <string name="diagnostics_share_button">分享诊断信息</string>
     <string name="diagnostics_share_subject">AndCode 诊断信息</string>
+    <!-- Agents messaging other chats (the and-code-sessions MCP server): added in the fork and not yet reviewed by a speaker of this language; corrections are welcome. -->
+    <string name="agent_chat_setting_title">允许智能体向其他对话发送消息</string>
+    <string name="agent_chat_setting_subtitle">启用内置的 and-code-sessions MCP 服务器：智能体可以列出本设备上的对话、读取对话、向对话发送消息或新建对话，适用于任意智能体。在你允许之前，每个对话都需要你批准，新建对话始终需要批准。默认关闭。</string>
+    <string name="mcp_opt_in_agent_chat_title">允许智能体互相发送消息？</string>
+    <string name="mcp_opt_in_agent_chat_description">AndCode 内置了可选的 and-code-sessions MCP 服务器，智能体可以借此读取本设备上的其他对话、向它们发送消息以及新建对话。在你允许之前，每个对话都需要你批准，新建对话始终需要批准。默认关闭，你可以随时在设置中更改。</string>
+    <string name="agent_chat_access_title">来自智能体的消息</string>
+    <string name="agent_chat_access_off">已关闭。可在“设置 › 系统”中开启</string>
+    <string name="agent_chat_access_ask">每次都会询问</string>
+    <string name="agent_chat_access_allowed">已允许，无需询问</string>
+    <string name="agent_chat_access_blocked">已屏蔽</string>
+    <string name="agent_chat_access_read_only">已允许读取，发送消息仍会询问</string>
+    <string name="agent_chat_access_send_only">已允许发送消息，读取仍会询问</string>
+    <string name="agent_chat_access_option_ask">每次询问</string>
+    <string name="agent_chat_access_option_ask_desc">每次读取和每条消息都需要你批准。</string>
+    <string name="agent_chat_access_option_allow">允许</string>
+    <string name="agent_chat_access_option_allow_desc">智能体可以不经询问就读取此对话并向它发送消息。新建对话仍会询问。</string>
+    <string name="agent_chat_access_option_block">屏蔽</string>
+    <string name="agent_chat_access_option_block_desc">任何智能体都无法读取此对话或向它发送消息。</string>
+    <string name="agent_chat_approval_target">“%1$s”（%2$s）</string>
+    <string name="agent_chat_approval_read">读取对话 %1$s</string>
+    <string name="agent_chat_approval_send">向对话发送消息：%1$s</string>
+    <string name="agent_chat_approval_create">在 %1$s 上新建对话</string>
+    <string name="agent_chat_chat_label">%1$s · “%2$s”</string>
+    <string name="agent_chat_approval_from">来自：%1$s</string>
+    <string name="agent_chat_approval_from_unknown">来自：无法识别所属对话的智能体</string>
+    <string name="agent_chat_approval_to">发往：%1$s</string>
+    <string name="agent_chat_approval_to_new">发往：%1$s 上的新对话</string>
+    <string name="agent_chat_approval_folder">文件夹：%1$s</string>
+    <string name="agent_chat_approval_title">标题：%1$s</string>
+    <string name="agent_chat_approval_first_message">第一条消息：</string>
+    <string name="agent_chat_approval_no_asking">%1$s 可能不经批准就运行收到的内容。</string>
 </resources>

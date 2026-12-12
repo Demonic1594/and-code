@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.data.settings
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -14,11 +15,22 @@ class BuiltInMcpOptInCatalogTest {
 
     @Test
     fun `already prompted or manually enabled mcp is skipped`() {
-        val prompted = AppPreferences(androidDeviceControlEnabled = false, promptedMcpOptInIds = setOf("and-code-android"))
+        val both = setOf("and-code-android", "and-code-sessions")
+        val prompted = AppPreferences(androidDeviceControlEnabled = false, promptedMcpOptInIds = both)
         assertNull(BuiltInMcpOptInCatalog.nextPendingPrompt(prompted))
 
-        val manuallyEnabled = AppPreferences(androidDeviceControlEnabled = true, promptedMcpOptInIds = emptySet())
+        val manuallyEnabled = AppPreferences(androidDeviceControlEnabled = true, agentChatEnabled = true, promptedMcpOptInIds = emptySet())
         assertNull(BuiltInMcpOptInCatalog.nextPendingPrompt(manuallyEnabled))
+    }
+
+    @Test
+    fun `agent messaging is asked about once the android one is answered`() {
+        val prefs = AppPreferences(androidDeviceControlEnabled = false, promptedMcpOptInIds = setOf("and-code-android"))
+
+        val pending = BuiltInMcpOptInCatalog.nextPendingPrompt(prefs)
+
+        assertEquals("and-code-sessions", pending?.id)
+        assertFalse(pending?.isEnabled?.invoke(prefs) ?: true)
     }
 
     @Test
@@ -32,7 +44,7 @@ class BuiltInMcpOptInCatalogTest {
                 setEnabled = { _, _ -> },
             )
         val catalog = BuiltInMcpOptInCatalog.entries + futureEntry
-        val existingUser = AppPreferences(promptedMcpOptInIds = setOf("and-code-android"))
+        val existingUser = AppPreferences(promptedMcpOptInIds = setOf("and-code-android", "and-code-sessions"))
 
         val pending = BuiltInMcpOptInCatalog.nextPendingPrompt(existingUser, catalog = catalog)
         assertEquals("and-code-future", pending?.id)

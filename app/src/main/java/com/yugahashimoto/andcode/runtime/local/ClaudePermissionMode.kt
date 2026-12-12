@@ -56,11 +56,14 @@ enum class ClaudePermissionMode(
         }
 
     /**
-     * `--allowedTools` for a session in this mode: [allowedTools] plus AndCode's own mid-turn message
-     * tool, which only shows text to the user and so never needs a prompt in any mode (Plan included).
+     * `--allowedTools` for a session in this mode: [allowedTools], AndCode's own mid-turn message
+     * tool, which only shows text to the user and so never needs a prompt in any mode (Plan
+     * included), and the tools that reach the user's other chats. Those are not pre-approved because
+     * they are harmless: AndCode asks the user itself for each chat, with the message and both chats
+     * on the card, so a second prompt from Claude Code would only be answered before that one.
      */
     val sessionAllowedTools: List<String>
-        get() = allowedTools + AgentMessages.CLAUDE_TOOL_NAME
+        get() = allowedTools + AgentMessages.CLAUDE_TOOL_NAME + AgentChatTools.CLAUDE_TOOL_NAMES
 
     companion object {
         /** Safe default until the user opts into [ASK] after the bridge is ready. */
