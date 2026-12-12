@@ -250,6 +250,26 @@ class AutopilotLoopTest {
     }
 
     @Test
+    fun `a watch that ran out of its time is reported as out of time, and a failed one as checks lost`() {
+        fun withStatus(
+            id: String,
+            status: WatchStatus,
+        ) = watches.update { list -> list.map { if (it.id == run(id).watchId) it.copy(status = status) else it } }
+
+        val expired = start().id
+        withStatus(expired, WatchStatus.EXPIRED)
+        advance()
+        assertEquals(AutopilotState.BLOCKED, run(expired).state)
+        assertEquals(AutopilotBlock.OUT_OF_TIME, run(expired).block)
+
+        val failed = loop.start("octo/app", 8, chat).id
+        withStatus(failed, WatchStatus.FAILED)
+        advance()
+        assertEquals(AutopilotState.BLOCKED, run(failed).state)
+        assertEquals(AutopilotBlock.CHECKS_LOST, run(failed).block)
+    }
+
+    @Test
     fun `running out of time ends the run and its watch`() {
         val id = loop.start("octo/app", 7, chat, hours = 1).id
         clock.advance(60 * 60_000L)

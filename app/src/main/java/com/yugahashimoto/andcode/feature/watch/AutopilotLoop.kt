@@ -170,7 +170,18 @@ class AutopilotLoop(
                     block(run, AutopilotBlock.OUT_OF_TIME, "Ran out of time waiting for checks on ${run.label}.", watch.lastNote)
                 }
             WatchStatus.CANCELLED -> finish(run.id, AutopilotState.STOPPED, "Its checks watch was cancelled", notify = false)
-            WatchStatus.EXPIRED, WatchStatus.FAILED ->
+            // The engine expires a watch that reached its time limit before this pass sees it, so a
+            // run out of its waiting time usually arrives here rather than through the check above.
+            WatchStatus.EXPIRED ->
+                finish(
+                    run.id,
+                    AutopilotState.BLOCKED,
+                    event?.summary ?: "Ran out of time waiting for checks on ${run.label}.",
+                    notify = true,
+                    url = event?.url,
+                    block = AutopilotBlock.OUT_OF_TIME,
+                )
+            WatchStatus.FAILED ->
                 finish(
                     run.id,
                     AutopilotState.BLOCKED,
