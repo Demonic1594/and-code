@@ -35,8 +35,8 @@ internal const val CODEX_SIDE_QUESTION_INSTRUCTIONS =
  * left out of the response, which would otherwise carry the whole chat back over the pipe. This is
  * the same fork Codex's own `/side` makes. MCP tools run outside the sandbox, so the fork gets only
  * the read-only tools of the built-in files server ([CodexMcp.SIDE_QUESTION_FILES_TOOLS]), and
- * none of the chat server's: the fork's events never reach the chat, so a message it sent the user
- * would be acknowledged but never shown.
+ * none of the chat or watch servers': the fork's events never reach the chat, so a message it sent
+ * the user would be acknowledged but never shown, and a watch it created could wake the parent chat.
  */
 internal fun codexSideForkParams(threadId: String): JsonObject =
     buildJsonObject {
@@ -54,6 +54,7 @@ internal fun codexSideForkParams(threadId: String): JsonObject =
                     JsonArray(CodexMcp.SIDE_QUESTION_FILES_TOOLS.map(::JsonPrimitive)),
                 )
                 put("mcp_servers.${LocalRuntimeInstaller.CHAT_MCP_NAME}.enabled", JsonPrimitive(false))
+                put("mcp_servers.${LocalRuntimeInstaller.WATCH_MCP_NAME}.enabled", JsonPrimitive(false))
             },
         )
     }
