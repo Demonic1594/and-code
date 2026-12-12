@@ -247,7 +247,14 @@ class AndroidControlBridgeTest {
     @Test
     fun `capabilities status reports the agent display, off by default`() {
         val executor = FakeExecutor()
-        val bridge = AndroidControlBridge(workspaceDir = folder.root, isEnabled = { true }, executor = executor, clock = { 2_000L })
+        val bridge =
+            AndroidControlBridge(
+                rootfsDir = folder.root,
+                workspaceDir = folder.root,
+                isEnabled = { true },
+                executor = executor,
+                clock = { 2_000L },
+            )
 
         val off = callBridge(bridge, "capabilitiesStatus").getJSONObject("data").getJSONObject("agentDisplay")
         assertFalse(off.getBoolean("enabled"))
