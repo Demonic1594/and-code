@@ -191,6 +191,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Dependency lookup server (adapted from RTFD)
+
+`app/src/main/assets/scripts/andcode-deps-mcp.py`, the built-in `and-code-deps` MCP server, is
+AndCode's own code. Its table of README sections to show when no question is asked
+(`DEFAULT_SECTIONS`) is adapted from the section priority keywords of
+[aserper/RTFD](https://github.com/aserper/RTFD), MIT licensed (Copyright (c) Amit Serper, per its
+`pyproject.toml`). No other RTFD code is included.
+
 ## Bundled fonts
 
 | Font | Version | License |
