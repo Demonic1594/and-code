@@ -144,6 +144,7 @@ NEVER_WRITTEN = (
     "~/.profile",
     "~/.local/bin",
     "/workspace/.and-code",  # the requests the schedule, run and watch servers read from the agent
+    "/root/.andcode",  # the Claude permission bridge and the snapshots the app restores from
     "/usr",
     "/etc",
     "/bin",
@@ -151,6 +152,11 @@ NEVER_WRITTEN = (
     "/lib",
     "/opt",
 )
+
+
+# Folders and files in a project that say what an agent may do, wherever in it they sit: its hooks
+# and skills, and the servers it loads. The app's own edit guard protects the same ones.
+AGENT_SETTINGS = (".git", ".claude", ".mcp.json")
 
 
 def _write_roots():
@@ -178,7 +184,7 @@ def _writable_problem(change):
             "Edit it with your own tools."
         )
     denied = [Path(os.path.realpath(os.path.expanduser(item))) for item in NEVER_WRITTEN] + [Path("/usr/local/bin")]
-    if ".git" in real.parts or any(_inside(real, item) for item in denied):
+    if any(part in AGENT_SETTINGS for part in real.parts) or any(_inside(real, item) for item in denied):
         return f"{S._show(real)} is agent or system configuration; nothing was written. Edit it with your own tools."
     return None
 
