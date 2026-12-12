@@ -59,6 +59,56 @@ class GitHubWatchChecksTest {
     }
 
     @Test
+    fun `a check that was re-run counts once, by its newest result`() {
+        // GitHub lists every status and check run a commit was given, newest first (the timestamps
+        // below only show that order; the checker relies on the order itself). A status API that
+        // posts pending and then success leaves both behind, and a re-run leaves the old run too.
+        http.on("$api/repos/octo/app/pulls/7", body = prBody())
+        val status =
+            """{"statuses":[
+                {"context":"ci/jenkins","state":"success","updated_at":"2026-12-12T10:02:00Z"},
+                {"context":"ci/jenkins","state":"pending","updated_at":"2026-12-12T10:01:00Z"},
+                {"context":"deploy/preview","state":"success","updated_at":"2026-12-12T10:03:00Z"},
+                {"context":"deploy/preview","state":"failure","updated_at":"2026-12-12T10:00:30Z"}
+            ]}"""
+        val checkRuns =
+            """{"check_runs":[
+                {"name":"build","status":"completed","conclusion":"success","started_at":"2026-12-12T10:02:10Z"},
+                {"name":"build","status":"completed","conclusion":"failure","started_at":"2026-12-12T10:00:10Z"},
+                {"name":"build","status":"in_progress","started_at":"2026-12-12T09:59:00Z"},
+                {"name":"lint","status":"completed","conclusion":"success","started_at":"2026-12-12T10:01:00Z"}
+            ]}"""
+        http.on("$api/repos/octo/app/commits/$sha/status", body = status)
+        http.on("$api/repos/octo/app/commits/$sha/check-runs", body = checkRuns)
+
+        val fired = checker.check(pr) as CheckResult.Fired
+
+        assertEquals(fired.summary, "success", fired.outcome)
+        assertTrue(fired.summary, fired.summary.contains("All 4 checks passed"))
+    }
+
+    @Test
+    fun `a re-run still going waits, and one that failed again fails`() {
+        http.on("$api/repos/octo/app/pulls/7", body = prBody(), headers = mapOf("etag" to "\"pr1\""))
+        http.on(
+            "$api/repos/octo/app/commits/$sha/status",
+            body = """{"statuses":[{"context":"ci/jenkins","state":"pending"},{"context":"ci/jenkins","state":"failure"}]}""",
+        )
+        http.on("$api/repos/octo/app/commits/$sha/check-runs", body = """{"check_runs":[]}""")
+
+        val waiting = checker.check(pr) as CheckResult.Waiting
+        assertEquals("1 of 1 checks still running on aaaaaaa", waiting.note)
+
+        http.on(
+            "$api/repos/octo/app/commits/$sha/status",
+            body = """{"statuses":[{"context":"ci/jenkins","state":"error"},{"context":"ci/jenkins","state":"success"}]}""",
+        )
+        val failed = checker.check(pr.copy(memo = waiting.memo)) as CheckResult.Fired
+        assertEquals("failure", failed.outcome)
+        assertTrue(failed.summary, failed.summary.contains("1 of 1 checks failed") && failed.summary.contains("ci/jenkins"))
+    }
+
+    @Test
     fun `a 304 reuses what the last answer said`() {
         http.on("$api/repos/octo/app/pulls/7", body = prBody(), headers = mapOf("etag" to "\"pr1\""))
         http.on("$api/repos/octo/app/commits/$sha/status", body = """{"statuses":[]}""", headers = mapOf("etag" to "\"s1\""))

@@ -109,7 +109,7 @@ internal class GitHubWatchChecks(
 
     private fun checkRunFields(body: String): Map<String, String> {
         val runs = JSONObject(body).optJSONArray("check_runs") ?: JSONArray()
-        val items = (0 until runs.length()).mapNotNull(runs::optJSONObject)
+        val items = newestPerName((0 until runs.length()).mapNotNull(runs::optJSONObject)) { it.optString("name") }
         return mapOf(
             "total" to items.size.toString(),
             "pending" to items.count { it.optString("status") != "completed" }.toString(),
@@ -124,7 +124,7 @@ internal class GitHubWatchChecks(
 
     private fun statusFields(body: String): Map<String, String> {
         val statuses = JSONObject(body).optJSONArray("statuses") ?: JSONArray()
-        val items = (0 until statuses.length()).mapNotNull(statuses::optJSONObject)
+        val items = newestPerName((0 until statuses.length()).mapNotNull(statuses::optJSONObject)) { it.optString("context") }
         return mapOf(
             "total" to items.size.toString(),
             "pending" to items.count { it.optString("state") == "pending" }.toString(),
@@ -135,6 +135,20 @@ internal class GitHubWatchChecks(
                     ) in setOf("failure", "error")
                 }.joinToString(NAME_SEPARATOR) { it.optString("context") },
         )
+    }
+
+    /**
+     * One entry per [name], the newest. GitHub lists every status a commit was given and every check
+     * run made for it, newest first, so one that was re-run appears twice: `pending` before `success`,
+     * or `failure` before it. Counted as they come, a re-run either never finishes or never stops
+     * failing.
+     */
+    private fun <T> newestPerName(
+        items: List<T>,
+        name: (T) -> String,
+    ): List<T> {
+        val seen = HashSet<String>()
+        return items.filter { seen.add(name(it)) }
     }
 
     private fun review(
