@@ -37,6 +37,8 @@ class CodexSideQuestionTest {
         assertFalse(tools.contains(JsonPrimitive("files_lint")))
         // Its events never reach the chat, so a message to the user from it would be lost.
         assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-chat.enabled"])
+        // The run server starts, stops and runs commands, none of which a side question should do.
+        assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-run.enabled"])
     }
 
     @Test
