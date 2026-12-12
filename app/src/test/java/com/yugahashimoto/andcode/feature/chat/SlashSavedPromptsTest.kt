@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.feature.chat
 
+import com.yugahashimoto.andcode.data.settings.RepoPrompts
 import com.yugahashimoto.andcode.data.settings.SavedPrompt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -73,5 +74,16 @@ class SavedPromptExpansionTest {
         assertEquals("/new", SlashCommandRegistry.expandSavedPrompt("/new", saved))
         assertEquals("/unknown x", SlashCommandRegistry.expandSavedPrompt("/unknown x", saved))
         assertEquals("hello", SlashCommandRegistry.expandSavedPrompt("hello", saved))
+    }
+
+    @Test
+    fun `a project prompt shows its file's description and expands over a device prompt of the same name`() {
+        val project = RepoPrompts.parse(".andcode/prompts/review.md", "---\ndescription: Team review\n---\nTeam review of \$1")!!
+        val offered = RepoPrompts.merge(saved, listOf(project))
+
+        val suggestion = SlashCommandRegistry.suggestions("/review", emptyList(), emptyList(), offered).single()
+
+        assertEquals("Team review", suggestion.description)
+        assertEquals("Team review of 42", SlashCommandRegistry.expandSavedPrompt("/review 42", offered))
     }
 }

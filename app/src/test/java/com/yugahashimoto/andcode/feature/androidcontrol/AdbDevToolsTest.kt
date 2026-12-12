@@ -104,6 +104,31 @@ class AdbDevToolsTest {
     }
 
     @Test
+    fun `open link delivered to top instance still runs the crash check`() {
+        val adb =
+            FakeAdb(
+                folder.root,
+                listOf(
+                    "am start" to
+                        "Starting: Intent { act=android.intent.action.VIEW dat=myapp://item/42 }\n" +
+                        "Error: Activity not started, intent has been delivered to currently running top-most instance.\n" +
+                        "Status: ok\nActivity: com.example.app/.ItemActivity\nTotalTime: 18\n",
+                    "pidof" to "4321\nANDCODE_SPLIT\n",
+                ),
+            )
+
+        val response = call(bridge(adb), "adbOpenLink", JSONObject().put("uri", "myapp://item/42"))
+
+        assertTrue(response.toString(), response.getBoolean("ok"))
+        val data = response.getJSONObject("data")
+        assertEquals("ok", data.getString("status"))
+        assertTrue(data.getBoolean("deliveredToTop"))
+        assertTrue(data.getBoolean("running"))
+        assertFalse(data.getBoolean("crashed"))
+        assertEquals(2, adb.commands.size)
+    }
+
+    @Test
     fun `open link refuses values that could break out of the shell`() {
         val adb = FakeAdb(folder.root, emptyList())
         val bridge = bridge(adb)

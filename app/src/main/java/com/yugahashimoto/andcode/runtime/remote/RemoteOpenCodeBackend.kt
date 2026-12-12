@@ -22,6 +22,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.OpenCodeSkill
 import com.yugahashimoto.andcode.core.api.OpenCodeTodo
 import com.yugahashimoto.andcode.core.api.OpenCodeVcsInfo
+import com.yugahashimoto.andcode.core.api.OpenCodeWorktree
 import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.core.api.ProtocolDetectingOpenCodeApi
 import com.yugahashimoto.andcode.core.api.ProviderAuthAuthorization
@@ -112,6 +113,18 @@ class RemoteOpenCodeBackend(
     override suspend fun listProjects(directory: String?): List<OpenCodeProject> = client.projects(directory)
 
     override suspend fun currentProject(directory: String?): OpenCodeProject = client.currentProject(directory)
+
+    override suspend fun createWorktree(
+        directory: String,
+        name: String,
+    ): OpenCodeWorktree = client.createWorktree(directory, name)
+
+    override suspend fun removeWorktree(
+        directory: String,
+        worktree: String,
+    ) = client.removeWorktree(directory, worktree)
+
+    override suspend fun listWorktrees(project: OpenCodeProject): List<String> = client.worktrees(project)
 
     override suspend fun pathInfo(directory: String?): OpenCodePathInfo = client.pathInfo(directory)
 

@@ -31,8 +31,9 @@ installable APK of the fork's build attached to a PR, add the `build-apk` label 
 
 ## Releases
 
-Bump `versionName` and `versionCode` in `app/build.gradle.kts`, `.release-version`,
-`ReleaseMetadataTest` and add `fastlane/metadata/android/*/changelogs/<versionCode>.txt`; once that
+The version comes from the upstream release last synced (see [Syncing](#syncing-with-upstream)):
+`versionName` and `versionCode` in `app/build.gradle.kts`, `.release-version`, `ReleaseMetadataTest`
+and the fork's notes in `fastlane/metadata/android/*/changelogs/<versionCode>.txt`; once that
 is on `main`, run **Fork release** from the Actions tab. It creates the release for the tag in
 `.release-version` and attaches:
 
@@ -91,10 +92,13 @@ a merge commit, not a squash**: the merge is what tells git which upstream commi
 has, so a squashed sync makes the next one replay and conflict on everything again. Sync only what
 upstream has merged into its `main`; an open upstream PR waits until it lands there.
 
-When resolving conflicts, keep the fork's version of `.release-version`, `versionCode` and
-`versionName` in `app/build.gradle.kts`, `ReleaseMetadataTest` and the fastlane changelogs: the
-fork numbers its own releases. Check those files after every sync, not only when they conflict:
-where the fork has not touched one since the last sync, git takes upstream's version silently. After
+The fork's version follows upstream's: from v1.2.49 on, a release carries the `versionName` and
+`versionCode` of the upstream release it includes, not numbers of its own (1.2.30 to 1.2.48 were
+skipped to get there). So when a sync brings in a new upstream release, take upstream's
+`.release-version`, `versionCode`, `versionName` and the version in `ReleaseMetadataTest`, and
+write the fork's own notes into that version code's `fastlane/metadata/android/*/changelogs/` file
+in place of upstream's: list the fork's changes since its last release and name the upstream
+release included. Check those files after every sync, not only when they conflict. After
 the merge, also check that the fork's build pieces above are
 still present and that `AndroidManifest.xml` declares `largeHeap` exactly once.
 
@@ -102,6 +106,15 @@ The fork maintains only `README.md` and `README.ja.md`. The other translations c
 and follow it, so the "update every translation" rule in [`docs/TRANSLATION.md`](TRANSLATION.md)
 does not apply to fork-only README changes. The note after the language links in the two READMEs
 says this on purpose; keep it when a sync touches that line.
+The fork's two READMEs also keep their own screenshot gallery folded into a `<details>` block,
+unlike the always-visible gallery `docs/TRANSLATION.md` asks of upstream's READMEs; keep it folded
+when a sync touches that section.
+
+Upstream's app translations do not cover the fork's own strings. Where a language comes from
+upstream without them, add them at the end of its `strings.xml` under a comment that says where
+they came from; until they are translated, the English text there keeps the i18n check passing.
+Persian (`values-fa/`) got them at the v1.2.48 sync, machine-translated, so a Persian speaker's
+review is welcome. Keys the fork has removed are dropped from such a file too.
 
 ## Fork-only features
 

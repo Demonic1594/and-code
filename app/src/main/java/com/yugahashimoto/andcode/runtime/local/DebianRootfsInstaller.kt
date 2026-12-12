@@ -144,8 +144,63 @@ class DebianRootfsInstaller(
         isActive: () -> Boolean = { true },
     ) {
         val suite = commandSuite ?: return
+        val installLog = File(runtimeDirectory, "logs/debian-tool-install.log")
+        val process =
+            startGuestScript(
+                rootfs,
+                suite,
+                GUEST_ENV +
+                    "apt-get update -qq && " +
+                    "DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends " +
+                    "${packages.filterNot { it == "gh" }.joinToString(" ")} && " +
+                    "rm -rf /var/lib/apt/lists/*" + GuestSearchTools.astGrepStep(packages) + GuestSearchTools.tgrepStep(),
+                installLog,
+            )
+        awaitInstall(process, installLog, isActive) { InstallerErrors.Debian.toolsTimedOut() }
+        if (process.exitValue() != 0) {
+            // Same shape as LocalRuntimeInstaller: hint before the log tail, which is the only part
+            // long enough to push it out of view.
+            throw InstallerErrors.Debian.packagesFailed(installLog.readText().takeLast(4000))
+        }
+        if ("gh" in packages) installGitHubCli(rootfs, suite, File(runtimeDirectory, "proot-tmp"), aptCacheDirectory(), isActive)
+    }
+
+    /**
+     * Runs [script], built by [GuestToolUpdate.script], in the live [rootfs] to add the tools a newer
+     * app version expects. Nothing is thrown: the caller checks afterwards what is still missing.
+     * [onStarted] receives the guest process, so the caller can stop it before the environment is
+     * replaced; [isActive] going false stops it too.
+     */
+    fun runToolUpdate(
+        rootfs: File,
+        script: String,
+        log: File,
+        isActive: () -> Boolean,
+        onStarted: (Process) -> Unit,
+    ) {
+        val suite = commandSuite ?: return
+        runCatching {
+            val process = startGuestScript(rootfs, suite, script, log, showLog = false)
+            onStarted(process)
+            awaitInstall(process, log, isActive) { InstallerErrors.Debian.toolsTimedOut() }
+        }
+    }
+
+    private fun aptCacheDirectory(): File = File(runtimeDirectory, "cache/apt/archives")
+
+    /**
+     * Starts [script] as root in the Debian [rootfs], apt's archive cache bound in, its output going
+     * to [log]. [showLog] puts the log on the setup screen; a background run leaves that screen alone.
+     */
+    private fun startGuestScript(
+        rootfs: File,
+        suite: EmbeddedCommandSuite.Paths,
+        script: String,
+        log: File,
+        showLog: Boolean = true,
+    ): Process {
         val prootTmp = File(runtimeDirectory, "proot-tmp").apply { mkdirs() }
-        val aptCache = File(runtimeDirectory, "cache/apt/archives").apply { mkdirs() }
+        val aptCache = aptCacheDirectory().apply { mkdirs() }
         File(aptCache, "partial").mkdirs()
         File(rootfs, "var/cache/apt/archives").mkdirs()
         configureApt(rootfs)
@@ -172,34 +227,19 @@ class DebianRootfsInstaller(
                 // install working even against a rootfs extracted by an older build.
                 "/usr/bin/sh",
                 "-c",
-                GUEST_ENV +
-                    "apt-get update -qq && " +
-                    "DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends " +
-                    "${packages.filterNot { it == "gh" }.joinToString(" ")} && " +
-                    "rm -rf /var/lib/apt/lists/*",
+                script,
             )
-        val installLog =
-            File(runtimeDirectory, "logs/debian-tool-install.log").apply {
-                parentFile?.mkdirs()
-                delete()
+        log.parentFile?.mkdirs()
+        log.delete()
+        if (showLog) InstallDetailsTracker.showLog(log)
+        return ProcessBuilder(command)
+            .redirectErrorStream(true)
+            .redirectOutput(ProcessBuilder.Redirect.to(log))
+            .apply {
+                environment().putAll(suite.environment())
+                environment()["PROOT_TMP_DIR"] = prootTmp.absolutePath
             }
-        InstallDetailsTracker.showLog(installLog)
-        val process =
-            ProcessBuilder(command)
-                .redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.to(installLog))
-                .apply {
-                    environment().putAll(suite.environment())
-                    environment()["PROOT_TMP_DIR"] = prootTmp.absolutePath
-                }
-                .start()
-        awaitInstall(process, installLog, isActive) { InstallerErrors.Debian.toolsTimedOut() }
-        if (process.exitValue() != 0) {
-            // Same shape as LocalRuntimeInstaller: hint before the log tail, which is the only part
-            // long enough to push it out of view.
-            throw InstallerErrors.Debian.packagesFailed(installLog.readText().takeLast(4000))
-        }
-        if ("gh" in packages) installGitHubCli(rootfs, suite, prootTmp, aptCache, isActive)
+            .start()
     }
 
     /**
@@ -345,6 +385,9 @@ class DebianRootfsInstaller(
                 "jq",
                 "openssh-client",
                 "ripgrep",
+                // fd (installed as fdfind) and universal-ctags back the and-code-files MCP server.
+                "fd-find",
+                "universal-ctags",
                 "ca-certificates",
                 "adb",
                 "python3",

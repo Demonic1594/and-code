@@ -175,6 +175,22 @@ class AdbOutputParsersTest {
             )
         assertEquals("error", error.getString("status"))
         assertNull(error.optString("activity").ifEmpty { null })
+
+        val deliveredToTop =
+            AdbLogParsers.amStartResult(
+                """
+                Starting: Intent { act=android.intent.action.VIEW dat=myapp://item/99 pkg=com.example.app }
+                Error: Activity not started, intent has been delivered to currently running top-most instance.
+                Status: ok
+                Activity: com.example.app/.ItemActivity
+                TotalTime: 42
+                Complete
+                """.trimIndent(),
+            )
+        assertEquals("ok", deliveredToTop.getString("status"))
+        assertTrue(deliveredToTop.getBoolean("deliveredToTop"))
+        assertEquals("com.example.app/.ItemActivity", deliveredToTop.getString("activity"))
+        assertEquals(42L, deliveredToTop.getLong("totalTimeMs"))
     }
 
     companion object {

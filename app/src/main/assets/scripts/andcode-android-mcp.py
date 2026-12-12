@@ -25,7 +25,9 @@ BRIDGE_ROOT = Path("/workspace/.and-code/android-bridge")
 PENDING_DIR = BRIDGE_ROOT / "pending"
 RESPONSES_DIR = BRIDGE_ROOT / "responses"
 
-# Keep in step with AndroidControlBridge.REQUEST_EXPIRES_AFTER_MILLIS on the app side.
+# Default bridge wait (keep in step with AndroidControlBridge.REQUEST_EXPIRES_AFTER_MILLIS).
+# android_adb_run_tests waits up to TEST_RUN_MAX_TIMEOUT_S + RESPONSE_TIMEOUT_S (990 s), below
+# LocalRuntimeInstaller.ANDROID_MCP_TIMEOUT_MILLIS (1,020 s).
 RESPONSE_TIMEOUT_S = 90
 POLL_INTERVAL_S = 0.3
 

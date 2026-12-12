@@ -62,6 +62,7 @@ import com.yugahashimoto.andcode.core.locale.AppLanguage
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
 import com.yugahashimoto.andcode.data.settings.BuiltInMcpOptInCatalog
 import com.yugahashimoto.andcode.data.settings.DraftRepository
+import com.yugahashimoto.andcode.data.settings.RepoPrompts
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsOverlay
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsViewModel
 import com.yugahashimoto.andcode.feature.activity.ActivityViewModel
@@ -95,9 +96,12 @@ import com.yugahashimoto.andcode.feature.settings.CodexSignInActions
 import com.yugahashimoto.andcode.feature.settings.CodexSignInViewModel
 import com.yugahashimoto.andcode.feature.settings.DiagnosticsSheet
 import com.yugahashimoto.andcode.feature.settings.ProjectInstructions
+import com.yugahashimoto.andcode.feature.settings.ProjectPromptFiles
+import com.yugahashimoto.andcode.feature.settings.ProjectPromptsState
 import com.yugahashimoto.andcode.feature.settings.SettingsViewModel
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordService
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordSettingsPolicy
+import com.yugahashimoto.andcode.feature.workspace.ServerChatWorktrees
 import com.yugahashimoto.andcode.feature.workspace.WorkspaceViewModel
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.RuntimeState
@@ -113,12 +117,15 @@ import com.yugahashimoto.andcode.ui.navigation.DRAWER_ROOT_ROUTES
 import com.yugahashimoto.andcode.ui.navigation.LOCAL_RUNTIME_MANAGEMENT_ROUTE
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_ANDROID_SETUP
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_CHAT
+import com.yugahashimoto.andcode.ui.navigation.ROUTE_GIT
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_GUEST_BROWSER_AGENT_PAGE
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_ONBOARDING
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_REMOTE_CONNECTION
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_SCHEDULES
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_SEARCH
+import com.yugahashimoto.andcode.ui.navigation.ROUTE_SETTINGS_PROCESSES
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_SETTINGS_PROVIDERS
+import com.yugahashimoto.andcode.ui.navigation.ROUTE_USAGE
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_WORKSPACES
 import com.yugahashimoto.andcode.ui.navigation.WORKSPACE_DETAIL_ROUTE
 import com.yugahashimoto.andcode.ui.navigation.activityNavGraph
@@ -187,6 +194,7 @@ fun AndCodeApp(
         remember {
             GitClient { command, timeout, window -> app.commandRunner.runShell(command, timeout, window.maxCharacters, window.keepStart) }
         }
+    val chatToolsGit = rememberChatToolsGit(repositoryGit)
     val runtimeTargets by app.runtimeRegistry.targets.collectAsState()
     val preferences by app.preferences.state.collectAsState()
     // The and-code-android MCP toggle flips from the settings screen or the built-in opt-in
@@ -330,9 +338,14 @@ fun AndCodeApp(
                                 selectedRuntime?.kind == BackendKind.LOCAL &&
                                     selectedRuntime?.capabilities?.checkpoints != true
                             },
-                        // The app runs git in the guest, so only a chat on this device can start in
-                        // its own worktree.
-                        worktrees = app.chatWorktrees.takeIf { selectedRuntime?.kind == BackendKind.LOCAL },
+                        // The app runs git in the guest for a chat on this device; a remote OpenCode
+                        // server makes the worktree through its own API instead.
+                        worktrees =
+                            when (selectedRuntime?.kind) {
+                                BackendKind.LOCAL -> app.chatWorktrees
+                                BackendKind.REMOTE -> selectedRuntime?.let(::ServerChatWorktrees)
+                                null -> null
+                            },
                         // Read from the application, not this screen's activity, which the view
                         // model outlives; in the language the app is set to at the time.
                         worktreeFailedMessage = { reason -> AppLanguage.current(app).getString(R.string.chat_worktree_failed, reason) },
@@ -360,6 +373,8 @@ fun AndCodeApp(
                         initialCodexFastMode = app.settings.codexFastMode,
                         onClaudeUltracodeChanged = app.preferences::setClaudeUltracode,
                         initialClaudeUltracode = app.settings.claudeUltracode,
+                        onThinkingLevelChanged = app.preferences::setThinkingLevel,
+                        initialThinkingLevels = app.preferences.state.value.thinkingLevelsByModel,
                         initialSendBehavior = app.preferences.state.value.sendBehavior,
                         // Read live: a history load can finish before the runtime's catalogue has
                         // settled, and null then means "cannot confirm ownership, leave it alone".
@@ -394,6 +409,7 @@ fun AndCodeApp(
                         draftRepo = DraftRepository(context.applicationContext),
                         monitorConnectionQuality = true,
                         resolvedPermissionFlow = app.activityRepository.resolvedPermissions,
+                        resolvedQuestionFlow = app.activityRepository.resolvedQuestions,
                         pullRequestStatuses = app.pullRequestStatusRepository,
                         monitorStalls = true,
                         // Every activity event updates this state, so only real transitions of the
@@ -409,6 +425,7 @@ fun AndCodeApp(
                         foreground = app.appForeground.foreground,
                         isMeteredNetwork = { com.yugahashimoto.andcode.core.util.isActiveNetworkMetered(app) },
                         videoNotSupportedMessage = context.getString(R.string.error_video_not_supported),
+                        historyLoadTimeoutMessage = context.getString(R.string.chat_history_load_timeout),
                         subagentDefaultTitle = context.getString(R.string.subagent_default_type),
                         rewindNothingMessage = context.getString(R.string.rewind_nothing),
                         workspaceAttachmentNoteTemplate = context.getString(R.string.chat_workspace_attachment_note),
@@ -956,6 +973,38 @@ fun AndCodeApp(
             }
         }
     }
+    // Archive and delete from the open chat's ⋮ menu: the drawer's actions, with its Undo, plus
+    // leaving the chat for a new one in the same project. A failure is said by the reports collector.
+    val openChatActions =
+        remember(chatViewModel) {
+            OpenChatActions(
+                ownerOf = { id -> app.catalogRepository.allSessions.value.firstOrNull { it.session.id == id }?.runtimeId },
+                openChatId = { chatViewModel.uiState.value.sessionId },
+                leaveChat = {
+                    pendingSession = null
+                    chatViewModel.newSession()
+                },
+                archiveChats = { owners -> app.chatLifecycle.archive(owners).succeeded },
+                scheduleDelete = app.chatLifecycle::scheduleDelete,
+            )
+        }
+    val archiveOpenChat: (String) -> Unit = { sessionId ->
+        voiceScope.launch {
+            val owners = openChatActions.archive(sessionId) ?: return@launch
+            val host = snackbarHostState ?: return@launch
+            offerUndoArchive(host, context, owners.size) { app.chatLifecycle.restore(owners) }
+        }
+    }
+    val deleteOpenChat: (String) -> Unit = { sessionId ->
+        val sessionIds = openChatActions.delete(sessionId)
+        if (sessionIds.isNotEmpty()) {
+            snackbarHostState?.let { host ->
+                voiceScope.launch {
+                    offerUndoDelete(host, context, sessionIds.size) { app.chatLifecycle.undoDelete(sessionIds) }
+                }
+            }
+        }
+    }
     val pendingDeletion by app.chatLifecycle.pendingDeletion.collectAsState()
     val sessionPullRequests by app.pullRequestStatusRepository.sessionStatuses.collectAsState()
     val recentSessions =
@@ -1237,6 +1286,13 @@ fun AndCodeApp(
                                 sessionIds.forEach { app.preferences.setSessionPinned(it, pinned) }
                             },
                             onRenameChat = renameChat,
+                            currentSessionId =
+                                drawerCurrentSessionId(
+                                    onChatScreen = currentRoute == ROUTE_CHAT,
+                                    openingSessionId = pendingSession?.first,
+                                    openSessionId = chatState.sessionId,
+                                    parentSessionId = chatState.parentSession?.id,
+                                ),
                             collapsedSections = collapsedSections,
                             onToggleSection = { section -> collapsedSections = toggledSection(collapsedSections, section) },
                         )
@@ -1366,6 +1422,7 @@ fun AndCodeApp(
                             // The folder the Terminal row opens in, and the one whose actions the panel lists.
                             val actionsDirectory = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
                             val actionsShown = actionsDirectory != null && projectActionsState.directory == actionsDirectory
+                            val chatIsLocal = selectedRuntime?.kind == BackendKind.LOCAL
                             ChatRoute(
                                 deps =
                                     ChatRouteDeps(
@@ -1444,6 +1501,8 @@ fun AndCodeApp(
                                         onOpenDrawer = { openDrawer() },
                                         importScope = voiceScope,
                                         onRenameChat = renameChat,
+                                        onArchiveChat = archiveOpenChat,
+                                        onDeleteChat = deleteOpenChat,
                                         onStopVoice = ::stopVoiceInput,
                                     ),
                                 tools =
@@ -1452,7 +1511,8 @@ fun AndCodeApp(
                                             SessionToolsUiState(
                                                 runningPreviewTargets = runningPreviewTargets,
                                                 workspaceLabel = actionsDirectory,
-                                                isLocalRuntime = selectedRuntime?.kind == BackendKind.LOCAL,
+                                                isLocalRuntime = chatIsLocal,
+                                                git = chatToolsGit.summaryFor(actionsDirectory).takeIf { chatIsLocal },
                                                 // Only the rows of the project on screen: the list may still be
                                                 // the previous chat's until the panel's refresh has read this one.
                                                 projectActions = projectActionsState.actions.takeIf { actionsShown }.orEmpty(),
@@ -1461,16 +1521,12 @@ fun AndCodeApp(
                                         actions =
                                             SessionToolsActions(
                                                 onOpenPreview = { target -> showPreview(target) },
+                                                onOpenPreviewInBrowser = { target ->
+                                                    collapseActivePreview()
+                                                    navController.navigate(guestBrowserRoute(target.url)) { launchSingleTop = true }
+                                                },
                                                 onOpenFiles = {
-                                                    val matched =
-                                                        actionsDirectory?.let { path ->
-                                                            workspaceState.workspaces.firstOrNull { it.path == path }
-                                                                ?: WorkspaceRef(
-                                                                    id = path,
-                                                                    name = path.trimEnd('/').substringAfterLast('/').ifBlank { path },
-                                                                    path = path,
-                                                                )
-                                                        }
+                                                    val matched = actionsDirectory?.let { chatWorkspaceRef(it, workspaceState.workspaces) }
                                                     if (matched != null) {
                                                         selectedWorkspace = matched
                                                         navController.navigate(WORKSPACE_DETAIL_ROUTE) { launchSingleTop = true }
@@ -1486,7 +1542,21 @@ fun AndCodeApp(
                                                     navController.navigate(terminalRoute(actionsDirectory)) { launchSingleTop = true }
                                                 },
                                                 onRefreshPreviewAvailability = { previewProbeNonce += 1 },
+                                                onOpenSourceControl =
+                                                    actionsDirectory?.takeIf { chatIsLocal }?.let { path ->
+                                                        {
+                                                            // Source control works on the selected project,
+                                                            // so the chat's folder becomes it.
+                                                            selectedWorkspace = chatWorkspaceRef(path, workspaceState.workspaces)
+                                                            navController.navigate(ROUTE_GIT) { launchSingleTop = true }
+                                                        }
+                                                    },
+                                                onOpenProcesses = {
+                                                    navController.navigate(ROUTE_SETTINGS_PROCESSES) { launchSingleTop = true }
+                                                },
+                                                onOpenUsage = { navController.navigate(ROUTE_USAGE) { launchSingleTop = true } },
                                                 onRefreshProjectActions = { projectActionsViewModel.refresh(actionsDirectory) },
+                                                onRefreshGit = { chatToolsGit.refresh(actionsDirectory, chatIsLocal) },
                                                 onRunProjectAction = projectActionsViewModel::select,
                                             ),
                                     ),
@@ -1595,6 +1665,53 @@ fun AndCodeApp(
                                             ?: WorkspaceRef(id = path, name = path.substringAfterLast('/'), path = path)
                                         navController.navigate(codeViewerRoute(runtime.id, path, file))
                                     }
+                                }
+                            },
+                            projectPrompts = {
+                                val runtime = selectedRuntime
+                                val path = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
+                                ProjectPromptsState(
+                                    name = path?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { path },
+                                    prompts = chatState.repoPrompts,
+                                    // Files are made and opened in the shared guest, which an Antigravity
+                                    // chat outside it would never see (ProjectInstructions.readableBy).
+                                    editable =
+                                        path != null &&
+                                            runtime?.capabilities?.fileEditing == true &&
+                                            runtime.agent?.let { ProjectInstructions.readableBy(it, path) } != false,
+                                )
+                            },
+                            onCopyPromptToProject = { prompt ->
+                                val path = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
+                                if (path == null || selectedRuntime?.capabilities?.fileEditing != true) {
+                                    Toast.makeText(context, R.string.saved_prompts_no_project, Toast.LENGTH_LONG).show()
+                                } else {
+                                    drawerScope.launch {
+                                        val file = RepoPrompts.pathFor(prompt.name)
+                                        val message =
+                                            when (ProjectPromptFiles.copy(app.commandRunner, path, prompt)) {
+                                                ProjectPromptFiles.CopyResult.COPIED -> {
+                                                    chatViewModel.refreshRepoPrompts()
+                                                    context.getString(R.string.saved_prompts_copied, file)
+                                                }
+                                                ProjectPromptFiles.CopyResult.EXISTS ->
+                                                    context.getString(R.string.saved_prompts_copy_exists, file)
+                                                ProjectPromptFiles.CopyResult.FAILED ->
+                                                    context.getString(R.string.saved_prompts_copy_failed, file)
+                                            }
+                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            onOpenProjectPrompt = { prompt ->
+                                val runtime = selectedRuntime
+                                val path = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
+                                val file = prompt.source
+                                if (runtime?.capabilities?.fileEditing == true && path != null && file != null) {
+                                    // The editor edits inside the selected workspace only.
+                                    selectedWorkspace = workspaceState.workspaces.firstOrNull { it.path == path }
+                                        ?: WorkspaceRef(id = path, name = path.substringAfterLast('/'), path = path)
+                                    navController.navigate(codeViewerRoute(runtime.id, path, file))
                                 }
                             },
                         )
