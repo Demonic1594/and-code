@@ -738,11 +738,16 @@ class SecureSettingsRepository(context: Context) :
         private const val KEY_GITHUB_STAR_PROMPT_SHOWN = "github_star_prompt_shown"
         private const val KEY_GITHUB_STAR_PROMPT_DEFERRED = "github_star_prompt_deferred"
         private const val KEY_GITHUB_STAR_SECOND_PROMPT_SHOWN = "github_star_second_prompt_shown"
-        private const val KEY_GITHUB_STAR_THANK_YOU_SHOWN = "github_star_thank_you_shown"
-        private const val KEY_GITHUB_STARRED_CACHE = "github_starred_cache"
-        private const val KEY_GITHUB_STAR_STATUS_CHECKED_AT = "github_star_status_checked_at"
-        private const val KEY_GITHUB_STAR_COUNT_CACHE = "github_star_count_cache"
-        private const val KEY_GITHUB_STAR_COUNT_CHECKED_AT = "github_star_count_checked_at"
+
+        // The keys below hold what GitHub said about the repository the support prompt points at.
+        // The fork's earlier builds asked about upstream's repository under the names without the
+        // suffix, so those values (its star count, whether the user starred it, the thank-you for
+        // that) are left alone rather than read as this repository's.
+        private const val KEY_GITHUB_STAR_THANK_YOU_SHOWN = "github_star_thank_you_shown_fork"
+        private const val KEY_GITHUB_STARRED_CACHE = "github_starred_cache_fork"
+        private const val KEY_GITHUB_STAR_STATUS_CHECKED_AT = "github_star_status_checked_at_fork"
+        private const val KEY_GITHUB_STAR_COUNT_CACHE = "github_star_count_cache_fork"
+        private const val KEY_GITHUB_STAR_COUNT_CHECKED_AT = "github_star_count_checked_at_fork"
         private const val KEY_THEME = "theme"
         private const val KEY_UI_FONT_SIZE = "ui_font_size"
         private const val KEY_CODE_FONT_SIZE = "code_font_size"
