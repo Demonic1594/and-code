@@ -692,6 +692,27 @@ def _find_hunk(lines, before, hint):
     return None, None
 
 
+def _json_stream(text):
+    """The JSON values of a stream that holds one per line, read with the JSON decoder rather than by
+    splitting lines: a match whose text holds a carriage return, a form feed or U+2028 would otherwise
+    cut its line in two, and the match be dropped without a word or written back changed."""
+    decoder = json.JSONDecoder()
+    found = []
+    at = 0
+    while at < len(text):
+        if text[at] in " \t\r\n":
+            at += 1
+            continue
+        try:
+            value, at = decoder.raw_decode(text, at)
+        except ValueError:
+            # Not JSON from here: the rest is ast-grep's own text, which the caller reports.
+            break
+        if isinstance(value, dict):
+            found.append(value)
+    return found
+
+
 def _ending_of(line):
     """The line ending [line] of a file ends with, as it is held after _split_keep: "\r" or nothing."""
     return "\r" if line.endswith("\r") else ""
@@ -857,11 +878,7 @@ def tool_structural_replace(args):
     if code not in (0, 1) and not out.strip():
         raise S.ToolError(err.strip() or f"ast-grep exited with {code}")
     per_file = {}
-    for line in out.splitlines():
-        try:
-            hit = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    for hit in _json_stream(out):
         offsets = hit.get("replacementOffsets") or (hit.get("range") or {}).get("byteOffset") or {}
         if "replacement" not in hit or "start" not in offsets:
             continue
@@ -1064,7 +1081,9 @@ def tool_rename_symbol(args):
     counts = {3: 0, 2: 0, 1: 0}
     for path, spots in sorted(picks.items()):
         before, stamp = _load(path)
-        lines = before.splitlines(keepends=True)
+        # At "\n" only, as for a patch: splitlines() would also cut at a "\r", a form feed or U+2028
+        # inside a line, and the line numbers ripgrep reported would no longer line up.
+        lines = _split_keep(before)
         for number, column, level in sorted(spots, key=lambda s: (s[0], -s[1])):
             line = lines[number - 1]
             if line[column : column + len(name)] != name:
@@ -1072,7 +1091,9 @@ def tool_rename_symbol(args):
             lines[number - 1] = line[:column] + new_name + line[column + len(name) :]
             counts[level] += 1
         change = Change(path, before, stamp)
-        change.after = "".join(lines)
+        # _split_keep took out the "\n" between lines; they go back in, and whatever ended the text
+        # (none, or an empty last element standing for a final newline) ends it again.
+        change.after = "\n".join(lines)
         changes.append(change)
     if not dry_run:
         _commit(changes)
