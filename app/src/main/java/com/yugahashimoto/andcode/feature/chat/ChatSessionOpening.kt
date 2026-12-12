@@ -3,10 +3,20 @@ package com.yugahashimoto.andcode.feature.chat
 import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
 import com.yugahashimoto.andcode.core.util.safeMessage
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Bounds the initial transcript read in [ChatViewModel.openSession]. Without it a hung
+ * `listMessages` (for example while the runtime is still starting) left the loading spinner up
+ * forever; past this the load fails into the error state instead, where it can be retried (#652).
+ * Long enough for a cold runtime start plus a large transcript on a slow link.
+ */
+internal const val HISTORY_LOAD_TIMEOUT_MS = 30_000L
 
 /**
  * The state [ChatViewModel.openSession] shows while [sessionId]'s transcript loads.
@@ -36,6 +46,7 @@ internal fun ChatUiState.openingChat(
         parentSession = parent,
         isReadOnly = readOnly,
         isLoadingHistory = true,
+        historyLoadFailed = false,
         messages = unrecordedBubbles,
         editDraft = initialDraft ?: if (switchingSession) null else state.editDraft,
         editDraftJoinsInput = if (initialDraft != null || switchingSession) false else state.editDraftJoinsInput,
@@ -75,6 +86,7 @@ internal fun ChatUiState.startingNewChat(): ChatUiState =
         // A history load still in flight for the chat being left must not park the new
         // chat on its spinner: the stale guard drops that load's apply entirely.
         isLoadingHistory = false,
+        historyLoadFailed = false,
         messages = emptyList(),
         permissions = emptyList(),
         pendingQuestions = emptyList(),
@@ -106,6 +118,9 @@ internal class ChatHistory(
     private val scope: CoroutineScope,
     private val uiState: MutableStateFlow<ChatUiState>,
     private val streamCache: ChatStreamCache,
+    /** The error shown when the read takes longer than [HISTORY_LOAD_TIMEOUT_MS]. */
+    private val historyLoadTimeoutMessage: String =
+        "Loading the chat history took too long. Check the connection and try again.",
     /** Runs once a load is on screen, while the chat it was loaded for is still the one open. */
     private val onLoaded: (sessionId: String) -> Unit,
     /** Prompts sent but not recorded yet, whose bubbles [openingChat] put back on screen. */
@@ -121,7 +136,10 @@ internal class ChatHistory(
         generation: Long,
     ) {
         scope.launch {
-            runCatching { backend.listMessages(sessionId) }
+            runCatching {
+                withTimeoutOrNull(HISTORY_LOAD_TIMEOUT_MS) { backend.listMessages(sessionId) }
+                    ?: throw IllegalStateException(historyLoadTimeoutMessage)
+            }
                 .onSuccess { messages ->
                     if (uiState.value.sessionId != sessionId) return@onSuccess
                     val selectedModel =
@@ -142,6 +160,7 @@ internal class ChatHistory(
                             val (stillWaiting, restored) = state.messages.partition { it.id in stillWaitingIds }
                             state.copy(
                                 isLoadingHistory = false,
+                                historyLoadFailed = false,
                                 messages = mergeReloadedMessages(reloaded, restored) + stillWaiting,
                                 selectedProviderId = selectedModel?.providerId ?: state.selectedProviderId,
                                 selectedModelId = selectedModel?.modelId ?: state.selectedModelId,
@@ -155,9 +174,16 @@ internal class ChatHistory(
                     if (uiState.value.chatGeneration == generation) onLoaded(sessionId)
                 }
                 .onFailure { error ->
-                    if (uiState.value.chatGeneration != generation) return@onFailure
+                    if (error is CancellationException) throw error
+                    // A load that fails after the user switched chats must not clear the new
+                    // chat's spinner or show the old chat's error there (#652).
+                    if (uiState.value.chatGeneration != generation || uiState.value.sessionId != sessionId) return@onFailure
                     uiState.update {
-                        it.copy(isLoadingHistory = false, error = error.safeMessage("OpenCode operation failed"))
+                        it.copy(
+                            isLoadingHistory = false,
+                            historyLoadFailed = true,
+                            error = error.safeMessage("OpenCode operation failed"),
+                        )
                     }
                 }
         }
