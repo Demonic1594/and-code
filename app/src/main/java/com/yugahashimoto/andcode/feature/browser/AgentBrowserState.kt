@@ -64,6 +64,16 @@ internal data class OffScreenPage(
 )
 
 /**
+ * The dev server preview pinned in the chat (browser_preview), while it is on screen. The page sets
+ * `window.__andcodePreviewId` to [id], which is how the tools tell it from a Guest Browser page at the
+ * same address. The agent's debugging tools read it (target "preview"); nothing drives it.
+ */
+internal data class PinnedPreview(
+    val id: String,
+    val url: String,
+)
+
+/**
  * Which browser the agent works in and how the hidden one stands, in plain Kotlin so it is tested on
  * the JVM. The app keeps one for the whole app (like the Guest Browser), writes it to the guest as
  * [statusJson] and shows [browsingNotice] while the hidden browser is in use.
@@ -89,7 +99,18 @@ internal data class AgentBrowserState(
     val offScreen: OffScreenPage? = null,
     /** Whether the app is on the user's screen: away, the visible browser opens off screen. */
     val appOnScreen: Boolean = true,
+    /** The chat's pinned preview, while it shows. */
+    val preview: PinnedPreview? = null,
 ) {
+    /** The chat shows the preview [id] at [url] (again, or at a new address). */
+    fun previewShown(
+        id: String,
+        url: String,
+    ): AgentBrowserState = copy(preview = PinnedPreview(id, url))
+
+    /** The preview [id] left the screen; a newer preview shown since stays. */
+    fun previewGone(id: String): AgentBrowserState = if (preview?.id == id) copy(preview = null) else this
+
     /** A fresh hidden page that loads [url] once the app has found it among the DevTools targets. */
     fun startHidden(
         requestId: String,
@@ -278,6 +299,15 @@ internal data class AgentBrowserState(
                 } ?: JsonNull,
             )
             put("appOnScreen", appOnScreen)
+            put(
+                "preview",
+                preview?.let { shown ->
+                    buildJsonObject {
+                        put("id", shown.id)
+                        put("url", shown.url)
+                    }
+                } ?: JsonNull,
+            )
             put("updatedAtMs", now)
         }.toString()
 

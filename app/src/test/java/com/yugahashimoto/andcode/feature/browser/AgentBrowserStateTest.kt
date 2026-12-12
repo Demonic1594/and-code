@@ -306,5 +306,20 @@ class AgentBrowserStateTest {
         assertEquals(AgentBrowsingNotice("hidden.example", inBackground = false), both.browsingNotice(foreground = true))
     }
 
+    /** The chat's pinned preview, for browser_console / browser_network / browser_inspect with target "preview". */
+    @Test
+    fun `the status file names the preview pinned in the chat until it leaves the screen`() {
+        val shown = start.previewShown("p1", "http://127.0.0.1:5173/").previewShown("p1", "http://127.0.0.1:5173/about")
+
+        val preview = status(shown).getValue("preview").jsonObject
+        assertEquals("p1", preview.getValue("id").jsonPrimitive.content)
+        assertEquals("http://127.0.0.1:5173/about", preview.getValue("url").jsonPrimitive.content)
+        assertEquals(JsonNull, status(start).getValue("preview"))
+        // A preview that left after a newer one came keeps the newer one named.
+        val replaced = shown.previewShown("p2", "http://127.0.0.1:3000/")
+        assertEquals("p2", replaced.previewGone("p1").preview?.id)
+        assertNull(replaced.previewGone("p2").preview)
+    }
+
     private fun status(state: AgentBrowserState): JsonObject = Json.parseToJsonElement(state.statusJson(now = 1234)).jsonObject
 }
