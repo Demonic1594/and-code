@@ -955,6 +955,7 @@
     <string name="reply_copied">Copié</string>
     <string name="reply_copy_too_long">Cette réponse est trop longue pour le presse-papiers ; elle est donc partagée sous forme de fichier.</string>
     <string name="reply_action_retry">Réessayer</string>
+    <string name="reply_action_undo_changes">Annuler les modifications de fichiers de cette réponse</string>
     <string name="reply_action_read_aloud">Lire à voix haute</string>
     <string name="reply_action_stop_reading">Arrêter la lecture à voix haute</string>
     <string name="reply_action_share">Partager la réponse</string>

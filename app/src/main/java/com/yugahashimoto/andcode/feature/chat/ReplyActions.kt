@@ -174,6 +174,20 @@ fun showsRetry(
     isBusy: Boolean,
 ): Boolean = isLatest && !isRunning && !isBusy && reply.finished && reply.promptMessageId != null
 
+/**
+ * Whether the one-tap Undo is offered on [reply]: as for [showsRetry], and only when the turn edited
+ * files and [canUndo] (a restore point exists for its prompt, and no earlier restore or rewind is
+ * still waiting for Keep or Undo). A runtime's own rewind is not offered here: it also hides the
+ * conversation, and outside a git project it leaves the files as they are.
+ */
+fun showsUndoChanges(
+    reply: ReplyContent,
+    isLatest: Boolean,
+    isRunning: Boolean,
+    isBusy: Boolean,
+    canUndo: Boolean,
+): Boolean = canUndo && reply.changedFiles && showsRetry(reply, isLatest, isRunning, isBusy)
+
 /** The reply as the screen shows it, without Markdown syntax, its parts a paragraph apart: for Copy and Share. */
 fun replyPlainText(texts: List<String>): String = renderPlain(texts, codeOmitted = null)
 

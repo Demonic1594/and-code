@@ -1572,6 +1572,7 @@
     <string name="reply_copied">کپی شد</string>
     <string name="reply_copy_too_long">این پاسخ برای کلیپ‌بورد بیش از حد طولانی است، پس به‌جای آن به‌صورت فایل هم‌رسانی می‌شود.</string>
     <string name="reply_action_retry">تلاش دوباره</string>
+    <string name="reply_action_undo_changes">لغو تغییرات فایل‌های این پاسخ</string>
     <string name="reply_action_read_aloud">خواندن با صدا</string>
     <string name="reply_action_stop_reading">توقف خواندن با صدا</string>
     <string name="reply_action_share">هم‌رسانی پاسخ</string>
