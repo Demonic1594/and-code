@@ -32,6 +32,9 @@ import java.io.File
  *   is due. Android spaces such alarms out (about every 9 to 15 minutes in Doze), so an idle phone
  *   hears about an event later, but never keeps a wake lock or a foreground service for a watch;
  * - without a connection, network watches wait instead of failing.
+ *
+ * The [AutopilotLoop] rides on the same rounds: its checks are watches of its own, and a fix
+ * request waiting for its chat keeps the alarm coming like a follow-up does.
  */
 class AgentWatches(
     private val context: Context,
@@ -61,6 +64,13 @@ class AgentWatches(
         )
     private val notifications = WatchNotifications(context, appLocked)
     private val delivery = WatchDelivery(store, waker)
+    private val autopilot =
+        AutopilotLoop(
+            runs = JsonAutopilotStore(File(context.filesDir, AUTOPILOT_FILE)),
+            watches = store,
+            waker = waker,
+            notifier = { notifications.notifyAutopilot(it) },
+        )
     private val bridge =
         WatchBridge(
             workspaceDir = workspaceDir,
@@ -70,6 +80,7 @@ class AgentWatches(
             githubConnected = { !githubToken().isNullOrBlank() },
             processNames = { processes().map(WatchedProcess::name).toSet() },
             onChanged = ::armAlarm,
+            autopilot = autopilot,
         )
     private val round = Mutex()
 
@@ -91,9 +102,19 @@ class AgentWatches(
             if (dueNow.isNotEmpty()) markDue(dueNow)
             engine.runDue().forEach { notifications.notify(it) }
             delivery.deliverPending()
+            autopilot.advance()
             armAlarm()
         }
     }
+
+    /**
+     * A chat finished a turn. Returns true when it belongs to an autopilot run, whose turns are steps
+     * of the run, so the usual "finished" notice should be left out.
+     */
+    fun onSessionIdle(sessionId: String): Boolean = runCatching { autopilot.onSessionIdle(sessionId) }.getOrDefault(false)
+
+    /** True while an autopilot run may have to send a fix request to a local agent, so its runtime should stay up. */
+    fun holdsLocalRuntime(): Boolean = runCatching { autopilot.holdsLocalRuntime() }.getOrDefault(false)
 
     /** GitHub said these watches' pull request changed: check them now instead of at their next turn. */
     private suspend fun checkSoon(ids: Set<String>) {
@@ -128,7 +149,7 @@ class AgentWatches(
         val alarms = context.getSystemService(AlarmManager::class.java) ?: return
         val watches = store.all()
         val nextDue = engine.nextDueAt()
-        val pendingDelivery = watches.any(AgentWatch::awaitsDelivery)
+        val pendingDelivery = watches.any(AgentWatch::awaitsDelivery) || autopilot.needsRounds()
         val intent = alarmIntent(context)
         if (nextDue == null && !pendingDelivery) {
             alarms.cancel(intent)
@@ -141,6 +162,7 @@ class AgentWatches(
 
     companion object {
         private const val STORE_FILE = "agent-watches.json"
+        private const val AUTOPILOT_FILE = "autopilot-runs.json"
         const val TICK_MILLIS = 5_000L
 
         /** The alarm only covers idle time; while the app is in use the loop is faster anyway. */

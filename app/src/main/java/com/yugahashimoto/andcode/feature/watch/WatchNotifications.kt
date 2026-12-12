@@ -59,17 +59,54 @@ class WatchNotifications(
         return post(watch.id, builder)
     }
 
+    /**
+     * Tells the user how an autopilot run ended (every check passed, or it needs them), or that it
+     * cannot reach its chat until AndCode is opened. One notification per run, tagged with its id.
+     */
+    fun notifyAutopilot(run: AutopilotRun): Boolean {
+        if (!canShow()) return false
+        val text = AppLanguage.current(context)
+        val title =
+            when (run.state) {
+                AutopilotState.GREEN -> R.string.notification_autopilot_green_title
+                AutopilotState.FIXING -> R.string.notification_autopilot_waiting_title
+                else -> R.string.notification_autopilot_blocked_title
+            }
+        // The run's note is English text for the agent; the user gets a line in their language.
+        val body = text.getString(autopilotBodyRes(run))
+        val builder =
+            NotificationCompat.Builder(context, CHANNEL.id)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(text.getString(title, run.number.toString(), run.repo))
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setContentIntent(openIntent(run.id, run.session))
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .apply { if (appLocked()) setVisibility(NotificationCompat.VISIBILITY_PRIVATE) }
+        githubLink(run.lastUrl)?.let { link ->
+            builder.addAction(0, text.getString(R.string.notification_watch_open_link), viewIntent(run.id, link))
+        }
+        return post(run.id, builder)
+    }
+
     private fun canShow(): Boolean {
         if (!RuntimeNotificationHelper.canPost(context) || !manager.areNotificationsEnabled()) return false
         return manager.getNotificationChannel(CHANNEL.id)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
-    private fun openIntent(watch: AgentWatch): PendingIntent {
+    private fun openIntent(watch: AgentWatch): PendingIntent = openIntent(watch.id, watch.session)
+
+    private fun openIntent(
+        id: String,
+        chat: WatchSession?,
+    ): PendingIntent {
         val intent =
             Intent(context, MainActivity::class.java).apply {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) identifier = watch.id
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) identifier = id
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                watch.session?.let { session ->
+                chat?.let { session ->
                     putExtra(RuntimeNotificationHelper.EXTRA_OPEN_CHAT, true)
                     putExtra(RuntimeNotificationHelper.EXTRA_TARGET_SESSION_ID, session.sessionId)
                     session.runtimeId?.let { putExtra(RuntimeNotificationHelper.EXTRA_RUNTIME_ID, it) }
@@ -77,7 +114,7 @@ class WatchNotifications(
             }
         return PendingIntent.getActivity(
             context,
-            requestCode(watch.id),
+            requestCode(id),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -126,6 +163,22 @@ class WatchNotifications(
                         WatchKind.URL -> R.string.notification_watch_body_url
                         WatchKind.FILE -> R.string.notification_watch_body_file
                         WatchKind.PROCESS -> R.string.notification_watch_body_process
+                    }
+            }
+
+        /** What an autopilot notification says, by where the run stands and why it needs the user. */
+        internal fun autopilotBodyRes(run: AutopilotRun): Int =
+            when (run.state) {
+                AutopilotState.GREEN -> R.string.notification_autopilot_body_green
+                AutopilotState.FIXING -> R.string.notification_autopilot_waiting_text
+                else ->
+                    when (run.block) {
+                        AutopilotBlock.AGENT -> R.string.notification_autopilot_body_agent
+                        AutopilotBlock.OUT_OF_FIXES -> R.string.notification_autopilot_body_out_of_fixes
+                        AutopilotBlock.OUT_OF_TIME -> R.string.notification_autopilot_body_out_of_time
+                        AutopilotBlock.NO_FIX -> R.string.notification_autopilot_body_no_fix
+                        AutopilotBlock.CHAT_UNREACHABLE -> R.string.notification_autopilot_body_chat
+                        AutopilotBlock.CHECKS_LOST, null -> R.string.notification_autopilot_body_checks_lost
                     }
             }
 
