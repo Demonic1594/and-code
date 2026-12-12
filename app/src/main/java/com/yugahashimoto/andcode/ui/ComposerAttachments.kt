@@ -31,11 +31,12 @@ internal data class AttachmentImportOutcome(
 /**
  * Reads what the user picked for the composer, each with an image preview when it is an image.
  *
- * On the on-device runtime a type the model cannot take as a file part is copied into the chat's
- * workspace for the agent to read from disk; with no usable session folder it still lands in
- * `/workspace`. A remote runtime has no local mount to copy into, so what a model can read as text
- * is rewritten as text and binaries it cannot read are dropped, rather than failing the whole
- * prompt with "media type ... not supported".
+ * On the on-device runtime every attachment is also copied into the chat's workspace so the agent
+ * can open it with its own tools, and a type the model cannot take as a file part is sent only by
+ * that path; with no usable session folder it still lands in `/workspace`. A remote runtime has
+ * no local mount to copy into, so what a model can read as text is rewritten as text and binaries
+ * it cannot read are dropped, rather than failing the whole prompt with "media type ... not
+ * supported".
  */
 internal suspend fun importComposerAttachments(
     context: Context,
@@ -53,20 +54,22 @@ internal suspend fun importComposerAttachments(
         val dropped = mutableListOf<String>()
         importer.importAll(uri).forEach { attachment ->
             if (workspaceDir != null) {
-                // If the copy fails, fall back to sending the attachment as before.
+                // Every attachment also lands in the workspace so the agent can open it with its own
+                // tools: an image it is asked to edit (upstream issue #642), or a PDF the model cannot
+                // read inline (upstream issue #644). A MIME the provider rejects as a file part (zip,
+                // binaries, ...) is sent only by path; images and PDFs still go inline as well. If the
+                // copy fails, fall back to sending the attachment as before.
+                val sendInline = AttachmentSupport.isModelSendable(attachment.mime, agent)
                 val guestPath =
-                    workspaceDir
-                        .takeIf { !AttachmentSupport.isModelSendable(attachment.mime, agent) }
-                        ?.let { directory ->
-                            runCatching { importer.writeToWorkspace(attachment, directory, runtimeWorkspaceRoot) }
-                                .getOrNull()
-                                ?.let { AttachmentSupport.guestWorkspacePath(it, runtimeWorkspaceRoot) }
-                        }
+                    runCatching { importer.writeToWorkspace(attachment, workspaceDir, runtimeWorkspaceRoot) }
+                        .getOrNull()
+                        ?.let { AttachmentSupport.guestWorkspacePath(it, runtimeWorkspaceRoot) }
                 ready +=
-                    if (guestPath != null) {
-                        PreparedAttachment(attachment.copy(url = "", workspacePath = guestPath), preview = null)
-                    } else {
-                        PreparedAttachment(attachment, imagePreview(attachment))
+                    when {
+                        guestPath == null -> PreparedAttachment(attachment, imagePreview(attachment))
+                        sendInline ->
+                            PreparedAttachment(attachment.copy(workspacePath = guestPath), imagePreview(attachment))
+                        else -> PreparedAttachment(attachment.copy(url = "", workspacePath = guestPath), preview = null)
                     }
             } else {
                 when (val decision = AttachmentSupport.remoteAttachment(attachment)) {
