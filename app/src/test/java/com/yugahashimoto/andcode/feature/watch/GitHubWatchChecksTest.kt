@@ -66,17 +66,17 @@ class GitHubWatchChecksTest {
         http.on("$api/repos/octo/app/pulls/7", body = prBody())
         val status =
             """{"statuses":[
-                {"context":"ci/jenkins","state":"success","updated_at":"2026-12-12T10:02:00Z"},
-                {"context":"ci/jenkins","state":"pending","updated_at":"2026-12-12T10:01:00Z"},
-                {"context":"deploy/preview","state":"success","updated_at":"2026-12-12T10:03:00Z"},
-                {"context":"deploy/preview","state":"failure","updated_at":"2026-12-12T10:00:30Z"}
+                {"id":41,"context":"ci/jenkins","state":"success","updated_at":"2026-12-12T10:02:00Z"},
+                {"id":40,"context":"ci/jenkins","state":"pending","updated_at":"2026-12-12T10:01:00Z"},
+                {"id":43,"context":"deploy/preview","state":"success","updated_at":"2026-12-12T10:03:00Z"},
+                {"id":39,"context":"deploy/preview","state":"failure","updated_at":"2026-12-12T10:00:30Z"}
             ]}"""
         val checkRuns =
             """{"check_runs":[
-                {"name":"build","status":"completed","conclusion":"success","started_at":"2026-12-12T10:02:10Z"},
-                {"name":"build","status":"completed","conclusion":"failure","started_at":"2026-12-12T10:00:10Z"},
-                {"name":"build","status":"in_progress","started_at":"2026-12-12T09:59:00Z"},
-                {"name":"lint","status":"completed","conclusion":"success","started_at":"2026-12-12T10:01:00Z"}
+                {"id":1003,"name":"build","status":"completed","conclusion":"success","started_at":"2026-12-12T10:02:10Z"},
+                {"id":1001,"name":"build","status":"completed","conclusion":"failure","started_at":"2026-12-12T10:00:10Z"},
+                {"id":999,"name":"build","status":"in_progress","started_at":"2026-12-12T09:59:00Z"},
+                {"id":1002,"name":"lint","status":"completed","conclusion":"success","started_at":"2026-12-12T10:01:00Z"}
             ]}"""
         http.on("$api/repos/octo/app/commits/$sha/status", body = status)
         http.on("$api/repos/octo/app/commits/$sha/check-runs", body = checkRuns)
@@ -92,7 +92,8 @@ class GitHubWatchChecksTest {
         http.on("$api/repos/octo/app/pulls/7", body = prBody(), headers = mapOf("etag" to "\"pr1\""))
         http.on(
             "$api/repos/octo/app/commits/$sha/status",
-            body = """{"statuses":[{"context":"ci/jenkins","state":"pending"},{"context":"ci/jenkins","state":"failure"}]}""",
+            body =
+                """{"statuses":[{"id":21,"context":"ci/jenkins","state":"pending"},{"id":20,"context":"ci/jenkins","state":"failure"}]}""",
         )
         http.on("$api/repos/octo/app/commits/$sha/check-runs", body = """{"check_runs":[]}""")
 
@@ -101,11 +102,61 @@ class GitHubWatchChecksTest {
 
         http.on(
             "$api/repos/octo/app/commits/$sha/status",
-            body = """{"statuses":[{"context":"ci/jenkins","state":"error"},{"context":"ci/jenkins","state":"success"}]}""",
+            body = """{"statuses":[{"id":31,"context":"ci/jenkins","state":"error"},{"id":30,"context":"ci/jenkins","state":"success"}]}""",
         )
         val failed = checker.check(pr.copy(memo = waiting.memo)) as CheckResult.Fired
         assertEquals("failure", failed.outcome)
         assertTrue(failed.summary, failed.summary.contains("1 of 1 checks failed") && failed.summary.contains("ci/jenkins"))
+    }
+
+    @Test
+    fun `the newest result is the one with the greatest id, whatever order GitHub lists them in`() {
+        http.on("$api/repos/octo/app/pulls/7", body = prBody())
+        // Oldest first: the opposite of the usual order. The newest of each is still the one that counts.
+        http.on(
+            "$api/repos/octo/app/commits/$sha/status",
+            body = """{"statuses":[
+                {"id":7,"context":"ci/jenkins","state":"failure"},
+                {"id":9,"context":"ci/jenkins","state":"success"},
+                {"id":8,"context":"deploy","state":"success"},
+                {"id":6,"context":"deploy","state":"error"}
+            ]}""",
+        )
+        http.on("$api/repos/octo/app/commits/$sha/check-runs", body = """{"check_runs":[
+                {"id":3,"name":"build","status":"in_progress"},
+                {"id":5,"name":"build","status":"completed","conclusion":"success"},
+                {"id":2,"name":"lint","status":"completed","conclusion":"failure"},
+                {"id":4,"name":"lint","status":"completed","conclusion":"success"}
+            ]}""")
+
+        val fired = checker.check(pr) as CheckResult.Fired
+
+        assertEquals("success", fired.outcome)
+        assertTrue(fired.summary, fired.summary.contains("All 4 checks passed"))
+    }
+
+    @Test
+    fun `without ids the first entry listed for a name is the one that counts`() {
+        http.on("$api/repos/octo/app/pulls/7", body = prBody())
+        http.on(
+            "$api/repos/octo/app/commits/$sha/status",
+            body = """{"statuses":[{"context":"ci/jenkins","state":"pending"},{"context":"ci/jenkins","state":"success"}]}""",
+        )
+        http.on("$api/repos/octo/app/commits/$sha/check-runs", body = """{"check_runs":[]}""")
+
+        val waiting = checker.check(pr) as CheckResult.Waiting
+
+        assertEquals("1 of 1 checks still running on aaaaaaa", waiting.note)
+    }
+
+    @Test
+    fun `a refused token is reported as refused when notifications are checked`() {
+        http.on("$api/repos/octo/app/notifications", code = 401, body = """{"message":"Bad credentials"}""")
+
+        val notifications = watch(WatchKind.GITHUB_NOTIFICATIONS, target = mapOf("repo" to "octo/app"), createdAt = clock.now)
+        val failed = checker.check(notifications) as CheckResult.Failed
+
+        assertTrue(failed.message, failed.message.contains("GitHub refused the token"))
     }
 
     @Test
