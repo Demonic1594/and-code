@@ -268,7 +268,7 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 
 - ブリッジのフォルダは `/workspace/.and-code/<名前>-bridge` から、ブラウザのファイルと同じ `/root/.local/share/and-code/<名前>-bridge` へ移した。プロジェクト側のツール、`git add -A`、ワークスペース全体の検索に出てこず、フォルダは 0700、要求ファイルは 0600 で作る。Android のスクリーンショットだけは、エージェントが開けるよう `/workspace/.and-code/android-bridge/screenshots/` のまま
 - `/root` は rootfs ごとに別なので、アプリ側の各ブリッジ（`RunBridge`・`ScheduleBridge`・`AgentSettingsBridge`・`AndroidControlBridge`）は rootfs（`environment/rootfs` と `environment/antigravity-rootfs`、`AgentBridgeRoot`）ごとに1つずつ動く。rootfs が無い間はフォルダの有無を1回見るだけ
-- 要求には分かる限り `chat`（AndCode のチャットID）が付く。OpenCode は `tools/call` の `_meta` の `ai.opencode/sessionID`、Codex は `_meta` の `x-codex-turn-metadata` の `session_id`（AndCode が使うスレッドIDと同じ）を送るのでそれを使い、無ければプロセスの環境変数 `ANDCODE_ANDROID_SESSION_ID`（Claude Code と Antigravity はチャットごとのプロセスに設定）を使う。アプリ側は `BridgeChat` で読み、実行中のチャットに一致するときだけ受け取る。値が無い・一致しないときに「動いているチャットが1つならそれ」と推測はしない
+- 要求には分かる限り `chat`（AndCode のチャットID）が付く。OpenCode は `tools/call` の `_meta` の `ai.opencode/sessionID`、Codex は `_meta` の `x-codex-turn-metadata` の `session_id`（AndCode が使うスレッドIDと同じ）を送るのでそれを使い、無ければプロセスの環境変数 `ANDCODE_ANDROID_SESSION_ID`（Claude Code はチャットごとのプロセスに設定）を使う。Antigravity は全チャットで1つの `agy acp` サーバーを共有するので、環境変数ではチャットを区別できず、今は `chat` が付かない。アプリ側は `BridgeChat` で読み、実行中のチャットに一致するときだけ受け取る。値が無い・一致しないときに「動いているチャットが1つならそれ」と推測はしない
 
 ## 設定MCPツール
 

@@ -881,6 +881,11 @@ WAIT_PROPERTIES = {
     "timeout_s": {"type": "integer", "description": f"Longest wait, 1-{MAX_WAIT_S} (default {DEFAULT_READY_TIMEOUT_S}). On timeout it keeps running."},
 }
 
+# Codex asks before an MCP call unless the tool is read-only, and its side questions get none of these.
+READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+STARTS = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False}
+STOPS = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False}
+
 TOOLS = [
     {
         "name": "run_start",
@@ -902,6 +907,7 @@ TOOLS = [
             },
             "required": ["name", "command"],
         },
+        "annotations": {"title": "Start a kept process", **STARTS},
     },
     {
         "name": "run_logs",
@@ -921,16 +927,19 @@ TOOLS = [
             },
             "required": ["name"],
         },
+        "annotations": {"title": "Read process output", **READ_ONLY},
     },
     {
         "name": "run_list",
         "description": "Use instead of ps or `andcode-run list`: every kept process with status, port (portSource given or detected), URL, uptime, restarts and exit code.",
         "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"title": "List kept processes", **READ_ONLY},
     },
     {
         "name": "run_stop",
         "description": "Use instead of kill or `andcode-run stop`: stops a kept process and everything it started.",
         "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
+        "annotations": {"title": "Stop a kept process", **STOPS},
     },
     {
         "name": "run_restart",
@@ -940,6 +949,7 @@ TOOLS = [
             "properties": {"name": {"type": "string"}, **WAIT_PROPERTIES},
             "required": ["name"],
         },
+        "annotations": {"title": "Restart a kept process", **STOPS},
     },
     {
         "name": "run_shell",
@@ -962,6 +972,7 @@ TOOLS = [
             },
             "required": ["command"],
         },
+        "annotations": {"title": "Run a shell command", **STOPS},
     },
     {
         "name": "run_shell_job",
