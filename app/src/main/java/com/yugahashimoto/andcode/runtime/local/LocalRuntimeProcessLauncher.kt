@@ -133,6 +133,9 @@ class LocalRuntimeProcessLauncher(
 
     fun isRunning(): Boolean = process?.isAlive == true
 
+    /** Whether an `opencode serve` of this runtime, started by an earlier app process, holds [port]. */
+    fun hasResidualServer(port: Int): Boolean = findResidualOpenCodeServerPids(runtimeDirectory, port, procRoot).isNotEmpty()
+
     fun isHealthy(port: Int): Boolean = process?.isAlive == true && portProbe(port)
 
     @Synchronized

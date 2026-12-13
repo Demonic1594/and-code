@@ -15,7 +15,9 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
 
 @Serializable
@@ -52,6 +54,8 @@ class LocalRuntimeManager(
     private val runtimeDirectory: File,
     private val abi: String,
     private val portProbe: (Int) -> Boolean = ::defaultPortProbe,
+    /** A loopback port nothing listens on, for when another app's server holds ours. */
+    private val freePort: () -> Int = ::defaultFreePort,
     private val installer: LocalRuntimeInstaller? = null,
     private val processLauncher: LocalRuntimeProcessLauncher? = null,
     /** Whether the server process we started is still alive, independent of whether it answers. */
@@ -178,8 +182,9 @@ class LocalRuntimeManager(
                 }
                 // Same reasoning as computeStatus(): only restart a server that is genuinely gone. A
                 // live process that missed a probe is busy, and stopping it here would end whatever it
-                // was busy with.
-                if (portProbe(metadata.port) || processAlive()) {
+                // was busy with. Something else answering on the port is not ours: start our own,
+                // which moves to a free port (startInstalled).
+                if (serverIsOurs(metadata.port)) {
                     return@withLock Result.success(
                         LocalRuntimeStatus.Ready(metadata.version, metadata.port).also { mutableState.value = it },
                     )
@@ -435,7 +440,7 @@ class LocalRuntimeManager(
 
         if (check is LocalRuntimeUpdateCheck.UpToDate) {
             val ready =
-                if (portProbe(current.port)) {
+                if (serverIsOurs(current.port)) {
                     LocalRuntimeStatus.Ready(current.version, current.port)
                         .also { mutableState.value = it }
                 } else {
@@ -610,7 +615,7 @@ class LocalRuntimeManager(
 
     private fun restoreStateBeforeMutation(metadata: LocalRuntimeMetadata) {
         mutableState.value =
-            if (portProbe(metadata.port)) {
+            if (serverIsOurs(metadata.port)) {
                 LocalRuntimeStatus.Ready(metadata.version, metadata.port)
             } else {
                 LocalRuntimeStatus.Stopped(metadata.version, metadata.port)
@@ -676,25 +681,68 @@ class LocalRuntimeManager(
             val launcher =
                 processLauncher
                     ?: error("Local runtime process launcher is not configured")
-            mutableState.value =
-                LocalRuntimeStatus.Starting(
-                    installed.metadata.version,
-                    installed.metadata.port,
-                )
-            // Runtimes installed before the guest MCP provisioning existed pick it up here; the
-            // call is idempotent and a failure must never block the runtime start.
-            runCatching { installer?.provisionGuestCapabilitiesForExistingInstall() }
-            // Before the server starts, so its first turn already reads the selected preset.
-            applyOpenCodeSystemPrompt(installed.rootfs, systemPrompt())
-            if (!portProbe(installed.metadata.port)) launcher.start(installed)
-            val ready =
-                LocalRuntimeStatus.Ready(
-                    installed.metadata.version,
-                    installed.metadata.port,
-                )
-            mutableState.value = ready
-            ready
+            // Published first, so a status check running meanwhile does not hide the start.
+            mutableState.value = LocalRuntimeStatus.Starting(installed.metadata.version, installed.metadata.port)
+            val runtime = onFreePortIfTaken(installed)
+            startOn(launcher, runtime)
         }
+
+    private fun startOn(
+        launcher: LocalRuntimeProcessLauncher,
+        installed: LocalRuntimeInstaller.InstalledRuntime,
+    ): LocalRuntimeStatus.Ready {
+        mutableState.value = LocalRuntimeStatus.Starting(installed.metadata.version, installed.metadata.port)
+        // Runtimes installed before the guest MCP provisioning existed pick it up here; the
+        // call is idempotent and a failure must never block the runtime start.
+        runCatching { installer?.provisionGuestCapabilitiesForExistingInstall() }
+        // Before the server starts, so its first turn already reads the selected preset.
+        applyOpenCodeSystemPrompt(installed.rootfs, systemPrompt())
+        if (!portProbe(installed.metadata.port)) launcher.start(installed)
+        val ready =
+            LocalRuntimeStatus.Ready(
+                installed.metadata.version,
+                installed.metadata.port,
+            )
+        mutableState.value = ready
+        return ready
+    }
+
+    /**
+     * Whether the server on [port] is this app's. Something answering is not enough: another
+     * AndCode install (an upstream build beside this fork, or two builds of the same kind) can hold
+     * the same port, and talking to it would send this app's password to a server that rejects it.
+     * Ours is the process we started, or a server of ours that outlived an earlier app process
+     * (which [LocalRuntimeProcessLauncher.start] replaces). A live process of ours counts even when
+     * it misses a probe: it is busy, not gone.
+     */
+    private fun serverIsOurs(port: Int): Boolean = processAlive() || (portProbe(port) && processLauncher?.hasResidualServer(port) == true)
+
+    /**
+     * [installed] moved to a free port, recorded in the metadata, when something that is not ours
+     * listens on its port; otherwise [installed] as it is. Every start comes through here, so a port
+     * that an update or rollback brings back with older metadata is moved again if it is taken.
+     */
+    private fun onFreePortIfTaken(installed: LocalRuntimeInstaller.InstalledRuntime): LocalRuntimeInstaller.InstalledRuntime {
+        val port = installed.metadata.port
+        if (!portProbe(port) || serverIsOurs(port)) return installed
+        val moved = installed.metadata.copy(port = freePort())
+        writeMetadata(moved)
+        return installed.copy(metadata = moved)
+    }
+
+    /** Replaces metadata.json in one rename, under the installer's lock when there is one. */
+    private fun writeMetadata(metadata: LocalRuntimeMetadata) {
+        val write = {
+            val staged = File(runtimeDirectory, "$METADATA_FILE.port")
+            staged.writeText(json.encodeToString(LocalRuntimeMetadata.serializer(), metadata))
+            try {
+                replaceFileAtomically(source = staged, destination = File(runtimeDirectory, METADATA_FILE))
+            } finally {
+                staged.delete()
+            }
+        }
+        installer?.withMetadataLock(write) ?: write()
+    }
 
     private fun computeStatus(): LocalRuntimeStatus {
         if (abi !in SUPPORTED_ABIS) return LocalRuntimeStatus.UnsupportedAbi(abi)
@@ -717,13 +765,11 @@ class LocalRuntimeManager(
         if (metadata.version.isBlank() || metadata.port !in 1..65535) {
             return LocalRuntimeStatus.Broken("Runtime metadata contains invalid values")
         }
-        if (portProbe(metadata.port)) return LocalRuntimeStatus.Ready(metadata.version, metadata.port)
         // A missed probe is not proof of death. Our own child process is: if it is still running,
         // the server exists and is merely too busy to answer, and restarting it would destroy work
-        // in progress rather than recover anything.
-        if (processAlive()) {
-            return LocalRuntimeStatus.Ready(metadata.version, metadata.port)
-        }
+        // in progress rather than recover anything. Another app's server answering on the port is
+        // not ours running (serverIsOurs).
+        if (serverIsOurs(metadata.port)) return LocalRuntimeStatus.Ready(metadata.version, metadata.port)
         return LocalRuntimeStatus.Stopped(metadata.version, metadata.port)
     }
 
@@ -750,6 +796,9 @@ class LocalRuntimeManager(
          * restarted. That is the "OpenCode keeps crashing" the logs never showed a crash for.
          */
         private const val PROBE_TIMEOUT_MILLIS = 2_500
+
+        /** A port the system just handed out on loopback, so nothing listens on it. */
+        fun defaultFreePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { socket -> socket.localPort }
 
         /** The operation a language server install is reported under, when it fails. */
         private const val LANGUAGE_SERVERS_INSTALL = "language-servers-install"
