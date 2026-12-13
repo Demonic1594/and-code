@@ -10,8 +10,8 @@ Bridges the agent to the schedule settings of the AndCode Android app:
   polls the ``pending/`` directory, executes the operation against its real
   schedule repository and alarm manager, and drops the reply into ``responses/``.
 
-The tool surface mirrors what the schedules screen offers: list, inspect, create,
-edit, delete, toggle, run-now, and run history.
+The tool surface mirrors what the schedules screen offers: list (one schedule, or
+run history), create, edit (turning one on or off too), delete and run-now.
 
 The app runs these without asking the user first, so it tells them afterwards:
 a new schedule, a change to what or when one runs, and turning one on each post
@@ -78,7 +78,13 @@ def _call(op: str, args: dict) -> str:
 
 
 def tool_list(args: dict) -> str:
-    return _call("list", args)
+    """All schedules; one with its run history (scheduleId); or run history alone (runs: true)."""
+    schedule_id = args.get("scheduleId")
+    if args.get("runs") is True:
+        return _call("runs", {"scheduleId": schedule_id} if schedule_id else {})
+    if schedule_id:
+        return _call("get", {"scheduleId": schedule_id})
+    return _call("list", {})
 
 
 def tool_get(args: dict) -> str:
@@ -94,6 +100,9 @@ def tool_create(args: dict) -> str:
 
 
 def tool_update(args: dict) -> str:
+    # Turning a schedule on or off alone keeps the bridge's own operation for it, as schedule_set_enabled did.
+    if set(args) == {"scheduleId", "enabled"} and isinstance(args["enabled"], bool):
+        return _call("setEnabled", args)
     return _call("update", args)
 
 
@@ -147,24 +156,16 @@ USER_NOTICE = (
 TOOLS = [
     {
         "name": "schedule_list",
-        "description": "List all schedules with their run settings and next fire time.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "schedule_get",
-        "description": "Return one schedule with its run history.",
+        "description": (
+            "List all schedules with their run settings and next fire time. With scheduleId, that schedule and its "
+            "run history; with runs: true, run history alone (of every schedule, or of scheduleId)."
+        ),
         "inputSchema": {
             "type": "object",
-            "properties": {"scheduleId": {"type": "string"}},
-            "required": ["scheduleId"],
-        },
-    },
-    {
-        "name": "schedule_runs",
-        "description": "Return run history, optionally filtered to one schedule.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"scheduleId": {"type": "string"}},
+            "properties": {
+                "scheduleId": {"type": "string"},
+                "runs": {"type": "boolean", "description": "Return run history instead of schedules."},
+            },
         },
     },
     {
@@ -182,8 +183,8 @@ TOOLS = [
     {
         "name": "schedule_update",
         "description": (
-            "Update fields of an existing schedule. Omitting a field keeps its current value; "
-            "explicit null clears providerId/modelId/agentId but keeps workspacePath. "
+            "Update fields of an existing schedule, or turn it on or off with just scheduleId and enabled. Omitting a "
+            "field keeps its current value; explicit null clears providerId/modelId/agentId but keeps workspacePath. "
             "A change to what runs or when (prompt, runtime, folder, provider, model, agent, cron/oneTimeAt), "
             "turning it on, or leaving its approvals to an app setting that approves them is told to the user;"
             " renaming or turning it off is not." + USER_NOTICE
@@ -207,18 +208,6 @@ TOOLS = [
         },
     },
     {
-        "name": "schedule_set_enabled",
-        "description": (
-            "Enable or disable a schedule without changing its timing. Turning one on is told to the user;"
-            " turning one off is not." + USER_NOTICE
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {"scheduleId": {"type": "string"}, "enabled": {"type": "boolean"}},
-            "required": ["scheduleId", "enabled"],
-        },
-    },
-    {
         "name": "schedule_run_now",
         "description": "Run a schedule immediately, outside of its cron timing.",
         "inputSchema": {
@@ -231,13 +220,14 @@ TOOLS = [
 
 HANDLERS = {
     "schedule_list": tool_list,
-    "schedule_get": tool_get,
-    "schedule_runs": tool_runs,
     "schedule_create": tool_create,
     "schedule_update": tool_update,
     "schedule_delete": tool_delete,
-    "schedule_set_enabled": tool_set_enabled,
     "schedule_run_now": tool_run_now,
+    # Earlier names, still answered (not listed) so instructions or habits that use them keep working.
+    "schedule_get": tool_get,
+    "schedule_runs": tool_runs,
+    "schedule_set_enabled": tool_set_enabled,
 }
 
 
@@ -265,7 +255,7 @@ def main() -> None:
                     "result": {
                         "protocolVersion": msg.get("params", {}).get("protocolVersion", "2024-11-05"),
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "and-code-schedule", "version": "1.0.0"},
+                        "serverInfo": {"name": "and-code-schedule", "version": "1.1.0"},
                     },
                 }
             )

@@ -47,7 +47,7 @@ internal fun createAgentDisplaySession(
     return session
 }
 
-/** What `android_capabilities_status` reports for [session], with the user's setting. */
+/** What `android_status` reports for [session], with the user's setting. */
 internal fun agentDisplayStatusProvider(
     session: AgentDisplaySession,
     preferences: StateFlow<AppPreferences>,

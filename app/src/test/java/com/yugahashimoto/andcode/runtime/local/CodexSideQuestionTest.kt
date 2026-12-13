@@ -37,6 +37,8 @@ class CodexSideQuestionTest {
         assertFalse(tools.contains(JsonPrimitive("files_lint")))
         // Its events never reach the chat, so a message to the user from it would be lost.
         assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-chat.enabled"])
+        // Language servers can run project code, which the fork must not do.
+        assertEquals(JsonPrimitive("0"), params["config"]!!.jsonObject["mcp_servers.and-code-files.env.ANDCODE_LSP"])
         // The run server starts, stops and runs commands, none of which a side question should do.
         assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-run.enabled"])
         // Nor one to another chat: the fork must not message anything on the chat's behalf.

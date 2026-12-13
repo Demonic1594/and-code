@@ -14,8 +14,8 @@ Loaded by andcode-files-mcp.py from beside it, never run on its own. It adds:
 
 It also keeps the symbol index warm: the classes and functions the server finds
 in each file are cached on disk per work tree, keyed by the file's modification
-time and size (the idea behind Aider's tags cache), so ``files_project_map``,
-``files_outline`` and ``files_find_symbol`` don't re-read unchanged files in a
+time and size (the idea behind Aider's tags cache), so ``files_project_map``
+(with or without a path) and ``files_find_symbol`` don't re-read unchanged files in a
 later chat. Only repositories with a profile get the cache, and it is refreshed in the
 background when the server starts. Its entries are dropped when the server script changes;
 a file only ctags can read is never stored without symbols; a work tree's cache is

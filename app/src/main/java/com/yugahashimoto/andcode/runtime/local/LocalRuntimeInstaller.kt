@@ -993,6 +993,7 @@ class LocalRuntimeInstaller(
             "andcode-files-tests.py" to "andcode-files-tests.py",
             "andcode-files-edit.py" to "andcode-files-edit.py",
             "andcode-files-profile.py" to "andcode-files-profile.py",
+            "andcode-files-lsp.py" to "andcode-files-lsp.py",
             "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
             "andcode-sessions-mcp.py" to "andcode-sessions-mcp.py",
             "andcode-checkpoint-mcp.py" to "andcode-checkpoint-mcp.py",

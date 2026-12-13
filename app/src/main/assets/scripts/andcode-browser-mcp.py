@@ -2889,11 +2889,6 @@ TOOLS = [
             },
         },
     },
-    {
-        "name": "browser_info",
-        "description": "Return the current URL and title of the active browser's page.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
 ]
 
 HANDLERS = {
@@ -2918,8 +2913,11 @@ HANDLERS = {
     "browser_press_key": tool_press_key,
     "browser_scroll": tool_scroll,
     "browser_screenshot": tool_screenshot,
+    # browser_status gives the same URL and title; the old name is still answered, not listed.
     "browser_info": tool_info,
 }
+# Earlier names that are answered but no longer listed (BrowserMcpModeScriptTest leaves them out of its check).
+LEGACY_NAMES = {"browser_info"}
 
 
 def respond(obj: dict) -> None:
@@ -2946,7 +2944,7 @@ def main() -> None:
                     "result": {
                         "protocolVersion": msg.get("params", {}).get("protocolVersion", "2024-11-05"),
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "and-code-browser", "version": "1.0.0"},
+                        "serverInfo": {"name": "and-code-browser", "version": "1.1.0"},
                     },
                 }
             )

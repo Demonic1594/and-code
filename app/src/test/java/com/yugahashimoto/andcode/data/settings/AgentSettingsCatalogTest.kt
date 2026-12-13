@@ -42,6 +42,16 @@ class AgentSettingsCatalogTest {
     }
 
     @Test
+    fun `language servers are a runtime switch only the user turns on, off by default`() {
+        val servers = AgentSettingsCatalog.descriptors.single { it.key == "languageServersEnabled" }
+        assertEquals("runtime", servers.category)
+        assertEquals(AgentSettingType.BOOLEAN, servers.type)
+        // On, read-only tools run servers from the project itself, so an agent may not turn it on.
+        assertFalse(servers.writable)
+        assertEquals(false, servers.read(AppPreferences()))
+    }
+
+    @Test
     fun `security settings are read-only for agents`() {
         listOf(
             "autoAcceptPermissions",

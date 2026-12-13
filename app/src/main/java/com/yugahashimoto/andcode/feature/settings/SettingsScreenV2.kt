@@ -122,6 +122,8 @@ fun SettingsScreenV2(
     onOpenGitHubSettings: () -> Unit = {},
     onOpenLocalRuntime: () -> Unit,
     onOpenGuestBrowser: () -> Unit = {},
+    languageServersEnabled: Boolean = false,
+    onToggleLanguageServers: (Boolean) -> Unit = {},
     androidDeviceControlEnabled: Boolean = false,
     onToggleAndroidDeviceControl: (Boolean) -> Unit = {},
     androidApkInstallEnabled: Boolean = false,
@@ -444,6 +446,14 @@ fun SettingsScreenV2(
                     icon = Icons.Default.OpenInBrowser,
                     title = stringResource(R.string.guest_browser_row),
                     onClick = onOpenGuestBrowser,
+                )
+                SettingsDivider()
+                SettingsToggleRow(
+                    icon = Icons.Default.Code,
+                    title = stringResource(R.string.language_servers_title),
+                    subtitle = stringResource(R.string.language_servers_subtitle),
+                    checked = languageServersEnabled,
+                    onCheckedChange = onToggleLanguageServers,
                 )
                 SettingsDivider()
                 SettingsToggleRow(
