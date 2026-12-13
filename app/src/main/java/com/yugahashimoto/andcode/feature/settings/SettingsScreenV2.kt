@@ -126,6 +126,8 @@ fun SettingsScreenV2(
     onToggleLanguageServers: (Boolean) -> Unit = {},
     /** Whether a language server is there to run; see [languageServersSwitch]. */
     languageServersInstalled: Boolean = true,
+    /** Whether an agent that can use the servers is installed: Antigravity alone cannot. */
+    languageServersUsable: Boolean = true,
     androidDeviceControlEnabled: Boolean = false,
     onToggleAndroidDeviceControl: (Boolean) -> Unit = {},
     androidApkInstallEnabled: Boolean = false,
@@ -451,20 +453,22 @@ fun SettingsScreenV2(
                     onClick = onOpenGuestBrowser,
                 )
                 SettingsDivider()
-                SettingsToggleRow(
-                    icon = Icons.Default.Code,
-                    title = stringResource(R.string.language_servers_title),
-                    subtitle = stringResource(R.string.language_servers_subtitle),
-                    checked = languageServersEnabled,
-                    onCheckedChange = { checked ->
-                        when (languageServersSwitch(checked, languageServersInstalled)) {
-                            LanguageServersSwitch.TurnOn -> onToggleLanguageServers(true)
-                            LanguageServersSwitch.TurnOff -> onToggleLanguageServers(false)
-                            LanguageServersSwitch.InstallFirst -> showLanguageServersInstallDialog = true
-                        }
-                    },
-                )
-                SettingsDivider()
+                if (languageServersUsable) {
+                    SettingsToggleRow(
+                        icon = Icons.Default.Code,
+                        title = stringResource(R.string.language_servers_title),
+                        subtitle = stringResource(R.string.language_servers_subtitle),
+                        checked = languageServersEnabled,
+                        onCheckedChange = { checked ->
+                            when (languageServersSwitch(checked, languageServersInstalled)) {
+                                LanguageServersSwitch.TurnOn -> onToggleLanguageServers(true)
+                                LanguageServersSwitch.TurnOff -> onToggleLanguageServers(false)
+                                LanguageServersSwitch.InstallFirst -> showLanguageServersInstallDialog = true
+                            }
+                        },
+                    )
+                    SettingsDivider()
+                }
                 SettingsToggleRow(
                     icon = Icons.Default.Terminal,
                     title = stringResource(R.string.android_device_control_title),

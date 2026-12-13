@@ -93,6 +93,8 @@ fun NavGraphBuilder.settingsNavGraph(
      * follows an install made while this graph is alive.
      */
     languageServersInstalled: () -> Boolean = { true },
+    /** Same, for whether an agent that can use the servers is installed. */
+    languageServersUsable: () -> Boolean = { true },
 ) {
     composable(ROUTE_SETTINGS) {
         val settingsState by settingsViewModel.state.collectAsState()
@@ -118,6 +120,7 @@ fun NavGraphBuilder.settingsNavGraph(
             languageServersEnabled = preferences().languageServersEnabled,
             onToggleLanguageServers = appPreferences::setLanguageServersEnabled,
             languageServersInstalled = languageServersInstalled(),
+            languageServersUsable = languageServersUsable(),
             androidDeviceControlEnabled = preferences().androidDeviceControlEnabled,
             onToggleAndroidDeviceControl = appPreferences::setAndroidDeviceControlEnabled,
             androidApkInstallEnabled = preferences().androidApkInstallEnabled,

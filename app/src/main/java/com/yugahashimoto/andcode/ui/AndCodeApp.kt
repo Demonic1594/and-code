@@ -1611,6 +1611,7 @@ fun AndCodeApp(
                             navController = navController,
                             settingsViewModel = settingsViewModel,
                             languageServersInstalled = { app.localRuntimeManager.languageServersAvailable() },
+                            languageServersUsable = { app.localRuntimeManager.sharedSandboxAgentInstalled() },
                             notificationsEnabled = { notificationsEnabled },
                             onToggleNotifications = { enabled ->
                                 notificationsEnabled = enabled

@@ -331,7 +331,8 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 
 - **導入元**: ローカルランタイム画面の「言語サーバー」と、初回セットアップの開発ツールのチェックボックス
   （OpenCode、Claude Code、Codexのいずれかを選んでいるときだけ出る。Antigravityのみでは使えないため）。
-  どちらもユーザーが選んだときだけダウンロードする。
+  どちらもユーザーが選んだときだけダウンロードする。ローカルランタイム画面のカードは、共有サンドボックスで動く
+  エージェント（OpenCode、Claude Code、Codexのいずれか）が導入済みのときだけ出る。設定のスイッチも同じ条件で出る。
 - **入るもの**（OpenCode、Claude Code、Codexが使う共有のAlpineサンドボックス）: Alpineパッケージの `gopls`、
   `rust-analyzer`（ワークスペースを読むのに要る `cargo` と `rust-src` を含む）、`lua-language-server`、
   `clangd`（`clang22-extra-tools`）、`npm`、`openjdk17-jre-headless`。npmからは固定バージョンの
