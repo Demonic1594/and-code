@@ -106,7 +106,8 @@ class CodexMcpTest {
                 "mcp_servers.and-code-run.args=[\"/usr/local/bin/andcode-run-mcp.py\"]",
                 "mcp_servers.and-code-run.startup_timeout_sec=30",
                 "mcp_servers.and-code-run.tool_timeout_sec=120",
-                "mcp_servers.and-code-watch.command=\"/usr/local/bin/andcode-watch-mcp.py\"",
+                "mcp_servers.and-code-watch.command=\"/usr/local/bin/andcode-mcp-lazy\"",
+                "mcp_servers.and-code-watch.args=[\"/usr/local/bin/andcode-watch-mcp.py\"]",
                 "mcp_servers.and-code-watch.startup_timeout_sec=30",
                 "mcp_servers.and-code-watch.tool_timeout_sec=120",
             ),
@@ -144,7 +145,8 @@ class CodexMcpTest {
                 "'-c' 'mcp_servers.and-code-run.args=[\"/usr/local/bin/andcode-run-mcp.py\"]' " +
                 "'-c' 'mcp_servers.and-code-run.startup_timeout_sec=30' " +
                 "'-c' 'mcp_servers.and-code-run.tool_timeout_sec=120' " +
-                "'-c' 'mcp_servers.and-code-watch.command=\"/usr/local/bin/andcode-watch-mcp.py\"' " +
+                "'-c' 'mcp_servers.and-code-watch.command=\"/usr/local/bin/andcode-mcp-lazy\"' " +
+                "'-c' 'mcp_servers.and-code-watch.args=[\"/usr/local/bin/andcode-watch-mcp.py\"]' " +
                 "'-c' 'mcp_servers.and-code-watch.startup_timeout_sec=30' " +
                 "'-c' 'mcp_servers.and-code-watch.tool_timeout_sec=120' " +
                 "mcp list --json 2>/dev/null",
