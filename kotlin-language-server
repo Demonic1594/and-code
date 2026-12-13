@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/lib/jvm/java-17-openjdk/bin/java -DkotlinLanguageServer.version=1.3.13 $JAVA_OPTS $KOTLIN_LANGUAGE_SERVER_OPTS -classpath '/opt/kotlin-language-server/server/lib/*' org.javacs.kt.MainKt "$@"

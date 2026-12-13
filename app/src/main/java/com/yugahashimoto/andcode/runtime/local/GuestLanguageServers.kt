@@ -86,6 +86,9 @@ internal object GuestLanguageServers {
     /** The home folders the files server looks in as well; keep in step with its `HOME_BIN_DIRS`. */
     internal val HOME_PROGRAM_DIRS = listOf(".local/bin", "go/bin", ".cargo/bin", ".npm-global/bin", ".bun/bin")
 
+    /** The guest's own `PATH`, as its login shell sets it. */
+    private const val GUEST_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
     /**
      * The shell command that installs the servers into the Alpine guest it runs in, as root. Each
      * step runs only when the one before it succeeded, and the command's status is that of the
