@@ -48,6 +48,7 @@ class LocalRuntimeManagerTest {
                     runtimeDirectory = temporaryFolder.root,
                     abi = "arm64-v8a",
                     portProbe = { true },
+                    processAlive = { true },
                     processLauncher = LocalRuntimeProcessLauncher(temporaryFolder.root, { true }),
                     systemPrompt = { "Focus on debugging." },
                 )
@@ -71,6 +72,7 @@ class LocalRuntimeManagerTest {
                     runtimeDirectory = temporaryFolder.root,
                     abi = "arm64-v8a",
                     portProbe = { true },
+                    processAlive = { true },
                     processLauncher = LocalRuntimeProcessLauncher(temporaryFolder.root, { true }),
                     systemPrompt = { null },
                 )
@@ -134,7 +136,7 @@ class LocalRuntimeManagerTest {
     }
 
     @Test
-    fun `healthy metadata and port probe are ready`() {
+    fun `a server of ours left from an earlier app process answering is ready`() {
         createRuntimeFiles()
         temporaryFolder.newFile("metadata.json").writeText(
             """{"version":"1.17.20","port":4096,"installedAt":123}""",
@@ -144,9 +146,176 @@ class LocalRuntimeManagerTest {
                 runtimeDirectory = temporaryFolder.root,
                 abi = "arm64-v8a",
                 portProbe = { port -> port == 4096 },
+                processLauncher = launcherWithResidualServerOn(4096),
             )
 
         assertEquals(LocalRuntimeStatus.Ready("1.17.20", 4096), manager.status())
+    }
+
+    @Test
+    fun `another app's server answering on our port is not ours running`() {
+        createRuntimeFiles()
+        temporaryFolder.newFile("metadata.json").writeText(
+            """{"version":"1.17.20","port":4096,"installedAt":123}""",
+        )
+        val manager =
+            LocalRuntimeManager(
+                runtimeDirectory = temporaryFolder.root,
+                abi = "arm64-v8a",
+                portProbe = { port -> port == 4096 },
+                processLauncher =
+                    LocalRuntimeProcessLauncher(
+                        temporaryFolder.root,
+                        { true },
+                        procRoot = temporaryFolder.newFolder("proc-empty"),
+                    ),
+            )
+
+        assertEquals(LocalRuntimeStatus.Stopped("1.17.20", 4096), manager.status())
+    }
+
+    @Test
+    fun `a start moves to a free port when another app's server holds ours`() =
+        runBlocking {
+            val rootfs = temporaryFolder.newFolder("rootfs-foreign")
+            var launched: LocalRuntimeInstaller.InstalledRuntime? = null
+            val manager =
+                LocalRuntimeManager(
+                    runtimeDirectory = temporaryFolder.root,
+                    abi = "arm64-v8a",
+                    portProbe = { port -> port == 4096 },
+                    freePort = { 45123 },
+                    processLauncher =
+                        LocalRuntimeProcessLauncher(
+                            temporaryFolder.root,
+                            { false },
+                            procRoot = temporaryFolder.newFolder("proc-none"),
+                            beforeStart = { runtime ->
+                                launched = runtime
+                                // Stops before a real process is started; the port it was given is what counts.
+                                error("not launched in a unit test")
+                            },
+                        ),
+                )
+
+            runCatching { manager.startInstalled(installedRuntime(rootfs)) }
+
+            assertEquals(45123, launched?.metadata?.port)
+            val saved = Json.decodeFromString<LocalRuntimeMetadata>(File(temporaryFolder.root, "metadata.json").readText())
+            assertEquals(45123, saved.port)
+            assertEquals("1.17.20", saved.version)
+            assertEquals(45123, manager.installedPort())
+        }
+
+    @Test
+    fun `a start keeps the port when our own process holds it`() =
+        runBlocking {
+            val rootfs = temporaryFolder.newFolder("rootfs-ours")
+            val manager =
+                LocalRuntimeManager(
+                    runtimeDirectory = temporaryFolder.root,
+                    abi = "arm64-v8a",
+                    portProbe = { true },
+                    processAlive = { true },
+                    freePort = { error("no new port is needed") },
+                    processLauncher = LocalRuntimeProcessLauncher(temporaryFolder.root, { true }),
+                )
+
+            assertEquals(4096, manager.startInstalled(installedRuntime(rootfs)).port)
+            assertFalse(File(temporaryFolder.root, "metadata.json").exists())
+        }
+
+    @Test
+    fun `a start keeps the port when a leftover server of ours holds it`() =
+        runBlocking {
+            val rootfs = temporaryFolder.newFolder("rootfs-residual")
+            val manager =
+                LocalRuntimeManager(
+                    runtimeDirectory = temporaryFolder.root,
+                    abi = "arm64-v8a",
+                    portProbe = { port -> port == 4096 },
+                    freePort = { error("no new port is needed") },
+                    processLauncher = launcherWithResidualServerOn(4096),
+                )
+
+            assertEquals(4096, manager.startInstalled(installedRuntime(rootfs)).port)
+            assertFalse(File(temporaryFolder.root, "metadata.json").exists())
+        }
+
+    @Test
+    fun `a start keeps the port when it is free`() =
+        runBlocking {
+            val rootfs = temporaryFolder.newFolder("rootfs-free")
+            var launched: LocalRuntimeInstaller.InstalledRuntime? = null
+            val manager =
+                LocalRuntimeManager(
+                    runtimeDirectory = temporaryFolder.root,
+                    abi = "arm64-v8a",
+                    portProbe = { false },
+                    freePort = { error("no new port is needed") },
+                    processLauncher =
+                        LocalRuntimeProcessLauncher(
+                            temporaryFolder.root,
+                            { false },
+                            procRoot = temporaryFolder.newFolder("proc-free"),
+                            beforeStart = { runtime ->
+                                launched = runtime
+                                error("not launched in a unit test")
+                            },
+                        ),
+                )
+
+            runCatching { manager.startInstalled(installedRuntime(rootfs)) }
+
+            assertEquals(4096, launched?.metadata?.port)
+            assertFalse(File(temporaryFolder.root, "metadata.json").exists())
+        }
+
+    @Test
+    fun `ensure running does not call another app's server ready`() =
+        runBlocking {
+            createRuntimeFiles()
+            temporaryFolder.newFile("metadata.json").writeText(
+                """{"version":"1.17.20","port":4096,"installedAt":123}""",
+            )
+            val manager =
+                LocalRuntimeManager(
+                    runtimeDirectory = temporaryFolder.root,
+                    abi = "arm64-v8a",
+                    portProbe = { port -> port == 4096 },
+                    processLauncher =
+                        LocalRuntimeProcessLauncher(
+                            temporaryFolder.root,
+                            { true },
+                            procRoot = temporaryFolder.newFolder("proc-ensure"),
+                        ),
+                )
+
+            // No installer is wired in here, so the start it falls through to fails; before, the
+            // foreign server's answer was taken for ours and reported Ready.
+            assertFalse(manager.ensureRunning().isSuccess)
+        }
+
+    /** A launcher whose /proc shows an `opencode serve` of this runtime on [port], left by an earlier app process. */
+    private fun launcherWithResidualServerOn(port: Int): LocalRuntimeProcessLauncher {
+        val procRoot = temporaryFolder.newFolder("proc-residual-$port")
+        File(procRoot, "100/cmdline").apply {
+            parentFile.mkdirs()
+            writeText(
+                listOf(
+                    EmbeddedCommandSuite.PROOT_LIBRARY_NAME,
+                    "-r",
+                    File(temporaryFolder.root, "environment/rootfs").path,
+                    "/usr/local/bin/opencode",
+                    "serve",
+                    "--hostname",
+                    "127.0.0.1",
+                    "--port",
+                    port.toString(),
+                ).joinToString("\u0000", postfix = "\u0000"),
+            )
+        }
+        return LocalRuntimeProcessLauncher(temporaryFolder.root, { true }, procRoot = procRoot)
     }
 
     @Test
@@ -218,7 +387,7 @@ class LocalRuntimeManagerTest {
                             else -> true
                         }
                     },
-                    processLauncher = LocalRuntimeProcessLauncher(temporaryFolder.root, { true }),
+                    processLauncher = launcherWithResidualServerOn(4096),
                 )
             var checked: LocalRuntimeStatus? = null
             val check = thread { checked = manager.status() }

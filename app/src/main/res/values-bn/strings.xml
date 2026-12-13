@@ -1778,6 +1778,8 @@
     <string name="agent_browser_opened_notice">এজেন্ট আপনার জন্য %1$s খুলেছে</string>
     <string name="agent_browser_opened_notification_text">আপনি অ্যাপে ফিরে এলে পৃষ্ঠাটি খুলবে। এখন দেখতে ট্যাপ করুন।</string>
     <string name="legal_license_bsd2">BSD-2-Clause (commonmark-java)</string>
+    <string name="legal_license_andcode_mit">AndCode লাইসেন্স (MIT)</string>
+    <string name="legal_release_dependencies">রিলিজ বিল্ডের নির্ভরতা</string>
     <string name="drawer_pinned_chats">পিন করা</string>
     <string name="drawer_pin_chats">পিন করুন</string>
     <string name="drawer_unpin_chats">পিন সরান</string>

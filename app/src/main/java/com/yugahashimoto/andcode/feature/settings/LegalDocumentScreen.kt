@@ -12,16 +12,22 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.core.ProjectLinks
+import com.yugahashimoto.andcode.feature.chat.LazyMarkdownDocument
 import com.yugahashimoto.andcode.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,7 +35,7 @@ import kotlinx.coroutines.withContext
 private sealed interface LegalDocState {
     data object Loading : LegalDocState
 
-    data class Loaded(val lines: List<String>) : LegalDocState
+    data class Loaded(val text: String) : LegalDocState
 
     data object Failed : LegalDocState
 }
@@ -52,7 +58,7 @@ fun LegalDocumentScreen(
                         context.assets.open(document.assetPathFor(languageTag)).bufferedReader().use { it.readText() }
                     }
                 }.fold(
-                    onSuccess = { text -> LegalDocState.Loaded(text.lines()) },
+                    onSuccess = { text -> LegalDocState.Loaded(text) },
                     onFailure = { LegalDocState.Failed },
                 )
         }
@@ -79,13 +85,30 @@ fun LegalDocumentScreen(
                     Text(stringResource(R.string.legal_doc_load_error))
                 }
             is LegalDocState.Loaded ->
-                SelectionContainer {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize().padding(padding),
-                        contentPadding = PaddingValues(Spacing.xl),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-                    ) {
-                        items(current.lines) { line -> LegalDocLine(line) }
+                if (document.isMarkdown) {
+                    // The chat's Markdown renderer, so tables, emphasis, code and links read as they
+                    // do on GitHub. Links relative to the repository open the fork's copy of the file.
+                    val systemUriHandler = LocalUriHandler.current
+                    val uriHandler = remember(systemUriHandler, document) { LegalLinkHandler(systemUriHandler, document.repositoryPath) }
+                    CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+                        SelectionContainer {
+                            LazyMarkdownDocument(
+                                text = current.text,
+                                modifier = Modifier.fillMaxSize().padding(padding),
+                                contentPadding = PaddingValues(Spacing.xl),
+                            )
+                        }
+                    }
+                } else {
+                    val lines = remember(current.text) { current.text.lines() }
+                    SelectionContainer {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize().padding(padding),
+                            contentPadding = PaddingValues(Spacing.xl),
+                            verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+                        ) {
+                            items(lines) { line -> LegalDocLine(line) }
+                        }
                     }
                 }
         }
@@ -121,4 +144,39 @@ private fun LegalDocLine(line: String) {
         line.isBlank() -> Text("", style = MaterialTheme.typography.bodySmall)
         else -> Text(line, style = MaterialTheme.typography.bodyMedium)
     }
+}
+
+/**
+ * Opens the links of a legal document. Absolute links open as they are; one relative to the
+ * document (`LICENSE`, `docs/…md#section`, `../app/…`, `#section`) opens the fork's copy of the file
+ * on GitHub, resolved against [documentPath], the document's own place in the repository. A link
+ * nothing on the device can open is ignored rather than crashing the screen.
+ */
+private class LegalLinkHandler(
+    private val delegate: UriHandler,
+    private val documentPath: String,
+) : UriHandler {
+    override fun openUri(uri: String) {
+        runCatching { delegate.openUri(legalLinkTarget(uri, documentPath)) }
+    }
+}
+
+/** Where [uri], written in the document at [documentPath] in the repository, points: see [LegalLinkHandler]. */
+internal fun legalLinkTarget(
+    uri: String,
+    documentPath: String,
+): String {
+    val link = uri.trim()
+    if (link.contains("://") || link.startsWith("mailto:")) return link
+    if (link.startsWith("#")) return "${ProjectLinks.GITHUB_REPOSITORY}/blob/main/$documentPath$link"
+    val segments =
+        if (link.startsWith("/")) mutableListOf() else documentPath.split('/').dropLast(1).toMutableList()
+    link.removePrefix("/").split('/').forEach { segment ->
+        when (segment) {
+            "", "." -> Unit
+            ".." -> segments.removeLastOrNull()
+            else -> segments += segment
+        }
+    }
+    return "${ProjectLinks.GITHUB_REPOSITORY}/blob/main/${segments.joinToString("/")}"
 }

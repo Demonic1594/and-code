@@ -1622,6 +1622,8 @@
     <string name="install_full_development_tools_button">Установить полный набор</string>
     <string name="runtime_full_development_tools_start_failed">Не удалось начать установку инструментов разработки</string>
     <string name="legal_license_bsd2">BSD-2-Clause (commonmark-java)</string>
+    <string name="legal_license_andcode_mit">Лицензия AndCode (MIT)</string>
+    <string name="legal_release_dependencies">Список зависимостей выпуска</string>
     <string name="drawer_search_hint">Поиск по чатам</string>
     <string name="drawer_search_clear">Очистить поиск</string>
     <string name="drawer_search_no_results">Нет подходящих чатов</string>
