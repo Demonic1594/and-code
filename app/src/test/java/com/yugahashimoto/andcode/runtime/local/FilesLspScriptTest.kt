@@ -105,6 +105,7 @@ class FilesLspScriptTest {
         val printed =
             python(
                 listOf(
+                    "import json",
                     "print(json.dumps(sorted({command[0] for server in m.LSP.SERVERS for command in server['commands']})))",
                     "print(json.dumps(sorted(m.LSP.HOME_BIN_DIRS)))",
                 ),

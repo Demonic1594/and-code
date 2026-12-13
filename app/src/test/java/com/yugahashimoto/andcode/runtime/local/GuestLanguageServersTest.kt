@@ -104,7 +104,8 @@ class GuestLanguageServersTest {
             }
             stub("apk", exit("apk"))
             stub("npm", exit("npm"))
-            stub("curl", "[ ${case.exits["curl"] ?: 0} = 0 ] || exit ${case.exits["curl"] ?: 0}\nprintf archive > \"\$3\"")
+            // Writes nothing: the folder it names is the device's own, and the digest check is stubbed too.
+            stub("curl", "[ ${case.exits["curl"] ?: 0} = 0 ] || exit ${case.exits["curl"] ?: 0}")
             stub("sha256sum", "cat >/dev/null\n${exit("sha256sum")}")
             stub("python3", exit("python3"))
             // Nothing is removed or created for real: the folders named are the device's own.
