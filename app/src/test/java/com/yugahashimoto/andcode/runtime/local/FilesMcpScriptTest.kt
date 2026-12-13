@@ -547,15 +547,17 @@ class FilesMcpScriptTest {
                 "files_apply_patch",
                 "files_structural_replace",
                 "files_rename_symbol",
+                "files_repo_profile",
+                "files_repo_note",
             ),
             names,
         )
         val writers = setOf("files_edit", "files_apply_patch", "files_structural_replace", "files_rename_symbol")
         (0 until tools.length()).forEach {
             val annotations = tools.getJSONObject(it).getJSONObject("annotations")
-            // files_lint and the test runner run project code, and the editors write files, so a client asks
-            // before any of them.
-            val notReadOnly = setOf("files_lint", "files_run_tests", "files_test_results") + writers
+            // files_lint and the test runner run project code, the editors write files and the repository
+            // note is kept for later chats, so a client asks before any of them.
+            val notReadOnly = setOf("files_lint", "files_run_tests", "files_test_results", "files_repo_note") + writers
             assertEquals(names[it] !in notReadOnly, annotations.getBoolean("readOnlyHint"))
             assertEquals(names[it] in writers, annotations.getBoolean("destructiveHint"))
         }

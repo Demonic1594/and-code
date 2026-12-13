@@ -26,9 +26,10 @@ object CodexMcp {
     /**
      * The `and-code-files` tools a side question's fork may call: the read-only ones. MCP tools run
      * outside Codex's sandbox and the fork never asks, so a tool that writes or runs the project's code
-     * (files_lint and any later one) must stay out. The search tools write and at once remove a small
-     * marker file at the project's top, to wait for the search index. FilesMcpScriptTest checks this
-     * list against the tools the script marks read-only.
+     * (files_lint, the editing tools, files_repo_note and any later one) must stay out. What stays in
+     * writes only under the app's own state folder, or a marker file it removes at once: the search
+     * tools' marker at the project's top, and files_repo_profile's profile and symbol cache.
+     * FilesMcpScriptTest checks this list against the tools the script marks read-only.
      */
     val SIDE_QUESTION_FILES_TOOLS: List<String> =
         listOf(
@@ -50,6 +51,7 @@ object CodexMcp {
             "files_git_diff",
             "files_git_history",
             "files_git_blame",
+            "files_repo_profile",
         )
 
     /** The built-in servers Codex gets; adding or removing one of these through `codex mcp` is refused. */
