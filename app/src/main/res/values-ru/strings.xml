@@ -1086,6 +1086,7 @@
     <string name="installer_error_github_cli_failed">Не удалось установить GitHub CLI: %1$s</string>
     <string name="installer_error_glibc_loader_missing">Отсутствует загрузчик glibc Debian: %1$s</string>
     <string name="installer_error_tools_timeout">Истекло время установки инструментов разработки. %1$s</string>
+    <string name="installer_error_language_servers_timeout">Истекло время установки языковых серверов. %1$s</string>
     <string name="installer_error_packages_failed">Не удалось установить пакеты среды. %1$s\n\nПоследние строки журнала:\n%2$s</string>
     <string name="installer_error_environment_missing">Среда Linux не установлена</string>
     <string name="installer_error_antigravity_environment_missing">Среда Linux для Antigravity не установлена</string>

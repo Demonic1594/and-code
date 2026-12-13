@@ -329,7 +329,8 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 `files_call_path`）が使う言語サーバーを、ユーザーの操作でまとめて導入する（`GuestLanguageServers.kt`）。
 初期状態では何も入らない。
 
-- **導入元**: ローカルランタイム画面の「言語サーバー」と、初回セットアップの開発ツールのチェックボックス。
+- **導入元**: ローカルランタイム画面の「言語サーバー」と、初回セットアップの開発ツールのチェックボックス
+  （OpenCode、Claude Code、Codexのいずれかを選んでいるときだけ出る。Antigravityのみでは使えないため）。
   どちらもユーザーが選んだときだけダウンロードする。
 - **入るもの**（OpenCode、Claude Code、Codexが使う共有のAlpineサンドボックス）: Alpineパッケージの `gopls`、
   `rust-analyzer`（ワークスペースを読むのに要る `cargo` と `rust-src` を含む）、`lua-language-server`、

@@ -55,6 +55,7 @@ internal object GuestLanguageServers {
     private const val KOTLIN_JAVA = "/usr/lib/jvm/java-17-openjdk/bin/java"
     private const val KOTLIN_MAIN_CLASS = "org.javacs.kt.MainKt"
     private const val KOTLIN_LAUNCHER = "usr/local/bin/kotlin-language-server"
+    private const val KOTLIN_DOWNLOAD_DIR = "/opt/kotlin-language-server.download"
 
     /**
      * The programs the files server runs: one per language family it knows, and the alternatives
@@ -103,9 +104,14 @@ internal object GuestLanguageServers {
     internal fun npmStep(): String =
         "npm install -g --no-fund --no-audit $PYRIGHT_NPM_PACKAGE $TYPESCRIPT_LANGUAGE_SERVER_NPM_PACKAGE $TYPESCRIPT_NPM_PACKAGE"
 
-    /** kotlin-language-server from its release archive, unpacked only once its digest has been checked. */
+    /**
+     * kotlin-language-server from its release archive, unpacked only once its digest has been
+     * checked. The archive lands in a folder of AndCode's own that is emptied first, so one a
+     * killed install left behind is gone by the next.
+     */
     internal fun kotlinStep(): String =
-        "{ d=\$(mktemp -d) && curl -fsSL -o \"\$d/server.zip\" \"$KOTLIN_URL\" && " +
+        "{ d=$KOTLIN_DOWNLOAD_DIR && rm -rf \"\$d\" && mkdir -p \"\$d\" && " +
+            "curl -fsSL -o \"\$d/server.zip\" \"$KOTLIN_URL\" && " +
             "echo \"$KOTLIN_SHA256  \$d/server.zip\" | sha256sum -c - >/dev/null 2>&1 && " +
             "rm -rf $KOTLIN_HOME && python3 -m zipfile -e \"\$d/server.zip\" $KOTLIN_HOME; " +
             "r=\$?; rm -rf \"\$d\"; exit \$r; }"
@@ -131,7 +137,8 @@ internal object GuestLanguageServers {
      */
     fun anyInstalled(rootfs: File): Boolean =
         (SYSTEM_PROGRAM_DIRS + HOME_PROGRAM_DIRS.map { "root/$it" }).any { directory ->
-            PROGRAMS.any { exists(rootfs, "$directory/$it") }
+            // Most of the home folders are not there at all; one look saves a check per program.
+            File(rootfs, directory).isDirectory && PROGRAMS.any { exists(rootfs, "$directory/$it") }
         }
 
     /** True for a file or a link: npm links its programs, often to a guest path the host cannot resolve. */

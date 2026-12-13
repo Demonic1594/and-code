@@ -1526,6 +1526,7 @@
     <string name="installer_error_github_cli_failed">GitHub CLI ইনস্টল করতে অক্ষম: %1$s</string>
     <string name="installer_error_glibc_loader_missing">Debian glibc লোডার অনুপস্থিত: %1$s</string>
     <string name="installer_error_tools_timeout">ডেভেলপমেন্ট টুল ইনস্টলেশন সময়সীমা অতিক্রম করেছে। %1$s</string>
+    <string name="installer_error_language_servers_timeout">ল্যাঙ্গুয়েজ সার্ভার ইনস্টলেশন সময়সীমা অতিক্রম করেছে। %1$s</string>
     <string name="installer_error_packages_failed">রানটাইম প্যাকেজ ইনস্টল করা যায়নি। %1$s\n\nশেষ লগ লাইন:\n%2$s</string>
     <string name="installer_error_environment_missing">লিনাক্স এনভায়রনমেন্ট ইনস্টল করা নেই</string>
     <string name="installer_error_antigravity_environment_missing">Antigravity লিনাক্স পরিবেশ ইনস্টল করা হয়নি</string>

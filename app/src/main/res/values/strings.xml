@@ -1063,6 +1063,7 @@
     <string name="installer_error_github_cli_failed">Unable to install GitHub CLI: %1$s</string>
     <string name="installer_error_glibc_loader_missing">Debian glibc loader is missing: %1$s</string>
     <string name="installer_error_tools_timeout">Development tool installation timed out. %1$s</string>
+    <string name="installer_error_language_servers_timeout">Language server installation timed out. %1$s</string>
     <string name="installer_error_packages_failed">Unable to install runtime packages. %1$s\n\nLast log lines:\n%2$s</string>
     <string name="installer_error_environment_missing">The Linux environment is not installed</string>
     <string name="installer_error_antigravity_environment_missing">The Antigravity Linux environment is not installed</string>

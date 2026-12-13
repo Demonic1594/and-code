@@ -1049,6 +1049,7 @@
     <string name="installer_error_github_cli_failed">GitHub CLI をインストールできませんでした: %1$s</string>
     <string name="installer_error_glibc_loader_missing">Debian の glibc ローダーがありません: %1$s</string>
     <string name="installer_error_tools_timeout">開発ツールのインストールがタイムアウトしました。%1$s</string>
+    <string name="installer_error_language_servers_timeout">言語サーバーのインストールがタイムアウトしました。%1$s</string>
     <string name="installer_error_packages_failed">環境のパッケージをインストールできませんでした。%1$s\n\nログの最後の行:\n%2$s</string>
     <string name="installer_error_environment_missing">Linux 環境がインストールされていません</string>
     <string name="installer_error_antigravity_environment_missing">Antigravity の Linux 環境がインストールされていません</string>

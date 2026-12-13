@@ -1363,9 +1363,6 @@ fun AndCodeApp(
                                     (localRuntimeLastOperation as? LocalRuntimeOperationResult.Failed)?.operation ==
                                         "development-tools-install",
                                 languageServersInstalled = app.localRuntimeManager.languageServersInstalled(),
-                                languageServersInstallFailed =
-                                    (localRuntimeLastOperation as? LocalRuntimeOperationResult.Failed)?.operation ==
-                                        "language-servers-install",
                                 onStartSetup = { agents, installFullDevelopmentTools, installLanguageServers ->
                                     // Ticking Claude Code or Antigravity next to OpenCode used to install
                                     // neither of them: the two branches below were guarded on OpenCode

@@ -43,7 +43,8 @@ class GuestLanguageServersTest {
                 "apk --cache-dir /var/cache/apk add ${GuestLanguageServers.ALPINE_PACKAGES.joinToString(" ")} && " +
                 "npm install -g --no-fund --no-audit ${GuestLanguageServers.PYRIGHT_NPM_PACKAGE} " +
                 "${GuestLanguageServers.TYPESCRIPT_LANGUAGE_SERVER_NPM_PACKAGE} ${GuestLanguageServers.TYPESCRIPT_NPM_PACKAGE} && " +
-                "{ d=\$(mktemp -d) && curl -fsSL -o \"\$d/server.zip\" \"${GuestLanguageServers.KOTLIN_URL}\" && " +
+                "{ d=/opt/kotlin-language-server.download && rm -rf \"\$d\" && mkdir -p \"\$d\" && " +
+                "curl -fsSL -o \"\$d/server.zip\" \"${GuestLanguageServers.KOTLIN_URL}\" && " +
                 "echo \"${GuestLanguageServers.KOTLIN_SHA256}  \$d/server.zip\" | sha256sum -c - >/dev/null 2>&1 && " +
                 "rm -rf /opt/kotlin-language-server && python3 -m zipfile -e \"\$d/server.zip\" /opt/kotlin-language-server; " +
                 "r=\$?; rm -rf \"\$d\"; exit \$r; }",
@@ -59,9 +60,14 @@ class GuestLanguageServersTest {
     fun `the Kotlin server replaces the one there only after its archive matched the pinned digest`() {
         val step = GuestLanguageServers.kotlinStep()
         assertTrue(step, step.contains("echo \"${GuestLanguageServers.KOTLIN_SHA256}  \$d/server.zip\" | sha256sum -c -"))
+        val cleared = step.indexOf("rm -rf \"\$d\"")
+        val downloaded = step.indexOf("curl -fsSL")
         val checked = step.indexOf("sha256sum -c -")
         val replaced = step.indexOf("rm -rf /opt/kotlin-language-server")
-        assertTrue(step, checked in 0 until replaced)
+        // The folder a killed install left behind goes before anything is downloaded into it.
+        assertTrue(step, cleared in 0 until downloaded)
+        assertTrue(step, downloaded < checked)
+        assertTrue(step, checked < replaced)
         assertTrue(step, replaced < step.indexOf("python3 -m zipfile -e"))
     }
 
@@ -78,12 +84,12 @@ class GuestLanguageServersTest {
         )
 
         listOf(
-            Case(mapOf(), listOf("apk", "npm", "curl", "sha256sum", "rm", "python3", "rm"), succeeds = true),
+            Case(mapOf(), listOf("apk", "npm", "rm", "mkdir", "curl", "sha256sum", "rm", "python3", "rm"), succeeds = true),
             Case(mapOf("apk" to 1), listOf("apk"), succeeds = false),
             Case(mapOf("npm" to 3), listOf("apk", "npm"), succeeds = false),
-            Case(mapOf("curl" to 22), listOf("apk", "npm", "curl", "rm"), succeeds = false),
-            Case(mapOf("sha256sum" to 1), listOf("apk", "npm", "curl", "sha256sum", "rm"), succeeds = false),
-            Case(mapOf("python3" to 2), listOf("apk", "npm", "curl", "sha256sum", "rm", "python3", "rm"), succeeds = false),
+            Case(mapOf("curl" to 22), listOf("apk", "npm", "rm", "mkdir", "curl", "rm"), succeeds = false),
+            Case(mapOf("sha256sum" to 1), listOf("apk", "npm", "rm", "mkdir", "curl", "sha256sum", "rm"), succeeds = false),
+            Case(mapOf("python3" to 2), listOf("apk", "npm", "rm", "mkdir", "curl", "sha256sum", "rm", "python3", "rm"), succeeds = false),
         ).forEach { case ->
             val stubs = folder.newFolder()
             val log = File(stubs, "calls.log")
@@ -101,18 +107,21 @@ class GuestLanguageServersTest {
             stub("curl", "[ ${case.exits["curl"] ?: 0} = 0 ] || exit ${case.exits["curl"] ?: 0}\nprintf archive > \"\$3\"")
             stub("sha256sum", "cat >/dev/null\n${exit("sha256sum")}")
             stub("python3", exit("python3"))
-            // The archive's folder is left alone here: the command must not reach the real one.
+            // Nothing is removed or created for real: the folders named are the device's own.
             stub("rm", "true")
+            stub("mkdir", "true")
 
+            val output = File(stubs, "output.log")
             val process =
                 ProcessBuilder("/bin/sh", "-c", GuestLanguageServers.script("${stubs.path}:/usr/bin:/bin"))
-                    .apply { environment()["TMPDIR"] = stubs.path }
                     .redirectErrorStream(true)
+                    .redirectOutput(ProcessBuilder.Redirect.to(output))
                     .start()
-            val output = process.inputStream.bufferedReader().readText()
-            assertTrue(output, process.waitFor(30, TimeUnit.SECONDS))
-            assertEquals("${case.exits}: $output", case.succeeds, process.exitValue() == 0)
-            assertEquals("${case.exits}: $output", case.calls, if (log.exists()) log.readLines() else emptyList())
+            // Waited for before anything is read: a hung step must not hang the test with it.
+            assertTrue(output.readText(), process.waitFor(30, TimeUnit.SECONDS))
+            val text = output.readText()
+            assertEquals("${case.exits}: $text", case.succeeds, process.exitValue() == 0)
+            assertEquals("${case.exits}: $text", case.calls, if (log.exists()) log.readLines() else emptyList())
         }
     }
 

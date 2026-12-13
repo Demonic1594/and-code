@@ -142,7 +142,6 @@ class LocalRuntimeManager(
                         mutableState.value = LocalRuntimeStatus.Installing(progress, step, agent)
                     }
                 mutableState.value = LocalRuntimeStatus.Stopped(installed.metadata.version, installed.metadata.port)
-                reportLanguageServerInstallOutcome(installed)
                 startInstalled(installed)
             }.onFailure { error ->
                 mutableState.value =
@@ -265,7 +264,6 @@ class LocalRuntimeManager(
                     ) { progress, step, agent ->
                         mutableState.value = LocalRuntimeStatus.Installing(progress, step, agent)
                     }
-                reportLanguageServerInstallOutcome(installed)
                 startInstalled(installed)
             }.onFailure { error ->
                 mutableState.value =
@@ -361,19 +359,19 @@ class LocalRuntimeManager(
         }
 
     /**
-     * Reports how [installAndStart] or [reinstall] left the language servers: a failed install left
+     * How the last rebuild of the sandbox left the language servers, told by
+     * [LocalRuntimeInstaller.install] whichever path started the rebuild. A failed install left
      * a runtime that works, so it is shown as that failed operation rather than as a broken
-     * runtime, and a later install replaces the earlier report whichever way it went.
+     * runtime, and a later rebuild replaces the earlier report whichever way it went.
      */
-    private fun reportLanguageServerInstallOutcome(installed: LocalRuntimeInstaller.InstalledRuntime) {
-        val failure = installed.languageServersInstallError
+    fun reportLanguageServersInstall(error: Throwable?) {
         val reported = (mutableLastOperation.value as? LocalRuntimeOperationResult.Failed)?.operation == LANGUAGE_SERVERS_INSTALL
-        if (failure == null && !reported) return
+        if (error == null && !reported) return
         mutableLastOperation.value =
-            failure?.let { message ->
+            error?.let {
                 LocalRuntimeOperationResult.Failed(
                     operation = LANGUAGE_SERVERS_INSTALL,
-                    message = message,
+                    message = messages.describe(it) ?: messages.installFailed,
                 )
             }
     }

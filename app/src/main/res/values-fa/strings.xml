@@ -1620,6 +1620,7 @@
     <string name="installer_error_github_cli_failed">نصب GitHub CLI ممکن نشد: %1$s</string>
     <string name="installer_error_glibc_loader_missing">بارگذار glibc دبیان وجود ندارد: %1$s</string>
     <string name="installer_error_tools_timeout">مهلت نصب ابزارهای توسعه به پایان رسید. %1$s</string>
+    <string name="installer_error_language_servers_timeout">مهلت نصب سرورهای زبان به پایان رسید. %1$s</string>
     <string name="installer_error_packages_failed">نصب بسته‌های زمان اجرا ممکن نشد. %1$s\n\nآخرین خطوط گزارش:\n%2$s</string>
     <string name="installer_error_environment_missing">محیط لینوکس نصب نیست</string>
     <string name="installer_error_antigravity_environment_missing">محیط لینوکس Antigravity نصب نیست</string>

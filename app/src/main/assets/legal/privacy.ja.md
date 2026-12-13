@@ -108,7 +108,7 @@ AndCodeに接続するAIサービス、MCPサーバー、GitHub、または任�
   `curl`が、アプリに固定されたバージョンの`microsoft/tgrep`のリリースをGitHub（`github.com`とそのリダイレクト先の
   ダウンロード用ホスト）からダウンロードし、アプリに固定されたSHA-256ダイジェストと照合します。
 - **言語サーバー**（ファイルサーバーのコードナビゲーションを支えるもの。**設定 → ローカルランタイム**または初回セットアップで
-  インストールを選んだ場合）: 端末内サンドボックス内の`apk`が、`gopls`、`rust-analyzer`、`cargo`、`lua-language-server`、`clangd`、
+  インストールを選んだ場合、および導入済みのランタイムのサンドボックスを再構築した場合）: 端末内サンドボックス内の`apk`が、`gopls`、`rust-analyzer`、`cargo`、`lua-language-server`、`clangd`、
   `npm`、JavaランタイムをAlpineパッケージリポジトリ（`dl-cdn.alpinelinux.org`）からダウンロードします。`npm`が、アプリに固定された
   バージョンの`pyright`、`typescript-language-server`、`typescript`をnpmレジストリ（`registry.npmjs.org`）からダウンロードします。
   `curl`が、アプリに固定されたバージョンの`fwcd/kotlin-language-server`のリリースをGitHub（`github.com`とそのリダイレクト先の
@@ -123,6 +123,7 @@ AndCodeに接続するAIサービス、MCPサーバー、GitHub、または任�
 これらのリクエストは、AndCodeが運用するサーバーには一切送られません。
 
 実行されるタイミング: 該当するエージェントをインストールまたは更新するとき、言語サーバーをインストールするとき、
+または導入済みのサンドボックスを再構築するとき、
 および初めて開発サーバーを共有するとき
 （`cloudflared`。以降は更新されません）です。OpenCodeについては、これに加えて
 **設定 → エージェント → OpenCode**を開いたとき（およびその画面を開いている間にランタイムのインストール・起動・更新・ロールバックが完了するたび。確認がすでに実行中の場合を除く）、更新確認をタップしたとき、およびアプリが古いローカルランタイムを自動的に再起動する際

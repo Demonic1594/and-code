@@ -338,8 +338,9 @@ of it:
   `curl` inside the on-device sandbox downloads the release of `microsoft/tgrep` pinned in the app
   from GitHub (`github.com` and the download host it redirects to) and checks it against the
   SHA-256 digest pinned in the app.
-- **Language servers** (behind the files server's code navigation, installed when you choose them in
-  **Settings → Local runtime** or in the first-run guide): `apk` inside the on-device sandbox
+- **Language servers** (behind the files server's code navigation; downloaded when you choose them in
+  **Settings → Local runtime** or the first-run guide, and again whenever the sandbox is rebuilt for
+  a runtime that has them): `apk` inside the on-device sandbox
   downloads `gopls`, `rust-analyzer`, `cargo`, `lua-language-server`, `clangd`, `npm` and the Java
   runtime from the Alpine package repositories (`dl-cdn.alpinelinux.org`); `npm` downloads the
   versions of `pyright`, `typescript-language-server` and `typescript` pinned in the app from the npm
@@ -360,8 +361,8 @@ may have connected in **Settings → GitHub** is not attached. As with any HTTPS
 destination's operator sees your IP address, the time of the request, and which release was
 requested. None of these requests go to a server AndCode operates.
 
-When: when you install or update the agent in question, when you install the language servers,
-and the first time you share a dev server (for `cloudflared`, which is not updated after that),
+When: when you install or update the agent in question, when you install the language servers or
+rebuild a sandbox that has them, and the first time you share a dev server (for `cloudflared`, which is not updated after that),
 plus — for OpenCode — when you open
 **Settings → Agents → OpenCode** (and again each time a runtime install, start, update or rollback
 finishes while that screen is open, unless a check is already running) or tap its update check,

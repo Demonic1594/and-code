@@ -1070,6 +1070,7 @@
     <string name="installer_error_github_cli_failed">Não foi possível instalar o GitHub CLI: %1$s</string>
     <string name="installer_error_glibc_loader_missing">O carregador glibc do Debian está ausente: %1$s</string>
     <string name="installer_error_tools_timeout">A instalação das ferramentas de desenvolvimento excedeu o tempo limite. %1$s</string>
+    <string name="installer_error_language_servers_timeout">A instalação dos servidores de linguagem excedeu o tempo limite. %1$s</string>
     <string name="installer_error_packages_failed">Não foi possível instalar os pacotes do ambiente. %1$s\n\nÚltimas linhas do log:\n%2$s</string>
     <string name="installer_error_environment_missing">O ambiente Linux não está instalado</string>
     <string name="installer_error_antigravity_environment_missing">O ambiente Linux do Antigravity não está instalado</string>

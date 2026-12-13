@@ -1037,6 +1037,7 @@
     <string name="installer_error_github_cli_failed">无法安装 GitHub CLI：%1$s</string>
     <string name="installer_error_glibc_loader_missing">缺少 Debian 的 glibc 加载器：%1$s</string>
     <string name="installer_error_tools_timeout">开发工具安装超时。%1$s</string>
+    <string name="installer_error_language_servers_timeout">语言服务器安装超时。%1$s</string>
     <string name="installer_error_packages_failed">无法安装环境的软件包。%1$s\n\n日志最后几行：\n%2$s</string>
     <string name="installer_error_environment_missing">尚未安装 Linux 环境</string>
     <string name="installer_error_antigravity_environment_missing">尚未安装 Antigravity 的 Linux 环境</string>

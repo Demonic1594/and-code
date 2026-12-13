@@ -42,6 +42,14 @@ class LocalRuntimeInstaller(
      */
     private val text: Context get() = AppLanguage.current(context)
 
+    /**
+     * Told how a rebuild left the language servers ([GuestLanguageServers]): the error that stopped
+     * them, or null once they are in place. The app sets it once the runtime manager exists, which
+     * is after this installer: a rebuild is started by that manager and by each agent's own
+     * controller alike, and all of them report the same way through here.
+     */
+    var onLanguageServersInstalled: (Throwable?) -> Unit = {}
+
     private val json: Json =
         Json {
             ignoreUnknownKeys = true
@@ -57,11 +65,6 @@ class LocalRuntimeInstaller(
         val openCode: File?,
         /** Debian Bookworm rootfs for the glibc-linked official Antigravity binary. */
         val antigravityRootfs: File? = null,
-        /**
-         * Why the language servers did not arrive when the install was asked for them. The runtime
-         * is complete without them, so this is reported beside it instead of failing the install.
-         */
-        val languageServersInstallError: String? = null,
     )
 
     /**
@@ -246,13 +249,13 @@ class LocalRuntimeInstaller(
                 )
                 // Kept apart from the rest on purpose: the servers are an extra the user asked for,
                 // and a download that fails here must not cost them the runtime that follows it.
-                // What happened is in the metadata and in what the result reports, for the caller to show.
-                val languageServersInstallError =
+                // The outcome is in the metadata, and reaches the screens through
+                // [onLanguageServersInstalled] once the environment is in place.
+                val languageServersInstallError: Throwable? =
                     if (includeLanguageServers) {
                         runCatching { installLanguageServersInto(rootfs, commandSuite, onShared) }
                             .onFailure { if (it is CancellationException) throw it }
                             .exceptionOrNull()
-                            ?.let { it.message ?: it.toString() }
                     } else {
                         null
                     }
@@ -316,6 +319,7 @@ class LocalRuntimeInstaller(
                         },
                     )
                 }
+                if (includeLanguageServers) onLanguageServersInstalled(languageServersInstallError)
                 onShared(1f, text.getString(R.string.install_step_done))
                 InstalledRuntime(
                     metadata,
@@ -323,7 +327,6 @@ class LocalRuntimeInstaller(
                     File(active, "rootfs"),
                     openCodeBinary?.let { File(active, "rootfs/usr/local/bin/opencode") },
                     File(active, "antigravity-rootfs").takeIf { LocalAgent.ANTIGRAVITY in requestedAgents && it.isDirectory },
-                    languageServersInstallError = languageServersInstallError,
                 )
             } catch (error: Throwable) {
                 GuestFiles.deleteTree(staging)
@@ -559,7 +562,7 @@ class LocalRuntimeInstaller(
         val process = startGuestScript(rootfs, suite, GuestLanguageServers.script(), installLog)
         if (!process.waitFor(GuestLanguageServers.TIMEOUT_MINUTES, java.util.concurrent.TimeUnit.MINUTES)) {
             endTimedOutInstall(process)
-            throw InstallerErrors.Environment.toolsTimedOut()
+            throw InstallerErrors.Environment.languageServersTimedOut()
         }
         if (process.exitValue() != 0) throw InstallerErrors.Environment.packagesFailed(readTail(installLog, 4000))
         GuestLanguageServers.installKotlinLauncher(rootfs)

@@ -1118,6 +1118,7 @@
     <string name="installer_error_github_cli_failed">تعذّر تثبيت GitHub CLI: %1$s</string>
     <string name="installer_error_glibc_loader_missing">مُحمِّل glibc الخاص بـ Debian مفقود: %1$s</string>
     <string name="installer_error_tools_timeout">انتهت مهلة تثبيت أدوات التطوير. %1$s</string>
+    <string name="installer_error_language_servers_timeout">انتهت مهلة تثبيت خوادم اللغة. %1$s</string>
     <string name="installer_error_packages_failed">تعذّر تثبيت حزم البيئة. %1$s\n\nآخر أسطر السجل:\n%2$s</string>
     <string name="installer_error_environment_missing">بيئة Linux غير مثبتة</string>
     <string name="installer_error_antigravity_environment_missing">بيئة Linux الخاصة بـ Antigravity غير مثبتة</string>
