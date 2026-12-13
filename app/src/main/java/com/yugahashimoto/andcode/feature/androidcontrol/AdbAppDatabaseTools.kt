@@ -176,7 +176,7 @@ internal class AdbAppDatabaseTools(
     }
 
     companion object {
-        const val DATABASES_DIR = "${AndroidControlBridge.BRIDGE_RELATIVE_PATH}/databases"
+        const val DATABASES_DIR = "${AndroidControlBridge.WORKSPACE_RELATIVE_PATH}/databases"
         private const val RUN_AS_OK = "ANDCODE_RUN_AS_OK"
         private const val SEARCH_DIRS = "databases files no_backup"
         private const val COPY_TIMEOUT_SECONDS = 120L

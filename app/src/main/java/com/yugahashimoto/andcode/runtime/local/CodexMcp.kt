@@ -70,9 +70,10 @@ object CodexMcp {
      * not marked read-only, so Codex asks before them, and a side question cannot call them:
      * [SIDE_QUESTION_FILES_TOOLS]), `and-code-chat`, whose one tool lets the agent message the user
      * mid-turn, `and-code-run`, which reaches the app's kept processes through the run bridge under
-     * /workspace (Codex runs with full access inside PRoot, so it can write there; only run_list and
-     * run_logs are marked read-only, and a side question gets none of its tools), `and-code-sessions`,
-     * through which an agent reaches the user's other chats behind the app's approvals, and
+     * /root/.local/share/and-code (Codex runs with full access inside PRoot, so it can write there; only
+     * run_list and run_logs are marked read-only, and a side question gets none of its tools),
+     * `and-code-sessions`, through which an agent reaches the user's other chats behind the app's
+     * approvals, and
      * `and-code-watch`, which reaches the app through the shared `/workspace` bridge. Codex starts each
      * per thread in the thread's own directory, so relative paths resolve against the chat's project.
      * Each goes through the same lazy starter as for the other agents, so Python starts only on the

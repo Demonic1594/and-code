@@ -9,19 +9,21 @@ Exposes opt-in Android device control tools to agents running inside the embedde
   deep-link launch with a crash check, per-app crash/log reader, instrumentation tests, debug-app data reset,
   uiautomator UI dump, app memory/frame stats and start time, read-only queries of a debug app's SQLite databases)
 
-Every call is routed through `/workspace/.and-code/android-bridge`. The AndCode host app enforces
+Every call is routed through `/root/.local/share/and-code/android-bridge`. The AndCode host app enforces
 the user-only `androidDeviceControlEnabled` master toggle (default OFF) before executing anything.
 """
 
 import json
-import os
 import re
-import sys
 import time
-import uuid
+import sys
 from pathlib import Path
 
-BRIDGE_ROOT = Path("/workspace/.and-code/android-bridge")
+# The shared bridge module is installed next to this script; -I leaves the script's folder off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import andcode_bridge  # noqa: E402
+
+BRIDGE_ROOT = andcode_bridge.bridge_dir("android")
 PENDING_DIR = BRIDGE_ROOT / "pending"
 RESPONSES_DIR = BRIDGE_ROOT / "responses"
 
@@ -32,39 +34,13 @@ RESPONSE_TIMEOUT_S = 90
 POLL_INTERVAL_S = 0.3
 
 
-class BridgeError(RuntimeError):
-    pass
-
-
-def _write_atomic(file: Path, payload: dict) -> None:
-    file.parent.mkdir(parents=True, exist_ok=True)
-    tmp = file.with_name(file.name + ".tmp")
-    tmp.write_text(json.dumps(payload), encoding="utf-8")
-    os.replace(tmp, file)
+BridgeError = andcode_bridge.BridgeError
 
 
 def _call(op: str, args: dict, timeout_s: float = RESPONSE_TIMEOUT_S) -> str:
     """Writes a request for the AndCode app and waits for its reply."""
-    PENDING_DIR.mkdir(parents=True, exist_ok=True)
-    request_id = uuid.uuid4().hex
-    _write_atomic(
-        PENDING_DIR / f"{request_id}.json",
-        {"op": op, "args": args or {}, "createdAtMs": int(time.time() * 1000)},
-    )
-    response_file = RESPONSES_DIR / f"{request_id}.json"
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if response_file.is_file():
-            payload = json.loads(response_file.read_text(encoding="utf-8"))
-            try:
-                response_file.unlink()
-            except OSError:
-                pass
-            if payload.get("ok"):
-                return json.dumps(payload.get("data"), ensure_ascii=False, indent=2)
-            raise BridgeError(payload.get("error") or "the app rejected the request")
-        time.sleep(POLL_INTERVAL_S)
-    raise BridgeError(f"no reply from the AndCode app within {int(timeout_s)} s")
+    data = andcode_bridge.request(PENDING_DIR, RESPONSES_DIR, op, args, timeout_s, POLL_INTERVAL_S)
+    return json.dumps(data, ensure_ascii=False, indent=2)
 
 
 def _tool(
@@ -483,7 +459,8 @@ DB_MAX_ROWS = 500
 DB_MAX_CELL_CHARS = 500
 DB_MAX_OUTPUT_CHARS = 20_000
 DB_MAX_TABLES = 60
-DB_SNAPSHOT_ROOT = BRIDGE_ROOT / "databases"
+# The app copies databases into the workspace (AdbAppDatabaseTools.DATABASES_DIR), not the private bridge.
+DB_SNAPSHOT_ROOT = Path("/workspace/.and-code/android-bridge/databases")
 
 
 def _db_open(path: Path):
@@ -660,6 +637,7 @@ def main() -> None:
             respond({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
         elif method == "tools/call":
             params = msg.get("params", {})
+            andcode_bridge.note_call(params)
             name = params.get("name")
             args = params.get("arguments", {}) or {}
             handler = HANDLERS.get(name)

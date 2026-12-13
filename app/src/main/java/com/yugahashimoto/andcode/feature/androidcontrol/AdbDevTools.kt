@@ -268,9 +268,9 @@ internal class AdbDevTools(
     }
 
     companion object {
-        const val TMP_DIR = "${AndroidControlBridge.BRIDGE_RELATIVE_PATH}/tmp"
-        const val TESTS_DIR = "${AndroidControlBridge.BRIDGE_RELATIVE_PATH}/tests"
-        const val SCREENSHOTS_DIR = "${AndroidControlBridge.BRIDGE_RELATIVE_PATH}/screenshots"
+        const val TMP_DIR = "${AndroidControlBridge.WORKSPACE_RELATIVE_PATH}/tmp"
+        const val TESTS_DIR = "${AndroidControlBridge.WORKSPACE_RELATIVE_PATH}/tests"
+        const val SCREENSHOTS_DIR = "${AndroidControlBridge.WORKSPACE_RELATIVE_PATH}/screenshots"
         const val MAX_TEST_TIMEOUT_SECONDS = 900
         const val MAX_URI_LENGTH = 2_048
 

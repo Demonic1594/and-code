@@ -191,14 +191,16 @@ class MergedBridgeToolsScriptTest {
         vararg requests: String,
     ): List<JSONObject> {
         val bridges = folder.newFolder()
+        val copies = folder.newFolder()
+        // The bridge folders come from the shared module beside the script; its copy puts them in [bridges].
+        val module = scripts.resolve("andcode_bridge.py").readText()
+        val movedModule = module.replace("ROOT = Path(\"/root/.local/share/and-code\")", "ROOT = Path(\"${bridges.absolutePath}\")")
+        check(movedModule != module) { "no bridge root found in andcode_bridge.py" }
+        File(copies, "andcode_bridge.py").writeText(movedModule)
         val source = scripts.resolve(name).readText()
-        val moved =
-            Regex("""Path\("/workspace/\.and-code/([a-z]+-bridge)"\)""").replace(source) {
-                "Path(\"${bridges.absolutePath}/${it.groupValues[1]}\")"
-            }
-        // Only the browser has no file bridge; any other script left pointing at /workspace would write there.
-        check(moved != source || name == "andcode-browser-mcp.py") { "no bridge folder found in $name" }
-        val copy = File(folder.newFolder(), name).apply { writeText(moved) }
+        // Only the browser has no file bridge; any other script must reach the app through the module.
+        check(name == "andcode-browser-mcp.py" || source.contains("andcode_bridge.bridge_dir(")) { "no bridge folder found in $name" }
+        val copy = File(copies, name).apply { writeText(source) }
         val input = folder.newFile().apply { writeText(requests.joinToString("\n", postfix = "\n")) }
         val process = ProcessBuilder("python3", "-I", "-B", copy.absolutePath).redirectInput(input).start()
         val app =

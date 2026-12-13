@@ -229,6 +229,7 @@ class AndroidControlBridgeTest {
         val executor = FakeExecutor()
         val bridge =
             AndroidControlBridge(
+                rootfsDir = folder.root,
                 workspaceDir = folder.root,
                 isEnabled = { false },
                 executor = executor,
@@ -246,7 +247,14 @@ class AndroidControlBridgeTest {
     @Test
     fun `capabilities status reports the agent display, off by default`() {
         val executor = FakeExecutor()
-        val bridge = AndroidControlBridge(workspaceDir = folder.root, isEnabled = { true }, executor = executor, clock = { 2_000L })
+        val bridge =
+            AndroidControlBridge(
+                rootfsDir = folder.root,
+                workspaceDir = folder.root,
+                isEnabled = { true },
+                executor = executor,
+                clock = { 2_000L },
+            )
 
         val off = callBridge(bridge, "capabilitiesStatus").getJSONObject("data").getJSONObject("agentDisplay")
         assertFalse(off.getBoolean("enabled"))
@@ -272,6 +280,7 @@ class AndroidControlBridgeTest {
         val executor = FakeExecutor()
         val bridge =
             AndroidControlBridge(
+                rootfsDir = folder.root,
                 workspaceDir = folder.root,
                 isEnabled = { true },
                 executor = executor,
@@ -339,6 +348,7 @@ class AndroidControlBridgeTest {
         val executor = FakeExecutor()
         val bridge =
             AndroidControlBridge(
+                rootfsDir = folder.root,
                 workspaceDir = folder.root,
                 isEnabled = { true },
                 executor = executor,
@@ -355,6 +365,7 @@ class AndroidControlBridgeTest {
         val executor = FakeExecutor()
         val bridge =
             AndroidControlBridge(
+                rootfsDir = folder.root,
                 workspaceDir = folder.root,
                 isEnabled = { true },
                 executor = executor,
@@ -387,6 +398,7 @@ class AndroidControlBridgeTest {
         val victim = File(outsideDir, "important.json").apply { writeText("""{"op":"deviceInfo"}""") }
         val bridge =
             AndroidControlBridge(
+                rootfsDir = folder.root,
                 workspaceDir = folder.root,
                 isEnabled = { false },
                 executor = FakeExecutor(),

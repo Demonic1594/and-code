@@ -80,7 +80,7 @@ internal class AdbToolRunner(
     }
 
     companion object {
-        const val TMP_DIR = "${AndroidControlBridge.BRIDGE_RELATIVE_PATH}/tmp"
+        const val TMP_DIR = "${AndroidControlBridge.WORKSPACE_RELATIVE_PATH}/tmp"
         const val SPLIT = "ANDCODE_SPLIT"
         const val TIMEOUT_EXIT_CODE = 124
         const val CHECK_TIMEOUT_SECONDS = 30L
