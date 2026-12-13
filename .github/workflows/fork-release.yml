@@ -55,7 +55,6 @@ jobs:
       - name: Run the unit tests
         run: ./gradlew :app:testGithubDebugUnitTest
       - name: Build the signed release APK
-        id: signed
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           AND_CODE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
