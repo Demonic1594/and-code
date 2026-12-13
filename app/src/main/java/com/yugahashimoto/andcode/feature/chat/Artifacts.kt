@@ -74,38 +74,72 @@ internal fun writtenFilePaths(
     input: JsonElement?,
 ): List<String> {
     val name = toolName.lowercase()
+    val args = input as? JsonObject
     return when {
         name.isBuiltInTool("files_edit") ->
-            ((input as? JsonObject)?.get("edits") as? JsonArray)
-                ?.mapNotNull { edit -> (edit as? JsonObject)?.get("path").stringOrNull() }
-                ?.distinct()
-                .orEmpty()
+            if (args.isDryRun()) {
+                emptyList()
+            } else {
+                (args?.get("edits") as? JsonArray)
+                    ?.mapNotNull { edit -> (edit as? JsonObject)?.get("path").stringOrNull() }
+                    ?.distinct()
+                    .orEmpty()
+            }
         name.isBuiltInTool("files_apply_patch") ->
-            (input as? JsonObject)?.get("patch").stringOrNull()?.let(::unifiedDiffFilePaths).orEmpty()
+            if (args.isDryRun()) {
+                emptyList()
+            } else {
+                val base = args?.get("path").stringOrNull()?.trimEnd('/')?.takeIf { it.isNotEmpty() && it != "." }
+                args?.get("patch").stringOrNull()?.let(::unifiedDiffFilePaths).orEmpty()
+                    .map { path -> if (base == null || path.startsWith("/")) path else "$base/$path" }
+            }
         name in WRITING_TOOLS -> toolFilePaths(input)
         else -> emptyList()
     }
 }
 
-private fun String.isBuiltInTool(tool: String): Boolean = this == tool || endsWith("_$tool")
+// AndCode's own file tools, as OpenCode (`and-code-files_files_edit`) and Claude Code
+// (`mcp__and-code-files__files_edit`) name them, or bare.
+private fun String.isBuiltInTool(tool: String): Boolean =
+    this == tool || this == "and-code-files_$tool" || this == "mcp__and-code-files__$tool"
 
-// Each file a unified diff writes, or deletes when it writes /dev/null, with `a/` and `b/` dropped.
-// A file header is a `--- ` line directly followed by a `+++ ` line, so hunk lines are never read
-// as one.
+// A preview (`dry_run`) writes nothing.
+private fun JsonObject?.isDryRun(): Boolean = this?.get("dry_run").let { it is JsonPrimitive && it.contentOrNull?.lowercase() == "true" }
+
+// Each file a unified diff writes, or deletes when it writes /dev/null. A file header is a `--- `
+// line directly followed by a `+++ ` line outside a hunk, so a hunk's own lines are never read as
+// one; `a/` and `b/` are dropped only when every header carries them, as git writes them.
 private fun unifiedDiffFilePaths(patch: String): List<String> {
-    val paths = linkedSetOf<String>()
-    patch.lines().zipWithNext().forEach { (old, new) ->
-        if (!old.startsWith("--- ") || !new.startsWith("+++ ")) return@forEach
-        val removed = old.diffHeaderPath()
-        val written = new.diffHeaderPath()
-        (if (written == "/dev/null") removed else written)
-            .takeIf { it != "/dev/null" }
-            ?.removePrefix("a/")
-            ?.removePrefix("b/")
-            ?.takeIf { it.isNotEmpty() }
-            ?.let(paths::add)
+    val pairs = mutableListOf<Pair<String, String>>()
+    var inHunk = false
+    val lines = patch.lines()
+    var index = 0
+    while (index < lines.size) {
+        val line = lines[index]
+        when {
+            line.startsWith("diff ") -> inHunk = false
+            line.startsWith("@@") -> inHunk = true
+            !inHunk && line.startsWith("--- ") && lines.getOrNull(index + 1)?.startsWith("+++ ") == true -> {
+                pairs += line.diffHeaderPath() to lines[index + 1].diffHeaderPath()
+                index++
+            }
+            inHunk && line.startsWith("--- ") && lines.getOrNull(index + 1)?.startsWith("+++ ") == true &&
+                lines.getOrNull(index + 2)?.startsWith("@@") == true -> {
+                // The next file's header right after a hunk, with no `diff` line between.
+                pairs += line.diffHeaderPath() to lines[index + 1].diffHeaderPath()
+                index++
+                inHunk = false
+            }
+        }
+        index++
     }
-    return paths.toList()
+    val names = pairs.flatMap { listOf(it.first, it.second) }.filter { it != "/dev/null" }
+    val prefixed = names.isNotEmpty() && names.all { it.startsWith("a/") || it.startsWith("b/") }
+    return pairs
+        .mapNotNull { (old, new) -> if (new == "/dev/null") old.takeIf { it != "/dev/null" } else new }
+        .map { if (prefixed) it.substring(2) else it }
+        .filter { it.isNotEmpty() }
+        .distinct()
 }
 
 private fun String.diffHeaderPath(): String = substring(4).substringBefore('\t').trim()

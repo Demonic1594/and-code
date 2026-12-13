@@ -4,6 +4,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodePart
 import com.yugahashimoto.andcode.core.isLocalServerUrl
 import com.yugahashimoto.andcode.core.localServerUrls
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -319,12 +320,37 @@ class ClaudeArtifactsTest {
                 "-x",
                 "+y",
             ).joinToString("\n")
-        val input = kotlinx.serialization.json.JsonObject(mapOf("patch" to JsonPrimitive(patch), "path" to JsonPrimitive("/repo")))
+        val input = JsonObject(mapOf("patch" to JsonPrimitive(patch), "path" to JsonPrimitive("/repo")))
 
         assertEquals(
-            listOf("src/Old.kt", "src/New.kt", "README.md"),
+            listOf("/repo/src/Old.kt", "/repo/src/New.kt", "/repo/README.md"),
             writtenFilePaths("mcp__and-code-files__files_apply_patch", input),
         )
+    }
+
+    @Test
+    fun `a patch without git's a and b prefixes keeps its real a and b folders`() {
+        val patch =
+            listOf("--- a/x.kt", "+++ a/x.kt", "@@ -1 +1 @@", "-1", "+2", "--- docs/y.md", "+++ docs/y.md", "@@ -1 +1 @@", "-1", "+2")
+        val input = JsonObject(mapOf("patch" to JsonPrimitive(patch.joinToString("\n"))))
+
+        assertEquals(listOf("a/x.kt", "docs/y.md"), writtenFilePaths("files_apply_patch", input))
+    }
+
+    @Test
+    fun `a dry run of the built-in edit tools writes nothing`() {
+        val edit = Json.parseToJsonElement("""{"dry_run":true,"edits":[{"path":"a.kt","old_text":"a","new_text":"b"}]}""")
+        val patch = JsonObject(mapOf("dry_run" to JsonPrimitive("true"), "patch" to JsonPrimitive("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-1\n+2")))
+
+        assertTrue(writtenFilePaths("and-code-files_files_edit", edit).isEmpty())
+        assertTrue(writtenFilePaths("files_apply_patch", patch).isEmpty())
+    }
+
+    @Test
+    fun `another server's tool of the same name is not taken for AndCode's`() {
+        val input = Json.parseToJsonElement("""{"edits":[{"path":"a.kt","old_text":"a","new_text":"b"}]}""")
+
+        assertTrue(writtenFilePaths("other-server_files_edit", input).isEmpty())
     }
 
     @Test
