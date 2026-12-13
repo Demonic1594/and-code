@@ -63,5 +63,20 @@ class DebianToolsSelectionTest {
         assertEquals(setOf(LocalAgent.OPEN_CODE), options.agents)
         assertFalse(options.installFullDevelopmentTools)
         assertFalse(options.installFullDebianDevelopmentTools)
+        assertFalse(options.installLanguageServers)
+    }
+
+    @Test
+    fun `reinstall keeps the language servers it had, and adds none to a runtime without them`() {
+        val without = reinstallInstallOptions(metadata(alpineFull = false, debianFull = false))
+        assertFalse(without.installLanguageServers)
+
+        val with =
+            reinstallInstallOptions(
+                metadata(alpineFull = false, debianFull = false).copy(languageServersInstalled = true),
+            )
+        assertTrue(with.installLanguageServers)
+        // They are no part of the toolchain: one without the other survives a reinstall too.
+        assertFalse(with.installFullDevelopmentTools)
     }
 }

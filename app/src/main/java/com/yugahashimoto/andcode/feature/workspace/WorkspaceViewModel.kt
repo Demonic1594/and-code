@@ -351,13 +351,17 @@ class WorkspaceViewModel(
     fun setupLocalRuntime(
         agents: Set<LocalAgent> = setOf(LocalAgent.OPEN_CODE),
         installFullDevelopmentTools: Boolean = false,
-    ) = localRuntimeController.installAndStart(agents, installFullDevelopmentTools)
+        installLanguageServers: Boolean = false,
+    ) = localRuntimeController.installAndStart(agents, installFullDevelopmentTools, installLanguageServers)
 
     fun restartLocalRuntime() = localRuntimeController.restart()
 
     fun reinstallLocalRuntime() = localRuntimeController.reinstall()
 
-    fun installClaudeCode(installFullDevelopmentTools: Boolean = false) = claudeCode?.install(installFullDevelopmentTools) ?: Unit
+    fun installClaudeCode(
+        installFullDevelopmentTools: Boolean = false,
+        installLanguageServers: Boolean = false,
+    ) = claudeCode?.install(installFullDevelopmentTools, installLanguageServers) ?: Unit
 
     fun updateClaudeCode() = claudeCode?.update() ?: Unit
 

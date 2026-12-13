@@ -35,6 +35,8 @@ data class LocalRuntimeMetadata(
     /** Legacy runtimes installed the complete Alpine toolchain, but not its Debian equivalent. */
     @SerialName("fullDevelopmentToolsInstalled") val fullDevelopmentToolsInstalled: Boolean = true,
     @SerialName("fullDebianDevelopmentToolsInstalled") val fullDebianDevelopmentToolsInstalled: Boolean = false,
+    /** Whether the Alpine sandbox was given the language servers (see [GuestLanguageServers]). */
+    @SerialName("languageServersInstalled") val languageServersInstalled: Boolean = false,
 ) {
     fun has(agent: LocalAgent): Boolean = agent.id in components
 
@@ -123,6 +125,7 @@ class LocalRuntimeManager(
     suspend fun installAndStart(
         agents: Set<LocalAgent> = setOf(LocalAgent.OPEN_CODE),
         installFullDevelopmentTools: Boolean = false,
+        installLanguageServers: Boolean = false,
     ): Result<LocalRuntimeStatus.Ready> =
         operationMutex.withLock {
             val configuredInstaller =
@@ -131,10 +134,15 @@ class LocalRuntimeManager(
             runCatching {
                 beforeGuestChange()
                 val installed =
-                    configuredInstaller.install(agents, installFullDevelopmentTools) { progress, step, agent ->
+                    configuredInstaller.install(
+                        agents,
+                        installFullDevelopmentTools,
+                        installLanguageServers = installLanguageServers,
+                    ) { progress, step, agent ->
                         mutableState.value = LocalRuntimeStatus.Installing(progress, step, agent)
                     }
                 mutableState.value = LocalRuntimeStatus.Stopped(installed.metadata.version, installed.metadata.port)
+                reportLanguageServerInstallOutcome(installed)
                 startInstalled(installed)
             }.onFailure { error ->
                 mutableState.value =
@@ -253,9 +261,11 @@ class LocalRuntimeManager(
                         agents = options.agents,
                         installFullDevelopmentTools = options.installFullDevelopmentTools,
                         installFullDebianDevelopmentTools = options.installFullDebianDevelopmentTools,
+                        installLanguageServers = options.installLanguageServers,
                     ) { progress, step, agent ->
                         mutableState.value = LocalRuntimeStatus.Installing(progress, step, agent)
                     }
+                reportLanguageServerInstallOutcome(installed)
                 startInstalled(installed)
             }.onFailure { error ->
                 mutableState.value =
@@ -268,21 +278,50 @@ class LocalRuntimeManager(
     // UI readers must not wait on the installer's write lock during a long package download.
     fun fullDevelopmentToolsInstalled(): Boolean = readMetadata()?.hasFullDevelopmentTools() == true
 
+    fun languageServersInstalled(): Boolean = readMetadata()?.languageServersInstalled == true
+
+    /** Whether the Settings switch has a server to run: the ones AndCode installed, or any the user did. */
+    fun languageServersAvailable(): Boolean = languageServersInstalled() || installer?.anyLanguageServerInstalled() == true
+
     fun runtimeEnvironmentInstalled(): Boolean = readMetadata() != null && File(runtimeDirectory, "environment/rootfs").isDirectory
 
     suspend fun installFullDevelopmentTools(): Result<Unit> =
+        installAddon(
+            operation = "development-tools-install",
+            alreadyInstalled = { it.hasFullDevelopmentTools() },
+            install = { installer, onProgress -> installer.installFullDevelopmentTools(onProgress) },
+        )
+
+    suspend fun installLanguageServers(): Result<Unit> =
+        installAddon(
+            operation = LANGUAGE_SERVERS_INSTALL,
+            alreadyInstalled = { it.languageServersInstalled },
+            install = { installer, onProgress -> installer.installLanguageServers(onProgress) },
+        )
+
+    /**
+     * Adds an optional component to the installed runtime without rebuilding it. The server is
+     * stopped for the install and started again after it, and a failed download must not turn an
+     * otherwise usable runtime into a broken one: the state it had before is restored, and the
+     * attempt is reported as the failed [operation].
+     */
+    private suspend fun installAddon(
+        operation: String,
+        alreadyInstalled: (LocalRuntimeMetadata) -> Boolean,
+        install: suspend (LocalRuntimeInstaller, onProgress: (Float?, String, LocalAgent?) -> Unit) -> LocalRuntimeMetadata,
+    ): Result<Unit> =
         operationMutex.withLock {
             val configuredInstaller =
                 installer
                     ?: return@withLock Result.failure(IllegalStateException("Local runtime installer is not configured"))
-            if (configuredInstaller.installedMetadata()?.hasFullDevelopmentTools() == true) {
+            if (configuredInstaller.installedMetadata()?.let(alreadyInstalled) == true) {
                 return@withLock Result.success(Unit)
             }
             mutableLastOperation.value = null
             val wasRunning = status() is LocalRuntimeStatus.Ready
             try {
                 if (wasRunning) withContext(Dispatchers.IO) { processLauncher?.stop() }
-                configuredInstaller.installFullDevelopmentTools { progress, step, agent ->
+                install(configuredInstaller) { progress, step, agent ->
                     mutableState.value = LocalRuntimeStatus.Installing(progress, step, agent)
                 }
                 val installed = configuredInstaller.installedRuntime() ?: error("Local runtime is not installed")
@@ -294,8 +333,7 @@ class LocalRuntimeManager(
                 mutableLastOperation.value = null
                 Result.success(Unit)
             } catch (error: Throwable) {
-                // A failed optional-tool download must not turn an otherwise usable runtime into a
-                // broken one. Restore the state it had before the attempt; the persistent APK cache
+                // Restore the state the runtime had before the attempt; the persistent APK cache
                 // lets the next retry reuse packages that finished downloading.
                 val restoreError =
                     withContext(NonCancellable) {
@@ -315,12 +353,30 @@ class LocalRuntimeManager(
                 if (error is CancellationException) throw error
                 mutableLastOperation.value =
                     LocalRuntimeOperationResult.Failed(
-                        operation = "development-tools-install",
+                        operation = operation,
                         message = messages.describe(error) ?: messages.installFailed,
                     )
                 Result.failure(error)
             }
         }
+
+    /**
+     * Reports how [installAndStart] or [reinstall] left the language servers: a failed install left
+     * a runtime that works, so it is shown as that failed operation rather than as a broken
+     * runtime, and a later install replaces the earlier report whichever way it went.
+     */
+    private fun reportLanguageServerInstallOutcome(installed: LocalRuntimeInstaller.InstalledRuntime) {
+        val failure = installed.languageServersInstallError
+        val reported = (mutableLastOperation.value as? LocalRuntimeOperationResult.Failed)?.operation == LANGUAGE_SERVERS_INSTALL
+        if (failure == null && !reported) return
+        mutableLastOperation.value =
+            failure?.let { message ->
+                LocalRuntimeOperationResult.Failed(
+                    operation = LANGUAGE_SERVERS_INSTALL,
+                    message = message,
+                )
+            }
+    }
 
     suspend fun checkForUpdate(): Result<LocalRuntimeUpdateCheck> =
         operationMutex.withLock {
@@ -693,6 +749,9 @@ class LocalRuntimeManager(
          */
         private const val PROBE_TIMEOUT_MILLIS = 2_500
 
+        /** The operation a language server install is reported under, when it fails. */
+        private const val LANGUAGE_SERVERS_INSTALL = "language-servers-install"
+
         fun defaultPortProbe(port: Int): Boolean =
             runCatching {
                 Socket().use { socket ->
@@ -707,6 +766,7 @@ internal data class ReinstallInstallOptions(
     val agents: Set<LocalAgent>,
     val installFullDevelopmentTools: Boolean,
     val installFullDebianDevelopmentTools: Boolean,
+    val installLanguageServers: Boolean,
 )
 
 internal fun reinstallInstallOptions(previousMetadata: LocalRuntimeMetadata?): ReinstallInstallOptions =
@@ -719,4 +779,5 @@ internal fun reinstallInstallOptions(previousMetadata: LocalRuntimeMetadata?): R
                 ?: setOf(LocalAgent.OPEN_CODE),
         installFullDevelopmentTools = previousMetadata?.fullDevelopmentToolsInstalled == true,
         installFullDebianDevelopmentTools = previousMetadata?.fullDebianDevelopmentToolsInstalled == true,
+        installLanguageServers = previousMetadata?.languageServersInstalled == true,
     )

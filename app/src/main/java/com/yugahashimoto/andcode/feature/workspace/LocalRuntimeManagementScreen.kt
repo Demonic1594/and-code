@@ -67,6 +67,7 @@ fun LocalRuntimeManagementScreen(
     onRefresh: () -> Unit,
     onRepair: () -> Unit,
     onInstallFullDevelopmentTools: () -> Unit,
+    onInstallLanguageServers: () -> Unit = {},
     onRequestDelete: () -> Unit,
     onDismissDelete: () -> Unit,
     onConfirmDelete: () -> Unit,
@@ -133,10 +134,23 @@ fun LocalRuntimeManagementScreen(
                 RuntimeSummaryCard(diagnostics)
                 RuntimeStorageCard(diagnostics)
                 if (state.runtimeEnvironmentInstalled) {
-                    DevelopmentToolsCard(
+                    OptionalInstallCard(
+                        title = stringResource(R.string.full_development_tools_title),
+                        description = stringResource(R.string.full_development_tools_description),
+                        installedText = stringResource(R.string.full_development_tools_installed),
+                        buttonText = stringResource(R.string.install_full_development_tools_button),
                         installed = state.fullDevelopmentToolsInstalled,
                         busy = busy,
                         onInstall = onInstallFullDevelopmentTools,
+                    )
+                    OptionalInstallCard(
+                        title = stringResource(R.string.language_servers_install_title),
+                        description = stringResource(R.string.language_servers_install_description),
+                        installedText = stringResource(R.string.language_servers_installed),
+                        buttonText = stringResource(R.string.install_language_servers_button),
+                        installed = state.languageServersInstalled,
+                        busy = busy,
+                        onInstall = onInstallLanguageServers,
                     )
                 }
                 RuntimeToolsCard(diagnostics)
@@ -194,21 +208,26 @@ fun LocalRuntimeManagementScreen(
     }
 }
 
+/** Something the user can add to the installed runtime from this screen: a description, then its state. */
 @Composable
-private fun DevelopmentToolsCard(
+private fun OptionalInstallCard(
+    title: String,
+    description: String,
+    installedText: String,
+    buttonText: String,
     installed: Boolean,
     busy: Boolean,
     onInstall: () -> Unit,
 ) {
     SectionCard {
         Text(
-            stringResource(R.string.full_development_tools_title),
+            title,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            stringResource(R.string.full_development_tools_description),
+            description,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -223,7 +242,7 @@ private fun DevelopmentToolsCard(
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                 )
-                Text(stringResource(R.string.full_development_tools_installed))
+                Text(installedText)
             }
         } else {
             Button(
@@ -233,7 +252,7 @@ private fun DevelopmentToolsCard(
             ) {
                 Icon(Icons.Default.Build, contentDescription = null)
                 Spacer(Modifier.padding(horizontal = 4.dp))
-                Text(stringResource(R.string.install_full_development_tools_button))
+                Text(buttonText)
             }
         }
     }

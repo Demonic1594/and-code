@@ -165,7 +165,10 @@ class ClaudeCodeController(
      * Safe to call when only OpenCode is installed: the sandbox is shared, so this adds a package
      * rather than reinstalling everything.
      */
-    fun install(installFullDevelopmentTools: Boolean = false) {
+    fun install(
+        installFullDevelopmentTools: Boolean = false,
+        installLanguageServers: Boolean = false,
+    ) {
         if (installJob?.isActive == true) return
         installJob =
             scope.launch(Dispatchers.IO) {
@@ -176,10 +179,20 @@ class ClaudeCodeController(
                             installer.install(
                                 agents = setOf(LocalAgent.CLAUDE_CODE),
                                 installFullDevelopmentTools = installFullDevelopmentTools,
+                                installLanguageServers = installLanguageServers,
                             ) { _, _, _ -> }
-                        } else if (installFullDevelopmentTools) {
-                            report(ClaudeInstallStatus.Installing(R.string.install_step_installing_dev_tools))
-                            installer.installFullDevelopmentTools()
+                        } else if (installFullDevelopmentTools || installLanguageServers) {
+                            report(
+                                ClaudeInstallStatus.Installing(
+                                    if (installFullDevelopmentTools) {
+                                        R.string.install_step_installing_dev_tools
+                                    } else {
+                                        R.string.install_step_installing_language_servers
+                                    },
+                                ),
+                            )
+                            if (installFullDevelopmentTools) installer.installFullDevelopmentTools()
+                            if (installLanguageServers) installer.installLanguageServers()
                         }
                         report(ClaudeInstallStatus.Installing(R.string.claude_step_adding_repository))
                         target.install { step ->

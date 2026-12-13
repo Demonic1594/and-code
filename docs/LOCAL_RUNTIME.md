@@ -323,6 +323,31 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 - 画面にないエージェントで始まったターンは `AgentChatRuns` が終了まで見守り、終了時にそのチャットを終了済みにして通知する
 - 提供ツール: `sessions_list` / `session_read` / `session_send` / `session_wait` / `session_create`
 
+## 言語サーバー
+
+`and-code-files` のコードナビゲーション（`files_find_references`、`files_find_symbol` の `at`、`files_impact`、
+`files_call_path`）が使う言語サーバーを、ユーザーの操作でまとめて導入する（`GuestLanguageServers.kt`）。
+初期状態では何も入らない。
+
+- **導入元**: ローカルランタイム画面の「言語サーバー」と、初回セットアップの開発ツールのチェックボックス。
+  どちらもユーザーが選んだときだけダウンロードする。
+- **入るもの**（OpenCode、Claude Code、Codexが使う共有のAlpineサンドボックス）: Alpineパッケージの `gopls`、
+  `rust-analyzer`（ワークスペースを読むのに要る `cargo` と `rust-src` を含む）、`lua-language-server`、
+  `clangd`（`clang22-extra-tools`）、`npm`、`openjdk17-jre-headless`。npmからは固定バージョンの
+  `pyright@1.1.414`、`typescript-language-server@6.1.0`、`typescript@5.9.2`。`kotlin-language-server` は
+  配布パッケージがないため、上流リリース1.3.13の `server.zip` をSHA-256で照合して展開する。
+- **Kotlinの起動スクリプト**: アーカイブ添付のものは `PATH` や `JAVA_HOME` の `java` を使う。AndCodeは
+  インストールしたJDK 17を明示した起動スクリプトを `/usr/local/bin/kotlin-language-server` に置くので、
+  後から追加された起動できないJDK（下記の `openjdk21` など）に引きずられない。
+- **サイズ**: 開発ツール入りなら約0.8 GB、開発ツールなしなら約1.4 GB（ダウンロードは約0.5 GB）。
+- **失敗したとき**: ランタイムの再構築に合わせて導入する場合は、サーバーの失敗でランタイム全体を失わせない。
+  メタデータの `languageServersInstalled` は偽のままで、失敗は `language-servers-install` 操作として表示される。
+  ローカルランタイム画面から導入する場合は他の任意コンポーネントと同じく、状態を戻して失敗を報告する。
+- **AntigravityのDebian環境には入らない**。Debian 12には `rust-analyzer` や `lua-language-server` の
+  パッケージがなく、同じ揃えにできないため。
+- **設定のスイッチ**: 「インストール済みの言語サーバーを使う」は、サーバーが1つもない状態ではオンにできず、
+  ローカルランタイムへの導入を促す。AndCodeが導入したものか、ユーザーが自分で入れたものかは問わない。
+
 ## 設定MCPツール
 
 ゲスト内エージェント（OpenCode・Claude Code・Antigravity）に頼むだけで、AndCode自体の設定変更と、全エージェント共通のMCPサーバー管理ができるようにする。設定はアプリの暗号化設定に保存されておりゲストからは直接読めないため、スケジュールMCPと同じファイルブリッジ方式を取る。
@@ -331,7 +356,7 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 - サーバーは `/root/.local/share/and-code/settings-bridge/pending/<id>.json` へリクエストを書き、アプリ側の`AgentSettingsBridge`が実行して `responses/<id>.json` へ書き戻す。ポーリングの条件、期限切れリクエストの破棄はスケジュールブリッジと同じ
 - 設定の項目・型・取り得る値・範囲・既定値は `AgentSettingsCatalog` に宣言されており、`settings_list` で実行時に取得できる。書き込みは入力を検証してから `AppPreferencesRepository` を通すので、画面は即時に追従する。`settings_set` に `values` で複数件を渡すと全件を検証してから適用し、1件でも不正なら何も変更しない
 - カテゴリ: `model`（モデル・エージェント選択、お気に入り、非表示）/ `appearance`（テーマ・フォント・言語）/ `chat` / `sessions`（ピン留め、自動アーカイブ）/ `runtime` / `voice`（TTS・ウェイクワード）/ `security`
-- **エージェントからは読み取り専用**: 権限リクエストの自動承認（`autoAcceptPermissions`）、ゲストブラウザの操作許可（`guestBrowserAgentControlEnabled`）、アナリティクス（`analyticsEnabled`）は、エージェント自身の権限を広げる／ユーザーの同意が前提なので、ユーザーがアプリの設定画面で変更する。マイク権限とサービス起動が要るウェイクワードの有効化（`wakeWordEnabled`）も同様。言語サーバーの利用（`languageServersEnabled`）も、オンにすると読み取り専用ツールがプロジェクト内のサーバー（`node_modules/.bin` や `.venv/bin`）を確認なしで起動するため同様。`settings_list` では `writable: false` と理由が返る
+- **エージェントからは読み取り専用**: 権限リクエストの自動承認（`autoAcceptPermissions`）、ゲストブラウザの操作許可（`guestBrowserAgentControlEnabled`）、アナリティクス（`analyticsEnabled`）は、エージェント自身の権限を広げる／ユーザーの同意が前提なので、ユーザーがアプリの設定画面で変更する。マイク権限とサービス起動が要るウェイクワードの有効化（`wakeWordEnabled`）も同様。言語サーバーの利用（`languageServersEnabled`）も、オンにすると読み取り専用ツールがプロジェクト内のサーバー（`node_modules/.bin` や `.venv/bin`）を確認なしで起動するため同様。サーバー自体は、ユーザーがローカルランタイム画面または初回セットアップから導入する（「言語サーバー」の節）。`settings_list` では `writable: false` と理由が返る
 - APIキー（TTS）は書き込み専用で、読み取りは設定済みかどうか（`isSet`）しか返さない
 - MCPサーバー管理: `mcp_servers_list` / `mcp_server_add`（ローカルは `command` のargv、リモートは `url`）/ `mcp_server_remove`。3エージェントそれぞれの設定ファイル形式で全rootfs（Alpine・Antigravity）へ書き込む。組み込みの `and-code-*` サーバーは置換・削除できない。環境変数の値とヘッダーは一覧に出さない。反映は各エージェントの次のセッション開始時
 - 提供ツール: `settings_list`（`key` で1件）/ `settings_set`（`key`+`value`、複数件は `values`、既定値へ戻すのは `reset: true`、リストの追加・削除は `add` / `remove`）/ `mcp_servers_list` / `mcp_server_add` / `mcp_server_remove`。以前の `settings_get` / `settings_set_many` / `settings_reset` / `settings_update_list` も一覧には出さずに受け付ける

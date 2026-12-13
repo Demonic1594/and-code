@@ -186,6 +186,42 @@ class LocalRuntimeManagementViewModelTest {
         }
 
     @Test
+    fun `language server state is loaded and its install action is invoked`() =
+        runTest(dispatcher) {
+            val runtimeState = MutableStateFlow<LocalRuntimeStatus>(LocalRuntimeStatus.NotInstalled)
+            var installCalls = 0
+            val viewModel =
+                viewModel(
+                    runtimeState = runtimeState,
+                    runtimeEnvironmentInstalledProvider = { true },
+                    languageServersInstalledProvider = { true },
+                    installLanguageServersAction = { installCalls++ },
+                )
+            advanceUntilIdle()
+
+            assertTrue(viewModel.state.value.languageServersInstalled)
+            viewModel.installLanguageServers()
+            assertEquals(1, installCalls)
+        }
+
+    @Test
+    fun `a language server install that cannot start is reported, not thrown`() =
+        runTest(dispatcher) {
+            val runtimeState = MutableStateFlow<LocalRuntimeStatus>(LocalRuntimeStatus.NotInstalled)
+            val viewModel =
+                viewModel(
+                    runtimeState = runtimeState,
+                    installLanguageServersAction = { throw IllegalStateException() },
+                )
+            advanceUntilIdle()
+
+            viewModel.installLanguageServers()
+            advanceUntilIdle()
+
+            assertEquals("string/" + R.string.runtime_language_servers_start_failed, viewModel.state.value.error)
+        }
+
+    @Test
     fun `adb state is collected from adb state flow`() =
         runTest(dispatcher) {
             val runtimeState = MutableStateFlow<LocalRuntimeStatus>(LocalRuntimeStatus.Ready("1.18.3", 4097))
@@ -326,6 +362,8 @@ class LocalRuntimeManagementViewModelTest {
         installFullDevelopmentToolsAction: () -> Unit = {},
         runtimeEnvironmentInstalledProvider: () -> Boolean = { false },
         fullDevelopmentToolsInstalledProvider: () -> Boolean = { false },
+        installLanguageServersAction: () -> Unit = {},
+        languageServersInstalledProvider: () -> Boolean = { false },
         deleteAction: () -> Unit = {},
         deleteTimeoutMillis: Long = 30_000L,
         adbState: MutableStateFlow<AdbConnectionState>? = null,
@@ -341,6 +379,8 @@ class LocalRuntimeManagementViewModelTest {
         installFullDevelopmentToolsAction = installFullDevelopmentToolsAction,
         runtimeEnvironmentInstalledProvider = runtimeEnvironmentInstalledProvider,
         fullDevelopmentToolsInstalledProvider = fullDevelopmentToolsInstalledProvider,
+        installLanguageServersAction = installLanguageServersAction,
+        languageServersInstalledProvider = languageServersInstalledProvider,
         deleteAction = deleteAction,
         getString = { resId -> "string/$resId" },
         deleteTimeoutMillis = deleteTimeoutMillis,

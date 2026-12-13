@@ -87,6 +87,29 @@ installed and run.
 | Alpine Linux minirootfs | `dl-cdn.alpinelinux.org` (version pinned in [`local-runtime-manifest.json`](app/src/main/assets/local-runtime-manifest.json), currently 3.24.1) | Each Alpine package keeps its own upstream license (mix of MIT, BSD, GPL, and others); see [alpinelinux.org](https://alpinelinux.org/) and each package's `APKINDEX`/`.PKGINFO` metadata | Used as the rootfs for OpenCode and Claude Code |
 | Debian Bookworm rootfs (bootstrap + packages) | Official Debian mirrors (`deb.debian.org`, `security.debian.org`), fetched via `apt` at setup time — see `DebianRootfsInstaller.kt` | Each Debian package keeps its own upstream license (mix of GPL, LGPL, MIT, BSD, and others); see [debian.org/legal](https://www.debian.org/legal/) | Used only for the Antigravity CLI, which requires glibc |
 
+## Language servers and what they run on (downloaded at runtime, not bundled)
+
+Not part of the APK. The user asks for them — **Local runtime** in Settings, or the first-run guide —
+and the tools inside the on-device sandbox fetch them from the sources below; the versions and the
+digest are pinned in [`GuestLanguageServers.kt`](app/src/main/java/com/yugahashimoto/andcode/runtime/local/GuestLanguageServers.kt).
+
+| Component | Source | License |
+|---|---|---|
+| `gopls` | Alpine package | BSD-3-Clause |
+| `rust-analyzer` | Alpine package | MIT OR Apache-2.0 |
+| `cargo` | Alpine package | MIT OR Apache-2.0, with Unlicense code |
+| `rust-src` (the Rust sources rust-analyzer reads a workspace with) | Alpine package | Several, as the package's own metadata records |
+| `clangd` (`clang22-extra-tools`, with LLVM) | Alpine package | Apache-2.0 with LLVM exception |
+| `lua-language-server` | Alpine package | MIT |
+| Node.js and `npm` | Alpine packages | MIT (Node.js); Artistic-2.0 (`npm`) |
+| OpenJDK 17 runtime (`openjdk17-jre-headless`) | Alpine package | GPL-2.0 with Classpath exception |
+| `pyright` | `pyright@1.1.414` from the npm registry | MIT |
+| `typescript-language-server` | `typescript-language-server@6.1.0` from the npm registry | Apache-2.0 |
+| TypeScript | `typescript@5.9.2` from the npm registry | Apache-2.0 |
+| `kotlin-language-server` | Release 1.3.13 archive from `github.com/fwcd/kotlin-language-server/releases`, checked against the SHA-256 digest pinned in the app | MIT; the server jars in the archive keep their own licenses, listed in its `licenseReport.html` |
+
+The Alpine packages come from `dl-cdn.alpinelinux.org`, as the root filesystem above does.
+
 ## Gradle / Android dependencies
 
 The `githubReleaseRuntimeClasspath` Gradle configuration (the github flavor: the fdroid one plus

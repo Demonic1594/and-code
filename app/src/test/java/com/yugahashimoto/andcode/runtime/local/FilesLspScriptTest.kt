@@ -100,6 +100,21 @@ class FilesLspScriptTest {
     }
 
     @Test
+    fun `the app looks for the servers the files server runs, in the home folders it searches as well`() {
+        // GuestLanguageServers decides whether the Settings switch may turn on, by what is installed.
+        val printed =
+            python(
+                listOf(
+                    "print(json.dumps(sorted({command[0] for server in m.LSP.SERVERS for command in server['commands']})))",
+                    "print(json.dumps(sorted(m.LSP.HOME_BIN_DIRS)))",
+                ),
+            ).lines()
+
+        assertEquals(GuestLanguageServers.PROGRAMS.sorted(), printed[0])
+        assertEquals(GuestLanguageServers.HOME_PROGRAM_DIRS.sorted(), printed[1])
+    }
+
+    @Test
     fun `without an installed server it says so and falls back to text`() {
         val reply = tool("files_find_references", """{"name": "render", "file": "pkg/a.py"}""", withServer = false)
         assertTrue(reply, reply.contains("# render in a comment"))

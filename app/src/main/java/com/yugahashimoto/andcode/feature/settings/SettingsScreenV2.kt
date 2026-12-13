@@ -124,6 +124,8 @@ fun SettingsScreenV2(
     onOpenGuestBrowser: () -> Unit = {},
     languageServersEnabled: Boolean = false,
     onToggleLanguageServers: (Boolean) -> Unit = {},
+    /** Whether a language server is there to run; see [languageServersSwitch]. */
+    languageServersInstalled: Boolean = true,
     androidDeviceControlEnabled: Boolean = false,
     onToggleAndroidDeviceControl: (Boolean) -> Unit = {},
     androidApkInstallEnabled: Boolean = false,
@@ -191,6 +193,7 @@ fun SettingsScreenV2(
     var showAutoArchiveStaleDaysDialog by remember { mutableStateOf(false) }
     var showAutoArchiveMaxSessionsDialog by remember { mutableStateOf(false) }
     var showAgentChatMaxHopsDialog by remember { mutableStateOf(false) }
+    var showLanguageServersInstallDialog by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TopAppBar(
@@ -453,7 +456,13 @@ fun SettingsScreenV2(
                     title = stringResource(R.string.language_servers_title),
                     subtitle = stringResource(R.string.language_servers_subtitle),
                     checked = languageServersEnabled,
-                    onCheckedChange = onToggleLanguageServers,
+                    onCheckedChange = { checked ->
+                        when (languageServersSwitch(checked, languageServersInstalled)) {
+                            LanguageServersSwitch.TurnOn -> onToggleLanguageServers(true)
+                            LanguageServersSwitch.TurnOff -> onToggleLanguageServers(false)
+                            LanguageServersSwitch.InstallFirst -> showLanguageServersInstallDialog = true
+                        }
+                    },
                 )
                 SettingsDivider()
                 SettingsToggleRow(
@@ -866,6 +875,27 @@ fun SettingsScreenV2(
             },
             dismissButton = {
                 TextButton(onClick = { showAutoArchiveStaleDaysDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    if (showLanguageServersInstallDialog) {
+        AlertDialog(
+            onDismissRequest = { showLanguageServersInstallDialog = false },
+            title = { Text(stringResource(R.string.language_servers_install_prompt_title)) },
+            text = { Text(stringResource(R.string.language_servers_install_prompt_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showLanguageServersInstallDialog = false
+                    onOpenLocalRuntime()
+                }) {
+                    Text(stringResource(R.string.language_servers_install_prompt_action))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLanguageServersInstallDialog = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             },

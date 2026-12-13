@@ -279,6 +279,24 @@ class LocalRuntimeManagerTest {
     }
 
     @Test
+    fun `a runtime from before the language servers were installable has none`() {
+        val legacy =
+            Json.decodeFromString<LocalRuntimeMetadata>(
+                """{"version":"1.17.20","port":4096,"installedAt":123}""",
+            )
+
+        assertFalse(legacy.languageServersInstalled)
+        assertFalse(reinstallInstallOptions(legacy).installLanguageServers)
+
+        val installed =
+            Json.decodeFromString<LocalRuntimeMetadata>(
+                """{"version":"1.17.20","port":4096,"installedAt":123,"languageServersInstalled":true}""",
+            )
+        assertTrue(installed.languageServersInstalled)
+        assertTrue(reinstallInstallOptions(installed).installLanguageServers)
+    }
+
+    @Test
     fun `legacy Antigravity runtime still offers the Debian toolchain`() {
         val metadata =
             Json.decodeFromString<LocalRuntimeMetadata>(
