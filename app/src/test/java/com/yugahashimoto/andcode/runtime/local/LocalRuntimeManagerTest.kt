@@ -163,7 +163,12 @@ class LocalRuntimeManagerTest {
                 runtimeDirectory = temporaryFolder.root,
                 abi = "arm64-v8a",
                 portProbe = { port -> port == 4096 },
-                processLauncher = LocalRuntimeProcessLauncher(temporaryFolder.root, { true }, procRoot = temporaryFolder.newFolder("proc-empty")),
+                processLauncher =
+                    LocalRuntimeProcessLauncher(
+                        temporaryFolder.root,
+                        { true },
+                        procRoot = temporaryFolder.newFolder("proc-empty"),
+                    ),
             )
 
         assertEquals(LocalRuntimeStatus.Stopped("1.17.20", 4096), manager.status())
@@ -188,7 +193,7 @@ class LocalRuntimeManagerTest {
                             beforeStart = { runtime ->
                                 launched = runtime
                                 // Stops before a real process is started; the port it was given is what counts.
-                                throw IllegalStateException("not launched in a unit test")
+                                error("not launched in a unit test")
                             },
                         ),
                 )
@@ -255,7 +260,7 @@ class LocalRuntimeManagerTest {
                             procRoot = temporaryFolder.newFolder("proc-free"),
                             beforeStart = { runtime ->
                                 launched = runtime
-                                throw IllegalStateException("not launched in a unit test")
+                                error("not launched in a unit test")
                             },
                         ),
                 )
@@ -278,7 +283,12 @@ class LocalRuntimeManagerTest {
                     runtimeDirectory = temporaryFolder.root,
                     abi = "arm64-v8a",
                     portProbe = { port -> port == 4096 },
-                    processLauncher = LocalRuntimeProcessLauncher(temporaryFolder.root, { true }, procRoot = temporaryFolder.newFolder("proc-ensure")),
+                    processLauncher =
+                        LocalRuntimeProcessLauncher(
+                            temporaryFolder.root,
+                            { true },
+                            procRoot = temporaryFolder.newFolder("proc-ensure"),
+                        ),
                 )
 
             // No installer is wired in here, so the start it falls through to fails; before, the

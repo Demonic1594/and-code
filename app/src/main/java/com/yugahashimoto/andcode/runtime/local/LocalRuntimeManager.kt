@@ -657,8 +657,7 @@ class LocalRuntimeManager(
      * (which [LocalRuntimeProcessLauncher.start] replaces). A live process of ours counts even when
      * it misses a probe: it is busy, not gone.
      */
-    private fun serverIsOurs(port: Int): Boolean =
-        processAlive() || (portProbe(port) && processLauncher?.hasResidualServer(port) == true)
+    private fun serverIsOurs(port: Int): Boolean = processAlive() || (portProbe(port) && processLauncher?.hasResidualServer(port) == true)
 
     /**
      * [installed] moved to a free port, recorded in the metadata, when something that is not ours
@@ -741,8 +740,7 @@ class LocalRuntimeManager(
         private const val PROBE_TIMEOUT_MILLIS = 2_500
 
         /** A port the system just handed out on loopback, so nothing listens on it. */
-        fun defaultFreePort(): Int =
-            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { socket -> socket.localPort }
+        fun defaultFreePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { socket -> socket.localPort }
 
         fun defaultPortProbe(port: Int): Boolean =
             runCatching {
