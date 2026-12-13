@@ -39,7 +39,7 @@ BridgeError = andcode_bridge.BridgeError
 
 def _call(op: str, args: dict, timeout_s: float = RESPONSE_TIMEOUT_S) -> str:
     """Writes a request for the AndCode app and waits for its reply."""
-    data = andcode_bridge.request(PENDING_DIR, RESPONSES_DIR, op, args, RESPONSE_TIMEOUT_S, POLL_INTERVAL_S)
+    data = andcode_bridge.request(PENDING_DIR, RESPONSES_DIR, op, args, timeout_s, POLL_INTERVAL_S)
     return json.dumps(data, ensure_ascii=False, indent=2)
 
 

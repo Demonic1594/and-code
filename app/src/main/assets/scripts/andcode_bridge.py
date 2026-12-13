@@ -131,7 +131,12 @@ def request(
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if response_file.is_file():
-            reply = json.loads(response_file.read_text(encoding="utf-8"))
+            try:
+                reply = json.loads(response_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                # Not fully there yet (the app replaces the file whole, but be safe): read it again.
+                time.sleep(poll_s)
+                continue
             try:
                 response_file.unlink()
             except OSError:

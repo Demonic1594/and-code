@@ -98,6 +98,25 @@ class BridgeModuleScriptTest {
         assertEquals("{'n': 1}\nses_9 {'a': 1} ['0o600', '0o700']\nerror: nope\nerror: gone after 0.05 s", result)
     }
 
+    @Test
+    fun `an Android tool's own wait reaches the bridge`() {
+        val android = File(script.parentFile, "andcode-android-mcp.py")
+        val result =
+            run(
+                """
+                spec = importlib.util.spec_from_file_location('a', r'''${android.absolutePath}''')
+                a = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(a)
+                waits = []
+                a.andcode_bridge.request = lambda pending, responses, op, args, timeout_s, poll_s: waits.append(timeout_s) or {}
+                a._call('adbRunTests', {}, 990)
+                a._call('deviceInfo', {})
+                print(waits)
+                """,
+            )
+        assertEquals("[990, 90]", result)
+    }
+
     private fun run(code: String): String {
         val driver =
             temp.newFile("driver.py").apply {

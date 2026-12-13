@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import com.yugahashimoto.andcode.feature.androidcontrol.AdbAppDatabaseTools
 import com.yugahashimoto.andcode.feature.androidcontrol.AndroidControlBridge
 import com.yugahashimoto.andcode.feature.browser.AgentActivity
 import com.yugahashimoto.andcode.feature.browser.BROWSER_COMMAND_PATH
@@ -34,6 +35,15 @@ class MirroredScriptConstantsTest {
         }
         assertEquals(AgentBridgeRoot.GUEST_ROOT, constant(BRIDGE_MODULE, "ROOT"))
         assertEquals("/${AgentBridgeRoot.RELATIVE_ROOT}", AgentBridgeRoot.GUEST_ROOT)
+    }
+
+    @Test
+    fun `the Android tools read database copies where the app writes them`() {
+        assertEquals(
+            "Path(\"/workspace/${AdbAppDatabaseTools.DATABASES_DIR}\")",
+            rawValue("andcode-android-mcp.py", "DB_SNAPSHOT_ROOT"),
+        )
+        assertEquals("/workspace/${AndroidControlBridge.WORKSPACE_RELATIVE_PATH}/screenshots", AndroidControlBridge.SCREENSHOT_GUEST_DIR)
     }
 
     @Test

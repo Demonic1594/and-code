@@ -904,8 +904,14 @@ class AndroidControlBridge(
     companion object {
         const val BRIDGE_RELATIVE_PATH = "${AgentBridgeRoot.RELATIVE_ROOT}/android-bridge"
 
+        /**
+         * Files the agent opens itself (screenshots, test output, database copies) stay in the
+         * workspace, under this folder of it, while the requests go through the private bridge.
+         */
+        const val WORKSPACE_RELATIVE_PATH = ".and-code/android-bridge"
+
         /** In the workspace, so the agent can open a screenshot with its own file tools. */
-        const val SCREENSHOT_GUEST_DIR = "/workspace/.and-code/android-bridge/screenshots"
+        const val SCREENSHOT_GUEST_DIR = "/workspace/$WORKSPACE_RELATIVE_PATH/screenshots"
         const val POLL_INTERVAL_MILLIS = 800L
         const val STALE_AFTER_MILLIS = 15 * 60_000L
 
