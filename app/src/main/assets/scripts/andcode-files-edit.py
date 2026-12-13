@@ -78,7 +78,7 @@ class _Server:
 class Change:
     """One file's content before and after (None for a file that does not exist on that side)."""
 
-    __slots__ = ("after", "before", "mode", "notes", "path", "stamp")
+    __slots__ = ("after", "before", "had", "mode", "notes", "path", "stamp")
 
     def __init__(self, path, before, stamp):
         self.path = Path(path)
@@ -86,6 +86,12 @@ class Change:
         self.after = before
         self.stamp = stamp
         self.notes = []
+        # The permissions the file has as it is read: one that is deleted and then put back by a
+        # rollback would otherwise come back private, since the file to copy them from is gone.
+        try:
+            self.had = stat.S_IMODE(os.stat(self.path).st_mode)
+        except OSError:
+            self.had = None
         # The permissions the patch names for a file it creates ("new file mode 100755"); None leaves
         # an existing file's own mode in place and lets a new one be private.
         self.mode = None
@@ -220,7 +226,8 @@ def _commit(changes):
                 if change.before is None:
                     os.unlink(change.path)
                 else:
-                    _write_atomic(change.path, change.before, change.path)
+                    # With the permissions the file had: a deleted one has no file left to copy them from.
+                    _write_atomic(change.path, change.before, change.path, change.had)
             except OSError:
                 failed.append(S._show(change.path))
         where = S._show(changes[len(done)].path)
@@ -413,6 +420,20 @@ def _line_no(text, pos):
     return text.count("\n", 0, pos) + 1
 
 
+def _as_file_ends(new, text, at):
+    """[new] with its line breaks as the file ends the line that holds [at]. A "\r\n" and a bare "\n"
+    both take that ending; a file with no newline of its own, or a replacement with none, is left as
+    written."""
+    if "\n" not in new or "\n" not in text:
+        return new
+    stop = text.find("\n", at)
+    if stop < 0:
+        # The last line, when it has no newline: the file ends its other lines as it ends the last of them.
+        stop = text.rfind("\n")
+    ending = "\r\n" if stop > 0 and text[stop - 1] == "\r" else "\n"
+    return new.replace("\r\n", "\n").replace("\n", ending)
+
+
 def _closest(text, old):
     first = next((line.strip() for line in old.splitlines() if line.strip()), "")
     if not first:
@@ -454,8 +475,11 @@ def apply_edit(change, old, new, replace_all):
             replacement = new
             if name != "exact":
                 if old.endswith("\n") and replacement.endswith("\n") and not matched.endswith("\n"):
-                    replacement = replacement[:-1]
+                    replacement = replacement[:-2] if replacement.endswith("\r\n") else replacement[:-1]
                 replacement = _reindent(replacement, old, matched)
+            # The lines of the replacement end as the line it replaces ends in the file: one written with
+            # plain newlines in a CRLF file leaves no LF lines inside it.
+            replacement = _as_file_ends(replacement, text, start)
             out.append(text[last:start])
             out.append(replacement)
             last = end
@@ -541,6 +565,17 @@ def _patch_path(raw):
     return raw
 
 
+def _ends_hunk(lines, i):
+    """True when the patch line at [i] is no line of a hunk's body: the end of the patch, the header of
+    the next hunk or file, a marker, or anything that does not start with a space, "-" or "+"."""
+    if i >= len(lines):
+        return True
+    line = lines[i]
+    header = _HUNK.match(line) or line.startswith("diff ")
+    file = line.startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ ")
+    return bool(header or file or line[:1] not in (" ", "-", "+"))
+
+
 def parse_patch(text):
     """[{old, new, hunks: [{line, before: [...], after: [...]}]}] from a unified diff."""
     text = re.sub(r"^```[\w-]*\r?\n|\r?\n```\s*$", "", text.strip("\n")) + "\n"
@@ -586,6 +621,13 @@ def parse_patch(text):
             i += 1
             continue
         if line.startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ "):
+            if current is None and meta.get("rename_from"):
+                # A rename header still waiting is an entry of its own when this block is not the one of
+                # that rename: a patch put together by hand may leave the next file's `diff` line out.
+                old_name, new_name = _patch_path(line[4:]), _patch_path(lines[i + 1][4:])
+                if not (old_name.endswith(meta["rename_from"]) and new_name.endswith(meta.get("rename_to", ""))):
+                    _add_pure_rename(files, header, meta, current)
+                    header, meta = None, {}
             current = {"old": _patch_path(line[4:]), "new": _patch_path(lines[i + 1][4:]), "hunks": [], "mode": meta.get("mode")}
             files.append(current)
             i += 2
@@ -617,9 +659,20 @@ def parse_patch(text):
                         hunk["eof_after"] = True
                     i += 1
                     continue
-                if _HUNK.match(body) or body.startswith("diff ") or (body.startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ ")):
+                if not body.strip():
+                    # An empty line of the file is a context line only while the hunk goes on: git writes
+                    # it as a single space, which a copy or a model drops. Blank lines before the next
+                    # file, the next hunk or the end of the patch separate, and are not lines of the file.
+                    after = i
+                    while after < len(lines) and not lines[after].strip():
+                        after += 1
+                    if _ends_hunk(lines, after):
+                        break
+                    tag, rest = " ", ""
+                elif _ends_hunk(lines, i):
                     break
-                tag, rest = (body[:1], body[1:]) if body else (" ", "")
+                else:
+                    tag, rest = body[:1], body[1:]
                 if tag == " ":
                     hunk["before"].append(rest)
                     hunk["after"].append(rest)
@@ -759,6 +812,10 @@ def _apply_hunks(change, hunks):
         # "-l,0" is a hunk that removes nothing and comes after old line l; any other starts at its line.
         hint = hunk["line"] + offset if hunk["after_line"] else hunk["line"] - 1 + offset
         start, how = _find_hunk(lines, hunk["before"], hint)
+        present = count + offset
+        if not hunk["before"] and start is not None:
+            # Placed by its line number alone, which may name a line past the end of the file.
+            start = min(start, present)
         if start is None:
             first = next((b for b in hunk["before"] if b.strip()), "")
             raise S.ToolError(
@@ -776,7 +833,6 @@ def _apply_hunks(change, hunks):
         # Each entry is [text, ending, bare]. The ending is a "\r" or nothing, as after _split_keep; the
         # "\n" comes back when the lines are joined. "bare" marks a line that was the file's last without
         # a newline: its missing "\r" then says nothing about the file's line endings.
-        present = count + offset
         at = start
         block = []
         replaced = None
