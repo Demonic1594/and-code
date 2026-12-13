@@ -25,6 +25,7 @@ at a time, at a fraction of the tokens and turns:
   reports its own error without failing the rest, and long lines are shortened.
 """
 
+import os
 import re
 from pathlib import Path
 
@@ -358,9 +359,20 @@ def _last_segment(item):
     return words[-1] if words else None
 
 
+def _without_comments(text, lang):
+    """[text], an import statement on one line, without its comments. Only outside the quoted parts: a
+    name must not be taken from one (`import json  # noqa`, `import x.Foo // the foo`)."""
+    parts = re.split(r"(" + _QUOTED.pattern + r")", text)
+    marker = "//" if lang in C_LIKE else "#"
+    for index in range(0, len(parts), 2):
+        parts[index] = re.sub(r"/\*.*?\*/", " ", parts[index])
+        parts[index] = re.sub(re.escape(marker) + r".*", "", parts[index])
+    return "".join(parts)
+
+
 def _imported_names(text, lang):
     """The names an import statement brings in, or None when that cannot be told (wildcards, includes)."""
-    flat = " ".join(text.split())
+    flat = _without_comments(" ".join(text.split()), lang)
     # C includes bring in what the header declares, and C# usings open whole namespaces.
     if re.match(r"\s*#\s*include", flat) or lang == "csharp":
         return None
@@ -369,7 +381,8 @@ def _imported_names(text, lang):
         return {star_alias.group(1)}
     if lang == "go":
         names = set()
-        for alias, module in re.findall(r"(?:(\w+|\.)\s+)?\"([^\"]+)\"", flat):
+        # `import "fmt"` on one line: the keyword itself is no alias.
+        for alias, module in re.findall(r"(?:(\w+|\.)\s+)?\"([^\"]+)\"", re.sub(r"^\s*import\s+", "", flat)):
             if alias in (".", "_"):
                 return None
             names.add(alias or module.rsplit("/", 1)[-1])
@@ -497,14 +510,34 @@ def _symbol_piece(path, model, symbol, lines, imports, body, import_text):
     return piece
 
 
-def _candidate_files(root, file_arg, needle):
+def _candidate_files(root, file_arg):
+    """The file given, or every source file under [root]."""
     if file_arg:
         target = S._resolve(file_arg)
         if not target.is_file():
             raise S.ToolError("file must be a file")
         return [target]
-    files = [f for f in S.list_files(root) if f.suffix.lower() in S.SOURCE_EXTENSIONS]
-    return [f for f in files if S._mentions(f, needle)] if needle else files
+    return [f for f in S.list_files(root) if f.suffix.lower() in S.SOURCE_EXTENSIONS]
+
+
+def _files_mentioning(root, needles):
+    """{needle: [source files under [root] that contain it]}. Every file is read once, whatever the
+    number of needles: with twenty names that is twenty times fewer reads."""
+    found = {needle: [] for needle in needles}
+    for path in S.list_files(root):
+        if path.suffix.lower() not in S.SOURCE_EXTENSIONS:
+            continue
+        try:
+            if os.path.getsize(path) > S.MAX_PARSE_BYTES:
+                continue
+            with open(path, "rb") as handle:
+                data = handle.read()
+        except OSError:
+            continue
+        for needle in needles:
+            if needle.encode() in data:
+                found[needle].append(path)
+    return found
 
 
 def tool_read_symbol(args):
@@ -533,8 +566,11 @@ def tool_read_symbol(args):
 
     chosen = []
     notes = []
+    # Without a file, the names are looked for in every source file under the root.
+    needles = {parts[-1] for parts in (_parse_name(name)[0] for name in names) if parts}
+    candidates = _files_mentioning(root, needles) if needles and not file_arg else None
     if not names:
-        path = _candidate_files(root, file_arg, None)[0]
+        path = _candidate_files(root, file_arg)[0]
         model = _models([path]).get(str(path))
         symbol = _innermost(model, line) if model else None
         if symbol is None:
@@ -545,7 +581,10 @@ def tool_read_symbol(args):
         if not parts:
             notes.append(f"{name!r}: not a name")
             continue
-        files = _candidate_files(root, file_arg, parts[-1])
+        if file_arg:
+            files = _candidate_files(root, file_arg)
+        else:
+            files = candidates[parts[-1]]
         models = _models(files)
         hits = []
         for key in sorted(models):
@@ -617,6 +656,8 @@ def _parse_slice(item, context):
         start = int(match.group("start"))
         return match.group("path"), start, int(match.group("end") or start), context
     match = _SLICE_TEXT.match(text)
+    if not match:
+        raise S.ToolError("not a slice: path, path:START-END, path:LINE, path#LSTART-LEND, or {path, start, end}")
     path, start, end = match.group("path"), match.group("start"), match.group("end")
     if start is None and end is None:
         return path, None, None, context
@@ -625,12 +666,17 @@ def _parse_slice(item, context):
     return path, int(start) if start else 1, int(end) if end not in ("", "$") else None, context
 
 
+def _range_order(bounds):
+    """Ranges by where they start, one with no end after the closed ones that start there."""
+    return (bounds[0], bounds[1] if bounds[1] is not None else float("inf"))
+
+
 def _read_ranges(path, ranges, keep_chars):
     """(total lines, {line: text}) for the lines [ranges] ask for, keeping at most about [keep_chars] of text."""
     wanted = {}
     total = 0
     kept = 0
-    bounds = sorted(ranges)
+    bounds = sorted(ranges, key=_range_order)
     with open(path, encoding="utf-8", errors="replace") as handle:
         for number, line in enumerate(handle, start=1):
             total = number
@@ -643,10 +689,11 @@ def _read_ranges(path, ranges, keep_chars):
 
 
 def _merge(ranges):
+    """[(low, high)] with overlapping and neighbouring ranges joined; one with no end takes in all after it."""
     merged = []
-    for low, high in sorted(ranges):
-        if merged and low <= merged[-1][1] + 1:
-            merged[-1][1] = max(merged[-1][1], high)
+    for low, high in sorted(ranges, key=_range_order):
+        if merged and (merged[-1][1] is None or low <= merged[-1][1] + 1):
+            merged[-1][1] = None if high is None or merged[-1][1] is None else max(merged[-1][1], high)
         else:
             merged.append([low, high])
     return merged

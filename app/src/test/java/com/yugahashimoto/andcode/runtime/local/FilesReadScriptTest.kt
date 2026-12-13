@@ -199,6 +199,68 @@ class FilesReadScriptTest {
         }
     }
 
+    @Test
+    fun `a comment on an import line, and a Go import by its module, cost no import`() {
+        write(
+            "go/hi.go",
+            "package hi",
+            "",
+            "import \"fmt\"",
+            "",
+            "func Hi() {",
+            "    fmt.Println(\"hi\")",
+            "}",
+        )
+        write(
+            "py/dump.py",
+            "import json  # noqa: F401 - re-exported",
+            "import os",
+            "",
+            "",
+            "def dump():",
+            "    return json.dumps(os.getcwd())",
+        )
+        write(
+            "kt/Size.kt",
+            "package kt",
+            "",
+            "import java.io.File // the file",
+            "import java.util.Locale /* the locale */",
+            "",
+            "class Size {",
+            "    fun size(f: File): String = f.path.lowercase(Locale.ROOT)",
+            "}",
+        )
+
+        // The name a body uses is not to be taken from a comment, nor the keyword of a Go import.
+        val go = tool("files_read_symbol", """{"name": "Hi", "file": "go/hi.go"}""")
+        assertTrue(go, go.contains("imports: 1 of 1\n1\tpackage hi\n \t⋮\n3\timport \"fmt\"\n"))
+
+        val python = tool("files_read_symbol", """{"name": "dump", "file": "py/dump.py"}""")
+        assertTrue(python, python.contains("imports: 2 of 2\n1\timport json  # noqa: F401 - re-exported\n2\timport os\n"))
+
+        val kotlin = tool("files_read_symbol", """{"name": "Size.size", "file": "kt/Size.kt"}""")
+        assertTrue(kotlin, kotlin.contains("imports: 2 of 2\n1\tpackage kt\n \t⋮\n3\timport java.io.File // the file\n"))
+    }
+
+    @Test
+    fun `a slice that is not one fails no other slice, and open ranges join the closed ones`() {
+        val text =
+            tool(
+                "files_read_slices",
+                """{"slices": ["tools/report.py:1-2", "", "tools/report.py:3\n4", "web/app.ts", "web/app.ts:1",
+                    "web/app.ts:8", "web/app.ts:8-"]}""",
+            )
+
+        // Each bad slice is named on its own; the good ones still come back.
+        assertTrue(text, text.contains("tools/report.py (19 lines): 1-2\n1\timport json\n2\timport os\n"))
+        assertTrue(text, text.contains("'': not a slice: "))
+        assertTrue(text, text.contains("'tools/report.py:3\\n4': not a slice: "))
+
+        // A whole file, its first line, its last and its last to the end are one range: the file.
+        assertTrue(text, text.contains("== web/app.ts (8 lines)\n1\timport React, { useState } from 'react';\n"))
+    }
+
     private enum class Mode { GRAPH, NO_GRAPH, NO_PROGRAMS }
 
     private fun write(
