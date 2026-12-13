@@ -25,7 +25,7 @@ class DiagnosticsReporterTest {
     fun `a report goes to the table with the key in apikey only`() {
         server.enqueue(MockResponse().setResponseCode(201))
 
-        assertTrue(runBlocking { reporter.send(report, installId = "00000000-0000-4000-8000-000000000000") })
+        assertTrue(runBlocking { reporter.send(report, installId = { ID }) })
 
         val request = server.takeRequest()
         assertEquals("POST", request.method)
@@ -33,9 +33,10 @@ class DiagnosticsReporterTest {
         assertEquals("key", request.getHeader("apikey"))
         // A publishable key is not a JWT, so it is not sent as one.
         assertNull(request.getHeader("Authorization"))
+        assertEquals("return=minimal", request.getHeader("Prefer"))
         val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
         assertEquals("manual", body["kind"]?.jsonPrimitive?.content)
-        assertEquals("00000000-0000-4000-8000-000000000000", body["install_id"]?.jsonPrimitive?.content)
+        assertEquals(ID, body["install_id"]?.jsonPrimitive?.content)
         assertEquals("1.2.3", body["app_version"]?.jsonPrimitive?.content)
         assertEquals("release", body["build_type"]?.jsonPrimitive?.content)
         assertEquals("Pixel 8", body["device_model"]?.jsonPrimitive?.content)
@@ -47,14 +48,14 @@ class DiagnosticsReporterTest {
     fun `a refused report is not reported as sent`() {
         server.enqueue(MockResponse().setResponseCode(401))
 
-        assertFalse(runBlocking { reporter.send(report, installId = "00000000-0000-4000-8000-000000000000") })
+        assertFalse(runBlocking { reporter.send(report, installId = { ID }) })
     }
 
     @Test
     fun `an unreachable server is not reported as sent`() {
         server.shutdown()
 
-        assertFalse(runBlocking { reporter.send(report, installId = "00000000-0000-4000-8000-000000000000") })
+        assertFalse(runBlocking { reporter.send(report, installId = { ID }) })
     }
 
     @Test
@@ -64,5 +65,9 @@ class DiagnosticsReporterTest {
         assertTrue(cut.length < 64 * 1024)
         assertTrue(cut.endsWith("(truncated)"))
         assertEquals("short", DiagnosticsReporter.truncate("short"))
+    }
+
+    private companion object {
+        const val ID = "00000000-0000-4000-8000-000000000000"
     }
 }

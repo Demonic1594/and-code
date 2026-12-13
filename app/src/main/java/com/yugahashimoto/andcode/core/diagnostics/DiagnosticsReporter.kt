@@ -34,16 +34,19 @@ class DiagnosticsReporter(
             .callTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .build(),
 ) {
-    /** True once the report is stored. [installId] groups the reports of one install, and nothing else. */
+    /**
+     * True once the report is stored. [installId] groups the reports of one install, and nothing
+     * else; it is read here, off the main thread, since the first read touches the disk.
+     */
     suspend fun send(
         report: DiagnosticsReport,
-        installId: String,
+        installId: () -> String,
     ): Boolean =
         withContext(Dispatchers.IO) {
             val json =
                 buildJsonObject {
                     put("kind", "manual")
-                    put("install_id", installId)
+                    put("install_id", installId())
                     put("app_version", report.appVersion)
                     put("build_type", report.buildType)
                     put("device_model", report.deviceModel)

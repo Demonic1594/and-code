@@ -227,7 +227,7 @@ fun DiagnosticsSheet(
                                     androidVersion = androidVersion,
                                     body = markdown,
                                 ),
-                                installId = DiagnosticsReporter.installId(context),
+                                installId = { DiagnosticsReporter.installId(context) },
                             )
                         sendState = if (sent) SendState.Sent else SendState.Failed
                     }
