@@ -456,6 +456,8 @@ class FilesMcpScriptTest {
                 "files_callees",
                 "files_change_impact",
                 "files_call_path",
+                "files_read_symbol",
+                "files_read_slices",
                 "files_run_tests",
                 "files_test_results",
                 "files_edit",

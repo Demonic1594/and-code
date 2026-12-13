@@ -43,6 +43,8 @@ object CodexMcp {
             "files_callees",
             "files_change_impact",
             "files_call_path",
+            "files_read_symbol",
+            "files_read_slices",
         )
 
     /** The built-in servers Codex gets; adding or removing one of these through `codex mcp` is refused. */
