@@ -119,4 +119,19 @@ class ShouldStopIdleRuntimeTest {
             ),
         )
     }
+
+    @Test
+    fun `does not stop while an autopilot run holds it open`() {
+        assertFalse(
+            shouldStopIdleRuntime(
+                status = ready,
+                hasActiveWork = false,
+                appInForeground = false,
+                adbConnected = false,
+                idleForMillis = timeout,
+                timeoutMillis = timeout,
+                heldOpen = true,
+            ),
+        )
+    }
 }

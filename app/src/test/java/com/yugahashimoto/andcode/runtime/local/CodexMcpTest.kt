@@ -91,7 +91,7 @@ class CodexMcpTest {
     }
 
     @Test
-    fun `the shared file and chat tools are registered as command-line overrides`() {
+    fun `the shared file, chat, run and watch tools are registered as command-line overrides`() {
         assertEquals(
             listOf(
                 "mcp_servers.and-code-files.command=\"/usr/local/bin/andcode-mcp-lazy\"",
@@ -106,10 +106,14 @@ class CodexMcpTest {
                 "mcp_servers.and-code-run.args=[\"/usr/local/bin/andcode-run-mcp.py\"]",
                 "mcp_servers.and-code-run.startup_timeout_sec=30",
                 "mcp_servers.and-code-run.tool_timeout_sec=120",
+                "mcp_servers.and-code-watch.command=\"/usr/local/bin/andcode-mcp-lazy\"",
+                "mcp_servers.and-code-watch.args=[\"/usr/local/bin/andcode-watch-mcp.py\"]",
+                "mcp_servers.and-code-watch.startup_timeout_sec=30",
+                "mcp_servers.and-code-watch.tool_timeout_sec=120",
             ),
             CodexMcp.BUILT_IN_OVERRIDES,
         )
-        assertEquals(setOf("and-code-files", "and-code-chat", "and-code-run"), CodexMcp.BUILT_IN)
+        assertEquals(setOf("and-code-files", "and-code-chat", "and-code-run", "and-code-watch"), CodexMcp.BUILT_IN)
         // The same servers, scripts and timeouts every other agent gets from the installer.
         assertTrue(AgentMcpConfig.BUILT_IN.containsAll(CodexMcp.BUILT_IN))
     }
@@ -126,7 +130,7 @@ class CodexMcpTest {
     }
 
     @Test
-    fun `listing passes the built-in overrides so the screen shows the file tools`() {
+    fun `listing passes the built-in overrides so the screen shows the built-in tools`() {
         assertEquals(
             "/usr/local/bin/codex " +
                 "'-c' 'mcp_servers.and-code-files.command=\"/usr/local/bin/andcode-mcp-lazy\"' " +
@@ -141,6 +145,10 @@ class CodexMcpTest {
                 "'-c' 'mcp_servers.and-code-run.args=[\"/usr/local/bin/andcode-run-mcp.py\"]' " +
                 "'-c' 'mcp_servers.and-code-run.startup_timeout_sec=30' " +
                 "'-c' 'mcp_servers.and-code-run.tool_timeout_sec=120' " +
+                "'-c' 'mcp_servers.and-code-watch.command=\"/usr/local/bin/andcode-mcp-lazy\"' " +
+                "'-c' 'mcp_servers.and-code-watch.args=[\"/usr/local/bin/andcode-watch-mcp.py\"]' " +
+                "'-c' 'mcp_servers.and-code-watch.startup_timeout_sec=30' " +
+                "'-c' 'mcp_servers.and-code-watch.tool_timeout_sec=120' " +
                 "mcp list --json 2>/dev/null",
             CodexMcp.LIST_SCRIPT,
         )

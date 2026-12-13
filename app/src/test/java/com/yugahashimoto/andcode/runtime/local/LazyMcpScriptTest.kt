@@ -51,6 +51,20 @@ class LazyMcpScriptTest {
     }
 
     @Test
+    fun `a change to a module beside the server asks the server again`() {
+        val folder = temp.newFolder("bin")
+        val server = chatServer.copyTo(File(folder, chatServer.name))
+        val module = File(folder, "andcode-chat-extra.py").apply { writeText("# one\n") }
+        val command = listOf("bash", lazyScript.absolutePath, server.absolutePath)
+        serve(command, listOf(INITIALIZE, TOOLS_LIST))
+        serve(command, listOf(INITIALIZE, TOOLS_LIST))
+        assertEquals(1, starts.readLines().size)
+        module.writeText("# two\n")
+        serve(command, listOf(INITIALIZE, TOOLS_LIST))
+        assertEquals(2, starts.readLines().size)
+    }
+
+    @Test
     fun `a tool call starts the server, which answers it and everything after it`() {
         val replies =
             serve(lazyCommand(), listOf(INITIALIZE, INITIALIZED, TOOLS_LIST, call(""""abc-1""""), call("7"), PING))

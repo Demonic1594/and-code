@@ -1,6 +1,8 @@
 package com.yugahashimoto.andcode.runtime.local
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -275,6 +277,8 @@ class RunMcpScriptTest {
             run(
                 SHELL_SETUP,
                 """
+                import os
+                os.umask(0o022)
                 def header(text):
                     return json.loads(text.split('\n--- output ---\n')[0])
                 def out(text):
@@ -288,9 +292,13 @@ class RunMcpScriptTest {
                 print(out(again) == 'bar\n' + folder, 'new shell' in header(again)['note'])
                 print(header(m.tool_shell({'command': 'false'}))['exitCode'])
                 print(out(m.tool_shell({'command': 'printenv FOO || echo none', 'fresh': True})))
+                saved = m.SHELL.env_file
+                print(oct(os.stat(saved).st_mode & 0o777))
+                m.SHELL.close()
+                print(not os.path.exists(saved))
                 """,
             )
-        assertEquals("True\nTrue None True\nTrue True\n1\nnone", result)
+        assertEquals("True\nTrue None True\nTrue True\n1\nnone\n0o600\nTrue", result)
     }
 
     @Test
@@ -423,9 +431,119 @@ class RunMcpScriptTest {
         )
     }
 
+    @Test
+    fun `the http check does not follow a redirect off the server`() {
+        val result =
+            run(
+                """
+                landed = []
+                class Landing(http.server.BaseHTTPRequestHandler):
+                    def do_GET(self):
+                        landed.append(1)
+                        self.send_response(200)
+                        self.end_headers()
+                    def log_message(self, *args):
+                        pass
+                other = http.server.HTTPServer(('127.0.0.1', 0), Landing)
+                threading.Thread(target=other.serve_forever, daemon=True).start()
+                class Handler(http.server.BaseHTTPRequestHandler):
+                    def do_GET(self):
+                        self.send_response(302)
+                        self.send_header('Location', 'http://127.0.0.1:%d/elsewhere' % other.server_address[1])
+                        self.send_header('Connection', 'close')
+                        self.end_headers()
+                    def log_message(self, *args):
+                        pass
+                httpd = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+                threading.Thread(target=httpd.serve_forever, daemon=True).start()
+                PORT = httpd.server_address[1]
+                def bridge(op, args):
+                    process = {'name': 'api', 'status': 'running', 'port': PORT}
+                    if op == 'list':
+                        return {'processes': [process]}
+                    if op == 'start':
+                        return dict(process, logCursor='1-0')
+                    return {'log': ''}
+                """,
+                """
+                r = m.tool_start({'name': 'api', 'command': 'x', 'port': PORT, 'wait_for': 'http'})
+                print(r['ready'], r['readiness'], len(landed))
+                """,
+            )
+        assertEquals("True GET / answered 302 0", result)
+    }
+
+    @Test
+    fun `run_shell is not failed by another server pruning the shell folder`() {
+        val result =
+            run(
+                SHELL_SETUP +
+                    "\nimport pathlib\n" +
+                    "real_glob = pathlib.Path.glob\n" +
+                    "def racing_glob(self, pattern):\n" +
+                    "    found = list(real_glob(self, pattern))\n" +
+                    "    if found:\n" +
+                    "        found[0].unlink()\n" +
+                    "    return iter(found)\n" +
+                    "pathlib.Path.glob = racing_glob\n",
+                """
+                try:
+                    text = m.tool_shell({'command': 'echo ok'})
+                    print(json.loads(text.split('\n')[0])['exitCode'], text.split('\n--- output ---\n')[1])
+                except Exception as error:
+                    print('RAISED', type(error).__name__)
+                """,
+            )
+        assertEquals("0 ok", result)
+    }
+
+    @Test
+    fun `a huge output is read as its start and its end, and the reply says what was not read`() {
+        val result =
+            run(
+                SHELL_SETUP + "\nm.MAX_SHELL_READ_BYTES = 3000",
+                """
+                text = m.tool_shell({'command': 'seq 1 2000'})
+                head, body = text.split('\n--- output ---\n')
+                lines = [line for line in body.split('\n') if line]
+                print(lines[0], lines[-1], json.loads(head)['unreadBytes'] > 0)
+                """,
+            )
+        assertEquals("1 2000 True", result)
+    }
+
+    @Test
+    fun `a server told to stop takes its shell and its saved variables with it`() {
+        val shell = temp.newFolder("shell")
+        // The saved variables live in the private folder under HOME, not beside the output logs.
+        val home = temp.newFolder("home")
+        val builder = ProcessBuilder("python3", "-I", "-B", script.absolutePath).redirectErrorStream(true)
+        builder.environment()["ANDCODE_RUN_SHELL_DIR"] = shell.absolutePath
+        builder.environment()["HOME"] = home.absolutePath
+        val process = builder.start()
+        try {
+            process.outputStream.write((SHELL_CALL + "\n").toByteArray())
+            process.outputStream.flush()
+            val reply = process.inputStream.bufferedReader().readLine()
+            assertTrue(reply, reply.contains("exitCode") && !reply.contains("isError"))
+            val saved = home.walk().single { it.extension == "env" }
+            assertTrue(saved.path, saved.exists())
+
+            process.destroy()
+            check(process.waitFor(30, TimeUnit.SECONDS)) { "the server did not stop on SIGTERM" }
+            assertFalse(saved.path, saved.exists())
+        } finally {
+            process.destroyForcibly()
+        }
+    }
+
     private companion object {
         /** A shell whose logs go to a temporary folder, and a bridge that must not be called. */
         const val SHELL_SETUP = "import tempfile\nm.SHELL = m.Shell(tempfile.mkdtemp())\ndef bridge(op, args): raise AssertionError(op)"
+
+        /** One run_shell call, as a client writes it. */
+        const val SHELL_CALL =
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run_shell","arguments":{"command":"export A=1"}}}"""
 
         val script: File =
             listOf("src/main/assets/scripts/andcode-run-mcp.py", "app/src/main/assets/scripts/andcode-run-mcp.py")

@@ -64,6 +64,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -113,6 +114,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
@@ -360,7 +363,20 @@ fun ChatHomeScreen(
     var selectedImage by remember { mutableStateOf<ChatImageSource?>(null) }
     // A rewound chat shows only what comes before the point it was rewound to.
     val shownMessages = state.visibleMessages
-    val timelineEntries = remember(shownMessages) { groupConversationTimeline(shownMessages) }
+    // Regroups only the turn a streamed token lands in, not the whole chat.
+    val timelineGrouper = remember(state.sessionId) { TimelineGrouper() }
+    val timelineEntries = remember(shownMessages, timelineGrouper) { timelineGrouper.group(shownMessages) }
+    // A long chat shows its newest rows and loads older ones as the list nears the top. While the
+    // user reads further up, the window is pinned to the row it starts at, so new output arriving at
+    // the bottom does not slide what they are reading away; back at the bottom it follows again.
+    var windowPinnedId by rememberSaveable(state.sessionId) { mutableStateOf<String?>(null) }
+    val windowStart = remember(timelineEntries, windowPinnedId) { transcriptWindowStart(timelineEntries, windowPinnedId) }
+    val windowEntries =
+        remember(timelineEntries, windowStart) {
+            if (windowStart == 0) timelineEntries else timelineEntries.subList(windowStart, timelineEntries.size)
+        }
+    // The list items ahead of the first shown row: the Show earlier row, while there is anything earlier.
+    val rowsOffset = if (windowStart > 0) 1 else 0
     // Retry is offered on this reply only: the latest, with no newer prompt waiting.
     val latestReplyId = remember(timelineEntries) { latestReplyFooterId(timelineEntries) }
     var replyDetailsShown by remember { mutableStateOf<List<ReplyDetail>?>(null) }
@@ -403,9 +419,25 @@ fun ChatHomeScreen(
     var confirmingDelete by remember { mutableStateOf<String?>(null) }
     // Scanned only while the menu or the sheet is open, not on every streamed token.
     val supervised = LocalSupervisedProcesses.current
+    // The window the composer's ring and the Tools panel's bar measure against: the agent's own
+    // report when it gives one, else the model's listed limit.
+    val contextLimit =
+        state.contextWindow.takeIf { it > 0L }
+            ?: providers
+                .firstOrNull { it.id == selectedProviderId }
+                ?.models
+                ?.get(selectedModelId)
+                ?.limit
+                ?.context ?: 0L
     val artifacts =
         remember(shownMessages, supervised, showChatMenu || showArtifacts) {
             if (showChatMenu || showArtifacts) withSupervised(collectArtifacts(shownMessages), supervised) else emptyList()
+        }
+    // The Tools panel counts them once as it opens: it stays open while a turn streams, and the
+    // menu's rule holds there too, no scan per token.
+    val panelArtifactCount =
+        remember(showSidePanel, state.sessionId, supervised) {
+            if (showSidePanel) withSupervised(collectArtifacts(shownMessages), supervised).size else 0
         }
     val haptics = rememberHaptics()
     val sendGate = LocalSendGate.current
@@ -488,6 +520,41 @@ fun ChatHomeScreen(
             ActivityResultContracts.PickMultipleVisualMedia(),
         ) { uris -> coroutineScope.launch { attachImageUris(uris) } }
 
+    // Shows the next page of older rows, keeping the row the user is looking at where it is. The Show
+    // earlier row stays first in the list, and the list would otherwise keep its place on that row and
+    // jump to the oldest of the new rows.
+    val showEarlierRows: () -> Unit = {
+        val start = earlierWindowStart(timelineEntries, windowStart)
+        if (start < windowStart) {
+            val anchor = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key != EARLIER_ROWS_KEY }
+            scrollAnchor = scrollAnchor.copy(stickToBottom = false)
+            windowPinnedId = timelineEntries[start].id
+            if (anchor != null) {
+                earlierWindowScrollTarget(
+                    windowStart = windowStart,
+                    newStart = start,
+                    rowsOffset = rowsOffset,
+                    anchorIndex = anchor.index,
+                    anchorOffset = anchor.offset,
+                    totalEntries = timelineEntries.size,
+                )?.let { (newIndex, scrollOffset) ->
+                    listState.requestScrollToItem(newIndex, scrollOffset)
+                }
+            }
+        }
+    }
+    val latestShowEarlierRows by rememberUpdatedState(showEarlierRows)
+    val latestWindowFirstId by rememberUpdatedState(windowEntries.firstOrNull()?.id)
+    LaunchedEffect(listState, windowStart > 0) {
+        if (windowStart == 0) return@LaunchedEffect
+        // Only once the user has scrolled up: a chat that opens on its newest rows starts at the top
+        // for a moment, before it is taken to the bottom.
+        snapshotFlow { listState.firstVisibleItemIndex < TRANSCRIPT_PREFETCH_ROWS && !scrollAnchor.stickToBottom }
+            .distinctUntilChanged()
+            .filter { it }
+            .collect { latestShowEarlierRows() }
+    }
+
     // Keeps the transcript pinned to the bottom across new messages and the keyboard opening, so the
     // latest bubble is never left clipped under the composer, without fighting a scroll upward.
     LaunchedEffect(listState) {
@@ -507,6 +574,13 @@ fun ChatHomeScreen(
                     isAtBottom = atBottom,
                 )
             scrollAnchor = decision.anchor
+            // Reading further up pins the window where it starts; back at the bottom it follows the
+            // newest rows again, and drops the older ones it had loaded.
+            if (!decision.anchor.stickToBottom && windowPinnedId == null) {
+                windowPinnedId = latestWindowFirstId
+            } else if (decision.anchor.stickToBottom && atBottom && windowPinnedId != null) {
+                windowPinnedId = null
+            }
             if (decision.shouldScroll && !userScrolling) {
                 programmaticScroll = true
                 try {
@@ -544,7 +618,15 @@ fun ChatHomeScreen(
         isAtBottom.value = false
         // A match is a place to stay: the transcript stops following new output until scrolled back down.
         scrollAnchor = scrollAnchor.copy(stickToBottom = false)
-        listState.animateScrollToItem(row)
+        if (row >= windowStart) {
+            listState.animateScrollToItem(row - windowStart + rowsOffset)
+        } else {
+            // An older match than the chat shows: show from its turn on, and go straight to it, since
+            // the rows between are not laid out yet.
+            val start = transcriptWindowStartShowing(timelineEntries, row)
+            windowPinnedId = timelineEntries[start].id
+            listState.requestScrollToItem(row - start + (if (start > 0) 1 else 0))
+        }
     }
 
     // Dictation adds to what is already in the box (typed, or dictated before the microphone was
@@ -617,6 +699,7 @@ fun ChatHomeScreen(
         if (showSidePanel) {
             sessionToolsActions.onRefreshPreviewAvailability()
             sessionToolsActions.onRefreshProjectActions()
+            sessionToolsActions.onRefreshGit()
         }
     }
 
@@ -851,7 +934,11 @@ fun ChatHomeScreen(
                             // it, which is a bigger, riskier action than this affordance is meant
                             // for (see issue #269).
                             val lastUserMessageId = shownMessages.lastOrNull { it.isUser }?.id
-                            itemsIndexed(timelineEntries, key = { _, entry -> entry.id }) { index, entry ->
+                            if (windowStart > 0) {
+                                item(key = EARLIER_ROWS_KEY) { ShowEarlierRows(onClick = showEarlierRows) }
+                            }
+                            itemsIndexed(windowEntries, key = { _, entry -> entry.id }) { windowIndex, entry ->
+                                val index = windowStart + windowIndex
                                 val copyable =
                                     when (entry) {
                                         is TimelineEntry.UserMessage ->
@@ -925,26 +1012,31 @@ fun ChatHomeScreen(
                                                     haptics.perform(if (copied) HapticEvent.CONFIRM else HapticEvent.REJECT)
                                                 }
                                                 ReplyActionRow(
-                                                    showRetry =
-                                                        showsRetry(
-                                                            reply,
-                                                            isLatest,
-                                                            state.isRunning,
-                                                            isBusy = state.isRewinding || state.isRestoringFiles,
-                                                        ),
                                                     speaking = replySpeaker.speakingKey == footer.id,
                                                     onCopy = { copyText(replyPlainText(reply.texts)) },
                                                     onCopyMarkdown = { copyText(replyMarkdown(reply.texts)) },
-                                                    onRetry = {
-                                                        // Restoring drops the reply's changes, so it is asked, never assumed.
-                                                        reply.promptMessageId?.let { promptId ->
-                                                            if (reply.changedFiles && !canRewind && canRestoreFiles(promptId)) {
-                                                                retryAsking = reply
-                                                            } else {
-                                                                onRetryReply(promptId, false)
+                                                    onRetry =
+                                                        if (
+                                                            showsRetry(
+                                                                reply,
+                                                                isLatest,
+                                                                state.isRunning,
+                                                                isBusy = state.isRewinding || state.isRestoringFiles,
+                                                            )
+                                                        ) {
+                                                            {
+                                                                // Restoring drops the reply's changes, so it is asked, never assumed.
+                                                                reply.promptMessageId?.let { promptId ->
+                                                                    if (reply.changedFiles && !canRewind && canRestoreFiles(promptId)) {
+                                                                        retryAsking = reply
+                                                                    } else {
+                                                                        onRetryReply(promptId, false)
+                                                                    }
+                                                                }
                                                             }
-                                                        }
-                                                    },
+                                                        } else {
+                                                            null
+                                                        },
                                                     onToggleSpeech = {
                                                         replySpeaker.toggle(
                                                             footer.id,
@@ -962,6 +1054,18 @@ fun ChatHomeScreen(
                                                             )
                                                     },
                                                     onDetails = { replyDetailsShown = replyDetails(reply, footer.durationMs) },
+                                                    onUndoChanges =
+                                                        reply.promptMessageId?.takeIf { promptId ->
+                                                            showsUndoChanges(
+                                                                reply,
+                                                                isLatest,
+                                                                state.isRunning,
+                                                                isBusy = state.isRewinding || state.isRestoringFiles,
+                                                                canUndo =
+                                                                    state.fileRestore == null && state.rewoundFrom == null &&
+                                                                        canRestoreFiles(promptId),
+                                                            )
+                                                        }?.let { promptId -> { onRestoreFiles(promptId) } },
                                                 )
                                             }
                                         },
@@ -1064,7 +1168,8 @@ fun ChatHomeScreen(
 
             SubagentsTrack(subagents = subagents, onSubagentClick = onSubagentClick)
 
-            val latestTodoEntry = timelineEntries.filterIsInstance<TimelineEntry.Todo>().lastOrNull()
+            val latestTodoEntry =
+                remember(timelineEntries) { timelineEntries.lastOrNull { it is TimelineEntry.Todo } as? TimelineEntry.Todo }
             val activeTodos =
                 latestTodoEntry
                     // A file the agent deletes off its own disk, or a task list it never marks
@@ -1226,12 +1331,7 @@ fun ChatHomeScreen(
                         forcesQueue = forcesQueue,
                         enterToSend = enterToSend,
                         contextTokensUsed = state.contextTokensUsed,
-                        contextLimit =
-                            state.contextWindow.takeIf { it > 0L }
-                                ?: providers
-                                    .firstOrNull { it.id == selectedProviderId }
-                                    ?.models?.get(selectedModelId)
-                                    ?.limit?.context ?: 0L,
+                        contextLimit = contextLimit,
                         tokensPerSecond = state.connectionQuality?.tokensPerSecond ?: 0.0,
                         onOpenContextBreakdown = contextActions.onOpen.takeIf { state.contextBreakdownAvailable },
                         showSlashCommands = showSlashCommands,
@@ -1334,9 +1434,22 @@ fun ChatHomeScreen(
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             SessionToolsPanel(
-                state = sessionTools.copy(usage = state.sessionUsage),
+                state =
+                    sessionTools.copy(
+                        usage = state.sessionUsage,
+                        processes = supervised,
+                        context = SessionContextFill.of(state.contextTokensUsed, contextLimit),
+                        artifactCount = panelArtifactCount,
+                    ),
                 actions = sessionToolsActions,
                 onClose = { showSidePanel = false },
+                chatActions =
+                    SessionToolsChatActions(
+                        onOpenContextBreakdown = contextActions.onOpen.takeIf { state.contextBreakdownAvailable },
+                        // Like the context sheet: only where the agent compacts on request, and not mid-turn.
+                        onCompact = contextActions.onCompact.takeIf { state.compactAvailable && !state.isRunning },
+                        onOpenArtifacts = { showArtifacts = true },
+                    ),
             )
         }
     }
@@ -1386,7 +1499,7 @@ fun ChatHomeScreen(
     }
 
     activityGroupId?.let { groupId ->
-        val parts = findActivityParts(state.messages, groupId)
+        val parts = activityParts(timelineEntries, groupId)
         if (parts.isNotEmpty()) {
             AssistantActivitySheet(
                 parts = parts,
