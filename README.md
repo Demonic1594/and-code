@@ -6,6 +6,7 @@
   <a href="https://github.com/yuga-hashimoto/and-code"><img src="https://img.shields.io/badge/fork%20of-yuga--hashimoto%2Fand--code-blue" alt="Fork of yuga-hashimoto/and-code" /></a>
   <a href="https://github.com/Demonic1594/and-code/releases/latest"><img src="https://img.shields.io/github/v/release/Demonic1594/and-code?label=AndCode%20LH" alt="Fork release" /></a>
   <a href="https://github.com/yuga-hashimoto/and-code/releases/latest"><img src="https://img.shields.io/github/v/release/yuga-hashimoto/and-code?label=upstream%20release" alt="Upstream release" /></a>
+  <a href="https://snyk.io/test/github/yuga-hashimoto/and-code"><img src="https://snyk.io/test/github/yuga-hashimoto/and-code/badge.svg" alt="Known Vulnerabilities" /></a>
 </p>
 
 **Run Claude Code, OpenAI Codex, OpenCode, and Google Antigravity locally on Android through a native GUI — no terminal or PC required.**
@@ -360,6 +361,8 @@ adb install -r app/build/outputs/apk/github/debug/app-github-debug.apk
 ## Testing
 
 This project is tested with BrowserStack.
+
+Security scanning is provided by [Snyk](https://snyk.io/).
 
 ## Contributing
 

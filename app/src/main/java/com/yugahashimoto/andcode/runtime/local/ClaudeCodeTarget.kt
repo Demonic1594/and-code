@@ -31,6 +31,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.SessionApproval
 import com.yugahashimoto.andcode.runtime.SubscriptionRateLimit
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
+import com.yugahashimoto.andcode.runtime.isSystemWorkspacePath
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -942,13 +943,16 @@ class ClaudeCodeTarget(
                         .sortedBy { it.name.lowercase() }
                         .map { "$WORKSPACE_ROOT/${it.name}" }
             }
-        return (fromSessions + onDisk).distinct().map { path ->
-            WorkspaceRef(
-                id = path,
-                name = path.trimEnd('/').substringAfterLast('/').ifBlank { path },
-                path = path,
-            )
-        }
+        return (fromSessions + onDisk)
+            .distinct()
+            .filterNot(::isSystemWorkspacePath)
+            .map { path ->
+                WorkspaceRef(
+                    id = path,
+                    name = path.trimEnd('/').substringAfterLast('/').ifBlank { path },
+                    path = path,
+                )
+            }
     }
 
     private fun titleFromPrompt(prompt: String): String? {

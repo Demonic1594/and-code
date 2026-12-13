@@ -119,6 +119,14 @@ removed: `CodexMcp` refuses to add or remove a server under those names. A `code
 terminal does not get them. Behaviour taken from Codex's source (config loader, `stdio_server_launcher.rs`,
 `config_processor.rs`), not yet run against a device.
 
+### Project hooks
+
+Open a workspace with Codex selected and tap **Codex hooks** in the workspace toolbar. The
+screen lists the effective hooks for that project's directory, including user and project sources.
+It is read-only. To review hooks or change their trust, open the project terminal, run
+`codex` and use `/hooks`. If the installed runtime does not expose the listing method, the
+screen still points to this terminal workflow.
+
 ## Why this is more tractable than Antigravity's integration
 
 Antigravity's CLI is a full-screen terminal program with no scriptable protocol, so that integration
@@ -257,6 +265,17 @@ non-functional, second sandboxing layer.
 - AndCode does not compact Codex chats by itself: the 90% gate OpenCode chats get before a prompt
   keys off the model's listed limit, which Codex models do not have, and Codex compacts on its own.
 
+## Adding instructions while Codex is working
+
+With Send behavior set to Auto or Steer, typing or attaching a file replaces Stop with Send.
+Clear the composer to show Stop again. Long-press Send to choose Steer, Queue or Interrupt
+for just that message. Existing explicit Queue and Interrupt preferences are preserved.
+
+A steer uses `turn/steer` with the thread ID, the original `expectedTurnId` and the same text
+and image encoding as a normal turn. If the turn ID is not available yet, the message waits
+in the queue. If delivery is uncertain, check the conversation before choosing Edit to resend.
+This avoids automatically duplicating a request that may have reached the server.
+
 ## Reasoning effort and Fast mode
 
 Both come from `model/list` (verified live against `codex-cli 0.163.0`; a Codex version whose models
@@ -306,7 +325,9 @@ This was a schema check only: no signed-in turn was run against 0.170.0. The liv
 
 ## Chat history and resuming threads
 
-A thread stored by an earlier app-server process must be loaded with `thread/resume` before `turn/start`. A thread with no messages in the app's store (for example one started in the terminal) is filled by `CodexHistoryBackfill` from `thread/items/list`, newest page first, whenever its transcript is read and again before a send. The drawer's pull request scan is the exception: it reads only what the store already holds (`listMessagesForScan`), so listing chats does not pull every chat's history into memory. A chat started elsewhere therefore gets its pull request badge once it has been opened.
+A thread stored by an earlier app-server process must be loaded with `thread/resume` before `turn/start`. On the first read or send after an app restart, `CodexHistoryBackfill` checks `thread/items/list` even when a local transcript exists. It fills missing turns and keeps older cached messages outside the fetched pages. Live turns skip this check. Failed reads keep the cached transcript available and can be retried. During a reply, the app periodically saves streamed text and flushes the cache again when the turn ends. Recovering a transcript does not restart an interrupted task.
+
+The drawer's pull request scan is the exception: it reads only what the store already holds (`listMessagesForScan`), so listing chats does not pull every chat's history into memory. A chat started elsewhere therefore gets its pull request badge once it has been opened.
 
 Checked on 2026-11-30 against a real `codex-cli 0.170.0` app-server with a mock model provider, not a signed-in account:
 
@@ -350,6 +371,19 @@ Sandboxing, which is untested there), which suits a question that should change 
 are outside Codex's sandbox and the fork keeps the configured MCP servers: only its instructions keep
 it from calling them. The request shapes follow the v2 protocol source (`ephemeral` is not marked
 experimental there); no side question has been run against a live app-server yet.
+
+## MCP approvals and forms
+
+Codex app-server can ask for confirmation with `mcpServer/elicitation/request`. Even a form with
+no fields needs a decision. The chat displays the server, message and available tool details.
+Allow once sends `accept` without a persistent grant. Reject sends `decline`, and closing the card
+sends `cancel`. Automatic permission approval does not apply to these requests.
+
+Required form fields are marked with an asterisk. The client encodes strings, numbers, booleans
+and single or multiple choices, omitting optional blanks. URL requests display a selectable URL
+for manual review and completion. The app does not automatically launch links. Unsupported
+request shapes are cancelled. Outstanding cards belong to the process that requested them and
+can be recovered by reopening the chat while that process is alive.
 
 ## Testing
 

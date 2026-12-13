@@ -177,8 +177,12 @@ any page you open would; AndCode does not relay them.
   commonly a cloud-backed service (e.g. Google's), and audio and/or the recognized text may be sent
   to that service's servers depending on which service is installed and configured, and on that
   service's own settings (an on-device/offline recognizer, if one is installed and selected, would
-  not need to). AndCode does not choose or restrict which recognition service handles this, and does
-  not request the platform's "prefer offline" recognition flag.
+  not need to). AndCode does not choose or restrict which recognition service handles this, with one
+  exception: on Android 12 and later, when the device default is AndCode's own recognition service
+  (which happens when AndCode is selected as the default assistant, and which has no recognition
+  engine of its own) or no default is set, and an external recognition service is installed,
+  AndCode delegates to that external service (Google's, when it is installed) instead. AndCode does not request the platform's "prefer offline"
+  recognition flag.
 - **Camera (`CAMERA`)** is used only to scan a connection QR code (via the bundled
   ZXing scanner) when adding a remote OpenCode connection. AndCode does not otherwise access or
   store camera images.

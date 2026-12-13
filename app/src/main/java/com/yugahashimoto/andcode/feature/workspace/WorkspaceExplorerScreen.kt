@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -143,6 +144,7 @@ fun WorkspaceExplorerScreen(
     onOpenSourceControl: () -> Unit = {},
     onOpenChange: (OpenCodeFileChange) -> Unit = {},
     gitActions: GitActions = GitActions(),
+    onOpenCodexHooks: (() -> Unit)? = null,
     fileActions: ExplorerFileActions? = null,
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -189,6 +191,11 @@ fun WorkspaceExplorerScreen(
             if (state.canRunGit) {
                 IconButton(onClick = onOpenSourceControl) {
                     Icon(Icons.Outlined.AccountTree, contentDescription = stringResource(R.string.git_title))
+                }
+            }
+            if (onOpenCodexHooks != null) {
+                IconButton(onClick = onOpenCodexHooks) {
+                    Icon(Icons.AutoMirrored.Filled.ListAlt, contentDescription = stringResource(R.string.codex_hooks_title))
                 }
             }
             IconButton(onClick = onOpenTerminal) {

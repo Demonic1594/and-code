@@ -4,6 +4,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeHealth
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeProject
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
+import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -49,52 +50,163 @@ data class WorkspaceRef(
     val id: String,
     val name: String,
     val path: String,
+    /** The runtime project this folder belongs to, when the runtime reported one. */
+    val projectId: String? = null,
 )
 
 internal fun mergeWorkspaceRefs(
     currentDirectory: String?,
     sessions: List<OpenCodeSession>,
     projects: List<OpenCodeProject>,
+    excludeSystemPaths: Boolean = false,
 ): List<WorkspaceRef> {
-    val workspaces = linkedMapOf<String, WorkspaceRef>()
+    // A chat in its own worktree is listed under its project, not as a project of its own, however
+    // the folder reaches this list: OpenCode may report a worktree it has worked in as a project,
+    // so such a project neither owns folders nor names a session's project.
+    val chatWorktreeProjectIds =
+        projects.filter { ChatWorktreePaths.projectOf(it.worktree) != null }.map { it.id }.toSet()
+    val merger = WorkspaceRefMerger(projects.filterNot { it.id in chatWorktreeProjectIds }, excludeSystemPaths)
+    merger.add(currentDirectory?.let(ChatWorktreePaths::projectOrSelf))
+    sessions.forEach { session ->
+        val directory = session.directory?.let(ChatWorktreePaths::projectOrSelf)
+        val projectId = session.projectId.takeIf { directory == session.directory && it !in chatWorktreeProjectIds }
+        merger.add(directory, projectId = projectId)
+    }
+    projects
+        .asSequence()
+        .filterNot { it.id == GLOBAL_PROJECT_ID }
+        .forEach { project ->
+            val chatWorktreeOf = ChatWorktreePaths.projectOf(project.worktree)
+            if (chatWorktreeOf != null) {
+                merger.add(chatWorktreeOf)
+            } else {
+                merger.add(project.worktree, project.name, projectId = project.id)
+            }
+        }
+    return merger.workspaces()
+}
+
+/** The server's project-less sentinel ID. */
+private const val GLOBAL_PROJECT_ID = "global"
+
+/** Bare mount points that must never own the folders beneath them by prefix alone. */
+private val BROAD_WORKSPACE_ROOTS = setOf("/", "/workspace", "/root")
+
+/**
+ * Internal app, runtime, and XDG state directories inside the sandbox that are never user
+ * projects (for example `/workspace/.andcode/terminal` or `/root/.config/opencode`).
+ */
+private val SYSTEM_WORKSPACE_PREFIXES =
+    listOf(
+        "/workspace/.andcode",
+        "/workspace/.and-code",
+        "/workspace/.andcode-attachments",
+        "/workspace/.andcode-prompts",
+        "/root/.andcode",
+        "/root/.and-code",
+        "/root/.config",
+        "/root/.cache",
+        "/root/.local",
+        "/root/.claude",
+        "/root/.codex",
+        "/root/.gemini",
+        "/root/.android",
+    )
+
+internal fun isSystemWorkspacePath(path: String): Boolean {
+    val segments = ArrayDeque<String>()
+    path
+        .trim()
+        .replace('\\', '/')
+        .split('/')
+        .forEach { segment ->
+            when (segment) {
+                "", "." -> Unit
+                ".." -> segments.removeLastOrNull()
+                else -> segments.addLast(segment)
+            }
+        }
+    val normalized = segments.joinToString(separator = "/", prefix = "/")
+    return SYSTEM_WORKSPACE_PREFIXES.any { prefix ->
+        normalized == prefix || normalized.startsWith("$prefix/")
+    }
+}
+
+private fun normalizedWorkspacePath(path: String?): String? = path?.trim()?.trimEnd('/', '\\')?.takeIf { it.isNotEmpty() && it != "/" }
+
+/** GLOBAL_PROJECT_ID (and blank) IDs mark project-less sessions, not a project worth grouping by. */
+private fun String?.validProjectId(): String? = this?.takeIf { it.isNotBlank() && it != GLOBAL_PROJECT_ID }
+
+// Without a matching project (the project list failed to load), a `.worktree/<branch>`
+// leaf still folds back to the repository root it was cut from.
+private fun withoutWorktreeLeaf(path: String): String {
+    val marker = "/.worktree/"
+    val index = path.indexOf(marker)
+    return if (index > 0) path.substring(0, index) else path
+}
+
+// Only the on-device sandbox has app-owned state under these paths. On a remote server the same
+// paths (for example a dotfiles repo in /root/.config) can be real projects, so the caller opts in.
+private class WorkspaceRefMerger(
+    projects: List<OpenCodeProject>,
+    private val excludeSystemPaths: Boolean,
+) {
+    private val workspaces = linkedMapOf<String, WorkspaceRef>()
+
+    // A project's canonical root owns every session under it: a subdirectory, or a
+    // `.worktree/<branch>` leaf of the same repository, is a chat of that project, not a
+    // workspace of its own. The bare mount points own nothing by prefix — `/workspace`
+    // would otherwise swallow every project beneath it.
+    private val projectRoots =
+        projects
+            .filterNot { it.id == GLOBAL_PROJECT_ID }
+            .mapNotNull { project ->
+                normalizedWorkspacePath(project.worktree)?.let { it to project }
+            }
+            .filter { (root, _) -> root !in BROAD_WORKSPACE_ROOTS }
+
+    // A session that already knows its project folds into it even from a misplaced sibling
+    // worktree outside the canonical root. Broad roots are allowed here: the session asked
+    // for this project by ID, unlike the prefix match above.
+    private val projectsById =
+        projects
+            .filterNot { it.id == GLOBAL_PROJECT_ID }
+            .filter { normalizedWorkspacePath(it.worktree) != null }
+            .associateBy { it.id }
+
+    fun workspaces(): List<WorkspaceRef> = workspaces.values.toList()
 
     fun add(
         path: String?,
         preferredName: String? = null,
+        projectId: String? = null,
     ) {
-        val normalized = path?.trim()?.takeIf { it.isNotEmpty() && it != "/" } ?: return
-        val fallbackName =
-            normalized
-                .trimEnd('/', '\\')
-                .substringAfterLast('/')
-                .substringAfterLast('\\')
-                .ifBlank { normalized }
+        val raw = normalizedWorkspacePath(path) ?: return
+        val resolvedProjectId = projectId.validProjectId()
+        val owner = resolvedProjectId?.let { projectsById[it] } ?: owningProject(raw)
+        val normalized =
+            owner?.let { normalizedWorkspacePath(it.worktree) } ?: withoutWorktreeLeaf(raw)
+        if (excludeSystemPaths && isSystemWorkspacePath(normalized)) return
         val existing = workspaces[normalized]
         val name =
             preferredName?.trim()?.takeIf(String::isNotEmpty)
                 ?: existing?.name
-                ?: fallbackName
+                ?: normalized.substringAfterLast('/').substringAfterLast('\\').ifBlank { normalized }
         workspaces[normalized] =
             WorkspaceRef(
                 id = normalized,
                 name = name,
                 path = normalized,
+                projectId =
+                    resolvedProjectId ?: owner?.id?.validProjectId() ?: existing?.projectId,
             )
     }
 
-    // A chat in its own worktree is listed under its project, not as a project of its own, however
-    // the folder reaches this list: OpenCode may report a worktree it has worked in as a project.
-    add(currentDirectory?.let(ChatWorktreePaths::projectOrSelf))
-    sessions.forEach { add(it.directory?.let(ChatWorktreePaths::projectOrSelf)) }
-    projects
-        .asSequence()
-        .filterNot { it.id == "global" }
-        .forEach { project ->
-            val chatWorktreeOf = ChatWorktreePaths.projectOf(project.worktree)
-            if (chatWorktreeOf != null) add(chatWorktreeOf) else add(project.worktree, project.name)
-        }
-
-    return workspaces.values.toList()
+    private fun owningProject(path: String): OpenCodeProject? =
+        projectRoots
+            .filter { (root, _) -> path == root || path.startsWith("$root/") }
+            .maxByOrNull { it.first.length }
+            ?.second
 }
 
 internal fun mergeSessionLists(sessionLists: List<List<OpenCodeSession>>): List<OpenCodeSession> {
@@ -230,6 +342,21 @@ interface RuntimeTarget : OpenCodeBackend {
      */
     val providerCatalogChanges: Flow<Unit>
         get() = emptyFlow()
+
+    /**
+     * Capture the destination at tap time. OpenCode V2 defaults to steer on its normal prompt
+     * endpoint. Omitting agent and model keeps the active session settings unchanged.
+     * A null action means the turn is not ready yet, so the caller should queue the input.
+     */
+    fun prepareSteer(
+        sessionId: String,
+        request: PromptRequest,
+    ): (suspend () -> Unit)? =
+        if (capabilities.supportsSteering) {
+            { sendMessage(sessionId, request) }
+        } else {
+            null
+        }
 
     /** Latest known subscription rate-limit snapshot for this target, or null when unsupported/unknown. */
     val rateLimits: StateFlow<SubscriptionRateLimit?>

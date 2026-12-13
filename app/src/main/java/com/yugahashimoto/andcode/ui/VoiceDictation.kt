@@ -27,6 +27,8 @@ internal suspend fun runVoiceDictation(
     speechManager: SpeechRecognizerManager,
     localeTag: () -> String,
     chatViewModel: ChatViewModel,
+    /** Reports a recogniser error by its code and message; a permission error gets its own fix. */
+    reportError: (code: Int?, message: String) -> Unit = { _, message -> chatViewModel.reportSpeechError(message) },
 ) {
     val transcript = SpeechTranscriptAccumulator()
     val silence = VoiceDictationSilenceTracker()
@@ -66,7 +68,7 @@ internal suspend fun runVoiceDictation(
                                 keepListeningThroughPauses = true,
                             )
                         if (outcome == VoiceDictationOutcome.REPORT) {
-                            chatViewModel.reportSpeechError(result.message)
+                            reportError(result.code, result.message)
                         }
                     }
                 }
