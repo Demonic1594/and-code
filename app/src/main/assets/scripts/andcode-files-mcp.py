@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """AndCode guest files MCP server (stdlib only).
 
-Read-only code-navigation tools that every agent AndCode hosts gets the same way,
-on top of the read, grep and glob tools each agent already brings:
+Code-navigation and editing tools that every agent AndCode hosts gets the same way, on top of
+the read, edit, grep and glob tools each agent already brings. All are read-only except files_lint,
+the test runner and the editing tools: the first two run project code, the editing tools write files:
 
 - ``files_project_map``: a compact map of a project's source files and the
   classes and functions each defines, so an agent can orient itself without
@@ -24,7 +25,24 @@ on top of the read, grep and glob tools each agent already brings:
   ``files_call_path``: a call graph worked out on demand, from
   andcode-files-graph.py beside this script (what calls a function, what it
   calls, what the uncommitted changes can break, and how one function reaches
-  another), with a confidence on every edge.
+  another), with a confidence on every edge; ``files_find_implementations``
+  (subtypes and overrides) comes from the same module.
+- ``files_read_symbol`` and ``files_read_slices``: read just a definition
+  (with its doc comment and the imports it uses) or several line ranges in
+  one call, from andcode-files-read.py beside this script.
+- ``files_git_diff``, ``files_git_history`` and ``files_git_blame``: compact
+  git inspection from andcode-files-git.py beside this script, with lockfiles
+  and generated files summarised and a character budget.
+- ``files_run_tests`` and ``files_test_results``: run the tests near the
+  changed files (or all of them) with the project's own runner, from
+  andcode-files-tests.py beside this script, and get back a short list of
+  failures. Unlike every tool above, these run project code.
+- ``files_edit``, ``files_apply_patch``, ``files_structural_replace`` and
+  ``files_rename_symbol``: several edits at once (matched loosely when the
+  text is off by whitespace or indentation), a unified diff placed by its
+  text, an ast-grep rewrite and a rename across files, from
+  andcode-files-edit.py beside this script. Each writes all of its files or
+  none and returns the diff; the rewrite and the rename preview by default.
 
 The guest image ships ripgrep, fd and universal-ctags, and setup adds tgrep when
 its download works. Every tool still works without them (ast-grep aside),
@@ -63,7 +81,7 @@ import time
 from pathlib import Path
 
 SERVER_NAME = "and-code-files"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.5.0"
 
 # Below the agents' 120 s MCP timeout, so a slow search reports instead of being killed.
 COMMAND_TIMEOUT_S = 90
@@ -1754,26 +1772,42 @@ HANDLERS = {
 }
 
 
-def _load_graph_tools():
-    """Adds the call graph tools from andcode-files-graph.py beside this script, when it is there."""
-    module_path = Path(__file__).with_name("andcode-files-graph.py")
-    if not module_path.is_file():
-        return
-    spec = importlib.util.spec_from_file_location("andcode_files_graph", module_path)
-    module = importlib.util.module_from_spec(spec)
-    # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
-    writes_bytecode = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = writes_bytecode
-    tools, handlers = module.register(globals())
-    TOOLS.extend(tools)
-    HANDLERS.update(handlers)
+# Tool modules beside this script, each loaded when it is there: the call graph, then targeted
+# reading, which takes each definition's extent from the call graph's per-file models, then compact
+# git inspection, then the test runner, which asks the call graph for the tests that reach changed
+# code, then the editing tools, whose rename uses the call graph too.
+TOOL_MODULES = (
+    ("andcode-files-graph.py", "andcode_files_graph"),
+    ("andcode-files-read.py", "andcode_files_read"),
+    ("andcode-files-git.py", "andcode_files_git"),
+    ("andcode-files-tests.py", "andcode_files_tests"),
+    ("andcode-files-edit.py", "andcode_files_edit"),
+)
+MODULES = {}
 
 
-_load_graph_tools()
+def _load_tool_modules():
+    """Adds the tools of each module in TOOL_MODULES that is installed beside this script."""
+    for file_name, module_name in TOOL_MODULES:
+        module_path = Path(__file__).with_name(file_name)
+        if not module_path.is_file():
+            continue
+        spec = importlib.util.spec_from_file_location(module_name, module_path)
+        module = importlib.util.module_from_spec(spec)
+        # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
+        writes_bytecode = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = writes_bytecode
+        MODULES[module_name] = module
+        tools, handlers = module.register(globals())
+        TOOLS.extend(tools)
+        HANDLERS.update(handlers)
+
+
+_load_tool_modules()
 
 
 def respond(obj):

@@ -425,7 +425,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `the server lists twelve read-only tools and reports bad calls as tool errors`() {
+    fun `the server lists its tools, not all read-only, and reports bad calls as tool errors`() {
         val replies =
             serve(
                 """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""",
@@ -456,14 +456,29 @@ class FilesMcpScriptTest {
                 "files_callees",
                 "files_change_impact",
                 "files_call_path",
+                "files_find_implementations",
+                "files_read_symbol",
+                "files_read_slices",
+                "files_git_diff",
+                "files_git_history",
+                "files_git_blame",
+                "files_run_tests",
+                "files_test_results",
+                "files_edit",
+                "files_apply_patch",
+                "files_structural_replace",
+                "files_rename_symbol",
             ),
             names,
         )
+        val writers = setOf("files_edit", "files_apply_patch", "files_structural_replace", "files_rename_symbol")
         (0 until tools.length()).forEach {
             val annotations = tools.getJSONObject(it).getJSONObject("annotations")
-            // files_lint runs programs the repository ships, so a client asks before it runs.
-            assertEquals(names[it] != "files_lint", annotations.getBoolean("readOnlyHint"))
-            assertFalse(annotations.getBoolean("destructiveHint"))
+            // files_lint and the test runner run project code, and the editors write files, so a client asks
+            // before any of them.
+            val notReadOnly = setOf("files_lint", "files_run_tests", "files_test_results") + writers
+            assertEquals(names[it] !in notReadOnly, annotations.getBoolean("readOnlyHint"))
+            assertEquals(names[it] in writers, annotations.getBoolean("destructiveHint"))
         }
         // A Codex side question never asks, so it may call exactly the read-only tools.
         val readOnly = (0 until tools.length()).filter { tools.getJSONObject(it).getJSONObject("annotations").getBoolean("readOnlyHint") }

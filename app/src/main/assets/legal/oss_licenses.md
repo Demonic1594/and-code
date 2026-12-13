@@ -150,6 +150,14 @@ test enforces the two stay byte-for-byte identical). An artifact absent from the
 a claim that it ships no NOTICE file — only that none of the standard `NOTICE`/`NOTICE.txt` entry
 names were found at the top level of its jar/aar or its nested `classes.jar`.
 
+## Code adapted into the bundled guest scripts
+
+`app/src/main/assets/scripts/andcode-files-git.py` (the `files_git_*` tools) decides which files
+are lockfiles or generated with name patterns adapted from GitHub Linguist's
+`lib/linguist/generated.rb` — [github-linguist/linguist](https://github.com/github-linguist/linguist),
+MIT License, Copyright (c) 2017 GitHub, Inc. The script carries that copyright and permission
+notice in its header.
+
 ## Bundled price catalog (models.dev snapshot)
 
 `app/src/main/assets/pricing/models-dev-snapshot.json` is a filtered snapshot of the
@@ -198,6 +206,16 @@ AndCode's own code. Its table of README sections to show when no question is ask
 (`DEFAULT_SECTIONS`) is adapted from the section priority keywords of
 [aserper/RTFD](https://github.com/aserper/RTFD), MIT licensed (Copyright (c) Amit Serper, per its
 `pyproject.toml`). No other RTFD code is included.
+## Loose matching in the file-editing tool (opencode)
+
+`app/src/main/assets/scripts/andcode-files-edit.py` (the `files_edit` tool) finds old text that
+has no exact match with strategies adapted from opencode's edit tool: lines with their edge
+whitespace trimmed, whitespace collapsed, indentation ignored, the whole text trimmed, and a block
+known by its first and last lines. These five of opencode's nine strategies are rewritten in
+Python from [anomalyco/opencode](https://github.com/anomalyco/opencode)
+(`packages/opencode/src/tool/edit.ts`), which is MIT licensed (LICENSE, Copyright (c) 2025
+opencode); the block one is tried last here and third there. The full MIT notice is kept at the
+top of the script.
 
 ## Bundled fonts
 
