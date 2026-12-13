@@ -103,14 +103,20 @@ the emulator against the installed 0.155.1, where `config.toml` gained and lost 
 server is always used, so the screen offers removal rather than a connect toggle.
 
 AndCode's own `and-code-files` server (the shared file tools the other agents get from the installer;
-all read-only but `files_lint`) is not written to `config.toml` either. `CodexSandboxLauncher` passes it to every `codex`
-process as `-c mcp_servers.and-code-files.*` overrides (`CodexMcp.BUILT_IN_OVERRIDES`), and the list
-command carries the same overrides so the screen shows it. Codex loads `-c` values as its
+read-only but for `files_lint`, the test runner, the editing tools and `files_repo_note`, which saves
+a note for later chats; its search tools write and at once remove a small marker file at the project's
+top, and `files_repo_profile` keeps its profile and symbol cache under the app's own state folder),
+`and-code-run` (kept processes and `run_shell`; only `run_list` and `run_logs` are marked read-only, so
+Codex asks before the rest) and `and-code-watch` server (waiting for PR checks, merges and other
+events) are not written to `config.toml` either. `CodexSandboxLauncher` passes them to every `codex`
+process as `-c mcp_servers.and-code-files.*`, `-c mcp_servers.and-code-run.*` and
+`-c mcp_servers.and-code-watch.*` overrides (`CodexMcp.BUILT_IN_OVERRIDES`), and the list command
+carries the same overrides so the screen shows them. Codex loads `-c` values as its
 highest-precedence "session flags" layer, never writes them back, and keeps them across
-`config/mcpServer/reload`; it starts the server per thread in the thread's own `cwd`. So the user's file
-stays untouched, the server cannot drift out of date, and like the other agents' built-ins it cannot be
-removed: `CodexMcp` refuses to add or remove a server under that name. A `codex` started by hand in the
-terminal does not get it. Behaviour taken from Codex's source (config loader, `stdio_server_launcher.rs`,
+`config/mcpServer/reload`; it starts each server per thread in the thread's own `cwd`. So the user's file
+stays untouched, the servers cannot drift out of date, and like the other agents' built-ins they cannot be
+removed: `CodexMcp` refuses to add or remove a server under those names. A `codex` started by hand in the
+terminal does not get them. Behaviour taken from Codex's source (config loader, `stdio_server_launcher.rs`,
 `config_processor.rs`), not yet run against a device.
 
 ## Why this is more tractable than Antigravity's integration
@@ -319,7 +325,12 @@ follows Codex's own `/side`:
    back, and a `config` override that registers only the read-only tools of the built-in
    `and-code-files` server (`mcp_servers.and-code-files.enabled_tools`,
    `CodexMcp.SIDE_QUESTION_FILES_TOOLS`): MCP tools run outside Codex's sandbox and the fork never
-   asks, so `files_lint`, which runs the project's own code, stays out (`codexSideForkParams`).
+   asks, so `files_lint`, which runs the project's own code, and the editing tools stay out
+   (`codexSideForkParams`). Of the tools left in, the search tools write a marker file at the project's top
+   and remove it again within milliseconds (about 1.5 seconds at most), to wait for the search index, and
+   `files_repo_profile` keeps its profile and a symbol cache under the app's state folder (see the privacy
+   notice). The same override turns the `and-code-chat`, `and-code-run` and `and-code-watch` servers off
+   for the fork: the run server starts, stops and runs commands, none of which a side question should do.
 2. `turn/start` on the fork with the question, and the model, effort and tier the chat's last turn
    was sent with (none, so Codex's own defaults, when the chat has had no turn since AndCode
    started). Every notification whose `threadId` is the fork's goes to its `CodexSideAnswer`, never

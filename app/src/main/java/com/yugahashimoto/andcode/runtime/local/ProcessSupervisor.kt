@@ -89,6 +89,24 @@ interface SupervisorStore {
     fun save(specs: List<SupervisedProcessSpec>)
 }
 
+/**
+ * A piece of a process's output, read from a cursor by [ProcessSupervisor.readLog].
+ *
+ * A cursor names one start of the process and a byte offset in everything that start printed, so it
+ * stays valid when the log is trimmed and is recognised as stale after a restart.
+ */
+data class LogChunk(
+    val text: String,
+    /** Where the next read continues: passing it back returns only output written after [text]. */
+    val cursor: String,
+    /** The cursor given was from an earlier start (or not one at all): [text] starts this start's output. */
+    val reset: Boolean,
+    /** Output after the cursor that was trimmed away before it could be read. */
+    val skippedBytes: Long,
+    /** More output is already waiting after [text]; read again from [cursor]. */
+    val more: Boolean,
+)
+
 sealed interface StartResult {
     data class Started(val process: SupervisedProcess) : StartResult
 
@@ -149,6 +167,17 @@ class ProcessSupervisor(
     private val runs = mutableMapOf<String, Run>()
 
     /**
+     * Where each name's log stands for cursors: which start wrote it and how many bytes trimming has
+     * dropped from its front. Guarded by [logLock], which is also held while the log is rotated,
+     * trimmed or read by cursor, so an offset and the file it points into always agree.
+     */
+    private class LogPosition(val generation: Long, var droppedBytes: Long = 0)
+
+    private val logPositions = mutableMapOf<String, LogPosition>()
+    private val logLock = Any()
+    private var lastGeneration = 0L
+
+    /**
      * What the store held when the app started, read before anything this run saves over it.
      *
      * Read once: the store is rewritten on every start and stop, so reading it later would give this
@@ -187,7 +216,10 @@ class ProcessSupervisor(
     /** Starts [spec] as a new run and begins watching it. Called holding [lock]. */
     private fun launch(spec: SupervisedProcessSpec): StartResult {
         val log = logFile(spec.name)
-        rotate(log)
+        synchronized(logLock) {
+            rotate(log)
+            logPositions[spec.name] = LogPosition(nextGeneration())
+        }
         val handle =
             try {
                 launcher.start(spec, log)
@@ -286,6 +318,72 @@ class ProcessSupervisor(
 
     fun logFile(name: String): File = File(logDirectory, "$name.log")
 
+    /** A cursor at the start of [name]'s current output, so a read from it returns all of it; null when it has none. */
+    fun logStartCursor(name: String): String? =
+        synchronized(logLock) { logPositions[name]?.let { cursorOf(it.generation, it.droppedBytes) } }
+
+    /**
+     * [name]'s output after [cursor], at most [maxBytes] of it, ending on a line break when more
+     * follows. Without a cursor it is the last [maxBytes], starting on a whole line, with a cursor
+     * at the end so the next read returns only what comes after. Null when it never ran, the name is
+     * not one, or the log could not be read just now.
+     */
+    fun readLog(
+        name: String,
+        cursor: String?,
+        maxBytes: Int = DEFAULT_LOG_CHARACTERS,
+    ): LogChunk? {
+        // The name comes from a file the guest writes: only a valid one may become a path.
+        if (!SupervisedProcessSpec.isValidName(name)) return null
+        val log = logFile(name)
+        return synchronized(logLock) {
+            if (!log.isFile) return@synchronized null
+            // A log left from before the app started has no position yet: it is a start of its own.
+            val position = logPositions.getOrPut(name) { LogPosition(nextGeneration()) }
+            runCatching { readChunk(log, position, cursor, maxBytes.coerceIn(1, MAX_LOG_READ_BYTES)) }.getOrNull()
+        }
+    }
+
+    private fun readChunk(
+        log: File,
+        position: LogPosition,
+        cursor: String?,
+        maxBytes: Int,
+    ): LogChunk =
+        RandomAccessFile(log, "r").use { raf ->
+            val first = position.droppedBytes
+            val end = first + raf.length()
+            val parsed = cursor?.let(::parseCursor)
+            val sameStart = parsed != null && parsed.first == position.generation
+            val from =
+                when {
+                    cursor == null -> maxOf(first, end - maxBytes)
+                    sameStart -> requireNotNull(parsed).second.coerceIn(0, end)
+                    else -> first
+                }
+            val start = maxOf(from, first)
+            val window = minOf(end - start, maxBytes.toLong()).toInt()
+            raf.seek(start - first)
+            val bytes = ByteArray(window)
+            raf.readFully(bytes)
+            // A tail that begins mid-file begins on its first whole line, when it has one.
+            val skipFront = if (cursor == null && start > first) bytes.afterFirstLineBreak() else 0
+            val more = start + window < end
+            val keep = if (more) bytes.lastCompleteCut(skipFront) else window
+            LogChunk(
+                text = bytes.copyOfRange(skipFront, keep).decodeToString(),
+                cursor = cursorOf(position.generation, start + keep),
+                reset = cursor != null && !sameStart,
+                skippedBytes = if (sameStart) start - from else 0,
+                more = more,
+            )
+        }
+
+    private fun nextGeneration(): Long {
+        lastGeneration = maxOf(clock(), lastGeneration + 1)
+        return lastGeneration
+    }
+
     /** How a log's tail is read; a test swaps it, before any start, to make a read fail the way a rotation can. */
     @Volatile
     internal var readLogTail: (File, Int) -> String = { file, characters -> readTail(file, characters) }
@@ -364,7 +462,7 @@ class ProcessSupervisor(
                 val tail = runCatching { readLogTail(log, PORT_SCAN_CHARACTERS) }.getOrNull()
                 tail?.let(::detectPort)?.let { port -> setStatus(name) { it.copy(port = it.port ?: port) } }
             }
-            if (log.length() > MAX_LOG_BYTES) trim(log)
+            if (log.length() > maxLogBytes) trimLog(name)
             delay(WATCH_INTERVAL_MILLIS)
         }
     }
@@ -396,15 +494,28 @@ class ProcessSupervisor(
 
     /**
      * Keeps the newest output. The process appends, so truncating the file in place is safe: its
-     * next write lands at the new end.
+     * next write lands at the new end. What was dropped is counted, so cursors still point at the
+     * same output.
      */
-    private fun trim(log: File) {
-        runCatching {
-            val tail = readTail(log, KEPT_LOG_CHARACTERS)
-            RandomAccessFile(log, "rw").use { it.setLength(0) }
-            log.appendText(tail)
+    internal fun trimLog(name: String) {
+        val log = logFile(name)
+        synchronized(logLock) {
+            runCatching {
+                val before = log.length()
+                val tail = readTail(log, keptLogCharacters)
+                RandomAccessFile(log, "rw").use { it.setLength(0) }
+                log.appendText(tail)
+                logPositions[name]?.let { it.droppedBytes += (before - tail.encodeToByteArray().size).coerceAtLeast(0) }
+            }
         }
     }
+
+    /** How big a log may grow before it is trimmed, and how much a trim keeps; a test makes them small. */
+    @Volatile
+    internal var maxLogBytes: Long = MAX_LOG_BYTES
+
+    @Volatile
+    internal var keptLogCharacters: Int = KEPT_LOG_CHARACTERS
 
     companion object {
         const val DEFAULT_MAX_PROCESSES = 5
@@ -419,6 +530,9 @@ class ProcessSupervisor(
         private const val PORT_SCAN_CHARACTERS = 16_000
         private const val MAX_LOG_BYTES = 2L * 1024 * 1024
         private const val KEPT_LOG_CHARACTERS = 200_000
+
+        /** The most one cursor read returns; an agent reads on with the cursor for more. */
+        const val MAX_LOG_READ_BYTES = 100_000
 
         private val LOCAL_URL = Regex("""https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?])(?::(\d{2,5}))""")
 
@@ -445,6 +559,45 @@ class ProcessSupervisor(
                 RestartPolicy.ON_CRASH -> exitCode != 0
                 RestartPolicy.ALWAYS -> true
             }
+
+        internal fun cursorOf(
+            generation: Long,
+            offset: Long,
+        ): String = "$generation-$offset"
+
+        /** The start and offset in [cursor], or null when it is not one this class wrote. */
+        internal fun parseCursor(cursor: String): Pair<Long, Long>? {
+            val parts = cursor.trim().split('-')
+            if (parts.size != 2) return null
+            val generation = parts[0].toLongOrNull() ?: return null
+            val offset = parts[1].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+            return generation to offset
+        }
+
+        /** The index after the first line break, or 0 when there is none. */
+        private fun ByteArray.afterFirstLineBreak(): Int = indexOf('\n'.code.toByte()).let { if (it < 0) 0 else it + 1 }
+
+        /**
+         * Where to end a chunk that has more after it: after its last line break, else before a
+         * character split in two, so the next read starts on a whole line or at least a whole character.
+         */
+        private fun ByteArray.lastCompleteCut(from: Int): Int {
+            val lastBreak = lastIndexOf('\n'.code.toByte())
+            if (lastBreak >= from) return lastBreak + 1
+            // Find the lead byte of the last character, past its UTF-8 continuation bytes (10xxxxxx).
+            var lead = size - 1
+            while (lead > from && (this[lead].toInt() and 0xC0) == 0x80) lead--
+            val byte = this[lead].toInt() and 0xFF
+            val length =
+                when {
+                    byte < 0x80 -> 1
+                    byte >= 0xF0 -> 4
+                    byte >= 0xE0 -> 3
+                    byte >= 0xC0 -> 2
+                    else -> 1
+                }
+            return if (lead + length <= size || lead <= from) size else lead
+        }
 
         internal fun readTail(
             file: File,

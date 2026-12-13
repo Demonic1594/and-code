@@ -26,8 +26,10 @@ object CodexMcp {
     /**
      * The `and-code-files` tools a side question's fork may call: the read-only ones. MCP tools run
      * outside Codex's sandbox and the fork never asks, so a tool that writes or runs the project's code
-     * (files_lint and any later one) must stay out. FilesMcpScriptTest checks this list against the
-     * tools the script marks read-only.
+     * (files_lint, the editing tools, files_repo_note and any later one) must stay out. What stays in
+     * writes only under the app's own state folder, or a marker file it removes at once: the search
+     * tools' marker at the project's top, and files_repo_profile's profile and symbol cache.
+     * FilesMcpScriptTest checks this list against the tools the script marks read-only.
      */
     val SIDE_QUESTION_FILES_TOOLS: List<String> =
         listOf(
@@ -41,25 +43,44 @@ object CodexMcp {
             "files_impact",
             "files_callees",
             "files_call_path",
+            "files_find_implementations",
+            "files_read_symbol",
+            "files_read_slices",
+            "files_git_diff",
+            "files_git_history",
+            "files_git_blame",
+            "files_repo_profile",
         )
 
     /** The built-in servers Codex gets; adding or removing one of these through `codex mcp` is refused. */
-    val BUILT_IN: Set<String> = setOf(LocalRuntimeInstaller.FILES_MCP_NAME, LocalRuntimeInstaller.CHAT_MCP_NAME)
+    val BUILT_IN: Set<String> =
+        setOf(
+            LocalRuntimeInstaller.FILES_MCP_NAME,
+            LocalRuntimeInstaller.CHAT_MCP_NAME,
+            LocalRuntimeInstaller.RUN_MCP_NAME,
+            LocalRuntimeInstaller.WATCH_MCP_NAME,
+        )
 
     /**
      * `mcp_servers.<name>.<key>=<TOML value>` overrides that register [BUILT_IN] with Codex: the same
      * `and-code-files` script the other agents run (its tools that write or run the project's code are
      * not marked read-only, so Codex asks before them, and a side question cannot call them:
-     * [SIDE_QUESTION_FILES_TOOLS]), and `and-code-chat`, whose one tool lets the agent message the
-     * user mid-turn. Codex starts each per thread in the thread's own directory, so relative paths
-     * resolve against the chat's project. The startup allowance is above Codex's 10 s default because
-     * Python starts slowly under PRoot; the tool timeouts match the other agents'.
+     * [SIDE_QUESTION_FILES_TOOLS]), `and-code-chat`, whose one tool lets the agent message the user
+     * mid-turn, `and-code-run`, which reaches the app's kept processes through the run bridge under
+     * /workspace (Codex runs with full access inside PRoot, so it can write there; only run_list and
+     * run_logs are marked read-only, and a side question gets none of its tools), and `and-code-watch`,
+     * which reaches the app through the shared `/workspace` bridge. Codex starts each per thread in the
+     * thread's own directory, so relative paths resolve against the chat's project. The startup allowance
+     * is above Codex's 10 s default because Python starts slowly under PRoot; the tool timeouts match
+     * the other agents'.
      */
     val BUILT_IN_OVERRIDES: List<String> =
         with(LocalRuntimeInstaller) {
             listOf(
                 Triple(FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS),
                 Triple(CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS),
+                Triple(RUN_MCP_NAME, RUN_MCP_BIN, RUN_MCP_TIMEOUT_MILLIS),
+                Triple(WATCH_MCP_NAME, WATCH_MCP_BIN, WATCH_MCP_TIMEOUT_MILLIS),
             )
         }.flatMap { (name, bin, timeoutMillis) ->
             listOf(
