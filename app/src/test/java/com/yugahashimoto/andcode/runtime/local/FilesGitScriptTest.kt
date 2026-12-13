@@ -135,11 +135,19 @@ class FilesGitScriptTest {
         assertTrue("${one.length}", one.length <= 3000)
         assertTrue(one, one.contains("more characters]"))
 
+        // A context line too long for the share is left out, and the change after it still shows.
+        write("ctx.txt", "c".repeat(300000), "second")
+        commit("add ctx")
+        write("ctx.txt", "c".repeat(300000), "SECOND")
+        val context = tool("files_git_diff", """{"paths": ["ctx.txt"], "max_chars": 3000}""")
+        assertTrue("${context.length}", context.length <= 3000)
+        assertTrue(context, context.contains("+SECOND") && context.contains("characters not shown]"))
+
         repeat(40) { write("many/f$it.txt", "line", "changed " + "x".repeat(2000) + " $it") }
         val many = tool("files_git_diff", """{"paths": ["many/*.txt"], "max_chars": 3000}""")
         assertTrue("${many.length}", many.length <= 3000)
         assertTrue(many, many.contains("40 file(s)"))
-        assertTrue(many, many.contains("Shortened to fit max_chars; pass paths: ["))
+        assertTrue(many, many.contains("Shortened to fit max_chars;") && many.contains("pass paths: ["))
     }
 
     @Test
@@ -152,10 +160,21 @@ class FilesGitScriptTest {
         write("other/B.kt", "fun b() = 2")
         write("app/src/C.py", "x = 2")
 
-        // A glob next to a folder is that kind of file in that folder, not that kind anywhere.
+        // A glob next to a folder is that kind of file in that folder, not that kind anywhere; a glob
+        // that already names the folder is taken as it is, and a folder alone is everything under it.
         val narrowed = tool("files_git_diff", """{"path": "app/src", "paths": ["*.kt"]}""")
         assertTrue(narrowed, narrowed.contains("1 file(s)") && narrowed.contains("== app/src/A.kt"))
         assertFalse(narrowed, narrowed.contains("other/B.kt") || narrowed.contains("C.py"))
+        val spelled = tool("files_git_diff", """{"path": "app/src", "paths": ["app/src/**/*.kt"]}""")
+        assertTrue(spelled, spelled.contains("== app/src/A.kt") && !spelled.contains("C.py"))
+        val folder = tool("files_git_diff", """{"paths": ["other"]}""")
+        assertTrue(folder, folder.contains("== other/B.kt") && !folder.contains("app/src"))
+
+        // A file given as path is asked for only when a glob fits it.
+        val fits = tool("files_git_diff", """{"path": "app/src/A.kt", "paths": ["*.kt"]}""")
+        assertTrue(fits, fits.contains("+fun a() = 2"))
+        val none = tool("files_git_diff", """{"path": "app/src/C.py", "paths": ["*.kt"]}""")
+        assertTrue(none, none.contains("no changes under app/src/C.py"))
 
         git("config", "diff.mnemonicPrefix", "true")
         git("config", "diff.srcPrefix", "c/")

@@ -61,6 +61,8 @@ EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 NOTE_CHARS = 36
 # Characters of the "… [N more characters]" that ends a changed line shown from its start.
 MARK_CHARS = 30
+# Characters set aside for the closing "Shortened to fit max_chars; pass paths: [...]" line.
+CLOSING_CHARS = 110
 HEADER_SNIFF_BYTES = 2048
 
 S = None  # set by register()
@@ -165,24 +167,38 @@ def _has_head(top):
 _NO_FILES = ":(top,literal).andcode-no-such-file/"
 
 
+def _entry(top, base, item):
+    """The pathspec for one entry of `paths`, taken inside the folder [base] when there is one: a file or
+    folder that exists is literal, so a folder means everything under it; anything else is a glob for a
+    file name, in any folder."""
+    text = item
+    if base and not item.startswith(base):
+        text = base + (item if "/" in item else "**/" + item)
+    elif not base and "/" not in item and not Path(top, item).exists():
+        text = "**/" + item
+    if Path(top, text).exists():
+        return f":(top,literal){text}"
+    return f":(top,glob){text}"
+
+
 def _pathspecs(top, rel, extra):
     """Git pathspecs for `path` and `paths` together. Git joins pathspecs with "or", but a glob given
-    next to a folder is read as "that kind of file in that folder", not as that kind anywhere: under a
-    folder the globs are made relative to it, and a file given as `path` is asked for only when a glob
-    fits it. Without a glob, `path` is passed as it is."""
-    globs = [str(item).strip() for item in extra if str(item).strip()]
+    next to a folder is read as "that kind of file in that folder", not as that kind anywhere: there the
+    entries are taken inside the folder, and a file given as `path` is asked for only when an entry fits
+    it. Without `paths`, `path` is passed as it is."""
+    entries = [str(item).strip().replace(os.sep, "/") for item in extra if str(item).strip()]
     if rel is None:
-        return [f":(top,glob){item if '/' in item else '**/' + item}" for item in globs]
+        return [_entry(top, None, item) for item in entries]
     folder = Path(top, rel)
     if folder.is_dir():
-        if not globs:
-            return [f":(top,literal){rel}"]
         base = rel.replace(os.sep, "/").rstrip("/") + "/"
-        return [f":(top,glob){base}{item if '/' in item else '**/' + item}" for item in globs]
-    for item in globs:
-        if fnmatch.fnmatch(rel.replace(os.sep, "/"), item if "/" in item else "**/" + item) or fnmatch.fnmatch(os.path.basename(rel), item):
+        return [_entry(top, base, item) for item in entries] or [f":(top,literal){rel}"]
+    here = rel.replace(os.sep, "/")
+    for item in entries:
+        under = item.rstrip("/") + "/"
+        if (Path(top, item).is_dir() and here.startswith(under)) or fnmatch.fnmatch(here, item if "/" in item else "**/" + item) or fnmatch.fnmatch(os.path.basename(here), item):
             return [f":(top,literal){rel}"]
-    return [_NO_FILES] if globs else [f":(top,literal){rel}"]
+    return [_NO_FILES] if entries else [f":(top,literal){rel}"]
 
 
 # ----------------------------------------------------------------------------- what to leave out
@@ -298,7 +314,9 @@ def _untracked(top, specs):
     return [p for p in out.split("\0") if p]
 
 
-def _untracked_lines(top, path, limit_bytes=200_000):
+def _untracked_lines(top, path, limit_bytes):
+    """The lines of an untracked text file as diff lines, and its size; (None, size) when it is no text
+    file to show. At most [limit_bytes] are read: nothing longer than the budget could be shown anyway."""
     full = Path(top, path)
     try:
         if full.is_symlink() or not full.is_file():
@@ -311,7 +329,10 @@ def _untracked_lines(top, path, limit_bytes=200_000):
     except OSError:
         return None, 0
     lines = text.splitlines()
-    return ["@@ new file, %d line(s) @@" % len(lines)] + ["+" + line for line in lines], size
+    head = "@@ new file, %d line(s) @@" % len(lines)
+    if len(text) == limit_bytes and size > limit_bytes:
+        head = "@@ new file, its first %d line(s) @@" % len(lines)
+    return [head] + ["+" + line for line in lines], size
 
 
 def _shows_change(lines):
@@ -320,17 +341,32 @@ def _shows_change(lines):
 
 def _trim(lines, cap):
     """Whole hunks first, then lines of the last one, until [cap] characters; returns (lines, hidden count).
-    A changed line too long for what is left is shown from its start, with how many characters are not."""
+    A changed line too long for what is left is shown from its start with how many characters are not.
+    A context line too long for it is left out, with a line saying so, so that it costs no more than
+    that line and the change after it still gets its share. The first line of all is kept as it is:
+    it is a hunk's header, and short."""
     out = []
     used = 0
     for i, line in enumerate(lines):
         cost = len(line) + 1
-        if used + cost > cap and out:
-            room = cap - used - MARK_CHARS
-            if room >= 20 and line[:1] in "+-":
-                out.append(line[:room] + f" … [{len(line) - room} more characters]")
-                return out, len(lines) - i - 1
-            return out, len(lines) - i
+        if cost > cap - used:
+            if line[:1] in "+-":
+                room = cap - used - MARK_CHARS
+                if room >= 20:
+                    out.append(line[:room] + f" … [{len(line) - room} more characters]")
+                    return out, len(lines) - i - 1
+            elif out:
+                if line[:1] != "@":
+                    note = f"  … [a line of {len(line) - 1} characters not shown]"
+                    if len(note) + 1 <= cap - used:
+                        out.append(note)
+                        used += len(note) + 1
+                        continue
+            elif line[:1] != "@":
+                # Not even the start of a first line fits: nothing of this file is shown.
+                return [], len(lines)
+            if out:
+                return out, len(lines) - i
         out.append(line)
         used += cost
     return out, 0
@@ -398,7 +434,7 @@ def tool_git_diff(args):
     new_files = []
     for path in untracked:
         reason = None if include_generated else _skip_reason(top, path, marked, True)
-        lines, size = _untracked_lines(top, path)
+        lines, size = _untracked_lines(top, path, max(2 * max_chars, 8000))
         if lines is None:
             skipped.append((path, path, f"{S._human_size(size)}", "untracked, binary"))
             continue
@@ -430,25 +466,50 @@ def tool_git_diff(args):
             blocks.append((path, f"== {name} ({counts})", pieces.get(path, [])))
     for path, name, counts, lines in new_files:
         blocks.append((path, f"== {name} ({counts})", lines))
-    # The budget is spent in git's order: each file gets a fair share of what is left, and a changed line
-    # too long for its share is shown from its start. A file with no room for one changed line is only
-    # named, at the end, with the others to ask for by path.
-    left = max_chars - sum(len(line) + 1 for line in out) - sum(len(h) + 1 for _, h, _ in blocks) - 200
-    cut_files = []
-    for i, (path, head, lines) in enumerate(blocks):
-        out.append(head)
+    # The budget is spent in git's order: each file gets a fair share of what is left, and a line too
+    # long for its share is shown from its start. What is left over goes round again to the files that
+    # were cut. A file with no room for one changed line is only named, at the end, with the others to
+    # ask for by path; the room for that line is set aside first, for the three longest names.
+    longest = sorted((len(path) + 4 for path, _, _ in blocks), reverse=True)[:3]
+    left = max_chars - sum(len(line) + 1 for line in out) - sum(len(h) + 1 for _, h, _ in blocks) - CLOSING_CHARS - sum(longest)
+    parts = {}
+    for i, (_, _, lines) in enumerate(blocks):
         fair = left // (len(blocks) - i)
         kept, hidden = _trim(lines, fair) if fair > 0 else ([], len(lines))
         if hidden and not _shows_change(kept):
             kept = []
+        parts[i] = [kept, hidden]
+        left -= sum(len(line) + 1 for line in kept) + (NOTE_CHARS if kept and hidden else 0)
+    while left > NOTE_CHARS + MARK_CHARS:
+        cut = [i for i, (_, hidden) in parts.items() if hidden]
+        if not cut:
+            break
+        extra = left // len(cut)
+        spent = 0
+        for i in cut:
+            kept, hidden = parts[i]
+            more, hidden = _trim(blocks[i][2][len(kept):], extra)
+            parts[i] = [kept + more, hidden]
+            spent += sum(len(line) + 1 for line in more)
+        if not spent:
+            break
+        left -= spent
+    cut_files = []
+    for i, (path, head, lines) in enumerate(blocks):
+        kept, hidden = parts[i]
+        if not kept and hidden:
+            cut_files.append(path)  # nothing of it fits: it is named at the end, and its head line not spent
+            continue
+        out.append(head)
         out.extend(kept)
         if kept and hidden:
             out.append(f"  … {hidden} more line(s) of this file")
         if hidden:
             cut_files.append(path)
-        left -= sum(len(line) + 1 for line in kept) + (NOTE_CHARS if kept and hidden else 0)
     if cut_files:
-        out.append(f"Shortened to fit max_chars; pass paths: [{', '.join(repr(p) for p in cut_files[:3])}] or a higher max_chars to see more.")
+        missing = sum(1 for kept, hidden in parts.values() if not kept and hidden)
+        count = f"{missing} file(s) not shown here, " if missing else ""
+        out.append(f"Shortened to fit max_chars; {count}pass paths: [{', '.join(repr(p) for p in cut_files[:3])}] or a higher max_chars to see more.")
     return S._clip("\n".join(out), max_chars)
 
 
@@ -633,7 +694,7 @@ def _tools():
                     "base": {"type": "string", "description": "Compare the working tree with this ref (main, HEAD~3), or a range a..b, or a...b (from the merge base)."},
                     "commit": {"type": "string", "description": "Show one commit: its message and its changes against its parent."},
                     "staged": {"type": "boolean", "description": "Only what is staged for the next commit."},
-                    "paths": {"type": "array", "items": {"type": "string"}, "description": "Limit to these files, folders or globs ('*.kt', 'app/src/**')."},
+                    "paths": {"type": "array", "items": {"type": "string"}, "description": "Limit to these files, folders or globs ('*.kt', 'app/src/**'). Next to a folder given as path, a glob is taken inside that folder."},
                     "context": {"type": "integer", "description": "Context lines around each change, 0-20 (default 3)."},
                     "stat": {"type": "boolean", "description": "Only the changed files with their +/- counts."},
                     "untracked": {"type": "boolean", "description": "Include new files git does not track yet (default true for the working tree)."},
