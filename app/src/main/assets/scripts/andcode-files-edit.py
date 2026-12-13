@@ -666,6 +666,11 @@ def parse_patch(text):
                     after = i
                     while after < len(lines) and not lines[after].strip():
                         after += 1
+                    if after < len(lines) and lines[after].startswith("\\"):
+                        # Blank lines before the marker of the file's end separate too; the marker is the one
+                        # of the line before them. git writes no blank line there, but a copy may get one.
+                        i = after
+                        continue
                     if _ends_hunk(lines, after):
                         break
                     tag, rest = " ", ""
