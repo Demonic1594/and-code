@@ -55,6 +55,13 @@ class AgentContextAssetTest {
     }
 
     @Test
+    fun `the repository profile tools are named`() {
+        listOf("files_repo_profile", "files_repo_note").forEach { tool ->
+            assertTrue("missing: $tool", text.contains(tool))
+        }
+    }
+
+    @Test
     fun `the andcode-run skill holds the commands the summary leaves out`() {
         listOf("andcode-run stop", "andcode-run restart", "--restart never|on_crash|always", "--max-minutes", "already running").forEach {
             assertTrue("missing: $it", skillText("andcode-run").contains(it))

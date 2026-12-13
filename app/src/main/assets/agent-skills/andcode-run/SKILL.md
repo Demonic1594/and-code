@@ -31,6 +31,22 @@ to the user in a notification with Stop all.
 - `andcode-run logs NAME [--chars N]`: the end of its output.
 - `andcode-run stop NAME`, `andcode-run restart NAME`.
 
+## Native tools
+
+If your tool list has the `and-code-run` tools, use them instead of the commands. They control the
+same processes:
+
+- `run_start` (and `run_restart`) can wait until the port accepts connections (`wait_for: port`),
+  an HTTP path answers (`http`, `http_path`) or the output matches `log_pattern` (`log`). It returns
+  early with the exit code and output when the process crashes. `port: 0` picks a free port.
+- `run_logs` with the `logCursor` from a start returns only newer output and a new cursor; `filter`
+  keeps matching lines, `wait_s` waits for new output.
+- `run_list`, `run_stop`: as the commands, as JSON.
+- `run_shell` runs a one-off command in a shell that stays open (cd and exported variables carry
+  over). Long output comes back as its start, its end and the error lines, with the full output in
+  the file named by `fullOutput`. It is stopped after `timeout_s` (at most 110); use `run_start`
+  for anything longer.
+
 ## Examples
 
 ```

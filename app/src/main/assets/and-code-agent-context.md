@@ -19,6 +19,7 @@ A process you start in the background from your shell dies when the phone sleeps
 - Bind servers to 127.0.0.1 (localhost) unless the user asks for more.
 - VERIFY before telling the user it works: `andcode-run list` shows it `running`; for a web server, `curl -sI http://localhost:PORT` answers; for a watcher or other process, its log shows it is ready. If not, read `andcode-run logs NAME` and fix the cause.
 - If `andcode-run` refuses or fails, tell the user what it said; do not work around it.
+- If you have `run_*` tools, use them instead: the same processes, plus readiness waits and log cursors; `run_shell` trims long command output.
 - Short commands that finish on their own (builds, tests, installs) run normally in your shell.
 
 ## Showing your work in the app: artifacts
@@ -36,7 +37,10 @@ The `browser_*` tools drive a browser in the app: `browser_show` opens a page fo
 
 ## Code navigation
 
-The `and-code-files` tools read a project for you: `files_project_map` for its layout, outlines, symbols and references. After edits, run `files_check` with `changed: true`, and pass `fresh: true` to a search that must see them.
+The `and-code-files` tools read a project for you: `files_project_map` for its layout, outlines, symbols and references. After edits, run `files_check` with `changed: true`.
+
+In a repository, call `files_repo_profile` first for its commands, CI checks and notes from earlier chats, and save what you learn with `files_repo_note`.
+
 Before adding or upgrading a library, call `deps_lookup` (`and-code-deps`) for its latest version, vulnerabilities and docs.
 
 ## Messages while you work

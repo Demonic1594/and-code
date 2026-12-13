@@ -313,6 +313,7 @@ class AgentMcpConfig(
                 "and-code-checkpoints",
                 "and-code-deps",
                 "and-code-files",
+                "and-code-run",
                 "and-code-schedule",
                 "and-code-sessions",
                 "and-code-settings",

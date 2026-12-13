@@ -89,16 +89,17 @@ any page you open would; AndCode does not relay them.
 
 ## 4. MCP servers and voice services
 
-- **Built-in MCP servers.** AndCode automatically registers ten Model Context Protocol (MCP)
+- **Built-in MCP servers.** AndCode automatically registers eleven Model Context Protocol (MCP)
   servers of its own — `and-code-android`, `and-code-browser`, `and-code-chat`, `and-code-checkpoints`,
-  `and-code-deps`, `and-code-files`, `and-code-schedule`, `and-code-sessions`, `and-code-settings`, and
-  `and-code-watch` — in the
+  `and-code-deps`, `and-code-files`, `and-code-run`, `and-code-schedule`, `and-code-sessions`,
+  `and-code-settings`, and `and-code-watch` — in the
   OpenCode, Claude Code, and Antigravity configurations inside the on-device runtime (not Codex's),
   when it sets up the runtime and when the local runtime starts (Antigravity gets `and-code-settings`
   only at such a start, which a setup without OpenCode may never perform). They are programs that run
   inside the sandbox and talk to the AndCode app on your device: through them an agent can open web
   pages in the in-app browser, manage schedules, change app settings, register or remove MCP
-  servers, and ask to be told when something happens (§8). A page opened in the browser is loaded
+  servers, start and stop the processes it keeps running, run shell commands, and ask to be told
+  when something happens (§8). A page opened in the browser is loaded
   from its website. The browser server can also operate pages — navigate, click, type, take
   screenshots, and attach files from your device storage to them — but only if you turn on **Let the
   agent control the Guest Browser** (off by default; the settings server cannot change it). The
@@ -118,7 +119,10 @@ any page you open would; AndCode does not relay them.
   which can do whatever the project's code does.
   In git projects of 5,000 files or more it also runs `tgrep`'s index server inside the runtime, which
   listens only on the device's own loopback address (`127.0.0.1`), keeps its index in the runtime's
-  cache folder and stops when the files server stops.
+  cache folder and stops when the files server stops. Before each indexed search it writes a small
+  hidden marker file (`.andcode-index-sync-…`) at the project's top, usually for a few tens of
+  milliseconds and for about 1.5 seconds at most, to check that the index has caught up with recent
+  edits, and removes it again.
   Its editing tools also write to the project the agent works in when the agent asks: they change,
   create, delete and rename files there, and never outside that project or in an agent's settings.
   At an agent's request its test runner also runs the project's own test command (for example
@@ -156,6 +160,10 @@ any page you open would; AndCode does not relay them.
   that can happen outside a chat session. For example, OpenCode does so when the app loads its slash
   commands after connecting; opening the MCP servers screen for OpenCode or Claude Code makes it
   check the configured servers.
+- **Repository profiles.** For a repository an agent asks the files server to profile, it keeps
+  that profile, the notes agents save with `files_repo_note` and a cache of the classes and
+  functions it found, in the runtime under `~/.local/share/andcode/repos`. Nothing leaves the
+  device, and deleting that folder removes them.
 - If you enable a non-default text-to-speech provider (OpenAI TTS or ElevenLabs, configured in
   **Settings → Voice**) with your own API key, the text to be spoken is sent to that provider's API.
 

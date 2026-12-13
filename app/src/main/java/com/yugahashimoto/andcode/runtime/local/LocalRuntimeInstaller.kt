@@ -691,7 +691,8 @@ class LocalRuntimeInstaller(
     }
 
     /**
-     * Re-seeds the guest MCP servers (browser, schedule, settings, Android, files, checkpoints, deps, watch) and agent registrations on
+     * Re-seeds the guest MCP servers (browser, schedule, settings, Android, files, checkpoints, deps, run,
+     * watch) and agent registrations on
      * runtimes that were installed before the provisioning existed. Idempotent and safe to call on
      * every start. Called on app start as well as on the OpenCode start, because a runtime without
      * OpenCode never starts the latter (#609). Synchronized so the two calls never interleave their
@@ -716,6 +717,7 @@ class LocalRuntimeInstaller(
                 runCatching { provisionSessionsMcp(rootfs) }
                 runCatching { provisionCheckpointMcp(rootfs) }
                 runCatching { provisionDepsMcp(rootfs) }
+                runCatching { provisionRunMcp(rootfs) }
                 runCatching { provisionWatchMcp(rootfs) }
                 provisionClaudePermissionHook(rootfs)
             }
@@ -887,6 +889,7 @@ class LocalRuntimeInstaller(
         provisionSessionsMcp(rootfs)
         provisionCheckpointMcp(rootfs)
         provisionDepsMcp(rootfs)
+        provisionRunMcp(rootfs)
         provisionWatchMcp(rootfs)
     }
 
@@ -913,6 +916,8 @@ class LocalRuntimeInstaller(
         provisionBuiltInMcp(rootfs, CHECKPOINT_MCP_NAME, CHECKPOINT_MCP_BIN, CHECKPOINT_MCP_TIMEOUT_MILLIS)
 
     private fun provisionDepsMcp(rootfs: File) = provisionBuiltInMcp(rootfs, DEPS_MCP_NAME, DEPS_MCP_BIN, DEPS_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionRunMcp(rootfs: File) = provisionBuiltInMcp(rootfs, RUN_MCP_NAME, RUN_MCP_BIN, RUN_MCP_TIMEOUT_MILLIS)
 
     private fun provisionWatchMcp(rootfs: File) = provisionBuiltInMcp(rootfs, WATCH_MCP_NAME, WATCH_MCP_BIN, WATCH_MCP_TIMEOUT_MILLIS)
 
@@ -982,10 +987,12 @@ class LocalRuntimeInstaller(
             "andcode-files-git.py" to "andcode-files-git.py",
             "andcode-files-tests.py" to "andcode-files-tests.py",
             "andcode-files-edit.py" to "andcode-files-edit.py",
+            "andcode-files-profile.py" to "andcode-files-profile.py",
             "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
             "andcode-sessions-mcp.py" to "andcode-sessions-mcp.py",
             "andcode-checkpoint-mcp.py" to "andcode-checkpoint-mcp.py",
             "andcode-deps-mcp.py" to "andcode-deps-mcp.py",
+            "andcode-run-mcp.py" to "andcode-run-mcp.py",
             "andcode-watch-mcp.py" to "andcode-watch-mcp.py",
         ).forEach {
                 (assetName, scriptName) ->
@@ -1064,6 +1071,13 @@ class LocalRuntimeInstaller(
         // files back, each step under its own limit: usually well inside this, so the answer and its
         // undo id arrive first.
         private const val CHECKPOINT_MCP_TIMEOUT_MILLIS = 360000
+
+        // Internal: Codex gets the same server through CodexMcp's command-line overrides.
+        internal const val RUN_MCP_NAME = "and-code-run"
+        internal const val RUN_MCP_BIN = "/usr/local/bin/andcode-run-mcp.py"
+
+        // Above the server's own 100 s limit on a readiness or log wait, so it answers before the client gives up.
+        internal const val RUN_MCP_TIMEOUT_MILLIS = 120000
 
         // Internal for the same reason as the files server: Codex gets it through CodexMcp.
         internal const val WATCH_MCP_NAME = "and-code-watch"
