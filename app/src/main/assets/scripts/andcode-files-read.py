@@ -510,14 +510,12 @@ def _symbol_piece(path, model, symbol, lines, imports, body, import_text):
     return piece
 
 
-def _candidate_files(root, file_arg):
-    """The file given, or every source file under [root]."""
-    if file_arg:
-        target = S._resolve(file_arg)
-        if not target.is_file():
-            raise S.ToolError("file must be a file")
-        return [target]
-    return [f for f in S.list_files(root) if f.suffix.lower() in S.SOURCE_EXTENSIONS]
+def _the_file(file_arg):
+    """The file an argument names, which has to be one."""
+    target = S._resolve(file_arg)
+    if not target.is_file():
+        raise S.ToolError("file must be a file")
+    return target
 
 
 def _files_mentioning(root, needles):
@@ -570,7 +568,7 @@ def tool_read_symbol(args):
     needles = {parts[-1] for parts in (_parse_name(name)[0] for name in names) if parts}
     candidates = _files_mentioning(root, needles) if needles and not file_arg else None
     if not names:
-        path = _candidate_files(root, file_arg)[0]
+        path = _the_file(file_arg)
         model = _models([path]).get(str(path))
         symbol = _innermost(model, line) if model else None
         if symbol is None:
@@ -582,7 +580,7 @@ def tool_read_symbol(args):
             notes.append(f"{name!r}: not a name")
             continue
         if file_arg:
-            files = _candidate_files(root, file_arg)
+            files = [_the_file(file_arg)]
         else:
             files = candidates[parts[-1]]
         models = _models(files)
