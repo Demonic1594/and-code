@@ -867,6 +867,29 @@ class OpenCodeV2ApiClientTest {
         }
 
     @Test
+    fun `provider catalog loads when the server has no default model`() =
+        runBlocking {
+            // A server with no default answers `data: null`, an omitted `data`, or a default it can't describe.
+            listOf(
+                """{"location":{"directory":"/w"},"data":null}""",
+                """{"location":{"directory":"/w"}}""",
+                """{"data":{"name":"no id or provider"}}""",
+            ).forEach { defaultBody ->
+                server.enqueue(json(PROVIDER_LIST))
+                server.enqueue(json(MODEL_LIST))
+                server.enqueue(json(INTEGRATION_LIST))
+                server.enqueue(json(defaultBody))
+
+                val catalog = client().providers()
+
+                val opencode = catalog.all.single { it.id == "opencode" }
+                assertEquals(setOf("cat-jam-free", "longcat-2.5-preview-free"), opencode.models.keys)
+                assertEquals(defaultBody, emptyMap<String, String>(), catalog.default)
+                assertEquals(listOf("opencode"), catalog.connected)
+            }
+        }
+
+    @Test
     fun `agents map id to name, keep mode and drop hidden agents`() =
         runBlocking {
             server.enqueue(json(AGENT_LIST))

@@ -150,6 +150,14 @@ test enforces the two stay byte-for-byte identical). An artifact absent from the
 a claim that it ships no NOTICE file — only that none of the standard `NOTICE`/`NOTICE.txt` entry
 names were found at the top level of its jar/aar or its nested `classes.jar`.
 
+## Code adapted into the bundled guest scripts
+
+`app/src/main/assets/scripts/andcode-files-git.py` (the `files_git_*` tools) decides which files
+are lockfiles or generated with name patterns adapted from GitHub Linguist's
+`lib/linguist/generated.rb` — [github-linguist/linguist](https://github.com/github-linguist/linguist),
+MIT License, Copyright (c) 2017 GitHub, Inc. The script carries that copyright and permission
+notice in its header.
+
 ## Bundled price catalog (models.dev snapshot)
 
 `app/src/main/assets/pricing/models-dev-snapshot.json` is a filtered snapshot of the
@@ -159,6 +167,55 @@ prices only, generated from `https://models.dev/api.json`): the seed of the Usag
 database and its code are MIT licensed — [anomalyco/models.dev](https://github.com/anomalyco/models.dev)
 (LICENSE, Copyright (c) 2025 models.dev). Attribution here satisfies the license; the snapshot
 contains no third-party code.
+
+## Code adapted from androidperf (MIT)
+
+The `dumpsys meminfo` App Summary and `dumpsys gfxinfo` summary parsing in
+`app/src/main/java/com/yugahashimoto/andcode/feature/androidcontrol/AdbPerfParsers.kt` (behind the
+`android_adb_app_perf` agent tool) is adapted from
+[jitinsharma/androidperf](https://github.com/jitinsharma/androidperf), under this license:
+
+```
+MIT License
+
+Copyright (c) 2026 Jitin Sharma
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Dependency lookup server (adapted from RTFD)
+
+`app/src/main/assets/scripts/andcode-deps-mcp.py`, the built-in `and-code-deps` MCP server, is
+AndCode's own code. Its table of README sections to show when no question is asked
+(`DEFAULT_SECTIONS`) is adapted from the section priority keywords of
+[aserper/RTFD](https://github.com/aserper/RTFD), MIT licensed (Copyright (c) Amit Serper, per its
+`pyproject.toml`). No other RTFD code is included.
+## Loose matching in the file-editing tool (opencode)
+
+`app/src/main/assets/scripts/andcode-files-edit.py` (the `files_edit` tool) finds old text that
+has no exact match with strategies adapted from opencode's edit tool: lines with their edge
+whitespace trimmed, whitespace collapsed, indentation ignored, the whole text trimmed, and a block
+known by its first and last lines. These five of opencode's nine strategies are rewritten in
+Python from [anomalyco/opencode](https://github.com/anomalyco/opencode)
+(`packages/opencode/src/tool/edit.ts`), which is MIT licensed (LICENSE, Copyright (c) 2025
+opencode); the block one is tried last here and third there. The full MIT notice is kept at the
+top of the script.
 
 ## Bundled fonts
 
@@ -226,6 +283,39 @@ other request) comes from mcp-later; the script is a rewrite, not a copy. The MI
 > NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
 > DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
 > OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Autopilot fix steps (adapted from OpenHands "iterate")
+
+The steps AndCode's autopilot sends an agent when a pull request's checks fail
+(`app/src/main/java/com/yugahashimoto/andcode/feature/watch/AutopilotLoop.kt`, `fixPrompt`) adapt how
+the "iterate" skill of [OpenHands/extensions](https://github.com/OpenHands/extensions)
+(`skills/iterate/SKILL.md`) tells a failure caused by the branch from a flaky or unrelated one, and
+when to re-run instead of fix. The loop itself (waiting, fix budget, re-run budget, notifications)
+is AndCode's own code. OpenHands/extensions is MIT licensed:
+
+```
+MIT License
+
+Copyright (c) 2025 OpenHands
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Generating a full SBOM
 

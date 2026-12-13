@@ -225,7 +225,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `with tgrep, a big enough project searches its index and says when to pass fresh`() {
+    fun `with tgrep, a big enough project searches its index once it has caught up with every edit`() {
         assumeTrue("needs tgrep", starts("tgrep", "--version"))
         assumeTrue("needs git", starts("git", "--version"))
         git("init", "-q")
@@ -236,8 +236,8 @@ class FilesMcpScriptTest {
                     "import json, os, time",
                     "os.chdir(r'''${project.canonicalPath}''')",
                     "os.environ['ANDCODE_TGREP_CACHE'] = r'''${cache.canonicalPath}'''",
-                    "def search(**extra):",
-                    "    args = dict(pattern='Greeter', output='files', **extra)",
+                    "def search(pattern='Greeter', **extra):",
+                    "    args = dict(pattern=pattern, output='files', **extra)",
                     "    request = {'name': 'files_search', 'arguments': args}",
                     "    reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
                     "    return reply['result']['content'][0]['text']",
@@ -248,10 +248,21 @@ class FilesMcpScriptTest {
                     "m._SIZES.clear()",
                     "indexed = search()",
                     "deadline = time.time() + 30",
-                    "while m.FRESH_HINT not in indexed and time.time() < deadline:",
+                    "while m._LAST_SEARCH != 'index' and time.time() < deadline:",
                     "    time.sleep(0.2)",
                     "    indexed = search()",
+                    "used_index = m._LAST_SEARCH",
+                    // A file written just before a search is found in the index, not by reading the files.
+                    "found = []",
+                    "for i in range(5):",
+                    "    with open(f'new{i}.kt', 'w') as f:",
+                    "        f.write(f'val token = 1 // justwritten{i}')",
+                    "    text = search(f'justwritten{i}')",
+                    "    found.append(m._LAST_SEARCH == 'index' and f'new{i}.kt' in text)",
+                    "markers = [n for n in os.listdir('.') if n.startswith('.andcode-index-sync')]",
+                    "raw = search(fresh=False)",
                     "fresh = search(fresh=True)",
+                    "fresh_source = m._LAST_SEARCH",
                     "pids = [child.pid for child in m._TGREP_CHILDREN]",
                     "m._stop_tgrep_servers()",
                     "def alive(pid):",
@@ -260,21 +271,89 @@ class FilesMcpScriptTest {
                     "        return not open(f'/proc/{pid}/stat').read().split(') ')[1].startswith('Z')",
                     "    except OSError:",
                     "        return False",
-                    "print(json.dumps({'small': small, 'started_small': started_small, 'indexed': indexed, 'fresh': fresh,",
-                    "    'servers': len(pids), 'alive': any(alive(pid) for pid in pids)}))",
+                    "print(json.dumps({'small': small, 'started_small': started_small, 'indexed': indexed,",
+                    "    'used_index': used_index, 'found': found, 'markers': markers, 'raw': raw, 'fresh': fresh,",
+                    "    'fresh_source': fresh_source, 'servers': len(pids), 'alive': any(alive(pid) for pid in pids)}))",
                 ),
             )
         val small = result.getString("small")
-        assertFalse(small, small.contains("fresh: true"))
         assertFalse(result.getBoolean("started_small"))
-        assertEquals(
-            small + "\nSearched the index, which can trail edits by a second or so: pass fresh: true right after editing files.",
-            result.getString("indexed"),
-        )
-        assertEquals(small, result.getString("fresh"))
+        assertEquals("index", result.getString("used_index"))
+        // An index that has caught up needs no note in the reply.
+        assertEquals(small, result.getString("indexed"))
+        assertEquals("[true,true,true,true,true]", result.getJSONArray("found").toString())
+        assertEquals(0, result.getJSONArray("markers").length())
+        val raw = result.getString("raw")
+        assertTrue(raw, raw.endsWith("\nSearched the index without waiting for recent edits (fresh: false)."))
+        assertEquals("ripgrep", result.getString("fresh_source"))
         // The index server this process started stops with it, so it never outlives the agent.
         assertEquals(1, result.getInt("servers"))
         assertFalse(result.getBoolean("alive"))
+    }
+
+    @Test
+    fun `an index that does not catch up in time is skipped for a minute, and the marker is removed`() {
+        val result =
+            python(
+                "import json, os, pathlib, time",
+                "os.chdir(r'''${project.canonicalPath}''')",
+                "top = pathlib.Path(r'''${project.canonicalPath}''')",
+                "native = {'watcher_active': True, 'watch_mode_active': 'native'}",
+                // The index server answers, but the marker never shows in time (an ignored file, a missed event).
+                "m._tgrep_rpc = lambda *args: {'matches': []}",
+                "os.environ['ANDCODE_TGREP_SYNC_MS'] = '50'",
+                "m.TGREP_UNSYNCABLE_S = 0.3",
+                "first = m._index_caught_up(top / 'index', top, native)",
+                "listed = str(top) in m._UNSYNCABLE",
+                "markers = [n for n in os.listdir('.') if n.startswith('.andcode-index-sync')]",
+                // Listed: the next search reads the files at once, without a wait. Later the index is tried again.
+                "soon = m._index_caught_up(top / 'index', top, native)",
+                "time.sleep(0.4)",
+                "m._tgrep_rpc = lambda *args: {'matches': [{'file': 'x'}]}",
+                "later = m._index_caught_up(top / 'index', top, native)",
+                "m._UNSYNCABLE.clear()",
+                // A server that does not answer, or answers something else, is no reason to give up on the project.
+                "m._tgrep_rpc = lambda *args: None",
+                "gone = m._index_caught_up(top / 'index', top, native)",
+                "gone_listed = str(top) in m._UNSYNCABLE",
+                "m._tgrep_rpc = lambda *args: ['not an object']",
+                "odd = m._index_caught_up(top / 'index', top, native)",
+                "odd_listed = str(top) in m._UNSYNCABLE",
+                // A folder that cannot hold the marker is given up on.
+                "nowhere = top / 'nowhere'",
+                "unwritable = m._index_caught_up(top / 'index', nowhere, native)",
+                "unwritable_listed = str(nowhere) in m._UNSYNCABLE",
+                "answers = [first, listed, markers, soon, later, gone, gone_listed, odd, odd_listed, unwritable, unwritable_listed]",
+                "print(json.dumps(answers))",
+            )
+        assertEquals("[false, true, [], false, true, false, false, false, false, false, true]", result)
+    }
+
+    @Test
+    fun `a server is trusted only when its status says its watcher is active and native`() {
+        val result =
+            python(
+                "import json, os, pathlib",
+                "os.chdir(r'''${project.canonicalPath}''')",
+                "top = pathlib.Path(r'''${project.canonicalPath}''')",
+                "native = {'watcher_active': True, 'watch_mode_active': 'native'}",
+                // A server that would answer is not trusted unless it says so:
+                // one that is not watching can be seconds behind, and one that does not say may be.
+                "m._tgrep_rpc = lambda *args: {'matches': [{'file': 'x'}]}",
+                "polling = m._index_caught_up(top / 'index', top, {'watcher_active': False, 'watch_mode_active': 'native'})",
+                "unset = m._index_caught_up(top / 'index', top, {'watcher_active': True})",
+                "caught_up = m._index_caught_up(top / 'index', top, native)",
+                "markers = [n for n in os.listdir('.') if n.startswith('.andcode-index-sync')]",
+                // For an instant after a marker file was removed the index can still hold it: never shown.
+                "m._tgrep_ready = lambda root: ('tgrep', top / 'index', [], top, native)",
+                "marker_hit = (str(top / '.andcode-index-sync-1-ab'), 1, 'andcode-sync-x', False)",
+                "real_hit = (str(top / 'real.py'), 1, 'andcode-sync-x', False)",
+                "m._rg_matches = lambda cmd, cwd: [marker_hit, real_hit]",
+                "found, note = m._grep(top, top, ['-F'], 'andcode-sync-x', None)",
+                "shown = [os.path.basename(match[0]) for match in found]",
+                "print(json.dumps([polling, unset, caught_up, markers, shown, m._LAST_SEARCH, note]))",
+            )
+        assertEquals("[false, false, true, [], [\"real.py\"], \"index\", \"\"]", result)
     }
 
     @Test
@@ -448,7 +527,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `the server lists twelve read-only tools and reports bad calls as tool errors`() {
+    fun `the server lists its tools, not all read-only, and reports bad calls as tool errors`() {
         val replies =
             serve(
                 """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""",
@@ -479,14 +558,31 @@ class FilesMcpScriptTest {
                 "files_callees",
                 "files_change_impact",
                 "files_call_path",
+                "files_find_implementations",
+                "files_read_symbol",
+                "files_read_slices",
+                "files_git_diff",
+                "files_git_history",
+                "files_git_blame",
+                "files_run_tests",
+                "files_test_results",
+                "files_edit",
+                "files_apply_patch",
+                "files_structural_replace",
+                "files_rename_symbol",
+                "files_repo_profile",
+                "files_repo_note",
             ),
             names,
         )
+        val writers = setOf("files_edit", "files_apply_patch", "files_structural_replace", "files_rename_symbol")
         (0 until tools.length()).forEach {
             val annotations = tools.getJSONObject(it).getJSONObject("annotations")
-            // files_lint runs programs the repository ships, so a client asks before it runs.
-            assertEquals(names[it] != "files_lint", annotations.getBoolean("readOnlyHint"))
-            assertFalse(annotations.getBoolean("destructiveHint"))
+            // files_lint and the test runner run project code, the editors write files and the repository
+            // note is kept for later chats, so a client asks before any of them.
+            val notReadOnly = setOf("files_lint", "files_run_tests", "files_test_results", "files_repo_note") + writers
+            assertEquals(names[it] !in notReadOnly, annotations.getBoolean("readOnlyHint"))
+            assertEquals(names[it] in writers, annotations.getBoolean("destructiveHint"))
         }
         // A Codex side question never asks, so it may call exactly the read-only tools.
         val readOnly = (0 until tools.length()).filter { tools.getJSONObject(it).getJSONObject("annotations").getBoolean("readOnlyHint") }

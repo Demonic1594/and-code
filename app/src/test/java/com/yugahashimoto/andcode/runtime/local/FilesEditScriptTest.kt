@@ -1,0 +1,239 @@
+package com.yugahashimoto.andcode.runtime.local
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * The editing tools (`andcode-files-edit.py`) the `and-code-files` MCP server loads, run under the
+ * host's python3: batch edits with loose matching, the rename across files that leans on the call
+ * graph, and ast-grep rewrites where ast-grep is installed. How `files_apply_patch` treats a file's
+ * text is in FilesPatchScriptTest. Every tool writes all of its files or none.
+ */
+class FilesEditScriptTest : FilesScriptProject() {
+    @Test
+    fun `edits in several files are applied together, matching loosely and re-indenting`() {
+        val reply =
+            tool(
+                "files_edit",
+                """{"edits": [
+                    {"path": "src/demo/Report.kt", "old_text": "fun render(x: Int): String {\n  return \"r${'$'}x\"\n}",
+                     "new_text": "fun render(x: Int): String {\n  val y = x * 2\n  return \"r${'$'}y\"\n}"},
+                    {"path": "src/demo/Main.kt", "old_text": "Other().render()", "new_text": "Other().render().uppercase()"},
+                    {"path": "src/demo/New.kt", "old_text": "", "new_text": "package demo\n"}
+                ]}""",
+            )
+
+        assertTrue(reply, reply.startsWith("3 edit(s) applied."))
+        assertTrue(reply, reply.contains("old_text matched by trimmed lines at line 4"))
+        assertEquals(
+            listOf("    fun render(x: Int): String {", "        val y = x * 2", "        return \"r\$y\"", "    }"),
+            read("src/demo/Report.kt").lines().subList(3, 7),
+        )
+        assertTrue(read("src/demo/Main.kt").contains("Other().render().uppercase()"))
+        assertEquals("package demo\n", read("src/demo/New.kt"))
+        assertTrue(reply, reply.contains("+++ b/src/demo/New.kt"))
+    }
+
+    @Test
+    fun `one failing edit leaves every file as it was, and a dry run writes nothing`() {
+        val before = read("src/demo/Main.kt")
+
+        val failed =
+            callTool(
+                "files_edit",
+                """{"edits": [
+                    {"path": "src/demo/Main.kt", "old_text": "val report", "new_text": "val summary"},
+                    {"path": "src/demo/Report.kt", "old_text": "return \"nothing like this\"", "new_text": "x"}
+                ]}""",
+            )
+        val ambiguous = callTool("files_edit", """{"edits": [{"path": "src/demo/Main.kt", "old_text": "println", "new_text": "print"}]}""")
+        val preview =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": "src/demo/Main.kt", "old_text": "println", "new_text": "print", "replace_all": true}],
+                    "dry_run": true}""",
+            )
+
+        assertTrue(failed, failed.startsWith("ERROR edit 2 of 2 failed, nothing was written."))
+        assertTrue(ambiguous, ambiguous.contains("old_text matches 2 places"))
+        assertTrue(preview, preview.contains("Preview only, nothing written."))
+        assertTrue(preview, preview.contains("+    print(Other().render())"))
+        assertEquals(before, read("src/demo/Main.kt"))
+    }
+
+    @Test
+    fun `a write that fails part way puts back the files already written`() {
+        val report = read("src/demo/Report.kt")
+        val main = read("src/demo/Main.kt")
+
+        val reply =
+            python(
+                "import json",
+                "edit = m.MODULES['andcode_files_edit']",
+                "real = edit._write_atomic",
+                "def flaky(path, text, mode_from=None, mode=None):",
+                "    if str(path).endswith('Report.kt') and 'summary' in text:",
+                "        raise OSError('disk full')",
+                "    real(path, text, mode_from, mode)",
+                "edit._write_atomic = flaky",
+                "request = {'name': 'files_edit', 'arguments': {'edits': [",
+                "    {'path': 'src/demo/Main.kt', 'old_text': 'val report', 'new_text': 'val summary'},",
+                "    {'path': 'src/demo/Report.kt', 'old_text': 'class Report {', 'new_text': 'class Report { // summary'}]}}",
+                "print(m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})['result']['content'][0]['text'])",
+            )
+
+        assertTrue(reply, reply.contains("disk full"))
+        assertTrue(reply, reply.contains("the 1 file(s) already written were restored"))
+        assertEquals(main, read("src/demo/Main.kt"))
+        assertEquals(report, read("src/demo/Report.kt"))
+    }
+
+    @Test
+    fun `Windows line endings are kept`() {
+        File(project, "crlf.txt").writeText("one\r\ntwo\r\nthree\r\n")
+
+        tool("files_edit", """{"edits": [{"path": "crlf.txt", "old_text": "two", "new_text": "2"}]}""")
+        tool("files_apply_patch", """{"patch": "--- a/crlf.txt\n+++ b/crlf.txt\n@@ -1,3 +1,3 @@\n one\n 2\n-three\n+3\n"}""")
+        assertEquals("one\r\n2\r\n3\r\n", File(project, "crlf.txt").readText())
+
+        // A replacement of several lines, written with plain newlines, ends its lines as the file does.
+        tool("files_edit", """{"edits": [{"path": "crlf.txt", "old_text": "3", "new_text": "3a\n3b"}]}""")
+        assertEquals("one\r\n2\r\n3a\r\n3b\r\n", File(project, "crlf.txt").readText())
+    }
+
+    @Test
+    fun `a rename follows the call graph and leaves same-named code, comments and other files alone`() {
+        write("README.md", "Report.render is documented here")
+
+        val preview = tool("files_rename_symbol", """{"symbol": "Report.render", "new_name": "draw"}""")
+
+        assertTrue(preview, preview.startsWith("Rename method Report.render (src/demo/Report.kt:4) to draw: 2 occurrence(s) in 2 file(s)"))
+        assertTrue(preview, preview.contains("1 mention(s) in comments or strings left alone"))
+        assertTrue(preview, preview.contains("Non-source files that mention render, not changed: README.md"))
+        assertTrue(preview, preview.contains("Preview only, nothing written."))
+        assertFalse(read("src/demo/Report.kt").contains("draw"))
+
+        tool("files_rename_symbol", """{"symbol": "Report.render", "new_name": "draw", "dry_run": false}""")
+
+        assertTrue(read("src/demo/Report.kt").contains("fun draw(x: Int)"))
+        val main = read("src/demo/Main.kt")
+        assertTrue(main, main.contains("println(report.draw(1))"))
+        assertTrue(main, main.contains("fun render(): String = \"other\""))
+        assertTrue(main, main.contains("println(Other().render())"))
+        assertTrue(main, main.contains("// render() prints the report"))
+    }
+
+    @Test
+    fun `a Python rename changes imports and module-qualified calls but not another module's function`() {
+        write("pkg/__init__.py", "")
+        write("pkg/util.py", "def helper(x):", "    return x + 1")
+        write("pkg/other.py", "def helper(x):", "    return x - 1")
+        write("app.py", "from pkg.util import helper", "import pkg.other as other", "", "print(helper(1), other.helper(2))")
+        write("tools.py", "from pkg import util", "", "def run():", "    return util.helper(3)")
+
+        val reply =
+            tool("files_rename_symbol", """{"symbol": "helper", "file": "pkg/util.py", "new_name": "increment", "dry_run": false}""")
+
+        assertTrue(reply, reply.contains("4 occurrence(s) in 3 file(s) (4 exact"))
+        assertEquals("def increment(x):\n    return x + 1\n", read("pkg/util.py"))
+        assertEquals("def helper(x):\n    return x - 1\n", read("pkg/other.py"))
+        assertEquals("from pkg.util import increment\nimport pkg.other as other\n\nprint(increment(1), other.helper(2))\n", read("app.py"))
+        assertTrue(read("tools.py").contains("return util.increment(3)"))
+    }
+
+    @Test
+    fun `a rename refuses a name the scope already has`() {
+        write("src/demo/Twice.kt", "package demo", "", "class Twice {", "    fun a() = 1", "    fun b() = 2", "}")
+
+        val reply = callTool("files_rename_symbol", """{"symbol": "Twice.a", "new_name": "b"}""")
+
+        assertTrue(reply, reply.startsWith("ERROR src/demo/Twice.kt:5 already defines b in the same scope"))
+    }
+
+    @Test
+    fun `a structural replace previews an ast-grep rewrite and then writes it`() {
+        val pattern = """{"pattern": "println(${'$'}A)", "rewrite": "log(${'$'}A)", "language": "kotlin"}"""
+        if (!starts("ast-grep", "--version")) {
+            val missing = callTool("files_structural_replace", pattern)
+            assertTrue(missing, missing.startsWith("ERROR ast-grep is not installed"))
+            return
+        }
+
+        val preview = tool("files_structural_replace", pattern)
+        val wrongCount = callTool("files_structural_replace", pattern.dropLast(1) + """, "expected_count": 5, "dry_run": false}""")
+
+        assertTrue(preview, preview.startsWith("2 replacement(s) of the kotlin pattern"))
+        assertTrue(preview, preview.contains("+    log(report.render(1))"))
+        assertTrue(wrongCount, wrongCount.contains("expected 5 replacement(s) but the pattern matched 2"))
+        assertTrue(read("src/demo/Main.kt").contains("println(report.render(1))"))
+
+        tool("files_structural_replace", pattern.dropLast(1) + """, "dry_run": false}""")
+
+        val main = read("src/demo/Main.kt")
+        assertTrue(main, main.contains("log(report.render(1))"))
+        assertTrue(main, main.contains("// render() prints the report"))
+    }
+
+    @Test
+    fun `an edit through a symlink changes the file it names, and nothing outside the project is written`() {
+        write("AGENTS.md", "rules")
+        java.nio.file.Files.createSymbolicLink(File(project, "CLAUDE.md").toPath(), File(project, "AGENTS.md").toPath())
+
+        tool("files_edit", """{"edits": [{"path": "CLAUDE.md", "old_text": "rules", "new_text": "new rules"}]}""")
+
+        assertTrue(java.nio.file.Files.isSymbolicLink(File(project, "CLAUDE.md").toPath()))
+        assertEquals("new rules\n", read("AGENTS.md"))
+
+        val outside = folder.newFile("outside.txt").apply { writeText("keep\n") }
+        val refused =
+            callTool(
+                "files_edit",
+                """{"edits": [{"path": "${outside.canonicalPath}", "old_text": "keep", "new_text": "changed"}]}""",
+            )
+        assertTrue(refused, refused.startsWith("ERROR ") && refused.contains("is outside the project"))
+        assertEquals("keep\n", outside.readText())
+
+        write(".git/hooks/pre-commit", "exit 0")
+        val hook =
+            callTool("files_edit", """{"edits": [{"path": ".git/hooks/pre-commit", "old_text": "exit 0", "new_text": "exit 1"}]}""")
+        assertTrue(hook, hook.startsWith("ERROR ") && hook.contains("agent or system configuration"))
+        assertEquals("exit 0\n", read(".git/hooks/pre-commit"))
+
+        // A preview says up front what applying would refuse.
+        val preview =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": ".git/hooks/pre-commit", "old_text": "exit 0", "new_text": "exit 1"}], "dry_run": true}""",
+            )
+        assertTrue(preview, preview.contains("Would be refused") && preview.contains("agent or system configuration"))
+    }
+
+    @Test
+    fun `an agent's settings inside the project are not edited`() {
+        // A .claude folder is the agent's wherever it sits in the project.
+        val settings =
+            listOf(
+                ".claude/settings.json",
+                ".claude/skills/x/SKILL.md",
+                ".mcp.json",
+                "sub/.claude/settings.json",
+                "sub/.mcp.json",
+                "docs/.claude/notes.md",
+                ".git/config",
+            )
+        for (path in settings) {
+            write(path, "old")
+            val reply = callTool("files_edit", """{"edits": [{"path": "$path", "old_text": "old", "new_text": "new"}]}""")
+            assertTrue("$path was open to the tool: $reply", reply.startsWith("ERROR "))
+            assertEquals("$path was changed", "old\n", read(path))
+        }
+
+        // An ordinary file is still edited.
+        write("src/plain.txt", "old")
+        tool("files_edit", """{"edits": [{"path": "src/plain.txt", "old_text": "old", "new_text": "new"}]}""")
+        assertEquals("new\n", read("src/plain.txt"))
+    }
+}

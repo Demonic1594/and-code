@@ -117,12 +117,15 @@ import com.yugahashimoto.andcode.ui.navigation.DRAWER_ROOT_ROUTES
 import com.yugahashimoto.andcode.ui.navigation.LOCAL_RUNTIME_MANAGEMENT_ROUTE
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_ANDROID_SETUP
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_CHAT
+import com.yugahashimoto.andcode.ui.navigation.ROUTE_GIT
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_GUEST_BROWSER_AGENT_PAGE
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_ONBOARDING
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_REMOTE_CONNECTION
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_SCHEDULES
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_SEARCH
+import com.yugahashimoto.andcode.ui.navigation.ROUTE_SETTINGS_PROCESSES
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_SETTINGS_PROVIDERS
+import com.yugahashimoto.andcode.ui.navigation.ROUTE_USAGE
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_WORKSPACES
 import com.yugahashimoto.andcode.ui.navigation.WORKSPACE_DETAIL_ROUTE
 import com.yugahashimoto.andcode.ui.navigation.activityNavGraph
@@ -191,6 +194,7 @@ fun AndCodeApp(
         remember {
             GitClient { command, timeout, window -> app.commandRunner.runShell(command, timeout, window.maxCharacters, window.keepStart) }
         }
+    val chatToolsGit = rememberChatToolsGit(repositoryGit)
     val runtimeTargets by app.runtimeRegistry.targets.collectAsState()
     val preferences by app.preferences.state.collectAsState()
     // The and-code-android MCP toggle flips from the settings screen or the built-in opt-in
@@ -1418,6 +1422,7 @@ fun AndCodeApp(
                             // The folder the Terminal row opens in, and the one whose actions the panel lists.
                             val actionsDirectory = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
                             val actionsShown = actionsDirectory != null && projectActionsState.directory == actionsDirectory
+                            val chatIsLocal = selectedRuntime?.kind == BackendKind.LOCAL
                             ChatRoute(
                                 deps =
                                     ChatRouteDeps(
@@ -1506,7 +1511,8 @@ fun AndCodeApp(
                                             SessionToolsUiState(
                                                 runningPreviewTargets = runningPreviewTargets,
                                                 workspaceLabel = actionsDirectory,
-                                                isLocalRuntime = selectedRuntime?.kind == BackendKind.LOCAL,
+                                                isLocalRuntime = chatIsLocal,
+                                                git = chatToolsGit.summaryFor(actionsDirectory).takeIf { chatIsLocal },
                                                 // Only the rows of the project on screen: the list may still be
                                                 // the previous chat's until the panel's refresh has read this one.
                                                 projectActions = projectActionsState.actions.takeIf { actionsShown }.orEmpty(),
@@ -1515,16 +1521,12 @@ fun AndCodeApp(
                                         actions =
                                             SessionToolsActions(
                                                 onOpenPreview = { target -> showPreview(target) },
+                                                onOpenPreviewInBrowser = { target ->
+                                                    collapseActivePreview()
+                                                    navController.navigate(guestBrowserRoute(target.url)) { launchSingleTop = true }
+                                                },
                                                 onOpenFiles = {
-                                                    val matched =
-                                                        actionsDirectory?.let { path ->
-                                                            workspaceState.workspaces.firstOrNull { it.path == path }
-                                                                ?: WorkspaceRef(
-                                                                    id = path,
-                                                                    name = path.trimEnd('/').substringAfterLast('/').ifBlank { path },
-                                                                    path = path,
-                                                                )
-                                                        }
+                                                    val matched = actionsDirectory?.let { chatWorkspaceRef(it, workspaceState.workspaces) }
                                                     if (matched != null) {
                                                         selectedWorkspace = matched
                                                         navController.navigate(WORKSPACE_DETAIL_ROUTE) { launchSingleTop = true }
@@ -1540,7 +1542,21 @@ fun AndCodeApp(
                                                     navController.navigate(terminalRoute(actionsDirectory)) { launchSingleTop = true }
                                                 },
                                                 onRefreshPreviewAvailability = { previewProbeNonce += 1 },
+                                                onOpenSourceControl =
+                                                    actionsDirectory?.takeIf { chatIsLocal }?.let { path ->
+                                                        {
+                                                            // Source control works on the selected project,
+                                                            // so the chat's folder becomes it.
+                                                            selectedWorkspace = chatWorkspaceRef(path, workspaceState.workspaces)
+                                                            navController.navigate(ROUTE_GIT) { launchSingleTop = true }
+                                                        }
+                                                    },
+                                                onOpenProcesses = {
+                                                    navController.navigate(ROUTE_SETTINGS_PROCESSES) { launchSingleTop = true }
+                                                },
+                                                onOpenUsage = { navController.navigate(ROUTE_USAGE) { launchSingleTop = true } },
                                                 onRefreshProjectActions = { projectActionsViewModel.refresh(actionsDirectory) },
+                                                onRefreshGit = { chatToolsGit.refresh(actionsDirectory, chatIsLocal) },
                                                 onRunProjectAction = projectActionsViewModel::select,
                                             ),
                                     ),

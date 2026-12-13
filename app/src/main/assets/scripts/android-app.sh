@@ -3,6 +3,7 @@
 # Usage:
 #   android-app install <apk_path>          Install or replace an APK
 #   android-app launch <package>            Launch an app's launcher activity
+#   android-app link <uri> [package]        Open a deep link (optionally in one app) and wait for it
 #   android-app stop <package>              Force-stop an app
 #   android-app clear <package>             Clear an app's data
 #   android-app logcat <package> [lines]    Show recent logcat for a package (default 200)
@@ -23,6 +24,14 @@ case "$CMD" in
     launch)
         [ -n "${1:-}" ] || { echo "usage: android-app launch <package>" >&2; exit 2; }
         adb shell monkey -p "$1" -c android.intent.category.LAUNCHER 1
+        ;;
+    link)
+        [ -n "${1:-}" ] || { echo "usage: android-app link <uri> [package]" >&2; exit 2; }
+        case "$1" in
+            *"'"*) echo "android-app: the uri must not contain a single quote" >&2; exit 2 ;;
+        esac
+        # adb joins its arguments into one device-side command, so the uri is quoted for that shell.
+        adb shell am start -W -a android.intent.action.VIEW -d "'$1'" ${2:+"$2"}
         ;;
     stop)
         [ -n "${1:-}" ] || { echo "usage: android-app stop <package>" >&2; exit 2; }
@@ -47,7 +56,7 @@ case "$CMD" in
         adb shell pm list packages -3 | sed 's/^package://'
         ;;
     *)
-        echo "usage: android-app {install|launch|stop|clear|logcat|list} ..." >&2
+        echo "usage: android-app {install|launch|link|stop|clear|logcat|list} ..." >&2
         exit 2
         ;;
 esac

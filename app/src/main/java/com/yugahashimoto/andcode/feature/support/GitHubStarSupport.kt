@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.feature.support
 
+import com.yugahashimoto.andcode.core.ProjectLinks
 import com.yugahashimoto.andcode.data.connection.SecureSettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,8 +18,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.atomic.AtomicBoolean
 
-private const val REPOSITORY_PATH = "/repos/yuga-hashimoto/and-code"
-private const val STAR_STATUS_PATH = "/user/starred/yuga-hashimoto/and-code"
+// Derived from the page the support links open, so the star count and the starred check can never
+// describe a different repository than the one the user is sent to.
+private const val GITHUB_WEB_URL = "https://github.com/"
+private val REPOSITORY_SLUG = ProjectLinks.GITHUB_REPOSITORY.removePrefix(GITHUB_WEB_URL)
+private val REPOSITORY_PATH = "/repos/$REPOSITORY_SLUG"
+private val STAR_STATUS_PATH = "/user/starred/$REPOSITORY_SLUG"
 private const val USER_AGENT = "AndCode"
 
 const val GITHUB_STAR_COUNT_CACHE_TTL_MS = 6 * 60 * 60 * 1000L

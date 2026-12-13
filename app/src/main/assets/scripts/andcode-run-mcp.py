@@ -138,8 +138,16 @@ def accepting_host(port):
     return None
 
 
-# Direct, never through a proxy the agent's environment may set: the server is on this device.
-_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Leaves a 3xx as the answer: where it leads is not this device's server."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+# Direct, never through a proxy the agent's environment may set, and never past a redirect: the server
+# is on this device, and a request of ours should not leave it.
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
 
 def http_status(host, port, path):
@@ -338,7 +346,7 @@ def tool_logs(args):
 # --- run_shell: one shell that stays open, with trimmed output and a hard timeout -------------
 
 # Command output, which the agent and the user read: kept in the workspace.
-SHELL_DIR = Path("/workspace/.and-code/shell")
+SHELL_DIR = Path(os.environ.get("ANDCODE_RUN_SHELL_DIR") or "/workspace/.and-code/shell")
 # The command files and the saved exported variables, which can hold tokens: outside the workspace
 # (so not in a repository or a project backup), readable by this user only, and deleted when the
 # server stops.
@@ -360,6 +368,9 @@ ERROR_CONTEXT_LINES = 2
 MAX_LINE_CHARS = 400
 KEEP_SHELL_LOGS = 30
 STOP_GRACE_S = 1.0
+# A command's whole output is kept in its log file, but no more than this is read back at once: for
+# more, the start and the end are read, with a line saying how much was not.
+MAX_SHELL_READ_BYTES = 16 * 1024 * 1024
 # Escape sequences: colours and cursor moves (CSI), titles and links (OSC), charset switches.
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Za-z0-9]|\x1b[=>]")
 ERROR_LINE = re.compile(
@@ -618,6 +629,23 @@ class ShellJob:
         return result
 
 
+def _read_log(log):
+    """(the command's output, how many bytes of it were not read). Past MAX_SHELL_READ_BYTES only the start
+    and the end are read, with a line in between; the file keeps all of it."""
+    size = log.stat().st_size
+    if size <= MAX_SHELL_READ_BYTES:
+        return log.read_bytes().decode(errors="replace"), 0
+    first = MAX_SHELL_READ_BYTES // 4
+    last = MAX_SHELL_READ_BYTES - first
+    with log.open("rb") as handle:
+        head = handle.read(first)
+        handle.seek(-last, os.SEEK_END)
+        tail = handle.read(last)
+    middle = size - first - last
+    note = f"\n\n[... {middle} bytes of output not read; the log file has them ...]\n\n"
+    return head.decode(errors="replace") + note + tail.decode(errors="replace"), middle
+
+
 class Shell:
     """One bash for the life of this server: cd and exported variables carry over between commands.
 
@@ -639,7 +667,8 @@ class Shell:
         self.proc = None
         self.cwd = None
         self.count = 0
-        self.tag = f"{os.getpid()}"
+        # Not the PID alone: a later server that gets the same PID must not pick up this one's files.
+        self.tag = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
         self.env_file = self.state / f"{self.tag}.env"
         self.jobs = {}
         self.job_count = 0
@@ -648,6 +677,7 @@ class Shell:
         self.dir.mkdir(parents=True, exist_ok=True)
         _private_dir(self.state)
         self._drop_stale_state()
+        restored = self.env_file.exists()
         bash = shutil.which("bash")
         argv = [bash, "--noprofile", "--norc"] if bash else ["/bin/sh"]
         cwd = self.cwd if self.cwd and os.path.isdir(self.cwd) else os.getcwd()
@@ -661,7 +691,6 @@ class Shell:
             start_new_session=True,
         )
         self.cwd = cwd
-        restored = self.env_file.exists()
         if restored:
             self._send(f". {_quote(self.env_file)} >/dev/null 2>&1\n")
         # The options and traps every command starts with, put back after each one.
@@ -675,7 +704,7 @@ class Shell:
         """Removes saved variables and command files left by servers that are no longer running."""
         for path in self.state.iterdir():
             owner = path.name.split("-", 1)[0].split(".", 1)[0]
-            if not owner.isdigit() or owner == self.tag:
+            if not owner.isdigit() or owner == str(os.getpid()):
                 continue
             try:
                 os.kill(int(owner), 0)
@@ -704,7 +733,7 @@ class Shell:
         self.proc = None
 
     def forget(self):
-        """A fresh shell: stop this one and drop the saved folder and variables."""
+        """A fresh shell: stop this one and drop the saved folder and variables (background jobs go on)."""
         self.stop()
         self.cwd = None
         self.env_file.unlink(missing_ok=True)
@@ -719,9 +748,16 @@ class Shell:
                 path.unlink(missing_ok=True)
 
     def _prune(self):
-        logs = sorted(self.dir.glob("*.log"), key=lambda p: p.stat().st_mtime)
+        """Keeps the newest logs and the last finished jobs. Other servers prune the same folder, so a log
+        may vanish between being listed and being looked at: that is no failure of the command just run."""
+        logs = []
+        for path in self.dir.glob("*.log"):
+            try:
+                logs.append((path.stat().st_mtime, path))
+            except OSError:
+                continue
         running = {job.log for job in self.jobs.values() if job.running()}
-        for old in logs[:-KEEP_SHELL_LOGS]:
+        for _, old in sorted(logs)[:-KEEP_SHELL_LOGS]:
             if old not in running:
                 old.unlink(missing_ok=True)
         finished = [job.id for job in self.jobs.values() if not job.running()]
@@ -800,21 +836,16 @@ class Shell:
             result.update(exitCode=code, cwd=self.cwd)
             notes.append(f"The command ended the shell (exit or exec). The next command starts a new one in {self.cwd}.")
         try:
-            output = log.read_bytes().decode(errors="replace")
+            output, unread = _read_log(log)
         except OSError:
-            output = ""
+            output, unread = "", 0
+        if unread:
+            result["unreadBytes"] = unread
         self._prune()
         return result, output, log, notes
 
 
 SHELL = Shell()
-
-
-def _read_log(log):
-    try:
-        return log.read_bytes().decode(errors="replace")
-    except OSError:
-        return ""
 
 
 def tool_shell(args):
@@ -856,7 +887,11 @@ def tool_shell_job(args):
     else:
         job.wait(_bounded(args, "wait_s", DEFAULT_JOB_WAIT_S, 0, MAX_WAIT_S))
     result = job.summary()
-    text, trimmed = trim_output(_read_log(job.log), max_chars, full_log=str(job.log))
+    try:
+        output, _ = _read_log(job.log)
+    except OSError:
+        output = ""
+    text, trimmed = trim_output(output, max_chars, full_log=str(job.log))
     if trimmed:
         result["trimmed"] = trimmed
     result["fullOutput"] = str(job.log)
@@ -1022,22 +1057,9 @@ def handle(name, args):
         return f"{type(error).__name__}: {error}", True
 
 
-def respond(obj):
-    sys.stdout.write(json.dumps(obj) + "\n")
-    sys.stdout.flush()
-
-
-def _stop_on_signal(signum, _frame):
-    SHELL.close()
-    sys.exit(128 + signum)
-
-
-def main():
-    # The client may end this server with a signal rather than closing stdin: still end the shell,
-    # its background jobs and the private files.
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, _stop_on_signal)
-    for line in sys.stdin:
+def serve(stdin, stdout):
+    """Answers the JSON-RPC calls that come on [stdin] until it ends."""
+    for line in stdin:
         line = line.strip()
         if not line:
             continue
@@ -1049,6 +1071,7 @@ def main():
         mid = msg.get("id")
         if method == "initialize":
             respond(
+                stdout,
                 {
                     "jsonrpc": "2.0",
                     "id": mid,
@@ -1057,22 +1080,38 @@ def main():
                         "capabilities": {"tools": {}},
                         "serverInfo": {"name": "and-code-run", "version": "1.0.0"},
                     },
-                }
+                },
             )
         elif method in ("notifications/initialized", "initialized"):
             continue
         elif method == "tools/list":
-            respond({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
+            respond(stdout, {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
         elif method == "tools/call":
             params = msg.get("params", {})
             text, is_error = handle(params.get("name"), params.get("arguments") or {})
             result = {"content": [{"type": "text", "text": text}]}
             if is_error:
                 result["isError"] = True
-            respond({"jsonrpc": "2.0", "id": mid, "result": result})
+            respond(stdout, {"jsonrpc": "2.0", "id": mid, "result": result})
         elif mid is not None:
-            respond({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
-    SHELL.close()
+            respond(stdout, {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
+
+
+def respond(stream, obj):
+    stream.write(json.dumps(obj) + "\n")
+    stream.flush()
+
+
+def main():
+    # However this server ends (its input closing, a client's SIGTERM or SIGHUP, a broken pipe), the
+    # shell, its background jobs and the private files go with it. A signal exits through SystemExit so
+    # that `finally` runs.
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda *_: sys.exit(0))
+    try:
+        serve(sys.stdin, sys.stdout)
+    finally:
+        SHELL.close()
 
 
 if __name__ == "__main__":
