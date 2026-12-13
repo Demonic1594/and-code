@@ -345,18 +345,17 @@ class AgentChatApprovalsServiceTest {
             f.access.allow(AgentChatGrant.SEND, on = "local-android", chat = "ses_a")
             val limit = AgentChatLimits.DEFAULT_MAX_HOPS
 
+            // Claude Code's chat answering back into OpenCode's.
+            fun back(text: String): JSONObject =
+                JSONObject().put("runtimeId", "local-android").put("sessionId", "ses_a").put("message", text)
+
             for (hop in 1..limit) {
                 val toClaude = hop % 2 == 1
                 val data =
                     if (toClaude) {
                         f.service.handle(f.send("hop $hop"))
                     } else {
-                        val back =
-                            JSONObject()
-                                .put("runtimeId", "local-android")
-                                .put("sessionId", "ses_a")
-                                .put("message", "hop $hop")
-                        f.service.handle(f.call("send", back, chat = "c1"))
+                        f.service.handle(f.call("send", back("hop $hop"), chat = "c1"))
                     }
                 assertEquals("sent", data.getString("status"))
                 val target = if (toClaude) f.claude else f.opencode
@@ -368,7 +367,9 @@ class AgentChatApprovalsServiceTest {
                 f.activity.running -= if (toClaude) "c1" else "ses_a"
             }
 
-            val reason = refusalOf { f.service.handle(f.send("one too many")) }
+            // The next answer, back from Claude Code's chat, is the first past the limit. The same
+            // sender asking again stays within it: the exchange has not grown.
+            val reason = refusalOf { f.service.handle(f.call("send", back("one too many"), chat = "c1")) }
 
             assertTrue(reason, reason.contains("passed its limit of $limit messages"))
             assertEquals((limit + 1) / 2, f.claude.prompts.size)
