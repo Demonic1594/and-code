@@ -52,7 +52,7 @@ class AgentMessagesTest {
     fun `Claude pre-approves the tool in every permission mode`() {
         assertEquals("mcp__and-code-chat__andcode_message_user", AgentMessages.CLAUDE_TOOL_NAME)
         ClaudePermissionMode.entries.forEach { mode ->
-            assertEquals(mode.allowedTools + AgentMessages.CLAUDE_TOOL_NAME, mode.sessionAllowedTools)
+            assertEquals(mode.allowedTools + AgentMessages.CLAUDE_TOOL_NAME, mode.sessionAllowedTools - AgentChatTools.CLAUDE_TOOL_NAMES)
         }
     }
 
@@ -60,5 +60,7 @@ class AgentMessagesTest {
     fun `every agent gets the server`() {
         assertTrue(LocalRuntimeInstaller.CHAT_MCP_NAME in AgentMcpConfig.BUILT_IN)
         assertTrue(LocalRuntimeInstaller.CHAT_MCP_NAME in CodexMcp.BUILT_IN)
+        // And Claude never prompts for the message tool itself in a mode that pre-approves it.
+        assertTrue(AgentMessages.CLAUDE_TOOL_NAME in ClaudePermissionMode.PLAN.sessionAllowedTools)
     }
 }

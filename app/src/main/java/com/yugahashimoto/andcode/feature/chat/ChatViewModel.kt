@@ -19,6 +19,7 @@ import com.yugahashimoto.andcode.core.util.safeMessage
 import com.yugahashimoto.andcode.data.repository.PullRequestStatusRepository
 import com.yugahashimoto.andcode.data.settings.Draft
 import com.yugahashimoto.andcode.data.settings.DraftStore
+import com.yugahashimoto.andcode.feature.agentchat.AppApprovals
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreeException
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreeMaker
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
@@ -50,6 +51,11 @@ class ChatViewModel(
     private val backend: OpenCodeBackend? = null,
     private val eventFlow: Flow<OpenCodeEvent>? = null,
     private val onPermissionResolved: (String) -> Unit = {},
+    /**
+     * Answers the approvals the app raises itself (an agent asking to reach another chat), which no
+     * runtime knows about. Null leaves every approval to the backend, as in tests.
+     */
+    private val appApprovals: AppApprovals? = null,
     /** Reports a question that was answered or declined, so its notification can be cancelled. */
     private val onQuestionResolved: (String) -> Unit = {},
     private val onSessionCreated: () -> Unit = {},
@@ -248,7 +254,8 @@ class ChatViewModel(
 
     private val previews = ChatPreviews(backend, viewModelScope, _uiState, turnSnapshots, restorePoints)
 
-    private val permissions = ChatPermissions(backend, viewModelScope, _uiState, onPermissionResolved, permissionNotAppliedMessage)
+    private val permissions =
+        ChatPermissions(backend, viewModelScope, _uiState, onPermissionResolved, permissionNotAppliedMessage, appApprovals)
 
     private val questions =
         ChatQuestions(backend, viewModelScope, _uiState, onQuestionResolved, questionAnswerRequiredMessage, questionFailedMessage)

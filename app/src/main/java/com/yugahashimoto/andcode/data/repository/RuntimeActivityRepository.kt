@@ -136,6 +136,12 @@ class RuntimeActivityRepository(
     private val foreground: Flow<Boolean>? = null,
     private val reconnectAfterBackgroundMillis: Long = 10_000L,
     private val transportResumeDelaysMillis: List<Long> = DEFAULT_TRANSPORT_RESUME_DELAYS_MILLIS,
+    /**
+     * Whether an approval is not the selected runtime's, but one the app raised itself (an agent
+     * asking to reach another chat), and so must survive the clears below: no stream will ever
+     * raise it again.
+     */
+    private val keepPermission: (PermissionRequest) -> Boolean = { false },
 ) {
     init {
         require(retryDelayMillis >= 0L)
@@ -277,7 +283,7 @@ class RuntimeActivityRepository(
                 // Keep its active sessions visible until that target reports completion; clearing
                 // them here made an in-flight chat look idle/completed in the drawer.
                 mutableState.update { current ->
-                    current.copy(permissions = emptyList(), streamError = null)
+                    current.copy(permissions = current.permissions.filter(keepPermission), streamError = null)
                 }
                 if (target == null) return@selected
 
@@ -308,7 +314,11 @@ class RuntimeActivityRepository(
                             else -> {
                                 cleared = true
                                 mutableState.update {
-                                    it.copy(activeSessionIds = emptySet(), permissions = emptyList(), currentSteps = emptyMap())
+                                    it.copy(
+                                        activeSessionIds = emptySet(),
+                                        permissions = it.permissions.filter(keepPermission),
+                                        currentSteps = emptyMap(),
+                                    )
                                 }
                             }
                         }
@@ -584,6 +594,26 @@ class RuntimeActivityRepository(
         }
         mutableResolvedPermissions.tryEmit(permissionId)
         onPermissionResolved?.invoke(permissionId)
+    }
+
+    /**
+     * An approval the app raises itself, for a call no runtime made: an agent asking to reach
+     * another chat (`feature.agentchat.AgentChatService`). It reaches every surface a runtime's
+     * request does - the chat it names, the inbox, the notification - through the same event, and
+     * [resolvePermission] takes it back. Unlike a runtime's it marks no run active: the chat it
+     * names may be the one a message is for, which is not running.
+     */
+    suspend fun raisePermission(
+        request: PermissionRequest,
+        title: String?,
+        runtimeId: String,
+    ) {
+        mutableState.update { current ->
+            current.copy(permissions = current.permissions.filterNot { it.id == request.id } + request)
+        }
+        appendLog(messages.eventPermission, request.permission, request.sessionId)
+        onPermissionAsked?.invoke(request, title, runtimeId)
+        mutableEvents.emit(OpenCodeEvent.PermissionAsked(request))
     }
 
     fun resolveQuestion(questionId: String) {

@@ -82,8 +82,9 @@ internal fun InboxSectionHeader(
 internal fun ChatLine(
     chat: InboxChat,
     onOpen: () -> Unit,
+    enabled: Boolean = true,
 ) {
-    Surface(onClick = onOpen, shape = AppShapes.sm, color = Color.Transparent) {
+    Surface(onClick = onOpen, enabled = enabled, shape = AppShapes.sm, color = Color.Transparent) {
         Row(
             modifier = Modifier.padding(vertical = Spacing.hairline),
             verticalAlignment = Alignment.CenterVertically,

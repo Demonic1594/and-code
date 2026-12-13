@@ -315,6 +315,7 @@ class AgentMcpConfig(
                 "and-code-files",
                 "and-code-run",
                 "and-code-schedule",
+                "and-code-sessions",
                 "and-code-settings",
                 "and-code-watch",
             )

@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.feature.chat
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.PermissionRequest
 import com.yugahashimoto.andcode.core.util.safeMessage
+import com.yugahashimoto.andcode.feature.agentchat.AppApprovals
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,11 @@ internal class ChatPermissions(
     private val onPermissionResolved: (String) -> Unit,
     /** Shown when the runtime refused an answer; read when it is shown. */
     private val notAppliedMessage: () -> String,
+    /**
+     * Answers the approvals the app raises itself (an agent asking to reach another chat), which no
+     * runtime knows about. Null leaves every approval to [backend], as in tests.
+     */
+    private val appApprovals: AppApprovals? = null,
 ) {
     /** Drops the card of a permission answered from the notification or the activity screen. */
     fun followResolvedElsewhere(flow: Flow<String>) {
@@ -40,11 +46,15 @@ internal class ChatPermissions(
         response: PermissionResponse,
         remember: Boolean,
     ) = answerPermission(permissionId) { target, request ->
-        target.respondToPermission(request.sessionId, request.id, response, remember)
+        appApprovals?.takeIf { it.owns(request.id) }?.respond(request.id, response)
+            ?: target.respondToPermission(request.sessionId, request.id, response, remember)
     }
 
     fun allowMcpServer(permissionId: String) =
-        answerPermission(permissionId) { target, request -> target.allowMcpServer(request.sessionId, request.id) }
+        answerPermission(permissionId) { target, request ->
+            appApprovals?.takeIf { it.owns(request.id) }?.respond(request.id, PermissionResponse.ALWAYS)
+                ?: target.allowMcpServer(request.sessionId, request.id)
+        }
 
     private fun answerPermission(
         permissionId: String,
@@ -74,8 +84,10 @@ internal class ChatPermissions(
         event: OpenCodeEvent.PermissionAsked,
         activeSession: String?,
     ) {
-        if (uiState.value.autoAcceptPermissions) {
-            val request = event.request
+        val request = event.request
+        // Never auto-accepted: auto-accept is for this chat's own tool calls, and this one sends a
+        // message to another chat, which the user hears about wherever they are.
+        if (uiState.value.autoAcceptPermissions && appApprovals?.owns(request.id) != true) {
             val autoBackend = backend ?: return
             scope.launch {
                 runCatching {

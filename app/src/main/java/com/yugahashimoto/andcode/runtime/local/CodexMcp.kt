@@ -60,6 +60,7 @@ object CodexMcp {
             LocalRuntimeInstaller.FILES_MCP_NAME,
             LocalRuntimeInstaller.CHAT_MCP_NAME,
             LocalRuntimeInstaller.RUN_MCP_NAME,
+            LocalRuntimeInstaller.SESSIONS_MCP_NAME,
             LocalRuntimeInstaller.WATCH_MCP_NAME,
         )
 
@@ -70,13 +71,14 @@ object CodexMcp {
      * [SIDE_QUESTION_FILES_TOOLS]), `and-code-chat`, whose one tool lets the agent message the user
      * mid-turn, `and-code-run`, which reaches the app's kept processes through the run bridge under
      * /workspace (Codex runs with full access inside PRoot, so it can write there; only run_list and
-     * run_logs are marked read-only, and a side question gets none of its tools), and `and-code-watch`,
-     * which reaches the app through the shared `/workspace` bridge. Codex starts each per thread in the
-     * thread's own directory, so relative paths resolve against the chat's project. Each goes through
-     * the same lazy starter as for the other agents, so Python starts only on the first tool call. The
-     * startup allowance is above Codex's 10 s default because the first start after an update asks
-     * Python for the tool list, and Python starts slowly under PRoot; the tool timeouts match the other
-     * agents'.
+     * run_logs are marked read-only, and a side question gets none of its tools), `and-code-sessions`,
+     * through which an agent reaches the user's other chats behind the app's approvals, and
+     * `and-code-watch`, which reaches the app through the shared `/workspace` bridge. Codex starts each
+     * per thread in the thread's own directory, so relative paths resolve against the chat's project.
+     * Each goes through the same lazy starter as for the other agents, so Python starts only on the
+     * first tool call. The startup allowance is above Codex's 10 s default because the first start
+     * after an update asks Python for the tool list, and Python starts slowly under PRoot; the tool
+     * timeouts match the other agents'.
      */
     val BUILT_IN_OVERRIDES: List<String> =
         with(LocalRuntimeInstaller) {
@@ -84,6 +86,7 @@ object CodexMcp {
                 Triple(FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS),
                 Triple(CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS),
                 Triple(RUN_MCP_NAME, RUN_MCP_BIN, RUN_MCP_TIMEOUT_MILLIS),
+                Triple(SESSIONS_MCP_NAME, SESSIONS_MCP_BIN, SESSIONS_MCP_TIMEOUT_MILLIS),
                 Triple(WATCH_MCP_NAME, WATCH_MCP_BIN, WATCH_MCP_TIMEOUT_MILLIS),
             )
         }.flatMap { (name, bin, timeoutMillis) ->

@@ -28,6 +28,13 @@ object BuiltInMcpOptInCatalog {
                 isEnabled = { it.androidDeviceControlEnabled },
                 setEnabled = { repo, enabled -> repo.setAndroidDeviceControlEnabled(enabled) },
             ),
+            BuiltInMcpOptInEntry(
+                id = "and-code-sessions",
+                titleRes = R.string.mcp_opt_in_agent_chat_title,
+                descriptionRes = R.string.mcp_opt_in_agent_chat_description,
+                isEnabled = { it.agentChatEnabled },
+                setEnabled = { repo, enabled -> repo.setAgentChatEnabled(enabled) },
+            ),
         )
 
     /**

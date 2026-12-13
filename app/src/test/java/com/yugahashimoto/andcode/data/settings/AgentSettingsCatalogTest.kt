@@ -56,6 +56,9 @@ class AgentSettingsCatalogTest {
         listOf(
             "autoAcceptPermissions",
             "androidDeviceControlEnabled",
+            "androidApkInstallEnabled",
+            "agentChatEnabled",
+            "agentChatMaxHops",
             "analyticsEnabled",
             "wakeWordEnabled",
         ).forEach {
