@@ -35,6 +35,8 @@
     <string name="chat_suggest_tests">برای کدی که تغییر دادم تست بنویس</string>
     <string name="chat_suggest_review">تغییرات ثبت‌نشده‌ام را بررسی کن</string>
     <string name="processing">در حال پردازش…</string>
+    <string name="mcp_boolean_yes">بله</string>
+    <string name="mcp_boolean_no">خیر</string>
     <string name="permission_required">نیاز به تأیید</string>
     <string name="allow_once">یک‌بار اجازه بده</string>
     <string name="always_allow">همیشه اجازه بده</string>
@@ -111,7 +113,7 @@
 
     <string name="home_assistant">دستیار خانه</string>
     <string name="voice">صدا</string>
-    <string name="mic_permission_required">برای ویژگی‌های صوتی اجازه میکروفون لازم است</string>
+    <string name="mic_permission_required">برای ورودی صوتی، مجوز میکروفون (RECORD_AUDIO) لازم است</string>
     <string name="voice_response">خواندن پاسخ‌ها با صدای بلند</string>
     <string name="continuous_conversation">گفتگوی پیوسته</string>
     <string name="auto_start_mic">بعد از هر پاسخ دوباره شروع به شنیدن کن</string>
@@ -225,6 +227,15 @@
 
     <string name="todo_timeline_progress">%1$d از %2$d کار انجام شد</string>
     <string name="todo_bar_dismiss">رد کردن فهرست کارها</string>
+    <string name="floating_todo_overlay_row">هم‌پوشانی شناور وظایف</string>
+    <string name="floating_todo_overlay_row_description">فهرست وظایف عامل را هنگام اجرای یک گفتگو به‌صورت کارتی شناور بالای سایر برنامه‌ها نمایش می‌دهد تا وقتی عامل بین برنامه‌ها جابه‌جا می‌شود، پیشرفت روی صفحه بماند. به مجوز نمایش روی برنامه‌های دیگر نیاز دارد.</string>
+    <string name="floating_todo_overlay_rationale_title">اجازه نمایش روی برنامه‌های دیگر داده شود؟</string>
+    <string name="floating_todo_overlay_rationale_body">هم‌پوشانی شناور وظایف هنگام اجرای گفتگو بالای سایر برنامه‌ها باقی می‌ماند تا بتوانید بدون ماندن در AndCode فهرست وظایف عامل را دنبال کنید. AndCode فقط کارت را رسم می‌کند و هنگام نمایش آن چیزی جمع‌آوری نمی‌کند. Android از شما می‌خواهد این مجوز را در تنظیمات سیستم اعطا کنید.</string>
+    <string name="floating_todo_overlay_rationale_action">باز کردن تنظیمات مجوز</string>
+    <string name="floating_todo_overlay_permission_row">نمایش روی برنامه‌های دیگر</string>
+    <string name="floating_todo_overlay_permission_not_granted">اعطا نشده</string>
+    <string name="floating_todo_overlay_expand">گسترش فهرست وظایف</string>
+    <string name="floating_todo_overlay_collapse">جمع کردن فهرست وظایف</string>
 
     <string name="tab_files">فایل‌ها</string>
     <string name="tab_search">جستجو</string>
@@ -371,7 +382,11 @@
     <string name="tts_error">خطای گفتار</string>
     <string name="speech_error_audio">خطای صدا</string>
     <string name="speech_error_client">خطای کلاینت</string>
-    <string name="speech_error_permissions">اجازه داده نشده</string>
+    <string name="speech_error_permissions">مجوز میکروفون (RECORD_AUDIO) وجود ندارد</string>
+    <string name="speech_error_permissions_recognizer_rejected">مجوز میکروفون به AndCode داده شده است، اما سرویس تشخیص صدا (%1$s) ورودی صوتی را رد کرد. دسترسی به میکروفون را برای آن سرویس مجاز کنید، یا سرویس ورودی صوتی دیگری را در تنظیمات Android انتخاب کنید.</string>
+    <string name="speech_error_permissions_self_recognizer">AndCode سرویس پیش‌فرض تشخیص صدای Android است، بنابراین ورودی صوتی توسط خود AndCode پردازش می‌شود که موتور تشخیص گفتار ندارد. سرویس ورودی صوتی دیگری را در تنظیمات Android انتخاب کنید.</string>
+    <string name="speech_error_permission_permanently_denied">مجوز میکروفون (RECORD_AUDIO) به‌طور دائمی رد شده است. برای استفاده از ورودی صوتی، آن را در تنظیمات Android مجاز کنید.</string>
+    <string name="speech_error_open_recognizer_settings">باز کردن تنظیمات میکروفون</string>
     <string name="speech_error_network">خطای شبکه</string>
     <string name="speech_error_network_timeout">زمان شبکه تمام شد</string>
     <string name="speech_error_no_match">حرف شنیده نشد</string>
@@ -412,6 +427,7 @@
     <string name="cd_search_projects">جستجوی پروژه‌ها</string>
     <string name="drawer_project_search_hint">جستجوی پروژه‌ها</string>
     <string name="drawer_search_more">%1$d گفتگوی اول نشان داده شد. برای محدودتر کردن تایپ کنید.</string>
+    <string name="drawer_show_older_chats">نمایش گفتگوهای قدیمی‌تر (%1$d)</string>
     <string name="drawer_pin_session">سنجاق</string>
     <string name="drawer_unpin_session">برداشتن سنجاق</string>
     <string name="drawer_chat_deleted">گفتگو حذف شد</string>
@@ -596,6 +612,9 @@
     <string name="tool_call_overview">نمای کلی</string>
     <string name="tool_call_detailed">جزئی</string>
     <string name="auto_expand_reasoning_row">باز کردن خودکار دلیل‌آوری</string>
+    <string name="send_behavior_auto">خودکار (هدایت در صورت پشتیبانی)</string>
+    <string name="send_behavior_steer">هدایت</string>
+    <string name="steer_unconfirmed">تحویل تأیید نشده · %1$s</string>
     <string name="send_behavior_row">رفتار ارسال</string>
     <string name="send_behavior_interrupt">توقف</string>
     <string name="send_behavior_queue">صف</string>
@@ -2364,4 +2383,19 @@
     <string name="agent_chat_max_hops_value">حداکثر %1$d</string>
     <string name="agent_chat_max_hops_dialog_title">پیام‌های بین عامل‌ها</string>
     <string name="agent_chat_max_hops_dialog_text">چند پیام می‌تواند میان عامل‌هایی که به یکدیگر پاسخ می‌دهند رد و بدل شود تا AndCode پیام بعدی را رد کند. نوشتن شما در هر یک از دو گفتگو شمارش را از نو شروع می‌کند.</string>
+
+    <string name="codex_hooks_title">هوک‌های Codex</string>
+    <string name="codex_hooks_review_hint">در ترمینال این پروژه %1$s را اجرا کنید و برای بازبینی هوک‌ها یا تغییر وضعیت اعتماد از %2$s استفاده کنید.</string>
+    <string name="codex_hooks_unavailable">این محیط اجرای Codex از نمایش فهرست هوک‌ها پشتیبانی نمی‌کند.</string>
+    <string name="codex_hooks_load_failed">بارگیری هوک‌های Codex ممکن نبود. دوباره تازه‌سازی کنید.</string>
+    <string name="codex_hooks_empty">این پروژه هوکی ندارد.</string>
+    <string name="codex_hooks_source">منبع (%1$s): %2$s</string>
+    <string name="codex_hooks_timeout">مهلت: %1$d ثانیه</string>
+    <string name="codex_hooks_async">ناهمگام</string>
+    <string name="codex_hooks_trust">وضعیت اعتماد: %1$s</string>
+    <string name="codex_hooks_trusted">مورد اعتماد</string>
+    <string name="codex_hooks_untrusted">نامطمئن</string>
+    <string name="codex_hooks_modified">تغییریافته</string>
+    <string name="codex_hooks_managed">مدیریت‌شده</string>
+    <string name="error_question_failed">سؤال نشد</string>
 </resources>

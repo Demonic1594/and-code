@@ -54,6 +54,7 @@ class RemoteRuntimeTarget(
                 questions = true,
                 providerModelList = true,
                 abortsBeforeInterrupt = true,
+                supportsSteering = backend.protocol == OpenCodeProtocol.V2,
                 editMessages = backend.protocol != OpenCodeProtocol.V2,
                 checkpoints = backend.protocol != OpenCodeProtocol.V2,
                 forkSessions = true,

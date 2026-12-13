@@ -1,9 +1,11 @@
 name: Fork release
 
-# Publishes the fork's AndCode as a GitHub release: the debug-signed APK always, and, when the
-# RELEASE_* signing secrets are set, a release APK signed with the fork's own key that keeps the
-# fork's package ID com.amatsuhara.andcode (built with -Pandcode.lhRelease=true; see
-# docs/FORK.md). Upstream's signed flow is release.yml.
+# Publishes the fork's AndCode as a GitHub release: one APK, signed with the fork's release key
+# from the RELEASE_* secrets, as package com.amatsuhara.andcode (built with
+# -Pandcode.lhRelease=true; see docs/FORK.md). Every release is signed with that same key, so each
+# one installs as an update over the one before. Without the secrets the run fails rather than
+# publishing a debug-signed build that later releases could not update. Upstream's flow is
+# release.yml.
 on:
   workflow_dispatch:
     inputs:
@@ -50,12 +52,9 @@ jobs:
             exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-      - name: Build the debug APK
-        run: ./gradlew :app:testGithubDebugUnitTest :app:assembleGithubDebug
-        env:
-          GITHUB_CLIENT_ID: ${{ vars.FORK_GITHUB_CLIENT_ID }}
+      - name: Run the unit tests
+        run: ./gradlew :app:testGithubDebugUnitTest
       - name: Build the signed release APK
-        id: signed
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           AND_CODE_STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
@@ -65,9 +64,8 @@ jobs:
         run: |
           if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$AND_CODE_STORE_PASSWORD" ] \
             || [ -z "$AND_CODE_KEY_ALIAS" ] || [ -z "$AND_CODE_KEY_PASSWORD" ]; then
-            echo "Release signing secrets are missing or incomplete; publishing the debug APK only."
-            echo "built=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::error::Release signing secrets are missing or incomplete. Add RELEASE_KEYSTORE_BASE64, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD (docs/FORK.md, Releases)."
+            exit 1
           fi
           export AND_CODE_STORE_FILE="$RUNNER_TEMP/release.keystore"
           trap 'rm -f "$AND_CODE_STORE_FILE"' EXIT
@@ -115,35 +113,24 @@ jobs:
             echo "The signed APK is $PACKAGE, not com.amatsuhara.andcode" >&2
             exit 1
           fi
-          echo "built=true" >> "$GITHUB_OUTPUT"
       - name: Create the release and upload the APKs
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
-          SIGNED: ${{ steps.signed.outputs.built }}
         run: |
           CODE="$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts | head -1)"
-          cp app/build/outputs/apk/github/debug/app-github-debug.apk "andcode-$TAG-debug.apk"
-          sha256sum "andcode-$TAG-debug.apk" > "andcode-$TAG-debug.apk.sha256"
-          ASSETS=("andcode-$TAG-debug.apk" "andcode-$TAG-debug.apk.sha256")
-          if [ "$SIGNED" = "true" ]; then
-            cp app/build/outputs/apk/github/release/app-github-release.apk "andcode-$TAG.apk"
-            sha256sum "andcode-$TAG.apk" > "andcode-$TAG.apk.sha256"
-            ASSETS+=("andcode-$TAG.apk" "andcode-$TAG.apk.sha256")
-            # Release crash stacks arrive obfuscated; the mapping retraces them.
-            if [ -f app/build/outputs/mapping/githubRelease/mapping.txt ]; then
-              cp app/build/outputs/mapping/githubRelease/mapping.txt "andcode-$TAG-mapping.txt"
-              ASSETS+=("andcode-$TAG-mapping.txt")
-            fi
+          cp app/build/outputs/apk/github/release/app-github-release.apk "andcode-$TAG.apk"
+          sha256sum "andcode-$TAG.apk" > "andcode-$TAG.apk.sha256"
+          ASSETS=("andcode-$TAG.apk" "andcode-$TAG.apk.sha256")
+          # Release crash stacks arrive obfuscated; the mapping retraces them.
+          if [ -f app/build/outputs/mapping/githubRelease/mapping.txt ]; then
+            cp app/build/outputs/mapping/githubRelease/mapping.txt "andcode-$TAG-mapping.txt"
+            ASSETS+=("andcode-$TAG-mapping.txt")
           fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             {
               cat "fastlane/metadata/android/en-US/changelogs/$CODE.txt"
-              if [ "$SIGNED" = "true" ]; then
-                printf '\n**Install:** download `andcode-%s.apk`, signed with the fork'"'"'s release key. It installs as **AndCode** (`com.amatsuhara.andcode`) beside an upstream AndCode, with its own data and local runtime port. AndCode LH (`com.yugahashimoto.andcode.heap`, v1.2.29 and earlier) is a separate app that does not update to it: uninstall it once you no longer need it, which removes its chats and settings. `andcode-%s-debug.apk` is the debug-signed build, which updates only other debug-signed builds. SHA-256s are in the `.sha256` files.\n\n' "$TAG" "$TAG"
-              else
-                printf '\n**Install:** download `andcode-%s-debug.apk`. It installs as **AndCode** (`com.amatsuhara.andcode`) beside an upstream AndCode, with its own data and local runtime port. AndCode LH (`com.yugahashimoto.andcode.heap`, v1.2.29 and earlier) is a separate app that does not update to it. It is debug-signed, so it updates only other builds signed the same way. SHA-256 is in the `.sha256` file.\n\n' "$TAG"
-              fi
+              printf '\n**Install:** download `andcode-%s.apk`. It installs as **AndCode** (`com.amatsuhara.andcode`), signed with the fork'"'"'s release key, so later releases update it in place. It sits beside an upstream AndCode with its own data and local runtime port. AndCode LH (`com.yugahashimoto.andcode.heap`, v1.2.29 and earlier) is a separate app that cannot update to it: uninstall it once you no longer need it, which removes its chats and settings. SHA-256 is in the `.sha256` file.\n\n' "$TAG"
             } > notes.md
             gh release create "$TAG" --target "${{ github.sha }}" --title "AndCode $TAG" \
               --notes-file notes.md --generate-notes --latest

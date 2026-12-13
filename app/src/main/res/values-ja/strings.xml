@@ -35,6 +35,8 @@
     <string name="chat_suggest_tests">変更したコードのテストを書いて</string>
     <string name="chat_suggest_review">コミットしていない変更をレビューして</string>
     <string name="processing">処理中…</string>
+    <string name="mcp_boolean_yes">はい</string>
+    <string name="mcp_boolean_no">いいえ</string>
     <string name="permission_required">操作の承認が必要です</string>
     <string name="permission_show_all">すべて表示</string>
     <string name="permission_risk_read_only">読み取り</string>
@@ -113,7 +115,7 @@
     <string name="voice">音声</string>
     <string name="cd_expand_composer">メッセージを全画面で編集</string>
     <string name="cd_collapse_composer">全画面を閉じる</string>
-    <string name="mic_permission_required">音声機能にはマイクの権限が必要です</string>
+    <string name="mic_permission_required">音声入力にはマイクの権限（RECORD_AUDIO）が必要です</string>
     <string name="voice_response">応答を音声で読み上げる</string>
     <string name="continuous_conversation">連続会話</string>
     <string name="auto_start_mic">回答後に自動で聞き取りを再開する</string>
@@ -240,6 +242,15 @@
 
     <string name="todo_timeline_progress">%2$d 個中 %1$d 個の Todo が完了</string>
     <string name="todo_bar_dismiss">Todo リストを閉じる</string>
+    <string name="floating_todo_overlay_row">フローティング Todo オーバーレイ</string>
+    <string name="floating_todo_overlay_row_description">チャットの実行中、エージェントのタスク一覧を他のアプリの上にフローティングカードとして表示し続けます。エージェントがアプリを切り替えても進捗が画面に残ります。他のアプリの上に表示する権限が必要です。</string>
+    <string name="floating_todo_overlay_rationale_title">他のアプリの上に表示を許可しますか？</string>
+    <string name="floating_todo_overlay_rationale_body">フローティング Todo オーバーレイは、チャットの実行中に他のアプリの上に表示され続けます。そのため、AndCode に留まらなくてもエージェントのタスク一覧を確認できます。AndCode が描画するのはカードのみで、表示中に情報を収集することはありません。この権限は Android のシステム設定で許可してください。</string>
+    <string name="floating_todo_overlay_rationale_action">権限の設定を開く</string>
+    <string name="floating_todo_overlay_permission_row">他のアプリの上に表示</string>
+    <string name="floating_todo_overlay_permission_not_granted">未許可</string>
+    <string name="floating_todo_overlay_expand">Todo 一覧を展開</string>
+    <string name="floating_todo_overlay_collapse">Todo 一覧を折りたたむ</string>
 
     <string name="tab_files">ファイル</string>
     <string name="tab_search">検索</string>
@@ -386,7 +397,11 @@
     <string name="tts_error">読み上げエラー</string>
     <string name="speech_error_audio">オーディオエラー</string>
     <string name="speech_error_client">クライアントエラー</string>
-    <string name="speech_error_permissions">権限が不足しています</string>
+    <string name="speech_error_permissions">マイクの権限（RECORD_AUDIO）が不足しています</string>
+    <string name="speech_error_permissions_recognizer_rejected">AndCodeのマイク権限は許可されていますが、音声認識サービス（%1$s）が音声入力を拒否しました。そのサービスのマイクを許可するか、Android設定で別の音声入力サービスを選んでください。</string>
+    <string name="speech_error_permissions_self_recognizer">AndCodeがAndroidの既定の音声入力サービスになっているため、音声入力をAndCode自身が引き受けてしまい認識できません。Android設定で別の音声入力サービスを選んでください。</string>
+    <string name="speech_error_permission_permanently_denied">マイクの権限（RECORD_AUDIO）が恒久的に拒否されています。音声入力を使うにはAndroid設定で許可してください。</string>
+    <string name="speech_error_open_recognizer_settings">マイク設定を開く</string>
     <string name="speech_error_network">ネットワークエラー</string>
     <string name="speech_error_network_timeout">ネットワークタイムアウト</string>
     <string name="speech_error_no_match">認識できませんでした</string>
@@ -426,6 +441,7 @@
     <string name="cd_search_projects">プロジェクトを検索</string>
     <string name="drawer_project_search_hint">プロジェクトを検索</string>
     <string name="drawer_search_more">最初の%1$d件のチャットを表示しています。入力を続けると絞り込めます。</string>
+    <string name="drawer_show_older_chats">以前のチャットを表示（%1$d件）</string>
     <string name="drawer_pin_session">ピン留め</string>
     <string name="drawer_unpin_session">ピン留めを解除</string>
     <string name="drawer_chat_deleted">チャットを削除しました</string>
@@ -629,6 +645,9 @@
     <string name="tool_call_overview">概要</string>
     <string name="tool_call_detailed">詳細</string>
     <string name="auto_expand_reasoning_row">推論の自動展開</string>
+    <string name="send_behavior_auto">自動（対応時は追加入力）</string>
+    <string name="send_behavior_steer">追加入力</string>
+    <string name="steer_unconfirmed">送信を確認できません · %1$s</string>
     <string name="send_behavior_row">送信動作</string>
     <string name="send_behavior_interrupt">割り込み</string>
     <string name="send_behavior_queue">キュー</string>
@@ -2316,4 +2335,19 @@
     <string name="agent_chat_max_hops_value">最大 %1$d</string>
     <string name="agent_chat_max_hops_dialog_title">エージェント間のメッセージ数</string>
     <string name="agent_chat_max_hops_dialog_text">互いに応答し合うエージェントが、AndCodeが次のメッセージを拒否するまでに1回のやり取りで交換できるメッセージの数です。どちらかのチャットにあなたが入力すると数え直します。</string>
+
+    <string name="codex_hooks_title">Codex フック</string>
+    <string name="codex_hooks_review_hint">このプロジェクトのターミナルで %1$s を実行し、%2$s でフックの確認や信頼状態の変更を行ってください。</string>
+    <string name="codex_hooks_unavailable">この Codex ランタイムはフックの一覧表示に対応していません。</string>
+    <string name="codex_hooks_load_failed">Codex フックを読み込めませんでした。更新してください。</string>
+    <string name="codex_hooks_empty">このプロジェクトにはフックがありません。</string>
+    <string name="codex_hooks_source">定義元（%1$s）: %2$s</string>
+    <string name="codex_hooks_timeout">タイムアウト: %1$d 秒</string>
+    <string name="codex_hooks_async">非同期</string>
+    <string name="codex_hooks_trust">信頼状態: %1$s</string>
+    <string name="codex_hooks_trusted">信頼済み</string>
+    <string name="codex_hooks_untrusted">未信頼</string>
+    <string name="codex_hooks_modified">変更済み</string>
+    <string name="codex_hooks_managed">管理対象</string>
+    <string name="error_question_failed">質問の処理に失敗しました</string>
 </resources>

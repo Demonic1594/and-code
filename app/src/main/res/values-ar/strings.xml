@@ -34,6 +34,8 @@
     <string name="chat_suggest_fix">ابحث عن خطأ وأصلحه</string>
     <string name="chat_suggest_tests">اكتب اختبارات للشيفرة التي غيّرتها</string>
     <string name="processing">جارٍ المعالجة…</string>
+    <string name="mcp_boolean_yes">نعم</string>
+    <string name="mcp_boolean_no">لا</string>
     <string name="permission_required">الموافقة مطلوبة</string>
     <string name="permission_show_all">عرض الكل</string>
     <string name="permission_risk_read_only">قراءة</string>
@@ -142,7 +144,7 @@
     <string name="voice">الصوت</string>
     <string name="cd_expand_composer">توسيع الرسالة</string>
     <string name="cd_collapse_composer">طي الرسالة</string>
-    <string name="mic_permission_required">مطلوب إذن الميكروفون لميزات الصوت</string>
+    <string name="mic_permission_required">يلزم إذن الميكروفون (RECORD_AUDIO) للإدخال الصوتي</string>
     <string name="voice_response">قراءة الردود بصوت عالٍ</string>
     <string name="continuous_conversation">محادثة مستمرة</string>
     <string name="auto_start_mic">بدء الاستماع مرة أخرى بعد كل رد</string>
@@ -284,6 +286,15 @@
 
     <string name="todo_timeline_progress">اكتمل %1$d من %2$d Todo</string>
     <string name="todo_bar_dismiss">إغلاق قائمة Todo</string>
+    <string name="floating_todo_overlay_row">تراكب المهام العائمة</string>
+    <string name="floating_todo_overlay_row_description">يبقي قائمة مهام الوكيل مرئية كبطاقة عائمة فوق التطبيقات الأخرى أثناء تشغيل محادثة، بحيث يبقى التقدم على الشاشة عندما يبدّل الوكيل بين التطبيقات. يتطلب إذن الرسم فوق التطبيقات الأخرى.</string>
+    <string name="floating_todo_overlay_rationale_title">السماح بالرسم فوق التطبيقات الأخرى؟</string>
+    <string name="floating_todo_overlay_rationale_body">يبقى تراكب المهام العائمة مرئيًا فوق التطبيقات الأخرى أثناء تشغيل المحادثة، بحيث يمكنك متابعة قائمة مهام الوكيل دون البقاء في AndCode. يرسم AndCode البطاقة فقط ولا يجمع أي شيء أثناء ظهورها. سيطلب منك Android منح هذا الإذن في إعدادات النظام.</string>
+    <string name="floating_todo_overlay_rationale_action">فتح إعدادات الإذن</string>
+    <string name="floating_todo_overlay_permission_row">الرسم فوق التطبيقات الأخرى</string>
+    <string name="floating_todo_overlay_permission_not_granted">غير ممنوح</string>
+    <string name="floating_todo_overlay_expand">توسيع قائمة المهام</string>
+    <string name="floating_todo_overlay_collapse">طي قائمة المهام</string>
 
     <string name="tab_files">الملفات</string>
     <string name="tab_search">بحث</string>
@@ -430,7 +441,11 @@
     <string name="tts_error">خطأ في الكلام</string>
     <string name="speech_error_audio">خطأ صوتي</string>
     <string name="speech_error_client">خطأ في العميل</string>
-    <string name="speech_error_permissions">إذن مفقود</string>
+    <string name="speech_error_permissions">إذن الميكروفون (RECORD_AUDIO) مفقود</string>
+    <string name="speech_error_permissions_recognizer_rejected">تم منح إذن الميكروفون لـ AndCode، لكن خدمة التعرف على الصوت (%1$s) رفضت الإدخال الصوتي. اسمح بالوصول إلى الميكروفون لهذه الخدمة، أو اختر خدمة إدخال صوتي مختلفة في إعدادات Android.</string>
+    <string name="speech_error_permissions_self_recognizer">AndCode هو خدمة التعرف على الصوت الافتراضية في Android، لذا ستتم معالجة الإدخال الصوتي بواسطة AndCode نفسه، الذي ليس لديه محرك للتعرف على الصوت. اختر خدمة إدخال صوتي مختلفة في إعدادات Android.</string>
+    <string name="speech_error_permission_permanently_denied">تم رفض إذن الميكروفون (RECORD_AUDIO) نهائيًا. اسمح به في إعدادات Android لاستخدام الإدخال الصوتي.</string>
+    <string name="speech_error_open_recognizer_settings">فتح إعدادات الميكروفون</string>
     <string name="speech_error_network">خطأ في الشبكة</string>
     <string name="speech_error_network_timeout">انتهاء مهلة الشبكة</string>
     <string name="speech_error_no_match">تعذر التعرف على الكلام</string>
@@ -469,6 +484,7 @@
     <string name="cd_search_projects">البحث عن المشاريع</string>
     <string name="drawer_project_search_hint">البحث عن المشاريع</string>
     <string name="drawer_search_more">يتم عرض أول %1$d دردشة. تابع الكتابة لتضييق النتائج.</string>
+    <string name="drawer_show_older_chats">عرض الدردشات الأقدم (%1$d)</string>
     <string name="drawer_pin_session">تثبيت</string>
     <string name="drawer_unpin_session">إلغاء التثبيت</string>
     <string name="drawer_chat_deleted">تم حذف الدردشة</string>
@@ -677,6 +693,9 @@
     <string name="tool_call_overview">نظرة عامة</string>
     <string name="tool_call_detailed">مفصل</string>
     <string name="auto_expand_reasoning_row">توسيع الاستدلال تلقائيًا</string>
+    <string name="send_behavior_auto">تلقائي (التوجيه عند توفره)</string>
+    <string name="send_behavior_steer">توجيه</string>
+    <string name="steer_unconfirmed">لم يتم تأكيد التسليم · %1$s</string>
     <string name="send_behavior_row">سلوك الإرسال</string>
     <string name="send_behavior_interrupt">مقاطعة</string>
     <string name="send_behavior_queue">قائمة انتظار</string>
@@ -2506,4 +2525,19 @@
     <string name="agent_chat_max_hops_value">حتى %1$d</string>
     <string name="agent_chat_max_hops_dialog_title">الرسائل بين الوكلاء</string>
     <string name="agent_chat_max_hops_dialog_text">عدد الرسائل التي يمكن للوكلاء الذين يردون على بعضهم تبادلها في محادثة واحدة قبل أن يرفض AndCode الرسالة التالية. الكتابة في أي من المحادثتين تبدأ العد من جديد.</string>
+
+    <string name="codex_hooks_title">خطافات Codex</string>
+    <string name="codex_hooks_review_hint">شغّل %1$s في طرفية هذا المشروع واستخدم %2$s لمراجعة الخطافات أو تغيير حالة الثقة.</string>
+    <string name="codex_hooks_unavailable">لا تدعم بيئة تشغيل Codex هذه عرض قائمة الخطافات.</string>
+    <string name="codex_hooks_load_failed">تعذّر تحميل خطافات Codex. جرّب التحديث.</string>
+    <string name="codex_hooks_empty">لا توجد خطافات لهذا المشروع.</string>
+    <string name="codex_hooks_source">المصدر (%1$s): %2$s</string>
+    <string name="codex_hooks_timeout">المهلة: %1$d ث</string>
+    <string name="codex_hooks_async">غير متزامن</string>
+    <string name="codex_hooks_trust">الثقة: %1$s</string>
+    <string name="codex_hooks_trusted">موثوق</string>
+    <string name="codex_hooks_untrusted">غير موثوق</string>
+    <string name="codex_hooks_modified">معدّل</string>
+    <string name="codex_hooks_managed">مُدار</string>
+    <string name="error_question_failed">فشل السؤال</string>
 </resources>

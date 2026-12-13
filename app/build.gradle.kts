@@ -145,7 +145,7 @@ val hasReleaseSigning =
 
 android {
     namespace = "com.yugahashimoto.andcode"
-    compileSdk = 35
+    compileSdk = 36
 
     // F-Droid's scanner rejects the encrypted "Dependency metadata" signing block AGP adds.
     dependenciesInfo {
@@ -157,13 +157,14 @@ android {
         applicationId = "com.yugahashimoto.andcode"
         minSdk = 26
         targetSdk = 35
-        versionCode = 80
-        versionName = "1.2.49"
+        versionCode = 82
+        versionName = "1.2.51"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         // Added to the bundled runtime manifest's port when a runtime is installed. Loopback is
         // shared by every app on the device, so a debug build installed next to a release (see
         // the debug block below) must not start its OpenCode server on the same port.
         buildConfigField("int", "LOCAL_RUNTIME_PORT_OFFSET", "0")
+        buildConfigField("boolean", "IS_PLAY_DISTRIBUTION", "false")
 
         // The on-device runtime (see ANDROID_ABIS in scripts/prepare_android_runtime_native_libs.py)
         // only exists for these two ABIs. Without the filter JNA and Vosk drag in libraries for

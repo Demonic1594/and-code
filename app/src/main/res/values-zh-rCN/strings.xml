@@ -35,6 +35,8 @@
     <string name="chat_suggest_tests">为我修改的代码编写测试</string>
     <string name="chat_suggest_review">审查我未提交的更改</string>
     <string name="processing">处理中…</string>
+    <string name="mcp_boolean_yes">是</string>
+    <string name="mcp_boolean_no">否</string>
     <string name="permission_required">需要批准</string>
     <string name="permission_show_all">显示全部</string>
     <string name="permission_risk_read_only">读取</string>
@@ -113,7 +115,7 @@
     <string name="voice">语音</string>
     <string name="cd_expand_composer">展开消息</string>
     <string name="cd_collapse_composer">收起消息</string>
-    <string name="mic_permission_required">语音功能需要麦克风权限</string>
+    <string name="mic_permission_required">语音输入需要麦克风权限（RECORD_AUDIO）</string>
     <string name="voice_response">朗读回复</string>
     <string name="continuous_conversation">连续对话</string>
     <string name="auto_start_mic">每次回复后重新开始监听</string>
@@ -240,6 +242,15 @@
 
     <string name="todo_timeline_progress">%2$d 个中 %1$d 个 Todo 已完成</string>
     <string name="todo_bar_dismiss">关闭 Todo 列表</string>
+    <string name="floating_todo_overlay_row">悬浮待办事项</string>
+    <string name="floating_todo_overlay_row_description">在聊天运行期间，将智能体的任务列表以悬浮卡片形式显示在其他应用上方，这样当智能体切换应用时，进度仍会保留在屏幕上。需要“在其他应用上方显示”权限。</string>
+    <string name="floating_todo_overlay_rationale_title">允许在其他应用上方显示吗？</string>
+    <string name="floating_todo_overlay_rationale_body">悬浮待办事项在聊天运行期间会保持显示在其他应用上方，这样您无需停留在 AndCode 中也能查看智能体的任务列表。AndCode 仅绘制该卡片，显示期间不会收集任何内容。Android 会要求您在系统设置中授予此权限。</string>
+    <string name="floating_todo_overlay_rationale_action">打开权限设置</string>
+    <string name="floating_todo_overlay_permission_row">在其他应用上方显示</string>
+    <string name="floating_todo_overlay_permission_not_granted">未授予</string>
+    <string name="floating_todo_overlay_expand">展开待办列表</string>
+    <string name="floating_todo_overlay_collapse">收起待办列表</string>
 
     <string name="tab_files">文件</string>
     <string name="tab_search">搜索</string>
@@ -386,7 +397,11 @@
     <string name="tts_error">语音错误</string>
     <string name="speech_error_audio">音频错误</string>
     <string name="speech_error_client">客户端错误</string>
-    <string name="speech_error_permissions">缺少权限</string>
+    <string name="speech_error_permissions">缺少麦克风权限（RECORD_AUDIO）</string>
+    <string name="speech_error_permissions_recognizer_rejected">AndCode 已获得麦克风权限，但语音识别服务（%1$s）拒绝了语音输入。请为该服务允许麦克风访问，或在 Android 设置中选择其他语音输入服务。</string>
+    <string name="speech_error_permissions_self_recognizer">AndCode 是 Android 默认的语音识别服务，因此语音输入将由 AndCode 本身处理，而 AndCode 没有语音识别引擎。请在 Android 设置中选择其他语音输入服务。</string>
+    <string name="speech_error_permission_permanently_denied">麦克风权限（RECORD_AUDIO）已被永久拒绝。请在 Android 设置中允许它以使用语音输入。</string>
+    <string name="speech_error_open_recognizer_settings">打开麦克风设置</string>
     <string name="speech_error_network">网络错误</string>
     <string name="speech_error_network_timeout">网络超时</string>
     <string name="speech_error_no_match">无法识别语音</string>
@@ -425,6 +440,7 @@
     <string name="cd_search_projects">搜索项目</string>
     <string name="drawer_project_search_hint">搜索项目</string>
     <string name="drawer_search_more">仅显示前 %1$d 个聊天。继续输入以缩小范围。</string>
+    <string name="drawer_show_older_chats">显示更早的聊天（%1$d 个）</string>
     <string name="drawer_pin_session">固定</string>
     <string name="drawer_unpin_session">取消固定</string>
     <string name="drawer_chat_deleted">聊天已删除</string>
@@ -617,6 +633,9 @@
     <string name="tool_call_overview">概览</string>
     <string name="tool_call_detailed">详细</string>
     <string name="auto_expand_reasoning_row">自动展开推理</string>
+    <string name="send_behavior_auto">自动（优先追加）</string>
+    <string name="send_behavior_steer">追加</string>
+    <string name="steer_unconfirmed">未确认送达 · %1$s</string>
     <string name="send_behavior_row">发送行为</string>
     <string name="send_behavior_interrupt">中断</string>
     <string name="send_behavior_queue">排队</string>
@@ -2296,4 +2315,19 @@
     <string name="agent_chat_max_hops_value">最多 %1$d 条</string>
     <string name="agent_chat_max_hops_dialog_title">智能体之间的消息数</string>
     <string name="agent_chat_max_hops_dialog_text">互相应答的智能体在一次往来中最多能传递多少条消息，之后 AndCode 会拒绝下一条。你在任一对话中输入后重新计数。</string>
+
+    <string name="codex_hooks_title">Codex 钩子</string>
+    <string name="codex_hooks_review_hint">在此项目的终端中运行 %1$s，然后使用 %2$s 审查钩子或更改信任状态。</string>
+    <string name="codex_hooks_unavailable">此 Codex 运行时不支持列出钩子。</string>
+    <string name="codex_hooks_load_failed">无法加载 Codex 钩子。请尝试刷新。</string>
+    <string name="codex_hooks_empty">此项目没有钩子。</string>
+    <string name="codex_hooks_source">来源（%1$s）：%2$s</string>
+    <string name="codex_hooks_timeout">超时：%1$d 秒</string>
+    <string name="codex_hooks_async">异步</string>
+    <string name="codex_hooks_trust">信任状态：%1$s</string>
+    <string name="codex_hooks_trusted">受信任</string>
+    <string name="codex_hooks_untrusted">不受信任</string>
+    <string name="codex_hooks_modified">已修改</string>
+    <string name="codex_hooks_managed">受管理</string>
+    <string name="error_question_failed">提问失败</string>
 </resources>

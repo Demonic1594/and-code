@@ -26,6 +26,8 @@ internal data class PreparedAttachment(
 internal data class AttachmentImportOutcome(
     val ready: List<PreparedAttachment>,
     val droppedFilenames: List<String>,
+    /** Picked documents that could not be read at all. */
+    val failedCount: Int = 0,
 )
 
 /**
@@ -40,7 +42,7 @@ internal data class AttachmentImportOutcome(
  */
 internal suspend fun importComposerAttachments(
     context: Context,
-    uri: Uri,
+    uris: List<Uri>,
     workspacePath: String?,
     localRuntime: Boolean,
     agent: LocalAgent?,
@@ -52,7 +54,17 @@ internal suspend fun importComposerAttachments(
             if (localRuntime) AttachmentSupport.localAttachmentDirectory(workspacePath, runtimeWorkspaceRoot) else null
         val ready = mutableListOf<PreparedAttachment>()
         val dropped = mutableListOf<String>()
-        importer.importAll(uri).forEach { attachment ->
+        var failed = 0
+        // One unreadable document must not lose the others picked with it.
+        val imported =
+            uris.flatMap { uri ->
+                runCatching { importer.importAll(uri) }
+                    .onFailure { error ->
+                        failed++
+                        android.util.Log.w("ComposerAttachments", "Failed to attach file", error)
+                    }.getOrDefault(emptyList())
+            }
+        imported.forEach { attachment ->
             if (workspaceDir != null) {
                 // Every attachment also lands in the workspace so the agent can open it with its own
                 // tools: an image it is asked to edit (upstream issue #642), or a PDF the model cannot
@@ -80,7 +92,7 @@ internal suspend fun importComposerAttachments(
                 }
             }
         }
-        AttachmentImportOutcome(ready, dropped)
+        AttachmentImportOutcome(ready, dropped, failed)
     }
 
 /** A small bitmap of an image attachment for the composer, or null for anything else. */

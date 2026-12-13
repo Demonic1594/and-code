@@ -72,6 +72,7 @@ import com.yugahashimoto.andcode.feature.activity.ActivityViewModel
 import com.yugahashimoto.andcode.feature.agentchat.AgentChatLimits
 import com.yugahashimoto.andcode.feature.androidcontrol.rememberAndroidControlStatus
 import com.yugahashimoto.andcode.feature.androidcontrol.shouldShowAndroidControlSetup
+import com.yugahashimoto.andcode.feature.assistant.SpeechPermissions
 import com.yugahashimoto.andcode.feature.assistant.SpeechRecognizerManager
 import com.yugahashimoto.andcode.feature.browser.AgentBrowsingBannerState
 import com.yugahashimoto.andcode.feature.browser.BrowserHandoff
@@ -434,6 +435,13 @@ fun AndCodeApp(
                         // foreground again.
                         awaitForeground = { app.appForeground.foreground.first { visible -> visible } },
                         foreground = app.appForeground.foreground,
+                        // Kept in step with di/ViewModelModule.kt.
+                        publishFloatingTodoOverlay = true,
+                        onFloatingTodoSnapshot = app.floatingTodoOverlay::publish,
+                        onFloatingTodoClear = app.floatingTodoOverlay::clear,
+                        floatingTodoOverlayEnabledFlow =
+                            app.preferences.state.map { it.floatingTodoOverlayEnabled }.distinctUntilChanged(),
+                        floatingTodoDismissals = app.floatingTodoOverlay.dismissals,
                         isMeteredNetwork = { com.yugahashimoto.andcode.core.util.isActiveNetworkMetered(app) },
                         videoNotSupportedMessage = context.getString(R.string.error_video_not_supported),
                         historyLoadTimeoutMessage = context.getString(R.string.chat_history_load_timeout),
@@ -591,6 +599,9 @@ fun AndCodeApp(
     var voiceJob by remember { mutableStateOf<Job?>(null) }
     var startVoiceAfterPermission by remember { mutableStateOf(false) }
     var startWakeWordAfterPermission by remember { mutableStateOf(false) }
+    // Assigned after microphonePermissionLauncher exists below; startOrStopVoiceInput is declared
+    // above it and reaches the handler through this holder instead of the launcher directly.
+    var speechPermissionErrorHandler: (() -> Unit)? = null
 
     fun hasMicrophonePermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -608,7 +619,19 @@ fun AndCodeApp(
             return
         }
         chatViewModel.startListening()
-        voiceJob = voiceScope.launch { runVoiceDictation(speechManager, { speechLocaleTag(context) }, chatViewModel) }
+        voiceJob =
+            voiceScope.launch {
+                runVoiceDictation(speechManager, { speechLocaleTag(context) }, chatViewModel) { code, message ->
+                    SpeechPermissions.reportDictationError(
+                        context = context,
+                        code = code,
+                        fallbackMessage = message,
+                        boundRecognitionPackage = speechManager.boundRecognitionPackage,
+                        onReportError = chatViewModel::reportSpeechError,
+                        permissionErrorHandler = speechPermissionErrorHandler,
+                    )
+                }
+            }
     }
 
     // Showing another chat replaces the composer's transcript, so a dictation captured for the
@@ -654,9 +677,21 @@ fun AndCodeApp(
             } else if (!granted) {
                 startVoiceAfterPermission = false
                 startWakeWordAfterPermission = false
-                chatViewModel.reportSpeechError(context.getString(R.string.mic_permission_required))
+                SpeechPermissions.reportDeniedPermission(context, chatViewModel::reportSpeechError)
             }
         }
+
+    speechPermissionErrorHandler = {
+        SpeechPermissions.reportPermissionError(
+            context = context,
+            boundRecognitionPackage = speechManager.boundRecognitionPackage,
+            onReportError = chatViewModel::reportSpeechError,
+            onRequestPermission = {
+                startVoiceAfterPermission = true
+                microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            },
+        )
+    }
 
     val notificationPermissionLauncher =
         rememberLauncherForActivityResult(
@@ -694,14 +729,15 @@ fun AndCodeApp(
 
     val attachmentLauncher =
         rememberLauncherForActivityResult(
-            ActivityResultContracts.GetContent(),
-        ) { uri ->
-            if (uri == null) return@rememberLauncherForActivityResult
+            // Several documents can be picked at once and each becomes its own attachment (#660).
+            ActivityResultContracts.GetMultipleContents(),
+        ) { uris ->
+            if (uris.isEmpty()) return@rememberLauncherForActivityResult
             voiceScope.launch {
                 runCatching {
                     importComposerAttachments(
                         context = context,
-                        uri = uri,
+                        uris = uris,
                         workspacePath = chatState.sessionDirectory ?: chatState.selectedWorkspacePath,
                         localRuntime = selectedRuntime?.kind == BackendKind.LOCAL,
                         agent = selectedRuntime?.agent,
@@ -713,6 +749,13 @@ fun AndCodeApp(
                         } else {
                             chatViewModel.addAttachment(prepared.attachment)
                         }
+                    }
+                    if (outcome.failedCount > 0) {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.attachment_load_failed),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
                     }
                     if (outcome.droppedFilenames.isNotEmpty()) {
                         android.widget.Toast.makeText(

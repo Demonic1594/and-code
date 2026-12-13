@@ -1184,21 +1184,91 @@ def tool_read(args: dict) -> str:
         page.close()
 
 
+# Reads the CSS viewport and device pixel ratio, so screenshot pixels can be mapped to the CSS
+# coordinates browser_click takes (screenshot pixels / devicePixelRatio = CSS pixels).
+_VIEWPORT_EXPR = (
+    "JSON.stringify({width: window.innerWidth, height: window.innerHeight, "
+    "devicePixelRatio: window.devicePixelRatio || 1, scrollX: Math.round(window.scrollX), "
+    "scrollY: Math.round(window.scrollY), "
+    "scrollHeight: document.documentElement ? document.documentElement.scrollHeight : 0})"
+)
+
+
+def _viewport(page: "_PageSession") -> dict:
+    result = page.call("Runtime.evaluate", expression=_VIEWPORT_EXPR, returnByValue=True)
+    try:
+        info = json.loads(result.get("result", {}).get("value") or "{}")
+    except (TypeError, ValueError):
+        info = {}
+    return info if isinstance(info, dict) else {}
+
+
+def _viewport_line(info: dict) -> str:
+    if not info:
+        return "viewport: unknown"
+    return (
+        f"viewport: {info.get('width')}x{info.get('height')} CSS px, "
+        f"devicePixelRatio {info.get('devicePixelRatio')}, "
+        f"scroll {info.get('scrollX')},{info.get('scrollY')} of height {info.get('scrollHeight')} "
+        "(browser_click takes CSS px: screenshot px / devicePixelRatio)"
+    )
+
+
+# Hit-tests through open shadow roots and clicks the innermost element, so a web component's inner
+# control is clicked instead of its host element.
+_DEEP_CLICK_EXPR = (
+    "(() => { let el = document.elementFromPoint(%f, %f); "
+    "while (el && el.shadowRoot) { const inner = el.shadowRoot.elementFromPoint(%f, %f); "
+    "if (!inner || inner === el) break; el = inner; } "
+    "if (!el) return null; el.click(); "
+    "const label = (el.getAttribute('aria-label') || el.innerText || el.value || '').trim().slice(0, 60); "
+    "return el.tagName + (el.id ? '#' + el.id : '') + (label ? ' \"' + label + '\"' : ''); })()"
+)
+
+
+def tool_history(args: dict) -> str:
+    action = str(args.get("action", ""))
+    expressions = {
+        "back": "history.back()",
+        "forward": "history.forward()",
+        "reload": "location.reload()",
+    }
+    expr = expressions.get(action)
+    if expr is None:
+        return "unsupported action: use back, forward or reload"
+    page = _session().open_page_session()
+    try:
+        page.call("Runtime.evaluate", expression=expr)
+        return f"{action} requested; call browser_info to see the page it landed on"
+    finally:
+        page.close()
+
+
 def tool_click(args: dict) -> str:
     if args.get("ref") is None and (args.get("x") is None or args.get("y") is None):
         return NO_TARGET
     page = _session().open_page_session()
     try:
         if args.get("ref") is not None:
-            expr = ref_expression(args["ref"], "el.click(); return el.tagName;")
-        else:
-            expr = (
-                "(() => { const el = document.elementFromPoint(%f, %f); "
-                "if (!el) return 'no element'; el.click(); return el.tagName; })()"
-                % (float(args["x"]), float(args["y"]))
+            value = _evaluate(page, ref_expression(args["ref"], "el.click(); return el.tagName;"))
+            return STALE_REF if value == "stale" else f"clicked: {value}"
+        x = float(args["x"])
+        y = float(args["y"])
+        info = _viewport(page)
+        if args.get("coordinate_space") == "screenshot":
+            ratio = float(info.get("devicePixelRatio") or 1)
+            x, y = x / ratio, y / ratio
+        width = float(info.get("width") or 0)
+        height = float(info.get("height") or 0)
+        if width and height and not (0 <= x < width and 0 <= y < height):
+            return (
+                f"no element: ({x:g}, {y:g}) is outside the visible viewport. "
+                "Use browser_scroll to bring the target into view. " + _viewport_line(info)
             )
-        value = _evaluate(page, expr)
-        return STALE_REF if value == "stale" else f"clicked: {value}"
+        target = _evaluate(page, _DEEP_CLICK_EXPR % (x, y, x, y))
+        if not target:
+            return f"no element at ({x:g}, {y:g}). " + _viewport_line(info)
+        return f"clicked: {target}"
     finally:
         page.close()
 
@@ -2356,7 +2426,8 @@ def tool_screenshot(args: dict) -> str:
         result = page.call("Page.captureScreenshot", format="png")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(base64.b64decode(result["data"]))
-        return str(target)
+        # The path stays on the first line; the viewport line maps screenshot pixels to clicks.
+        return f"{target}\n{_viewport_line(_viewport(page))}"
     finally:
         page.close()
 
@@ -2500,7 +2571,14 @@ def tool_info(args: dict) -> str:
             expression="JSON.stringify({url: location.href, title: document.title})",
             returnByValue=True,
         )
-        return result.get("result", {}).get("value", "{}")
+        try:
+            info = json.loads(result.get("result", {}).get("value") or "{}")
+        except (TypeError, ValueError):
+            info = {}
+        if not isinstance(info, dict):
+            info = {}
+        info["viewport"] = _viewport(page)
+        return json.dumps(info)
     finally:
         page.close()
 
@@ -2703,7 +2781,8 @@ TOOLS = [
         "name": "browser_click",
         "description": (
             "Click an element of the active browser's page by its handle from browser_read, or tap "
-            "viewport coordinates (x, y) when there is none."
+            "viewport coordinates (x, y) when there is none. Controls inside open shadow roots are "
+            "reached; content below the fold needs browser_scroll first."
         ),
         "inputSchema": {
             "type": "object",
@@ -2711,7 +2790,21 @@ TOOLS = [
                 "ref": {"type": "integer", "description": "Handle from browser_read; used instead of x/y."},
                 "x": {"type": "number", "description": "Viewport x in CSS pixels, when there is no handle."},
                 "y": {"type": "number", "description": "Viewport y in CSS pixels, when there is no handle."},
+                "coordinate_space": {
+                    "type": "string",
+                    "enum": ["css", "screenshot"],
+                    "description": "css (default) or screenshot pixels for x and y.",
+                },
             },
+        },
+    },
+    {
+        "name": "browser_history",
+        "description": "Go back, forward, or reload in the Guest Browser.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"action": {"type": "string", "enum": ["back", "forward", "reload"]}},
+            "required": ["action"],
         },
     },
     {
@@ -2809,7 +2902,10 @@ TOOLS = [
     },
     {
         "name": "browser_screenshot",
-        "description": "Capture the active browser's page as PNG and return the saved path.",
+        "description": (
+            "Capture the active browser's page as PNG. Returns the saved path, then the CSS viewport "
+            "size and devicePixelRatio for mapping screenshot pixels to browser_click."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2904,6 +3000,7 @@ HANDLERS = {
     "browser_fill_form": tool_fill_form,
     "browser_read": tool_read,
     "browser_click": tool_click,
+    "browser_history": tool_history,
     "browser_type": tool_type,
     "browser_upload": tool_upload,
     "browser_console": tool_console,

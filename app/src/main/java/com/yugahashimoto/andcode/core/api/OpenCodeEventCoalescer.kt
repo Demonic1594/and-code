@@ -157,7 +157,7 @@ private fun mergeIntoPending(
         is OpenCodeEvent.MessagePartDelta -> {
             val key = "p:${event.sessionId}:${event.messageId}:${event.partId}"
             val slot = pending.getOrPut(key) { PendingSlot(event.sessionId, event.messageId, event.partId) }
-            slot.offerDelta(event.field, event.delta)
+            slot.offerDelta(event.field, event.delta, event.snapshot)
             return true
         }
         else -> return false
@@ -191,7 +191,14 @@ private class PendingSlot(
             val field: String,
             val text: StringBuilder,
             var count: Int,
-        ) : Piece
+            var snapshot: String?,
+        ) : Piece {
+            /** Whether a delta of [nextField] carrying [nextSnapshot] can join this run. */
+            fun extendsWith(
+                nextField: String,
+                nextSnapshot: String?,
+            ): Boolean = field == nextField && (nextSnapshot != null || snapshot == null)
+        }
     }
 
     fun offerRoleUpdate(event: OpenCodeEvent.MessageUpdated) {
@@ -210,13 +217,17 @@ private class PendingSlot(
     fun offerDelta(
         field: String,
         delta: String,
+        snapshot: String? = null,
     ) {
         val last = pieces.lastOrNull()
-        if (last is Piece.DeltaRun && last.field == field) {
+        // A snapshot is the part's whole text up to and including its delta, so a run keeps the
+        // latest one. A delta without one cannot extend a run that has one: it would be dropped.
+        if (last is Piece.DeltaRun && last.extendsWith(field, snapshot)) {
             last.text.append(delta)
             last.count++
+            last.snapshot = snapshot
         } else {
-            pieces.add(Piece.DeltaRun(field, StringBuilder(delta), 1))
+            pieces.add(Piece.DeltaRun(field, StringBuilder(delta), 1, snapshot))
         }
     }
 
@@ -235,6 +246,7 @@ private class PendingSlot(
                                 field = piece.field,
                                 delta = piece.text.toString(),
                                 mergeCount = piece.count,
+                                snapshot = piece.snapshot,
                             ),
                         )
                     }

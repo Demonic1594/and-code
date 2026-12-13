@@ -289,10 +289,35 @@ internal fun ChatRoute(
                 actions.importScope.launch {
                     runCatching {
                         withContext(Dispatchers.IO) {
-                            com.yugahashimoto.andcode.runtime.local.AttachmentImporter(context).import(bitmap)
+                            val importer = com.yugahashimoto.andcode.runtime.local.AttachmentImporter(context)
+                            val attachment = importer.import(bitmap)
+                            // Gallery, camera and pasted images land in the workspace too, like
+                            // picked files, so the agent can open them by path and a text-only
+                            // model still gets them (upstream #659).
+                            val runtimeWorkspaceRoot = java.io.File(context.filesDir, "runtime/workspace")
+                            val directory =
+                                if (selectedRuntime?.kind == com.yugahashimoto.andcode.runtime.BackendKind.LOCAL) {
+                                    com.yugahashimoto.andcode.runtime.local.AttachmentSupport.localAttachmentDirectory(
+                                        chatState.sessionDirectory ?: chatState.selectedWorkspacePath,
+                                        runtimeWorkspaceRoot,
+                                    )
+                                } else {
+                                    null
+                                }
+                            val guestPath =
+                                directory
+                                    ?.let { runCatching { importer.writeToWorkspace(attachment, it, runtimeWorkspaceRoot) }.getOrNull() }
+                                    ?.let {
+                                        com.yugahashimoto.andcode.runtime.local.AttachmentSupport
+                                            .guestWorkspacePath(it, runtimeWorkspaceRoot)
+                                    }
+                            attachment.copy(workspacePath = guestPath)
                         }
                     }.onSuccess { attachment ->
-                        chatViewModel.addImageAttachment(attachment, bitmap)
+                        chatViewModel.addImageAttachment(
+                            attachment,
+                            com.yugahashimoto.andcode.feature.chat.composerPreviewOf(bitmap),
+                        )
                     }
                 }
             },
