@@ -19,6 +19,10 @@ class LocalRuntimeServiceCommandTest {
             localRuntimeServiceCommand(LocalRuntimeService.ACTION_INSTALL_FULL_DEVELOPMENT_TOOLS),
         )
         assertEquals(
+            LocalRuntimeServiceCommand.InstallLanguageServers,
+            localRuntimeServiceCommand(LocalRuntimeService.ACTION_INSTALL_LANGUAGE_SERVERS),
+        )
+        assertEquals(
             LocalRuntimeServiceCommand.Start,
             localRuntimeServiceCommand(LocalRuntimeService.ACTION_START),
         )
@@ -146,6 +150,7 @@ class LocalRuntimeServiceCommandTest {
     fun `commands that do not start the runtime are not starts`() {
         assertFalse(startsLocalRuntime(LocalRuntimeServiceCommand.Stop))
         assertFalse(startsLocalRuntime(LocalRuntimeServiceCommand.InstallFullDevelopmentTools))
+        assertFalse(startsLocalRuntime(LocalRuntimeServiceCommand.InstallLanguageServers))
         assertFalse(startsLocalRuntime(LocalRuntimeServiceCommand.Restore))
         assertFalse(startsLocalRuntime(LocalRuntimeServiceCommand.Delete))
         assertFalse(startsLocalRuntime(LocalRuntimeServiceCommand.Ignore))

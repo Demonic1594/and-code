@@ -145,15 +145,21 @@ class AntigravityController(
     fun install(
         agents: Set<LocalAgent> = setOf(LocalAgent.ANTIGRAVITY),
         installFullDevelopmentTools: Boolean = false,
+        installLanguageServers: Boolean = false,
     ) {
         if (mutableState.value.install is AntigravityInstallStatus.Installing) return
         mutableState.value = mutableState.value.copy(install = AntigravityInstallStatus.Installing(0f, ""))
         scope.launch {
             runtimeWork.withLease(INSTALL_LEASE_TAG) {
                 runCatching {
-                    installer.install(agents + LocalAgent.ANTIGRAVITY, installFullDevelopmentTools) { progress, step, _ ->
-                        mutableState.value = mutableState.value.copy(install = AntigravityInstallStatus.Installing(progress, step))
-                    }
+                    installer
+                        .install(
+                            agents + LocalAgent.ANTIGRAVITY,
+                            installFullDevelopmentTools,
+                            installLanguageServers = installLanguageServers,
+                        ) { progress, step, _ ->
+                            mutableState.value = mutableState.value.copy(install = AntigravityInstallStatus.Installing(progress, step))
+                        }
                 }
                     .onSuccess {
                         target.runtime.invalidateVersion()

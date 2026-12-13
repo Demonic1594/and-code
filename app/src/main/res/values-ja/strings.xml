@@ -1068,6 +1068,7 @@
     <string name="installer_error_github_cli_failed">GitHub CLI をインストールできませんでした: %1$s</string>
     <string name="installer_error_glibc_loader_missing">Debian の glibc ローダーがありません: %1$s</string>
     <string name="installer_error_tools_timeout">開発ツールのインストールがタイムアウトしました。%1$s</string>
+    <string name="installer_error_language_servers_timeout">言語サーバーのインストールがタイムアウトしました。%1$s</string>
     <string name="installer_error_packages_failed">環境のパッケージをインストールできませんでした。%1$s\n\nログの最後の行:\n%2$s</string>
     <string name="installer_error_environment_missing">Linux 環境がインストールされていません</string>
     <string name="installer_error_antigravity_environment_missing">Antigravity の Linux 環境がインストールされていません</string>
@@ -1561,6 +1562,18 @@
     <string name="guest_browser_handoff_cancel">キャンセル</string>
     <string name="language_servers_title">インストール済みの言語サーバーを使う</string>
     <string name="language_servers_subtitle">コードナビゲーションがプロジェクトにインストール済みの pyright、gopls、rust-analyzer などに問い合わせます。動作中はメモリを多く使います。オフでは名前の一致のみで調べます。</string>
+    <string name="install_step_installing_language_servers">言語サーバーをインストール中</string>
+    <string name="language_servers_install_title">言語サーバー</string>
+    <string name="language_servers_install_description">Python、JavaScript/TypeScript、Go、Rust、C/C++、Kotlin、Lua のファイルで定義へ移動し、参照を検索します。約 0.8 GB（開発ツールなしでは 1.4 GB）を追加します。</string>
+    <string name="language_servers_installed">言語サーバーはインストール済みです</string>
+    <string name="install_language_servers_button">言語サーバーをインストール</string>
+    <string name="runtime_language_servers_start_failed">言語サーバーのインストールを開始できません</string>
+    <string name="setup_install_language_servers">言語サーバーをインストール</string>
+    <string name="setup_install_language_servers_description">Python、JavaScript/TypeScript、Go、Rust、C/C++、Kotlin、Lua で定義へ移動し、参照を検索します。ダウンロードが約 0.5 GB 増えます。</string>
+    <string name="setup_language_servers_install_failed">言語サーバーをインストールできませんでした。言語サーバーがなくてもランタイムは利用できます。「設定 → ローカルランタイム」からもう一度お試しください。</string>
+    <string name="language_servers_install_prompt_title">先に言語サーバーをインストールしますか？</string>
+    <string name="language_servers_install_prompt_body">まだ言語サーバーがインストールされていません。「ローカルランタイム」からダウンロードし（約 0.5 GB）、戻ってからこれをオンにしてください。</string>
+    <string name="language_servers_install_prompt_action">ローカルランタイムへ移動</string>
     <string name="android_device_control_title">エージェントにAndroid端末の操作を許可（MCP）</string>
     <string name="android_device_control_subtitle">組み込みの and-code-android MCP サーバーを有効にし、端末情報・クリップボード・アプリ起動・Accessibilityによる画面操作・通知・ワイヤレスADB開発ツールを許可します。既定はオフです。</string>
     <string name="android_accessibility_service_label">AndCode エージェント画面操作</string>

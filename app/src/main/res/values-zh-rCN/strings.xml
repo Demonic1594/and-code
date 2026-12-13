@@ -1056,6 +1056,7 @@
     <string name="installer_error_github_cli_failed">无法安装 GitHub CLI：%1$s</string>
     <string name="installer_error_glibc_loader_missing">缺少 Debian 的 glibc 加载器：%1$s</string>
     <string name="installer_error_tools_timeout">开发工具安装超时。%1$s</string>
+    <string name="installer_error_language_servers_timeout">语言服务器安装超时。%1$s</string>
     <string name="installer_error_packages_failed">无法安装环境的软件包。%1$s\n\n日志最后几行：\n%2$s</string>
     <string name="installer_error_environment_missing">尚未安装 Linux 环境</string>
     <string name="installer_error_antigravity_environment_missing">尚未安装 Antigravity 的 Linux 环境</string>
@@ -2184,6 +2185,18 @@
     <string name="codex_collab_action_fallback">子代理操作</string>
     <string name="language_servers_title">使用已安装的语言服务器</string>
     <string name="language_servers_subtitle">代码导航会询问项目中已安装的 pyright、gopls、rust-analyzer 等。运行时占用更多内存；关闭时仅按名称匹配。</string>
+    <string name="install_step_installing_language_servers">正在安装语言服务器</string>
+    <string name="language_servers_install_title">语言服务器</string>
+    <string name="language_servers_install_description">在 Python、JavaScript/TypeScript、Go、Rust、C/C++、Kotlin 和 Lua 文件中跳转到定义并查找引用。增加约 0.8 GB（未安装开发工具时为 1.4 GB）。</string>
+    <string name="language_servers_installed">语言服务器已安装</string>
+    <string name="install_language_servers_button">安装语言服务器</string>
+    <string name="runtime_language_servers_start_failed">无法开始安装语言服务器</string>
+    <string name="setup_install_language_servers">安装语言服务器</string>
+    <string name="setup_install_language_servers_description">在 Python、JavaScript/TypeScript、Go、Rust、C/C++、Kotlin 和 Lua 中跳转到定义并查找引用。下载量增加约 0.5 GB。</string>
+    <string name="setup_language_servers_install_failed">无法安装语言服务器。没有它们运行时也可使用；请在“设置 → 本地运行时”中重试。</string>
+    <string name="language_servers_install_prompt_title">要先安装语言服务器吗？</string>
+    <string name="language_servers_install_prompt_body">尚未安装任何语言服务器。请在“本地运行时”中下载（约 0.5 GB），然后返回并开启此选项。</string>
+    <string name="language_servers_install_prompt_action">前往本地运行时</string>
     <string name="android_device_control_title">允许智能体控制此 Android 设备（MCP）</string>
     <string name="android_device_control_subtitle">启用内置的 and-code-android MCP 服务器（设备信息、剪贴板、启动应用、通过无障碍服务操作界面、通知及无线 ADB 开发工具）。默认关闭。</string>
     <string name="android_accessibility_service_label">AndCode 智能体界面控制</string>

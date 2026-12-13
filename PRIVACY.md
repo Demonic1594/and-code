@@ -342,6 +342,15 @@ of it:
   `curl` inside the on-device sandbox downloads the release of `microsoft/tgrep` pinned in the app
   from GitHub (`github.com` and the download host it redirects to) and checks it against the
   SHA-256 digest pinned in the app.
+- **Language servers** (behind the files server's code navigation; downloaded when you choose them in
+  **Settings → Local runtime** or the first-run guide, and again whenever the sandbox is rebuilt for
+  a runtime that has them): `apk` inside the on-device sandbox
+  downloads `gopls`, `rust-analyzer`, `cargo`, `lua-language-server`, `clangd`, `npm` and the Java
+  runtime from the Alpine package repositories (`dl-cdn.alpinelinux.org`); `npm` downloads the
+  versions of `pyright`, `typescript-language-server` and `typescript` pinned in the app from the npm
+  registry (`registry.npmjs.org`); and `curl` downloads the release of `fwcd/kotlin-language-server`
+  pinned in the app from GitHub (`github.com` and the download host it redirects to) and checks it
+  against the SHA-256 digest pinned in the app.
 - **Missing runtime tools:** when the app starts on a network that is not metered, an existing
   runtime that lacks a package or tool this app version installs (for example `fd`,
   universal-ctags, `ast-grep` or `tgrep`) gets it in the background: `apk` or `apt-get` inside the
@@ -356,8 +365,9 @@ may have connected in **Settings → GitHub** is not attached. As with any HTTPS
 destination's operator sees your IP address, the time of the request, and which release was
 requested. None of these requests go to a server AndCode operates.
 
-When: when you install or update the agent in question, and the first time you share a dev server
-(for `cloudflared`, which is not updated after that), plus — for OpenCode — when you open
+When: when you install or update the agent in question, when you install the language servers or
+rebuild a sandbox that has them, and the first time you share a dev server (for `cloudflared`, which is not updated after that),
+plus — for OpenCode — when you open
 **Settings → Agents → OpenCode** (and again each time a runtime install, start, update or rollback
 finishes while that screen is open, unless a check is already running) or tap its update check,
 and when the app automatically restarts

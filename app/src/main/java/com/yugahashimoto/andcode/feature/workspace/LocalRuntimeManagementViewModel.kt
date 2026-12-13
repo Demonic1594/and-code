@@ -24,6 +24,8 @@ data class LocalRuntimeManagementUiState(
     val isDeleting: Boolean = false,
     val runtimeEnvironmentInstalled: Boolean = false,
     val fullDevelopmentToolsInstalled: Boolean = false,
+    val languageServersInstalled: Boolean = false,
+    val sharedSandboxAgentInstalled: Boolean = false,
     val showDeleteConfirmation: Boolean = false,
     val deleteCompleted: Boolean = false,
     val error: String? = null,
@@ -43,6 +45,9 @@ class LocalRuntimeManagementViewModel(
     private val installFullDevelopmentToolsAction: () -> Unit = {},
     private val runtimeEnvironmentInstalledProvider: () -> Boolean = { false },
     private val fullDevelopmentToolsInstalledProvider: () -> Boolean = { false },
+    private val installLanguageServersAction: () -> Unit = {},
+    private val languageServersInstalledProvider: () -> Boolean = { false },
+    private val sharedSandboxAgentInstalledProvider: () -> Boolean = { false },
     private val deleteAction: () -> Unit,
     private val getString: (Int) -> String,
     private val deleteTimeoutMillis: Long = 30_000L,
@@ -135,6 +140,8 @@ class LocalRuntimeManagementViewModel(
                             runtimeStatus = diagnostics.status,
                             runtimeEnvironmentInstalled = runtimeEnvironmentInstalledProvider(),
                             fullDevelopmentToolsInstalled = fullDevelopmentToolsInstalledProvider(),
+                            languageServersInstalled = languageServersInstalledProvider(),
+                            sharedSandboxAgentInstalled = sharedSandboxAgentInstalledProvider(),
                             isLoading = false,
                             error = null,
                         )
@@ -162,6 +169,13 @@ class LocalRuntimeManagementViewModel(
         dispatchAction(
             getString(R.string.runtime_full_development_tools_start_failed),
             installFullDevelopmentToolsAction,
+        )
+    }
+
+    fun installLanguageServers() {
+        dispatchAction(
+            getString(R.string.runtime_language_servers_start_failed),
+            installLanguageServersAction,
         )
     }
 
@@ -283,6 +297,18 @@ class LocalRuntimeManagementViewModel(
                             it.fullDevelopmentToolsInstalled
                         } else {
                             fullDevelopmentToolsInstalledProvider()
+                        },
+                    languageServersInstalled =
+                        if (diagnostics == null) {
+                            it.languageServersInstalled
+                        } else {
+                            languageServersInstalledProvider()
+                        },
+                    sharedSandboxAgentInstalled =
+                        if (diagnostics == null) {
+                            it.sharedSandboxAgentInstalled
+                        } else {
+                            sharedSandboxAgentInstalledProvider()
                         },
                     error = if (diagnostics == null) it.error else null,
                 )

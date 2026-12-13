@@ -92,6 +92,13 @@ fun NavGraphBuilder.settingsNavGraph(
     onCopyPromptToProject: (SavedPrompt) -> Unit = {},
     /** Opens one of the project's prompt files in the editor. */
     onOpenProjectPrompt: (SavedPrompt) -> Unit = {},
+    /**
+     * Whether a language server is there to run. A getter like the rest, so the switch's answer
+     * follows an install made while this graph is alive.
+     */
+    languageServersInstalled: () -> Boolean = { true },
+    /** Same, for whether an agent that can use the servers is installed. */
+    languageServersUsable: () -> Boolean = { true },
 ) {
     composable(ROUTE_SETTINGS) {
         val settingsState by settingsViewModel.state.collectAsState()
@@ -129,6 +136,8 @@ fun NavGraphBuilder.settingsNavGraph(
             onOpenGuestBrowser = { navController.navigate(ROUTE_GUEST_BROWSER) },
             languageServersEnabled = preferences().languageServersEnabled,
             onToggleLanguageServers = appPreferences::setLanguageServersEnabled,
+            languageServersInstalled = languageServersInstalled(),
+            languageServersUsable = languageServersUsable(),
             androidDeviceControlEnabled = preferences().androidDeviceControlEnabled,
             onToggleAndroidDeviceControl = appPreferences::setAndroidDeviceControlEnabled,
             androidApkInstallEnabled = preferences().androidApkInstallEnabled,

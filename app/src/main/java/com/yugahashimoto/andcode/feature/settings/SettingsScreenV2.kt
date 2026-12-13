@@ -125,6 +125,10 @@ fun SettingsScreenV2(
     onOpenGuestBrowser: () -> Unit = {},
     languageServersEnabled: Boolean = false,
     onToggleLanguageServers: (Boolean) -> Unit = {},
+    /** Whether a language server is there to run; see [languageServersSwitch]. */
+    languageServersInstalled: Boolean = true,
+    /** Whether an agent that can use the servers is installed: Antigravity alone cannot. */
+    languageServersUsable: Boolean = true,
     androidDeviceControlEnabled: Boolean = false,
     onToggleAndroidDeviceControl: (Boolean) -> Unit = {},
     androidApkInstallEnabled: Boolean = false,
@@ -196,6 +200,7 @@ fun SettingsScreenV2(
     var showAutoArchiveStaleDaysDialog by remember { mutableStateOf(false) }
     var showAutoArchiveMaxSessionsDialog by remember { mutableStateOf(false) }
     var showAgentChatMaxHopsDialog by remember { mutableStateOf(false) }
+    var showLanguageServersInstallDialog by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TopAppBar(
@@ -473,14 +478,22 @@ fun SettingsScreenV2(
                     onClick = onOpenGuestBrowser,
                 )
                 SettingsDivider()
-                SettingsToggleRow(
-                    icon = Icons.Default.Code,
-                    title = stringResource(R.string.language_servers_title),
-                    subtitle = stringResource(R.string.language_servers_subtitle),
-                    checked = languageServersEnabled,
-                    onCheckedChange = onToggleLanguageServers,
-                )
-                SettingsDivider()
+                if (languageServersUsable) {
+                    SettingsToggleRow(
+                        icon = Icons.Default.Code,
+                        title = stringResource(R.string.language_servers_title),
+                        subtitle = stringResource(R.string.language_servers_subtitle),
+                        checked = languageServersEnabled,
+                        onCheckedChange = { checked ->
+                            when (languageServersSwitch(checked, languageServersInstalled)) {
+                                LanguageServersSwitch.TurnOn -> onToggleLanguageServers(true)
+                                LanguageServersSwitch.TurnOff -> onToggleLanguageServers(false)
+                                LanguageServersSwitch.InstallFirst -> showLanguageServersInstallDialog = true
+                            }
+                        },
+                    )
+                    SettingsDivider()
+                }
                 SettingsToggleRow(
                     icon = Icons.Default.Terminal,
                     title = stringResource(R.string.android_device_control_title),
@@ -893,6 +906,27 @@ fun SettingsScreenV2(
             },
             dismissButton = {
                 TextButton(onClick = { showAutoArchiveStaleDaysDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    if (showLanguageServersInstallDialog) {
+        AlertDialog(
+            onDismissRequest = { showLanguageServersInstallDialog = false },
+            title = { Text(stringResource(R.string.language_servers_install_prompt_title)) },
+            text = { Text(stringResource(R.string.language_servers_install_prompt_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showLanguageServersInstallDialog = false
+                    onOpenLocalRuntime()
+                }) {
+                    Text(stringResource(R.string.language_servers_install_prompt_action))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLanguageServersInstallDialog = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             },
