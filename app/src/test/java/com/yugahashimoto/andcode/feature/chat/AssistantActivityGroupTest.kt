@@ -521,4 +521,61 @@ class AssistantActivityGroupTest {
             groupConversationTimeline(listOf(assistant("a1", ChatPart.Text("t1", "No edits needed.")).copy(completedAt = 1L)))
         assertTrue(timeline.none { it is TimelineEntry.Changes })
     }
+
+    @Test
+    fun `a turn whose edits are only writing tools gets a changes card from their files`() {
+        // Claude Code, Codex and Antigravity send no patch parts, nor OpenCode outside a git project.
+        val timeline =
+            groupConversationTimeline(
+                listOf(
+                    ChatMessage(id = "u1", isUser = true, parts = listOf(ChatPart.Text("t0", "fix it"))),
+                    assistant(
+                        "a1",
+                        ChatPart.Tool(id = "w1", name = "Edit", status = ToolStatus.COMPLETED, filePaths = listOf("/repo/app/Login.kt")),
+                        ChatPart.Tool(
+                            id = "w2",
+                            name = "Write",
+                            status = ToolStatus.COMPLETED,
+                            filePaths = listOf("/repo/README.md", "/repo/app/Login.kt"),
+                        ),
+                        ChatPart.Text("t1", "Done."),
+                    ).copy(completedAt = 2_000L),
+                ),
+            )
+
+        val changes = timeline.filterIsInstance<TimelineEntry.Changes>().single()
+        assertEquals(listOf("/repo/app/Login.kt", "/repo/README.md"), changes.files)
+        assertEquals("a1", changes.patch.messageId)
+        assertTrue(timeline.indexOf(changes) > timeline.indexOfFirst { it is TimelineEntry.Body })
+    }
+
+    @Test
+    fun `patch parts take precedence over writing tools for the card's files`() {
+        val timeline =
+            groupConversationTimeline(
+                listOf(
+                    ChatMessage(id = "u1", isUser = true, parts = listOf(ChatPart.Text("t0", "fix it"))),
+                    assistant(
+                        "a1",
+                        ChatPart.Tool(id = "w1", name = "edit", status = ToolStatus.COMPLETED, filePaths = listOf("/repo/app/Login.kt")),
+                        ChatPart.Patch("p1", listOf("app/Login.kt", "app/Form.kt"), "a1"),
+                        ChatPart.Text("t1", "Done."),
+                    ).copy(completedAt = 2_000L),
+                ),
+            )
+
+        assertEquals(listOf("app/Login.kt", "app/Form.kt"), timeline.filterIsInstance<TimelineEntry.Changes>().single().files)
+    }
+
+    @Test
+    fun `a running turn with writing tools shows no card until it finishes`() {
+        val running =
+            listOf(
+                ChatMessage(id = "u1", isUser = true, parts = listOf(ChatPart.Text("t0", "fix it"))),
+                assistant("a1", ChatPart.Tool(id = "w1", name = "write", status = ToolStatus.COMPLETED, filePaths = listOf("a.txt"))),
+            )
+        assertTrue(groupConversationTimeline(running).none { it is TimelineEntry.Changes })
+        val done = listOf(running[0], running[1].copy(completedAt = 1_000L))
+        assertEquals(listOf("a.txt"), groupConversationTimeline(done).filterIsInstance<TimelineEntry.Changes>().single().files)
+    }
 }
