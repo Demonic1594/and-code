@@ -310,6 +310,19 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 - 状態は `filesDir/autopilot-runs.json`（終了後1日保持）。通知は「エージェントの監視」チャンネルに、ランごとに1件
 - 提供ツール: `autopilot_start` / `autopilot_report` / `autopilot_status`
 
+## 他のチャットMCPツール
+
+ゲスト内エージェントが、この端末内のほかのチャット（どのエージェントのものでも）に届くようにする。一覧・読み取り・メッセージ送信・返信の待機・新規チャットの開始ができ、ユーザーの許可なしには何も読まず、何も送らない。
+
+- `andcode-sessions-mcp.py` が `/usr/local/bin` に入り、全エージェントのMCP設定へ `and-code-sessions` サーバーとして登録される（既存インストールも起動時に補完される）。Codexには`and-code-files`と同じく`-c mcp_servers.and-code-sessions.*`のコマンドライン上書きで渡す（`CodexMcp.BUILT_IN_OVERRIDES`）
+- ブリッジは `/workspace/.and-code/sessions-bridge`。アプリ側は `AgentChatBridge`（ポーリング）と `AgentChatService`（`feature/agentchat`）。リクエストは実行前に取り除かれ、ゲスト側の待ち（75秒）を過ぎたものは実行しない
+- 既定ではオフ。Settings → System のスイッチ（`agentChatEnabled`）か、初回に一度だけ出る案内でオンにする。設定サーバーからは変更できない
+- チャットごとの設定はToolsパネルの「Messages from agents」で Ask / Allow / Block。許可のないチャットの読み取り・送信と、新規チャットの作成はいつも承認カード（チャット・Inbox・通知）でユーザーに尋ねる。一覧は承認なし。承認はAuto-acceptの対象外で、ランタイムを切り替えても残り、10分で失効する。機能を切った後に承認されても何もしない
+- `session_send` は宛先チャットが実行中なら `busy` を返し、キューに入れない。エージェント間の往復は、やり取りされたメッセージが既定で15通を超えると拒否する（Settings → System の「エージェント間のメッセージ数」で1〜30。`agentChatMaxHops`。エージェントは変更できない）。1つのチャットには5分間に、この上限の半分（切り上げ、最少4通。既定では8通）までメッセージを受け取れる。2つのエージェントが応答し合うと各チャットには1つおきにメッセージが届くため、上限までのやり取りがレート制限で切れないようになっている。拒否された同じ依頼は5分間は再び尋ねない
+- 送信したエージェントには `replyTicket` が渡り、`session_wait` でその返信を1回だけ取得できる（読み取りの許可は不要）。呼び出しは60秒で一度戻り、まだの出返事は `pending_approval` / `running` として伝える
+- 画面にないエージェントで始まったターンは `AgentChatRuns` が終了まで見守り、終了時にそのチャットを終了済みにして通知する
+- 提供ツール: `sessions_list` / `session_read` / `session_send` / `session_wait` / `session_create`
+
 ## 設定MCPツール
 
 ゲスト内エージェント（OpenCode・Claude Code・Antigravity）に頼むだけで、AndCode自体の設定変更と、全エージェント共通のMCPサーバー管理ができるようにする。設定はアプリの暗号化設定に保存されておりゲストからは直接読めないため、スケジュールMCPと同じファイルブリッジ方式を取る。

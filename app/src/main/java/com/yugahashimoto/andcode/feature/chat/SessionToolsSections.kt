@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.feature.chat
 
 import android.os.Build
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,11 +17,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Language
@@ -29,15 +34,21 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +69,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.data.settings.AgentChatAccess
+import com.yugahashimoto.andcode.data.settings.AgentChatGrants
 import com.yugahashimoto.andcode.feature.actions.ProjectAction
 import com.yugahashimoto.andcode.feature.browser.PreviewTarget
 import com.yugahashimoto.andcode.feature.git.GitFileChange
@@ -356,6 +369,7 @@ internal fun ThisChatSection(
     state: SessionToolsUiState,
     chatActions: SessionToolsChatActions,
     onOpenUsage: (() -> Unit)?,
+    onSetAgentChatAccess: ((AgentChatAccess) -> Unit)? = null,
 ) {
     DrawerSectionHeader(text = stringResource(R.string.side_panel_section_chat), collapsible = false)
     Surface(
@@ -397,6 +411,127 @@ internal fun ThisChatSection(
             onClick = open,
             modifier = Modifier.testTag("session-tools-all-usage"),
         )
+    }
+    // Last of the section, like a setting rather than a destination: it changes the chat, not the screen.
+    state.agentChatGrants?.let { grants ->
+        AgentAccessRow(enabled = state.agentChatEnabled, grants = grants, onSetAccess = onSetAgentChatAccess)
+    }
+}
+
+/**
+ * What agents may do with the open chat without asking: off with the feature itself, else asking
+ * (the default), allowed or blocked. Tapping picks one of the three in a dialog, so the panel
+ * stays open behind it.
+ */
+@Composable
+private fun AgentAccessRow(
+    enabled: Boolean,
+    grants: AgentChatGrants,
+    onSetAccess: ((AgentChatAccess) -> Unit)?,
+) {
+    var choosing by remember { mutableStateOf(false) }
+    val level = grants.access
+    val subtitle =
+        when {
+            // The reason it cannot be changed here, rather than a dead row.
+            !enabled -> stringResource(R.string.agent_chat_access_off)
+            level == AgentChatAccess.BLOCK -> stringResource(R.string.agent_chat_access_blocked)
+            level == AgentChatAccess.ALLOW -> stringResource(R.string.agent_chat_access_allowed)
+            // "Always allow" on one approval leaves the other half still asking; that is worth saying.
+            grants.read -> stringResource(R.string.agent_chat_access_read_only)
+            grants.send -> stringResource(R.string.agent_chat_access_send_only)
+            else -> stringResource(R.string.agent_chat_access_ask)
+        }
+    val changeable = enabled && onSetAccess != null
+    PanelRow(
+        icon = Icons.Default.Forum,
+        title = stringResource(R.string.agent_chat_access_title),
+        subtitle = subtitle,
+        enabled = changeable,
+        onClick = { choosing = true },
+        modifier = Modifier.testTag("session-tools-agent-access"),
+    ) {
+        if (changeable) {
+            TextButton(onClick = { choosing = true }) { Text(agentAccessLabel(level)) }
+        }
+    }
+    if (choosing) {
+        val pick: (AgentChatAccess) -> Unit = { picked ->
+            onSetAccess?.invoke(picked)
+            choosing = false
+        }
+        AlertDialog(
+            onDismissRequest = { choosing = false },
+            title = { Text(stringResource(R.string.agent_chat_access_title)) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    AgentAccessOption(
+                        access = AgentChatAccess.ASK,
+                        selected = level,
+                        label = R.string.agent_chat_access_option_ask,
+                        description = R.string.agent_chat_access_option_ask_desc,
+                        onPick = pick,
+                    )
+                    AgentAccessOption(
+                        access = AgentChatAccess.ALLOW,
+                        selected = level,
+                        label = R.string.agent_chat_access_option_allow,
+                        description = R.string.agent_chat_access_option_allow_desc,
+                        onPick = pick,
+                    )
+                    AgentAccessOption(
+                        access = AgentChatAccess.BLOCK,
+                        selected = level,
+                        label = R.string.agent_chat_access_option_block,
+                        description = R.string.agent_chat_access_option_block_desc,
+                        onPick = pick,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun agentAccessLabel(level: AgentChatAccess): String =
+    stringResource(
+        when (level) {
+            AgentChatAccess.ASK -> R.string.agent_chat_access_option_ask
+            AgentChatAccess.ALLOW -> R.string.agent_chat_access_option_allow
+            AgentChatAccess.BLOCK -> R.string.agent_chat_access_option_block
+        },
+    )
+
+/** One of the three states, as a radio row that picks it. */
+@Composable
+private fun AgentAccessOption(
+    access: AgentChatAccess,
+    selected: AgentChatAccess,
+    @StringRes label: Int,
+    @StringRes description: Int,
+    onPick: (AgentChatAccess) -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .selectable(selected = access == selected, role = Role.RadioButton, onClick = { onPick(access) })
+                .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+    ) {
+        RadioButton(selected = access == selected, onClick = null)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = stringResource(description),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

@@ -714,6 +714,7 @@ class LocalRuntimeInstaller(
                 runCatching { provisionAndroidMcp(rootfs) }
                 runCatching { provisionFilesMcp(rootfs) }
                 runCatching { provisionChatMcp(rootfs) }
+                runCatching { provisionSessionsMcp(rootfs) }
                 runCatching { provisionCheckpointMcp(rootfs) }
                 runCatching { provisionDepsMcp(rootfs) }
                 runCatching { provisionRunMcp(rootfs) }
@@ -885,6 +886,7 @@ class LocalRuntimeInstaller(
         provisionAndroidMcp(rootfs)
         provisionFilesMcp(rootfs)
         provisionChatMcp(rootfs)
+        provisionSessionsMcp(rootfs)
         provisionCheckpointMcp(rootfs)
         provisionDepsMcp(rootfs)
         provisionRunMcp(rootfs)
@@ -906,6 +908,9 @@ class LocalRuntimeInstaller(
     private fun provisionFilesMcp(rootfs: File) = provisionBuiltInMcp(rootfs, FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS)
 
     private fun provisionChatMcp(rootfs: File) = provisionBuiltInMcp(rootfs, CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS)
+
+    private fun provisionSessionsMcp(rootfs: File) =
+        provisionBuiltInMcp(rootfs, SESSIONS_MCP_NAME, SESSIONS_MCP_BIN, SESSIONS_MCP_TIMEOUT_MILLIS)
 
     private fun provisionCheckpointMcp(rootfs: File) =
         provisionBuiltInMcp(rootfs, CHECKPOINT_MCP_NAME, CHECKPOINT_MCP_BIN, CHECKPOINT_MCP_TIMEOUT_MILLIS)
@@ -992,6 +997,7 @@ class LocalRuntimeInstaller(
             "andcode-files-profile.py" to "andcode-files-profile.py",
             "andcode-files-lsp.py" to "andcode-files-lsp.py",
             "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
+            "andcode-sessions-mcp.py" to "andcode-sessions-mcp.py",
             "andcode-checkpoint-mcp.py" to "andcode-checkpoint-mcp.py",
             "andcode-deps-mcp.py" to "andcode-deps-mcp.py",
             "andcode-run-mcp.py" to "andcode-run-mcp.py",
@@ -1060,6 +1066,15 @@ class LocalRuntimeInstaller(
         internal const val CHAT_MCP_NAME = "and-code-chat"
         internal const val CHAT_MCP_BIN = "/usr/local/bin/andcode-chat-mcp.py"
         internal const val CHAT_MCP_TIMEOUT_MILLIS = 30000
+
+        // Agents reaching the user's other chats (feature/agentchat). Internal: Codex gets the same
+        // server through CodexMcp's command-line overrides.
+        internal const val SESSIONS_MCP_NAME = "and-code-sessions"
+        internal const val SESSIONS_MCP_BIN = "/usr/local/bin/andcode-sessions-mcp.py"
+
+        // Above the server's own 75 s limit on a call, so one that waits says what is pending
+        // instead of being killed.
+        internal const val SESSIONS_MCP_TIMEOUT_MILLIS = 120000
 
         private const val CHECKPOINT_MCP_NAME = "and-code-checkpoints"
         private const val CHECKPOINT_MCP_BIN = "/usr/local/bin/andcode-checkpoint-mcp.py"

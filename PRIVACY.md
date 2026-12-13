@@ -89,10 +89,10 @@ any page you open would; AndCode does not relay them.
 
 ## 4. MCP servers and voice services
 
-- **Built-in MCP servers.** AndCode automatically registers ten Model Context Protocol (MCP)
+- **Built-in MCP servers.** AndCode automatically registers eleven Model Context Protocol (MCP)
   servers of its own — `and-code-android`, `and-code-browser`, `and-code-chat`, `and-code-checkpoints`,
-  `and-code-deps`, `and-code-files`, `and-code-run`, `and-code-schedule`, `and-code-settings`, and
-  `and-code-watch` — in the
+  `and-code-deps`, `and-code-files`, `and-code-run`, `and-code-schedule`, `and-code-sessions`,
+  `and-code-settings`, and `and-code-watch` — in the
   OpenCode, Claude Code, and Antigravity configurations inside the on-device runtime (not Codex's),
   when it sets up the runtime and when the local runtime starts (Antigravity gets `and-code-settings`
   only at such a start, which a setup without OpenCode may never perform). They are programs that run
@@ -141,6 +141,16 @@ any page you open would; AndCode does not relay them.
   (jsDelivr or GitHub). With `audit: true` it sends the names and versions of the project's pinned
   dependencies to OSV. No code, prompt, account or token is sent, and answers are cached in the
   runtime for an hour.
+- **Agents messaging other chats.** The `and-code-sessions` server is registered with every
+  agent on the device (Codex's configuration included), but does nothing until you turn on **Let
+  agents message other chats** (the settings server cannot change it). While it is on, an agent can
+  list your chats on this device, read a chat's recent messages (yours and the agent's), send a
+  message to a chat (that chat's agent then runs a turn), and start a new chat. Listing your chats
+  needs no approval. Each chat asks before it is read or messaged until you allow that for it, and
+  every new chat asks; the approval names both chats and shows the message. An agent whose message
+  you approved gets a ticket with which it can fetch that message's reply once, without a further
+  approval. Nothing leaves the device through this server; it moves text between the app and the
+  agents you already use.
 - **Other MCP servers.** If you add an MCP server (local command or remote URL) in **Settings →
   Agents → (agent) → MCP servers**, the agent CLI or OpenCode server it is added to starts or
   contacts it. An agent can also register a server through the built-in settings server, and a CLI

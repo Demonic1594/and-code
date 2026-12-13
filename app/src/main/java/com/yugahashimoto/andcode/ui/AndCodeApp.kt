@@ -60,12 +60,16 @@ import com.yugahashimoto.andcode.core.UrlLauncher
 import com.yugahashimoto.andcode.core.diagnostics.CrashLog
 import com.yugahashimoto.andcode.core.locale.AppLanguage
 import com.yugahashimoto.andcode.core.storage.DeviceStorage
+import com.yugahashimoto.andcode.data.settings.AgentChatAccess
+import com.yugahashimoto.andcode.data.settings.AgentChatGrantCodec
+import com.yugahashimoto.andcode.data.settings.AgentChatGrants
 import com.yugahashimoto.andcode.data.settings.BuiltInMcpOptInCatalog
 import com.yugahashimoto.andcode.data.settings.DraftRepository
 import com.yugahashimoto.andcode.data.settings.RepoPrompts
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsOverlay
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsViewModel
 import com.yugahashimoto.andcode.feature.activity.ActivityViewModel
+import com.yugahashimoto.andcode.feature.agentchat.AgentChatLimits
 import com.yugahashimoto.andcode.feature.androidcontrol.rememberAndroidControlStatus
 import com.yugahashimoto.andcode.feature.androidcontrol.shouldShowAndroidControlSetup
 import com.yugahashimoto.andcode.feature.assistant.SpeechRecognizerManager
@@ -83,6 +87,7 @@ import com.yugahashimoto.andcode.feature.chat.SessionToolsUiState
 import com.yugahashimoto.andcode.feature.chat.SubagentInfo
 import com.yugahashimoto.andcode.feature.chat.buildHandoffPrompt
 import com.yugahashimoto.andcode.feature.chat.loopbackPreviewTargets
+import com.yugahashimoto.andcode.feature.chat.manageableChatId
 import com.yugahashimoto.andcode.feature.chat.runningSessionPreviewTargets
 import com.yugahashimoto.andcode.feature.chat.runtimeModelCatalogue
 import com.yugahashimoto.andcode.feature.git.GitClient
@@ -119,6 +124,7 @@ import com.yugahashimoto.andcode.ui.navigation.ROUTE_ANDROID_SETUP
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_CHAT
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_GIT
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_GUEST_BROWSER_AGENT_PAGE
+import com.yugahashimoto.andcode.ui.navigation.ROUTE_INBOX
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_ONBOARDING
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_REMOTE_CONNECTION
 import com.yugahashimoto.andcode.ui.navigation.ROUTE_SCHEDULES
@@ -264,6 +270,8 @@ fun AndCodeApp(
                         registry = app.runtimeRegistry,
                         pendingDeletion = app.chatLifecycle.pendingDeletion,
                         onStopped = app.notifications::cancelStalled,
+                        // An approval the app raised for a message to another chat is answered by the service behind it.
+                        appApprovals = app.agentChat,
                     )
                 },
         )
@@ -362,6 +370,9 @@ fun AndCodeApp(
                         },
                         eventFlow = app.activityRepository.events,
                         onPermissionResolved = app.activityRepository::resolvePermission,
+                        // Approvals the app raises itself (an agent asking to message another chat) are
+                        // not the runtime's to answer. Keep in step with di/ViewModelModule.kt.
+                        appApprovals = app.agentChat,
                         onQuestionResolved = app.notifications::cancelQuestion,
                         onSessionCreated = app.catalogRepository::refreshSessionsOnly,
                         // Only Claude Code carries a system prompt, so the chat view model holds
@@ -847,6 +858,12 @@ fun AndCodeApp(
     LaunchedEffect(chatDeepLink) {
         val link = chatDeepLink ?: return@LaunchedEffect
         onChatDeepLinkConsumed()
+        // An approval that has no chat to show in (a new chat an agent asked for, from a chat the
+        // app could not name) lives in the Inbox: there is no chat to open.
+        if (link.sessionId == AgentChatLimits.NO_CHAT) {
+            navController.navigate(ROUTE_INBOX) { launchSingleTop = true }
+            return@LaunchedEffect
+        }
         val knownSession = app.catalogRepository.allSessions.value.firstOrNull { it.session.id == link.sessionId }
         val runtimeId = link.runtimeId ?: knownSession?.runtimeId
         if (runtimeId != null && (runtimeId != selectedRuntime?.id || runtimeId == LOCAL_RUNTIME_ID)) {
@@ -1423,6 +1440,17 @@ fun AndCodeApp(
                             val actionsDirectory = chatState.sessionDirectory ?: chatState.selectedWorkspacePath
                             val actionsShown = actionsDirectory != null && projectActionsState.directory == actionsDirectory
                             val chatIsLocal = selectedRuntime?.kind == BackendKind.LOCAL
+                            // Agents reaching the open chat: a chat on this device that the user can change.
+                            val chatRuntime = selectedRuntime
+                            val agentChatGrants =
+                                if (chatIsLocal && chatRuntime != null && chatState.manageableChatId != null) {
+                                    chatState.sessionId?.let { sessionId ->
+                                        preferences.agentChatGrants[AgentChatGrantCodec.chatKey(chatRuntime.id, sessionId)]
+                                            ?.let { AgentChatGrants.of(it) }
+                                    } ?: AgentChatGrants()
+                                } else {
+                                    null
+                                }
                             ChatRoute(
                                 deps =
                                     ChatRouteDeps(
@@ -1517,6 +1545,8 @@ fun AndCodeApp(
                                                 // the previous chat's until the panel's refresh has read this one.
                                                 projectActions = projectActionsState.actions.takeIf { actionsShown }.orEmpty(),
                                                 projectActionsMalformed = projectActionsState.projectFileMalformed && actionsShown,
+                                                agentChatEnabled = preferences.agentChatEnabled,
+                                                agentChatGrants = agentChatGrants,
                                             ),
                                         actions =
                                             SessionToolsActions(
@@ -1558,6 +1588,13 @@ fun AndCodeApp(
                                                 onRefreshProjectActions = { projectActionsViewModel.refresh(actionsDirectory) },
                                                 onRefreshGit = { chatToolsGit.refresh(actionsDirectory, chatIsLocal) },
                                                 onRunProjectAction = projectActionsViewModel::select,
+                                                onSetAgentChatAccess = { access: AgentChatAccess ->
+                                                    val runtimeId = chatRuntime?.id
+                                                    val sessionId = chatState.manageableChatId
+                                                    if (runtimeId != null && sessionId != null) {
+                                                        app.preferences.setAgentChatAccess(runtimeId, sessionId, access)
+                                                    }
+                                                },
                                             ),
                                     ),
                             )

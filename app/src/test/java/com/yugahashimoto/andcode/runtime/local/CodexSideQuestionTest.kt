@@ -41,6 +41,8 @@ class CodexSideQuestionTest {
         assertEquals(JsonPrimitive("0"), params["config"]!!.jsonObject["mcp_servers.and-code-files.env.ANDCODE_LSP"])
         // The run server starts, stops and runs commands, none of which a side question should do.
         assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-run.enabled"])
+        // Nor one to another chat: the fork must not message anything on the chat's behalf.
+        assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-sessions.enabled"])
         assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-watch.enabled"])
     }
 

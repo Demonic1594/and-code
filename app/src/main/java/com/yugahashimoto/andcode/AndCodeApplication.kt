@@ -47,6 +47,15 @@ import com.yugahashimoto.andcode.data.settings.DraftRepository
 import com.yugahashimoto.andcode.di.appModule
 import com.yugahashimoto.andcode.di.viewModelModule
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsFileReader
+import com.yugahashimoto.andcode.feature.agentchat.AgentChatBridge
+import com.yugahashimoto.andcode.feature.agentchat.AgentChatService
+import com.yugahashimoto.andcode.feature.agentchat.AndroidAgentChatAgentText
+import com.yugahashimoto.andcode.feature.agentchat.AndroidAgentChatCardText
+import com.yugahashimoto.andcode.feature.agentchat.AppAgentChatNotifier
+import com.yugahashimoto.andcode.feature.agentchat.AppApprovals
+import com.yugahashimoto.andcode.feature.agentchat.PreferencesAgentChatAccess
+import com.yugahashimoto.andcode.feature.agentchat.RepositoryAgentChatActivity
+import com.yugahashimoto.andcode.feature.agentchat.RepositoryAgentChatCatalog
 import com.yugahashimoto.andcode.feature.androidcontrol.AndroidControlBridge
 import com.yugahashimoto.andcode.feature.androidcontrol.AppAndroidControlExecutor
 import com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay.AgentDisplaySession
@@ -383,6 +392,10 @@ class AndCodeApplication : Application() {
         private set
 
     lateinit var githubStarCoordinator: GitHubStarCoordinator
+        private set
+
+    /** The app side of the `and-code-sessions` MCP server: agents reaching the user's other chats. */
+    lateinit var agentChat: AgentChatService
         private set
 
     lateinit var pullRequestStatusRepository: PullRequestStatusRepository
@@ -907,6 +920,9 @@ class AndCodeApplication : Application() {
                 },
                 unreadStore = settings,
                 messages = AndroidRuntimeActivityMessages(this),
+                // An approval an agent's message to another chat waits on outlives a switch of runtime:
+                // it is the app's, and no stream raises it a second time.
+                keepPermission = { request -> AppApprovals.isAppRaised(request.id) },
             )
         applicationScope.launch {
             activityRepository.agentMessages.collect { message ->
@@ -1102,6 +1118,23 @@ class AndCodeApplication : Application() {
                     executor = androidControlExecutor,
                 )
             applicationScope.launch { androidControlBridge.run(scheduleBridgeActive) }
+        }
+        // Agents reaching the user's other chats through the and-code-sessions MCP server: off until the
+        // user turns it on in Settings, and then behind an approval per chat and one for every new chat.
+        // The service is also what answers those approvals from the chat, the inbox and the notification.
+        agentChat =
+            AgentChatService(
+                registry = runtimeRegistry,
+                catalog = RepositoryAgentChatCatalog(catalogRepository),
+                activity = RepositoryAgentChatActivity(activityRepository),
+                access = PreferencesAgentChatAccess(preferences),
+                notifier = AppAgentChatNotifier(notifications),
+                card = AndroidAgentChatCardText(this),
+                agentText = AndroidAgentChatAgentText(this),
+                scope = applicationScope,
+            )
+        applicationScope.launch {
+            AgentChatBridge(File(runtimeDirectory, "workspace"), agentChat::handle, applicationScope).run(scheduleBridgeActive)
         }
         observeForegroundForRuntimeRestart()
         scheduleDeferredInitialization()

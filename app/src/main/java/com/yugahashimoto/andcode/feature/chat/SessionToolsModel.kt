@@ -1,6 +1,8 @@
 package com.yugahashimoto.andcode.feature.chat
 
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.yugahashimoto.andcode.data.settings.AgentChatAccess
+import com.yugahashimoto.andcode.data.settings.AgentChatGrants
 import com.yugahashimoto.andcode.feature.actions.ProjectAction
 import com.yugahashimoto.andcode.feature.browser.PreviewTarget
 import com.yugahashimoto.andcode.feature.git.GitFileChange
@@ -32,6 +34,13 @@ data class SessionToolsUiState(
      * up here without the panel knowing about each one.
      */
     val extraRows: List<SessionToolsExtraRow> = emptyList(),
+    /** Whether the user let agents reach other chats at all (Settings > System). */
+    val agentChatEnabled: Boolean = false,
+    /**
+     * What agents may do with the open chat without asking; null hides the row: no chat yet, one
+     * the user cannot change, or one on a remote runtime, which agents here cannot reach.
+     */
+    val agentChatGrants: AgentChatGrants? = null,
 )
 
 /** Callbacks wired from the chat screen's right-side Tools panel. */
@@ -48,6 +57,8 @@ data class SessionToolsActions(
     val onOpenProcesses: (() -> Unit)? = null,
     /** Opens the app-wide Usage screen; null hides the link. */
     val onOpenUsage: (() -> Unit)? = null,
+    /** Sets what agents may do with the open chat without asking; null leaves the row read-only. */
+    val onSetAgentChatAccess: ((AgentChatAccess) -> Unit)? = null,
     val onRefreshPreviewAvailability: () -> Unit = {},
     /** The panel opened: the project's actions file may have changed since it was last read. */
     val onRefreshProjectActions: () -> Unit = {},
