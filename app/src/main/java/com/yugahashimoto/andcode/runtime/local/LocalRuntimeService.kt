@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicLong
 internal enum class LocalRuntimeServiceCommand {
     InstallAndStart,
     InstallFullDevelopmentTools,
+    InstallLanguageServers,
     Start,
     Reinstall,
     Update,
@@ -54,6 +55,7 @@ internal fun localRuntimeServiceCommand(action: String?): LocalRuntimeServiceCom
     when (action) {
         LocalRuntimeService.ACTION_INSTALL_AND_START -> LocalRuntimeServiceCommand.InstallAndStart
         LocalRuntimeService.ACTION_INSTALL_FULL_DEVELOPMENT_TOOLS -> LocalRuntimeServiceCommand.InstallFullDevelopmentTools
+        LocalRuntimeService.ACTION_INSTALL_LANGUAGE_SERVERS -> LocalRuntimeServiceCommand.InstallLanguageServers
         LocalRuntimeService.ACTION_START -> LocalRuntimeServiceCommand.Start
         LocalRuntimeService.ACTION_REINSTALL -> LocalRuntimeServiceCommand.Reinstall
         LocalRuntimeService.ACTION_UPDATE -> LocalRuntimeServiceCommand.Update
@@ -87,6 +89,7 @@ internal fun startsLocalRuntime(command: LocalRuntimeServiceCommand): Boolean =
         -> true
         LocalRuntimeServiceCommand.Stop,
         LocalRuntimeServiceCommand.InstallFullDevelopmentTools,
+        LocalRuntimeServiceCommand.InstallLanguageServers,
         LocalRuntimeServiceCommand.Delete,
         LocalRuntimeServiceCommand.Restore,
         LocalRuntimeServiceCommand.Ignore,
@@ -397,18 +400,11 @@ class LocalRuntimeService : Service() {
                 autoRestartEnabled = true
                 val agents = localRuntimeInstallAgents(intent?.getStringArrayExtra(EXTRA_AGENTS))
                 val installFullDevelopmentTools = intent?.getBooleanExtra(EXTRA_FULL_DEVELOPMENT_TOOLS, false) == true
-                launchOperation { manager.installAndStart(agents, installFullDevelopmentTools) }
+                val installLanguageServers = intent?.getBooleanExtra(EXTRA_LANGUAGE_SERVERS, false) == true
+                launchOperation { manager.installAndStart(agents, installFullDevelopmentTools, installLanguageServers) }
             }
-            LocalRuntimeServiceCommand.InstallFullDevelopmentTools -> {
-                val runtimeWasRunning = manager.status() is LocalRuntimeStatus.Ready
-                launchOperation {
-                    manager.installFullDevelopmentTools()
-                    if (!runtimeWasRunning) {
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf()
-                    }
-                }
-            }
+            LocalRuntimeServiceCommand.InstallFullDevelopmentTools -> installOptionalComponent(manager::installFullDevelopmentTools)
+            LocalRuntimeServiceCommand.InstallLanguageServers -> installOptionalComponent(manager::installLanguageServers)
             LocalRuntimeServiceCommand.Start -> {
                 autoRestartEnabled = true
                 launchOperation { manager.ensureRunning() }
@@ -456,6 +452,21 @@ class LocalRuntimeService : Service() {
             LocalRuntimeServiceCommand.Ignore -> Unit
         }
         return START_STICKY
+    }
+
+    /**
+     * Runs an install that only adds to the installed runtime (the development toolchain, the
+     * language servers), and leaves the service up afterwards only for a runtime that was running.
+     */
+    private fun installOptionalComponent(install: suspend () -> Result<Unit>) {
+        val runtimeWasRunning = manager.status() is LocalRuntimeStatus.Ready
+        launchOperation {
+            install()
+            if (!runtimeWasRunning) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
     }
 
     private fun recordIncomingCommand(command: LocalRuntimeServiceCommand) {
@@ -797,6 +808,7 @@ class LocalRuntimeService : Service() {
         private const val RUNTIME_OPERATION_LEASE_TAG = "runtime-op"
         const val ACTION_INSTALL_AND_START = "com.yugahashimoto.andcode.local.INSTALL_AND_START"
         const val ACTION_INSTALL_FULL_DEVELOPMENT_TOOLS = "com.yugahashimoto.andcode.local.INSTALL_FULL_DEVELOPMENT_TOOLS"
+        const val ACTION_INSTALL_LANGUAGE_SERVERS = "com.yugahashimoto.andcode.local.INSTALL_LANGUAGE_SERVERS"
         const val ACTION_START = "com.yugahashimoto.andcode.local.START"
         const val ACTION_STOP = "com.yugahashimoto.andcode.local.STOP"
         const val ACTION_RESTART = "com.yugahashimoto.andcode.local.RESTART"
@@ -808,6 +820,7 @@ class LocalRuntimeService : Service() {
         /** Ids of the agents an install should provision; see [LocalRuntimeInstaller.install]. */
         const val EXTRA_AGENTS = "com.yugahashimoto.andcode.local.AGENTS"
         const val EXTRA_FULL_DEVELOPMENT_TOOLS = "com.yugahashimoto.andcode.local.FULL_DEVELOPMENT_TOOLS"
+        const val EXTRA_LANGUAGE_SERVERS = "com.yugahashimoto.andcode.local.LANGUAGE_SERVERS"
 
         /**
          * Sends a command to the runtime service, starting it when it is not running yet.
@@ -823,10 +836,12 @@ class LocalRuntimeService : Service() {
             action: String,
             agents: Set<LocalAgent> = emptySet(),
             installFullDevelopmentTools: Boolean = false,
+            installLanguageServers: Boolean = false,
         ): Boolean {
             val intent = Intent(context, LocalRuntimeService::class.java).setAction(action)
             if (agents.isNotEmpty()) intent.putExtra(EXTRA_AGENTS, agents.map(LocalAgent::id).toTypedArray())
             if (installFullDevelopmentTools) intent.putExtra(EXTRA_FULL_DEVELOPMENT_TOOLS, true)
+            if (installLanguageServers) intent.putExtra(EXTRA_LANGUAGE_SERVERS, true)
             return runCatching { ContextCompat.startForegroundService(context, intent) }
                 .onFailure { error -> Log.w(TAG, "Foreground start refused for $action", error) }
                 .isSuccess
@@ -843,17 +858,23 @@ class LocalRuntimeServiceController(private val context: Context) {
     fun installAndStart(
         agents: Set<LocalAgent> = setOf(LocalAgent.OPEN_CODE),
         installFullDevelopmentTools: Boolean = false,
+        installLanguageServers: Boolean = false,
     ) {
         LocalRuntimeService.send(
             context,
             LocalRuntimeService.ACTION_INSTALL_AND_START,
             agents,
             installFullDevelopmentTools,
+            installLanguageServers,
         )
     }
 
     fun installFullDevelopmentTools() {
         LocalRuntimeService.send(context, LocalRuntimeService.ACTION_INSTALL_FULL_DEVELOPMENT_TOOLS)
+    }
+
+    fun installLanguageServers() {
+        LocalRuntimeService.send(context, LocalRuntimeService.ACTION_INSTALL_LANGUAGE_SERVERS)
     }
 
     fun tryStart(): Boolean = LocalRuntimeService.send(context, LocalRuntimeService.ACTION_START)

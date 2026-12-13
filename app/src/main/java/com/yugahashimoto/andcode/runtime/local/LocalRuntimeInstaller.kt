@@ -7,6 +7,7 @@ import com.yugahashimoto.andcode.BuildConfig
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.locale.AppLanguage
 import com.yugahashimoto.andcode.runtime.LocalAgent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
@@ -41,6 +42,14 @@ class LocalRuntimeInstaller(
      */
     private val text: Context get() = AppLanguage.current(context)
 
+    /**
+     * Told how a rebuild left the language servers ([GuestLanguageServers]): the error that stopped
+     * them, or null once they are in place. The app sets it once the runtime manager exists, which
+     * is after this installer: a rebuild is started by that manager and by each agent's own
+     * controller alike, and all of them report the same way through here.
+     */
+    var onLanguageServersInstalled: (Throwable?) -> Unit = {}
+
     private val json: Json =
         Json {
             ignoreUnknownKeys = true
@@ -69,6 +78,8 @@ class LocalRuntimeInstaller(
         agents: Set<LocalAgent> = setOf(LocalAgent.OPEN_CODE),
         installFullDevelopmentTools: Boolean = false,
         installFullDebianDevelopmentTools: Boolean = installFullDevelopmentTools,
+        /** Adds [GuestLanguageServers]; an environment that already has them keeps them either way. */
+        installLanguageServers: Boolean = false,
         /**
          * Progress, the step to show, and which agent that step belongs to - null for the shared
          * Alpine environment every agent runs in. One install provisions the whole selection, so
@@ -111,6 +122,8 @@ class LocalRuntimeInstaller(
             // forced the ~430-package toolchain onto users who only added Antigravity.
             val includeFullDebianDevelopmentTools =
                 includeFullDebianDevelopmentTools(installFullDebianDevelopmentTools, existingMetadata)
+            // The same for the language servers: adding an agent must not drop what was downloaded for them.
+            val includeLanguageServers = installLanguageServers || existingMetadata?.languageServersInstalled == true
             require(requestedAgents.isNotEmpty()) { "At least one agent must be selected" }
             val commandSuite = EmbeddedCommandSuite(context, runtimeDirectory, abi).ensureInstalled()
             val manifest = manifestReader.read()
@@ -234,6 +247,18 @@ class LocalRuntimeInstaller(
                             REQUIRED_RUNTIME_PACKAGES
                         },
                 )
+                // Kept apart from the rest on purpose: the servers are an extra the user asked for,
+                // and a download that fails here must not cost them the runtime that follows it.
+                // The outcome is in the metadata, and reaches the screens through
+                // [onLanguageServersInstalled] once the environment is in place.
+                val languageServersInstallError: Throwable? =
+                    if (includeLanguageServers) {
+                        runCatching { installLanguageServersInto(rootfs, commandSuite, onShared) }
+                            .onFailure { if (it is CancellationException) throw it }
+                            .exceptionOrNull()
+                    } else {
+                        null
+                    }
                 if (LocalAgent.CLAUDE_CODE in requestedAgents) {
                     onClaude(0.93f, text.getString(R.string.install_step_installing_claude_code))
                     ClaudeCodeInstaller.installInto(rootfs, commandSuite, runtimeDirectory)
@@ -274,6 +299,7 @@ class LocalRuntimeInstaller(
                         components = requestedAgents.map(LocalAgent::id).toSet(),
                         fullDevelopmentToolsInstalled = includeFullDevelopmentTools,
                         fullDebianDevelopmentToolsInstalled = includeFullDebianDevelopmentTools && antigravityRootfs != null,
+                        languageServersInstalled = includeLanguageServers && languageServersInstallError == null,
                     )
                 File(staging, METADATA_FILE).writeText(json.encodeToString(metadata))
                 onShared(0.96f, text.getString(R.string.install_step_activating_runtime))
@@ -293,6 +319,7 @@ class LocalRuntimeInstaller(
                         },
                     )
                 }
+                if (includeLanguageServers) onLanguageServersInstalled(languageServersInstallError)
                 onShared(1f, text.getString(R.string.install_step_done))
                 InstalledRuntime(
                     metadata,
@@ -450,8 +477,51 @@ class LocalRuntimeInstaller(
         }
     }
 
+    /** The installed environment an optional component is added to; see [installAddon]. */
+    private class ActiveEnvironment(
+        val metadata: LocalRuntimeMetadata,
+        val alpineRootfs: File,
+        /** Not there unless Antigravity was provisioned; see [LocalRuntimeInstaller.install]. */
+        val antigravityRootfs: File,
+        val suite: EmbeddedCommandSuite.Paths,
+    )
+
     /** Installs the optional toolchain into the active sandbox without rebuilding the runtime. */
     suspend fun installFullDevelopmentTools(onProgress: (Float?, String, LocalAgent?) -> Unit = { _, _, _ -> }): LocalRuntimeMetadata =
+        installAddon(onProgress, alreadyInstalled = { it.hasFullDevelopmentTools() }) { environment, onStep, isActive ->
+            onStep(null, text.getString(R.string.install_step_installing_dev_tools))
+            if (!environment.metadata.fullDevelopmentToolsInstalled) {
+                installPackages(environment.alpineRootfs, environment.suite, OPTIONAL_DEVELOPMENT_PACKAGES)
+            }
+            if (environment.metadata.has(LocalAgent.ANTIGRAVITY) && !environment.metadata.fullDebianDevelopmentToolsInstalled) {
+                if (!environment.antigravityRootfs.isDirectory) throw InstallerErrors.Environment.antigravityMissing()
+                DebianRootfsInstaller(runtimeDirectory, abi, downloader, httpClient, environment.suite)
+                    .installFullDevelopmentTools(environment.antigravityRootfs, isActive = isActive)
+            }
+            environment.metadata.copy(
+                fullDevelopmentToolsInstalled = true,
+                fullDebianDevelopmentToolsInstalled = environment.metadata.has(LocalAgent.ANTIGRAVITY),
+            )
+        }
+
+    /** Installs the language servers into the active sandbox without rebuilding the runtime. */
+    suspend fun installLanguageServers(onProgress: (Float?, String, LocalAgent?) -> Unit = { _, _, _ -> }): LocalRuntimeMetadata =
+        installAddon(onProgress, alreadyInstalled = { it.languageServersInstalled }) { environment, onStep, _ ->
+            installLanguageServersInto(environment.alpineRootfs, environment.suite, onStep)
+            environment.metadata.copy(languageServersInstalled = true)
+        }
+
+    /**
+     * Adds an optional component to the active sandbox without rebuilding the runtime: [install]
+     * runs under the runtime's write lock, after the background tool update has been stopped (both
+     * would hold the package manager's lock), and what it returns is recorded as the new metadata.
+     * Nothing runs when [alreadyInstalled] says the component is there.
+     */
+    private suspend fun installAddon(
+        onProgress: (Float?, String, LocalAgent?) -> Unit,
+        alreadyInstalled: (LocalRuntimeMetadata) -> Boolean,
+        install: (ActiveEnvironment, onStep: (Float?, String) -> Unit, isActive: () -> Boolean) -> LocalRuntimeMetadata,
+    ): LocalRuntimeMetadata =
         withContext(Dispatchers.IO) {
             val isActive: () -> Boolean = currentCoroutineContext().job::isActive
             InstallDetailsTracker.clear()
@@ -463,25 +533,13 @@ class LocalRuntimeInstaller(
                     if (!rootfs.isDirectory || !metadataFile.isFile) throw InstallerErrors.Environment.missing()
                     val metadata =
                         json.decodeFromString<LocalRuntimeMetadata>(metadataFile.readText())
-                    if (metadata.hasFullDevelopmentTools()) return@write metadata
+                    if (alreadyInstalled(metadata)) return@write metadata
 
-                    // Both would hold the same package manager's lock.
                     stopGuestToolUpdate()
                     val suite = EmbeddedCommandSuite(context, runtimeDirectory, abi).ensureInstalled()
-                    onProgress(null, text.getString(R.string.install_step_installing_dev_tools), null)
-                    if (!metadata.fullDevelopmentToolsInstalled) installPackages(rootfs, suite, OPTIONAL_DEVELOPMENT_PACKAGES)
-                    if (metadata.has(LocalAgent.ANTIGRAVITY) && !metadata.fullDebianDevelopmentToolsInstalled) {
-                        val antigravityRootfs = File(active, "antigravity-rootfs")
-                        if (!antigravityRootfs.isDirectory) throw InstallerErrors.Environment.antigravityMissing()
-                        DebianRootfsInstaller(runtimeDirectory, abi, downloader, httpClient, suite)
-                            .installFullDevelopmentTools(antigravityRootfs, isActive = isActive)
-                    }
+                    val environment = ActiveEnvironment(metadata, rootfs, File(active, "antigravity-rootfs"), suite)
+                    val updated = install(environment, { progress, step -> onProgress(progress, step, null) }, isActive)
 
-                    val updated =
-                        metadata.copy(
-                            fullDevelopmentToolsInstalled = true,
-                            fullDebianDevelopmentToolsInstalled = metadata.has(LocalAgent.ANTIGRAVITY),
-                        )
                     val encoded = json.encodeToString(updated)
                     File(active, METADATA_FILE).writeText(encoded)
                     replaceFileAtomically(File(active, METADATA_FILE), metadataFile)
@@ -492,6 +550,29 @@ class LocalRuntimeInstaller(
                 InstallDetailsTracker.clear()
             }
         }
+
+    /**
+     * Runs [GuestLanguageServers]' command in [rootfs], then adds AndCode's Kotlin launcher. Throws
+     * when either fails; what the command printed is in the install log the setup screen shows.
+     */
+    private fun installLanguageServersInto(
+        rootfs: File,
+        suite: EmbeddedCommandSuite.Paths,
+        onProgress: (Float?, String) -> Unit,
+    ) {
+        val installLog = File(runtimeDirectory, "logs/language-server-install.log")
+        onProgress(null, text.getString(R.string.install_step_installing_language_servers))
+        val process = startGuestScript(rootfs, suite, GuestLanguageServers.script(), installLog)
+        if (!process.waitFor(GuestLanguageServers.TIMEOUT_MINUTES, java.util.concurrent.TimeUnit.MINUTES)) {
+            endTimedOutInstall(process)
+            throw InstallerErrors.Environment.languageServersTimedOut()
+        }
+        if (process.exitValue() != 0) throw InstallerErrors.Environment.packagesFailed(readTail(installLog, 4000))
+        GuestLanguageServers.installKotlinLauncher(rootfs)
+    }
+
+    /** Whether any language server is in the active sandbox, whether AndCode or the user installed it. */
+    fun anyLanguageServerInstalled(): Boolean = GuestLanguageServers.anyInstalled(File(runtimeDirectory, "environment/rootfs"))
 
     fun bundledOpenCodeVersion(): String = manifestReader.read().openCodeVersion
 
@@ -593,11 +674,7 @@ class LocalRuntimeInstaller(
             )
         val completed = process.waitFor(15, java.util.concurrent.TimeUnit.MINUTES)
         if (!completed) {
-            process.destroyForcibly()
-            // Reap, and take the guest package manager with us: a wedged apk holding rootfs
-            // locks would survive the tracer kill. See [killManagedProcessTrees].
-            process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
-            runCatching { killManagedProcessTrees(runtimeDirectory, process) }
+            endTimedOutInstall(process)
             throw InstallerErrors.Environment.toolsTimedOut()
         }
         if (process.exitValue() != 0) {
@@ -605,6 +682,15 @@ class LocalRuntimeInstaller(
             // it off the screen the error is read on.
             throw InstallerErrors.Environment.packagesFailed(readTail(installLog, 4000))
         }
+    }
+
+    /** Ends a guest install that ran out of time, together with the guest programs it started. */
+    private fun endTimedOutInstall(process: Process) {
+        process.destroyForcibly()
+        // Reap, and take the guest package manager with us: a wedged apk holding rootfs
+        // locks would survive the tracer kill. See [killManagedProcessTrees].
+        process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
+        runCatching { killManagedProcessTrees(runtimeDirectory, process) }
     }
 
     /**

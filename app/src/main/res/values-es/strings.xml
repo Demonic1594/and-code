@@ -1089,6 +1089,7 @@
     <string name="installer_error_github_cli_failed">No se pudo instalar GitHub CLI: %1$s</string>
     <string name="installer_error_glibc_loader_missing">Falta el cargador glibc de Debian: %1$s</string>
     <string name="installer_error_tools_timeout">Se agotó el tiempo de instalación de las herramientas de desarrollo. %1$s</string>
+    <string name="installer_error_language_servers_timeout">Se agotó el tiempo de instalación de los servidores de lenguaje. %1$s</string>
     <string name="installer_error_packages_failed">No se pudieron instalar los paquetes del entorno. %1$s\n\nÚltimas líneas del registro:\n%2$s</string>
     <string name="installer_error_environment_missing">El entorno Linux no está instalado</string>
     <string name="installer_error_antigravity_environment_missing">El entorno Linux de Antigravity no está instalado</string>
@@ -2264,6 +2265,18 @@
     <string name="codex_collab_action_fallback">Acción de subagente</string>
     <string name="language_servers_title">Usar servidores de lenguaje instalados</string>
     <string name="language_servers_subtitle">La navegación de código consulta pyright, gopls, rust-analyzer y otros ya instalados en tu proyecto. Usa más memoria mientras uno se ejecuta; desactivado solo compara nombres.</string>
+    <string name="install_step_installing_language_servers">Instalando servidores de lenguaje</string>
+    <string name="language_servers_install_title">Servidores de lenguaje</string>
+    <string name="language_servers_install_description">Ir a la definición y buscar referencias en archivos de Python, JavaScript/TypeScript, Go, Rust, C/C++, Kotlin y Lua. Añade unos 0,8 GB, o 1,4 GB sin las herramientas de desarrollo.</string>
+    <string name="language_servers_installed">Los servidores de lenguaje están instalados</string>
+    <string name="install_language_servers_button">Instalar servidores de lenguaje</string>
+    <string name="runtime_language_servers_start_failed">No se pudo iniciar la instalación de los servidores de lenguaje</string>
+    <string name="setup_install_language_servers">Instalar servidores de lenguaje</string>
+    <string name="setup_install_language_servers_description">Ir a la definición y buscar referencias en Python, JavaScript/TypeScript, Go, Rust, C/C++, Kotlin y Lua. Descarga unos 0,5 GB más.</string>
+    <string name="setup_language_servers_install_failed">No se pudieron instalar los servidores de lenguaje. El entorno está listo sin ellos; inténtalo de nuevo desde Ajustes → Entorno local.</string>
+    <string name="language_servers_install_prompt_title">¿Instalar primero los servidores de lenguaje?</string>
+    <string name="language_servers_install_prompt_body">Todavía no hay ningún servidor de lenguaje instalado. Descárgalos desde Entorno local (unos 0,5 GB) y vuelve para activar esta opción.</string>
+    <string name="language_servers_install_prompt_action">Ir a Entorno local</string>
     <string name="android_device_control_title">Permitir que el agente controle este dispositivo Android (MCP)</string>
     <string name="android_device_control_subtitle">Activa el servidor MCP integrado and-code-android (información del dispositivo, portapapeles, abrir apps, automatización de interfaz por Accesibilidad, notificaciones y herramientas ADB inalámbricas). Desactivado por defecto.</string>
     <string name="android_accessibility_service_label">Control de interfaz del agente AndCode</string>

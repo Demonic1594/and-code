@@ -1105,6 +1105,7 @@
     <string name="installer_error_github_cli_failed">Не удалось установить GitHub CLI: %1$s</string>
     <string name="installer_error_glibc_loader_missing">Отсутствует загрузчик glibc Debian: %1$s</string>
     <string name="installer_error_tools_timeout">Истекло время установки инструментов разработки. %1$s</string>
+    <string name="installer_error_language_servers_timeout">Истекло время установки языковых серверов. %1$s</string>
     <string name="installer_error_packages_failed">Не удалось установить пакеты среды. %1$s\n\nПоследние строки журнала:\n%2$s</string>
     <string name="installer_error_environment_missing">Среда Linux не установлена</string>
     <string name="installer_error_antigravity_environment_missing">Среда Linux для Antigravity не установлена</string>
@@ -2304,6 +2305,18 @@
     <string name="codex_collab_action_fallback">Действие субагента</string>
     <string name="language_servers_title">Использовать установленные языковые серверы</string>
     <string name="language_servers_subtitle">Навигация по коду обращается к pyright, gopls, rust-analyzer и другим серверам, уже установленным в проекте. Пока сервер работает, расходуется больше памяти; если выключено, сравниваются только имена.</string>
+    <string name="install_step_installing_language_servers">Установка языковых серверов</string>
+    <string name="language_servers_install_title">Языковые серверы</string>
+    <string name="language_servers_install_description">Переход к определению и поиск ссылок в файлах Python, JavaScript/TypeScript, Go, Rust, C/C++, Kotlin и Lua. Добавляет около 0,8 ГБ, или 1,4 ГБ без инструментов разработки.</string>
+    <string name="language_servers_installed">Языковые серверы установлены</string>
+    <string name="install_language_servers_button">Установить языковые серверы</string>
+    <string name="runtime_language_servers_start_failed">Не удалось начать установку языковых серверов</string>
+    <string name="setup_install_language_servers">Установить языковые серверы</string>
+    <string name="setup_install_language_servers_description">Переход к определению и поиск ссылок в Python, JavaScript/TypeScript, Go, Rust, C/C++, Kotlin и Lua. Загружает ещё около 0,5 ГБ.</string>
+    <string name="setup_language_servers_install_failed">Не удалось установить языковые серверы. Среда выполнения готова и без них; повторите попытку в «Настройки → Локальная среда».</string>
+    <string name="language_servers_install_prompt_title">Сначала установить языковые серверы?</string>
+    <string name="language_servers_install_prompt_body">Языковые серверы ещё не установлены. Загрузите их в «Локальная среда» (около 0,5 ГБ), затем вернитесь и включите этот параметр.</string>
+    <string name="language_servers_install_prompt_action">Перейти к локальной среде</string>
     <string name="android_device_control_title">Разрешить агенту управлять этим Android-устройством (MCP)</string>
     <string name="android_device_control_subtitle">Включает встроенный MCP-сервер and-code-android (данные устройства, буфер обмена, запуск приложений, автоматизация интерфейса через Спецвозможности, уведомления и беспроводной ADB). По умолчанию выключено.</string>
     <string name="android_accessibility_service_label">Управление интерфейсом агента AndCode</string>

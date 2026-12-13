@@ -172,6 +172,11 @@ internal fun groupTurn(
     // The turn's edits, gathered across all its messages and shown once the turn is over.
     val turnFiles = linkedSetOf<String>()
     var turnPatchMessageId: String? = null
+    // Claude Code, Codex and Antigravity send no patch parts: their edits are writing tools naming
+    // their files. Those make the card when the turn has no patch of its own, and the review screen
+    // diffs them from the turn's snapshots.
+    val toolFiles = linkedSetOf<String>()
+    var toolMessageId: String? = null
     // Whether the turn's latest message has finished. The turn's own completion time is the max over
     // its messages, and OpenCode completes every step message, so that reads as done after step one.
     var turnLastMessageDone = false
@@ -208,11 +213,15 @@ internal fun groupTurn(
     // A turn still running shows no card yet: its file list would keep growing under the user.
     // A turn the next prompt cut short (no completion time) still shows what it changed.
     fun flushTurnChanges(interrupted: Boolean) {
-        val messageId = turnPatchMessageId ?: return
+        val fromPatches = turnPatchMessageId != null
+        val messageId = turnPatchMessageId ?: toolMessageId ?: return
         if (!turnLastMessageDone && !interrupted) return
-        entries += TimelineEntry.Changes("changes:$messageId", messageId, turnFiles.toList())
+        val files = if (fromPatches) turnFiles.toList() else toolFiles.toList()
+        entries += TimelineEntry.Changes("changes:$messageId", messageId, files)
         turnFiles.clear()
         turnPatchMessageId = null
+        toolFiles.clear()
+        toolMessageId = null
     }
 
     messages.forEach { message ->
@@ -262,7 +271,11 @@ internal fun groupTurn(
                 part !is ChatPart.Text -> {
                     pending += part
                     // The runtimes with snapshots report an edit as a writing tool naming its files.
-                    if (part is ChatPart.Tool && part.filePaths.isNotEmpty()) reply.changedFiles()
+                    if (part is ChatPart.Tool && part.filePaths.isNotEmpty()) {
+                        if (toolMessageId == null) toolMessageId = message.id
+                        toolFiles += part.filePaths
+                        reply.changedFiles()
+                    }
                     if (part is ChatPart.Patch && part.files.isNotEmpty()) {
                         if (turnPatchMessageId == null) turnPatchMessageId = part.messageId
                         turnFiles += part.files

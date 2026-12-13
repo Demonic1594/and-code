@@ -41,6 +41,7 @@ class InstallerErrorsTest {
             Debian.glibcLoaderMissing("ld-linux-aarch64.so.1"),
             Environment.toolsTimedOut(),
             Environment.packagesFailed(logTail),
+            Environment.languageServersTimedOut(),
             Environment.missing(),
             Environment.antigravityMissing(),
             Environment.openCodeBinaryMissing(),

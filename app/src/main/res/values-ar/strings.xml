@@ -1137,6 +1137,7 @@
     <string name="installer_error_github_cli_failed">تعذّر تثبيت GitHub CLI: %1$s</string>
     <string name="installer_error_glibc_loader_missing">مُحمِّل glibc الخاص بـ Debian مفقود: %1$s</string>
     <string name="installer_error_tools_timeout">انتهت مهلة تثبيت أدوات التطوير. %1$s</string>
+    <string name="installer_error_language_servers_timeout">انتهت مهلة تثبيت خوادم اللغة. %1$s</string>
     <string name="installer_error_packages_failed">تعذّر تثبيت حزم البيئة. %1$s\n\nآخر أسطر السجل:\n%2$s</string>
     <string name="installer_error_environment_missing">بيئة Linux غير مثبتة</string>
     <string name="installer_error_antigravity_environment_missing">بيئة Linux الخاصة بـ Antigravity غير مثبتة</string>
@@ -2384,6 +2385,18 @@
     <string name="codex_collab_action_fallback">إجراء الوكيل الفرعي</string>
     <string name="language_servers_title">استخدام خوادم اللغة المثبتة</string>
     <string name="language_servers_subtitle">يستعين التنقل في الشيفرة بـ pyright وgopls وrust-analyzer وغيرها المثبتة في مشروعك. يستهلك ذاكرة أكبر أثناء تشغيل أحدها؛ عند الإيقاف تتم مطابقة الأسماء فقط.</string>
+    <string name="install_step_installing_language_servers">تثبيت خوادم اللغة</string>
+    <string name="language_servers_install_title">خوادم اللغة</string>
+    <string name="language_servers_install_description">الانتقال إلى التعريف والعثور على المراجع في ملفات Python وJavaScript/TypeScript وGo وRust وC/C++ وKotlin وLua. يضيف نحو 0.8 غيغابايت، أو 1.4 غيغابايت بدون أدوات التطوير.</string>
+    <string name="language_servers_installed">خوادم اللغة مثبتة</string>
+    <string name="install_language_servers_button">تثبيت خوادم اللغة</string>
+    <string name="runtime_language_servers_start_failed">تعذر بدء تثبيت خوادم اللغة</string>
+    <string name="setup_install_language_servers">تثبيت خوادم اللغة</string>
+    <string name="setup_install_language_servers_description">الانتقال إلى التعريف والعثور على المراجع في Python وJavaScript/TypeScript وGo وRust وC/C++ وKotlin وLua. ينزّل نحو 0.5 غيغابايت إضافية.</string>
+    <string name="setup_language_servers_install_failed">تعذر تثبيت خوادم اللغة. بيئة التشغيل جاهزة بدونها؛ حاول مرة أخرى من الإعدادات → بيئة التشغيل المحلية.</string>
+    <string name="language_servers_install_prompt_title">تثبيت خوادم اللغة أولًا؟</string>
+    <string name="language_servers_install_prompt_body">لا يوجد أي خادم لغة مثبّت بعد. نزّلها من بيئة التشغيل المحلية (نحو 0.5 غيغابايت)، ثم عد وشغّل هذا الخيار.</string>
+    <string name="language_servers_install_prompt_action">الانتقال إلى بيئة التشغيل المحلية</string>
     <string name="android_device_control_title">السماح للوكيل بالتحكم في جهاز Android هذا (MCP)</string>
     <string name="android_device_control_subtitle">يفعّل خادم MCP المدمج and-code-android (معلومات الجهاز، الحافظة، تشغيل التطبيقات، أتمتة الواجهة عبر إمكانية الوصول، الإشعارات، وأدوات ADB اللاسلكية). معطّل افتراضيًا.</string>
     <string name="android_accessibility_service_label">التحكم في الواجهة لوكيل AndCode</string>

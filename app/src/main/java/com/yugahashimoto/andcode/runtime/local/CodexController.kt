@@ -118,6 +118,7 @@ class CodexController(
     fun install(
         agents: Set<LocalAgent> = setOf(LocalAgent.CODEX),
         installFullDevelopmentTools: Boolean = false,
+        installLanguageServers: Boolean = false,
     ) {
         if (mutableState.value.install is CodexInstallStatus.Installing) return
         mutableState.update { it.copy(install = CodexInstallStatus.Installing()) }
@@ -130,11 +131,17 @@ class CodexController(
                     // already there); only adding Codex alone to an existing environment can skip it.
                     val othersMissing = (agents - LocalAgent.CODEX).any { existing?.has(it) != true }
                     if (installer.installedRuntime() == null || othersMissing) {
-                        installer.install(agents + LocalAgent.CODEX, installFullDevelopmentTools) { progress, step, _ ->
-                            mutableState.update { it.copy(install = CodexInstallStatus.Installing(progress, step)) }
-                        }
+                        installer
+                            .install(
+                                agents + LocalAgent.CODEX,
+                                installFullDevelopmentTools,
+                                installLanguageServers = installLanguageServers,
+                            ) { progress, step, _ ->
+                                mutableState.update { it.copy(install = CodexInstallStatus.Installing(progress, step)) }
+                            }
                     } else {
                         if (installFullDevelopmentTools) installer.installFullDevelopmentTools()
+                        if (installLanguageServers) installer.installLanguageServers()
                         runtime.install(abi)
                         // Recorded so a later install that rebuilds the sandbox keeps Codex.
                         installer.recordAgent(LocalAgent.CODEX)

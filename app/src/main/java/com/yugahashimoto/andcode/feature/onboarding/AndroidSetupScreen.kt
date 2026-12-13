@@ -88,7 +88,12 @@ internal fun shouldStartRuntimeInstall(
     installComplete: Boolean,
     installFullDevelopmentTools: Boolean,
     fullDevelopmentToolsInstalled: Boolean = false,
-): Boolean = !installComplete || (installFullDevelopmentTools && !fullDevelopmentToolsInstalled)
+    installLanguageServers: Boolean = false,
+    languageServersInstalled: Boolean = false,
+): Boolean =
+    !installComplete ||
+        (installFullDevelopmentTools && !fullDevelopmentToolsInstalled) ||
+        (installLanguageServers && !languageServersInstalled)
 
 /** True when any install the guide started has ended in a failure the user has to be shown. */
 internal fun setupInstallFailed(
@@ -126,7 +131,9 @@ fun AndroidSetupScreen(
     antigravity: AntigravityControllerState = AntigravityControllerState(),
     fullDevelopmentToolsInstalled: Boolean = false,
     fullDevelopmentToolsInstallFailed: Boolean = false,
-    onStartSetup: (Set<LocalAgent>, Boolean) -> Unit,
+    languageServersInstalled: Boolean = false,
+    /** The agents chosen, whether to add the development toolchain, and whether to add the language servers. */
+    onStartSetup: (Set<LocalAgent>, Boolean, Boolean) -> Unit,
     onSelectClaudePermissionMode: (ClaudePermissionMode) -> Unit,
     onBeginClaudeSignIn: () -> Unit,
     onSubmitClaudeSignInCode: (String) -> Unit,
@@ -203,8 +210,9 @@ fun AndroidSetupScreen(
 
     var currentStep by rememberSaveable { mutableIntStateOf(1) }
     var installFullDevelopmentTools by rememberSaveable { mutableStateOf(false) }
-    var fullToolsInstallPending by rememberSaveable { mutableStateOf(false) }
-    var fullToolsInstallObserved by rememberSaveable { mutableStateOf(false) }
+    var installLanguageServers by rememberSaveable { mutableStateOf(false) }
+    var extrasInstallPending by rememberSaveable { mutableStateOf(false) }
+    var extrasInstallObserved by rememberSaveable { mutableStateOf(false) }
     val packageInstallRunning =
         runtimeStatus is LocalRuntimeStatus.Installing ||
             claude.install is ClaudeInstallStatus.Installing ||
@@ -212,24 +220,27 @@ fun AndroidSetupScreen(
             antigravity.busy
     val installFailed = setupInstallFailed(runtimeStatus, claude, antigravity, codex, fullDevelopmentToolsInstallFailed)
     val fullToolsReady = !installFullDevelopmentTools || fullDevelopmentToolsInstalled
+    // The servers go into the shared sandbox; Antigravity alone runs in one of its own.
+    val sharedSandboxSelected = selectedAgents.any { it != LocalAgent.ANTIGRAVITY }
+    val installLanguageServersForSelection = installLanguageServers && sharedSandboxSelected
     val agentsInstallComplete =
         (!openCodeSelected || openCodeReady) &&
             (!claudeSelected || claudeReady) &&
             (!antigravitySelected || antigravityReady) &&
             (!codexSelected || codexReady) &&
             fullToolsReady
-    val installComplete = agentsInstallComplete && !fullToolsInstallPending
+    val installComplete = agentsInstallComplete && !extrasInstallPending
 
     // The guide's first-time install reports a failure as a Broken runtime (or a Failed agent
     // install), not as the Settings flow's "development-tools-install" operation. Keying this wait
     // only on fullDevelopmentToolsInstallFailed therefore stranded the user on Step 2 forever after
     // any failure, so every failure kind now releases it and lands on Step 3's error and Retry.
-    LaunchedEffect(packageInstallRunning, fullToolsInstallPending, agentsInstallComplete, installFailed) {
-        if (!fullToolsInstallPending) return@LaunchedEffect
-        if (packageInstallRunning) fullToolsInstallObserved = true
-        if (shouldLeaveFullToolsInstallWait(installFailed, fullToolsInstallObserved, packageInstallRunning, agentsInstallComplete)) {
-            fullToolsInstallPending = false
-            fullToolsInstallObserved = false
+    LaunchedEffect(packageInstallRunning, extrasInstallPending, agentsInstallComplete, installFailed) {
+        if (!extrasInstallPending) return@LaunchedEffect
+        if (packageInstallRunning) extrasInstallObserved = true
+        if (shouldLeaveFullToolsInstallWait(installFailed, extrasInstallObserved, packageInstallRunning, agentsInstallComplete)) {
+            extrasInstallPending = false
+            extrasInstallObserved = false
             currentStep = 3
         }
     }
@@ -275,17 +286,20 @@ fun AndroidSetupScreen(
                     },
                 )
             2 ->
-                SetupPrimaryAction(stringResource(R.string.setup_next_action), !fullToolsInstallPending) {
+                SetupPrimaryAction(stringResource(R.string.setup_next_action), !extrasInstallPending) {
                     if (
                         shouldStartRuntimeInstall(
                             agentsInstallComplete,
                             installFullDevelopmentTools,
                             fullDevelopmentToolsInstalled,
+                            installLanguageServersForSelection,
+                            languageServersInstalled,
                         )
                     ) {
-                        if (installFullDevelopmentTools) fullToolsInstallPending = true
-                        onStartSetup(selectedAgents, installFullDevelopmentTools)
-                        if (!installFullDevelopmentTools) currentStep = 3
+                        // Step 2 waits for the install while either extra is part of it.
+                        if (installFullDevelopmentTools || installLanguageServersForSelection) extrasInstallPending = true
+                        onStartSetup(selectedAgents, installFullDevelopmentTools, installLanguageServersForSelection)
+                        if (!installFullDevelopmentTools && !installLanguageServersForSelection) currentStep = 3
                     } else {
                         currentStep = 3
                     }
@@ -302,6 +316,7 @@ fun AndroidSetupScreen(
                             // there.
                             if (antigravity.error != null) setOf(LocalAgent.ANTIGRAVITY) else selectedAgents,
                             installFullDevelopmentTools,
+                            installLanguageServersForSelection,
                         )
                     }
                 } else {
@@ -380,9 +395,12 @@ fun AndroidSetupScreen(
                 2 ->
                     DevelopmentToolsStep(
                         installFullDevelopmentTools = installFullDevelopmentTools,
-                        installPending = fullToolsInstallPending,
+                        installLanguageServers = installLanguageServers,
+                        showLanguageServers = sharedSandboxSelected,
+                        installPending = extrasInstallPending,
                         installStatus = runtimeStatus as? LocalRuntimeStatus.Installing,
                         onInstallFullDevelopmentToolsChanged = { installFullDevelopmentTools = it },
+                        onInstallLanguageServersChanged = { installLanguageServers = it },
                     )
                 3 ->
                     RuntimeDownloadStep(
@@ -394,6 +412,12 @@ fun AndroidSetupScreen(
                         claudeSelected = claudeSelected,
                         antigravitySelected = antigravitySelected,
                         codexSelected = codexSelected,
+                        // Said once the install is over: before that it is still running, or the runtime itself failed.
+                        languageServersMissing =
+                            installLanguageServersForSelection &&
+                                !languageServersInstalled &&
+                                !packageInstallRunning &&
+                                !installFailed,
                     )
                 4 ->
                     SignInStep(
@@ -686,9 +710,12 @@ private fun AgentOption(
 @Composable
 private fun DevelopmentToolsStep(
     installFullDevelopmentTools: Boolean,
+    installLanguageServers: Boolean,
+    showLanguageServers: Boolean,
     installPending: Boolean,
     installStatus: LocalRuntimeStatus.Installing?,
     onInstallFullDevelopmentToolsChanged: (Boolean) -> Unit,
+    onInstallLanguageServersChanged: (Boolean) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         StepHeader(
@@ -696,44 +723,29 @@ private fun DevelopmentToolsStep(
             description = stringResource(R.string.setup_development_tools_description),
         )
         SetupPanel {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Checkbox(checked = true, onCheckedChange = null, enabled = false)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.required_tools_title), fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        stringResource(R.string.setup_required_tools_description),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Checkbox(
-                    checked = installFullDevelopmentTools,
-                    onCheckedChange = onInstallFullDevelopmentToolsChanged,
+            SetupOptionRow(
+                checked = true,
+                onCheckedChange = null,
+                enabled = false,
+                title = stringResource(R.string.required_tools_title),
+                description = stringResource(R.string.setup_required_tools_description),
+            )
+            SetupOptionRow(
+                checked = installFullDevelopmentTools,
+                onCheckedChange = onInstallFullDevelopmentToolsChanged,
+                enabled = !installPending,
+                title = stringResource(R.string.setup_install_full_development_tools),
+                description = stringResource(R.string.setup_install_full_development_tools_description),
+            )
+            // Offered for a selection that can use them: one of Antigravity alone cannot.
+            if (showLanguageServers) {
+                SetupOptionRow(
+                    checked = installLanguageServers,
+                    onCheckedChange = onInstallLanguageServersChanged,
                     enabled = !installPending,
+                    title = stringResource(R.string.setup_install_language_servers),
+                    description = stringResource(R.string.setup_install_language_servers_description),
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        stringResource(R.string.setup_install_full_development_tools),
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        stringResource(R.string.setup_install_full_development_tools_description),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
         }
         Text(
@@ -747,8 +759,49 @@ private fun DevelopmentToolsStep(
             InstallStepDetails(
                 step =
                     installStatus?.step?.takeIf(String::isNotBlank)
-                        ?: stringResource(R.string.install_step_installing_dev_tools),
+                        ?: stringResource(
+                            // Until the shared status names its step, the extra that was ticked.
+                            if (installFullDevelopmentTools) {
+                                R.string.install_step_installing_dev_tools
+                            } else {
+                                R.string.install_step_installing_language_servers
+                            },
+                        ),
                 overallProgress = installStatus?.progress,
+            )
+        }
+    }
+}
+
+/** One line of the step's panel: a tick box, a title, and what ticking it adds. */
+@Composable
+private fun SetupOptionRow(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    enabled: Boolean,
+    title: String,
+    description: String,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -764,6 +817,7 @@ private fun RuntimeDownloadStep(
     claudeSelected: Boolean,
     antigravitySelected: Boolean,
     codexSelected: Boolean,
+    languageServersMissing: Boolean,
 ) {
     // One install provisions the whole selection and reports through the shared runtime status, so
     // each step is shown under the agent it names. Without this the OpenCode panel displayed
@@ -807,6 +861,17 @@ private fun RuntimeDownloadStep(
                 Text(stringResource(R.string.agent_codex_name), fontWeight = FontWeight.SemiBold)
                 val step = stepFor(LocalAgent.CODEX)
                 if (step != null) SharedInstallProgress(step) else CodexInstallProgress(codex)
+            }
+        }
+        // The runtime is complete without the servers, so one that did not arrive is a note here, not a failed step.
+        if (languageServersMissing) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(
+                    Icons.Default.Error,
+                    contentDescription = stringResource(R.string.cd_error),
+                    tint = MaterialTheme.colorScheme.error,
+                )
+                Text(stringResource(R.string.setup_language_servers_install_failed), color = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -1349,7 +1414,7 @@ private fun AndroidSetupScreenPreview() {
         AndroidSetupScreen(
             runtimeStatus = LocalRuntimeStatus.Installing(0.68f, "Downloading runtime"),
             claude = ClaudeCodeUiState(),
-            onStartSetup = { _, _ -> },
+            onStartSetup = { _, _, _ -> },
             onBeginClaudeSignIn = {},
             onSubmitClaudeSignInCode = {},
             onCancelClaudeSignIn = {},
@@ -1382,7 +1447,7 @@ private fun AndroidSetupProviderStepPreview() {
         AndroidSetupScreen(
             runtimeStatus = LocalRuntimeStatus.Ready("1.0.0", 4097),
             claude = ClaudeCodeUiState(installed = true, version = "2.1.212"),
-            onStartSetup = { _, _ -> },
+            onStartSetup = { _, _, _ -> },
             onBeginClaudeSignIn = {},
             onSubmitClaudeSignInCode = {},
             onCancelClaudeSignIn = {},

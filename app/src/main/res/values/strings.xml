@@ -1082,6 +1082,7 @@
     <string name="installer_error_github_cli_failed">Unable to install GitHub CLI: %1$s</string>
     <string name="installer_error_glibc_loader_missing">Debian glibc loader is missing: %1$s</string>
     <string name="installer_error_tools_timeout">Development tool installation timed out. %1$s</string>
+    <string name="installer_error_language_servers_timeout">Language server installation timed out. %1$s</string>
     <string name="installer_error_packages_failed">Unable to install runtime packages. %1$s\n\nLast log lines:\n%2$s</string>
     <string name="installer_error_environment_missing">The Linux environment is not installed</string>
     <string name="installer_error_antigravity_environment_missing">The Antigravity Linux environment is not installed</string>
@@ -1601,6 +1602,18 @@
     <string name="guest_browser_handoff_cancel">Cancel</string>
     <string name="language_servers_title">Use installed language servers</string>
     <string name="language_servers_subtitle">Code navigation asks pyright, gopls, rust-analyzer and others already installed in your project. Uses more memory while one runs; off matches names only.</string>
+    <string name="install_step_installing_language_servers">Installing language servers</string>
+    <string name="language_servers_install_title">Language servers</string>
+    <string name="language_servers_install_description">Go to definition and find references in Python, JavaScript/TypeScript, Go, Rust, C/C++, Kotlin and Lua files. Adds about 0.8 GB, or 1.4 GB without the development tools.</string>
+    <string name="language_servers_installed">Language servers are installed</string>
+    <string name="install_language_servers_button">Install language servers</string>
+    <string name="runtime_language_servers_start_failed">Could not start the language server installation</string>
+    <string name="setup_install_language_servers">Install language servers</string>
+    <string name="setup_install_language_servers_description">Go to definition and find references in Python, JavaScript/TypeScript, Go, Rust, C/C++, Kotlin and Lua. Downloads about 0.5 GB more.</string>
+    <string name="setup_language_servers_install_failed">The language servers could not be installed. The runtime is ready without them; try again from Settings → Local runtime.</string>
+    <string name="language_servers_install_prompt_title">Install language servers first?</string>
+    <string name="language_servers_install_prompt_body">No language server is installed yet. Download them from Local runtime (about 0.5 GB), then come back and switch this on.</string>
+    <string name="language_servers_install_prompt_action">Go to Local runtime</string>
     <string name="android_device_control_title">Let the agent control this Android device</string>
     <string name="android_device_control_subtitle">Enables the built-in and-code-android MCP server (device info, clipboard, app launch, UI automation via Accessibility, notifications, and Wireless ADB dev tools). Off by default.</string>
     <string name="android_accessibility_service_label">AndCode Agent UI Control</string>

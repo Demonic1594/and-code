@@ -24,6 +24,38 @@ class AndroidSetupScreenTest {
     }
 
     @Test
+    fun `language servers option runs even when the selected agents are already installed`() {
+        assertTrue(
+            shouldStartRuntimeInstall(installComplete = true, installFullDevelopmentTools = false, installLanguageServers = true),
+        )
+    }
+
+    @Test
+    fun `language servers are not started again when they are already installed`() {
+        assertFalse(
+            shouldStartRuntimeInstall(
+                installComplete = true,
+                installFullDevelopmentTools = false,
+                installLanguageServers = true,
+                languageServersInstalled = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `with both extras installed only a missing runtime starts an install`() {
+        assertFalse(
+            shouldStartRuntimeInstall(
+                installComplete = true,
+                installFullDevelopmentTools = true,
+                fullDevelopmentToolsInstalled = true,
+                installLanguageServers = true,
+                languageServersInstalled = true,
+            ),
+        )
+    }
+
+    @Test
     fun `full toolchain is not started again when it is already installed`() {
         assertFalse(
             shouldStartRuntimeInstall(

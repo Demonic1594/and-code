@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -97,6 +98,22 @@ class FilesLspScriptTest {
         config.writeText(LanguageServerConfig.text(true))
         val on = tool("files_find_references", """{"name": "render", "file": "pkg/a.py"}""", enabled = null, config = config)
         assertTrue(on, on.startsWith("4 reference(s)"))
+    }
+
+    @Test
+    fun `the app looks for the servers the files server runs, in the home folders it searches as well`() {
+        // GuestLanguageServers decides whether the Settings switch may turn on, by what is installed.
+        val printed =
+            python(
+                listOf(
+                    "import json",
+                    "print(json.dumps(sorted({command[0] for server in m.LSP.SERVERS for command in server['commands']})))",
+                    "print(json.dumps(sorted(m.LSP.HOME_BIN_DIRS)))",
+                ),
+            ).lines()
+
+        assertEquals(GuestLanguageServers.PROGRAMS.sorted(), Json.decodeFromString<List<String>>(printed[0]))
+        assertEquals(GuestLanguageServers.HOME_PROGRAM_DIRS.sorted(), Json.decodeFromString<List<String>>(printed[1]))
     }
 
     @Test

@@ -1253,6 +1253,18 @@
     <string name="guest_browser_handoff_cancel">لغو</string>
     <string name="language_servers_title">استفاده از سرورهای زبانِ نصب‌شده</string>
     <string name="language_servers_subtitle">پیمایش کد از pyright، gopls، rust-analyzer و دیگر سرورهایی که در پروژه‌تان نصب شده‌اند کمک می‌گیرد. هنگام اجرا حافظهٔ بیشتری مصرف می‌کند؛ اگر خاموش باشد فقط نام‌ها مقایسه می‌شوند.</string>
+    <string name="install_step_installing_language_servers">نصب سرورهای زبان</string>
+    <string name="language_servers_install_title">سرورهای زبان</string>
+    <string name="language_servers_install_description">رفتن به تعریف و یافتن ارجاع‌ها در فایل‌های Python، JavaScript/TypeScript، Go، Rust، C/C++، Kotlin و Lua. حدود 0.8 گیگابایت اضافه می‌کند، یا 1.4 گیگابایت بدون ابزارهای توسعه.</string>
+    <string name="language_servers_installed">سرورهای زبان نصب شده‌اند</string>
+    <string name="install_language_servers_button">نصب سرورهای زبان</string>
+    <string name="runtime_language_servers_start_failed">شروع نصب سرورهای زبان ممکن نشد</string>
+    <string name="setup_install_language_servers">نصب سرورهای زبان</string>
+    <string name="setup_install_language_servers_description">رفتن به تعریف و یافتن ارجاع‌ها در Python، JavaScript/TypeScript، Go، Rust، C/C++، Kotlin و Lua. حدود 0.5 گیگابایت بیشتر دانلود می‌شود.</string>
+    <string name="setup_language_servers_install_failed">سرورهای زبان نصب نشدند. محیط اجرا بدون آن‌ها آماده است؛ دوباره از تنظیمات → runtime(محیط اجرا) محلی تلاش کنید.</string>
+    <string name="language_servers_install_prompt_title">ابتدا سرورهای زبان نصب شوند؟</string>
+    <string name="language_servers_install_prompt_body">هنوز هیچ سرور زبانی نصب نشده است. آن‌ها را از runtime(محیط اجرا) محلی (حدود 0.5 گیگابایت) دانلود کنید، سپس برگردید و این گزینه را روشن کنید.</string>
+    <string name="language_servers_install_prompt_action">رفتن به runtime(محیط اجرا) محلی</string>
     <string name="android_device_control_title">اجازه کنترل این دستگاه اندروید به عامل</string>
     <string name="android_device_control_subtitle">سرور MCP(پروتکل زمینه مدل) داخلی and-code-android را روشن می‌کند (اطلاعات دستگاه، کلیپ‌بورد، اجرای برنامه، خودکارسازی رابط کاربری از طریق Accessibility(دسترسی‌پذیری)، اعلان‌ها و ابزارهای توسعه ADB(پل اشکال‌زدایی) بی‌سیم). پیش‌فرض خاموش.</string>
     <string name="android_accessibility_service_label">کنترل رابط کاربری عامل AndCode</string>
@@ -1627,6 +1639,7 @@
     <string name="installer_error_github_cli_failed">نصب GitHub CLI ممکن نشد: %1$s</string>
     <string name="installer_error_glibc_loader_missing">بارگذار glibc دبیان وجود ندارد: %1$s</string>
     <string name="installer_error_tools_timeout">مهلت نصب ابزارهای توسعه به پایان رسید. %1$s</string>
+    <string name="installer_error_language_servers_timeout">مهلت نصب سرورهای زبان به پایان رسید. %1$s</string>
     <string name="installer_error_packages_failed">نصب بسته‌های زمان اجرا ممکن نشد. %1$s\n\nآخرین خطوط گزارش:\n%2$s</string>
     <string name="installer_error_environment_missing">محیط لینوکس نصب نیست</string>
     <string name="installer_error_antigravity_environment_missing">محیط لینوکس Antigravity نصب نیست</string>

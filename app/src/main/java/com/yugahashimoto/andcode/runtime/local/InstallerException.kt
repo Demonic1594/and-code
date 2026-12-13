@@ -111,6 +111,13 @@ internal object InstallerErrors {
                 logTail,
             )
 
+        fun languageServersTimedOut() =
+            failure(
+                R.string.installer_error_language_servers_timeout,
+                "Language server installation timed out. $PACKAGE_INSTALL_RETRY_HINT",
+                retryHint,
+            )
+
         fun missing() = failure(R.string.installer_error_environment_missing, "The Linux environment is not installed")
 
         fun antigravityMissing() =
