@@ -103,7 +103,8 @@ the emulator against the installed 0.155.1, where `config.toml` gained and lost 
 server is always used, so the screen offers removal rather than a connect toggle.
 
 AndCode's own `and-code-files` server (the shared file tools the other agents get from the installer;
-all read-only but `files_lint` and the test runner) and `and-code-watch` server (waiting for PR checks,
+read-only but for `files_lint`, the test runner and the editing tools; its search tools write and at
+once remove a small marker file at the project's top) and `and-code-watch` server (waiting for PR checks,
 merges and other events) are not written to `config.toml` either. `CodexSandboxLauncher` passes them to
 every `codex` process as `-c mcp_servers.and-code-files.*` and `-c mcp_servers.and-code-watch.*` overrides
 (`CodexMcp.BUILT_IN_OVERRIDES`), and the list command carries the same overrides so the screen shows
@@ -321,7 +322,10 @@ follows Codex's own `/side`:
    back, and a `config` override that registers only the read-only tools of the built-in
    `and-code-files` server (`mcp_servers.and-code-files.enabled_tools`,
    `CodexMcp.SIDE_QUESTION_FILES_TOOLS`): MCP tools run outside Codex's sandbox and the fork never
-   asks, so `files_lint`, which runs the project's own code, stays out (`codexSideForkParams`).
+   asks, so `files_lint`, which runs the project's own code, and the editing tools stay out
+   (`codexSideForkParams`). The search tools alone write a marker file at the project's top and remove
+   it again within milliseconds (about 1.5 seconds at most), to wait for the search index (see the privacy
+   notice).
 2. `turn/start` on the fork with the question, and the model, effort and tier the chat's last turn
    was sent with (none, so Codex's own defaults, when the chat has had no turn since AndCode
    started). Every notification whose `threadId` is the fork's goes to its `CodexSideAnswer`, never

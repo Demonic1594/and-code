@@ -117,7 +117,10 @@ any page you open would; AndCode does not relay them.
   which can do whatever the project's code does.
   In git projects of 5,000 files or more it also runs `tgrep`'s index server inside the runtime, which
   listens only on the device's own loopback address (`127.0.0.1`), keeps its index in the runtime's
-  cache folder and stops when the files server stops.
+  cache folder and stops when the files server stops. Before each indexed search it writes a small
+  hidden marker file (`.andcode-index-sync-…`) at the project's top, usually for a few tens of
+  milliseconds and for about 1.5 seconds at most, to check that the index has caught up with recent
+  edits, and removes it again.
   Its editing tools also write to the project the agent works in when the agent asks: they change,
   create, delete and rename files there, and never outside that project or in an agent's settings.
   At an agent's request its test runner also runs the project's own test command (for example
