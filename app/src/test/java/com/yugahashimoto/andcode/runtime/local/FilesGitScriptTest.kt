@@ -151,6 +151,19 @@ class FilesGitScriptTest {
     }
 
     @Test
+    fun `what is left of the budget goes back to the files that were cut, without going past it`() {
+        repeat(20) { i -> write("f${i.toString().padStart(2, '0')}.txt", *Array(12) { "o".repeat(60) }) }
+        commit("add")
+        repeat(20) { i -> write("f${i.toString().padStart(2, '0')}.txt", *Array(12) { "x".repeat(60) }) }
+
+        // Every file is cut and little is left over. Found by stepping the budget: at 1740 the second
+        // round took the reply 19 characters past it, and its closing line was cut off.
+        val tight = tool("files_git_diff", """{"max_chars": 1740}""")
+        assertTrue("${tight.length}", tight.length <= 1740 && !tight.contains("… cut at"))
+        assertTrue(tight, tight.contains("more line(s) of this file") && tight.contains("pass paths: ["))
+    }
+
+    @Test
     fun `paths narrow the folder given, and a diff prefix setting of the user changes nothing`() {
         write("app/src/A.kt", "fun a() = 1")
         write("other/B.kt", "fun b() = 1")

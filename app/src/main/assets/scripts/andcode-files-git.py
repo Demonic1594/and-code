@@ -62,7 +62,7 @@ NOTE_CHARS = 36
 # Characters of the "… [N more characters]" that ends a changed line shown from its start.
 MARK_CHARS = 30
 # Characters set aside for the closing "Shortened to fit max_chars; pass paths: [...]" line.
-CLOSING_CHARS = 110
+CLOSING_CHARS = 150
 HEADER_SNIFF_BYTES = 2048
 
 S = None  # set by register()
@@ -172,7 +172,7 @@ def _entry(top, base, item):
     folder that exists is literal, so a folder means everything under it; anything else is a glob for a
     file name, in any folder."""
     text = item
-    if base and not item.startswith(base):
+    if base and item != base.rstrip("/") and not item.startswith(base):
         text = base + (item if "/" in item else "**/" + item)
     elif not base and "/" not in item and not Path(top, item).exists():
         text = "**/" + item
@@ -339,36 +339,40 @@ def _shows_change(lines):
     return any(line[:1] in "+-" for line in lines)
 
 
-def _trim(lines, cap):
+def _trim(lines, cap, whole_first=True):
     """Whole hunks first, then lines of the last one, until [cap] characters; returns (lines, hidden count).
-    A changed line too long for what is left is shown from its start with how many characters are not.
-    A context line too long for it is left out, with a line saying so, so that it costs no more than
-    that line and the change after it still gets its share. The first line of all is kept as it is:
-    it is a hunk's header, and short."""
+    A changed line too long for what is left is shown from its start, with how many characters are not,
+    when at least the start fits; a context line too long for it is left out, with a line saying so, so
+    that it costs no more than that line and the change after it still gets its share. The first line is
+    a hunk's header and is kept as it is when [whole_first] is set, as it is where a file is first laid
+    out; a later round, that goes on with the lines a file kept back, must not keep a line that does
+    not fit."""
     out = []
     used = 0
     for i, line in enumerate(lines):
         cost = len(line) + 1
-        if cost > cap - used:
-            if line[:1] in "+-":
-                room = cap - used - MARK_CHARS
-                if room >= 20:
-                    out.append(line[:room] + f" … [{len(line) - room} more characters]")
-                    return out, len(lines) - i - 1
-            elif out:
-                if line[:1] != "@":
-                    note = f"  … [a line of {len(line) - 1} characters not shown]"
-                    if len(note) + 1 <= cap - used:
-                        out.append(note)
-                        used += len(note) + 1
-                        continue
-            elif line[:1] != "@":
-                # Not even the start of a first line fits: nothing of this file is shown.
-                return [], len(lines)
-            if out:
-                return out, len(lines) - i
-        out.append(line)
-        used += cost
+        if cost <= cap - used:
+            out.append(line)
+            used += cost
+            continue
+        if line[:1] in "+-":
+            room = cap - used - MARK_CHARS
+            if room >= 20:
+                out.append(line[:room] + f" … [{len(line) - room} more characters]")
+                return out, len(lines) - i - 1
+        elif whole_first and not out:
+            if line[:1] == "@":
+                out.append(line)
+                used += cost
+                continue
+        elif line[:1] != "@":
+            note = f"  … [a line of {len(line) - 1} characters not shown]"
+            if len(note) + 1 <= cap - used:
+                out.append(note)
+                used += len(note) + 1
+                continue
+        # Not the start of this line fits: what came before is what is shown, this line and the rest are not.
+        return out, len(lines) - i
     return out, 0
 
 
@@ -480,17 +484,22 @@ def tool_git_diff(args):
             kept = []
         parts[i] = [kept, hidden]
         left -= sum(len(line) + 1 for line in kept) + (NOTE_CHARS if kept and hidden else 0)
-    while left > NOTE_CHARS + MARK_CHARS:
+    # A second round: what is left of the budget goes to the files that were cut, as long as each of
+    # them can get the start of a changed line. A file that kept nothing and now shows something needs
+    # its "more line(s)" note too, which is taken out of what it is given.
+    while True:
         cut = [i for i, (_, hidden) in parts.items() if hidden]
-        if not cut:
+        extra = left // len(cut) if cut else 0
+        if extra < MARK_CHARS + 20:
             break
-        extra = left // len(cut)
         spent = 0
         for i in cut:
             kept, hidden = parts[i]
-            more, hidden = _trim(blocks[i][2][len(kept):], extra)
-            parts[i] = [kept + more, hidden]
-            spent += sum(len(line) + 1 for line in more)
+            more, further = _trim(blocks[i][2][len(kept):], extra - (0 if kept else NOTE_CHARS), whole_first=False)
+            if not _shows_change(kept + more):
+                continue
+            spent += sum(len(line) + 1 for line in more) + (NOTE_CHARS if more and not kept else 0)
+            parts[i] = [kept + more, further]
         if not spent:
             break
         left -= spent
