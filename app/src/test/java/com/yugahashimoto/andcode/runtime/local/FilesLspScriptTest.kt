@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -110,8 +111,8 @@ class FilesLspScriptTest {
                 ),
             ).lines()
 
-        assertEquals(GuestLanguageServers.PROGRAMS.sorted(), printed[0])
-        assertEquals(GuestLanguageServers.HOME_PROGRAM_DIRS.sorted(), printed[1])
+        assertEquals(GuestLanguageServers.PROGRAMS.sorted(), Json.decodeFromString<List<String>>(printed[0]))
+        assertEquals(GuestLanguageServers.HOME_PROGRAM_DIRS.sorted(), Json.decodeFromString<List<String>>(printed[1]))
     }
 
     @Test
@@ -248,6 +249,7 @@ class FilesLspScriptTest {
                     (
                         listOf(
                             "import importlib.util",
+                            "import json",
                             "spec = importlib.util.spec_from_file_location('m', r'''${script.absolutePath}''')",
                             "m = importlib.util.module_from_spec(spec)",
                             "spec.loader.exec_module(m)",
