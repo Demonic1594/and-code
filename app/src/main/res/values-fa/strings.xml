@@ -549,8 +549,8 @@
     <string name="remote_save_connection_button">ذخیره این اتصال</string>
 
     <!-- Redesign: settings V2 -->
-    <string name="section_assistant_settings">تنظیمات دستیار</string>
-    <string name="section_system_settings">تنظیمات سیستم</string>
+    <string name="section_agents_runtime_settings">عامل‌ها و زمان اجرا</string>
+    <string name="section_assistant_device_settings">دستیار و کنترل دستگاه‌ها</string>
     <string name="section_app_settings">تنظیمات برنامه</string>
     <string name="settings_home_assistant_row">دستیار دیجیتال</string>
     <string name="assistant_enabled_pill">روشن</string>
