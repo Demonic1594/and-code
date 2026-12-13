@@ -63,9 +63,23 @@ internal fun resolveChatProjectLabel(
     // would not say which project it is a copy of.
     val worktreeName = ChatWorktreePaths.nameOf(activePath)
     val normalized = WorkspaceFolders.normalize(ChatWorktreePaths.projectOrSelf(activePath))
-    val matched = workspaces.firstOrNull { WorkspaceFolders.normalize(it.path) == normalized }
-    val projectName = matched?.name?.takeIf { it.isNotBlank() } ?: WorkspaceFolders.displayName(normalized)
+    // The longest workspace containing the active folder owns it: a session moved into a
+    // `.worktree/<branch>` leaf of the repository is still that repository's chat.
+    val matched =
+        workspaces
+            .map { WorkspaceFolders.normalize(it.path) to it }
+            .filter { (path, _) -> normalized == path || WorkspaceFolders.prefixOwnsFolder(path, normalized) }
+            .maxByOrNull { it.first.length }
+            ?.second
+    val projectName =
+        matched?.name?.takeIf { it.isNotBlank() } ?: WorkspaceFolders.displayName(withoutWorktreeLeaf(normalized))
     return if (worktreeName != null) "$projectName/$worktreeName" else projectName
+}
+
+/** [path] without a trailing `.worktree/<branch>` leaf, which belongs to the repository it was cut from. */
+private fun withoutWorktreeLeaf(path: String): String {
+    val index = path.indexOf("/.worktree/")
+    return if (index > 0) path.substring(0, index) else path
 }
 
 /** Whether the open chat works in its own worktree, for the branch icon beside its project. */

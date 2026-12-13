@@ -35,6 +35,8 @@
     <string name="chat_suggest_tests">Escreva testes para o código que alterei</string>
     <string name="chat_suggest_review">Revise minhas alterações não confirmadas</string>
     <string name="processing">Processando…</string>
+    <string name="mcp_boolean_yes">Sim</string>
+    <string name="mcp_boolean_no">Não</string>
     <string name="permission_required">Aprovação necessária</string>
     <string name="permission_show_all">Mostrar tudo</string>
     <string name="permission_risk_read_only">Lê</string>
@@ -125,7 +127,7 @@
     <string name="voice">Voz</string>
     <string name="cd_expand_composer">Expandir mensagem</string>
     <string name="cd_collapse_composer">Recolher mensagem</string>
-    <string name="mic_permission_required">A permissão de microfone é necessária para recursos de voz</string>
+    <string name="mic_permission_required">A permissão de microfone (RECORD_AUDIO) é necessária para a entrada de voz</string>
     <string name="voice_response">Ler respostas em voz alta</string>
     <string name="continuous_conversation">Conversa contínua</string>
     <string name="auto_start_mic">Começar a ouvir novamente após cada resposta</string>
@@ -258,6 +260,15 @@
 
     <string name="todo_timeline_progress">%1$d de %2$d Todo concluído</string>
     <string name="todo_bar_dismiss">Fechar lista de Todo</string>
+    <string name="floating_todo_overlay_row">Sobreposição flutuante de tarefas</string>
+    <string name="floating_todo_overlay_row_description">Mantém a lista de tarefas do agente visível como um cartão flutuante sobre outros apps enquanto um chat está em execução, para que o progresso permaneça na tela quando o agente muda de app. Precisa da permissão para desenhar sobre outros apps.</string>
+    <string name="floating_todo_overlay_rationale_title">Permitir desenhar sobre outros apps?</string>
+    <string name="floating_todo_overlay_rationale_body">A sobreposição flutuante de tarefas permanece visível sobre outros apps enquanto um chat está em execução, para que você possa acompanhar a lista de tarefas do agente sem ficar no AndCode. O AndCode apenas desenha o cartão; ele não coleta nada enquanto está visível. O Android pedirá que você conceda isso nas configurações do sistema.</string>
+    <string name="floating_todo_overlay_rationale_action">Abrir configurações de permissão</string>
+    <string name="floating_todo_overlay_permission_row">Desenhar sobre outros apps</string>
+    <string name="floating_todo_overlay_permission_not_granted">Não concedido</string>
+    <string name="floating_todo_overlay_expand">Expandir lista de tarefas</string>
+    <string name="floating_todo_overlay_collapse">Recolher lista de tarefas</string>
 
     <string name="tab_files">Arquivos</string>
     <string name="tab_search">Pesquisar</string>
@@ -404,7 +415,11 @@
     <string name="tts_error">Erro de fala</string>
     <string name="speech_error_audio">Erro de áudio</string>
     <string name="speech_error_client">Erro do cliente</string>
-    <string name="speech_error_permissions">Permissão ausente</string>
+    <string name="speech_error_permissions">A permissão de microfone (RECORD_AUDIO) está ausente</string>
+    <string name="speech_error_permissions_recognizer_rejected">A permissão de microfone está concedida ao AndCode, mas o serviço de reconhecimento de voz (%1$s) recusou a entrada de voz. Permita o acesso ao microfone para esse serviço ou escolha outro serviço de entrada de voz nas configurações do Android.</string>
+    <string name="speech_error_permissions_self_recognizer">O AndCode é o serviço de reconhecimento de voz padrão do Android, então a entrada de voz seria tratada pelo próprio AndCode, que não tem um mecanismo de reconhecimento de voz. Escolha outro serviço de entrada de voz nas configurações do Android.</string>
+    <string name="speech_error_permission_permanently_denied">A permissão de microfone (RECORD_AUDIO) foi negada permanentemente. Permita-a nas configurações do Android para usar a entrada de voz.</string>
+    <string name="speech_error_open_recognizer_settings">Abrir configurações do microfone</string>
     <string name="speech_error_network">Erro de rede</string>
     <string name="speech_error_network_timeout">Tempo limite de rede</string>
     <string name="speech_error_no_match">Não foi possível reconhecer a fala</string>
@@ -443,6 +458,7 @@
     <string name="cd_search_projects">Pesquisar projetos</string>
     <string name="drawer_project_search_hint">Pesquisar projetos</string>
     <string name="drawer_search_more">Mostrando os primeiros %1$d chats. Continue digitando para refinar.</string>
+    <string name="drawer_show_older_chats">Mostrar chats mais antigos (%1$d)</string>
     <string name="drawer_pin_session">Fixar</string>
     <string name="drawer_unpin_session">Desafixar</string>
     <string name="drawer_chat_deleted">Chat excluído</string>
@@ -641,6 +657,9 @@
     <string name="tool_call_overview">Visão geral</string>
     <string name="tool_call_detailed">Detalhado</string>
     <string name="auto_expand_reasoning_row">Expandir raciocínio automaticamente</string>
+    <string name="send_behavior_auto">Automático (orientar se possível)</string>
+    <string name="send_behavior_steer">Orientar</string>
+    <string name="steer_unconfirmed">Entrega não confirmada · %1$s</string>
     <string name="send_behavior_row">Comportamento de envio</string>
     <string name="send_behavior_interrupt">Interromper</string>
     <string name="send_behavior_queue">Fila</string>
@@ -2365,4 +2384,19 @@
     <string name="agent_chat_max_hops_value">Até %1$d</string>
     <string name="agent_chat_max_hops_dialog_title">Mensagens entre agentes</string>
     <string name="agent_chat_max_hops_dialog_text">Quantas mensagens os agentes que respondem um ao outro podem trocar antes de o AndCode recusar a próxima. Escrever em qualquer um dos dois chats reinicia a contagem.</string>
+
+    <string name="codex_hooks_title">Hooks do Codex</string>
+    <string name="codex_hooks_review_hint">Execute %1$s no terminal deste projeto e use %2$s para revisar os hooks ou alterar a confiança.</string>
+    <string name="codex_hooks_unavailable">Este runtime do Codex não oferece suporte à listagem de hooks.</string>
+    <string name="codex_hooks_load_failed">Não foi possível carregar os hooks do Codex. Tente atualizar.</string>
+    <string name="codex_hooks_empty">Este projeto não tem hooks.</string>
+    <string name="codex_hooks_source">Origem (%1$s): %2$s</string>
+    <string name="codex_hooks_timeout">Tempo limite: %1$d s</string>
+    <string name="codex_hooks_async">Assíncrono</string>
+    <string name="codex_hooks_trust">Confiança: %1$s</string>
+    <string name="codex_hooks_trusted">Confiável</string>
+    <string name="codex_hooks_untrusted">Não confiável</string>
+    <string name="codex_hooks_modified">Alterado</string>
+    <string name="codex_hooks_managed">Gerenciado</string>
+    <string name="error_question_failed">A pergunta falhou</string>
 </resources>

@@ -392,9 +392,12 @@ class AntigravityTarget(internal val runtime: AntigravityRuntime) : RuntimeTarge
 
     override suspend fun listWorkspaces(): List<WorkspaceRef> =
         // A chat in its own worktree counts as its project's, not as one more project.
-        runtime.workspacePaths().map(ChatWorktreePaths::projectOrSelf).map {
-            WorkspaceRef(it, it.substringAfterLast('/').ifBlank { it }, it)
-        }.distinctBy { it.id }
+        runtime.workspacePaths()
+            .filterNot(::isSystemWorkspacePath)
+            .map(ChatWorktreePaths::projectOrSelf)
+            .map {
+                WorkspaceRef(it, it.substringAfterLast('/').ifBlank { it }, it)
+            }.distinctBy { it.id }
 
     private companion object {
         const val WORKSPACE_ROOT = "/workspace"

@@ -64,7 +64,7 @@ class SecureSettingsRepository(context: Context) :
 
     @Synchronized
     override fun saveConnectedPort(port: Int) {
-        preferences.edit().putInt(KEY_ADB_CONNECTION_PORT, port).apply()
+        preferences.edit().remove(KEY_ADB_MANUAL_DISCONNECT).putInt(KEY_ADB_CONNECTION_PORT, port).apply()
     }
 
     @Synchronized
@@ -76,8 +76,16 @@ class SecureSettingsRepository(context: Context) :
         }
 
     @Synchronized
-    override fun clearConnectedPort() {
-        preferences.edit().remove(KEY_ADB_CONNECTION_PORT).apply()
+    override fun manuallyDisconnectedPort(): Int? = preferences.getInt(KEY_ADB_MANUAL_DISCONNECT, 0).takeIf { it > 0 }
+
+    @Synchronized
+    override fun resumeObservation() {
+        preferences.edit().remove(KEY_ADB_MANUAL_DISCONNECT).apply()
+    }
+
+    @Synchronized
+    override fun markDisconnected(port: Int) {
+        preferences.edit().remove(KEY_ADB_CONNECTION_PORT).putInt(KEY_ADB_MANUAL_DISCONNECT, port).apply()
     }
 
     var ttsEnabled: Boolean
@@ -487,7 +495,7 @@ class SecureSettingsRepository(context: Context) :
         set(value) = preferences.edit().putString(KEY_THINKING_LEVELS_BY_MODEL, value).apply()
 
     var sendBehavior: String
-        get() = preferences.getString(KEY_SEND_BEHAVIOR, "interrupt") ?: "interrupt"
+        get() = preferences.getString(KEY_SEND_BEHAVIOR, "auto") ?: "auto"
         set(value) = preferences.edit().putString(KEY_SEND_BEHAVIOR, value).apply()
 
     var enterToSend: Boolean
@@ -689,6 +697,15 @@ class SecureSettingsRepository(context: Context) :
         get() = preferences.getBoolean(KEY_CLAUDE_IMPORT_TERMINAL_SESSIONS, false)
         set(value) = preferences.edit().putBoolean(KEY_CLAUDE_IMPORT_TERMINAL_SESSIONS, value).apply()
 
+    /**
+     * Shows the running chat's task list as a floating card over other apps. Opt-in (default OFF):
+     * it needs the draw-over-other-apps system permission on top of this toggle, which is only
+     * requested once the user turns this on.
+     */
+    var floatingTodoOverlayEnabled: Boolean
+        get() = preferences.getBoolean(KEY_FLOATING_TODO_OVERLAY, false)
+        set(value) = preferences.edit().putBoolean(KEY_FLOATING_TODO_OVERLAY, value).apply()
+
     companion object {
         /**
          * Reads the saved app language before the Application exists, so it opens the file itself.
@@ -716,6 +733,7 @@ class SecureSettingsRepository(context: Context) :
         private const val PREFS_NAME = "opencode_android_secure_settings"
         private const val KEY_CONNECTIONS = "connections"
         private const val KEY_SELECTED_CONNECTION = "selected_connection"
+        private const val KEY_ADB_MANUAL_DISCONNECT = "adb_manually_disconnected_port"
         private const val KEY_ADB_CONNECTION_PORT = "adb_connection_port"
         private const val KEY_TTS_ENABLED = "tts_enabled"
         private const val KEY_TTS_PROVIDER = "tts_provider"
@@ -817,5 +835,6 @@ class SecureSettingsRepository(context: Context) :
         private const val KEY_AUTO_ARCHIVE_MAX_SESSIONS_ENABLED = "auto_archive_max_sessions_enabled"
         private const val KEY_AUTO_ARCHIVE_MAX_SESSIONS = "auto_archive_max_sessions"
         private const val KEY_CLAUDE_IMPORT_TERMINAL_SESSIONS = "claude_import_terminal_sessions"
+        private const val KEY_FLOATING_TODO_OVERLAY = "floating_todo_overlay"
     }
 }

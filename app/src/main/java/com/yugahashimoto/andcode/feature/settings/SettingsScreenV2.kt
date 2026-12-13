@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Numbers
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -98,6 +99,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.feature.agentchat.AgentChatLimits
 import com.yugahashimoto.andcode.feature.androidcontrol.rememberAndroidControlStatus
+import com.yugahashimoto.andcode.feature.chat.SendBehavior
 import com.yugahashimoto.andcode.ui.lock.DeviceUnlock
 import com.yugahashimoto.andcode.ui.theme.AndCodeTheme
 import com.yugahashimoto.andcode.ui.theme.AppShapes
@@ -156,7 +158,7 @@ fun SettingsScreenV2(
     onToolCallDetailLevelChange: (String) -> Unit = {},
     autoExpandReasoning: Boolean = false,
     onAutoExpandReasoningChange: (Boolean) -> Unit = {},
-    sendBehavior: String = "interrupt",
+    sendBehavior: String = "auto",
     onSendBehaviorChange: (String) -> Unit = {},
     enterToSend: Boolean = false,
     onEnterToSendChange: (Boolean) -> Unit = {},
@@ -171,6 +173,10 @@ fun SettingsScreenV2(
     onOpenArchive: () -> Unit = {},
     onOpenStorage: () -> Unit = {},
     onOpenProcesses: () -> Unit = {},
+    floatingTodoOverlayEnabled: Boolean = false,
+    onToggleFloatingTodoOverlay: (Boolean) -> Unit = {},
+    floatingTodoOverlayPermissionGranted: Boolean = true,
+    onOpenFloatingTodoOverlayPermission: () -> Unit = {},
     onOpenAgentInstructions: () -> Unit = {},
     onOpenProjectActions: () -> Unit = {},
     autoArchiveStaleEnabled: Boolean = false,
@@ -318,16 +324,11 @@ fun SettingsScreenV2(
                 SettingsRow(
                     icon = Icons.AutoMirrored.Filled.Send,
                     title = stringResource(R.string.send_behavior_row),
-                    value =
-                        if (sendBehavior == "interrupt") {
-                            stringResource(R.string.send_behavior_interrupt)
-                        } else {
-                            stringResource(R.string.send_behavior_queue)
-                        },
+                    value = stringResource(SendBehavior.entries.find { it.key == sendBehavior }?.label ?: R.string.send_behavior_auto),
                     onClick = {
-                        onSendBehaviorChange(
-                            if (sendBehavior == "interrupt") "queue" else "interrupt",
-                        )
+                        val modes = SendBehavior.entries
+                        val next = modes.indexOfFirst { it.key == sendBehavior } + 1
+                        onSendBehaviorChange(modes.getOrNull(next)?.key ?: "auto")
                     },
                 )
                 SettingsDivider()
@@ -337,6 +338,28 @@ fun SettingsScreenV2(
                     checked = enterToSend,
                     onCheckedChange = onEnterToSendChange,
                 )
+                SettingsDivider()
+                SettingsToggleRow(
+                    icon = Icons.Default.PictureInPictureAlt,
+                    title = stringResource(R.string.floating_todo_overlay_row),
+                    subtitle = stringResource(R.string.floating_todo_overlay_row_description),
+                    checked = floatingTodoOverlayEnabled,
+                    onCheckedChange = onToggleFloatingTodoOverlay,
+                )
+                if (floatingTodoOverlayEnabled && !floatingTodoOverlayPermissionGranted) {
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Default.PictureInPictureAlt,
+                        title = stringResource(R.string.floating_todo_overlay_permission_row),
+                        trailing = {
+                            StatusPill(
+                                text = stringResource(R.string.floating_todo_overlay_permission_not_granted),
+                                active = false,
+                            )
+                        },
+                        onClick = onOpenFloatingTodoOverlayPermission,
+                    )
+                }
                 SettingsDivider()
                 SettingsRow(
                     icon = Icons.Default.Bookmarks,
@@ -465,44 +488,46 @@ fun SettingsScreenV2(
                 )
                 if (androidDeviceControlEnabled) {
                     val androidControlStatus = rememberAndroidControlStatus()
-                    SettingsDivider()
-                    SettingsRow(
-                        icon = Icons.Default.Build,
-                        title = stringResource(R.string.android_accessibility_settings_row),
-                        trailing = {
-                            StatusPill(
-                                text =
-                                    stringResource(
-                                        if (androidControlStatus.accessibilityGranted) {
-                                            R.string.android_control_status_granted
-                                        } else {
-                                            R.string.android_control_status_not_granted
-                                        },
-                                    ),
-                                active = androidControlStatus.accessibilityGranted,
-                            )
-                        },
-                        onClick = onOpenAndroidAccessibilitySettings,
-                    )
-                    SettingsDivider()
-                    SettingsRow(
-                        icon = Icons.Default.Notifications,
-                        title = stringResource(R.string.android_notification_access_settings_row),
-                        trailing = {
-                            StatusPill(
-                                text =
-                                    stringResource(
-                                        if (androidControlStatus.notificationAccessGranted) {
-                                            R.string.android_control_status_granted
-                                        } else {
-                                            R.string.android_control_status_not_granted
-                                        },
-                                    ),
-                                active = androidControlStatus.notificationAccessGranted,
-                            )
-                        },
-                        onClick = onOpenAndroidNotificationAccessSettings,
-                    )
+                    if (!com.yugahashimoto.andcode.BuildConfig.IS_PLAY_DISTRIBUTION) {
+                        SettingsDivider()
+                        SettingsRow(
+                            icon = Icons.Default.Build,
+                            title = stringResource(R.string.android_accessibility_settings_row),
+                            trailing = {
+                                StatusPill(
+                                    text =
+                                        stringResource(
+                                            if (androidControlStatus.accessibilityGranted) {
+                                                R.string.android_control_status_granted
+                                            } else {
+                                                R.string.android_control_status_not_granted
+                                            },
+                                        ),
+                                    active = androidControlStatus.accessibilityGranted,
+                                )
+                            },
+                            onClick = onOpenAndroidAccessibilitySettings,
+                        )
+                        SettingsDivider()
+                        SettingsRow(
+                            icon = Icons.Default.Notifications,
+                            title = stringResource(R.string.android_notification_access_settings_row),
+                            trailing = {
+                                StatusPill(
+                                    text =
+                                        stringResource(
+                                            if (androidControlStatus.notificationAccessGranted) {
+                                                R.string.android_control_status_granted
+                                            } else {
+                                                R.string.android_control_status_not_granted
+                                            },
+                                        ),
+                                    active = androidControlStatus.notificationAccessGranted,
+                                )
+                            },
+                            onClick = onOpenAndroidNotificationAccessSettings,
+                        )
+                    }
                     SettingsDivider()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         SettingsRow(

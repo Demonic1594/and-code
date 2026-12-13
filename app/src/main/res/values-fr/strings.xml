@@ -35,6 +35,8 @@
     <string name="chat_suggest_tests">Écris des tests pour le code que j\'ai modifié</string>
     <string name="chat_suggest_review">Relis mes modifications non validées</string>
     <string name="processing">Traitement…</string>
+    <string name="mcp_boolean_yes">Oui</string>
+    <string name="mcp_boolean_no">Non</string>
     <string name="permission_required">Approbation requise</string>
     <string name="permission_show_all">Tout afficher</string>
     <string name="permission_risk_read_only">Lecture</string>
@@ -125,7 +127,7 @@
     <string name="voice">Voix</string>
     <string name="cd_expand_composer">Agrandir le message</string>
     <string name="cd_collapse_composer">Réduire le message</string>
-    <string name="mic_permission_required">L\'autorisation du microphone est requise pour les fonctionnalités vocales</string>
+    <string name="mic_permission_required">L\'autorisation du microphone (RECORD_AUDIO) est requise pour la saisie vocale</string>
     <string name="voice_response">Lire les réponses à voix haute</string>
     <string name="continuous_conversation">Conversation continue</string>
     <string name="auto_start_mic">Recommencer l\'écoute après chaque réponse</string>
@@ -258,6 +260,15 @@
 
     <string name="todo_timeline_progress">%1$d sur %2$d Todo terminé</string>
     <string name="todo_bar_dismiss">Fermer la liste Todo</string>
+    <string name="floating_todo_overlay_row">Superposition flottante des tâches</string>
+    <string name="floating_todo_overlay_row_description">Garde la liste des tâches de l\'agent visible sous forme de carte flottante au-dessus des autres applications pendant l\'exécution d\'un chat, afin que la progression reste à l\'écran lorsque l\'agent change d\'application. Nécessite l\'autorisation d\'affichage par-dessus les autres applications.</string>
+    <string name="floating_todo_overlay_rationale_title">Autoriser l\'affichage par-dessus les autres applications ?</string>
+    <string name="floating_todo_overlay_rationale_body">La superposition flottante des tâches reste visible au-dessus des autres applications pendant l\'exécution d\'un chat, vous pouvez ainsi suivre la liste des tâches de l\'agent sans rester dans AndCode. AndCode dessine uniquement la carte et ne collecte rien tant qu\'elle est affichée. Android vous demandera d\'accorder cette autorisation dans les paramètres système.</string>
+    <string name="floating_todo_overlay_rationale_action">Ouvrir les paramètres d\'autorisation</string>
+    <string name="floating_todo_overlay_permission_row">Affichage par-dessus les autres applications</string>
+    <string name="floating_todo_overlay_permission_not_granted">Non accordée</string>
+    <string name="floating_todo_overlay_expand">Développer la liste des tâches</string>
+    <string name="floating_todo_overlay_collapse">Réduire la liste des tâches</string>
 
     <string name="tab_files">Fichiers</string>
     <string name="tab_search">Rechercher</string>
@@ -404,7 +415,11 @@
     <string name="tts_error">Erreur de synthèse vocale</string>
     <string name="speech_error_audio">Erreur audio</string>
     <string name="speech_error_client">Erreur client</string>
-    <string name="speech_error_permissions">Autorisation manquante</string>
+    <string name="speech_error_permissions">L\'autorisation du microphone (RECORD_AUDIO) est manquante</string>
+    <string name="speech_error_permissions_recognizer_rejected">L\'autorisation du microphone est accordée à AndCode, mais le service de reconnaissance vocale (%1$s) a refusé la saisie vocale. Autorisez l\'accès au microphone pour ce service, ou choisissez un autre service de saisie vocale dans les paramètres Android.</string>
+    <string name="speech_error_permissions_self_recognizer">AndCode est le service de reconnaissance vocale par défaut d\'Android, donc la saisie vocale serait gérée par AndCode lui-même, qui n\'a pas de moteur de reconnaissance vocale. Choisissez un autre service de saisie vocale dans les paramètres Android.</string>
+    <string name="speech_error_permission_permanently_denied">L\'autorisation du microphone (RECORD_AUDIO) a été refusée définitivement. Autorisez-la dans les paramètres Android pour utiliser la saisie vocale.</string>
+    <string name="speech_error_open_recognizer_settings">Ouvrir les paramètres du microphone</string>
     <string name="speech_error_network">Erreur réseau</string>
     <string name="speech_error_network_timeout">Délai réseau dépassé</string>
     <string name="speech_error_no_match">Impossible de reconnaître la voix</string>
@@ -443,6 +458,7 @@
     <string name="cd_search_projects">Rechercher des projets</string>
     <string name="drawer_project_search_hint">Rechercher des projets</string>
     <string name="drawer_search_more">Affichage des %1$d premières discussions. Continuez à taper pour affiner.</string>
+    <string name="drawer_show_older_chats">Afficher les discussions plus anciennes (%1$d)</string>
     <string name="drawer_pin_session">Épingler</string>
     <string name="drawer_unpin_session">Désépingler</string>
     <string name="drawer_chat_deleted">Discussion supprimée</string>
@@ -641,6 +657,9 @@
     <string name="tool_call_overview">Aperçu</string>
     <string name="tool_call_detailed">Détaillé</string>
     <string name="auto_expand_reasoning_row">Développer automatiquement le raisonnement</string>
+    <string name="send_behavior_auto">Auto (guider si possible)</string>
+    <string name="send_behavior_steer">Guider</string>
+    <string name="steer_unconfirmed">Envoi non confirmé · %1$s</string>
     <string name="send_behavior_row">Comportement d\'envoi</string>
     <string name="send_behavior_interrupt">Interrompre</string>
     <string name="send_behavior_queue">File d\'attente</string>
@@ -2365,4 +2384,19 @@
     <string name="agent_chat_max_hops_value">Jusqu’à %1$d</string>
     <string name="agent_chat_max_hops_dialog_title">Messages entre agents</string>
     <string name="agent_chat_max_hops_dialog_text">Combien de messages les agents qui se répondent peuvent s’échanger avant qu’AndCode refuse le suivant. Écrire dans l’un des deux chats remet le compte à zéro.</string>
+
+    <string name="codex_hooks_title">Hooks de Codex</string>
+    <string name="codex_hooks_review_hint">Exécutez %1$s dans le terminal de ce projet et utilisez %2$s pour examiner les hooks ou modifier leur état de confiance.</string>
+    <string name="codex_hooks_unavailable">Cet environnement Codex ne permet pas de lister les hooks.</string>
+    <string name="codex_hooks_load_failed">Impossible de charger les hooks de Codex. Essayez d’actualiser.</string>
+    <string name="codex_hooks_empty">Ce projet n’a aucun hook.</string>
+    <string name="codex_hooks_source">Source (%1$s) : %2$s</string>
+    <string name="codex_hooks_timeout">Délai maximal : %1$d s</string>
+    <string name="codex_hooks_async">Asynchrone</string>
+    <string name="codex_hooks_trust">Confiance : %1$s</string>
+    <string name="codex_hooks_trusted">Approuvé</string>
+    <string name="codex_hooks_untrusted">Non approuvé</string>
+    <string name="codex_hooks_modified">Modifié</string>
+    <string name="codex_hooks_managed">Géré</string>
+    <string name="error_question_failed">La question a échoué</string>
 </resources>

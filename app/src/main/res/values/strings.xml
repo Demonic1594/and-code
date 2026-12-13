@@ -35,6 +35,8 @@
     <string name="chat_suggest_tests">Write tests for the code I changed</string>
     <string name="chat_suggest_review">Review my uncommitted changes</string>
     <string name="processing">Processing…</string>
+    <string name="mcp_boolean_yes">Yes</string>
+    <string name="mcp_boolean_no">No</string>
     <string name="permission_required">Approval required</string>
     <string name="permission_show_all">Show all of it</string>
     <string name="permission_risk_read_only">Reads</string>
@@ -119,7 +121,7 @@
     <string name="voice">Voice</string>
     <string name="cd_expand_composer">Expand message</string>
     <string name="cd_collapse_composer">Collapse message</string>
-    <string name="mic_permission_required">Microphone permission is required for voice features</string>
+    <string name="mic_permission_required">Microphone permission (RECORD_AUDIO) is required for voice input</string>
     <string name="voice_response">Read responses aloud</string>
     <string name="continuous_conversation">Continuous conversation</string>
     <string name="auto_start_mic">Start listening again after each response</string>
@@ -236,6 +238,15 @@
 
     <string name="todo_timeline_progress">%1$d of %2$d Todo completed</string>
     <string name="todo_bar_dismiss">Dismiss todo list</string>
+    <string name="floating_todo_overlay_row">Floating todo overlay</string>
+    <string name="floating_todo_overlay_row_description">Keeps the agent\'s task list visible as a floating card over other apps while a chat runs, so progress stays on screen when the agent switches apps. Needs the draw-over-other-apps permission.</string>
+    <string name="floating_todo_overlay_rationale_title">Allow drawing over other apps?</string>
+    <string name="floating_todo_overlay_rationale_body">The floating todo overlay stays visible over other apps while a chat is running, so you can follow the agent\'s task list without staying in AndCode. AndCode only draws the card; it collects nothing while it is up. Android asks you to grant this in system settings.</string>
+    <string name="floating_todo_overlay_rationale_action">Open permission settings</string>
+    <string name="floating_todo_overlay_permission_row">Draw over other apps</string>
+    <string name="floating_todo_overlay_permission_not_granted">Not granted</string>
+    <string name="floating_todo_overlay_expand">Expand todo list</string>
+    <string name="floating_todo_overlay_collapse">Collapse todo list</string>
 
     <string name="tab_files">Files</string>
     <string name="tab_search">Search</string>
@@ -382,7 +393,11 @@
     <string name="tts_error">Speech error</string>
     <string name="speech_error_audio">Audio error</string>
     <string name="speech_error_client">Client error</string>
-    <string name="speech_error_permissions">Missing permission</string>
+    <string name="speech_error_permissions">Microphone permission (RECORD_AUDIO) is missing</string>
+    <string name="speech_error_permissions_recognizer_rejected">Microphone permission is granted for AndCode, but the speech recognition service (%1$s) refused voice input. Allow microphone access for that service, or choose a different voice input service in Android Settings.</string>
+    <string name="speech_error_permissions_self_recognizer">AndCode is Android\'s default voice recognition service, so voice input would be handled by AndCode itself, which has no speech recognition engine. Choose a different voice input service in Android Settings.</string>
+    <string name="speech_error_permission_permanently_denied">Microphone permission (RECORD_AUDIO) has been permanently denied. Allow it in Android Settings to use voice input.</string>
+    <string name="speech_error_open_recognizer_settings">Open microphone settings</string>
     <string name="speech_error_network">Network error</string>
     <string name="speech_error_network_timeout">Network timeout</string>
     <string name="speech_error_no_match">Could not recognize speech</string>
@@ -422,6 +437,7 @@
     <string name="cd_search_projects">Search projects</string>
     <string name="drawer_project_search_hint">Search projects</string>
     <string name="drawer_search_more">Showing the first %1$d chats. Keep typing to narrow it down.</string>
+    <string name="drawer_show_older_chats">Show older chats (%1$d)</string>
     <string name="drawer_pin_session">Pin</string>
     <string name="drawer_unpin_session">Unpin</string>
     <string name="drawer_chat_deleted">Chat deleted</string>
@@ -636,6 +652,9 @@
     <string name="tool_call_overview">Overview</string>
     <string name="tool_call_detailed">Detailed</string>
     <string name="auto_expand_reasoning_row">Auto-expand reasoning</string>
+    <string name="send_behavior_auto">Auto (steer when supported)</string>
+    <string name="send_behavior_steer">Steer</string>
+    <string name="steer_unconfirmed">Delivery unconfirmed · %1$s</string>
     <string name="send_behavior_row">Send behavior</string>
     <string name="send_behavior_interrupt">Interrupt</string>
     <string name="send_behavior_queue">Queue</string>
@@ -2375,4 +2394,19 @@
     <string name="agent_chat_max_hops_value">Up to %1$d</string>
     <string name="agent_chat_max_hops_dialog_title">Messages between agents</string>
     <string name="agent_chat_max_hops_dialog_text">How many messages may pass back and forth between agents answering each other in one exchange, before AndCode refuses the next one. Typing in either chat starts the count over.</string>
+
+    <string name="codex_hooks_title">Codex hooks</string>
+    <string name="codex_hooks_review_hint">Run %1$s in this project’s terminal and use %2$s to review hooks or change trust.</string>
+    <string name="codex_hooks_unavailable">This Codex runtime does not support listing hooks.</string>
+    <string name="codex_hooks_load_failed">Could not load Codex hooks. Try refreshing.</string>
+    <string name="codex_hooks_empty">There are no hooks for this project.</string>
+    <string name="codex_hooks_source">Source (%1$s): %2$s</string>
+    <string name="codex_hooks_timeout">Timeout: %1$d s</string>
+    <string name="codex_hooks_async">Asynchronous</string>
+    <string name="codex_hooks_trust">Trust: %1$s</string>
+    <string name="codex_hooks_trusted">Trusted</string>
+    <string name="codex_hooks_untrusted">Untrusted</string>
+    <string name="codex_hooks_modified">Modified</string>
+    <string name="codex_hooks_managed">Managed</string>
+    <string name="error_question_failed">The question failed</string>
 </resources>

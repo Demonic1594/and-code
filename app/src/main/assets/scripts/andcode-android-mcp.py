@@ -105,7 +105,9 @@ TOOL_TABLE = {
         "launchApp",
         _tool(
             "android_launch_app",
-            "Launch an installed Android app by its package name (use android_list_apps to discover package names).",
+            "Launch an installed Android app by its package name (use android_list_apps to discover package names)."
+            " When background mode is on, this acts on the agent's invisible display: the app opens there, and if it is already "
+            "open in the background it moves to the agent display. An app that is open on the user's screen is refused.",
             {
                 "packageName": {"type": "string", "description": "Android application package name, e.g. com.android.settings."},
             },
@@ -116,7 +118,8 @@ TOOL_TABLE = {
         "openUrl",
         _tool(
             "android_open_url",
-            "Open an http(s) URL on the Android device via ACTION_VIEW.",
+            "Open an http(s) URL on the Android device via ACTION_VIEW."
+            " When background mode is on, this acts on the agent's invisible display.",
             {
                 "url": {"type": "string", "description": "URL to open (http:// or https://)."},
             },
@@ -152,7 +155,8 @@ TOOL_TABLE = {
         _tool(
             "android_ui_snapshot",
             "Capture a compact structured UI hierarchy snapshot of the active screen via Accessibility Service. "
-            "Password fields are redacted and password managers/lock screens are blocked.",
+            "Password fields are redacted and password managers/lock screens are blocked."
+            " When background mode is on, this acts on the agent's invisible display.",
             {
                 "maxNodes": {"type": "integer", "description": "Max UI elements to include (default 120, max 300)."},
             },
@@ -166,7 +170,8 @@ TOOL_TABLE = {
             "Act on the screen via Accessibility Service. tap: an element by x, y or by text / contentDescription / "
             "resourceId. swipe: startX, startY to endX, endY. type: set text on the focused field (or the one matching "
             "resourceId / targetText); refuses password fields. back, home, recents, notifications, quick_settings: "
-            "global navigation. Use android_ui_snapshot first to find elements.",
+            "global navigation. Use android_ui_snapshot first to find elements."
+            " When background mode is on, this acts on the agent's invisible display. Only back works there (there is no home screen).",
             {
                 "action": {
                     "type": "string",

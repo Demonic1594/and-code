@@ -18,6 +18,7 @@ import com.yugahashimoto.andcode.feature.git.GitViewModel
 import com.yugahashimoto.andcode.feature.workspace.AndroidCodeViewerMessages
 import com.yugahashimoto.andcode.feature.workspace.CodeViewerScreen
 import com.yugahashimoto.andcode.feature.workspace.CodeViewerViewModel
+import com.yugahashimoto.andcode.feature.workspace.CodexHooksScreen
 import com.yugahashimoto.andcode.feature.workspace.ExplorerFileActions
 import com.yugahashimoto.andcode.feature.workspace.GitActions
 import com.yugahashimoto.andcode.feature.workspace.LocalRuntimeManagementScreen
@@ -35,6 +36,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
 import com.yugahashimoto.andcode.runtime.local.ClaudeCommitMessageWriter
+import com.yugahashimoto.andcode.runtime.local.CodexTarget
 import com.yugahashimoto.andcode.ui.ViewModelFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -121,6 +123,7 @@ fun NavGraphBuilder.workspaceNavGraph(
                             adbPairAction = app.adbConnectionManager::pair,
                             adbConnectAction = app.adbConnectionManager::connect,
                             adbDisconnectAction = app.adbConnectionManager::disconnect,
+                            adbRefreshConnection = app.adbConnectionManager::refreshExistingConnection,
                             adbStartDiscovery = app.adbConnectionManager::startDiscovery,
                         )
                     },
@@ -195,6 +198,12 @@ fun NavGraphBuilder.workspaceNavGraph(
                 onRefreshChanges = explorerViewModel::refreshChanges,
                 onOpenTerminal = { navController.navigate(terminalRoute(workspace.path)) },
                 onOpenSourceControl = { navController.navigate(ROUTE_GIT) },
+                onOpenCodexHooks =
+                    if (runtime is CodexTarget) {
+                        { navController.navigate(CodexHooksRoute.forDirectory(workspace.path)) }
+                    } else {
+                        null
+                    },
                 onOpenChange = { change ->
                     if (change.isOpenable()) {
                         navController.navigate(codeViewerRoute(runtime.id, workspace.path, change.displayPath))
@@ -269,6 +278,18 @@ fun NavGraphBuilder.workspaceNavGraph(
                         onLoadMoreCommits = gitViewModel::loadMoreCommits,
                         onConsumeResult = gitViewModel::consumeResult,
                     ),
+            )
+        }
+    }
+
+    composable(CodexHooksRoute.PATTERN) { backStack ->
+        val directory = backStack.arguments?.getString(CodexHooksRoute.DIRECTORY)?.let(::decodeRouteArg)
+        if (directory != null) {
+            CodexHooksScreen(
+                directory = directory,
+                loadHooks = app.codexRuntime::listHooks,
+                onBack = { navController.popBackStack() },
+                onOpenTerminal = { navController.navigate(terminalRoute(directory)) },
             )
         }
     }
