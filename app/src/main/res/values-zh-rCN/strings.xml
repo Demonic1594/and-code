@@ -574,8 +574,7 @@
     <string name="remote_test_connection_button">测试连接</string>
     <string name="remote_save_connection_button">保存此连接</string>
 
-    <string name="section_agents_runtime_settings">代理与运行时</string>
-
+    <string name="section_agents_runtime_settings">智能体与运行时</string>
     <string name="section_assistant_device_settings">助手与设备控制</string>
     <string name="section_app_settings">应用设置</string>
     <string name="settings_home_assistant_row">主屏幕助手</string>
