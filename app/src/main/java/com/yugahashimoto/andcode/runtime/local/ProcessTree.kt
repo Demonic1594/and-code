@@ -110,9 +110,14 @@ internal fun looksLikeMcpServerCommand(arguments: List<String>): Boolean {
             rest.any { !it.startsWith("-") && it !in RUNNER_SUBCOMMANDS && it.isMcpEntry() }
         INTERPRETER.matches(program) -> {
             val moduleFlag = rest.indexOf("-m")
+            val codeFlag = rest.indexOf("-c")
             val entryIndex = rest.indexOfFirst { !it.startsWith("-") }
             if (moduleFlag >= 0 && (entryIndex < 0 || moduleFlag < entryIndex)) {
                 rest.getOrNull(moduleFlag + 1)?.contains("_mcp") == true
+            } else if (codeFlag >= 0 && (entryIndex < 0 || codeFlag < entryIndex)) {
+                // `python3 -I -c CODE server-mcp.py ...`, how andcode-mcp-lazy hands over to a
+                // built-in server: the first argument after the code is the script it runs.
+                rest.getOrNull(codeFlag + 2)?.isMcpEntry() == true
             } else {
                 entryIndex >= 0 && (rest[entryIndex].isMcpEntry() || rest.getOrNull(entryIndex + 1) == "mcp")
             }
@@ -123,6 +128,7 @@ internal fun looksLikeMcpServerCommand(arguments: List<String>): Boolean {
 
 private fun String.isMcpEntry(): Boolean = trimEnd('/').substringAfterLast('/').contains("-mcp")
 
-private val INTERPRETER = Regex("python[0-9.]*|node|nodejs|bun|deno")
+// bash and sh run andcode-mcp-lazy, which stands in for every built-in server until its first tool call.
+private val INTERPRETER = Regex("python[0-9.]*|node|nodejs|bun|deno|bash|sh")
 private val PACKAGE_RUNNER = Regex("uv|uvx|npx|pipx")
 private val RUNNER_SUBCOMMANDS = setOf("tool", "run", "uvx", "exec", "x")

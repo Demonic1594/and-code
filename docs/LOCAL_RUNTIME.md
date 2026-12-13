@@ -257,7 +257,7 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 
 組み込みの `and-code-*` サーバーは、どのエージェントにも `/usr/local/bin/andcode-mcp-lazy <サーバー>` として登録する（Codex は `command` と `args` の `-c` 上書き）。エージェントはチャットごとに全サーバーを起動するので、以前は使われないサーバーにも Python が1つずつ立ち上がっていた。
 
-- `andcode-mcp-lazy` は bash のスタブで、`initialize`・`tools/list`・`ping` と、サーバーが持たない `prompts/list` などには自分で答える。答えはサーバー本体に一度だけ聞いて `~/.cache/and-code/mcp-lazy/` に保存し、キーはスクリプトのチェックサム（アプリ更新でスクリプトが変われば聞き直す）。`id` と `protocolVersion` はクライアントの値に差し替える
+- `andcode-mcp-lazy` は bash のスタブで、`initialize`・`tools/list`・`ping` と、サーバーが持たない `prompts/list` などには自分で答える。答えはサーバー本体に一度だけ聞いて `~/.cache/and-code/mcp-lazy/` に保存し、キーはサーバーと同じフォルダの `andcode-*.py` すべてのチェックサム（アプリ更新でサーバー本体か、`and-code-files` が読み込むモジュールのような隣のスクリプトが変われば聞き直す）。`id` と `protocolVersion` はクライアントの値に差し替える
 - それ以外の要求（ふつうは最初の `tools/call`）が来たら `exec` で本体の `python3 -I` に置き換わり、その要求を最初の1行として渡してから標準入力をそのまま読ませる。以後は間に何も挟まらない。読み取りに自信のない行（`id` がオブジェクト、`method` が2つあるなど）も本体に回す
 - 待機時のメモリは本体の Python が約17〜24MB、スタブが約4MB（x86_64で計測）
 - サーバー名・ツール名・登録は変わらないので、ツール名で動くアプリ側の処理（`AgentMessages` など）や権限設定はそのまま。考え方は developit/mcp-later（MIT、`THIRD_PARTY_NOTICES.md`）から。複数サーバーを1プロセスに束ねる方式（TBXark/mcp-proxy、lazy-mcp）は、ツール名が変わる・チャット間で状態を共有する・1つの不具合で全部止まる・HTTP 転送が要る、という理由で採らなかった

@@ -4,13 +4,13 @@
 # Every agent starts every registered MCP server for every chat, and each built-in server is its own
 # python3 interpreter, so a phone pays for about seven interpreters per chat even when most of their
 # tools are never used. This stand-in answers the start of the conversation itself, from a cache
-# keyed by the server script's checksum: `initialize`, `tools/list` and `ping`, and the list calls
+# keyed by the checksum of the server's scripts: `initialize`, `tools/list` and `ping`, and the list calls
 # the servers don't support. The first other request (normally the first tools/call) replaces this
 # shell with the real server, which gets that request first and then reads the client's stdin as
 # usual, so after the hand-off nothing sits between the agent and the server.
 #
 # Adapted from mcp-later by Jason Miller (MIT; https://github.com/developit/mcp-later, see
-# THIRD_PARTY_NOTICES.md). Differences: a cache keyed by the script's checksum instead of a time to
+# THIRD_PARTY_NOTICES.md). Differences: a cache keyed by the scripts' checksum instead of a time to
 # live; the client's own protocol version and id put into the cached answer; no awk per message;
 # and `exec` into the server instead of a proxy loop of two `cat`s, so nothing stays in between.
 
@@ -64,8 +64,10 @@ handoff() {
   exec "$PYTHON" -I -c "$REPLAY" "$SERVER" "$first"
 }
 
-# One key per version of the script: a new app version installs a new script and so a new cache.
-read -r SUM SIZE _ < <(cksum <"$SERVER" 2>/dev/null) || true
+# One key per version of the scripts: a new app version installs new scripts and so a new cache. The
+# key covers every andcode-*.py beside the server, since a server can load its tools from modules
+# there (and-code-files does), so an update that changes only such a module also asks again.
+read -r SUM SIZE _ < <(cat "$SERVER" "${SERVER%/*}"/andcode-*.py 2>/dev/null | cksum) || true
 NAME="${SERVER##*/}"
 KEY="$CACHE_DIR/${NAME%.py}-${SUM:-0}-${SIZE:-0}"
 
