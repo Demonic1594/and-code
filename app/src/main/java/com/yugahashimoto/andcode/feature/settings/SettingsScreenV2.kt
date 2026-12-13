@@ -225,79 +225,100 @@ fun SettingsScreenV2(
         )
 
         val settingsListContent: @Composable () -> Unit = {
-            SettingsSection(title = stringResource(R.string.section_assistant_settings)) {
+            SettingsSection(title = stringResource(R.string.section_agents_runtime_settings)) {
                 SettingsRow(
-                    icon = Icons.Default.Home,
-                    title = stringResource(R.string.settings_home_assistant_row),
-                    trailing = {
-                        StatusPill(
-                            text =
-                                if (assistantConfigured) {
-                                    stringResource(R.string.assistant_enabled_pill)
-                                } else {
-                                    stringResource(R.string.assistant_disabled_pill)
-                                },
-                            active = assistantConfigured,
-                        )
-                    },
-                    onClick = onOpenAssistantSettings,
+                    icon = Icons.Default.SmartToy,
+                    title = stringResource(R.string.settings_agents_row),
+                    onClick = onOpenAgentSettings,
+                )
+                SettingsDivider()
+                SettingsToggleRow(
+                    icon = Icons.Default.Forum,
+                    title = stringResource(R.string.agent_chat_setting_title),
+                    subtitle = stringResource(R.string.agent_chat_setting_subtitle),
+                    checked = agentChatEnabled,
+                    onCheckedChange = onToggleAgentChat,
+                )
+                if (agentChatEnabled) {
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Default.CompareArrows,
+                        title = stringResource(R.string.agent_chat_max_hops_row),
+                        value = stringResource(R.string.agent_chat_max_hops_value, agentChatMaxHops),
+                        onClick = { showAgentChatMaxHopsDialog = true },
+                    )
+                }
+                SettingsDivider()
+                SettingsRow(
+                    icon = Icons.Default.Terminal,
+                    title = stringResource(R.string.settings_local_runtime_row),
+                    onClick = onOpenLocalRuntime,
+                )
+                SettingsDivider()
+                SettingsToggleRow(
+                    icon = Icons.Default.PowerSettingsNew,
+                    title = stringResource(R.string.local_runtime_idle_stop_row),
+                    subtitle = stringResource(R.string.local_runtime_idle_stop_row_description),
+                    checked = localRuntimeIdleStopEnabled,
+                    onCheckedChange = onToggleLocalRuntimeIdleStop,
                 )
                 SettingsDivider()
                 SettingsRow(
-                    icon = Icons.Default.Mic,
-                    title = stringResource(R.string.settings_wake_word_row),
-                    value =
-                        if (wakeWordEnabled) {
-                            stringResource(R.string.wake_word_active)
-                        } else {
-                            stringResource(R.string.wake_word_inactive)
-                        },
-                    onClick = onOpenVoiceSettings,
-                )
-            }
-
-            SettingsSection(title = stringResource(R.string.section_appearance_settings)) {
-                SettingsRow(
-                    icon = Icons.Default.Palette,
-                    title = stringResource(R.string.theme_row),
-                    value = currentTheme.replaceFirstChar { it.uppercase() },
-                    onClick = { showThemeDialog = true },
+                    icon = Icons.Default.Build,
+                    title = stringResource(R.string.server_info_settings_row),
+                    onClick = onOpenServerInfo,
                 )
                 SettingsDivider()
                 SettingsRow(
-                    icon = Icons.Default.Translate,
-                    title = stringResource(R.string.language_row),
-                    value = languageDisplayName(currentLanguage),
-                    onClick = { showLanguageDialog = true },
+                    icon = Icons.Default.Router,
+                    title = stringResource(R.string.remote_connection_row),
+                    onClick = onOpenRemoteConnection,
                 )
                 SettingsDivider()
                 SettingsRow(
-                    icon = Icons.Default.FormatSize,
-                    title = stringResource(R.string.ui_font_size_row),
-                    value = "${uiFontSize}sp",
-                    onClick = { showUiFontDialog = true },
-                )
-                SettingsDivider()
-                SettingsRow(
-                    icon = Icons.Default.DataObject,
-                    title = stringResource(R.string.code_font_size_row),
-                    value = "${codeFontSize}sp",
-                    onClick = { showCodeFontDialog = true },
+                    icon = Icons.Default.Folder,
+                    title = stringResource(R.string.settings_workspace_row),
+                    onClick = onOpenWorkspaces,
                 )
                 SettingsDivider()
                 SettingsRow(
                     icon = Icons.Default.Code,
-                    title = stringResource(R.string.syntax_theme_row),
-                    value = syntaxTheme,
-                    onClick = { showSyntaxThemeDialog = true },
+                    title = stringResource(R.string.github_screen_title),
+                    onClick = onOpenGitHubSettings,
                 )
                 SettingsDivider()
-                SettingsToggleRow(
-                    icon = Icons.Default.Vibration,
-                    title = stringResource(R.string.haptics_row),
-                    subtitle = stringResource(R.string.haptics_row_description),
-                    checked = hapticsEnabled,
-                    onCheckedChange = onHapticsEnabledChange,
+                SettingsRow(
+                    icon = Icons.Default.OpenInBrowser,
+                    title = stringResource(R.string.guest_browser_row),
+                    onClick = onOpenGuestBrowser,
+                )
+                if (languageServersUsable) {
+                    SettingsDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Default.Code,
+                        title = stringResource(R.string.language_servers_title),
+                        subtitle = stringResource(R.string.language_servers_subtitle),
+                        checked = languageServersEnabled,
+                        onCheckedChange = { checked ->
+                            when (languageServersSwitch(checked, languageServersInstalled)) {
+                                LanguageServersSwitch.TurnOn -> onToggleLanguageServers(true)
+                                LanguageServersSwitch.TurnOff -> onToggleLanguageServers(false)
+                                LanguageServersSwitch.InstallFirst -> showLanguageServersInstallDialog = true
+                            }
+                        },
+                    )
+                }
+                SettingsDivider()
+                SettingsRow(
+                    icon = Icons.Default.Memory,
+                    title = stringResource(R.string.processes_settings_row),
+                    onClick = onOpenProcesses,
+                )
+                SettingsDivider()
+                SettingsRow(
+                    icon = Icons.Default.Storage,
+                    title = stringResource(R.string.storage_settings_row),
+                    onClick = onOpenStorage,
                 )
             }
 
@@ -426,74 +447,81 @@ fun SettingsScreenV2(
                 )
             }
 
-            SettingsSection(title = stringResource(R.string.section_privacy_settings)) {
-                PrivacySettings(
-                    lockEnabled = biometricLockEnabled,
-                    onLockEnabledChange = onBiometricLockEnabledChange,
-                    lockOnSendEnabled = biometricLockOnSendEnabled,
-                    onLockOnSendEnabledChange = onBiometricLockOnSendEnabledChange,
-                )
-            }
-
-            SettingsSection(title = stringResource(R.string.section_system_settings)) {
+            SettingsSection(title = stringResource(R.string.section_appearance_settings)) {
                 SettingsRow(
-                    icon = Icons.Default.Storage,
-                    title = stringResource(R.string.storage_settings_row),
-                    onClick = onOpenStorage,
+                    icon = Icons.Default.Palette,
+                    title = stringResource(R.string.theme_row),
+                    value = currentTheme.replaceFirstChar { it.uppercase() },
+                    onClick = { showThemeDialog = true },
                 )
                 SettingsDivider()
                 SettingsRow(
-                    icon = Icons.Default.Memory,
-                    title = stringResource(R.string.processes_settings_row),
-                    onClick = onOpenProcesses,
+                    icon = Icons.Default.Translate,
+                    title = stringResource(R.string.language_row),
+                    value = languageDisplayName(currentLanguage),
+                    onClick = { showLanguageDialog = true },
                 )
                 SettingsDivider()
                 SettingsRow(
-                    icon = Icons.Default.SmartToy,
-                    title = stringResource(R.string.settings_agents_row),
-                    onClick = onOpenAgentSettings,
+                    icon = Icons.Default.FormatSize,
+                    title = stringResource(R.string.ui_font_size_row),
+                    value = "${uiFontSize}sp",
+                    onClick = { showUiFontDialog = true },
+                )
+                SettingsDivider()
+                SettingsRow(
+                    icon = Icons.Default.DataObject,
+                    title = stringResource(R.string.code_font_size_row),
+                    value = "${codeFontSize}sp",
+                    onClick = { showCodeFontDialog = true },
                 )
                 SettingsDivider()
                 SettingsRow(
                     icon = Icons.Default.Code,
-                    title = "GitHub / Git Operations",
-                    onClick = onOpenGitHubSettings,
+                    title = stringResource(R.string.syntax_theme_row),
+                    value = syntaxTheme,
+                    onClick = { showSyntaxThemeDialog = true },
+                )
+                SettingsDivider()
+                SettingsToggleRow(
+                    icon = Icons.Default.Vibration,
+                    title = stringResource(R.string.haptics_row),
+                    subtitle = stringResource(R.string.haptics_row_description),
+                    checked = hapticsEnabled,
+                    onCheckedChange = onHapticsEnabledChange,
+                )
+            }
+
+            SettingsSection(title = stringResource(R.string.section_assistant_device_settings)) {
+                SettingsRow(
+                    icon = Icons.Default.Home,
+                    title = stringResource(R.string.settings_home_assistant_row),
+                    trailing = {
+                        StatusPill(
+                            text =
+                                if (assistantConfigured) {
+                                    stringResource(R.string.assistant_enabled_pill)
+                                } else {
+                                    stringResource(R.string.assistant_disabled_pill)
+                                },
+                            active = assistantConfigured,
+                        )
+                    },
+                    onClick = onOpenAssistantSettings,
                 )
                 SettingsDivider()
                 SettingsRow(
-                    icon = Icons.Default.Build,
-                    title = stringResource(R.string.server_info_settings_row),
-                    onClick = onOpenServerInfo,
-                )
-                SettingsDivider()
-                SettingsRow(
-                    icon = Icons.Default.Terminal,
-                    title = stringResource(R.string.settings_local_runtime_row),
-                    onClick = onOpenLocalRuntime,
-                )
-                SettingsDivider()
-                SettingsRow(
-                    icon = Icons.Default.OpenInBrowser,
-                    title = stringResource(R.string.guest_browser_row),
-                    onClick = onOpenGuestBrowser,
-                )
-                SettingsDivider()
-                if (languageServersUsable) {
-                    SettingsToggleRow(
-                        icon = Icons.Default.Code,
-                        title = stringResource(R.string.language_servers_title),
-                        subtitle = stringResource(R.string.language_servers_subtitle),
-                        checked = languageServersEnabled,
-                        onCheckedChange = { checked ->
-                            when (languageServersSwitch(checked, languageServersInstalled)) {
-                                LanguageServersSwitch.TurnOn -> onToggleLanguageServers(true)
-                                LanguageServersSwitch.TurnOff -> onToggleLanguageServers(false)
-                                LanguageServersSwitch.InstallFirst -> showLanguageServersInstallDialog = true
-                            }
+                    icon = Icons.Default.Mic,
+                    title = stringResource(R.string.settings_wake_word_row),
+                    value =
+                        if (wakeWordEnabled) {
+                            stringResource(R.string.wake_word_active)
+                        } else {
+                            stringResource(R.string.wake_word_inactive)
                         },
-                    )
-                    SettingsDivider()
-                }
+                    onClick = onOpenVoiceSettings,
+                )
+                SettingsDivider()
                 SettingsToggleRow(
                     icon = Icons.Default.Terminal,
                     title = stringResource(R.string.android_device_control_title),
@@ -578,34 +606,21 @@ fun SettingsScreenV2(
                         adbConnected = androidControlStatus.adbConnected,
                     )
                 }
+            }
+
+            SettingsSection(title = stringResource(R.string.section_privacy_settings)) {
+                PrivacySettings(
+                    lockEnabled = biometricLockEnabled,
+                    onLockEnabledChange = onBiometricLockEnabledChange,
+                    lockOnSendEnabled = biometricLockOnSendEnabled,
+                    onLockOnSendEnabledChange = onBiometricLockOnSendEnabledChange,
+                )
                 SettingsDivider()
                 SettingsToggleRow(
-                    icon = Icons.Default.Forum,
-                    title = stringResource(R.string.agent_chat_setting_title),
-                    subtitle = stringResource(R.string.agent_chat_setting_subtitle),
-                    checked = agentChatEnabled,
-                    onCheckedChange = onToggleAgentChat,
-                )
-                if (agentChatEnabled) {
-                    SettingsDivider()
-                    SettingsRow(
-                        icon = Icons.Default.CompareArrows,
-                        title = stringResource(R.string.agent_chat_max_hops_row),
-                        value = stringResource(R.string.agent_chat_max_hops_value, agentChatMaxHops),
-                        onClick = { showAgentChatMaxHopsDialog = true },
-                    )
-                }
-                SettingsDivider()
-                SettingsRow(
-                    icon = Icons.Default.Router,
-                    title = stringResource(R.string.remote_connection_row),
-                    onClick = onOpenRemoteConnection,
-                )
-                SettingsDivider()
-                SettingsRow(
-                    icon = Icons.Default.Folder,
-                    title = stringResource(R.string.settings_workspace_row),
-                    onClick = onOpenWorkspaces,
+                    icon = Icons.Default.Insights,
+                    title = stringResource(R.string.analytics_row),
+                    checked = analyticsEnabled,
+                    onCheckedChange = onToggleAnalytics,
                 )
             }
 
@@ -615,21 +630,6 @@ fun SettingsScreenV2(
                     title = stringResource(R.string.notifications_row),
                     checked = notificationsEnabled,
                     onCheckedChange = onToggleNotifications,
-                )
-                SettingsDivider()
-                SettingsToggleRow(
-                    icon = Icons.Default.Insights,
-                    title = stringResource(R.string.analytics_row),
-                    checked = analyticsEnabled,
-                    onCheckedChange = onToggleAnalytics,
-                )
-                SettingsDivider()
-                SettingsToggleRow(
-                    icon = Icons.Default.PowerSettingsNew,
-                    title = stringResource(R.string.local_runtime_idle_stop_row),
-                    subtitle = stringResource(R.string.local_runtime_idle_stop_row_description),
-                    checked = localRuntimeIdleStopEnabled,
-                    onCheckedChange = onToggleLocalRuntimeIdleStop,
                 )
                 SettingsDivider()
                 SettingsRow(

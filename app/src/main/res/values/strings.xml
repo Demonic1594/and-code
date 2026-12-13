@@ -589,8 +589,8 @@
     <string name="remote_save_connection_button">Save this connection</string>
 
     <!-- Redesign: settings V2 -->
-    <string name="section_assistant_settings">Assistant settings</string>
-    <string name="section_system_settings">System settings</string>
+    <string name="section_agents_runtime_settings">Agents &amp; runtime</string>
+    <string name="section_assistant_device_settings">Assistant &amp; device control</string>
     <string name="section_app_settings">App settings</string>
     <string name="settings_home_assistant_row">Digital assistant</string>
     <string name="assistant_enabled_pill">Enabled</string>

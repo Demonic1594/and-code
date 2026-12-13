@@ -598,8 +598,9 @@
     <string name="remote_test_connection_button">Tester la connexion</string>
     <string name="remote_save_connection_button">Enregistrer cette connexion</string>
 
-    <string name="section_assistant_settings">Paramètres de l\'assistant</string>
-    <string name="section_system_settings">Paramètres système</string>
+    <string name="section_agents_runtime_settings">Agents et environnement d\'exécution</string>
+
+    <string name="section_assistant_device_settings">Assistant et contrôle des appareils</string>
     <string name="section_app_settings">Paramètres de l\'application</string>
     <string name="settings_home_assistant_row">Assistant d\'accueil</string>
     <string name="assistant_enabled_pill">Activé</string>

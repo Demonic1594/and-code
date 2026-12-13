@@ -634,8 +634,9 @@
     <string name="remote_test_connection_button">اختبار الاتصال</string>
     <string name="remote_save_connection_button">حفظ هذا الاتصال</string>
 
-    <string name="section_assistant_settings">إعدادات المساعد</string>
-    <string name="section_system_settings">إعدادات النظام</string>
+    <string name="section_agents_runtime_settings">الوكلاء ووقت التشغيل</string>
+
+    <string name="section_assistant_device_settings">المساعد والتحكم في الأجهزة</string>
     <string name="section_app_settings">إعدادات التطبيق</string>
     <string name="settings_home_assistant_row">المساعد الرئيسي</string>
     <string name="assistant_enabled_pill">مفعل</string>
