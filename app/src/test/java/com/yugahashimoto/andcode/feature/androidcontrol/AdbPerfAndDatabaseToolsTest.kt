@@ -56,6 +56,7 @@ class AdbPerfAndDatabaseToolsTest {
     ): JSONObject {
         val bridge =
             AndroidControlBridge(
+                rootfsDir = folder.root,
                 workspaceDir = folder.root,
                 isEnabled = { true },
                 executor = executor,

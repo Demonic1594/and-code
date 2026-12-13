@@ -49,6 +49,7 @@ class AdbDevToolsTest {
 
     private fun bridge(executor: AndroidControlExecutor): AndroidControlBridge =
         AndroidControlBridge(
+            rootfsDir = folder.root,
             workspaceDir = folder.root,
             isEnabled = { true },
             executor = executor,
