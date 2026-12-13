@@ -4,6 +4,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodePart
 import com.yugahashimoto.andcode.core.isLocalServerUrl
 import com.yugahashimoto.andcode.core.localServerUrls
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -284,5 +285,80 @@ class ClaudeArtifactsTest {
             listOf(Artifact.File("/workspace/site/index.html", ArtifactKind.HTML)),
             collectArtifacts(listOf(message)),
         )
+    }
+
+    @Test
+    fun `the built-in files_edit names each edited file once, under any agent's prefix`() {
+        val input =
+            Json.parseToJsonElement(
+                """{"edits":[{"path":"app/A.kt","old_text":"a","new_text":"b"},""" +
+                    """{"path":"app/B.kt","old_text":"c","new_text":"d"},{"path":"app/A.kt","old_text":"e","new_text":"f"}]}""",
+            )
+
+        for (name in listOf("files_edit", "and-code-files_files_edit", "mcp__and-code-files__files_edit")) {
+            assertEquals(name, listOf("app/A.kt", "app/B.kt"), writtenFilePaths(name, input))
+        }
+    }
+
+    @Test
+    fun `the built-in files_apply_patch names the files its diff writes and deletes, not its folder`() {
+        val patch =
+            listOf(
+                "diff --git a/src/Old.kt b/src/Old.kt",
+                "--- a/src/Old.kt",
+                "+++ /dev/null",
+                "@@ -1 +0,0 @@",
+                "-gone",
+                "--- /dev/null",
+                "+++ b/src/New.kt",
+                "@@ -0,0 +1,2 @@",
+                "+--- not a header",
+                "++++ nor this",
+                "--- a/README.md\t2026-01-01",
+                "+++ b/README.md\t2026-01-02",
+                "@@ -1 +1 @@",
+                "-x",
+                "+y",
+            ).joinToString("\n")
+        val input = JsonObject(mapOf("patch" to JsonPrimitive(patch), "path" to JsonPrimitive("/repo")))
+
+        assertEquals(
+            listOf("/repo/src/Old.kt", "/repo/src/New.kt", "/repo/README.md"),
+            writtenFilePaths("mcp__and-code-files__files_apply_patch", input),
+        )
+    }
+
+    @Test
+    fun `a patch without git's a and b prefixes keeps its real a and b folders`() {
+        val patch =
+            listOf("--- a/x.kt", "+++ a/x.kt", "@@ -1 +1 @@", "-1", "+2", "--- docs/y.md", "+++ docs/y.md", "@@ -1 +1 @@", "-1", "+2")
+        val input = JsonObject(mapOf("patch" to JsonPrimitive(patch.joinToString("\n"))))
+
+        assertEquals(listOf("a/x.kt", "docs/y.md"), writtenFilePaths("files_apply_patch", input))
+    }
+
+    @Test
+    fun `a dry run of the built-in edit tools writes nothing`() {
+        val edit = Json.parseToJsonElement("""{"dry_run":true,"edits":[{"path":"a.kt","old_text":"a","new_text":"b"}]}""")
+        val patch = JsonObject(mapOf("dry_run" to JsonPrimitive("true"), "patch" to JsonPrimitive("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-1\n+2")))
+
+        assertTrue(writtenFilePaths("and-code-files_files_edit", edit).isEmpty())
+        assertTrue(writtenFilePaths("files_apply_patch", patch).isEmpty())
+    }
+
+    @Test
+    fun `another server's tool of the same name is not taken for AndCode's`() {
+        val input = Json.parseToJsonElement("""{"edits":[{"path":"a.kt","old_text":"a","new_text":"b"}]}""")
+
+        assertTrue(writtenFilePaths("other-server_files_edit", input).isEmpty())
+    }
+
+    @Test
+    fun `scoped rewrites and read-only tools report no written files`() {
+        val input = Json.parseToJsonElement("""{"path":"src","pattern":"a","rewrite":"b","language":"kotlin"}""")
+
+        assertTrue(writtenFilePaths("and-code-files_files_structural_replace", input).isEmpty())
+        assertTrue(writtenFilePaths("read", Json.parseToJsonElement("""{"filePath":"a.kt"}""")).isEmpty())
+        assertEquals(listOf("a.kt"), writtenFilePaths("Edit", Json.parseToJsonElement("""{"file_path":"a.kt"}""")))
     }
 }
