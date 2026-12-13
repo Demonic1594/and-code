@@ -97,12 +97,12 @@ fun LegalScreen(
                 }
             }
             item {
-                // Individually reachable so a user can actually read one of these from the app,
-                // not only via the Markdown links inside the "Open-source Licenses" overview above
-                // (LegalDocumentScreen's line renderer doesn't turn those into working in-app links).
+                // Individually reachable so a user can read one of these offline: the links inside
+                // the "Open-source Licenses" overview above open the repository's copy on GitHub.
                 SettingsSection(title = stringResource(R.string.legal_license_texts_section)) {
                     val licenseTexts =
                         listOf(
+                            LegalDocument.LICENSE_ANDCODE_MIT,
                             LegalDocument.LICENSE_GPL_2_0,
                             LegalDocument.LICENSE_GPL_3_0,
                             LegalDocument.LICENSE_LGPL_3_0,
@@ -110,6 +110,7 @@ fun LegalScreen(
                             LegalDocument.LICENSE_APACHE_2_0,
                             LegalDocument.LICENSE_OFL_1_1,
                             LegalDocument.LICENSE_BSD_2_CLAUSE,
+                            LegalDocument.RELEASE_DEPENDENCIES,
                         )
                     licenseTexts.forEachIndexed { index, document ->
                         SettingsRow(

@@ -21,4 +21,7 @@ OUTPUT="THIRD_PARTY_LICENSES/release-dependencies-releaseRuntimeClasspath.txt"
   | sort -u \
   > "$OUTPUT"
 
+# The app shows the same list under Settings > Legal & Privacy, from its own copy.
+cp "$OUTPUT" app/src/main/assets/legal/licenses/release-dependencies.txt
+
 echo "Wrote $(wc -l < "$OUTPUT" | tr -d ' ') resolved dependency coordinates to $OUTPUT"

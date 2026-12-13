@@ -31,8 +31,7 @@ enum class LegalDocument(val assetPath: String, val titleRes: Int, val assetPath
     ),
 
     // Full license texts referenced from OSS_LICENSES, made individually reachable so a user can
-    // actually open one from the Legal screen instead of only seeing it linked from Markdown that
-    // LegalDocumentScreen's line-based renderer doesn't turn into a working in-app link.
+    // read one offline: the overview's links to them open the repository's copy on GitHub.
     LICENSE_GPL_2_0("legal/licenses/GPL-2.0.txt", R.string.legal_license_gpl2),
     LICENSE_GPL_3_0("legal/licenses/GPL-3.0.txt", R.string.legal_license_gpl3),
     LICENSE_LGPL_3_0("legal/licenses/LGPL-3.0.txt", R.string.legal_license_lgpl3),
@@ -40,7 +39,15 @@ enum class LegalDocument(val assetPath: String, val titleRes: Int, val assetPath
     LICENSE_APACHE_2_0("legal/licenses/Apache-2.0.txt", R.string.legal_license_apache2),
     LICENSE_OFL_1_1("legal/licenses/OFL-1.1-JetBrainsMono.txt", R.string.legal_license_ofl),
     LICENSE_BSD_2_CLAUSE("legal/licenses/BSD-2-Clause-commonmark-java.txt", R.string.legal_license_bsd2),
+
+    // AndCode's own source license, and the libraries the release APK is built with
+    // (mirrors of the root LICENSE and THIRD_PARTY_LICENSES/release-dependencies-releaseRuntimeClasspath.txt).
+    LICENSE_ANDCODE_MIT("legal/licenses/MIT-AndCode.txt", R.string.legal_license_andcode_mit),
+    RELEASE_DEPENDENCIES("legal/licenses/release-dependencies.txt", R.string.legal_release_dependencies),
     ;
+
+    /** Markdown documents render as Markdown; the plain license texts line by line. */
+    val isMarkdown: Boolean get() = assetPath.endsWith(".md")
 
     /** Resolves to the Japanese asset when one exists and [languageTag] is Japanese, else [assetPath]. */
     fun assetPathFor(languageTag: String): String = if (languageTag == "ja") assetPathJa ?: assetPath else assetPath

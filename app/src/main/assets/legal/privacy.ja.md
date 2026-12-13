@@ -138,4 +138,4 @@ Cloudflareのネットワークを経由して、そのポートのサーバー�
 
 ## 13. お問い合わせ
 
-このプロジェクトはGitHub上の[yuga-hashimoto/and-code](https://github.com/yuga-hashimoto/and-code)で保守されています。プライバシーに関する質問や、このリポジトリのコードに関するデータ削除のご依頼は、こちらでIssueを立ててください。
+このバージョンのAndCodeは、[yuga-hashimoto/and-code](https://github.com/yuga-hashimoto/and-code)のフォークである[Demonic1594/and-code](https://github.com/Demonic1594/and-code)でGitHub上でメンテナンスされています。このリポジトリのコードに関するプライバシーに関する質問やデータ削除の依頼については、そのフォークでイシューを開いてください。
