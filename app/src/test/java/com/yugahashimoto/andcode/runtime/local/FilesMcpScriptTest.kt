@@ -92,7 +92,7 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `the outline nests members under their class and gives Python's line ranges`() {
+    fun `the map of one file nests members under their class and gives Python's line ranges`() {
         assertEquals(
             listOf(
                 "app/Greeter.kt (6 symbols)",
@@ -103,7 +103,7 @@ class FilesMcpScriptTest {
                 "  method shout  [10]  private fun shout() = text().uppercase()",
                 "function main  [13]  fun main() {",
             ).joinToString("\n"),
-            tool("files_outline", """{"path": "app/Greeter.kt"}"""),
+            tool("files_project_map", """{"path": "app/Greeter.kt"}"""),
         )
         assertEquals(
             listOf(
@@ -112,9 +112,11 @@ class FilesMcpScriptTest {
                 "  method render  [5-6]  def render(self, rows):",
                 "function build_report  [9-10]  def build_report(rows):",
             ).joinToString("\n"),
-            tool("files_outline", """{"path": "tools/report.py"}"""),
+            tool("files_project_map", """{"path": "tools/report.py"}"""),
         )
-        assertEquals("notes.md: not a source file", toolText("files_outline", """{"path": "notes.md"}""").substringBefore(" this"))
+        assertEquals("notes.md: not a source file", toolText("files_project_map", """{"path": "notes.md"}""").substringBefore(" this"))
+        // The old name, no longer listed, still answers.
+        assertEquals(tool("files_project_map", """{"path": "app/Greeter.kt"}"""), tool("files_outline", """{"path": "app/Greeter.kt"}"""))
     }
 
     @Test
@@ -523,7 +525,6 @@ class FilesMcpScriptTest {
         assertEquals(
             listOf(
                 "files_project_map",
-                "files_outline",
                 "files_find_symbol",
                 "files_find_references",
                 "files_search",
@@ -533,7 +534,6 @@ class FilesMcpScriptTest {
                 "files_structural_search",
                 "files_impact",
                 "files_callees",
-                "files_change_impact",
                 "files_call_path",
                 "files_find_implementations",
                 "files_read_symbol",

@@ -430,14 +430,14 @@ class BrowserMcpModeScriptTest {
         assertEquals("GUEST\nTrue\nGUEST", answers)
     }
 
-    /** A tool the agent cannot see in tools/list cannot be called, whatever handler it has. */
+    /** Every listed tool can be called; the only handlers not listed are earlier names kept for old instructions. */
     @Test
     fun `every tool is listed once, and every listed tool has a handler`() {
         val answer =
             run(
                 """
                 names = [tool["name"] for tool in m.TOOLS]
-                print(len(names) == len(set(names)), sorted(names) == sorted(m.HANDLERS))
+                print(len(names) == len(set(names)), sorted(names) == sorted(set(m.HANDLERS) - m.LEGACY_NAMES))
                 print(all({"name", "description", "inputSchema"} <= set(tool) for tool in m.TOOLS))
                 """.trimIndent(),
             )

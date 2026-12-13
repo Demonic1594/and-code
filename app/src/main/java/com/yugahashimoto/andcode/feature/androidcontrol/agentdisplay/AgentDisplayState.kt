@@ -27,7 +27,7 @@ sealed interface AgentDisplayState {
 }
 
 /**
- * What `android_capabilities_status` reports under `agentDisplay`, so an agent can check the mode
+ * What `android_status` reports under `agentDisplay`, so an agent can check the mode
  * before it relies on it. [enabled] is the user's setting, which says nothing about whether the
  * display exists: that is [state].
  */
