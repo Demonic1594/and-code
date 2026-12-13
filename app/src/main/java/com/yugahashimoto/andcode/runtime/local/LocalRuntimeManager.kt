@@ -281,6 +281,10 @@ class LocalRuntimeManager(
     /** Whether the Settings switch has a server to run: the ones AndCode installed, or any the user did. */
     fun languageServersAvailable(): Boolean = languageServersInstalled() || installer?.anyLanguageServerInstalled() == true
 
+    /** Whether an agent that runs in the shared sandbox is installed: Antigravity alone cannot use the servers. */
+    fun sharedSandboxAgentInstalled(): Boolean =
+        readMetadata()?.let { metadata -> LocalAgent.entries.any { it != LocalAgent.ANTIGRAVITY && metadata.has(it) } } == true
+
     fun runtimeEnvironmentInstalled(): Boolean = readMetadata() != null && File(runtimeDirectory, "environment/rootfs").isDirectory
 
     suspend fun installFullDevelopmentTools(): Result<Unit> =

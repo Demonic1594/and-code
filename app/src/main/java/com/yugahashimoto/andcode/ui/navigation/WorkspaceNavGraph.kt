@@ -117,6 +117,7 @@ fun NavGraphBuilder.workspaceNavGraph(
                             fullDevelopmentToolsInstalledProvider = app.localRuntimeManager::fullDevelopmentToolsInstalled,
                             installLanguageServersAction = app.localRuntimeController::installLanguageServers,
                             languageServersInstalledProvider = app.localRuntimeManager::languageServersInstalled,
+                            sharedSandboxAgentInstalledProvider = app.localRuntimeManager::sharedSandboxAgentInstalled,
                             deleteAction = app.localRuntimeController::delete,
                             getString = { app.getString(it) },
                             adbState = app.adbConnectionManager.state,

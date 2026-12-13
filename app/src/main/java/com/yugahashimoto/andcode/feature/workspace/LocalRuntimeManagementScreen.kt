@@ -143,15 +143,18 @@ fun LocalRuntimeManagementScreen(
                         busy = busy,
                         onInstall = onInstallFullDevelopmentTools,
                     )
-                    OptionalInstallCard(
-                        title = stringResource(R.string.language_servers_install_title),
-                        description = stringResource(R.string.language_servers_install_description),
-                        installedText = stringResource(R.string.language_servers_installed),
-                        buttonText = stringResource(R.string.install_language_servers_button),
-                        installed = state.languageServersInstalled,
-                        busy = busy,
-                        onInstall = onInstallLanguageServers,
-                    )
+                    // Antigravity alone runs in its own Debian environment, where these are not installed.
+                    if (state.sharedSandboxAgentInstalled) {
+                        OptionalInstallCard(
+                            title = stringResource(R.string.language_servers_install_title),
+                            description = stringResource(R.string.language_servers_install_description),
+                            installedText = stringResource(R.string.language_servers_installed),
+                            buttonText = stringResource(R.string.install_language_servers_button),
+                            installed = state.languageServersInstalled,
+                            busy = busy,
+                            onInstall = onInstallLanguageServers,
+                        )
+                    }
                 }
                 RuntimeToolsCard(diagnostics)
                 AdbSetupCard(

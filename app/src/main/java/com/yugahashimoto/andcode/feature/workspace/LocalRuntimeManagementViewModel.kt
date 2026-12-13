@@ -25,6 +25,7 @@ data class LocalRuntimeManagementUiState(
     val runtimeEnvironmentInstalled: Boolean = false,
     val fullDevelopmentToolsInstalled: Boolean = false,
     val languageServersInstalled: Boolean = false,
+    val sharedSandboxAgentInstalled: Boolean = false,
     val showDeleteConfirmation: Boolean = false,
     val deleteCompleted: Boolean = false,
     val error: String? = null,
@@ -46,6 +47,7 @@ class LocalRuntimeManagementViewModel(
     private val fullDevelopmentToolsInstalledProvider: () -> Boolean = { false },
     private val installLanguageServersAction: () -> Unit = {},
     private val languageServersInstalledProvider: () -> Boolean = { false },
+    private val sharedSandboxAgentInstalledProvider: () -> Boolean = { false },
     private val deleteAction: () -> Unit,
     private val getString: (Int) -> String,
     private val deleteTimeoutMillis: Long = 30_000L,
@@ -137,6 +139,7 @@ class LocalRuntimeManagementViewModel(
                             runtimeEnvironmentInstalled = runtimeEnvironmentInstalledProvider(),
                             fullDevelopmentToolsInstalled = fullDevelopmentToolsInstalledProvider(),
                             languageServersInstalled = languageServersInstalledProvider(),
+                            sharedSandboxAgentInstalled = sharedSandboxAgentInstalledProvider(),
                             isLoading = false,
                             error = null,
                         )
@@ -298,6 +301,12 @@ class LocalRuntimeManagementViewModel(
                             it.languageServersInstalled
                         } else {
                             languageServersInstalledProvider()
+                        },
+                    sharedSandboxAgentInstalled =
+                        if (diagnostics == null) {
+                            it.sharedSandboxAgentInstalled
+                        } else {
+                            sharedSandboxAgentInstalledProvider()
                         },
                     error = if (diagnostics == null) it.error else null,
                 )

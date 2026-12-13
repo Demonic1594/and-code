@@ -297,6 +297,48 @@ class LocalRuntimeManagerTest {
     }
 
     @Test
+    fun `a failed language server install is reported as that operation, and only a later install clears it`() {
+        val manager =
+            LocalRuntimeManager(
+                runtimeDirectory = temporaryFolder.root,
+                abi = "arm64-v8a",
+                portProbe = { false },
+            )
+
+        // A rebuild that went well has nothing to take back.
+        manager.reportLanguageServersInstall(null)
+        assertNull(manager.lastOperation.value)
+
+        manager.reportLanguageServersInstall(IllegalStateException("download refused"))
+        val report = manager.lastOperation.value
+        assertEquals(LocalRuntimeOperationResult.Failed("language-servers-install", "download refused"), report)
+
+        // The next rebuild succeeded: the report goes, and nothing is put in its place.
+        manager.reportLanguageServersInstall(null)
+        assertNull(manager.lastOperation.value)
+    }
+
+    @Test
+    fun `the language servers are offered for a runtime with an agent that can use them`() {
+        val manager =
+            LocalRuntimeManager(
+                runtimeDirectory = temporaryFolder.root,
+                abi = "arm64-v8a",
+                portProbe = { false },
+            )
+        assertFalse("nothing installed", manager.sharedSandboxAgentInstalled())
+
+        val metadata = temporaryFolder.newFile("metadata.json")
+        // No agents recorded: the runtime of before they were selectable, which is OpenCode's.
+        metadata.writeText("""{"version":"1","port":4096,"installedAt":1}""")
+        assertTrue(manager.sharedSandboxAgentInstalled())
+        metadata.writeText("""{"version":"1","port":4096,"installedAt":1,"components":["antigravity"]}""")
+        assertFalse("Antigravity alone runs in the Debian environment", manager.sharedSandboxAgentInstalled())
+        metadata.writeText("""{"version":"1","port":4096,"installedAt":1,"components":["antigravity","claude-code"]}""")
+        assertTrue(manager.sharedSandboxAgentInstalled())
+    }
+
+    @Test
     fun `legacy Antigravity runtime still offers the Debian toolchain`() {
         val metadata =
             Json.decodeFromString<LocalRuntimeMetadata>(

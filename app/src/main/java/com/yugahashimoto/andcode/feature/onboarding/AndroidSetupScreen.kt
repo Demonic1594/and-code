@@ -412,7 +412,12 @@ fun AndroidSetupScreen(
                         claudeSelected = claudeSelected,
                         antigravitySelected = antigravitySelected,
                         codexSelected = codexSelected,
-                        languageServersMissing = installLanguageServersForSelection && !languageServersInstalled,
+                        // Said once the install is over: before that it is still running, or the runtime itself failed.
+                        languageServersMissing =
+                            installLanguageServersForSelection &&
+                                !languageServersInstalled &&
+                                !packageInstallRunning &&
+                                !installFailed,
                     )
                 4 ->
                     SignInStep(
@@ -754,7 +759,14 @@ private fun DevelopmentToolsStep(
             InstallStepDetails(
                 step =
                     installStatus?.step?.takeIf(String::isNotBlank)
-                        ?: stringResource(R.string.install_step_installing_dev_tools),
+                        ?: stringResource(
+                            // Until the shared status names its step, the extra that was ticked.
+                            if (installFullDevelopmentTools) {
+                                R.string.install_step_installing_dev_tools
+                            } else {
+                                R.string.install_step_installing_language_servers
+                            },
+                        ),
                 overallProgress = installStatus?.progress,
             )
         }
