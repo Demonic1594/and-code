@@ -155,9 +155,9 @@ object AgentSettingsCatalog {
             AgentSettingDescriptor(
                 key = "sendBehavior",
                 category = "chat",
-                description = "How to send during a run. Auto steers when supported.",
+                description = "What sending a message does while the agent is still running: interrupt it, or queue the message.",
                 type = AgentSettingType.ENUM,
-                options = listOf("auto", "steer", "queue", "interrupt"),
+                options = listOf("interrupt", "queue"),
                 read = { it.sendBehavior },
             ),
             AgentSettingDescriptor(

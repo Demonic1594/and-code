@@ -1063,9 +1063,10 @@ class CodexRuntime(
         val body = params as? JsonObject
         val sessionId = body?.string(THREAD_ID_KEY)
         if (method == CodexElicitations.METHOD) {
-            if (!elicitations.receive(id, body) { response -> client.respond(id, response) }) {
-                scope.launch { runCatching { client.respond(id, CodexElicitations.cancelled) } }
-            }
+            // The fork's chat cannot answer an MCP form yet (its question card sends answers only to
+            // answerQuestion), so the request is refused at once rather than left waiting on a card
+            // that cannot reply. elicitations.receive comes back with the form port.
+            scope.launch { runCatching { client.respond(id, CodexElicitations.cancelled) } }
             return
         }
         val approvalKind =

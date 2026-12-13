@@ -99,7 +99,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.feature.agentchat.AgentChatLimits
 import com.yugahashimoto.andcode.feature.androidcontrol.rememberAndroidControlStatus
-import com.yugahashimoto.andcode.feature.chat.SendBehavior
 import com.yugahashimoto.andcode.ui.lock.DeviceUnlock
 import com.yugahashimoto.andcode.ui.theme.AndCodeTheme
 import com.yugahashimoto.andcode.ui.theme.AppShapes
@@ -158,7 +157,7 @@ fun SettingsScreenV2(
     onToolCallDetailLevelChange: (String) -> Unit = {},
     autoExpandReasoning: Boolean = false,
     onAutoExpandReasoningChange: (Boolean) -> Unit = {},
-    sendBehavior: String = "auto",
+    sendBehavior: String = "interrupt",
     onSendBehaviorChange: (String) -> Unit = {},
     enterToSend: Boolean = false,
     onEnterToSendChange: (Boolean) -> Unit = {},
@@ -324,12 +323,15 @@ fun SettingsScreenV2(
                 SettingsRow(
                     icon = Icons.AutoMirrored.Filled.Send,
                     title = stringResource(R.string.send_behavior_row),
-                    value = stringResource(SendBehavior.entries.find { it.key == sendBehavior }?.label ?: R.string.send_behavior_auto),
-                    onClick = {
-                        val modes = SendBehavior.entries
-                        val next = modes.indexOfFirst { it.key == sendBehavior } + 1
-                        onSendBehaviorChange(modes.getOrNull(next)?.key ?: "auto")
-                    },
+                    // Interrupt or queue until steering reaches the fork's composer: it treats every
+                    // other mode as interrupt, so offering Steer or Auto would cut the turn short.
+                    value =
+                        if (sendBehavior == "queue") {
+                            stringResource(R.string.send_behavior_queue)
+                        } else {
+                            stringResource(R.string.send_behavior_interrupt)
+                        },
+                    onClick = { onSendBehaviorChange(if (sendBehavior == "queue") "interrupt" else "queue") },
                 )
                 SettingsDivider()
                 SettingsToggleRow(
