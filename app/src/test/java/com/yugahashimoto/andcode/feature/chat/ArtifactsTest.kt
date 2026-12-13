@@ -285,4 +285,54 @@ class ClaudeArtifactsTest {
             collectArtifacts(listOf(message)),
         )
     }
+
+    @Test
+    fun `the built-in files_edit names each edited file once, under any agent's prefix`() {
+        val input =
+            Json.parseToJsonElement(
+                """{"edits":[{"path":"app/A.kt","old_text":"a","new_text":"b"},""" +
+                    """{"path":"app/B.kt","old_text":"c","new_text":"d"},{"path":"app/A.kt","old_text":"e","new_text":"f"}]}""",
+            )
+
+        for (name in listOf("files_edit", "and-code-files_files_edit", "mcp__and-code-files__files_edit")) {
+            assertEquals(name, listOf("app/A.kt", "app/B.kt"), writtenFilePaths(name, input))
+        }
+    }
+
+    @Test
+    fun `the built-in files_apply_patch names the files its diff writes and deletes, not its folder`() {
+        val patch =
+            listOf(
+                "diff --git a/src/Old.kt b/src/Old.kt",
+                "--- a/src/Old.kt",
+                "+++ /dev/null",
+                "@@ -1 +0,0 @@",
+                "-gone",
+                "--- /dev/null",
+                "+++ b/src/New.kt",
+                "@@ -0,0 +1,2 @@",
+                "+--- not a header",
+                "++++ nor this",
+                "--- a/README.md\t2026-01-01",
+                "+++ b/README.md\t2026-01-02",
+                "@@ -1 +1 @@",
+                "-x",
+                "+y",
+            ).joinToString("\n")
+        val input = kotlinx.serialization.json.JsonObject(mapOf("patch" to JsonPrimitive(patch), "path" to JsonPrimitive("/repo")))
+
+        assertEquals(
+            listOf("src/Old.kt", "src/New.kt", "README.md"),
+            writtenFilePaths("mcp__and-code-files__files_apply_patch", input),
+        )
+    }
+
+    @Test
+    fun `scoped rewrites and read-only tools report no written files`() {
+        val input = Json.parseToJsonElement("""{"path":"src","pattern":"a","rewrite":"b","language":"kotlin"}""")
+
+        assertTrue(writtenFilePaths("and-code-files_files_structural_replace", input).isEmpty())
+        assertTrue(writtenFilePaths("read", Json.parseToJsonElement("""{"filePath":"a.kt"}""")).isEmpty())
+        assertEquals(listOf("a.kt"), writtenFilePaths("Edit", Json.parseToJsonElement("""{"file_path":"a.kt"}""")))
+    }
 }

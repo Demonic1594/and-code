@@ -258,7 +258,7 @@ internal fun OpenCodePart.toChatPart(messageId: String): ChatPart? {
             val parsedTodos = if (toolName == "todowrite") parseTodosFromInput(stateMap["input"]) else emptyList()
             val status = parseToolStatus(stateMap["status"]?.jsonPrimitiveOrNull())
             // A write that failed left no file to show, so it names none for the artifact list.
-            val writesFiles = toolName.lowercase() in WRITING_TOOLS && status != ToolStatus.ERROR
+            val writtenFiles = if (status != ToolStatus.ERROR) writtenFilePaths(toolName, stateMap["input"]) else emptyList()
             val boundedOutput = if (truncated) rawOutput?.takeLast(MAX_TOOL_OUTPUT_CHARS) else rawOutput
             val errorText = stateMap["error"]?.jsonPrimitiveOrNull()
             val subagent =
@@ -283,7 +283,7 @@ internal fun OpenCodePart.toChatPart(messageId: String): ChatPart? {
                 outputTruncated = truncated,
                 error = errorText,
                 todos = parsedTodos,
-                filePaths = if (writesFiles) toolFilePaths(stateMap["input"]) else emptyList(),
+                filePaths = writtenFiles,
                 subagent = subagent,
             )
         }

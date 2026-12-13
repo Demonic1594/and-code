@@ -63,6 +63,54 @@ private val TOOL_FILE_PATH_KEYS = listOf("filePath", "file_path", "TargetFile", 
 private val PATCH_FILE_LINE = Regex("""^\*\*\* (Add File|Update File|Move to): (.+)$""", RegexOption.MULTILINE)
 
 /**
+ * The files a tool call wrote, or empty when [toolName] does not write files. Covers the agents' own
+ * writing tools ([WRITING_TOOLS]) and AndCode's built-in `files_edit` and `files_apply_patch` under
+ * any agent's prefix (`and-code-files_files_edit`, `mcp__and-code-files__files_edit`). The built-in
+ * scoped rewrites (`files_structural_replace`, `files_rename_symbol`) name only a folder, so they
+ * report no files here.
+ */
+internal fun writtenFilePaths(
+    toolName: String,
+    input: JsonElement?,
+): List<String> {
+    val name = toolName.lowercase()
+    return when {
+        name.isBuiltInTool("files_edit") ->
+            ((input as? JsonObject)?.get("edits") as? JsonArray)
+                ?.mapNotNull { edit -> (edit as? JsonObject)?.get("path").stringOrNull() }
+                ?.distinct()
+                .orEmpty()
+        name.isBuiltInTool("files_apply_patch") ->
+            (input as? JsonObject)?.get("patch").stringOrNull()?.let(::unifiedDiffFilePaths).orEmpty()
+        name in WRITING_TOOLS -> toolFilePaths(input)
+        else -> emptyList()
+    }
+}
+
+private fun String.isBuiltInTool(tool: String): Boolean = this == tool || endsWith("_$tool")
+
+// Each file a unified diff writes, or deletes when it writes /dev/null, with `a/` and `b/` dropped.
+// A file header is a `--- ` line directly followed by a `+++ ` line, so hunk lines are never read
+// as one.
+private fun unifiedDiffFilePaths(patch: String): List<String> {
+    val paths = linkedSetOf<String>()
+    patch.lines().zipWithNext().forEach { (old, new) ->
+        if (!old.startsWith("--- ") || !new.startsWith("+++ ")) return@forEach
+        val removed = old.diffHeaderPath()
+        val written = new.diffHeaderPath()
+        (if (written == "/dev/null") removed else written)
+            .takeIf { it != "/dev/null" }
+            ?.removePrefix("a/")
+            ?.removePrefix("b/")
+            ?.takeIf { it.isNotEmpty() }
+            ?.let(paths::add)
+    }
+    return paths.toList()
+}
+
+private fun String.diffHeaderPath(): String = substring(4).substringBefore('\t').trim()
+
+/**
  * The files a tool's raw [input] names: a file tool's path key, each entry of a Codex file change's
  * list, or each file an `apply_patch` patch adds or updates. Read from the input as the runtime sent
  * it, since what a [ChatPart.Tool] keeps as its input is text formatted for display.
