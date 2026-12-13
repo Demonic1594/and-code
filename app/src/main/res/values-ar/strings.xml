@@ -2485,4 +2485,10 @@
     <string name="agent_chat_approval_title">العنوان: %1$s</string>
     <string name="agent_chat_approval_first_message">الرسالة الأولى:</string>
     <string name="agent_chat_approval_no_asking">قد ينفّذ %1$s ما يُرسل إليه دون طلب موافقة.</string>
+
+    <!-- Agent messaging: how far agents answering each other may go; added in the fork and not yet reviewed by a speaker of this language. -->
+    <string name="agent_chat_max_hops_row">الرسائل بين الوكلاء</string>
+    <string name="agent_chat_max_hops_value">حتى %1$d</string>
+    <string name="agent_chat_max_hops_dialog_title">الرسائل بين الوكلاء</string>
+    <string name="agent_chat_max_hops_dialog_text">عدد الرسائل التي يمكن للوكلاء الذين يردون على بعضهم تبادلها في محادثة واحدة قبل أن يرفض AndCode الرسالة التالية. الكتابة في أي من المحادثتين تبدأ العد من جديد.</string>
 </resources>

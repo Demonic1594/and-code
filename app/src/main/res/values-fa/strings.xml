@@ -2343,4 +2343,10 @@
     <string name="agent_chat_approval_title">عنوان: %1$s</string>
     <string name="agent_chat_approval_first_message">نخستین پیام:</string>
     <string name="agent_chat_approval_no_asking">%1$s ممکن است آنچه به آن فرستاده می‌شود را بدون پرسیدن تأیید اجرا کند.</string>
+
+    <!-- Agent messaging: how far agents answering each other may go; added in the fork and not yet reviewed by a speaker of this language. -->
+    <string name="agent_chat_max_hops_row">پیام‌های بین عامل‌ها</string>
+    <string name="agent_chat_max_hops_value">حداکثر %1$d</string>
+    <string name="agent_chat_max_hops_dialog_title">پیام‌های بین عامل‌ها</string>
+    <string name="agent_chat_max_hops_dialog_text">چند پیام می‌تواند میان عامل‌هایی که به یکدیگر پاسخ می‌دهند رد و بدل شود تا AndCode پیام بعدی را رد کند. نوشتن شما در هر یک از دو گفتگو شمارش را از نو شروع می‌کند.</string>
 </resources>

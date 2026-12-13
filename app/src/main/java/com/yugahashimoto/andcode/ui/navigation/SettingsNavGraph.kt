@@ -116,6 +116,8 @@ fun NavGraphBuilder.settingsNavGraph(
             onToggleAndroidApkInstall = appPreferences::setAndroidApkInstallEnabled,
             agentChatEnabled = preferences().agentChatEnabled,
             onToggleAgentChat = appPreferences::setAgentChatEnabled,
+            agentChatMaxHops = preferences().agentChatMaxHops,
+            onAgentChatMaxHopsChange = appPreferences::setAgentChatMaxHops,
             onOpenAndroidAccessibilitySettings = {
                 runCatching {
                     context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))

@@ -2367,4 +2367,10 @@
     <string name="agent_chat_sender" translatable="false">%1$s chat “%2$s”</string>
     <string name="agent_chat_sender_unknown" translatable="false">an agent whose chat is not identified</string>
     <string name="agent_chat_delivery_note" translatable="false">A message from another agent, which the user approved. From: %1$s. Answer here as you would to the user; the sender reads your reply.</string>
+
+    <!-- How far agents answering each other may go (Settings > System, under the agent messaging switch). -->
+    <string name="agent_chat_max_hops_row">Messages between agents</string>
+    <string name="agent_chat_max_hops_value">Up to %1$d</string>
+    <string name="agent_chat_max_hops_dialog_title">Messages between agents</string>
+    <string name="agent_chat_max_hops_dialog_text">How many messages may pass back and forth between agents answering each other in one exchange, before AndCode refuses the next one. Typing in either chat starts the count over.</string>
 </resources>

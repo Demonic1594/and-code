@@ -5,6 +5,7 @@ import com.yugahashimoto.andcode.core.api.ProviderCatalog
 import com.yugahashimoto.andcode.core.api.defaultAgentName
 import com.yugahashimoto.andcode.core.api.selectablePrimaryAgents
 import com.yugahashimoto.andcode.data.connection.SecureSettingsRepository
+import com.yugahashimoto.andcode.feature.agentchat.AgentChatLimits
 import com.yugahashimoto.andcode.feature.assistant.TtsTuning
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordGrammar
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,6 +82,8 @@ data class AppPreferences(
     val androidAgentDisplayEnabled: Boolean = false,
     /** Lets agents reach other chats through the `and-code-sessions` MCP server; off until the user turns it on. */
     val agentChatEnabled: Boolean = false,
+    /** How many messages agents answering each other may pass along before the next is refused; see [AgentChatLimits]. */
+    val agentChatMaxHops: Int = AgentChatLimits.DEFAULT_MAX_HOPS,
     /** Per chat (`runtimeId/sessionId`), what agents may do there without asking; see [AgentChatGrants]. */
     val agentChatGrants: Map<String, Set<AgentChatGrant>> = emptyMap(),
     val promptedMcpOptInIds: Set<String> = emptySet(),
@@ -153,6 +156,7 @@ class AppPreferencesRepository(
                 androidApkInstallEnabled = settings.androidApkInstallEnabled,
                 androidAgentDisplayEnabled = settings.androidAgentDisplayEnabled,
                 agentChatEnabled = settings.agentChatEnabled,
+                agentChatMaxHops = settings.agentChatMaxHops,
                 agentChatGrants = AgentChatGrantCodec.decode(settings.agentChatGrants),
                 promptedMcpOptInIds = settings.promptedMcpOptInIds,
                 localRuntimeIdleStopEnabled = settings.localRuntimeIdleStopEnabled,
@@ -581,6 +585,13 @@ class AppPreferencesRepository(
      * kept whole.
      */
     private val agentChatGrantsLock = Any()
+
+    /** Kept within what the Settings slider offers; see [AgentChatLimits.MAX_HOPS_CEILING]. */
+    fun setAgentChatMaxHops(hops: Int) {
+        val clamped = hops.coerceIn(1, AgentChatLimits.MAX_HOPS_CEILING)
+        settings.agentChatMaxHops = clamped
+        mutableState.update { it.copy(agentChatMaxHops = clamped) }
+    }
 
     /** An ask with nothing else stored is the default, so it needs no entry. */
     private fun writeAgentChatGrants(grants: Map<String, Set<AgentChatGrant>>) {

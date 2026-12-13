@@ -204,6 +204,7 @@ internal class FakeStore(
 
 internal class FakeAccess(
     override var enabled: Boolean = true,
+    override var maxHops: Int = AgentChatLimits.DEFAULT_MAX_HOPS,
 ) : AgentChatAccessStore {
     val stored = mutableMapOf<String, AgentChatGrants>()
 

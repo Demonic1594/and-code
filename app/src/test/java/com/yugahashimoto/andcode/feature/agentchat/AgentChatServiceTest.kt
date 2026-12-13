@@ -69,7 +69,7 @@ class AgentChatServiceTest {
             assertEquals("c1", data.getString("sessionId"))
             val (sessionId, prompt) = f.claude.prompts.single()
             assertEquals("c1", sessionId)
-            assertTrue(prompt.text, prompt.text.startsWith("[agent-message hop=1/3 from=ses_a]\n"))
+            assertTrue(prompt.text, prompt.text.startsWith("[agent-message hop=1/15 from=ses_a]\n"))
             assertTrue(prompt.text, prompt.text.contains("From: OpenCode chat “Fix login”."))
             assertTrue(prompt.text, prompt.text.endsWith("\n\nWhich file holds the parser?"))
             // Carried from the chat's last request, as a reply from the notification shade does.
@@ -97,7 +97,7 @@ class AgentChatServiceTest {
 
             f.claude.messages =
                 listOf(
-                    said("m1", "user", "[agent-message hop=1/3] x"),
+                    said("m1", "user", "[agent-message hop=1/15] x"),
                     said("m2", "assistant", "The parser is in Parser.kt", completed = 3L),
                 )
             f.claude.events.emit(OpenCodeEvent.SessionIdle("c1"))
@@ -123,7 +123,7 @@ class AgentChatServiceTest {
 
             f.claude.messages =
                 listOf(
-                    said("m1", "user", "[agent-message hop=1/3] x"),
+                    said("m1", "user", "[agent-message hop=1/15] x"),
                     said("m2", "assistant", "Here is the summary", completed = 3L),
                 )
             f.claude.events.emit(OpenCodeEvent.SessionIdle("c1"))
@@ -183,7 +183,7 @@ class AgentChatServiceTest {
             f.activity.running -= "c1"
             // Without an allow to read, the ticket alone opens the reply.
             f.access.stored.clear()
-            f.claude.messages = listOf(said("m1", "user", "[agent-message hop=1/3 from=ses_a] x"), said("m2", "assistant", "Here it is"))
+            f.claude.messages = listOf(said("m1", "user", "[agent-message hop=1/15 from=ses_a] x"), said("m2", "assistant", "Here it is"))
             assertEquals("idle", f.service.handle(f.call("wait", f.waitArgs("c1", ticket))).getString("status"))
             // Once it fetched that reply the ticket is spent.
             refusalOf { f.service.handle(f.call("wait", f.waitArgs("c1", ticket))) }

@@ -8,12 +8,6 @@ import org.json.JSONObject
 internal const val MAX_MESSAGE_CHARS = 8_000
 
 /**
- * How many times a message may pass from agent to agent before the app refuses the next one.
- * Two agents that keep answering each other stop here; the user can always continue by hand.
- */
-internal const val MAX_HOPS = 3
-
-/**
  * Starts the first line of every message the app delivers to a chat, with the hop it is on and,
  * as far as the app knows it, the chat and the agent it came from. The next send into or out of
  * either chat reads them from it, so a conversation between agents is counted, not guessed.
@@ -24,21 +18,26 @@ internal const val AGENT_MESSAGE_MARK = "[agent-message hop="
 internal fun markableId(value: String?): String? =
     value?.takeIf { it.isNotEmpty() && it.length <= 200 && it.none { ch -> ch == ']' || ch == '=' || ch.isWhitespace() } }
 
-/** `[agent-message hop=2/3 from=<chat> by=<agent>]`, the last two fields only when they are known. */
+/**
+ * `[agent-message hop=2/15 from=<chat> by=<agent>]`: the hop against the limit in effect, then the sender's
+ * chat and agent when they are known.
+ */
 internal fun agentMessageMark(
     hop: Int,
+    maxHops: Int,
     from: String?,
     by: String?,
-): String = "[agent-message ${markText("hop", "$hop/$MAX_HOPS", "from", from, "by", by)}]"
+): String = "[agent-message ${markText("hop", "$hop/$maxHops", "from", from, "by", by)}]"
 
 /** The message a chat receives: the mark, a note naming the sender, a blank line, then the agent's words. */
 internal fun agentMessage(
     hop: Int,
+    maxHops: Int,
     note: String,
     text: String,
     from: String? = null,
     by: String? = null,
-): String = "${agentMessageMark(hop, from, by)}\n$note\n\n${text.trim()}"
+): String = "${agentMessageMark(hop, maxHops, from, by)}\n$note\n\n${text.trim()}"
 
 /** The hop of a message the app delivered, or null for text that did not come from another agent. */
 internal fun agentMessageHop(text: String): Int? = markFields(text)?.get("hop")?.substringBefore('/')?.toIntOrNull()?.takeIf { it > 0 }

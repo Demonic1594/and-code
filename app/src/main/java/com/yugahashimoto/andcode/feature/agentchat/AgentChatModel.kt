@@ -80,6 +80,13 @@ internal object AgentChatLimits {
     const val DELIVERY_MEMORY_MILLIS = 30 * 60_000L
 
     const val MAX_PENDING_APPROVALS = 5
+
+    /**
+     * How many messages may pass back and forth between agents answering each other before the next
+     * is refused, until the user steps in: the default, and the most the user can set in Settings.
+     */
+    const val DEFAULT_MAX_HOPS = 15
+    const val MAX_HOPS_CEILING = 30
     const val DEFAULT_LIST = 50
     const val MAX_LIST = 200
     const val DEFAULT_READ_LIMIT = 20

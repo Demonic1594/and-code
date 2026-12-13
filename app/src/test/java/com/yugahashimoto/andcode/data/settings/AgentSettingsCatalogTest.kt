@@ -48,6 +48,7 @@ class AgentSettingsCatalogTest {
             "androidDeviceControlEnabled",
             "androidApkInstallEnabled",
             "agentChatEnabled",
+            "agentChatMaxHops",
             "analyticsEnabled",
             "wakeWordEnabled",
         ).forEach {

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.FilterList
@@ -95,6 +96,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.feature.agentchat.AgentChatLimits
 import com.yugahashimoto.andcode.feature.androidcontrol.rememberAndroidControlStatus
 import com.yugahashimoto.andcode.ui.lock.DeviceUnlock
 import com.yugahashimoto.andcode.ui.theme.AndCodeTheme
@@ -126,6 +128,8 @@ fun SettingsScreenV2(
     onToggleAndroidApkInstall: (Boolean) -> Unit = {},
     agentChatEnabled: Boolean = false,
     onToggleAgentChat: (Boolean) -> Unit = {},
+    agentChatMaxHops: Int = AgentChatLimits.DEFAULT_MAX_HOPS,
+    onAgentChatMaxHopsChange: (Int) -> Unit = {},
     onOpenAndroidAccessibilitySettings: () -> Unit = {},
     onOpenAndroidNotificationAccessSettings: () -> Unit = {},
     onOpenRemoteConnection: () -> Unit,
@@ -184,6 +188,7 @@ fun SettingsScreenV2(
     var showSyntaxThemeDialog by remember { mutableStateOf(false) }
     var showAutoArchiveStaleDaysDialog by remember { mutableStateOf(false) }
     var showAutoArchiveMaxSessionsDialog by remember { mutableStateOf(false) }
+    var showAgentChatMaxHopsDialog by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TopAppBar(
@@ -531,6 +536,15 @@ fun SettingsScreenV2(
                     checked = agentChatEnabled,
                     onCheckedChange = onToggleAgentChat,
                 )
+                if (agentChatEnabled) {
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Default.CompareArrows,
+                        title = stringResource(R.string.agent_chat_max_hops_row),
+                        value = stringResource(R.string.agent_chat_max_hops_value, agentChatMaxHops),
+                        onClick = { showAgentChatMaxHopsDialog = true },
+                    )
+                }
                 SettingsDivider()
                 SettingsRow(
                     icon = Icons.Default.Router,
@@ -842,6 +856,39 @@ fun SettingsScreenV2(
             },
             dismissButton = {
                 TextButton(onClick = { showAutoArchiveStaleDaysDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    if (showAgentChatMaxHopsDialog) {
+        var sliderValue by remember { mutableFloatStateOf(agentChatMaxHops.toFloat()) }
+        AlertDialog(
+            onDismissRequest = { showAgentChatMaxHopsDialog = false },
+            title = { Text(stringResource(R.string.agent_chat_max_hops_dialog_title)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.agent_chat_max_hops_value, sliderValue.toInt()))
+                    Slider(
+                        value = sliderValue,
+                        onValueChange = { sliderValue = it },
+                        valueRange = 1f..AgentChatLimits.MAX_HOPS_CEILING.toFloat(),
+                        steps = AgentChatLimits.MAX_HOPS_CEILING - 2,
+                    )
+                    Text(stringResource(R.string.agent_chat_max_hops_dialog_text))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onAgentChatMaxHopsChange(sliderValue.toInt())
+                    showAgentChatMaxHopsDialog = false
+                }) {
+                    Text(stringResource(R.string.close_description))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAgentChatMaxHopsDialog = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             },

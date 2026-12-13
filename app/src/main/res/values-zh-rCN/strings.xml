@@ -2275,4 +2275,10 @@
     <string name="agent_chat_approval_title">标题：%1$s</string>
     <string name="agent_chat_approval_first_message">第一条消息：</string>
     <string name="agent_chat_approval_no_asking">%1$s 可能不经批准就运行收到的内容。</string>
+
+    <!-- Agent messaging: how far agents answering each other may go; added in the fork and not yet reviewed by a speaker of this language. -->
+    <string name="agent_chat_max_hops_row">智能体之间的消息数</string>
+    <string name="agent_chat_max_hops_value">最多 %1$d 条</string>
+    <string name="agent_chat_max_hops_dialog_title">智能体之间的消息数</string>
+    <string name="agent_chat_max_hops_dialog_text">互相应答的智能体在一次往来中最多能传递多少条消息，之后 AndCode 会拒绝下一条。你在任一对话中输入后重新计数。</string>
 </resources>

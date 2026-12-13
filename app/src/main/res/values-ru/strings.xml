@@ -2401,4 +2401,10 @@
     <string name="agent_chat_approval_title">Название: %1$s</string>
     <string name="agent_chat_approval_first_message">Первое сообщение:</string>
     <string name="agent_chat_approval_no_asking">%1$s может выполнить отправленное без запроса разрешения.</string>
+
+    <!-- Agent messaging: how far agents answering each other may go; added in the fork and not yet reviewed by a speaker of this language. -->
+    <string name="agent_chat_max_hops_row">Сообщения между агентами</string>
+    <string name="agent_chat_max_hops_value">До %1$d</string>
+    <string name="agent_chat_max_hops_dialog_title">Сообщения между агентами</string>
+    <string name="agent_chat_max_hops_dialog_text">Сколько сообщений могут обменять агенты, отвечающие друг другу, прежде чем AndCode отклонит следующее. Сообщение, написанное вами в любом из двух чатов, начинает счёт заново.</string>
 </resources>

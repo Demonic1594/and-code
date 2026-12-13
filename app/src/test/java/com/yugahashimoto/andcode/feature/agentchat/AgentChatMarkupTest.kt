@@ -15,25 +15,26 @@ import org.junit.Test
 class AgentChatMarkupTest {
     @Test
     fun `a delivered message opens with its hop, which the next send out of that chat reads back`() {
-        val text = agentMessage(2, "A message from another agent.", "  Which file holds the parser?  ")
+        val text = agentMessage(2, 15, "A message from another agent.", "  Which file holds the parser?  ")
 
-        assertTrue(text, text.startsWith("[agent-message hop=2/3]\n"))
+        assertTrue(text, text.startsWith("[agent-message hop=2/15]\n"))
         assertEquals("A message from another agent.\n\nWhich file holds the parser?", text.substringAfter("]\n"))
         assertEquals(2, agentMessageHop(text))
     }
 
     @Test
     fun `the mark names the chat and the agent the message came from, as far as the app knows them`() {
-        val both = agentMessage(2, "A message from another agent.", "Which file?", from = "ses_a", by = "9f3a")
-        val chatOnly = agentMessage(2, "A message from another agent.", "Which file?", from = "ses_a")
-        val nobody = agentMessage(1, "A message from another agent.", "Which file?")
+        val both = agentMessage(2, 15, "A message from another agent.", "Which file?", from = "ses_a", by = "9f3a")
+        val chatOnly = agentMessage(2, 15, "A message from another agent.", "Which file?", from = "ses_a")
+        val nobody = agentMessage(1, 30, "A message from another agent.", "Which file?")
 
-        assertEquals("[agent-message hop=2/3 from=ses_a by=9f3a]", both.substringBefore('\n'))
+        assertEquals("[agent-message hop=2/15 from=ses_a by=9f3a]", both.substringBefore('\n'))
         assertEquals("ses_a", agentMessageSender(both))
         assertEquals("9f3a", agentMessageCaller(both))
-        assertEquals("[agent-message hop=2/3 from=ses_a]", chatOnly.substringBefore('\n'))
+        assertEquals("[agent-message hop=2/15 from=ses_a]", chatOnly.substringBefore('\n'))
         assertNull(agentMessageCaller(chatOnly))
-        assertEquals("[agent-message hop=1/3]", nobody.substringBefore('\n'))
+        // The limit is the user's setting, so the mark says the one in effect when the message arrived.
+        assertEquals("[agent-message hop=1/30]", nobody.substringBefore('\n'))
         assertNull(agentMessageSender(nobody))
         assertEquals(2, agentMessageHop(both))
         assertEquals("ses_a", markableId("ses_a"))

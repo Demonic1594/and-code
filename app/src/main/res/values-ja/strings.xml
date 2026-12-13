@@ -2295,4 +2295,10 @@
     <string name="agent_chat_approval_title">タイトル: %1$s</string>
     <string name="agent_chat_approval_first_message">最初のメッセージ:</string>
     <string name="agent_chat_approval_no_asking">%1$sは、送られた内容を承認なしで実行する場合があります。</string>
+
+    <!-- Agent messaging: how far agents answering each other may go; added in the fork and not yet reviewed by a speaker of this language. -->
+    <string name="agent_chat_max_hops_row">エージェント間のメッセージ数</string>
+    <string name="agent_chat_max_hops_value">最大 %1$d</string>
+    <string name="agent_chat_max_hops_dialog_title">エージェント間のメッセージ数</string>
+    <string name="agent_chat_max_hops_dialog_text">互いに応答し合うエージェントが、AndCodeが次のメッセージを拒否するまでに1回のやり取りで交換できるメッセージの数です。どちらかのチャットにあなたが入力すると数え直します。</string>
 </resources>

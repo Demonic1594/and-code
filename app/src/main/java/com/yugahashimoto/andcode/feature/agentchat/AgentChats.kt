@@ -106,8 +106,9 @@ internal class AgentChats(
     /**
      * The hop a message from [sender] into [ref]'s chat is on: one past the deepest the two chats
      * are already on. A chat whose latest message from the user came from another agent is
-     * answering it, so agents that keep answering each other stop at [MAX_HOPS], whichever agent
-     * they are and whether or not the caller names its own chat.
+     * answering it, so agents that keep answering each other stop at the limit the user set
+     * ([AgentChatAccessStore.maxHops]), whichever agent they are and whether or not the caller
+     * names its own chat.
      */
     suspend fun nextHop(
         target: RuntimeTarget,
@@ -117,9 +118,10 @@ internal class AgentChats(
         val fromSender = sender.ref?.let { hopOf(registry.target(it.runtimeId), it.session.id, askedBy = null) } ?: 0
         val fromTarget = hopOf(target, ref.session.id, askedBy = sender)
         val hop = maxOf(fromSender, fromTarget) + 1
-        if (hop > MAX_HOPS) {
+        val maxHops = access.maxHops
+        if (hop > maxHops) {
             throw AgentChatRefused(
-                "this exchange between agents has reached its limit of $MAX_HOPS hops, so nothing was sent." +
+                "this exchange between agents has passed its limit of $maxHops messages, so nothing was sent." +
                     " Summarize for the user in your reply and let them carry it on.",
             )
         }

@@ -89,6 +89,12 @@ class RepositoryAgentChatCatalog(
 interface AgentChatAccessStore {
     val enabled: Boolean
 
+    /**
+     * How many messages may pass back and forth between agents answering each other before the next
+     * is refused; see [AgentChatLimits.DEFAULT_MAX_HOPS].
+     */
+    val maxHops: Int
+
     fun grants(
         runtimeId: String,
         sessionId: String,
@@ -107,6 +113,9 @@ class PreferencesAgentChatAccess(
 ) : AgentChatAccessStore {
     override val enabled: Boolean
         get() = preferences.state.value.agentChatEnabled
+
+    override val maxHops: Int
+        get() = preferences.state.value.agentChatMaxHops
 
     override fun grants(
         runtimeId: String,

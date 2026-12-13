@@ -392,6 +392,18 @@ object AgentSettingsCatalog {
                 protectedReason = PROTECTED_SECURITY,
             ),
             AgentSettingDescriptor(
+                key = "agentChatMaxHops",
+                category = "security",
+                description =
+                    "How many messages may pass back and forth between agents answering each other " +
+                        "before the next is refused, from 1 to 30.",
+                type = AgentSettingType.INTEGER,
+                min = 1.0,
+                max = 30.0,
+                read = { it.agentChatMaxHops },
+                protectedReason = PROTECTED_SECURITY,
+            ),
+            AgentSettingDescriptor(
                 key = "analyticsEnabled",
                 category = "security",
                 description = "Send anonymous usage analytics and crash reports.",

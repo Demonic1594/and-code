@@ -11,6 +11,7 @@ import com.yugahashimoto.andcode.data.repository.decodeSessionPullRequests
 import com.yugahashimoto.andcode.data.repository.encodeSessionPullRequests
 import com.yugahashimoto.andcode.data.security.EncryptedPreferences
 import com.yugahashimoto.andcode.feature.actions.ProjectActionTrustStore
+import com.yugahashimoto.andcode.feature.agentchat.AgentChatLimits
 import com.yugahashimoto.andcode.feature.chat.RunningSessionStore
 import com.yugahashimoto.andcode.feature.settings.GitHubAccountStore
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordGrammar
@@ -629,6 +630,11 @@ class SecureSettingsRepository(context: Context) :
         get() = preferences.getBoolean(KEY_AGENT_CHAT_ENABLED, false)
         set(value) = preferences.edit().putBoolean(KEY_AGENT_CHAT_ENABLED, value).apply()
 
+    /** How many messages agents answering each other may pass along before the next is refused; kept within what Settings offers. */
+    var agentChatMaxHops: Int
+        get() = preferences.getInt(KEY_AGENT_CHAT_MAX_HOPS, AgentChatLimits.DEFAULT_MAX_HOPS).coerceIn(1, AgentChatLimits.MAX_HOPS_CEILING)
+        set(value) = preferences.edit().putInt(KEY_AGENT_CHAT_MAX_HOPS, value).apply()
+
     /**
      * Per chat, what agents may do there without asking, as `runtimeId/sessionId:grant` entries
      * (`AgentChatGrantCodec` reads and writes them).
@@ -796,6 +802,7 @@ class SecureSettingsRepository(context: Context) :
         private const val KEY_ANDROID_APK_INSTALL = "android_apk_install"
         private const val KEY_ANDROID_AGENT_DISPLAY = "android_agent_display"
         private const val KEY_AGENT_CHAT_ENABLED = "agent_chat_enabled"
+        private const val KEY_AGENT_CHAT_MAX_HOPS = "agent_chat_max_hops"
         private const val KEY_AGENT_CHAT_GRANTS = "agent_chat_grants"
         private const val KEY_PROMPTED_MCP_OPT_IN_IDS = "prompted_mcp_opt_in_ids"
         private const val KEY_LOCAL_RUNTIME_IDLE_STOP_ENABLED = "local_runtime_idle_stop_enabled"

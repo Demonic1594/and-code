@@ -2357,4 +2357,10 @@
     <string name="agent_chat_approval_title">Título: %1$s</string>
     <string name="agent_chat_approval_first_message">Primeira mensagem:</string>
     <string name="agent_chat_approval_no_asking">%1$s pode executar o que recebe sem pedir aprovação.</string>
+
+    <!-- Agent messaging: how far agents answering each other may go; added in the fork and not yet reviewed by a speaker of this language. -->
+    <string name="agent_chat_max_hops_row">Mensagens entre agentes</string>
+    <string name="agent_chat_max_hops_value">Até %1$d</string>
+    <string name="agent_chat_max_hops_dialog_title">Mensagens entre agentes</string>
+    <string name="agent_chat_max_hops_dialog_text">Quantas mensagens os agentes que respondem um ao outro podem trocar antes de o AndCode recusar a próxima. Escrever em qualquer um dos dois chats reinicia a contagem.</string>
 </resources>

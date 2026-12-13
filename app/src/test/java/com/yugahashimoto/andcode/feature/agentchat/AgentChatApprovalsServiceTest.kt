@@ -250,15 +250,15 @@ class AgentChatApprovalsServiceTest {
         runTest {
             val f = fixture()
             f.access.allow(AgentChatGrant.SEND)
-            f.opencode.messages = listOf(said("m0", "user", agentMessage(1, "A message from another agent.", "start")))
+            f.opencode.messages = listOf(said("m0", "user", agentMessage(1, 15, "A message from another agent.", "start")))
 
             f.service.handle(f.send("answer two"))
 
-            assertTrue(f.claude.prompts.single().second.text.startsWith("[agent-message hop=2/3 from=ses_a]"))
+            assertTrue(f.claude.prompts.single().second.text.startsWith("[agent-message hop=2/15 from=ses_a]"))
             f.activity.running -= "c1"
-            f.opencode.messages = listOf(said("m0", "user", agentMessage(MAX_HOPS, "A message from another agent.", "start")))
+            f.opencode.messages = listOf(said("m0", "user", agentMessage(f.access.maxHops, 15, "A message from another agent.", "start")))
 
-            assertTrue(refusalOf { f.service.handle(f.send("answer four")) }.contains("limit of $MAX_HOPS hops"))
+            assertTrue(refusalOf { f.service.handle(f.send("answer four")) }.contains("passed its limit of ${f.access.maxHops} messages"))
             assertEquals(1, f.claude.prompts.size)
         }
 
@@ -267,11 +267,11 @@ class AgentChatApprovalsServiceTest {
         runTest {
             val f = fixture()
             f.access.allow(AgentChatGrant.SEND)
-            f.claude.messages = listOf(said("m0", "user", agentMessage(MAX_HOPS, "A message from another agent.", "earlier")))
+            f.claude.messages = listOf(said("m0", "user", agentMessage(f.access.maxHops, 15, "A message from another agent.", "earlier")))
 
             val reason = refusalOf { f.service.handle(f.call("send", f.sendArgs(), chat = null)) }
 
-            assertTrue(reason, reason.contains("limit of $MAX_HOPS hops"))
+            assertTrue(reason, reason.contains("passed its limit of ${f.access.maxHops} messages"))
             assertTrue(f.claude.prompts.isEmpty())
         }
 
@@ -282,12 +282,12 @@ class AgentChatApprovalsServiceTest {
             f.access.allow(AgentChatGrant.SEND)
             f.claude.messages =
                 listOf(
-                    said("m0", "user", agentMessage(MAX_HOPS, "A message from another agent.", "earlier", from = "ses_a")),
+                    said("m0", "user", agentMessage(f.access.maxHops, 15, "A message from another agent.", "earlier", from = "ses_a")),
                 )
 
             f.service.handle(f.send("and one more"))
 
-            assertTrue(f.claude.prompts.single().second.text.startsWith("[agent-message hop=1/3 from=ses_a]"))
+            assertTrue(f.claude.prompts.single().second.text.startsWith("[agent-message hop=1/15 from=ses_a]"))
         }
 
     @Test
@@ -295,11 +295,29 @@ class AgentChatApprovalsServiceTest {
         runTest {
             val f = fixture()
             f.access.allow(AgentChatGrant.SEND)
-            f.claude.messages = listOf(said("m0", "user", agentMessage(MAX_HOPS, "A message from another agent.", "earlier", by = "9f3a")))
+            f.claude.messages =
+                listOf(
+                    said("m0", "user", agentMessage(f.access.maxHops, 15, "A message from another agent.", "earlier", by = "9f3a")),
+                )
 
             f.service.handle(f.call("send", f.sendArgs(), chat = null, caller = "9f3a"))
 
-            assertTrue(f.claude.prompts.single().second.text.startsWith("[agent-message hop=1/3 by=9f3a]"))
+            assertTrue(f.claude.prompts.single().second.text.startsWith("[agent-message hop=1/15 by=9f3a]"))
+        }
+
+    @Test
+    fun `the limit on an exchange is the user's setting`() =
+        runTest {
+            val f = fixture()
+            f.access.allow(AgentChatGrant.SEND)
+            f.access.maxHops = 2
+            f.opencode.messages = listOf(said("m0", "user", agentMessage(2, 2, "A message from another agent.", "earlier")))
+
+            val reason = refusalOf { f.service.handle(f.send("and back again")) }
+
+            assertTrue(reason, reason.contains("passed its limit of 2 messages"))
+            assertEquals(2, f.access.maxHops)
+            assertTrue(f.claude.prompts.isEmpty())
         }
 
     @Test
@@ -378,7 +396,7 @@ class AgentChatApprovalsServiceTest {
             assertEquals("new-1", data.getString("sessionId"))
             assertEquals("Parser tests" to "/workspace/app", f.claude.created.single())
             val prompt = f.claude.prompts.single().second
-            assertTrue(prompt.text, prompt.text.startsWith("[agent-message hop=1/3 from=ses_a]"))
+            assertTrue(prompt.text, prompt.text.startsWith("[agent-message hop=1/15 from=ses_a]"))
             assertTrue(prompt.text, prompt.text.endsWith("Add tests for the parser"))
             assertNull(prompt.agent)
             assertEquals(1, f.refreshes)

@@ -148,7 +148,14 @@ class AgentChatService internal constructor(
         val agent = agentText.agentName(ref.agent)
         val from = fromLabel(sender)
         val delivered =
-            agentMessage(hop, agentText.deliveryNote(agentNameOf(sender), titleOf(sender)), text, senderId(sender), sender.caller)
+            agentMessage(
+                hop,
+                access.maxHops,
+                agentText.deliveryNote(agentNameOf(sender), titleOf(sender)),
+                text,
+                senderId(sender),
+                sender.caller,
+            )
         // On the line, the caller's own time is the limit; once it has given up waiting the reply
         // gets the whole allowance.
         val deliver: suspend (AgentChatDeadline?) -> JSONObject = {
@@ -284,7 +291,7 @@ class AgentChatService internal constructor(
             .deliver(
                 target,
                 ref,
-                agentMessage(AgentChatLimits.FIRST_HOP, note, text, senderId(sender), sender.caller),
+                agentMessage(AgentChatLimits.FIRST_HOP, access.maxHops, note, text, senderId(sender), sender.caller),
                 carrySettings = false,
                 waitForReply = waitForReply,
                 replyTimeoutMillis = replyTimeoutMillis,

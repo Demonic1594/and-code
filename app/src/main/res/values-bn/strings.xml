@@ -2248,4 +2248,10 @@
     <string name="agent_chat_approval_title">শিরোনাম: %1$s</string>
     <string name="agent_chat_approval_first_message">প্রথম বার্তা:</string>
     <string name="agent_chat_approval_no_asking">%1$s অনুমোদন না নিয়েই পাঠানো বিষয়টি চালাতে পারে।</string>
+
+    <!-- Agent messaging: how far agents answering each other may go; added in the fork and not yet reviewed by a speaker of this language. -->
+    <string name="agent_chat_max_hops_row">এজেন্টদের মধ্যে বার্তা</string>
+    <string name="agent_chat_max_hops_value">সর্বোচ্চ %1$d</string>
+    <string name="agent_chat_max_hops_dialog_title">এজেন্টদের মধ্যে বার্তা</string>
+    <string name="agent_chat_max_hops_dialog_text">একে অপরের উত্তর দেওয়া এজেন্টরা এক বিনিময়ে কতটি বার্তা আদান-প্রদান করতে পারে, তার পরে AndCode পরবর্তীটি প্রত্যাখ্যান করে। যেকোনো চ্যাটে আপনি লিখলে গুনে আবার শুরু হয়।</string>
 </resources>
