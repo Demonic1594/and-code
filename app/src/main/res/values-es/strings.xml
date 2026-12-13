@@ -598,8 +598,7 @@
     <string name="remote_test_connection_button">Probar conexión</string>
     <string name="remote_save_connection_button">Guardar esta conexión</string>
 
-    <string name="section_agents_runtime_settings">Agentes y tiempo de ejecución</string>
-
+    <string name="section_agents_runtime_settings">Agentes y entorno de ejecución</string>
     <string name="section_assistant_device_settings">Asistente y control de dispositivos</string>
     <string name="section_app_settings">Ajustes de la aplicación</string>
     <string name="settings_home_assistant_row">Asistente de inicio</string>

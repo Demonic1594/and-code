@@ -611,8 +611,7 @@
     <string name="remote_save_connection_button">Сохранить это подключение</string>
 
     <string name="section_agents_runtime_settings">Агенты и среда выполнения</string>
-
-    <string name="section_assistant_device_settings">Помощник и управление устройствами</string>
+    <string name="section_assistant_device_settings">Ассистент и управление устройствами</string>
     <string name="section_app_settings">Настройки приложения</string>
     <string name="settings_home_assistant_row">Домашний ассистент</string>
     <string name="assistant_enabled_pill">Включено</string>

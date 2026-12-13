@@ -462,7 +462,7 @@
     <string name="remote_test_connection_button">সংযোগ পরীক্ষা করুন</string>
     <string name="remote_save_connection_button">এই সংযোগ সেভ করুন</string>
     <string name="section_agents_runtime_settings">এজেন্ট এবং রানটাইম</string>
-    <string name="section_assistant_device_settings">সহকারী ও ডিভাইস নিয়ন্ত্রণ</string>
+    <string name="section_assistant_device_settings">অ্যাসিস্ট্যান্ট ও ডিভাইস নিয়ন্ত্রণ</string>
     <string name="section_app_settings">অ্যাপ সেটিংস</string>
     <string name="settings_home_assistant_row">ডিজিটাল অ্যাসিস্ট্যান্ট</string>
     <string name="assistant_enabled_pill">চালু</string>
