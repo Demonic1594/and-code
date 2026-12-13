@@ -325,15 +325,54 @@ class AgentChatApprovalsServiceTest {
         runTest {
             val f = fixture()
             f.access.allow(AgentChatGrant.SEND)
-            repeat(AgentChatLimits.RATE_LIMIT_COUNT) { n ->
+            val limit = AgentChatLimits.rateLimitFor(f.access.maxHops)
+            repeat(limit) { n ->
                 f.service.handle(f.send("message $n"))
                 f.activity.running -= "c1"
             }
 
             val reason = refusalOf { f.service.handle(f.send("one more")) }
 
-            assertTrue(reason, reason.contains("already got ${AgentChatLimits.RATE_LIMIT_COUNT} messages"))
-            assertEquals(AgentChatLimits.RATE_LIMIT_COUNT, f.claude.prompts.size)
+            assertTrue(reason, reason.contains("already got $limit messages"))
+            assertEquals(limit, f.claude.prompts.size)
+        }
+
+    @Test
+    fun `two agents can answer each other up to the limit without the rate limit cutting in`() =
+        runTest {
+            val f = fixture()
+            f.access.allow(AgentChatGrant.SEND, on = "claude-code-local", chat = "c1")
+            f.access.allow(AgentChatGrant.SEND, on = "local-android", chat = "ses_a")
+            val limit = AgentChatLimits.DEFAULT_MAX_HOPS
+
+            for (hop in 1..limit) {
+                val toClaude = hop % 2 == 1
+                val data =
+                    if (toClaude) {
+                        f.service.handle(f.send("hop $hop"))
+                    } else {
+                        val back =
+                            JSONObject()
+                                .put("runtimeId", "local-android")
+                                .put("sessionId", "ses_a")
+                                .put("message", "hop $hop")
+                        f.service.handle(f.call("send", back, chat = "c1"))
+                    }
+                assertEquals("sent", data.getString("status"))
+                val target = if (toClaude) f.claude else f.opencode
+                val delivered = target.prompts.last().second.text
+                assertTrue(delivered, delivered.startsWith("[agent-message hop=$hop/$limit "))
+                // What the app delivered is the newest message from the user in the chat that received it.
+                val transcript = listOf(said("m$hop", "user", delivered))
+                if (toClaude) f.claude.messages = transcript else f.opencode.messages = transcript
+                f.activity.running -= if (toClaude) "c1" else "ses_a"
+            }
+
+            val reason = refusalOf { f.service.handle(f.send("one too many")) }
+
+            assertTrue(reason, reason.contains("passed its limit of $limit messages"))
+            assertEquals((limit + 1) / 2, f.claude.prompts.size)
+            assertEquals(limit / 2, f.opencode.prompts.size)
         }
 
     @Test

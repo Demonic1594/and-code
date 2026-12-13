@@ -69,9 +69,18 @@ internal object AgentChatLimits {
     const val BUSY_READ_TIMEOUT_MILLIS = 3_000L
     const val HOP_LOOKUP_MILLIS = 5_000L
 
-    /** Messages one chat takes from agents within the window. A loop that keeps making new chats is stopped by the approvals. */
-    const val RATE_LIMIT_COUNT = 4
+    /** The fewest messages one chat takes from agents within the window; see [rateLimitFor]. */
+    const val RATE_LIMIT_FLOOR = 4
     const val RATE_LIMIT_WINDOW_MILLIS = 5 * 60_000L
+
+    /**
+     * How many messages one chat takes from agents within the window: half the hop limit, rounded
+     * up, and never fewer than [RATE_LIMIT_FLOOR]. Two agents answering each other put a message
+     * into each chat every other hop, so this lets an exchange run to the hop limit inside one
+     * window instead of being cut short by the rate limit. A loop that keeps making new chats is
+     * stopped by the approvals.
+     */
+    fun rateLimitFor(maxHops: Int): Int = maxOf(RATE_LIMIT_FLOOR, (maxHops + 1) / 2)
 
     /** After a refusal the same request is not put to the user again for this long. */
     const val REFUSAL_COOLDOWN_MILLIS = 5 * 60_000L

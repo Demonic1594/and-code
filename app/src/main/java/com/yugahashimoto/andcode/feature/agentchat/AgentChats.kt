@@ -155,14 +155,15 @@ internal class AgentChats(
         return if (sameChat || sameAgent) 0 else agentMessageHop(text) ?: 0
     }
 
-    /** Refuses a chat that has had its fill of messages from agents in a short while. */
+    /** Refuses a chat that has had its fill of messages from agents in a short while; see [AgentChatLimits.rateLimitFor]. */
     fun admit(ref: RuntimeSessionRef) {
         val time = now()
+        val limit = AgentChatLimits.rateLimitFor(access.maxHops)
         synchronized(lock) {
             val recent = deliveries[ref.session.id].orEmpty().filter { time - it.at < AgentChatLimits.RATE_LIMIT_WINDOW_MILLIS }
-            if (recent.size >= AgentChatLimits.RATE_LIMIT_COUNT) {
+            if (recent.size >= limit) {
                 throw AgentChatRefused(
-                    "the chat already got ${AgentChatLimits.RATE_LIMIT_COUNT} messages from agents in the last" +
+                    "the chat already got $limit messages from agents in the last" +
                         " ${AgentChatLimits.RATE_LIMIT_WINDOW_MILLIS / 60_000} minutes, so nothing was sent." +
                         " Wait, or ask the user in your reply.",
                 )
