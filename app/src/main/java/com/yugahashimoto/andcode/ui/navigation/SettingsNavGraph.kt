@@ -110,6 +110,8 @@ fun NavGraphBuilder.settingsNavGraph(
             onOpenGitHubSettings = { navController.navigate(ROUTE_SETTINGS_GITHUB) },
             onOpenLocalRuntime = { navController.navigate(LOCAL_RUNTIME_MANAGEMENT_ROUTE) },
             onOpenGuestBrowser = { navController.navigate(ROUTE_GUEST_BROWSER) },
+            languageServersEnabled = preferences().languageServersEnabled,
+            onToggleLanguageServers = appPreferences::setLanguageServersEnabled,
             androidDeviceControlEnabled = preferences().androidDeviceControlEnabled,
             onToggleAndroidDeviceControl = appPreferences::setAndroidDeviceControlEnabled,
             androidApkInstallEnabled = preferences().androidApkInstallEnabled,

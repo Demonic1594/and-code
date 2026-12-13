@@ -54,6 +54,9 @@ internal fun codexSideForkParams(threadId: String): JsonObject =
                     "mcp_servers.${LocalRuntimeInstaller.FILES_MCP_NAME}.enabled_tools",
                     JsonArray(CodexMcp.SIDE_QUESTION_FILES_TOOLS.map(::JsonPrimitive)),
                 )
+                // Language servers can run the project's own programs (node_modules/.bin, build
+                // scripts), so the read-only fork keeps to the name-based answers even when they are on.
+                put("mcp_servers.${LocalRuntimeInstaller.FILES_MCP_NAME}.env.ANDCODE_LSP", JsonPrimitive("0"))
                 put("mcp_servers.${LocalRuntimeInstaller.CHAT_MCP_NAME}.enabled", JsonPrimitive(false))
                 put("mcp_servers.${LocalRuntimeInstaller.RUN_MCP_NAME}.enabled", JsonPrimitive(false))
                 put("mcp_servers.${LocalRuntimeInstaller.WATCH_MCP_NAME}.enabled", JsonPrimitive(false))

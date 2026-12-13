@@ -1,0 +1,957 @@
+#!/usr/bin/env python3
+"""Language-server passthrough for the AndCode files server (stdlib only, opt-in).
+
+When the user turns on "Use installed language servers" in AndCode's settings, the
+files server asks a language server that is already installed in the project or the
+guest (pyright, typescript-language-server, gopls, rust-analyzer, clangd and a few
+more) instead of relying on name matching alone:
+
+- ``files_find_references`` lists the references the compiler sees, so a same-named
+  function elsewhere, a comment or a string is no longer counted.
+- ``files_find_symbol`` with ``at`` jumps to the definition of a name used at one
+  place (go-to-definition), which follows imports, aliases, overloads and generics.
+- ``files_impact`` and ``files_call_path`` keep only the callers the server confirms
+  and add the ones name matching missed (dependency injection, aliased imports).
+
+Nothing is downloaded or installed here. Off by default: the app writes
+/root/.config/and-code/language-servers.json ({"enabled": true}) when the user turns
+it on, and ANDCODE_LSP=1 or 0 overrides that file. A server starts on its first use,
+for one project root, and stops after IDLE seconds without a request (5 minutes by
+default), when the files server exits, or when a third one would start, so it costs
+no memory unless it is used. Every answer falls back to the name-based one when no
+server is installed for the language, it fails, or it is still indexing.
+
+The JSON-RPC framing, the server-to-client replies (workspace/configuration and
+friends) and addressing a symbol by name rather than by position follow the same
+ideas as isaacphi/mcp-language-server and bug-ops/mcpls; the code is our own.
+"""
+
+import atexit
+import json
+import os
+import shutil
+import signal
+import subprocess
+import threading
+import time
+import urllib.parse
+from collections import OrderedDict
+from pathlib import Path
+
+CONFIG_PATH = Path("/root/.config/and-code/language-servers.json")
+CONFIG_PATH_ENV = "ANDCODE_LSP_CONFIG"
+ENABLED_ENV = "ANDCODE_LSP"
+IDLE_ENV = "ANDCODE_LSP_IDLE_S"
+DEFAULT_IDLE_S = 300
+# Under the agents' 120 s MCP timeout with room for the name-based fallback: starting (30 s), waiting for
+# indexing (20 s) and the first request (30 s) together stay under 80 s.
+FIRST_REQUEST_TIMEOUT_S = 30
+REQUEST_TIMEOUT_S = 20
+# Waiting for a server to finish indexing (work-done progress) before asking it.
+QUIET_WAIT_S = 20
+# A server that reports no progress at all is asked after START_GRACE_S; one that does, SETTLE_S after its last report.
+START_GRACE_S = 2.0
+SETTLE_S = 0.6
+# For this long after start, an empty answer is asked again (see Client.ask).
+FRESH_S = 30
+MAX_SERVERS = 2
+MAX_OPEN_DOCS = 64
+MAX_DOC_BYTES = 1_000_000
+
+# Language id (for didOpen) by file extension.
+LANGUAGE_IDS = {
+    ".py": "python",
+    ".pyi": "python",
+    ".ts": "typescript",
+    ".mts": "typescript",
+    ".cts": "typescript",
+    ".tsx": "typescriptreact",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".jsx": "javascriptreact",
+    ".go": "go",
+    ".rs": "rust",
+    ".c": "c",
+    ".h": "c",
+    ".cc": "cpp",
+    ".cpp": "cpp",
+    ".cxx": "cpp",
+    ".hpp": "cpp",
+    ".hh": "cpp",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
+    ".rb": "ruby",
+    ".lua": "lua",
+    ".swift": "swift",
+    ".dart": "dart",
+    ".zig": "zig",
+}
+
+# One entry per server family: the extensions it serves, the commands tried in order (the first
+# one installed wins) and the files that mark a project root for it.
+SERVERS = [
+    {
+        "family": "python",
+        "ext": {".py", ".pyi"},
+        "commands": [
+            ["pyright-langserver", "--stdio"],
+            ["basedpyright-langserver", "--stdio"],
+            ["pylsp"],
+            ["jedi-language-server"],
+        ],
+        "markers": ["pyproject.toml", "setup.py", "setup.cfg", "pyrightconfig.json", "requirements.txt"],
+    },
+    {
+        "family": "js",
+        "ext": {".ts", ".mts", ".cts", ".tsx", ".js", ".mjs", ".cjs", ".jsx"},
+        "commands": [["typescript-language-server", "--stdio"], ["vtsls", "--stdio"]],
+        "markers": ["tsconfig.json", "jsconfig.json", "package.json"],
+    },
+    {"family": "go", "ext": {".go"}, "commands": [["gopls"]], "markers": ["go.work", "go.mod"]},
+    {"family": "rust", "ext": {".rs"}, "commands": [["rust-analyzer"]], "markers": ["Cargo.toml"]},
+    {
+        "family": "c",
+        "ext": {".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh"},
+        "commands": [["clangd"]],
+        "markers": ["compile_commands.json", "compile_flags.txt", "CMakeLists.txt"],
+    },
+    {
+        "family": "kotlin",
+        "ext": {".kt", ".kts"},
+        "commands": [["kotlin-language-server"]],
+        "markers": ["settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle"],
+    },
+    {"family": "ruby", "ext": {".rb"}, "commands": [["solargraph", "stdio"], ["ruby-lsp"]], "markers": ["Gemfile"]},
+    {"family": "lua", "ext": {".lua"}, "commands": [["lua-language-server"]], "markers": [".luarc.json"]},
+    {"family": "swift", "ext": {".swift"}, "commands": [["sourcekit-lsp"]], "markers": ["Package.swift"]},
+    {"family": "dart", "ext": {".dart"}, "commands": [["dart", "language-server"]], "markers": ["pubspec.yaml"]},
+    {"family": "zig", "ext": {".zig"}, "commands": [["zls"]], "markers": ["build.zig"]},
+]
+
+# Where a project or the guest keeps installed servers, besides PATH.
+PROJECT_BIN_DIRS = ["node_modules/.bin", ".venv/bin", "venv/bin", ".env/bin"]
+HOME_BIN_DIRS = [".local/bin", "go/bin", ".cargo/bin", ".npm-global/bin", ".bun/bin"]
+
+
+class LspError(RuntimeError):
+    pass
+
+
+# A deadline for the current thread's waits on servers (see within), so one tool call stays inside the
+# agents' MCP timeout however many servers it starts or asks.
+_BUDGET = threading.local()
+# Starting a server needs at least this long; with less left in the budget it is not started.
+MIN_START_S = 15
+
+
+class within:
+    """
+    Context manager: waits on language servers inside it end [seconds] after it was made (nested, the sooner
+    wins). One made once and entered around several requests shares its time among them.
+    """
+
+    def __init__(self, seconds):
+        self.until = time.monotonic() + max(0.0, seconds)
+
+    def __enter__(self):
+        self.saved = getattr(_BUDGET, "until", None)
+        _BUDGET.until = self.until if self.saved is None else min(self.until, self.saved)
+        return self
+
+    def __exit__(self, *exc):
+        _BUDGET.until = self.saved
+        return False
+
+
+def _time_left():
+    """Seconds left in the current budget, or None without one."""
+    until = getattr(_BUDGET, "until", None)
+    return None if until is None else until - time.monotonic()
+
+
+def _capped(limit):
+    """[limit], shortened to the time left in the budget; raises LspError once less than a second is left."""
+    left = _time_left()
+    if left is None:
+        return limit
+    if left < 1:
+        raise LspError("the time for language servers in this call is used up")
+    return min(limit, left)
+
+
+# ----------------------------------------------------------------------------- settings
+
+
+_CONFIG_CACHE = {"key": None, "enabled": False}
+
+
+def enabled():
+    """Whether the user turned language servers on (ANDCODE_LSP overrides the app's file)."""
+    forced = os.environ.get(ENABLED_ENV, "").strip().lower()
+    if forced in ("1", "true", "on", "yes"):
+        return True
+    if forced in ("0", "false", "off", "no"):
+        return False
+    path = Path(os.environ.get(CONFIG_PATH_ENV) or CONFIG_PATH)
+    try:
+        stat = path.stat()
+    except OSError:
+        return False
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if _CONFIG_CACHE["key"] != key:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8")) if stat.st_size <= 4096 else {}
+            value = isinstance(data, dict) and data.get("enabled") is True
+        except (OSError, ValueError):
+            value = False
+        _CONFIG_CACHE.update(key=key, enabled=value)
+    return _CONFIG_CACHE["enabled"]
+
+
+def _idle_seconds():
+    try:
+        return max(1, int(os.environ.get(IDLE_ENV, DEFAULT_IDLE_S)))
+    except ValueError:
+        return DEFAULT_IDLE_S
+
+
+# ----------------------------------------------------------------------------- lookup
+
+
+def spec_for(path):
+    suffix = Path(path).suffix.lower()
+    for spec in SERVERS:
+        if suffix in spec["ext"]:
+            return spec
+    return None
+
+
+def _find_binary(name, root):
+    for folder in PROJECT_BIN_DIRS:
+        candidate = Path(root, folder, name)
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    found = shutil.which(name)
+    if found:
+        return found
+    home = Path.home()
+    for folder in HOME_BIN_DIRS:
+        candidate = home / folder / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _command(spec, root):
+    for argv in spec["commands"]:
+        binary = _find_binary(argv[0], root)
+        if binary:
+            return [binary, *argv[1:]]
+    return None
+
+
+def workspace_root(path, project_root):
+    """
+    The folder a server for [path] should index: the nearest one above it with one of its family's marker
+    files (package.json, go.mod, Cargo.toml...), else [project_root] when it holds [path], else [path]'s folder.
+    The search goes past [project_root], up to the home folder: agents often pass a subfolder of the project
+    (src/, one package of a monorepo) as the root, and the server needs the project's own configuration.
+    """
+    spec = spec_for(path)
+    top = Path(project_root).resolve()
+    folder = Path(path).resolve().parent
+    stop = {Path("/"), Path.home().resolve()}
+    if spec is not None:
+        current = folder
+        while current not in stop and current.parent != current:
+            if any((current / marker).exists() for marker in spec["markers"]):
+                return current
+            current = current.parent
+    if top.is_file():
+        top = top.parent
+    return top if (folder == top or top in folder.parents) else folder
+
+
+# ----------------------------------------------------------------------------- positions
+
+
+def _uri(path):
+    return Path(path).resolve().as_uri()
+
+
+def _path(uri):
+    parsed = urllib.parse.urlparse(uri)
+    if parsed.scheme != "file":
+        return None
+    # Resolved, like the files server's own paths, so a symlinked project folder compares equal.
+    return str(Path(urllib.parse.unquote(parsed.path)).resolve())
+
+
+_LINES = {}
+
+
+def _lines(path):
+    path = str(path)
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return []
+    key = (stat.st_mtime_ns, stat.st_size)
+    cached = _LINES.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().split("\n")
+    except OSError:
+        lines = []
+    if len(_LINES) > 256:
+        _LINES.clear()
+    _LINES[path] = (key, lines)
+    return lines
+
+
+def _utf16(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def to_lsp(path, line, column):
+    """A 1-based line and a 0-based character column to an LSP position (UTF-16 units)."""
+    lines = _lines(path)
+    text = lines[line - 1] if 0 < line <= len(lines) else ""
+    return {"line": max(line - 1, 0), "character": _utf16(text[:column])}
+
+
+def from_lsp(path, position):
+    """An LSP position to (1-based line, 0-based character column)."""
+    number = int(position.get("line", 0))
+    units = int(position.get("character", 0))
+    lines = _lines(path)
+    text = lines[number] if 0 <= number < len(lines) else ""
+    count = 0
+    for index, char in enumerate(text):
+        if count >= units:
+            return number + 1, index
+        count += 2 if ord(char) > 0xFFFF else 1
+    return number + 1, len(text)
+
+
+def _locations(result):
+    """[(path, line, column)] from a Location, Location[], LocationLink[] or null."""
+    if result is None:
+        return []
+    if isinstance(result, dict):
+        result = [result]
+    found = []
+    for item in result:
+        if not isinstance(item, dict):
+            continue
+        uri = item.get("uri") or item.get("targetUri")
+        span = item.get("range") or item.get("targetSelectionRange") or item.get("targetRange")
+        path = _path(uri) if isinstance(uri, str) else None
+        if path is None or not isinstance(span, dict):
+            continue
+        line, column = from_lsp(path, span.get("start") or {})
+        found.append((path, line, column))
+    seen = set()
+    unique = []
+    for entry in found:
+        if entry not in seen:
+            seen.add(entry)
+            unique.append(entry)
+    return unique
+
+
+# ----------------------------------------------------------------------------- client
+
+
+def _load_libc():
+    try:
+        import ctypes
+
+        return ctypes.CDLL(None, use_errno=True)
+    except Exception:  # noqa: BLE001 - no prctl here; the atexit hook still stops servers
+        return None
+
+
+# Loaded here, before any thread starts: a forked child must not import or dlopen (see _die_with_parent).
+_LIBC = _load_libc()
+
+
+def _die_with_parent():
+    # Runs in the child before exec: the kernel stops the server if the files server dies without
+    # cleaning up (PR_SET_PDEATHSIG = 1), so it never outlives the agent. Only a plain call here.
+    if _LIBC is not None:
+        try:
+            _LIBC.prctl(1, signal.SIGTERM)
+        except Exception:  # noqa: BLE001 - best effort
+            pass
+
+
+def _initialization_options(family, argv, root):
+    """Server-specific initializationOptions, or None."""
+    if family == "js" and Path(argv[0]).name == "typescript-language-server":
+        # It needs TypeScript itself: the project's own, else one installed beside the server (npm i -g puts both there).
+        if Path(root, "node_modules/typescript/lib/tsserver.js").is_file():
+            return None
+        for folder in Path(argv[0]).resolve().parents:
+            tsserver = folder / "node_modules/typescript/lib/tsserver.js"
+            if folder.name == "node_modules":
+                tsserver = folder / "typescript/lib/tsserver.js"
+            if tsserver.is_file():
+                return {"tsserver": {"path": str(tsserver)}}
+    return None
+
+
+class Client:
+    """One language server process for one (family, root), spoken to over stdio."""
+
+    def __init__(self, family, root, argv):
+        self.family = family
+        self.root = Path(root)
+        self.argv = argv
+        self.name = Path(argv[0]).name
+        self.write_lock = threading.Lock()
+        self.state_lock = threading.Condition()
+        self.pending = {}
+        self.next_id = 0
+        self.progress = set()
+        self.progress_seen = False
+        self.progress_changed = time.monotonic()
+        self.quiescent = None  # rust-analyzer's experimental/serverStatus, when it sends one
+        self.started = time.monotonic()
+        # Files changed on disk after this may hold text the server read before the change (see fresh_paths).
+        self.born_ns = time.time_ns()
+        self.docs = OrderedDict()  # path -> (version, mtime_ns, size)
+        self.seen = {}  # path -> (mtime_ns, size) of files in answers that are not open, to report later edits
+        self.capabilities = {}
+        self.last_used = time.monotonic()
+        self.answered = False
+        self.loaded = False  # a non-empty answer came back, so the project has loaded
+        self.dead = None
+        self.proc = subprocess.Popen(
+            argv,
+            cwd=str(self.root),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            preexec_fn=_die_with_parent,
+        )
+        threading.Thread(target=self._read_loop, name=f"lsp-{self.name}", daemon=True).start()
+        try:
+            self._initialize()
+        except BaseException:
+            # Not handed out, so nothing else would ever stop it.
+            self.stop()
+            raise
+
+    # -- wire
+
+    def _send(self, message):
+        body = json.dumps(message, ensure_ascii=False).encode("utf-8")
+        with self.write_lock:
+            if self.proc.poll() is not None:
+                raise LspError(f"{self.name} has exited")
+            try:
+                self.proc.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+                self.proc.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError) as exc:
+                raise LspError(f"{self.name} stopped reading: {exc}") from exc
+
+    def _read_loop(self):
+        stream = self.proc.stdout
+        try:
+            while True:
+                length = None
+                while True:
+                    header = stream.readline()
+                    if not header:
+                        raise EOFError
+                    header = header.strip()
+                    if not header:
+                        break
+                    name, _, value = header.decode("ascii", "replace").partition(":")
+                    if name.strip().lower() == "content-length":
+                        length = int(value.strip())
+                if length is None:
+                    continue
+                body = stream.read(length)
+                if len(body) < length:
+                    raise EOFError
+                try:
+                    message = json.loads(body.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if isinstance(message, dict):
+                    self._dispatch(message)
+        except (EOFError, OSError, ValueError):
+            pass
+        with self.state_lock:
+            self.dead = self.dead or f"{self.name} exited"
+            for slot in self.pending.values():
+                slot["done"] = True
+            self.state_lock.notify_all()
+
+    def _dispatch(self, message):
+        if "method" in message and "id" in message:
+            self._answer(message)
+            return
+        if "id" in message:
+            with self.state_lock:
+                slot = self.pending.get(message["id"])
+                if slot is not None:
+                    slot.update(done=True, result=message.get("result"), error=message.get("error"))
+                    self.state_lock.notify_all()
+            return
+        if message.get("method") == "$/progress":
+            params = message.get("params") or {}
+            token = json.dumps(params.get("token"))
+            kind = (params.get("value") or {}).get("kind")
+            with self.state_lock:
+                if kind == "begin":
+                    self.progress.add(token)
+                    self.progress_seen = True
+                elif kind == "end":
+                    self.progress.discard(token)
+                self.progress_changed = time.monotonic()
+                self.state_lock.notify_all()
+        elif message.get("method") == "experimental/serverStatus":
+            with self.state_lock:
+                self.quiescent = (message.get("params") or {}).get("quiescent") is True
+                self.progress_changed = time.monotonic()
+                self.state_lock.notify_all()
+
+    def _answer(self, message):
+        method = message.get("method")
+        params = message.get("params") or {}
+        result = None
+        if method == "workspace/configuration":
+            result = [None for _ in params.get("items") or []]
+        elif method == "workspace/workspaceFolders":
+            result = [{"uri": _uri(self.root), "name": self.root.name or "root"}]
+        try:
+            self._send({"jsonrpc": "2.0", "id": message["id"], "result": result})
+        except LspError:
+            pass
+
+    def notify(self, method, params):
+        self._send({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def request(self, method, params, timeout):
+        with self.state_lock:
+            self.next_id += 1
+            mid = self.next_id
+            slot = {"done": False}
+            self.pending[mid] = slot
+        self.last_used = time.monotonic()
+        try:
+            timeout = _capped(timeout)
+            self._send({"jsonrpc": "2.0", "id": mid, "method": method, "params": params})
+            deadline = time.monotonic() + timeout
+            with self.state_lock:
+                while not slot["done"]:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        break
+                    self.state_lock.wait(left)
+        finally:
+            with self.state_lock:
+                self.pending.pop(mid, None)
+        if not slot["done"]:
+            try:
+                self.notify("$/cancelRequest", {"id": mid})
+            except LspError:
+                pass
+            raise LspError(f"{self.name} did not answer {method} within {timeout} s (still indexing?)")
+        if self.dead and "result" not in slot:
+            raise LspError(self.dead)
+        if slot.get("error"):
+            message = str(slot["error"].get("message", slot["error"])).strip().rstrip(".")
+            raise LspError(f"{self.name}: {message}")
+        self.last_used = time.monotonic()
+        return slot.get("result")
+
+    # -- lifecycle
+
+    def _initialize(self):
+        root_uri = _uri(self.root)
+        capabilities = {
+            "general": {"positionEncodings": ["utf-16"]},
+            "experimental": {"serverStatusNotification": True},
+            "window": {"workDoneProgress": True},
+            "workspace": {
+                "configuration": True,
+                "workspaceFolders": True,
+                "applyEdit": False,
+                "didChangeWatchedFiles": {"dynamicRegistration": False},
+            },
+            "textDocument": {
+                "synchronization": {"didSave": False, "dynamicRegistration": False},
+                "definition": {"linkSupport": True},
+                "declaration": {"linkSupport": True},
+                "implementation": {"linkSupport": True},
+                "references": {},
+                "rename": {"prepareSupport": False},
+                "documentSymbol": {"hierarchicalDocumentSymbolSupport": True},
+                "publishDiagnostics": {},
+            },
+        }
+        result = self.request(
+            "initialize",
+            {
+                "processId": os.getpid(),
+                "clientInfo": {"name": "and-code-files"},
+                "rootUri": root_uri,
+                "rootPath": str(self.root),
+                "workspaceFolders": [{"uri": root_uri, "name": self.root.name or "root"}],
+                "capabilities": capabilities,
+                "initializationOptions": _initialization_options(self.family, self.argv, self.root),
+            },
+            FIRST_REQUEST_TIMEOUT_S,
+        )
+        self.capabilities = (result or {}).get("capabilities") or {}
+        self.notify("initialized", {})
+
+    def alive(self):
+        return self.dead is None and self.proc.poll() is None
+
+    def stop(self):
+        if self.proc.poll() is None:
+            try:
+                self.request("shutdown", None, 2)
+                self.notify("exit", None)
+            except LspError:
+                pass
+            try:
+                self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+        self.dead = self.dead or "stopped"
+
+    # -- documents
+
+    def refresh(self):
+        """
+        Brings the server up to date with the disk before a request: open documents edited since are sent
+        again (gone ones closed), and edits to files it named in earlier answers are reported as file changes.
+        """
+        for path, (_, mtime, size) in list(self.docs.items()):
+            try:
+                stat = os.stat(path)
+            except OSError:
+                self.docs.pop(path, None)
+                self.notify("textDocument/didClose", {"textDocument": {"uri": _uri(path)}})
+                continue
+            if (stat.st_mtime_ns, stat.st_size) != (mtime, size):
+                self.sync(path, touch=False)
+        changes = []
+        for path, known in list(self.seen.items()):
+            try:
+                stat = os.stat(path)
+                now = (stat.st_mtime_ns, stat.st_size)
+            except OSError:
+                now = None
+            if now != known:
+                changes.append({"uri": _uri(path), "type": 2 if now else 3})
+                if now:
+                    self.seen[path] = now
+                else:
+                    self.seen.pop(path)
+        if changes:
+            self.notify("workspace/didChangeWatchedFiles", {"changes": changes})
+
+    def remember(self, paths):
+        """Notes the files an answer named, so that a later edit to one is reported (see refresh)."""
+        for path in paths:
+            if path in self.docs or path in self.seen or len(self.seen) >= 2000:
+                continue
+            try:
+                stat = os.stat(path)
+            except OSError:
+                continue
+            self.seen[path] = (stat.st_mtime_ns, stat.st_size)
+
+    def fresh_paths(self, paths, limit=16):
+        """
+        Of [paths] (files an answer named), those neither open nor noted yet that changed on disk after the
+        server started: it may have loaded them itself, through an import, before the change, and no one
+        told it of the change since.
+        """
+        fresh = []
+        for path in dict.fromkeys(paths):
+            if path in self.docs or path in self.seen:
+                continue
+            try:
+                if os.stat(path).st_mtime_ns > self.born_ns:
+                    fresh.append(path)
+            except OSError:
+                continue
+            if len(fresh) >= limit:
+                break
+        return fresh
+
+    def sync(self, path, touch=True):
+        """Opens [path] in the server, or sends its new text when it changed on disk since."""
+        path = str(Path(path).resolve())
+        try:
+            stat = os.stat(path)
+        except OSError as exc:
+            raise LspError(f"cannot read {path}: {exc}") from exc
+        if stat.st_size > MAX_DOC_BYTES:
+            raise LspError(f"{path} is too big for the language server ({stat.st_size} bytes)")
+        known = self.docs.get(path)
+        if known and known[1:] == (stat.st_mtime_ns, stat.st_size):
+            if touch:
+                self.docs.move_to_end(path)
+            return
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        uri = _uri(path)
+        if known:
+            version = known[0] + 1
+            self.notify("textDocument/didChange", {"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": text}]})
+        else:
+            version = 1
+            language = LANGUAGE_IDS.get(Path(path).suffix.lower(), "plaintext")
+            self.notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": language, "version": version, "text": text}})
+        self.docs[path] = (version, stat.st_mtime_ns, stat.st_size)
+        self.seen.pop(path, None)
+        if touch:
+            self.docs.move_to_end(path)
+        while len(self.docs) > MAX_OPEN_DOCS:
+            old, (_, mtime, size) = self.docs.popitem(last=False)
+            self.notify("textDocument/didClose", {"textDocument": {"uri": _uri(old)}})
+            # Closed, the server reads it from disk again; later edits are reported as file changes.
+            self.seen[old] = (mtime, size)
+
+    def busy(self):
+        """Whether the server says it is still loading or indexing (or has only just started)."""
+        now = time.monotonic()
+        if self.dead is not None:
+            return False
+        if self.progress or self.quiescent is False:
+            return True
+        # Servers report the indexing they start a moment after `initialized`, and one task often follows
+        # another, so ask only once nothing has been reported for a short while.
+        if not self.progress_seen and self.quiescent is None and now - self.started < START_GRACE_S:
+            return True
+        return now - self.progress_changed < SETTLE_S
+
+    def wait_ready(self, limit):
+        """Waits (up to [limit] s) until the server reports no work in progress; False if it is still busy."""
+        left = _time_left()
+        if left is not None:
+            limit = min(limit, max(0.0, left - 5))
+        deadline = time.monotonic() + limit
+        with self.state_lock:
+            while self.busy():
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return False
+                self.state_lock.wait(min(left, 0.25))
+        return True
+
+    def ask(self, method, params, thin=None):
+        """
+        A request once the server is ready. Until one answer has had something in it, an answer for which
+        [thin] is true (no references yet, say) is asked again a few times, since some servers answer before
+        their project has loaded without saying that they are loading.
+        """
+        timeout = REQUEST_TIMEOUT_S if self.answered else FIRST_REQUEST_TIMEOUT_S
+        self.wait_ready(QUIET_WAIT_S if not self.answered else 5)
+        result = self.request(method, params, timeout)
+        tries = 0
+        while thin is not None and not self.loaded and thin(result) and tries < 4 and time.monotonic() - self.started < FRESH_S:
+            tries += 1
+            time.sleep(1.0 * tries)
+            self.wait_ready(5)
+            result = self.request(method, params, timeout)
+        self.answered = True
+        if thin is not None and not thin(result):
+            self.loaded = True
+        return result
+
+
+# ----------------------------------------------------------------------------- servers
+
+
+_CLIENTS = OrderedDict()  # (family, root) -> Client
+_FAILED = {}  # (family, root) -> (time, reason): not retried for a minute
+_LOCK = threading.RLock()
+_REAPER = {"thread": None}
+
+
+def _reap_idle():
+    while True:
+        time.sleep(min(30, max(1, _idle_seconds() / 4)))
+        idle = _idle_seconds()
+        # Turned off in the settings: stop the servers now rather than after the idle time.
+        off = not enabled()
+        with _LOCK:
+            stale = [
+                key for key, client in _CLIENTS.items() if off or time.monotonic() - client.last_used > idle or not client.alive()
+            ]
+            for key in stale:
+                _CLIENTS.pop(key).stop()
+
+
+def stop_all():
+    with _LOCK:
+        while _CLIENTS:
+            _, client = _CLIENTS.popitem()
+            client.stop()
+
+
+atexit.register(stop_all)
+
+
+def running():
+    """[(server name, root)] of the servers running now."""
+    with _LOCK:
+        return [(client.name, str(client.root)) for client in _CLIENTS.values() if client.alive()]
+
+
+def client_for(path, project_root):
+    """(Client, None) for [path]'s language, or (None, why not) when there is none to ask."""
+    if not enabled():
+        return None, None
+    spec = spec_for(path)
+    if spec is None:
+        return None, f"no language server is known for {Path(path).suffix or 'these'} files"
+    root = workspace_root(path, project_root)
+    key = (spec["family"], str(root))
+    with _LOCK:
+        client = _CLIENTS.get(key)
+        if client is not None and client.alive():
+            _CLIENTS.move_to_end(key)
+            client.last_used = time.monotonic()
+            return client, None
+        _CLIENTS.pop(key, None)
+        failed = _FAILED.get(key)
+        if failed and time.monotonic() - failed[0] < 60:
+            return None, failed[1]
+        argv = _command(spec, root)
+        if argv is None:
+            names = ", ".join(command[0] for command in spec["commands"])
+            return None, f"no language server installed for {spec['family']} files (looked for {names})"
+        left = _time_left()
+        if left is not None and left < MIN_START_S:
+            return None, f"not enough time left in this call to start {Path(argv[0]).name}"
+        while len(_CLIENTS) >= MAX_SERVERS:
+            _, oldest = _CLIENTS.popitem(last=False)
+            oldest.stop()
+        try:
+            client = Client(spec["family"], root, argv)
+        except (OSError, LspError) as exc:
+            reason = f"{Path(argv[0]).name} did not start: {exc}"
+            # Cut short by this call's time budget, it may start fine next time; otherwise wait a minute.
+            if left is None or left >= FIRST_REQUEST_TIMEOUT_S + 5:
+                _FAILED[key] = (time.monotonic(), reason)
+            return None, reason
+        _CLIENTS[key] = client
+        if _REAPER["thread"] is None:
+            _REAPER["thread"] = threading.Thread(target=_reap_idle, name="lsp-reaper", daemon=True)
+            _REAPER["thread"].start()
+        return client, None
+
+
+# Of the files that may hold a use, at most this many are opened before a request (the rest are read from disk).
+MAX_SYNCED_USES = MAX_OPEN_DOCS - 8
+
+
+def _position_request(method, path, line, column, project_root, extra=None, thin=None, uses=()):
+    """
+    (result, server name) or raises LspError; (None, None) when language servers are off. [uses] are files
+    that may hold a use: those of this server's language are opened with their current text first, so an
+    edit the server has not seen yet cannot hide or move a reference.
+    """
+    client, why = client_for(path, project_root)
+    if client is None:
+        if why:
+            raise LspError(why)
+        return None, None
+    try:
+        client.refresh()
+        family = client.family
+        synced = 0
+        for use in uses:
+            spec = spec_for(use)
+            if spec is None or spec["family"] != family or synced >= MAX_SYNCED_USES:
+                continue
+            try:
+                client.sync(use)
+                synced += 1
+            except LspError:
+                pass
+        client.sync(path)
+        params = {"textDocument": {"uri": _uri(path)}, "position": to_lsp(path, line, column)}
+        params.update(extra or {})
+        result = client.ask(method, params, thin)
+        # Files the answer names that changed after the server read them from disk: open them with their
+        # current text and ask once more, so a moved definition or use is not reported at its old line.
+        fresh = client.fresh_paths(location[0] for location in _locations(result))
+        if fresh:
+            for stale in fresh:
+                try:
+                    client.sync(stale)
+                except LspError:
+                    pass
+            result = client.ask(method, params, thin)
+        client.remember(location[0] for location in _locations(result))
+        return result, client.name
+    except LspError:
+        if not client.alive():
+            with _LOCK:
+                for key, value in list(_CLIENTS.items()):
+                    if value is client:
+                        _CLIENTS.pop(key)
+        raise
+
+
+def references_at(path, line, column, project_root, include_declaration=True, uses=()):
+    """([(path, line, column)], server name), or (None, None) when language servers are off."""
+    result, name = _position_request(
+        "textDocument/references",
+        path,
+        line,
+        column,
+        project_root,
+        {"context": {"includeDeclaration": include_declaration}},
+        # Only the declaration itself (or nothing) from a server that has just started usually means "not loaded yet".
+        thin=lambda result: len(_locations(result)) <= (1 if include_declaration else 0),
+        uses=uses,
+    )
+    if name is None:
+        return None, None
+    return _locations(result), name
+
+
+def definition_at(path, line, column, project_root):
+    """([(path, line, column)], server name), or (None, None) when language servers are off."""
+    result, name = _position_request("textDocument/definition", path, line, column, project_root, thin=lambda result: not _locations(result))
+    if name is None:
+        return None, None
+    return _locations(result), name
+
+
+def column_of(path, line, name):
+    """The column of the first whole-word [name] on [line] of [path], or None."""
+    lines = _lines(path)
+    if not 0 < line <= len(lines):
+        return None
+    text = lines[line - 1]
+    start = 0
+    while True:
+        index = text.find(name, start)
+        if index < 0:
+            return None
+        before = text[index - 1] if index > 0 else ""
+        after = text[index + len(name)] if index + len(name) < len(text) else ""
+        if not (before.isalnum() or before in "_$") and not (after.isalnum() or after in "_$"):
+            return index
+        start = index + 1

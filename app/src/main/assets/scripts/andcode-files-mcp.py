@@ -8,7 +8,8 @@ the test runner and the editing tools: the first two run project code, the editi
 - ``files_project_map``: a compact map of a project's source files and the
   classes and functions each defines, so an agent can orient itself without
   opening every file (in the spirit of Aider's repository map).
-- ``files_outline``: the symbols of one file with their line ranges.
+  Given a file, it lists that file's symbols with their line ranges (the
+  hidden alias ``files_outline`` still answers the same).
 - ``files_find_symbol``: where a class, function or type is defined.
 - ``files_find_references``: every whole-word use of a name, grouped by file,
   with the definitions marked.
@@ -21,12 +22,13 @@ the test runner and the editing tools: the first two run project code, the editi
   mypy and pyright where the project configures them), optionally on just the
   files changed in the git working tree.
 - ``files_structural_search``: syntax-aware search with ast-grep patterns.
-- ``files_impact``, ``files_callees``, ``files_change_impact`` and
-  ``files_call_path``: a call graph worked out on demand, from
-  andcode-files-graph.py beside this script (what calls a function, what it
-  calls, what the uncommitted changes can break, and how one function reaches
-  another), with a confidence on every edge; ``files_find_implementations``
-  (subtypes and overrides) comes from the same module.
+- ``files_impact``, ``files_callees`` and ``files_call_path``: a call graph
+  worked out on demand, from andcode-files-graph.py beside this script (what
+  calls a function, or with no symbol what the uncommitted changes can break,
+  what it calls, and how one function reaches another), with a confidence on
+  every edge; ``files_find_implementations`` (subtypes and overrides) comes
+  from the same module. ``files_change_impact`` still answers as a hidden
+  alias.
 - ``files_read_symbol`` and ``files_read_slices``: read just a definition
   (with its doc comment and the imports it uses) or several line ranges in
   one call, from andcode-files-read.py beside this script.
@@ -43,6 +45,13 @@ the test runner and the editing tools: the first two run project code, the editi
   text, an ast-grep rewrite and a rename across files, from
   andcode-files-edit.py beside this script. Each writes all of its files or
   none and returns the diff; the rewrite and the rename preview by default.
+
+When the user turns on language servers in AndCode's settings, references,
+go-to-definition (files_find_symbol with ``at``) and the call graph ask a
+language server already installed in the project or the guest (pyright,
+typescript-language-server, gopls, rust-analyzer, clangd...) through
+andcode-files-lsp.py beside this script, and fall back to the name-based
+answer when none is installed, it fails or it is still indexing.
 
 The guest image ships ripgrep, fd and universal-ctags, and setup adds tgrep when
 its download works. Every tool still works without them (ast-grep aside),
@@ -91,7 +100,7 @@ import time
 from pathlib import Path
 
 SERVER_NAME = "and-code-files"
-SERVER_VERSION = "1.5.0"
+SERVER_VERSION = "1.6.0"
 
 # Below the agents' 120 s MCP timeout, so a slow search reports instead of being killed.
 COMMAND_TIMEOUT_S = 90
@@ -510,6 +519,8 @@ def _shorten(text, limit=140):
 
 def tool_project_map(args):
     root = _resolve(args.get("path"))
+    if root.is_file():
+        return tool_outline(args)
     max_files = _int(args, "max_files", 150, high=2000)
     max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=500, high=200000)
     globs = _globs(args.get("include"))
@@ -534,7 +545,7 @@ def tool_project_map(args):
 def tool_outline(args):
     path = _resolve(args.get("path"))
     if not path.is_file():
-        raise ToolError("path must be a file; use files_project_map for a directory")
+        raise ToolError("path must be a file; files_project_map maps a directory")
     symbols = symbols_for([path]).get(str(path.resolve()), [])
     if not symbols:
         if path.suffix.lower() not in SOURCE_EXTENSIONS:
@@ -550,10 +561,52 @@ def tool_outline(args):
     return "\n".join(out)
 
 
+def _parse_at(value, project=None):
+    """'path:line[:column]' to (resolved path, line, column or None); a relative path is taken from [project] when it is there."""
+    match = re.fullmatch(r"(.+?):(\d+)(?::(\d+))?", str(value).strip())
+    if not match:
+        raise ToolError("at must look like path:line or path:line:column, e.g. src/app.py:42")
+    given = Path(os.path.expanduser(match.group(1)))
+    if project is not None and not given.is_absolute() and Path(project, given).is_file():
+        given = Path(project, given)
+    path = _resolve(given)
+    if not path.is_file():
+        raise ToolError(f"at must name a file: {match.group(1)}")
+    return path, int(match.group(2)), (int(match.group(3)) - 1 if match.group(3) else None)
+
+
+def _definition_at(name, at, project):
+    """The reply for files_find_symbol with at, or (None, a note) when no language server can answer."""
+    path, line, column = _parse_at(at, project if project.is_dir() else None)
+    if LSP is None or not LSP.enabled():
+        return None, "Language servers are off in AndCode's settings, so every definition of the name is listed."
+    if column is None:
+        column = LSP.column_of(str(path), line, name)
+        if column is None:
+            raise ToolError(f"{name!r} is not on line {line} of {_show(path)}; pass at as path:line:column.")
+    try:
+        with LSP.within(LSP_CALL_BUDGET_S):
+            found, server = LSP.definition_at(str(path), line, column, str(project))
+    except LSP.LspError as exc:
+        return None, f"Language server not used: {exc}. Every definition of the name is listed instead."
+    if not found:
+        return None, f"{server} found no definition for {name!r} at {_show(path)}:{line}; every definition of the name is listed instead."
+    cache = {}
+    out = [f"{name!r} at {_show(path)}:{line} is defined at ({server}):"]
+    for target, number, _ in found:
+        out.append(f"{_show(target)}:{number}: {_shorten(_line_of(Path(target), number, cache))}")
+    return "\n".join(out), None
+
+
 def tool_find_symbol(args):
     name = str(args.get("name") or "").strip()
     if not name:
         raise ToolError("name is required")
+    note = None
+    if args.get("at"):
+        answer, note = _definition_at(name, args.get("at"), _resolve(args.get("path")))
+        if answer is not None:
+            return answer
     root = _resolve(args.get("path"))
     exact = args.get("exact", True) is not False
     kind = str(args.get("kind") or "").strip().lower()
@@ -569,13 +622,15 @@ def tool_find_symbol(args):
             if matched and (not kind or symbol["kind"] == kind):
                 hits.append((Path(key), symbol))
     if not hits:
-        return f"No definition of {name!r} found under {root}."
+        return f"No definition of {name!r} found under {root}." + (f"\n{note}" if note else "")
     hits.sort(key=lambda hit: (str(hit[0]), hit[1]["line"]))
     out = [f"{len(hits)} definition(s) of {name!r}" + (f", first {max_results} shown" if len(hits) > max_results else "")]
     for path, symbol in hits[:max_results]:
         scope = f" in {symbol['scope']}" if symbol["scope"] else ""
         source = _shorten(_line_of(path, symbol["line"], cache))
         out.append(f"{_show(path)}:{symbol['line']}: {symbol['kind']} {symbol['name']}{scope}  {source}")
+    if note:
+        out.append(note)
     return "\n".join(out)
 
 
@@ -934,6 +989,97 @@ def _python_grep(root, regex, globs, context=0):
 DEFINITION_WORDS = r"(?:class|interface|object|fun|def|function|func|fn|struct|enum|trait|type|typealias|protocol|module|record|val|var|const|let)"
 
 
+# Definitions of one name asked about at once; each is one language-server request.
+MAX_LSP_DEFINITIONS = 4
+# Time for language servers in one files_find_references or files_find_symbol call, under the agents' 120 s
+# MCP timeout with room for the text search that answers when it runs out.
+LSP_CALL_BUDGET_S = 80
+
+
+def _server_references(name, root, base, args, matches):
+    """
+    (reply, None) with the references a language server reports for the definitions of [name], or
+    (None, a note) when language servers are off, none fits, or one fails: the caller lists text matches then.
+    """
+    if args.get("text") is True or LSP is None or not LSP.enabled():
+        return None, None
+    wanted = str(_resolve(args.get("file"))) if args.get("file") else None
+    line = args.get("line")
+    if line is not None:
+        try:
+            line = int(line)
+        except (TypeError, ValueError):
+            raise ToolError(f"line must be a number, not {line!r}") from None
+    paths = {Path(base, m[0]).resolve() for m in matches}
+    if wanted:
+        paths.add(Path(wanted))
+    definitions = []
+    for key, symbols in symbols_for(sorted(paths)).items():
+        if wanted and key != wanted:
+            continue
+        for symbol in symbols:
+            if symbol["name"] != name:
+                continue
+            if line is not None and not (symbol["line"] <= line <= (symbol["end"] or symbol["line"])):
+                continue
+            definitions.append((key, symbol))
+    if not definitions:
+        return None, f"Language server not used: no definition of {name!r} found here to ask about, so these are text matches."
+    definitions.sort(key=lambda d: (d[0], d[1]["line"]))
+    if len(definitions) > MAX_LSP_DEFINITIONS:
+        return None, (
+            f"{name!r} has {len(definitions)} definitions; pass file (and line) to get one's references from the language server. "
+            "These are text matches."
+        )
+    cache = {}
+    found = set()
+    sections = []
+    servers = set()
+    budget = LSP.within(LSP_CALL_BUDGET_S)
+    for key, symbol in definitions:
+        column = LSP.column_of(key, symbol["line"], name)
+        if column is None:
+            continue
+        try:
+            with budget:
+                refs, server = LSP.references_at(key, symbol["line"], column, str(base), uses=sorted(str(p) for p in paths))
+        except LSP.LspError as exc:
+            return None, f"Language server not used: {exc}. These are text matches."
+        servers.add(server)
+        inside = [r for r in refs if Path(r[0]) == base or base in Path(r[0]).parents]
+        found.update((r[0], r[1]) for r in inside)
+        scope = f"{symbol['scope']}." if symbol["scope"] else ""
+        sections.append((f"{symbol['kind']} {scope}{name} defined at {_show(key)}:{symbol['line']}", inside, (key, symbol["line"])))
+    if not servers:
+        return None, None
+    max_results = _int(args, "max_results", 200, high=5000)
+    total = sum(len(refs) for _, refs, _ in sections)
+    out = [f"{total} reference(s) of {name!r} from {', '.join(sorted(servers))}" + (f", first {max_results} shown" if total > max_results else "")]
+    shown = 0
+    for title, refs, definition in sections:
+        if len(sections) > 1:
+            out.append(f"{title}: {len(refs)}")
+        grouped = {}
+        for path, number, _ in refs:
+            grouped.setdefault(path, set()).add(number)
+        for path in sorted(grouped):
+            if shown >= max_results:
+                break
+            out.append(("  " if len(sections) > 1 else "") + _show(path))
+            for number in sorted(grouped[path]):
+                if shown >= max_results:
+                    break
+                mark = " [definition]" if (path, number) == definition else ""
+                out.append(f"{'    ' if len(sections) > 1 else '  '}{number}:{mark} {_shorten(_line_of(Path(path), number, cache))}")
+                shown += 1
+    others = {(str(Path(base, m[0]).resolve()), m[1]) for m in matches} - found
+    if others:
+        out.append(
+            f"{len(others)} other line(s) mention {name!r} as text (comments, strings, other symbols of that name); pass text: true to list them."
+        )
+    return "\n".join(out), None
+
+
 def tool_find_references(args):
     name = str(args.get("name") or "").strip()
     if not name:
@@ -945,6 +1091,11 @@ def tool_find_references(args):
     if matches is None:
         matches = _python_grep(root, re.compile(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])"), [])
     matches = [m for m in matches if not m[3]]
+    answer, server_note = _server_references(name, root, base.resolve(), args, matches)
+    if answer is not None:
+        return answer
+    if server_note:
+        note = f"{note}\n{server_note}" if note else server_note
     if not matches:
         return f"No uses of {name!r} under {root}." + (f"\n{note}" if note else "")
     definition = re.compile(r"\b" + DEFINITION_WORDS + r"\s+(?:[\w.<>]+\.)?" + re.escape(name) + r"\b")
@@ -1809,9 +1960,9 @@ TOOLS = [
     {
         "name": "files_project_map",
         "description": (
-            "Compact map of a project: each source file with the classes and functions it defines and their line "
-            "numbers. Honours .gitignore. Start here to orient yourself in an unfamiliar repository instead of "
-            "opening files one by one."
+            "Map of a project: each source file with the classes and functions it defines and their lines, honouring "
+            ".gitignore. Use instead of opening files one by one to find your way in a repository. Given one file, its "
+            "outline: classes, functions and methods nested, with line ranges."
         ),
         "inputSchema": {
             "type": "object",
@@ -1825,18 +1976,16 @@ TOOLS = [
         "annotations": {"title": "Project map", **READ_ONLY},
     },
     {
-        "name": "files_outline",
-        "description": "Classes, functions and methods of one source file, nested, with their line ranges.",
-        "inputSchema": {"type": "object", "properties": {"path": PATH_PROP}, "required": ["path"]},
-        "annotations": {"title": "File outline", **READ_ONLY},
-    },
-    {
         "name": "files_find_symbol",
-        "description": "Where a class, function, method or type is defined, across the project.",
+        "description": (
+            "Where a class, function, method or type is defined, across the project. Use instead of grep for a definition. With at "
+            "(the place a name is used), go to the one definition it refers to, when language servers are on."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "name": {"type": "string"},
+                "at": {"type": "string", "description": "Where name is used, as path:line or path:line:column: returns the definition it resolves to."},
                 "path": PATH_PROP,
                 "exact": {"type": "boolean", "description": "false matches any symbol containing name (case-insensitive). Default true."},
                 "kind": {"type": "string", "description": "Only this kind, e.g. class, function, method, interface."},
@@ -1849,14 +1998,18 @@ TOOLS = [
     {
         "name": "files_find_references",
         "description": (
-            "Every whole-word use of a name, grouped by file, with the lines that look like its definition marked. "
-            "Text-based, so it also finds uses in comments and strings."
+            "Every use of a name, grouped by file, definitions marked. Use instead of grep before renaming or changing a "
+            "symbol. When language servers are on, lists what the compiler sees as references; otherwise text matches, "
+            "comments and strings included."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "name": {"type": "string"},
                 "path": PATH_PROP,
+                "file": {"type": "string", "description": "File that defines name, when it has several definitions."},
+                "line": {"type": "integer", "description": "A line inside the wanted definition in file."},
+                "text": {"type": "boolean", "description": "List text matches even when a language server is on."},
                 "max_results": {"type": "integer", "description": "Default 200."},
                 "fresh": {"type": "boolean", "description": "Default: the index is first brought up to date with your edits. true reads the files instead; false skips that wait."},
             },
@@ -1895,8 +2048,8 @@ TOOLS = [
     {
         "name": "files_find",
         "description": (
-            "Find files or directories by name glob, extension, size or modification age, honouring .gitignore. "
-            "Lists size and modified time; with changed_within the newest come first."
+            "Find files or directories by name glob, extension, size or age, honouring .gitignore, with size and "
+            "modified time. Use instead of glob or find to filter by size or age; with changed_within the newest come first."
         ),
         "inputSchema": {
             "type": "object",
@@ -1919,10 +2072,10 @@ TOOLS = [
         "name": "files_check",
         "description": (
             "Check files for syntax errors (Python, JSON, TOML, XML, shell, JavaScript) and leftover merge-conflict "
-            "markers, then run the linters and type checkers installed on PATH: ruff (or flake8), shellcheck, "
-            "ktlint, and where the project configures them tsc and pyright. Runs nothing from the project itself; "
-            "files_lint also runs eslint, mypy and the project's own copies. Use changed: true after editing to "
-            "check just the files changed in the git work tree."
+            "markers without running a build, then run the linters and type checkers installed on PATH: ruff (or "
+            "flake8), shellcheck, ktlint, and where the project configures them tsc and pyright. Runs nothing from the "
+            "project itself; files_lint also runs eslint, mypy and the project's own copies. Use after editing, with "
+            "changed: true for just the files changed in git."
         ),
         "inputSchema": CHECK_SCHEMA,
         "annotations": {"title": "Check files", **READ_ONLY},
@@ -1940,8 +2093,9 @@ TOOLS = [
     {
         "name": "files_structural_search",
         "description": (
-            "Syntax-aware search with an ast-grep pattern, where $NAME matches one node and $$$ any number, e.g. "
-            "'console.log($$$)' or 'fun $F($$$): Unit'. Ignores formatting, comments and strings. Needs ast-grep."
+            "Search by code shape with an ast-grep pattern, where $NAME matches one node and $$$ any number, e.g. "
+            "'console.log($$$)' or 'fun $F($$$): Unit'. Use instead of grep when a regex would also catch comments, "
+            "strings or other formatting. Needs ast-grep."
         ),
         "inputSchema": {
             "type": "object",
@@ -1959,6 +2113,7 @@ TOOLS = [
 
 HANDLERS = {
     "files_project_map": tool_project_map,
+    # files_project_map on a file gives this outline; the old name is still answered, not listed.
     "files_outline": tool_outline,
     "files_find_symbol": tool_find_symbol,
     "files_find_references": tool_find_references,
@@ -1968,6 +2123,28 @@ HANDLERS = {
     "files_lint": tool_lint,
     "files_structural_search": tool_structural_search,
 }
+
+
+def _load_module(file_name, module_name):
+    """A helper module from beside this script, or None when it is not there."""
+    module_path = Path(__file__).with_name(file_name)
+    if not module_path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location(module_name, module_path)
+    module = importlib.util.module_from_spec(spec)
+    # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
+    writes_bytecode = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = writes_bytecode
+    return module
+
+
+
+# The language-server client (no tools of its own); None on an older guest without the file.
+LSP = _load_module("andcode-files-lsp.py", "andcode_files_lsp")
 
 
 # Tool modules beside this script, each loaded when it is there: the call graph, then targeted
@@ -1987,18 +2164,9 @@ MODULES = {}
 def _load_tool_modules():
     """Adds the tools of each module in TOOL_MODULES that is installed beside this script."""
     for file_name, module_name in TOOL_MODULES:
-        module_path = Path(__file__).with_name(file_name)
-        if not module_path.is_file():
+        module = _load_module(file_name, module_name)
+        if module is None:
             continue
-        spec = importlib.util.spec_from_file_location(module_name, module_path)
-        module = importlib.util.module_from_spec(spec)
-        # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
-        writes_bytecode = sys.dont_write_bytecode
-        sys.dont_write_bytecode = True
-        try:
-            spec.loader.exec_module(module)
-        finally:
-            sys.dont_write_bytecode = writes_bytecode
         MODULES[module_name] = module
         tools, handlers = module.register(globals())
         TOOLS.extend(tools)
