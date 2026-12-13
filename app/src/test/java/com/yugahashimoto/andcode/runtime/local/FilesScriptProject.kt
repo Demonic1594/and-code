@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
  * loaded (`andcode-files-mcp.py`, which loads the graph and edit scripts beside it), and calls to its
  * tools. A tool's error comes back as the start of the reply. Skipped where python3 is missing.
  */
-internal open class FilesScriptProject {
+open class FilesScriptProject {
     @get:Rule
     val folder = TemporaryFolder()
 

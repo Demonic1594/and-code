@@ -293,6 +293,14 @@ class FilesPatchScriptTest : FilesScriptProject() {
         write("d.txt", "a", "b")
         tool("files_apply_patch", """{"patch": "--- a/d.txt\n+++ b/d.txt\n@@ -5,0 +3 @@\n+x\n"}""")
         assertEquals("a\nb\nx\n", read("d.txt"))
+
+        // Blank lines before the marker of the file's end separate too, and the marker still counts.
+        File(project, "e.txt").writeText("x\ny")
+        tool(
+            "files_apply_patch",
+            """{"patch": "--- a/e.txt\n+++ b/e.txt\n@@ -1,2 +1,2 @@\n x\n-y\n+Y\n\n\\ No newline at end of file\n"}""",
+        )
+        assertEquals("x\nY", read("e.txt"))
     }
 
     @Test
