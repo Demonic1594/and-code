@@ -201,11 +201,12 @@ AndCode's own code. Its table of README sections to show when no question is ask
 ## Loose matching in the file-editing tool (opencode)
 
 `app/src/main/assets/scripts/andcode-files-edit.py` (the `files_edit` tool) finds old text that
-has no exact match by the same chain of strategies as opencode's edit tool: lines with their edge
+has no exact match with strategies adapted from opencode's edit tool: lines with their edge
 whitespace trimmed, whitespace collapsed, indentation ignored, the whole text trimmed, and a block
-known by its first and last lines. The chain and its order are ported to Python from
-[anomalyco/opencode](https://github.com/anomalyco/opencode) (`packages/opencode/src/tool/edit.ts`),
-which is MIT licensed (LICENSE, Copyright (c) 2025 opencode). The full MIT notice is kept at the
+known by its first and last lines. These five of opencode's nine strategies are rewritten in
+Python from [anomalyco/opencode](https://github.com/anomalyco/opencode)
+(`packages/opencode/src/tool/edit.ts`), which is MIT licensed (LICENSE, Copyright (c) 2025
+opencode); the block one is tried last here and third there. The full MIT notice is kept at the
 top of the script.
 
 ## Bundled fonts

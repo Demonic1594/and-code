@@ -20,10 +20,11 @@ writing, each file is checked to be unchanged since it was read, and each is rep
 (a temporary file renamed over it, keeping its mode); if any write fails, the files already
 written are put back.
 
-The order and kinds of loose matching in files_edit follow opencode's edit tool
+The loose matching in files_edit is adapted from opencode's edit tool
 (https://github.com/anomalyco/opencode, packages/opencode/src/tool/edit.ts), itself drawn from
-Cline's and gemini-cli's edit evaluations. This is a Python rewrite with its own scoring, not a
-copy of that code. opencode is MIT licensed:
+Cline's and gemini-cli's edit evaluations: five of its nine strategies, with the one that knows a
+block by its first and last lines tried last instead of third. This is a Python rewrite with its
+own scoring, not a copy of that code. opencode is MIT licensed:
 
     Copyright (c) 2025 opencode
 
