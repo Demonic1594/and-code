@@ -89,7 +89,7 @@ fun LegalDocumentScreen(
                     // The chat's Markdown renderer, so tables, emphasis, code and links read as they
                     // do on GitHub. Links relative to the repository open the fork's copy of the file.
                     val systemUriHandler = LocalUriHandler.current
-                    val uriHandler = remember(systemUriHandler) { LegalLinkHandler(systemUriHandler) }
+                    val uriHandler = remember(systemUriHandler, document) { LegalLinkHandler(systemUriHandler, document.repositoryPath) }
                     CompositionLocalProvider(LocalUriHandler provides uriHandler) {
                         SelectionContainer {
                             LazyMarkdownDocument(
@@ -148,20 +148,35 @@ private fun LegalDocLine(line: String) {
 
 /**
  * Opens the links of a legal document. Absolute links open as they are; one relative to the
- * repository (`LICENSE`, `docs/…md#section`, `../app/…`) opens the fork's copy of that file on
- * GitHub. A link nothing on the device can open is ignored rather than crashing the screen.
+ * document (`LICENSE`, `docs/…md#section`, `../app/…`, `#section`) opens the fork's copy of the file
+ * on GitHub, resolved against [documentPath], the document's own place in the repository. A link
+ * nothing on the device can open is ignored rather than crashing the screen.
  */
-private class LegalLinkHandler(private val delegate: UriHandler) : UriHandler {
+private class LegalLinkHandler(
+    private val delegate: UriHandler,
+    private val documentPath: String,
+) : UriHandler {
     override fun openUri(uri: String) {
-        runCatching { delegate.openUri(legalLinkTarget(uri)) }
+        runCatching { delegate.openUri(legalLinkTarget(uri, documentPath)) }
     }
 }
 
-/** Where [uri], as written in a bundled legal document, points: see [LegalLinkHandler]. */
-internal fun legalLinkTarget(uri: String): String {
-    if (uri.contains("://") || uri.startsWith("mailto:")) return uri
-    var path = uri.trim()
-    while (path.startsWith("../") || path.startsWith("./")) path = path.substringAfter('/')
-    path = path.removePrefix("/")
-    return "${ProjectLinks.GITHUB_REPOSITORY}/blob/main/$path"
+/** Where [uri], written in the document at [documentPath] in the repository, points: see [LegalLinkHandler]. */
+internal fun legalLinkTarget(
+    uri: String,
+    documentPath: String,
+): String {
+    val link = uri.trim()
+    if (link.contains("://") || link.startsWith("mailto:")) return link
+    if (link.startsWith("#")) return "${ProjectLinks.GITHUB_REPOSITORY}/blob/main/$documentPath$link"
+    val segments =
+        if (link.startsWith("/")) mutableListOf() else documentPath.split('/').dropLast(1).toMutableList()
+    link.removePrefix("/").split('/').forEach { segment ->
+        when (segment) {
+            "", "." -> Unit
+            ".." -> segments.removeLastOrNull()
+            else -> segments += segment
+        }
+    }
+    return "${ProjectLinks.GITHUB_REPOSITORY}/blob/main/${segments.joinToString("/")}"
 }
