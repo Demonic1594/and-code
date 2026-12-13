@@ -164,6 +164,21 @@ class FilesGitScriptTest {
     }
 
     @Test
+    fun `what a big file leaves of the budget goes back to it once the file after it has its share`() {
+        write("a.txt", *Array(150) { "old line $it " + "o".repeat(50) })
+        write("z.txt", "keep")
+        commit("add")
+        write("a.txt", *Array(150) { "new line $it " + "x".repeat(50) })
+        write("z.txt", "changed")
+
+        // The big file comes first and is cut. The small one after it is shown whole, and what it does
+        // not need goes back to the big one: without that second round the reply stayed under 1,600.
+        val diff = tool("files_git_diff", """{"max_chars": 3000}""")
+        assertTrue("${diff.length}", diff.length in 2400..3000)
+        assertTrue(diff, diff.contains("+changed") && diff.contains("more line(s) of this file"))
+    }
+
+    @Test
     fun `paths narrow the folder given, and a diff prefix setting of the user changes nothing`() {
         write("app/src/A.kt", "fun a() = 1")
         write("other/B.kt", "fun b() = 1")

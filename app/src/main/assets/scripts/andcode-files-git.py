@@ -340,7 +340,7 @@ def _shows_change(lines):
 
 
 def _trim(lines, cap, whole_first=True):
-    """Whole hunks first, then lines of the last one, until [cap] characters; returns (lines, hidden count).
+    """Lines from the start until [cap] characters; returns (lines, hidden count).
     A changed line too long for what is left is shown from its start, with how many characters are not,
     when at least the start fits; a context line too long for it is left out, with a line saying so, so
     that it costs no more than that line and the change after it still gets its share. The first line is
