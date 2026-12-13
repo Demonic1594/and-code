@@ -19,6 +19,7 @@ A process you start in the background from your shell dies when the phone sleeps
 - Bind servers to 127.0.0.1 (localhost) unless the user asks for more.
 - VERIFY before telling the user it works: `andcode-run list` shows it `running`; for a web server, `curl -sI http://localhost:PORT` answers; for a watcher or other process, its log shows it is ready. If not, read `andcode-run logs NAME` and fix the cause.
 - If `andcode-run` refuses or fails, tell the user what it said; do not work around it.
+- If you have `run_*` tools, use them instead: the same processes, plus readiness waits and log cursors; `run_shell` trims long command output.
 - Short commands that finish on their own (builds, tests, installs) run normally in your shell.
 
 ## Showing your work in the app: artifacts

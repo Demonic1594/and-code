@@ -320,6 +320,102 @@ class ProcessSupervisorTest {
         }
 
     @Test
+    fun `a log cursor returns only newer output, survives a trim and resets after a new start`() =
+        runBlocking {
+            val launcher = FakeLauncher().apply { output = "one\ntwo\n" }
+            val supervisor = supervisor(launcher)
+            supervisor.start(SupervisedProcessSpec("web", "npm run dev"))
+            val log = supervisor.logFile("web")
+
+            val first = requireNotNull(supervisor.readLog("web", supervisor.logStartCursor("web")))
+            assertEquals("one\ntwo\n", first.text)
+            assertFalse(first.more)
+
+            log.appendText("three\n")
+            val second = requireNotNull(supervisor.readLog("web", first.cursor))
+            assertEquals("three\n", second.text)
+            assertEquals("", requireNotNull(supervisor.readLog("web", second.cursor)).text)
+
+            // A trim drops the front of the file; the cursor still means "after three".
+            log.appendText("x".repeat(50) + "\nfour\n")
+            supervisor.keptLogCharacters = 10
+            supervisor.trimLog("web")
+            assertEquals("four\n", requireNotNull(supervisor.readLog("web", second.cursor)).text.takeLast(5))
+            val stale = requireNotNull(supervisor.readLog("web", first.cursor))
+            assertTrue("output trimmed before it was read is reported", stale.skippedBytes > 0)
+
+            supervisor.stop("web")
+            until { launcher.started.single().killed }
+            until { supervisor.processes.value.single().status == SupervisedStatus.STOPPED }
+            launcher.output = "fresh\n"
+            assertTrue(supervisor.start(SupervisedProcessSpec("web", "npm run dev")) is StartResult.Started)
+            val afterRestart = requireNotNull(supervisor.readLog("web", second.cursor))
+            assertTrue(afterRestart.reset)
+            assertEquals("fresh\n", afterRestart.text)
+        }
+
+    @Test
+    fun `a cursor read stops at a line break when more follows, and a tail starts on a whole line`() =
+        runBlocking {
+            val launcher = FakeLauncher().apply { output = "alpha\nbeta\ngamma\n" }
+            val supervisor = supervisor(launcher)
+            supervisor.start(SupervisedProcessSpec("api", "x"))
+
+            val head = requireNotNull(supervisor.readLog("api", supervisor.logStartCursor("api"), maxBytes = 9))
+            assertEquals("alpha\n", head.text)
+            assertTrue(head.more)
+            assertEquals("beta\ngamma\n", requireNotNull(supervisor.readLog("api", head.cursor, maxBytes = 100)).text)
+
+            val tail = requireNotNull(supervisor.readLog("api", null, maxBytes = 8))
+            assertEquals("gamma\n", tail.text)
+            assertEquals("", requireNotNull(supervisor.readLog("api", tail.cursor)).text)
+            assertNull(supervisor.readLog("../etc", null))
+        }
+
+    @Test
+    fun `a cursor read never splits a character`() {
+        val launcher = FakeLauncher().apply { output = "héé" }
+        val supervisor = supervisor(launcher)
+        supervisor.start(SupervisedProcessSpec("u", "x"))
+        // h (1 byte) + é (2 bytes): four bytes would cut the second é in half.
+        val chunk = requireNotNull(supervisor.readLog("u", supervisor.logStartCursor("u"), maxBytes = 4))
+        assertEquals("hé", chunk.text)
+        assertEquals("é", requireNotNull(supervisor.readLog("u", chunk.cursor)).text)
+    }
+
+    @Test
+    fun `the bridge serves cursor reads, a start cursor and replies worded for the tools`() =
+        runBlocking {
+            val launcher = FakeLauncher().apply { output = "Local: http://localhost:5173/\n" }
+            val supervisor = supervisor(launcher)
+            val bridge = RunBridge(temp.newFolder("workspace"), supervisor)
+
+            val started = bridge.handle("start", JSONObject().put("name", "web").put("command", "npm run dev").put("client", "mcp"))
+            val cursor = started.getJSONObject("data").getString("logCursor")
+            val logs = bridge.handle("logs", JSONObject().put("name", "web").put("cursor", cursor)).getJSONObject("data")
+            assertTrue(logs.getString("log").contains("5173"))
+            assertEquals("running", logs.getString("status"))
+            assertFalse(logs.getBoolean("more"))
+            val again = bridge.handle("logs", JSONObject().put("name", "web").put("cursor", logs.getString("cursor"))).getJSONObject("data")
+            assertEquals("", again.getString("log"))
+
+            // The old reply keeps its shape and gains a cursor at the end.
+            val old = bridge.handle("logs", JSONObject().put("name", "web")).getJSONObject("data")
+            assertTrue(old.getString("log").contains("5173"))
+            assertEquals(logs.getString("cursor"), old.getString("cursor"))
+
+            until { supervisor.processes.value.single().port == 5173 }
+            val listed = bridge.handle("list", JSONObject()).getJSONObject("data").getJSONArray("processes").getJSONObject(0)
+            assertEquals("detected", listed.getString("portSource"))
+
+            val duplicate = bridge.handle("start", JSONObject().put("name", "web").put("command", "x").put("client", "mcp"))
+            assertTrue(duplicate.getString("error").contains("`run_restart`"))
+            assertFalse(duplicate.getString("error").contains("andcode-run"))
+            val missing = bridge.handle("stop", JSONObject().put("name", "nope").put("client", "mcp"))
+            assertTrue(missing.getString("error").contains("`run_list`"))
+        }
+
+    @Test
     fun `the bridge answers a request file the guest writes`() =
         runBlocking {
             val workspace = temp.newFolder("ws")
