@@ -2277,6 +2277,10 @@
     <string name="diagnostics_model">型号</string>
     <string name="diagnostics_android">Android</string>
     <string name="diagnostics_share_button">分享诊断信息</string>
+    <string name="diagnostics_send_button">发送给开发者</string>
+    <string name="diagnostics_send_disclosure">“发送给开发者”会将上图所示的报告上传至此 AndCode 分支的诊断服务器。在您点击该按钮之前，不会发送任何内容。</string>
+    <string name="diagnostics_send_done">已发送。谢谢！</string>
+    <string name="diagnostics_send_failed">无法发送报告。请检查网络连接，然后重试。</string>
     <string name="diagnostics_share_subject">AndCode 诊断信息</string>
     <!-- Agents messaging other chats (the and-code-sessions MCP server): added in the fork and not yet reviewed by a speaker of this language; corrections are welcome. -->
     <string name="agent_chat_setting_title">允许智能体向其他对话发送消息</string>

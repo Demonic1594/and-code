@@ -1523,6 +1523,10 @@
     <string name="diagnostics_model">مدل</string>
     <string name="diagnostics_android">اندروید</string>
     <string name="diagnostics_share_button">اشتراک‌گذاری تشخیص‌ها</string>
+    <string name="diagnostics_send_button">ارسال به توسعه‌دهنده</string>
+    <string name="diagnostics_send_disclosure">ارسال به توسعه‌دهنده گزارش نشان‌داده‌شده در بالا را به سرور تشخیصی این شاخه از AndCode ارسال می‌کند. تا زمانی که روی آن ضربه نزنید، هیچ چیزی ارسال نمی‌شود.</string>
+    <string name="diagnostics_send_done">ارسال شد. متشکرم!</string>
+    <string name="diagnostics_send_failed">گزارش ارسال نشد. اتصال خود را بررسی کرده و دوباره تلاش کنید.</string>
     <string name="diagnostics_share_subject">تشخیص‌های AndCode</string>
 
     <!-- Added in the fork; machine-translated into Persian at the v1.2.48 sync. Git commands and product names stay in English. -->

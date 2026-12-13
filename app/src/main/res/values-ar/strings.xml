@@ -2487,6 +2487,10 @@
     <string name="diagnostics_model">الطراز</string>
     <string name="diagnostics_android">Android</string>
     <string name="diagnostics_share_button">مشاركة التشخيص</string>
+    <string name="diagnostics_send_button">إرسال إلى المطور</string>
+    <string name="diagnostics_send_disclosure">تقوم ميزة «إرسال إلى المطور» بإرسال التقرير الموضح أعلاه إلى خادم التشخيص الخاص بهذا الفرع من AndCode. ولا يتم إرسال أي شيء حتى تنقر عليه.</string>
+    <string name="diagnostics_send_done">تم الإرسال. شكرًا لك!</string>
+    <string name="diagnostics_send_failed">تعذر إرسال التقرير. يرجى التحقق من اتصالك بالإنترنت ومحاولة الإرسال مرة أخرى.</string>
     <string name="diagnostics_share_subject">تشخيص AndCode</string>
     <!-- Agents messaging other chats (the and-code-sessions MCP server): added in the fork and not yet reviewed by a speaker of this language; corrections are welcome. -->
     <string name="agent_chat_setting_title">السماح للوكلاء بإرسال رسائل إلى محادثات أخرى</string>
