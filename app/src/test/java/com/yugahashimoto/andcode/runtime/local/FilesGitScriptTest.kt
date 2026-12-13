@@ -129,6 +129,22 @@ class FilesGitScriptTest {
     }
 
     @Test
+    fun `a form feed or a U+2028 inside a line is not a line end`() {
+        write("odd.txt", "alpha\u000Cbeta\ngamma\u2028delta\n")
+        commit("add odd")
+        write("odd.txt", "alpha\u000CBETA\ngamma\u2028DELTA\n")
+        write("fresh.txt", "one\u000Btwo\nthree\u2028four\n")
+
+        val diff = tool("files_git_diff", """{"max_chars": 3000}""")
+        assertTrue(diff, diff.contains("-alpha\u000Cbeta\n-gamma\u2028delta\n"))
+        assertTrue(diff, diff.contains("+alpha\u000CBETA\n+gamma\u2028DELTA\n"))
+        assertTrue(diff, diff.contains("== fresh.txt (+3 (untracked))") && diff.contains("+one\u000Btwo\n+three\u2028four"))
+
+        val blame = tool("files_git_blame", """{"path": "odd.txt"}""")
+        assertTrue(blame, blame.startsWith("odd.txt lines 1-3: 2 run(s) from 2 commit(s)\n  1-2 uncommitted — alpha\u000CBETA\n"))
+    }
+
+    @Test
     fun `many files share the budget, and a line too long for its share is shown from its start`() {
         write("big.json", "{\"data\": \"" + "y".repeat(400000) + "\"}")
         val one = tool("files_git_diff", """{"paths": ["big.json"], "max_chars": 3000}""")

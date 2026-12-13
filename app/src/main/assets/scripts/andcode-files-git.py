@@ -278,6 +278,18 @@ def _numstat(top, diff_args, specs):
     return rows
 
 
+def _lines(text):
+    """The lines of git's output, or of a file, split at "\\n" only. A form feed, a vertical tab or U+2028
+    inside a line is no line end: str.splitlines() cuts the line there, and the second half would lose
+    its "+" or "-" and count as a line of its own."""
+    if not text:
+        return []
+    lines = [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+    if len(lines) > 1 and lines[-1] == "":
+        lines.pop()  # the final newline ends the last line; it does not start another
+    return lines
+
+
 def _split_files(text, paths):
     """{path: [lines]} from a unified diff: each file's hunks, with git's header lines (index, ---/+++,
     rename and similarity) dropped and new/deleted/mode lines kept short. [paths] are the files asked
@@ -286,7 +298,7 @@ def _split_files(text, paths):
     current = None
     in_header = False
     by_suffix = sorted(paths, key=len, reverse=True)
-    for line in text.splitlines():
+    for line in _lines(text):
         if line.startswith("diff --git "):
             name = next((p for p in by_suffix if line.endswith(" b/" + p) or line.endswith(' "b/' + p + '"')), None)
             if name is None:
@@ -328,7 +340,7 @@ def _untracked_lines(top, path, limit_bytes):
             text = handle.read(limit_bytes)
     except OSError:
         return None, 0
-    lines = text.splitlines()
+    lines = _lines(text)
     head = "@@ new file, %d line(s) @@" % len(lines)
     if len(text) == limit_bytes and size > limit_bytes:
         head = "@@ new file, its first %d line(s) @@" % len(lines)
@@ -394,7 +406,7 @@ def tool_git_diff(args):
     if commit:
         commit = _rev(top, commit, "commit")
         _, info, _ = _git(top, ["show", "-s", "--format=%h %ad %an%n%n%B", "--date=short", "--end-of-options", commit])
-        body = [line for line in info.strip().splitlines()]
+        body = _lines(info.strip())
         header = [f"commit {body[0]}"] + ["  " + line for line in body[1:] if line.strip()][:12]
         parent = _git(top, ["rev-parse", "--verify", "--quiet", "--end-of-options", commit + "^1"], check=False)
         diff_args = [parent[1].strip(), commit] if parent[0] == 0 else [EMPTY_TREE, commit]
@@ -570,7 +582,7 @@ def tool_git_history(args):
             continue
         sha, date, author, subject, refs = parts
         files = []
-        for line in rest.splitlines():
+        for line in _lines(rest):
             bits = line.split("\t")
             if len(bits) == 3:
                 files.append(bits)
@@ -635,7 +647,7 @@ def tool_git_blame(args):
     current = None
     sha = None
     number = None
-    for line in out.splitlines():
+    for line in _lines(out):
         if line.startswith("\t"):
             if sha is None:
                 continue
