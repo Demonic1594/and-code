@@ -36,17 +36,17 @@ The version comes from the upstream release last synced (see [Syncing](#syncing-
 `versionName` and `versionCode` in `app/build.gradle.kts`, `.release-version`, `ReleaseMetadataTest`
 and the fork's notes in `fastlane/metadata/android/*/changelogs/<versionCode>.txt`; once that
 is on `main`, run **Fork release** from the Actions tab. It creates the release for the tag in
-`.release-version` and attaches:
-
-- `andcode-<tag>.apk`, the release build signed with the fork's own key. It is built with
+`.release-version` and attaches `andcode-<tag>.apk`, the only APK the fork publishes: the release
+build signed with the fork's own key, so every release installs as an update over the one before.
+It is built with
   `-Pandcode.lhRelease=true`, which gives the release build type the debug build's package ID and
-  runtime port offset, and turns off the Crashlytics mapping upload.
-  The job copies the placeholder `app/src/debug/google-services.json` to
-  `app/src/githubRelease/` in its own checkout (never committed), so this build never reports to
-  upstream's Firebase project. It checks the signature and that the package is
-  `com.amatsuhara.andcode` before publishing, and attaches the R8 mapping
-  (`andcode-<tag>-mapping.txt`) for reading crash stacks.
-- `andcode-<tag>-debug.apk`, the debug-signed build, which updates only other debug-signed builds.
+runtime port offset, and turns off the Crashlytics mapping upload. The job copies the placeholder `app/src/debug/google-services.json` to
+`app/src/githubRelease/` in its own checkout (never committed), so this build never reports to
+upstream's Firebase project. It checks the signature and that the package is
+`com.amatsuhara.andcode` before publishing, and attaches the R8 mapping
+(`andcode-<tag>-mapping.txt`) for reading crash stacks. No debug-signed APK is published any
+more: it could not update a signed install, nor be updated by one. For a test build of a pull
+request, use the `pr-apk-build.yml` artifact.
 
 Crash and usage reporting in the signed build uses the placeholder Firebase project, so nothing is
 sent to upstream's Firebase project. Collection stays off until the user opts in; the debug build
@@ -55,10 +55,18 @@ keeps both reporters off.
 GitHub device sign-in needs an OAuth app's client ID, read from the optional repository variable
 `FORK_GITHUB_CLIENT_ID`. Without it, sign-in with a personal access token still works.
 
-Each APK has a `.sha256` file. Releases up to v1.2.29 were published debug-signed only; the signed
-build starts with the first release made after the secrets below are set.
+The APK has a `.sha256` file. Releases up to v1.2.29 were AndCode LH
+(`com.yugahashimoto.andcode.heap`), published debug-signed only: a separate app that cannot update
+to the signed one.
 
-The signed build needs four repository secrets; without all four only the debug APK is published.
+The release needs four repository secrets; without all four the run fails before building, rather
+than publishing an APK that later releases could not update. Create the keystore once, on your own
+computer, and keep it out of the repository:
+
+```bash
+keytool -genkeypair -v -keystore andcode-release.jks -alias andcode \
+  -keyalg RSA -keysize 4096 -validity 36500
+```
 
 - `RELEASE_KEYSTORE_BASE64`: the `.jks` file in base64. `base64 -w0 <file>` on Linux,
   `base64 -i <file>` on macOS, or
