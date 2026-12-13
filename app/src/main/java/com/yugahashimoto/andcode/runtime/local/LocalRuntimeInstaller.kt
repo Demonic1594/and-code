@@ -373,6 +373,9 @@ class LocalRuntimeInstaller(
         }
     }
 
+    /** Runs [block], which rewrites metadata.json, while nothing else reads or swaps the runtime. */
+    fun <T> withMetadataLock(block: () -> T): T = accessCoordinator.write(block)
+
     /** Metadata of the active install, without requiring the command suite to be extractable. */
     fun installedMetadata(): LocalRuntimeMetadata? = accessCoordinator.read { readInstalledMetadataUnlocked() }
 
