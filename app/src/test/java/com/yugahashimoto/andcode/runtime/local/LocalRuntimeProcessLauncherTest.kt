@@ -615,6 +615,7 @@ class LocalRuntimeProcessLauncherTest {
         process(308, 1, "node", "/workspace/my-mcp-project/server.js")
         process(311, 1, "python3", "-c", "print('mcp')", "/workspace/notes.txt")
         process(312, 1, "bash", "/workspace/build.sh")
+        process(313, 1, "bash", "-lc", "cd /workspace/my-mcp-project && npm run dev")
         // An MCP server of a server that is still running: parent alive, left alone.
         process(
             304,

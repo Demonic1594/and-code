@@ -110,7 +110,8 @@ internal fun looksLikeMcpServerCommand(arguments: List<String>): Boolean {
             rest.any { !it.startsWith("-") && it !in RUNNER_SUBCOMMANDS && it.isMcpEntry() }
         INTERPRETER.matches(program) -> {
             val moduleFlag = rest.indexOf("-m")
-            val codeFlag = rest.indexOf("-c")
+            // `-c`, alone or ending a cluster of short flags (`bash -lc`, `python3 -Ic`): what follows is code.
+            val codeFlag = rest.indexOfFirst { CODE_FLAG.matches(it) }
             val entryIndex = rest.indexOfFirst { !it.startsWith("-") }
             if (moduleFlag >= 0 && (entryIndex < 0 || moduleFlag < entryIndex)) {
                 rest.getOrNull(moduleFlag + 1)?.contains("_mcp") == true
@@ -130,5 +131,6 @@ private fun String.isMcpEntry(): Boolean = trimEnd('/').substringAfterLast('/').
 
 // bash and sh run andcode-mcp-lazy, which stands in for every built-in server until its first tool call.
 private val INTERPRETER = Regex("python[0-9.]*|node|nodejs|bun|deno|bash|sh")
+private val CODE_FLAG = Regex("-[A-Za-z]*c")
 private val PACKAGE_RUNNER = Regex("uv|uvx|npx|pipx")
 private val RUNNER_SUBCOMMANDS = setOf("tool", "run", "uvx", "exec", "x")
