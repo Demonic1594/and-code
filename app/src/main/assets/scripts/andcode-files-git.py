@@ -48,6 +48,7 @@ notice, for those rules:
     DEALINGS IN THE SOFTWARE.
 """
 
+import fnmatch
 import os
 import re
 import subprocess
@@ -56,8 +57,10 @@ from pathlib import Path
 DEFAULT_GIT_CHARS = 12000
 GIT_TIMEOUT_S = 60
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-# Lines of a file under this share of the budget are always shown whole.
-MIN_FILE_SHARE = 400
+# Characters reserved for a file's "… N more line(s) of this file" note.
+NOTE_CHARS = 36
+# Characters of the "… [N more characters]" that ends a changed line shown from its start.
+MARK_CHARS = 30
 HEADER_SNIFF_BYTES = 2048
 
 S = None  # set by register()
@@ -113,6 +116,12 @@ def _git(top, args, timeout=GIT_TIMEOUT_S, stdin=None, check=True):
         "-c",
         "diff.noprefix=false",
         "-c",
+        "diff.mnemonicPrefix=false",
+        "-c",
+        "diff.srcPrefix=a/",
+        "-c",
+        "diff.dstPrefix=b/",
+        "-c",
         "log.showSignature=false",
         *args,
     ]
@@ -153,17 +162,27 @@ def _has_head(top):
     return _git(top, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], check=False)[0] == 0
 
 
-def _pathspecs(rel, extra):
-    specs = []
-    if rel is not None:
-        specs.append(f":(top,literal){rel}")
-    for item in extra:
-        item = str(item).strip()
-        if item:
-            # A glob given for a file name matches it in any folder, as ripgrep's -g does.
-            glob = item if "/" in item else f"**/{item}"
-            specs.append(f":(top,glob){glob}")
-    return specs
+_NO_FILES = ":(top,literal).andcode-no-such-file/"
+
+
+def _pathspecs(top, rel, extra):
+    """Git pathspecs for `path` and `paths` together. Git joins pathspecs with "or", but a glob given
+    next to a folder is read as "that kind of file in that folder", not as that kind anywhere: under a
+    folder the globs are made relative to it, and a file given as `path` is asked for only when a glob
+    fits it. Without a glob, `path` is passed as it is."""
+    globs = [str(item).strip() for item in extra if str(item).strip()]
+    if rel is None:
+        return [f":(top,glob){item if '/' in item else '**/' + item}" for item in globs]
+    folder = Path(top, rel)
+    if folder.is_dir():
+        if not globs:
+            return [f":(top,literal){rel}"]
+        base = rel.replace(os.sep, "/").rstrip("/") + "/"
+        return [f":(top,glob){base}{item if '/' in item else '**/' + item}" for item in globs]
+    for item in globs:
+        if fnmatch.fnmatch(rel.replace(os.sep, "/"), item if "/" in item else "**/" + item) or fnmatch.fnmatch(os.path.basename(rel), item):
+            return [f":(top,literal){rel}"]
+    return [_NO_FILES] if globs else [f":(top,literal){rel}"]
 
 
 # ----------------------------------------------------------------------------- what to leave out
@@ -190,6 +209,9 @@ def _attributes(top, paths):
 
 
 def _header_generated(top, path):
+    # Not through a link: the file in the working tree is the link, and where it points may be anything.
+    if os.path.islink(Path(top, path)):
+        return False
     try:
         with open(Path(top, path), "rb") as handle:
             head = handle.read(HEADER_SNIFF_BYTES).decode("utf-8", "replace")
@@ -292,31 +314,22 @@ def _untracked_lines(top, path, limit_bytes=200_000):
     return ["@@ new file, %d line(s) @@" % len(lines)] + ["+" + line for line in lines], size
 
 
-def _share(sizes, budget):
-    """Characters each file may use: small ones whole, the rest an equal share of what is left (water-filling)."""
-    caps = {}
-    left = dict(sizes)
-    while left:
-        share = max(budget // len(left), MIN_FILE_SHARE)
-        small = {k: v for k, v in left.items() if v <= share}
-        if not small:
-            for key in left:
-                caps[key] = share
-            break
-        for key, size in small.items():
-            caps[key] = size
-            budget -= size
-            del left[key]
-    return caps
+def _shows_change(lines):
+    return any(line[:1] in "+-" for line in lines)
 
 
 def _trim(lines, cap):
-    """Whole hunks first, then lines of the last one, until [cap] characters; returns (lines, hidden count)."""
+    """Whole hunks first, then lines of the last one, until [cap] characters; returns (lines, hidden count).
+    A changed line too long for what is left is shown from its start, with how many characters are not."""
     out = []
     used = 0
     for i, line in enumerate(lines):
         cost = len(line) + 1
         if used + cost > cap and out:
+            room = cap - used - MARK_CHARS
+            if room >= 20 and line[:1] in "+-":
+                out.append(line[:room] + f" … [{len(line) - room} more characters]")
+                return out, len(lines) - i - 1
             return out, len(lines) - i
         out.append(line)
         used += cost
@@ -332,7 +345,7 @@ def tool_git_diff(args):
     extra = args.get("paths") or []
     if isinstance(extra, str):
         extra = [extra]
-    specs = _pathspecs(rel, extra)
+    specs = _pathspecs(top, rel, extra)
     commit = args.get("commit")
     base = args.get("base")
     staged = args.get("staged") is True
@@ -380,7 +393,7 @@ def tool_git_diff(args):
         total_del += removed or 0
         name = f"{old} → {path}" if old else path
         counts = "binary" if added is None else ("renamed, no changes" if old and not added and not removed else f"+{added} −{removed}")
-        reason = "binary" if added is None else (None if include_generated else _skip_reason(top, path, marked, working_tree and (added or 0) > 0))
+        reason = "binary file" if added is None else (None if include_generated else _skip_reason(top, path, marked, working_tree and (added or 0) > 0))
         (skipped if reason else shown).append((path, name, counts, reason))
     new_files = []
     for path in untracked:
@@ -417,19 +430,26 @@ def tool_git_diff(args):
             blocks.append((path, f"== {name} ({counts})", pieces.get(path, [])))
     for path, name, counts, lines in new_files:
         blocks.append((path, f"== {name} ({counts})", lines))
-    budget = max_chars - sum(len(line) + 1 for line in out) - sum(len(h) + 1 for _, h, _ in blocks) - 120
-    caps = _share({i: sum(len(line) + 1 for line in lines) for i, (_, _, lines) in enumerate(blocks)}, max(budget, 0))
+    # The budget is spent in git's order: each file gets a fair share of what is left, and a changed line
+    # too long for its share is shown from its start. A file with no room for one changed line is only
+    # named, at the end, with the others to ask for by path.
+    left = max_chars - sum(len(line) + 1 for line in out) - sum(len(h) + 1 for _, h, _ in blocks) - 200
     cut_files = []
     for i, (path, head, lines) in enumerate(blocks):
         out.append(head)
-        kept, hidden = _trim(lines, caps.get(i, 0))
+        fair = left // (len(blocks) - i)
+        kept, hidden = _trim(lines, fair) if fair > 0 else ([], len(lines))
+        if hidden and not _shows_change(kept):
+            kept = []
         out.extend(kept)
-        if hidden:
+        if kept and hidden:
             out.append(f"  … {hidden} more line(s) of this file")
+        if hidden:
             cut_files.append(path)
+        left -= sum(len(line) + 1 for line in kept) + (NOTE_CHARS if kept and hidden else 0)
     if cut_files:
         out.append(f"Shortened to fit max_chars; pass paths: [{', '.join(repr(p) for p in cut_files[:3])}] or a higher max_chars to see more.")
-    return "\n".join(out)
+    return S._clip("\n".join(out), max_chars)
 
 
 # ----------------------------------------------------------------------------- files_git_history
@@ -467,7 +487,7 @@ def tool_git_history(args):
         cmd.append("--follow")
     cmd += ["--end-of-options", ref]
     if not lines_arg:
-        cmd += ["--", *_pathspecs(rel, [])]
+        cmd += ["--", *_pathspecs(top, rel, [])]
     _, out, _ = _git(top, cmd)
     commits = [c for c in out.split("\x1e") if c.strip()]
     if not commits:
@@ -520,7 +540,7 @@ def tool_git_blame(args):
     max_chars = S._int(args, "max_chars", DEFAULT_GIT_CHARS, low=1000, high=200000)
     start = S._int(args, "start", 1)
     end = args.get("end")
-    cmd = ["blame", "--porcelain"]
+    cmd = ["blame", "--porcelain", "--no-textconv"]
     if end is not None:
         end = S._int(args, "end", start)
         cmd.append(f"-L{min(start, end)},{max(start, end)}")

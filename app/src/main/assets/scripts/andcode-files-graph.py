@@ -8,6 +8,8 @@ Loaded by ``andcode-files-mcp.py`` from the same folder. It adds:
 - ``files_change_impact``: the functions changed or removed in the git working
   tree (or since a ref) and everything that calls them, with the tests to run.
 - ``files_call_path``: how one function reaches another through calls.
+- ``files_find_implementations``: what implements an interface or extends a
+  class, level by level, and which of them override or inherit a method.
 
 Built for a phone, where a long first index and a background watcher are both
 costly (Android stops background processes):
