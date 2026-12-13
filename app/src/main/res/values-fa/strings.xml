@@ -1841,6 +1841,8 @@
     <string name="agent_browser_opened_notice">عامل %1$s را برایتان باز کرد</string>
     <string name="agent_browser_opened_notification_text">صفحه وقتی به برنامه برگردید باز می‌شود. برای دیدن همین حالا بزنید.</string>
     <string name="legal_license_bsd2">BSD-2-Clause (commonmark-java)</string>
+    <string name="legal_license_andcode_mit">مجوز AndCode (MIT)</string>
+    <string name="legal_release_dependencies">وابستگی‌های ساخت نسخهٔ انتشار</string>
     <string name="drawer_pinned_chats">سنجاق‌شده</string>
     <string name="drawer_pin_chats">سنجاق کردن</string>
     <string name="drawer_unpin_chats">برداشتن سنجاق</string>

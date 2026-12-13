@@ -393,6 +393,7 @@ hours. See
 
 ## 13. Contact
 
-This project is maintained on GitHub at
-[yuga-hashimoto/and-code](https://github.com/yuga-hashimoto/and-code). Open an issue there with
+This build of AndCode is maintained on GitHub at
+[Demonic1594/and-code](https://github.com/Demonic1594/and-code), a fork of
+[yuga-hashimoto/and-code](https://github.com/yuga-hashimoto/and-code). Open an issue on the fork with
 privacy questions or data-deletion requests related to this repository's code.
