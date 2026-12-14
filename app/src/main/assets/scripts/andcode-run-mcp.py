@@ -719,6 +719,9 @@ class Shell:
         self.env_file = self.state / f"{self.tag}.env"
         self.jobs = {}
         self.job_count = 0
+        # One command at a time per shell; another chat's shell runs at the same time.
+        self.lock = threading.Lock()
+        self.cancelled = False
 
     def _spawn(self):
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -811,8 +814,16 @@ class Shell:
         for job_id in finished[: max(0, len(self.jobs) - KEEP_JOBS)]:
             del self.jobs[job_id]
 
+    def interrupt(self):
+        """The client cancelled the command running now: stop it and everything it started."""
+        proc = self.proc
+        if proc is not None and proc.poll() is None:
+            self.cancelled = True
+            _kill_group(proc)
+
     def run(self, command, timeout, cwd=None, background=True, limit_s=DEFAULT_JOB_MINUTES * 60):
         notes = []
+        self.cancelled = False
         if not self.alive():
             if self.proc is not None or self.count:
                 self.stop()
@@ -881,7 +892,11 @@ class Shell:
             script.unlink(missing_ok=True)
             env_out.unlink(missing_ok=True)
             result.update(exitCode=code, cwd=self.cwd)
-            notes.append(f"The command ended the shell (exit or exec). The next command starts a new one in {self.cwd}.")
+            if self.cancelled:
+                result["cancelled"] = True
+                notes.append(f"Cancelled, with everything it started. The next command starts a new shell in {self.cwd}.")
+            else:
+                notes.append(f"The command ended the shell (exit or exec). The next command starts a new one in {self.cwd}.")
         try:
             output, unread = _read_log(log)
         except OSError:
@@ -893,6 +908,31 @@ class Shell:
 
 
 SHELL = Shell()
+# OpenCode and Codex run one server for all their chats. Each chat they name gets its own shell, so its
+# folder, exported variables and background jobs are not another chat's. Calls that name no chat, and
+# the chat this process was started for, use SHELL.
+_SHELLS = {}
+_SHELLS_LOCK = threading.Lock()
+# The tools/call each thread is answering, so a cancellation can find the shell running it.
+_CALL = threading.local()
+_RUNNING = {}
+
+
+def chat_shell():
+    """The shell of the chat the current call comes from."""
+    chat = andcode_bridge.current_chat()
+    if not chat or chat == andcode_bridge._clean_chat(os.environ.get(andcode_bridge.SESSION_ENV)):
+        return SHELL
+    with _SHELLS_LOCK:
+        shell = _SHELLS.get(chat)
+        if shell is None:
+            shell = _SHELLS[chat] = Shell(SHELL.dir, SHELL.state)
+        return shell
+
+
+def all_shells():
+    with _SHELLS_LOCK:
+        return [SHELL, *_SHELLS.values()]
 
 
 def tool_shell(args):
@@ -906,9 +946,19 @@ def tool_shell(args):
         raise ToolError("on_timeout must be background or stop")
     minutes = _bounded(args, "max_minutes", DEFAULT_JOB_MINUTES, 1, MAX_JOB_MINUTES)
     cwd = args.get("cwd") or None
-    if args.get("fresh"):
-        SHELL.forget()
-    result, output, log, notes = SHELL.run(command, timeout, cwd, background=on_timeout == "background", limit_s=minutes * 60)
+    shell = chat_shell()
+    request_id = getattr(_CALL, "id", None)
+    with shell.lock:
+        if request_id is not None:
+            _RUNNING[request_id] = shell
+        try:
+            if args.get("fresh"):
+                shell.forget()
+            result, output, log, notes = shell.run(
+                command, timeout, cwd, background=on_timeout == "background", limit_s=minutes * 60
+            )
+        finally:
+            _RUNNING.pop(request_id, None)
     text, trimmed = trim_output(output, max_chars, full_log=str(log))
     if trimmed:
         result["trimmed"] = trimmed
@@ -920,12 +970,13 @@ def tool_shell(args):
 
 def tool_shell_job(args):
     job_id = str(args.get("job") or "").strip()
+    shell = chat_shell()
     if not job_id:
-        if not SHELL.jobs:
+        if not shell.jobs:
             return "No background commands in this session."
-        rows = [_dump(dict(job.summary(), command=job.command[:200])) for job in SHELL.jobs.values()]
+        rows = [_dump(dict(job.summary(), command=job.command[:200])) for job in shell.jobs.values()]
         return "\n".join(rows)
-    job = SHELL.jobs.get(job_id)
+    job = shell.jobs.get(job_id)
     if job is None:
         raise ToolError(f"no background command {job_id} in this session (the run server may have restarted)")
     max_chars = _bounded(args, "max_chars", DEFAULT_SHELL_CHARS, 500, MAX_SHELL_CHARS)
@@ -1156,20 +1207,65 @@ def serve(stdin, stdout):
         elif method == "tools/list":
             respond(stdout, {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
         elif method == "tools/call":
-            params = msg.get("params", {})
-            andcode_bridge.note_call(params)
-            text, is_error = handle(params.get("name"), params.get("arguments") or {})
-            result = {"content": [{"type": "text", "text": text}]}
-            if is_error:
-                result["isError"] = True
-            respond(stdout, {"jsonrpc": "2.0", "id": mid, "result": result})
+            # Each call on its own thread: a long run_shell or a start waiting for its port no longer
+            # holds up a run_shell_job, a run_stop or another chat's command behind it.
+            call = threading.Thread(target=_answer_call, args=(stdout, mid, msg.get("params", {})), daemon=True)
+            with _CALLS_LOCK:
+                _CALLS[call] = mid
+            call.start()
+        elif method == "notifications/cancelled":
+            cancel(msg.get("params", {}).get("requestId"))
         elif mid is not None:
             respond(stdout, {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
+    # Input ended: the calls still running are answered before the server goes.
+    with _CALLS_LOCK:
+        calls = list(_CALLS)
+    for call in calls:
+        call.join()
+
+
+_CALLS = {}  # running call thread -> its request id
+_CALLS_LOCK = threading.Lock()
+_CANCELLED = set()
+_STDOUT_LOCK = threading.Lock()
+
+
+def _answer_call(stdout, mid, params):
+    _CALL.id = mid
+    try:
+        andcode_bridge.note_call(params)
+        text, is_error = handle(params.get("name"), params.get("arguments") or {})
+        result = {"content": [{"type": "text", "text": text}]}
+        if is_error:
+            result["isError"] = True
+        with _CALLS_LOCK:
+            cancelled = mid in _CANCELLED
+            _CANCELLED.discard(mid)
+            _CALLS.pop(threading.current_thread(), None)
+        # A cancelled request gets no answer, as MCP asks.
+        if not cancelled:
+            respond(stdout, {"jsonrpc": "2.0", "id": mid, "result": result})
+    finally:
+        with _CALLS_LOCK:
+            _CALLS.pop(threading.current_thread(), None)
+
+
+def cancel(request_id):
+    """The client gave up on a call: a run_shell command it was waiting on is stopped."""
+    with _CALLS_LOCK:
+        if request_id is None or request_id not in _CALLS.values():
+            return
+        _CANCELLED.add(request_id)
+    shell = _RUNNING.get(request_id)
+    if shell is not None:
+        shell.interrupt()
 
 
 def respond(stream, obj):
-    stream.write(json.dumps(obj) + "\n")
-    stream.flush()
+    line = json.dumps(obj) + "\n"
+    with _STDOUT_LOCK:
+        stream.write(line)
+        stream.flush()
 
 
 def main():
@@ -1181,7 +1277,8 @@ def main():
     try:
         serve(sys.stdin, sys.stdout)
     finally:
-        SHELL.close()
+        for shell in all_shells():
+            shell.close()
 
 
 if __name__ == "__main__":
