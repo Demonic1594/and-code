@@ -20,6 +20,7 @@ guess when several chats share one server process:
 
 import json
 import os
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -32,7 +33,11 @@ CODEX_META_KEY = "x-codex-turn-metadata"
 # Keep in step with BridgeChat.MAX_LENGTH in the app.
 MAX_CHAT_LENGTH = 200
 
-_current_chat = None
+# Per thread, so a server that answers calls on several threads sends each request with its own chat.
+_calls = threading.local()
+# The first wait for a reply. Waits double up to the caller's poll_s, so a reply the app writes at
+# once is picked up in milliseconds, not after a whole poll_s, and a slow one costs no more checks.
+FIRST_WAIT_S = 0.01
 
 
 class BridgeError(RuntimeError):
@@ -76,14 +81,13 @@ def chat_from_meta(meta):
 
 def note_call(params):
     """Records the chat of the tools/call being handled, for the requests it makes."""
-    global _current_chat
     meta = params.get("_meta") if isinstance(params, dict) else None
-    _current_chat = chat_from_meta(meta)
+    _calls.chat = chat_from_meta(meta)
 
 
 def current_chat():
     """The chat of the current call: from the call itself, else from this process's environment."""
-    return _current_chat or _clean_chat(os.environ.get(SESSION_ENV))
+    return getattr(_calls, "chat", None) or _clean_chat(os.environ.get(SESSION_ENV))
 
 
 def _private_dir(path):
@@ -129,13 +133,14 @@ def request(
     write_atomic(pending / f"{request_id}.json", payload)
     response_file = responses / f"{request_id}.json"
     deadline = time.monotonic() + timeout_s
+    wait = min(FIRST_WAIT_S, poll_s)
     while time.monotonic() < deadline:
         if response_file.is_file():
             try:
                 reply = json.loads(response_file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 # Not fully there yet (the app replaces the file whole, but be safe): read it again.
-                time.sleep(poll_s)
+                time.sleep(wait)
                 continue
             try:
                 response_file.unlink()
@@ -144,5 +149,6 @@ def request(
             if reply.get("ok"):
                 return reply.get("data")
             raise error(reply.get("error") or refused)
-        time.sleep(poll_s)
+        time.sleep(min(wait, max(0.0, deadline - time.monotonic())))
+        wait = min(wait * 2, poll_s)
     raise error(no_reply.format(timeout=timeout_s))
