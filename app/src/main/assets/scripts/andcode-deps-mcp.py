@@ -1336,6 +1336,8 @@ def handle(msg):
         }
     if method in ("notifications/initialized", "initialized") or mid is None:
         return None
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": mid, "result": {}}
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}
     if method == "tools/call":

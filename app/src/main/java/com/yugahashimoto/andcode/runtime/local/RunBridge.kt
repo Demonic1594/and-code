@@ -82,7 +82,10 @@ class RunBridge(
             "list" -> ok(JSONObject().put("processes", JSONArray().apply { supervisor.processes.value.forEach { put(json(it)) } }))
             "stop" -> {
                 val name = required(args, "name")
-                if (supervisor.stop(name)) ok(JSONObject().put("stopped", name)) else error(words.notRunning(name))
+                when {
+                    supervisor.stop(name) -> ok(JSONObject().put("stopped", name))
+                    else -> error(words.notRunning(name, supervisor.processes.value.firstOrNull { it.spec.name == name && !it.isActive }))
+                }
             }
             "restart" -> {
                 val name = required(args, "name")
@@ -223,7 +226,16 @@ class RunBridge(
 
         fun restart(name: String) = if (mcp) "`run_restart` with name \"$name\"" else "`andcode-run restart $name`"
 
-        fun notRunning(name: String) = "No running process named \"$name\". ${listHint()} to see the processes."
+        /** Why [name] cannot be stopped: nothing has that name, or [ended] already ended (still listed, as it was). */
+        fun notRunning(
+            name: String,
+            ended: SupervisedProcess? = null,
+        ): String {
+            if (ended == null) return "No running process named \"$name\". ${listHint()} to see the processes."
+            val how = ended.status.name.lowercase() + ended.exitCode?.let { " with exit code $it" }.orEmpty()
+            return "\"$name\" is not running: it already $how, so there is nothing to stop. It stays listed with its log " +
+                "until it is started again; ${restart(name)} starts it with the same settings."
+        }
     }
 
     private fun required(

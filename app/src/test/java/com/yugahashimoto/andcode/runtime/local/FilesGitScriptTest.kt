@@ -258,6 +258,33 @@ class FilesGitScriptTest {
         assertTrue(moved, moved.contains("== link.txt") && !moved.contains("generated"))
     }
 
+    @Test
+    fun `an untracked file is counted whole whatever the budget, and a staged change says so`() {
+        write("yarn.lock", *Array(300) { "  \"pkg$it@1.0.0\": integrity" })
+        write("db/q.sql", "select 1;")
+        git("add", "db/q.sql")
+
+        val whole = tool("files_git_diff", "{}")
+        val small = tool("files_git_diff", """{"max_chars": 1000}""")
+
+        // The count used to be that of the part the budget let the tool read.
+        assertTrue(whole, whole.contains("yarn.lock (+300 (untracked), lockfile)"))
+        assertTrue(small, small.contains("yarn.lock (+300 (untracked), lockfile)"))
+        assertTrue(whole, whole.startsWith("Uncommitted changes (staged and not) vs HEAD: 2 file(s), +300 −1"))
+        assertTrue(whole, whole.contains("== db/q.sql (+0 −1 (staged))"))
+    }
+
+    @Test
+    fun `an untracked file of many-byte characters that the budget cuts says it is cut`() {
+        write("notes/ünïcode.md", *Array(400) { "Zeile $it: Größe, Übermaß, straße" })
+
+        val small = tool("files_git_diff", """{"max_chars": 1000}""")
+
+        // Its bytes, not its characters, are what the budget kept: it is not shown as a whole file.
+        assertTrue(small, small.contains("(+400 (untracked))"))
+        assertTrue(small, Regex("@@ new file, its first \\d+ of 400 line\\(s\\) @@").containsMatchIn(small))
+    }
+
     private fun write(
         path: String,
         vararg lines: String,

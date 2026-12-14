@@ -327,24 +327,47 @@ def _untracked(top, specs):
 
 
 def _untracked_lines(top, path, limit_bytes):
-    """The lines of an untracked text file as diff lines, and its size; (None, size) when it is no text
-    file to show. At most [limit_bytes] are read: nothing longer than the budget could be shown anyway."""
+    """
+    The lines of an untracked text file as diff lines, its size and how many lines it has in all;
+    (None, 0, 0) when it is no text file to show.
+
+    At most [limit_bytes] are kept, since nothing longer than the budget could be shown anyway. The
+    count is of the whole file: a lockfile summarised for the budget still says how long it is, and
+    the total at the top of the reply no longer changes with max_chars.
+    """
     full = Path(top, path)
     try:
         if full.is_symlink() or not full.is_file():
-            return None, 0
+            return None, 0, 0
         size = full.stat().st_size
         if S._is_binary(full):
-            return None, size
-        with open(full, encoding="utf-8", errors="replace") as handle:
-            text = handle.read(limit_bytes)
+            return None, size, 0
+        with open(full, "rb") as handle:
+            raw = handle.read(limit_bytes)
+            # Counted in bytes, read whole: a character count is not the bytes kept once the text is
+            # decoded, and a cut that ends on a newline is no line of its own.
+            newlines, last = raw.count(b"\n"), raw[-1:]
+            while True:
+                chunk = handle.read(1 << 20)
+                if not chunk:
+                    break
+                newlines += chunk.count(b"\n")
+                last = chunk[-1:]
+            total = newlines + (1 if last and last != b"\n" else 0)
+            text = raw.decode("utf-8", "replace")
     except OSError:
-        return None, 0
+        return None, 0, 0
     lines = _lines(text)
-    head = "@@ new file, %d line(s) @@" % len(lines)
-    if len(text) == limit_bytes and size > limit_bytes:
-        head = "@@ new file, its first %d line(s) @@" % len(lines)
-    return [head] + ["+" + line for line in lines], size
+    head = f"@@ new file, {len(lines)} line(s) @@"
+    if total > len(lines):
+        head = f"@@ new file, its first {len(lines)} of {total} line(s) @@"
+    return [head] + ["+" + line for line in lines], size, total
+
+
+def _changed_names(top, args, specs):
+    """Paths git lists for `git diff --name-only` with [args]: nothing when git cannot answer."""
+    code, out, _ = _git(top, ["diff", "--name-only", "-z", *args, "--", *specs], check=False)
+    return {name for name in out.split("\0") if name} if code == 0 else set()
 
 
 def _shows_change(lines):
@@ -434,6 +457,8 @@ def tool_git_diff(args):
         working_tree = not staged
     rows = _numstat(top, diff_args, specs)
     untracked = _untracked(top, specs) if working_tree and args.get("untracked") is not False else []
+    # In the reply that mixes staged and unstaged changes, a file whose changes are all staged says so.
+    staged_only = _changed_names(top, ["--cached"], specs) - _changed_names(top, [], specs) if working_tree and not commit else set()
     if not rows and not untracked:
         where = f" under {rel}" if rel else ""
         return "\n".join(header + [f"{title}: no changes{where}."])
@@ -445,17 +470,19 @@ def tool_git_diff(args):
         total_del += removed or 0
         name = f"{old} → {path}" if old else path
         counts = "binary" if added is None else ("renamed, no changes" if old and not added and not removed else f"+{added} −{removed}")
+        if path in staged_only:
+            counts += " (staged)"
         reason = "binary file" if added is None else (None if include_generated else _skip_reason(top, path, marked, working_tree and (added or 0) > 0))
         (skipped if reason else shown).append((path, name, counts, reason))
     new_files = []
     for path in untracked:
         reason = None if include_generated else _skip_reason(top, path, marked, True)
-        lines, size = _untracked_lines(top, path, max(2 * max_chars, 8000))
+        lines, size, total = _untracked_lines(top, path, max(2 * max_chars, 8000))
         if lines is None:
             skipped.append((path, path, f"{S._human_size(size)}", "untracked, binary"))
             continue
-        total_add += len(lines) - 1
-        counts = f"+{len(lines) - 1} (untracked)"
+        total_add += total
+        counts = f"+{total} (untracked)"
         if reason:
             skipped.append((path, path, counts, reason))
         else:
@@ -634,7 +661,9 @@ def tool_git_blame(args):
     if ignore.is_file():
         cmd += ["--ignore-revs-file", str(ignore)]
     if args.get("ref"):
-        cmd += ["--end-of-options", _rev(top, args.get("ref"), "ref")]
+        # After --end-of-options git reads the revision as a path too, and answered "bad revision
+        # 'docs/README.md'". _rev has already refused anything that looks like an option.
+        cmd += [_rev(top, args.get("ref"), "ref")]
     cmd += ["--", rel]
     code, out, err = _git(top, cmd, check=False)
     if code != 0:

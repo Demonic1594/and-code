@@ -36,6 +36,9 @@ class ProotProcessLauncher(
                     environment().clear()
                     environment().putAll(localRuntimeEnvironment(runtime.commandSuite.environment(), prootTmp))
                     spec.port?.let { environment()["PORT"] = it.toString() }
+                    // Output goes to a log file, where Python buffers it in blocks: a server's "Serving on
+                    // port 8000" would only show (and its port only be detected) once 8 KB had piled up.
+                    environment().putIfAbsent("PYTHONUNBUFFERED", "1")
                 }
                 .start()
         return ProotProcessHandle(process)

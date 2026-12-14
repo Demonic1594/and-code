@@ -231,6 +231,51 @@ class RunMcpScriptTest {
     }
 
     @Test
+    fun `a port the command names is waited on when the agent gives none`() {
+        val result =
+            run(
+                """
+                    seen = []
+                    def bridge(op, args):
+                        seen.append((op, args.get('port')))
+                        return {'name': 'web', 'status': 'running', 'logCursor': '1-0'}
+                """,
+                """
+                    named = [m.port_in_command(c) for c in ('python3 -m http.server 18765 --bind 127.0.0.1', 'npm run dev -- --port 5173',
+                        'PORT=8000 node server.js', '-p 4000 ./bin', 'sleep 3000 --max-minutes 60', 'node server.js --host 127.0.0.1')]
+                    reply = m.tool_start({'name': 'web', 'command': 'python3 -u -m http.server 18765', 'wait_for': 'none'})
+                    print(named, seen, reply.get('logCursor'))
+                """,
+            )
+
+        // `python3 -m http.server` logs no URL when its output is not a terminal: the port was in the command.
+        assertEquals("[18765, 5173, 8000, 4000, None, None] [('start', None)] 1-0", result)
+    }
+
+    @Test
+    fun `a start that is ready hands back the cursor its output was read to`() {
+        val result =
+            run(
+                """
+                    server = socket.socket()
+                    server.bind(('127.0.0.1', 0))
+                    server.listen()
+                    PORT = server.getsockname()[1]
+                    def bridge(op, args):
+                        if op == 'logs':
+                            return {'name': 'web', 'status': 'running', 'log': 'serving\n', 'cursor': '7-40'}
+                        return dict({'name': 'web', 'status': 'running', 'port': PORT, 'logCursor': '1-0'})
+                """,
+                """
+                    reply = m.tool_start({'name': 'web', 'command': 'x', 'port': PORT})
+                    print(reply['ready'], reply['logCursor'], reply['recentOutput'].strip())
+                """,
+            )
+
+        assertEquals("True 7-40 serving", result)
+    }
+
+    @Test
     fun `port 0 asks for a free port and run_logs filters lines but keeps the cursor`() {
         val result =
             run(

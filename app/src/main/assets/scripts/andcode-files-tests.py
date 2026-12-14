@@ -666,6 +666,16 @@ def _parse_jest(path, outcome, cwd):
             outcome.failures.append((S._rel(suite.get("name", ""), cwd), "", _trim(text)))
 
 
+def _go_location(text):
+    """
+    file:line of the failure in a Go test's output: the last place the test wrote from. What ends a
+    failing test, t.Fatalf or t.Error at the assertion, comes after any t.Logf lines above it, and the
+    first line was that of a loop's logging rather than of the assertion.
+    """
+    written = re.findall(r"(\S+_test\.go):(\d+):", text or "")
+    return f"{written[-1][0]}:{written[-1][1]}" if written else _location(text, "")
+
+
 def _parse_go(lines, outcome):
     output, failed_packages = {}, []
     for line in lines:
@@ -690,7 +700,7 @@ def _parse_go(lines, outcome):
             else:
                 outcome.failed += 1
                 text = "".join(output.get(key, []))
-                outcome.failures.append((f"{key[0].rsplit('/', 1)[-1]}.{key[1]}", _location(text, ""), _trim(text)))
+                outcome.failures.append((f"{key[0].rsplit('/', 1)[-1]}.{key[1]}", _go_location(text), _trim(text)))
         elif action == "fail" and not event.get("Test"):
             failed_packages.append(key)
     named = {name.split(".")[0] for name, _, _ in outcome.failures}
@@ -1012,6 +1022,11 @@ def tool_run_tests(args):
     if not plan.runs:
         if plan.scope.startswith("0 file(s) changed"):
             return f"No files changed against {args.get('base') or 'HEAD'}, so there is nothing to test. Pass scope: \"all\" to run every test."
+        if args.get("scope") == "all":
+            # Advice to pass scope "all" would only repeat the call: say what was missing instead.
+            reasons = plan.notes or ["No test runner was found for this folder (pytest, jest, vitest, go, cargo or Gradle)."]
+            hint = " Pass path to the project's folder, or runner for the one its tests use." if not args.get("runner") else ""
+            return f"Nothing to run for {plan.scope}. " + " ".join(reasons) + hint
         reasons = plan.notes or ["No tests are near these files: no test file changed, none is named after a changed file, and the call graph found none."]
         return f"Nothing to run for {plan.scope}. " + " ".join(reasons) + ' Pass scope: "all" to run every test.'
     if args.get("dry_run") is True:

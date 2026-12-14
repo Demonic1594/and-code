@@ -144,6 +144,15 @@ PURPOSES = [
     ("check", re.compile(r"^(check|ci|verify|validate|all)([:_-].*)?$")),
 ]
 
+# What a note about the task at hand reads like, as against one about the repository.
+PROGRESS_PATTERNS = re.compile(
+    # Phrases that are about the work at hand wherever they come.
+    r"\b(?:currently working on|in progress|wip|almost done)\b"
+    # A heading that lists what is left; with a separator, so "the TODO list" and "remaining errors" stay notes.
+    r"|\b(?:todo|to-do|next steps?|left to do)\b\s*[:.-]"
+    r"|\b(?:step|task|part|phase)\s+\d+\s+of\s+\d+\b",
+    re.IGNORECASE,
+)
 # Notes are plain text on the device and read by every later chat: keep credentials out.
 SECRET_PATTERNS = re.compile(
     r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|"
@@ -258,6 +267,8 @@ def _fingerprint(repo):
     parts["server"] = _code_digest(_g["__file__"])  # the languages and the file list come from it
     for workflow in _workflows(top):
         parts[_g["_rel"](workflow, top)] = _stat(workflow)
+    # The projects in subfolders too: a manifest added, changed or removed below the root changes their commands.
+    parts["modules"] = [[str(folder.relative_to(top)), name, _stat(folder / name)] for folder, name in _modules(top)]
     try:
         parts["/"] = sorted(entry.name for entry in top.iterdir())
     except OSError:
@@ -580,11 +591,58 @@ def _remote(top):
     return re.sub(r"^(\w+://)[^/@]+@", r"\1", url)
 
 
+# The manifest of each project of its own, and the detector that reads it. Only looked for below the
+# root when the root has no such manifest: under a root package.json or build.gradle the modules are
+# one workspace, whose commands the root's detector lists.
+MODULE_DETECTORS = {
+    "package.json": (_node, ("package.json",)),
+    "pyproject.toml": (_python, ("pyproject.toml",)),
+    "build.gradle": (_gradle, ("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")),
+    "build.gradle.kts": (_gradle, ("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")),
+    "Cargo.toml": (_simple, ("Cargo.toml",)),
+    "go.mod": (_simple, ("go.mod",)),
+    "pom.xml": (_simple, ("pom.xml",)),
+    "CMakeLists.txt": (_simple, ("CMakeLists.txt",)),
+}
+MODULE_SKIP = {"node_modules", ".git", ".hg", ".svn", "build", "dist", "target", "vendor", ".venv", "venv", "__pycache__", ".gradle", "out"}
+MODULE_DEPTH = 3
+MAX_MODULES = 8
+
+
+def _modules(top):
+    """
+    (folder, manifest) of the projects of their own below [top], nearest first: a repository can hold a
+    Python package, a Node app and a Go module in folders of their own and have no manifest at its root,
+    and the profile then knew none of their commands.
+    """
+    found = []
+    for folder, dirs, files in os.walk(top):
+        depth = len(Path(folder).relative_to(top).parts)
+        dirs[:] = sorted(d for d in dirs if d not in MODULE_SKIP and not d.startswith(".")) if depth < MODULE_DEPTH else []
+        if Path(folder) == top:
+            continue
+        for name, (_, root_forms) in MODULE_DETECTORS.items():
+            if name in files and not any((top / form).exists() for form in root_forms):
+                found.append((Path(folder), name))
+                break
+        if len(found) >= MAX_MODULES:
+            break
+    return found
+
+
 def _derive(repo):
     top = repo.top
     systems, commands = [], []
     for detect in (_node, _gradle, _python, _simple, _make):
         detect(top, systems, commands)
+    for folder, manifest in _modules(top):
+        within = folder.relative_to(top)
+        sub_systems, sub_commands = [], []
+        MODULE_DETECTORS[manifest][0](folder, sub_systems, sub_commands)
+        systems.extend(f"{label} in {within}/" for label in sub_systems if f"{label} in {within}/" not in systems)
+        for purpose, command, source in sub_commands:
+            # Run from the root, where an agent that called the profile stands.
+            _add(commands, purpose, f"cd {within} && {command}", f"{within}/{source}")
     layout = _layout_and_languages(repo)
     layout["entries"] = list(dict.fromkeys(_package_entries(top) + layout["entries"]))[:MAX_ENTRY_POINTS]
     order = ["setup", "build", "test", "lint", "typecheck", "format", "run", "check"]
@@ -835,7 +893,7 @@ def _render(repo, profile, status, notes, warming):
         head = _git(repo.top, "log", "-1", "--format=%h %s") or ""
         out.append(f"Checked out: {branch} at {head[:100]}" + (f"; origin {profile['remote']}" if profile.get("remote") else ""))
     languages = ", ".join(f"{name} {count}" for name, count in profile.get("languages", []))
-    out.append(f"Files: {profile.get('files', 0)} tracked; source by language: {languages or 'none found'}; {profile.get('test_files', 0)} test files.")
+    out.append(f"Files: {profile.get('files', 0)} (tracked and new, not ignored); source by language: {languages or 'none found'}; {profile.get('test_files', 0)} test files.")
     folders = ", ".join(f"{name}/ ({count})" for name, count in profile.get("folders", []))
     if folders:
         out.append(f"Folders: {folders}")
@@ -899,6 +957,11 @@ def tool_repo_note(args):
                 raise _g["ToolError"](f"a note is at most {MAX_NOTE_CHARS} characters; this one is {len(text)}")
             if SECRET_PATTERNS.search(text):
                 raise _g["ToolError"]("that looks like a password, token or key; notes are plain text every later chat reads, so leave it out")
+            if PROGRESS_PATTERNS.search(text):
+                raise _g["ToolError"](
+                    "that reads like task progress, and a later chat starts fresh: keep a note to what stays true "
+                    "for anyone, like a command that works, a setting or a quirk"
+                )
             # Looked at before a removal of the same call, so that removing one note and adding the text
             # of another adds nothing, and the removal is still kept.
             known = any(note.get("text") == text for note in notes)
@@ -954,7 +1017,10 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "add": {"type": "string", "description": f"The note, one line, at most {MAX_NOTE_CHARS} characters."},
+                "add": {
+                    "type": "string",
+                    "description": f"The note, kept as one line (line breaks and repeated spaces become spaces), at most {MAX_NOTE_CHARS} characters.",
+                },
                 "remove": {"type": "array", "items": {"type": "integer"}, "description": "Note numbers from files_repo_profile."},
                 "path": {"type": "string", "description": "Any path in the repository. Default '.'."},
             },

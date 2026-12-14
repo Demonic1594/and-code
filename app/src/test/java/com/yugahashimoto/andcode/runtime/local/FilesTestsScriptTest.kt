@@ -279,6 +279,29 @@ class FilesTestsScriptTest {
     }
 
     @Test
+    fun `a Go failure is placed where the test stopped, after its logging`() {
+        val go =
+            listOf(
+                """{"Action":"run","Package":"m/calc","Test":"TestAdd"}""",
+                """{"Action":"output","Package":"m/calc","Test":"TestAdd","Output":"    calc_test.go:5: case 0\n"}""",
+                """{"Action":"output","Package":"m/calc","Test":"TestAdd","Output":"    calc_test.go:5: case 1\n"}""",
+                """{"Action":"output","Package":"m/calc","Test":"TestAdd","Output":"    calc_test.go:9: Add(1, 2) = -1, want 3\n"}""",
+                """{"Action":"fail","Package":"m/calc","Test":"TestAdd"}""",
+            )
+        val printed =
+            python(
+                "import json",
+                "t = m.MODULES['andcode_files_tests']",
+                "o = t.Outcome()",
+                "t._parse_go(json.loads(r'''${org.json.JSONArray(go)}'''), o)",
+                "print(json.dumps(o.failures[0][:2]))",
+            )
+
+        // The first line the test wrote was that of a loop's logging, not of the assertion.
+        assertEquals("calc_test.go:9", org.json.JSONArray(printed).getString(1))
+    }
+
+    @Test
     fun `pytest runs the tests named after a changed module and those the call graph reaches`() {
         assumeTrue("needs pytest", starts("python3", "-c", "import pytest"))
         write("pyproject.toml", "[project]", "name = \"demo\"", "version = \"0\"")

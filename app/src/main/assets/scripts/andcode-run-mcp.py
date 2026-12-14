@@ -121,6 +121,31 @@ def free_port():
         return sock.getsockname()[1]
 
 
+# A port a command line names outright: `--port 5173`, `--port=5173`, `-p 5173`, `PORT=5173`.
+_PORT_OPTION = re.compile(r"(?<![\w-])(?:--port|-p|port|PORT)[ =:]+(\d{1,5})(?![\w.:-])")
+# A number given to a server that takes its port as a bare argument: `python3 -m http.server 18765`,
+# `php -S 127.0.0.1:8080`, `manage.py runserver 8000`. Any other number (`sleep 3000`, `--timeout 5000`)
+# is not a port.
+_LONE_NUMBER = re.compile(r"(?:http\.server|SimpleHTTPServer|runserver|php\s+-S)\s+(?:[\w.\[\]:-]*:)?(\d{2,5})(?![\w.:-])")
+
+
+def port_in_command(command):
+    """
+    The port a command line names, or None.
+
+    A server's port is otherwise read from the first local URL it prints, and many servers print it
+    only when their output is flushed: `python3 -m http.server 18765` logs nothing of the kind when it
+    is started without -u, so a start without `port` waited its whole timeout for a port that had been
+    in the command all along. An explicit option counts first; a bare number given to a server that
+    takes its port that way (http.server, runserver, php -S) last.
+    """
+    for pattern, low in ((_PORT_OPTION, 1), (_LONE_NUMBER, 1)):
+        found = pattern.search(command)
+        if found and low <= int(found.group(1)) <= 65535:
+            return int(found.group(1))
+    return None
+
+
 def accepting_host(port):
     """The loopback address a server on `port` accepts connections on, or None."""
     for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
@@ -174,6 +199,15 @@ def _tail(name, max_bytes):
         return ""
 
 
+def _tail_and_cursor(name, max_bytes):
+    """The last of a process's output and the cursor that follows it, for run_logs to continue from."""
+    try:
+        chunk = _call("logs", {"name": name, "maxBytes": max_bytes})
+        return chunk.get("log", ""), chunk.get("cursor")
+    except ToolError:
+        return "", None
+
+
 def _mode(args, port):
     mode = str(args.get("wait_for") or "auto").lower()
     if mode not in ("auto", "none", "port", "http", "log"):
@@ -189,10 +223,11 @@ def _mode(args, port):
     return mode
 
 
-def wait_ready(name, started, mode, args):
+def wait_ready(name, started, mode, args, named_port=None):
     """
     Waits until `name` is ready by `mode` and returns what an agent needs to know about it. It
-    returns early, not ready, when the process ends; a timeout leaves it running.
+    returns early, not ready, when the process ends; a timeout leaves it running. [named_port] is a
+    port taken from the command line rather than from the agent, said in the reply when it is the one.
     """
     timeout = _bounded(args, "timeout_s", DEFAULT_READY_TIMEOUT_S, 1, MAX_WAIT_S)
     pattern = None
@@ -213,7 +248,10 @@ def wait_ready(name, started, mode, args):
         status = process.get("status")
         if status in ENDED:
             return _verdict(process, False, f"it {status} before it was ready", begun, FAILURE_EXCERPT_BYTES)
-        port = process.get("port")
+        port = process.get("port") or named_port
+        if port and not process.get("port"):
+            # The reply names the port the command gave, with its address, as if the agent had passed it.
+            process = {**process, "port": port}
         if mode == "log":
             chunk = _call("logs", {"name": name, "cursor": cursor, "maxBytes": MAX_LOG_BYTES})
             cursor = chunk.get("cursor", cursor)
@@ -224,7 +262,8 @@ def wait_ready(name, started, mode, args):
         elif mode in ("port", "http") and port:
             host = accepting_host(port)
             if host and mode == "port":
-                return _verdict(process, True, f"port {port} accepts connections", begun, EXCERPT_BYTES, host)
+                where = " (the port the command names)" if named_port == port else ""
+                return _verdict(process, True, f"port {port} accepts connections{where}", begun, EXCERPT_BYTES, host)
             if host:
                 last_status = http_status(host, port, http_path)
                 if last_status is not None and last_status < 500:
@@ -251,11 +290,18 @@ def _verdict(process, ready, reason, begun, excerpt_bytes, host=None):
     result["ready"] = ready
     result["readiness"] = reason
     result["waitedSeconds"] = round(time.monotonic() - begun, 1)
-    if host == "::1" and result.get("port"):
-        result["url"] = f"http://[::1]:{result['port']}"
-    output = _tail(process.get("name", ""), excerpt_bytes)
+    if result.get("port") and process.get("status") not in ENDED:
+        # The address it really answers on: a server bound to 127.0.0.1 alone is not at every "localhost"
+        # (a client may try ::1 first), and one bound to ::1 alone is not at 127.0.0.1.
+        host = host or accepting_host(result["port"])
+        if host:
+            result["url"] = f"http://[{host}]:{result['port']}" if ":" in host else f"http://{host}:{result['port']}"
+    output, cursor = _tail_and_cursor(process.get("name", ""), excerpt_bytes)
     if output:
         result["recentOutput"] = output
+    # The description promises a cursor for run_logs; the reply used to end at the recent output.
+    if cursor:
+        result["logCursor"] = cursor
     if not ready and process.get("status") not in ENDED:
         result["note"] = "It is still running. Read run_logs to see why, then fix it or stop it with run_stop."
     return result
@@ -282,11 +328,16 @@ def tool_start(args):
         request["restart"] = str(args["restart"])
     if args.get("max_minutes") is not None:
         request["maxMinutes"] = _bounded(args, "max_minutes", 0, 0, 100000)
-    mode = _mode(args, port)
+    named_port = None
+    if port is None:
+        # Waited on only: sent as the process's port it would become its $PORT, and a guess must not
+        # change what the command does.
+        named_port = port_in_command(command)
+    mode = _mode(args, port or named_port)
     started = _call("start", request)
     if mode == "none":
         return started
-    return wait_ready(name, started, mode, args)
+    return wait_ready(name, started, mode, args, named_port)
 
 
 def tool_restart(args):
@@ -935,7 +986,13 @@ TOOLS = [
                 "name": {"type": "string", "description": "Short name to refer to it by, e.g. web or api (letters, digits, . _ -)."},
                 "command": {"type": "string", "description": "Shell command line, run with sh -lc, e.g. 'npm run dev -- --host 127.0.0.1 --port $PORT'."},
                 "cwd": {"type": "string", "description": "Working directory (default /workspace)."},
-                "port": {"type": "integer", "description": "Port it listens on, passed as $PORT. 0 picks a free one. Leave out to read it from the first local URL it prints."},
+                "port": {
+                    "type": "integer",
+                    "description": (
+                        "Port it listens on, passed as $PORT. 0 picks a free one. Leave out to read it from the first local URL it"
+                        " prints, or from the command when that names one (--port 5173, python3 -m http.server 8000)."
+                    ),
+                },
                 "restart": {"type": "string", "enum": ["never", "on_crash", "always"], "description": "Default on_crash (up to 5 times in a row)."},
                 "max_minutes": {"type": "integer", "description": "Stop it after this long; 0 for no limit (default 240)."},
                 **WAIT_PROPERTIES,
@@ -954,7 +1011,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string"},
+                "name": {"type": "string", "description": "The kept process's name."},
                 "cursor": {"type": "string", "description": "Read only output after this. A cursor from before a restart reads the new start's output from its beginning (reset true)."},
                 "max_bytes": {"type": "integer", "description": f"Most output to return, 200-{MAX_LOG_BYTES} (default {DEFAULT_LOG_BYTES}); more true when there is more after it."},
                 "filter": {"type": "string", "description": "Python regular expression: return only matching lines (the cursor still moves past the rest), e.g. 'error|warn'."},
@@ -973,7 +1030,7 @@ TOOLS = [
     {
         "name": "run_stop",
         "description": "Use instead of kill or `andcode-run stop`: stops a kept process and everything it started.",
-        "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
+        "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "The kept process's name."}}, "required": ["name"]},
         "annotations": {"title": "Stop a kept process", **STOPS},
     },
     {
@@ -981,7 +1038,7 @@ TOOLS = [
         "description": "Use instead of stop then start (for example after changing config): restarts with the same settings, waits as run_start does, returns a new logCursor.",
         "inputSchema": {
             "type": "object",
-            "properties": {"name": {"type": "string"}, **WAIT_PROPERTIES},
+            "properties": {"name": {"type": "string", "description": "The kept process's name."}, **WAIT_PROPERTIES},
             "required": ["name"],
         },
         "annotations": {"title": "Restart a kept process", **STOPS},
@@ -1080,6 +1137,8 @@ def serve(stdin, stdout):
             )
         elif method in ("notifications/initialized", "initialized"):
             continue
+        elif method == "ping":
+            respond(stdout, {"jsonrpc": "2.0", "id": mid, "result": {}})
         elif method == "tools/list":
             respond(stdout, {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
         elif method == "tools/call":

@@ -1011,7 +1011,12 @@ def tool_preview(args: dict) -> str:
         return NOT_LOOPBACK
     url = url.strip()
     _write_command({"action": "preview", "url": url})
-    return f"requested the app to show {url} as an inline preview"
+    return (
+        f"requested the app to show {url} as an inline preview in the chat. It is the user's to look at: "
+        "browser_navigate, browser_click and the other browser tools never drive it. browser_console, "
+        'browser_network, browser_inspect and browser_check read it with target: "preview" once it is pinned '
+        "and while the chat is on screen; to work on the page yourself, open it with browser_show."
+    )
 
 
 def _read_status() -> dict | None:
@@ -1222,7 +1227,12 @@ _DEEP_CLICK_EXPR = (
     "if (!inner || inner === el) break; el = inner; } "
     "if (!el) return null; el.click(); "
     "const label = (el.getAttribute('aria-label') || el.innerText || el.value || '').trim().slice(0, 60); "
-    "return el.tagName + (el.id ? '#' + el.id : '') + (label ? ' \"' + label + '\"' : ''); })()"
+    "const name = el.tagName + (el.id ? '#' + el.id : '') + (label ? ' \"' + label + '\"' : ''); "
+    # Whether anything there takes a click: a point on a page's empty space hits its body or a paragraph.
+    "const active = el.closest('a[href], button, input, select, textarea, label, summary, [role=button], [role=link], "
+    "[role=checkbox], [role=tab], [role=menuitem], [role=option], [onclick], [contenteditable=\"\"], [contenteditable=true], [tabindex]'); "
+    "const listens = active || getComputedStyle(el).cursor === 'pointer'; "
+    "return name + (listens ? '' : ' (no link, button or field there; it may not react to a click)'); })()"
 )
 
 
@@ -1239,7 +1249,7 @@ def tool_history(args: dict) -> str:
     page = _session().open_page_session()
     try:
         page.call("Runtime.evaluate", expression=expr)
-        return f"{action} requested; call browser_info to see the page it landed on"
+        return f"{action} requested; call browser_status to see the page it landed on, or use browser_navigate with action, which waits for the page to load"
     finally:
         page.close()
 
@@ -1442,6 +1452,7 @@ SELECT_JS = (
     "if (el.tagName !== 'SELECT') return {error: 'not a select'}; "
     "if (el.disabled) return {error: 'disabled'}; "
     "const wanted = %s; const label = (o) => (o.label || o.text || '').trim(); "
+    "if (!el.multiple && wanted.length > 1) return {error: 'single'}; "
     "const picked = Array.from(el.options).filter((o) => wanted.includes(o.value) || wanted.includes(label(o))); "
     "if (!picked.length) return {error: 'no option', options: Array.from(el.options).slice(0, 40).map((o) => label(o) || o.value), more: Math.max(0, el.options.length - 40)}; "
     "const chosen = el.multiple ? picked : picked.slice(0, 1); "
@@ -1475,6 +1486,8 @@ def _select(page: "_PageSession", ref: object, wanted: list[str]) -> str:
         return NOT_A_SELECT
     if error == "disabled":
         return "that drop-down is disabled"
+    if error == "single":
+        return f"that drop-down takes one option, and {len(wanted)} were given; nothing was chosen. Pass value with the one you want"
     if error == "no option":
         more = result.get("more") or 0
         listed = ", ".join(f'"{o}"' for o in result.get("options", []))
@@ -2419,15 +2432,51 @@ def _is_private_dir(directory: Path) -> bool:
     return stat.S_ISDIR(info.st_mode) and owned and stat.S_IMODE(info.st_mode) & 0o077 == 0
 
 
+# A capture waits for the page's next drawn frame. The hidden browser's page is laid out but never on
+# screen, and Android WebView may draw no frame for it at all: without a limit the call would wait out
+# the socket's timeout, and the agent would learn nothing about why.
+SCREENSHOT_TIMEOUT = 6.0
+NO_FRAME = (
+    "the page drew no frame to capture within {timeout:g} s. The hidden browser lays its page out off screen, "
+    "and Android may not draw it there. Show it with browser_show (mode \"visible\") to take a screenshot, "
+    "or check the page with browser_read, browser_inspect and browser_check (screenshot: false)"
+)
+
+
+class NoFrame(CdpError):
+    pass
+
+
+def _capture(page: "_PageSession", target: Path) -> None:
+    """Writes a PNG of [page] to [target], or raises NoFrame when the page draws none in time. The page
+    session is no use after a timeout (its reply may still come), so callers close it after this."""
+    sock = getattr(getattr(page, "ws", None), "sock", None)
+    previous = sock.gettimeout() if sock is not None else None
+    if sock is not None:
+        sock.settimeout(SCREENSHOT_TIMEOUT)
+    try:
+        result = page.call("Page.captureScreenshot", format="png")
+    except TimeoutError as late:  # socket.timeout is TimeoutError since Python 3.10
+        raise NoFrame(NO_FRAME.format(timeout=SCREENSHOT_TIMEOUT)) from late
+    finally:
+        if sock is not None:
+            sock.settimeout(previous)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(base64.b64decode(result["data"]))
+
+
 def tool_screenshot(args: dict) -> str:
     target = _screenshot_target(args.get("save_path"))
     page = _session().open_page_session()
     try:
-        result = page.call("Page.captureScreenshot", format="png")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(base64.b64decode(result["data"]))
+        # The viewport first: after a capture that timed out, the session cannot be asked anything else.
+        viewport = _viewport_line(_viewport(page))
+        try:
+            _capture(page, target)
+        except NoFrame as missing:
+            return "No screenshot: " + str(missing) + "."
         # The path stays on the first line; the viewport line maps screenshot pixels to clicks.
-        return f"{target}\n{_viewport_line(_viewport(page))}"
+        return f"{target}\n{viewport}"
     finally:
         page.close()
 
@@ -2527,8 +2576,9 @@ def format_check(data: dict, opened: str, shot: str | None) -> str:
     if not problems:
         lines.append("No console errors, failed requests or layout problems found.")
     lines.append(
-        f"next: browser_console since={log.get('doc', '')}:{log.get('next', 0)}, "
-        f"browser_network since={net.get('doc', '')}:{net.get('next', 0)}; browser_inspect for one element"
+        f"next: browser_console since={log.get('doc', '')}:{log.get('next', 0)} and "
+        f"browser_network since={net.get('doc', '')}:{net.get('next', 0)} read only what comes after this check "
+        "(without since, everything this page logged); browser_inspect for one element"
     )
     return "\n".join(lines)
 
@@ -2544,9 +2594,11 @@ def tool_check(args: dict) -> str:
         opened = "not reloaded"
         if args.get("reload", True) is not False:
             leaving = mark_document(page)
-            page.call("Page.reload")
+            # Past the cache, as a hard reload is: the check follows an edit, and a script or stylesheet
+            # answered from the cache (or with a 304 for it) would be the copy from before the edit.
+            page.call("Page.reload", ignoreCache=True)
             loaded = wait_for_load(page, LOAD_TIMEOUT, leaving=leaving)
-            opened = "reloaded" if loaded else f"reloaded, still loading after {LOAD_TIMEOUT:g} s"
+            opened = "reloaded past the cache" if loaded else f"reloaded past the cache, still loading after {LOAD_TIMEOUT:g} s"
         time.sleep(settle / 1000)
         value = _evaluate(page, PAGE_CHECK_JS)
         if value is None:
@@ -2554,10 +2606,12 @@ def tool_check(args: dict) -> str:
         shot = None
         if args.get("screenshot", True) is not False:
             target = _screenshot_target(args.get("save_path"))
-            result = page.call("Page.captureScreenshot", format="png")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(base64.b64decode(result["data"]))
-            shot = str(target)
+            try:
+                _capture(page, target)
+                shot = str(target)
+            except NoFrame as missing:
+                # The check itself is done: it is reported, with why there is no picture.
+                shot = "not taken: " + str(missing)
     finally:
         page.close()
     return format_check(json.loads(str(value)), opened, shot)
@@ -3047,6 +3101,8 @@ def main() -> None:
             )
         elif method in ("notifications/initialized", "initialized"):
             continue
+        elif method == "ping":
+            respond({"jsonrpc": "2.0", "id": mid, "result": {}})
         elif method == "tools/list":
             respond({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
         elif method == "tools/call":
