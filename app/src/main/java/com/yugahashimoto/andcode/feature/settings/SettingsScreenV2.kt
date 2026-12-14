@@ -223,6 +223,8 @@ fun SettingsScreenV2(
         )
 
         val settingsListContent: @Composable () -> Unit = {
+            // Read once for the whole list: each reader collects the status and asks ADB again.
+            val androidControlStatus = rememberAndroidControlStatus()
             SettingsSection(title = stringResource(R.string.section_agents_runtime_settings)) {
                 SettingsRow(
                     icon = Icons.Default.SmartToy,
@@ -253,7 +255,6 @@ fun SettingsScreenV2(
                     onClick = onOpenLocalRuntime,
                 )
                 SettingsDivider()
-                val androidControlStatus = rememberAndroidControlStatus()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     SettingsRow(
                         icon = Icons.Default.Terminal,
@@ -537,7 +538,6 @@ fun SettingsScreenV2(
                     onCheckedChange = onToggleAndroidDeviceControl,
                 )
                 if (androidDeviceControlEnabled) {
-                    val androidControlStatus = rememberAndroidControlStatus()
                     if (!com.yugahashimoto.andcode.BuildConfig.IS_PLAY_DISTRIBUTION) {
                         SettingsDivider()
                         SettingsRow(

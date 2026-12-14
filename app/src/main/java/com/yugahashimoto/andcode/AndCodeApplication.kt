@@ -821,8 +821,7 @@ class AndCodeApplication : Application() {
         // whenever the adb server inside the Linux runtime is restarted. The wake-lock lease for
         // this work is taken inside AdbConnectionManager itself, around each shell invocation - a
         // live `Connected` state is not leased here, since for anyone who has ever paired wireless
-        // debugging that state is re-established every 30 seconds and would hold the lock forever;
-        // it instead blocks the idle auto-stop directly, in LocalRuntimeService.checkIdleStop.
+        // debugging that state is re-established every 30 seconds and would hold the lock forever.
         adbConnectionManager.startAutoReconnect(applicationScope)
         applicationScope.launch {
             localOpenCodeAcpRuntime.needsForeground

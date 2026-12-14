@@ -1,6 +1,5 @@
 package com.yugahashimoto.andcode.feature.watch
 
-import com.yugahashimoto.andcode.runtime.LocalAgent
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -147,10 +146,6 @@ class AutopilotLoop(
             }
         return owned.isNotEmpty()
     }
-
-    /** True while a run going on a local agent may have to wake it, so the runtime should not stop for being idle. */
-    fun holdsLocalRuntime(): Boolean =
-        runs.all().any { !it.state.isFinal && (it.session.runtimeId == null || it.session.runtimeId in LOCAL_RUNTIME_IDS) }
 
     /** True while a fix request still has to reach its chat, so the idle alarm must keep coming. */
     fun needsRounds(): Boolean = runs.all().any { it.state == AutopilotState.FIXING }
@@ -398,8 +393,6 @@ class AutopilotLoop(
 
         /** Where [GitHubWatchChecks] keeps the head commit it checked. */
         private const val HEAD_SHA_MEMO = "head:runs"
-
-        private val LOCAL_RUNTIME_IDS = LocalAgent.entries.map(LocalAgent::targetId).toSet()
 
         /**
          * The fix request. It says plainly that AndCode wrote it and that GitHub's details are

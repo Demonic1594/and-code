@@ -1,7 +1,6 @@
-- On-device OpenCode now talks to the app directly over ACP, with no background server.
-- Delete a sent message and everything after it.
-- Open message actions from the reply's text selection toolbar.
-- A turn that is still running a tool is no longer stopped by a slow update.
-- Replies that fail on a stale function id resume on their own.
-- Wireless debugging has its own settings screen, and diagnostics fill in as they finish.
-- Tapping elsewhere closes the composer's paste menu.
+- New in chat: steer a running turn from the composer, Claude Code included, delete a sent message and everything after it, and open message actions from the reply's text selection toolbar.
+- New in Settings: clearer sections, a scrollable diagnostics sheet with Send to developer, AndCode's license and dependency list, and a screen of its own for wireless debugging.
+- New for agents: AndCode's own tools can reach paths outside /workspace under allow and deny rules you set, language servers are their own install option, and the file, run and browser tools give answers an agent can rely on.
+- On-device OpenCode now talks to the app directly over ACP, with no background server and no port to move. Rewind and steering are not available for it on ACP yet.
+- Includes upstream AndCode v1.2.53: on-device OpenCode over ACP, deleting from a message onward, message actions from the selection toolbar, replies that resume after a stale function id, and a wireless debugging screen.
+- Fixes: the changes card shows edits made by writing tools, the Preview chip offers only this chat's live pages, the minimized preview floats over the chat, a turn still running a tool is no longer stopped by a slow update, and tapping elsewhere closes the composer's paste menu.

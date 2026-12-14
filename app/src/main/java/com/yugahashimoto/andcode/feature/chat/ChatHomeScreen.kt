@@ -977,7 +977,9 @@ fun ChatHomeScreen(
                                                         canEditMessages && !state.isRunning && state.rewoundFrom == null &&
                                                             entry.message.id == lastUserMessageId,
                                                     canRewind = canRewind && !state.isRunning && !state.isRewinding,
-                                                    canDelete = canEditMessages && !state.isRunning && state.rewoundFrom == null,
+                                                    canDelete =
+                                                        canEditMessages && !state.isRunning && !state.isRewinding &&
+                                                            state.rewoundFrom == null,
                                                     canRestoreFiles =
                                                         !canRewind && !state.isRunning && !state.isRestoringFiles &&
                                                             canRestoreFiles(entry.message.id),

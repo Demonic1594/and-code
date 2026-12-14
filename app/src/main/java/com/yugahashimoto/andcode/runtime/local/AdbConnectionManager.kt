@@ -76,9 +76,7 @@ class AdbConnectionManager(
      * Leased around each shell invocation below rather than for as long as [state] reads
      * [AdbConnectionState.Connected] - that state is re-established every 30 seconds by
      * [startAutoReconnect] for anyone who has ever paired wireless debugging, so a lease held for
-     * its whole duration would keep the device awake forever for those users. A live connection
-     * still has to block the idle auto-stop, but that is a separate condition threaded through
-     * [com.yugahashimoto.andcode.runtime.local.LocalRuntimeService.checkIdleStop], not this lease.
+     * its whole duration would keep the device awake forever for those users.
      *
      * Required rather than defaulted to a fresh [RuntimeWorkTracker] - a default here would let a
      * future call site forget it and silently disable the lease, exactly the bug the wake lock

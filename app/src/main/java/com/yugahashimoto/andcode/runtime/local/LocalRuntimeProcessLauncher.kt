@@ -32,6 +32,10 @@ class LocalRuntimeProcessLauncher(
     private var lastExitAtMillis: Long? = null
     private var restartCount: Int = 0
 
+    // Bumped by every deliberate end of a run (a stop, a new start, the ACP client closing it), so
+    // the exit monitor counts only a run that died on its own as a restart.
+    private var generation = 0L
+
     fun exitRecord(): Pair<Int?, Long?> = synchronized(this) { lastExitCode to lastExitAtMillis }
 
     fun restartCount(): Int = synchronized(this) { restartCount }
@@ -84,13 +88,15 @@ class LocalRuntimeProcessLauncher(
         val started = builder.start()
         process = started
         startedAtMillis = nowMillis()
-        startExitMonitor(started)
+        generation++
+        startExitMonitor(started, generation)
         return JvmAcpProcessHandle(
             process = started,
             terminator = ::terminate,
             onDestroy = {
                 synchronized(this) {
                     if (process === started) {
+                        generation++
                         process = null
                         startedAtMillis = null
                     }
@@ -104,6 +110,7 @@ class LocalRuntimeProcessLauncher(
         process?.let(::terminate) ?: terminateResidualManagedProcesses()
         process = null
         startedAtMillis = null
+        generation++
     }
 
     fun isRunning(): Boolean = process?.isAlive == true
@@ -136,14 +143,19 @@ class LocalRuntimeProcessLauncher(
         )
     }
 
-    private fun startExitMonitor(process: Process) {
+    private fun startExitMonitor(
+        process: Process,
+        expectedGeneration: Long,
+    ) {
         Thread({
             process.waitFor()
             val exitCode = runCatching { process.exitValue() }.getOrNull()
             synchronized(this) {
                 lastExitCode = exitCode
                 lastExitAtMillis = nowMillis()
-                restartCount++
+                // A deliberate stop bumps the generation first: counting those made the "restarts"
+                // diagnostic read a crash loop into every idle stop, restart and update.
+                if (generation == expectedGeneration) restartCount++
             }
         }, "opencode-acp-exit-monitor").apply { isDaemon = true }.start()
     }

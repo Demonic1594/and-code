@@ -35,10 +35,10 @@ class LocalRuntimeManagerTest {
     /**
      * The selected preset has to be on disk before the OpenCode server is launched: the collector
      * that keeps it in step afterwards only runs once [LocalRuntimeStatus.Ready] is published, so a
-     * caller that awaits `start()` and sends immediately would otherwise beat it - and a freshly
+     * caller that awaits `ensureRunning()` and sends immediately would otherwise beat it - and a freshly
      * installed guest filesystem has no file there at all.
      *
-     * `portProbe` answers true so nothing is actually exec'd; what this pins is that the write
+     * Nothing is actually exec'd; what this pins is that the write
      * happens on the start path, ahead of the launch branch, rather than only from the collector.
      * The file-level behaviour is covered by [OpenCodeSystemPromptTest].
      */

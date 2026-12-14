@@ -122,9 +122,6 @@ class AgentWatches(
      */
     fun onSessionIdle(sessionId: String): Boolean = runCatching { autopilot.onSessionIdle(sessionId) }.getOrDefault(false)
 
-    /** True while an autopilot run may have to send a fix request to a local agent, so its runtime should stay up. */
-    fun holdsLocalRuntime(): Boolean = runCatching { autopilot.holdsLocalRuntime() }.getOrDefault(false)
-
     /** GitHub said these watches' pull request changed: check them now instead of at their next turn. */
     private suspend fun checkSoon(ids: Set<String>) {
         if (ids.isNotEmpty()) runCatching { runRound(dueNow = ids) }

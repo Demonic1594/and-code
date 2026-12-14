@@ -294,10 +294,8 @@ class AutopilotLoopTest {
     }
 
     @Test
-    fun `local runs hold the runtime and fix requests keep the alarm going`() {
-        assertFalse(loop.holdsLocalRuntime())
+    fun `fix requests keep the alarm going`() {
         val id = start().id
-        assertTrue(loop.holdsLocalRuntime())
         assertFalse(loop.needsRounds())
 
         wakeResult = WakeResult.BUSY
@@ -306,11 +304,7 @@ class AutopilotLoopTest {
         assertTrue(loop.needsRounds())
 
         loop.report(id, "stop", null)
-        assertFalse(loop.holdsLocalRuntime())
         assertFalse(loop.needsRounds())
-
-        loop.start("octo/app", 8, WatchSession("ses_2", "remote-server"))
-        assertFalse("a remote chat's runtime is not ours to keep up", loop.holdsLocalRuntime())
     }
 
     @Test
