@@ -71,6 +71,9 @@ import com.yugahashimoto.andcode.feature.browser.HiddenAgentBrowser
 import com.yugahashimoto.andcode.feature.browser.startAgentBrowser
 import com.yugahashimoto.andcode.feature.chat.InterruptedRunTracker
 import com.yugahashimoto.andcode.feature.chat.ProcessExitReasons
+import com.yugahashimoto.andcode.feature.chat.TRANSCRIPT_EDITS_DIRECTORY
+import com.yugahashimoto.andcode.feature.chat.TranscriptEdits
+import com.yugahashimoto.andcode.feature.chat.deleteWorkspaceTranscripts
 import com.yugahashimoto.andcode.feature.schedule.AgentScheduleNotifications
 import com.yugahashimoto.andcode.feature.schedule.AppScheduleApprovalSettings
 import com.yugahashimoto.andcode.feature.schedule.AppScheduleStore
@@ -108,6 +111,7 @@ import com.yugahashimoto.andcode.runtime.local.AndroidLocalRuntimeMessages
 import com.yugahashimoto.andcode.runtime.local.AntigravityController
 import com.yugahashimoto.andcode.runtime.local.AntigravityRuntime
 import com.yugahashimoto.andcode.runtime.local.AntigravityTarget
+import com.yugahashimoto.andcode.runtime.local.AttachmentSupport
 import com.yugahashimoto.andcode.runtime.local.ClaudeCodeController
 import com.yugahashimoto.andcode.runtime.local.ClaudeCodeRuntime
 import com.yugahashimoto.andcode.runtime.local.ClaudeCodeTarget
@@ -974,6 +978,11 @@ class AndCodeApplication : Application() {
                     drafts.clear(id)
                     activityRepository.markSessionRead(id)
                     messageSearch.forget(id)
+                    // The user's own edit of the chat's transcript goes with the chat.
+                    applicationScope.launch(Dispatchers.IO) {
+                        runCatching { TranscriptEdits(File(filesDir, TRANSCRIPT_EDITS_DIRECTORY)).clear(id) }
+                    }
+                    folder?.let { forgetTranscriptCopies(id, it) }
                     folder?.let { removeChatWorktree(id, it) }
                 },
                 onRestored = { id -> preferences.markSessionRestored(id) },
@@ -1301,6 +1310,24 @@ class AndCodeApplication : Application() {
             localRuntimeController.tryStart()
         }
         return result
+    }
+
+    /**
+     * Deletes the copies of a deleted chat's transcript saved for its agent to read
+     * ([com.yugahashimoto.andcode.feature.chat.writeWorkspaceTranscript]); only a chat on this
+     * phone has them.
+     */
+    private fun forgetTranscriptCopies(
+        sessionId: String,
+        folder: ChatFolder,
+    ) {
+        if (folder.owner.type != RuntimeType.LOCAL) return
+        applicationScope.launch(Dispatchers.IO) {
+            val root = File(filesDir, "runtime/workspace")
+            runCatching {
+                deleteWorkspaceTranscripts(root, AttachmentSupport.localAttachmentDirectory(folder.directory, root), sessionId)
+            }
+        }
     }
 
     /**
