@@ -393,6 +393,8 @@ fun ChatHomeScreen(
         showTranscriptEditor = false
         transcriptDraft = null
         editorChat = null
+        // A delete-from-here confirmation names a message of the chat it was opened in.
+        deleteFromTarget = null
     }
     var rewindTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
     var restoreTarget by remember { mutableStateOf<MessageActionTarget?>(null) }

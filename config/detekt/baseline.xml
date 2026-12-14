@@ -257,7 +257,6 @@
     <ID>MatchingDeclarationName:AgentStatusCard.kt$AgentMetric</ID>
     <ID>MatchingDeclarationName:ChatErrorPresentation.kt$ChatErrorKind</ID>
     <ID>MatchingDeclarationName:ChatImageViewer.kt$ChatImageSource</ID>
-    <ID>MatchingDeclarationName:ChatTranscriptExport.kt$TranscriptLabels</ID>
     <ID>MatchingDeclarationName:Color.kt$ThemeColors</ID>
     <ID>MatchingDeclarationName:DevToolsConsole.kt$ConsoleFilter</ID>
     <ID>MatchingDeclarationName:DevToolsElements.kt$TreeRow</ID>
