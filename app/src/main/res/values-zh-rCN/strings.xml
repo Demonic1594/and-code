@@ -1599,6 +1599,9 @@
     <string name="chat_menu_share">分享聊天</string>
     <string name="chat_menu_copy_markdown">复制为 Markdown</string>
     <string name="chat_menu_give_to_agent">让智能体阅读此聊天</string>
+    <string name="chat_menu_attach_transcript">将此聊天记录附加到我的消息中</string>
+    <string name="chat_transcript_read_prompt">本次聊天的完整记录（包括每次工具调用及其结果）已保存在 `%1$s` 中。请根据需要查阅：这是一份只读副本，对其进行修改不会对聊天内容产生任何影响。</string>
+    <string name="chat_transcript_saved_for_agent">完整的聊天记录已作为文件保存在工作区中，而您的消息是要求 AI 代理打开该文件。</string>
     <string name="chat_transcript_attached">聊天记录已附加到你的下一条消息中，供智能体阅读。</string>
     <string name="transcript_messages">消息：%1$d</string>
     <string name="transcript_tool_calls">工具调用：%1$d</string>

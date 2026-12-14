@@ -1865,6 +1865,9 @@
     <string name="chat_menu_share">هم‌رسانی گفتگو</string>
     <string name="chat_menu_copy_markdown">کپی به‌صورت Markdown</string>
     <string name="chat_menu_give_to_agent">بگذارید عامل این چت را بخواند</string>
+    <string name="chat_menu_attach_transcript">این چت را به پیامم پیوست کن</string>
+    <string name="chat_transcript_read_prompt">متن کامل این چت، همراه با هر فراخوانی ابزار و نتیجهٔ آن، در `%1$s` ذخیره شده است. هر زمان که نیاز داشتید آن را بخوانید: این یک نسخهٔ فقط-خواندنی است و تغییر آن هیچ تأثیری بر چت ندارد.</string>
+    <string name="chat_transcript_saved_for_agent">متن کامل گفتگوی چت در فضای کاری ذخیره می‌شود و پیام شما از نمایندهٔ هوش مصنوعی می‌خواهد آن را بخواند.</string>
     <string name="chat_transcript_attached">متن گفتگو به پیام بعدی شما پیوست شده است تا عامل آن را بخواند.</string>
     <string name="transcript_messages">پیام‌ها: %1$d</string>
     <string name="transcript_tool_calls">فراخوانی‌های ابزار: %1$d</string>

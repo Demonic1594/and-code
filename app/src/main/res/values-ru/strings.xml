@@ -1657,6 +1657,9 @@
     <string name="chat_menu_share">Поделиться чатом</string>
     <string name="chat_menu_copy_markdown">Копировать как Markdown</string>
     <string name="chat_menu_give_to_agent">Дать агенту прочитать этот чат</string>
+    <string name="chat_menu_attach_transcript">Прикрепить этот чат к моему сообщению</string>
+    <string name="chat_transcript_read_prompt">Полная стенограмма этого чата, включающая все вызовы инструментов и их результаты, сохранена в файле `%1$s`. Просматривайте её по мере необходимости: это копия, доступная только для чтения, и её изменение никак не повлияет на содержимое чата.</string>
+    <string name="chat_transcript_saved_for_agent">Полная стенограмма чата сохраняется в рабочей области, и в вашем сообщении содержится просьба к ИИ-агенту прочитать её.</string>
     <string name="chat_transcript_attached">Стенограмма чата прикреплена к вашему следующему сообщению, чтобы агент мог её прочитать.</string>
     <string name="transcript_messages">Сообщения: %1$d</string>
     <string name="transcript_tool_calls">Вызовы инструментов: %1$d</string>

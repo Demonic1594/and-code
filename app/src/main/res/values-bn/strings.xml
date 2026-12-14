@@ -1809,6 +1809,9 @@
     <string name="chat_menu_share">চ্যাট শেয়ার করুন</string>
     <string name="chat_menu_copy_markdown">Markdown হিসেবে কপি করুন</string>
     <string name="chat_menu_give_to_agent">এজেন্টকে এই চ্যাটটি পড়তে দিন</string>
+    <string name="chat_menu_attach_transcript">এই চ্যাটটি আমার বার্তার সাথে সংযুক্ত করুন</string>
+    <string name="chat_transcript_read_prompt">এই চ্যাটের সম্পূর্ণ ট্রান্সক্রিপ্ট, প্রতিটি টুল কল এবং তার ফলাফলসহ, `%1$s` এ সংরক্ষিত আছে। প্রয়োজনে এটি পড়ুন: এটি একটি শুধুমাত্র-পঠন কপি, এবং এটি পরিবর্তন করলে চ্যাটে কিছুই পরিবর্তন হবে না।</string>
+    <string name="chat_transcript_saved_for_agent">পূর্ণ ট্রান্সক্রিপ্টটি ওয়ার্কস্পেসে সংরক্ষিত আছে, এবং আপনার বার্তাটি এজেন্টকে এটি পড়তে বলছে।</string>
     <string name="chat_transcript_attached">চ্যাটের ট্রান্সক্রিপ্ট আপনার পরবর্তী বার্তার সাথে সংযুক্ত করা হয়েছে, এজেন্ট পড়ার জন্য।</string>
     <string name="transcript_messages">বার্তা: %1$d</string>
     <string name="transcript_tool_calls">টুল কল: %1$d</string>

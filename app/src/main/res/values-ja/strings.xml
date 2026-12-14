@@ -1638,6 +1638,9 @@
     <string name="chat_menu_share">チャットを共有</string>
     <string name="chat_menu_copy_markdown">Markdownとしてコピー</string>
     <string name="chat_menu_give_to_agent">このチャットをエージェントに読ませる</string>
+    <string name="chat_menu_attach_transcript">このチャットを私のメッセージに添付する</string>
+    <string name="chat_transcript_read_prompt">このチャットの完全な記録（すべてのツール呼び出しとその結果を含む）は、`%1$s` に保存されています。必要に応じてご確認ください。これは読み取り専用のコピーであり、内容を変更してもチャットの内容には一切影響しません。</string>
+    <string name="chat_transcript_saved_for_agent">チャットの全記録はワークスペース内にファイルとして保存されており、あなたのメッセージはAIエージェントにそのファイルを開くよう依頼するものです。</string>
     <string name="chat_transcript_attached">チャットの記録を次のメッセージに添付しました。エージェントが読めます。</string>
     <string name="transcript_messages">メッセージ数: %1$d</string>
     <string name="transcript_tool_calls">ツール呼び出し: %1$d</string>

@@ -1638,6 +1638,9 @@
     <string name="chat_menu_share">Compartir chat</string>
     <string name="chat_menu_copy_markdown">Copiar como Markdown</string>
     <string name="chat_menu_give_to_agent">Que el agente lea este chat</string>
+    <string name="chat_menu_attach_transcript">Adjunta este chat a mi mensaje</string>
+    <string name="chat_transcript_read_prompt">La transcripción completa de este chat, con cada llamada a una herramienta y su resultado, se guarda en `%1$s`. Léela cuando lo necesites: es una copia de solo lectura, y modificarla no cambia nada en el chat.</string>
+    <string name="chat_transcript_saved_for_agent">La transcripción completa se guarda en el espacio de trabajo, y tu mensaje solicita al agente que la lea.</string>
     <string name="chat_transcript_attached">La transcripción del chat se adjunta a tu próximo mensaje, para que el agente pueda leerla.</string>
     <string name="transcript_messages">Mensajes: %1$d</string>
     <string name="transcript_tool_calls">Llamadas a herramientas: %1$d</string>
