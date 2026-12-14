@@ -642,6 +642,25 @@ def _short_path(path):
 # ----------------------------------------------------------------------------- files_git_blame
 
 
+def _path_at(top, ref, rel):
+    """The name [rel] had at [ref]: itself when it was there, else the newest earlier name it had there
+    (followed through renames), else None. Blame with a ref on a renamed file said it was not committed."""
+    if _git(top, ["cat-file", "-e", f"{ref}:{rel}"], check=False)[0] == 0:
+        return rel
+    code, out, _ = _git(top, ["log", "--follow", "--name-only", "--format=", "-M", "HEAD", "--", rel], check=False)
+    if code != 0:
+        return None
+    seen = []
+    for name in _lines(out):
+        name = name.strip()
+        if name and name != rel and name not in seen:
+            seen.append(name)
+    for name in seen[:20]:
+        if _git(top, ["cat-file", "-e", f"{ref}:{name}"], check=False)[0] == 0:
+            return name
+    return None
+
+
 def tool_git_blame(args):
     top, rel, target = _repo(args)
     if rel is None or not target.is_file():
@@ -660,13 +679,18 @@ def tool_git_blame(args):
     ignore = Path(top, ".git-blame-ignore-revs")
     if ignore.is_file():
         cmd += ["--ignore-revs-file", str(ignore)]
+    ref = None
+    renamed = None
     if args.get("ref"):
         # After --end-of-options git reads the revision as a path too, and answered "bad revision
         # 'docs/README.md'". _rev has already refused anything that looks like an option.
-        cmd += [_rev(top, args.get("ref"), "ref")]
-    cmd += ["--", rel]
-    code, out, err = _git(top, cmd, check=False)
+        ref = _rev(top, args.get("ref"), "ref")
+        cmd += [ref]
+        renamed = _path_at(top, ref, rel)
+    code, out, err = _git(top, cmd + ["--", renamed or rel], check=False)
     if code != 0:
+        if "no such path" in err and ref:
+            raise S.ToolError(f"{rel} did not exist at {ref}, under this name or an earlier one; files_git_history shows when it was added")
         if "no such path" in err:
             raise S.ToolError(f"{rel} is not committed yet, so it has no history to blame; files_git_diff shows it")
         lines = err.strip().splitlines()
@@ -710,6 +734,8 @@ def tool_git_blame(args):
 
     code = args.get("code") is True
     out = [f"{S._show(target)} lines {runs[0][1]}-{runs[-1][2]}: {len(runs)} run(s) from {len(commits)} commit(s)"]
+    if renamed and renamed != rel:
+        out[0] += f" (named {renamed} at {ref}; line numbers are that version's)"
     table = {}
     for sha, first, last, texts in runs:
         short = "uncommitted" if set(sha) == {"0"} else sha[:8]
