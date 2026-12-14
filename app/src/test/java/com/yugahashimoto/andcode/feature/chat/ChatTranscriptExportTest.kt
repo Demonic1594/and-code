@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.feature.chat
 
 import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
 import com.yugahashimoto.andcode.core.api.OpenCodeSessionTokens
+import com.yugahashimoto.andcode.runtime.local.GuestPathRefusedException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -153,24 +154,57 @@ class ChatTranscriptExportTest {
 
     @Test
     fun `the copy the agent reads is saved whole, read-only, and replaced when asked again`() {
-        val attachments = Files.createTempDirectory("transcript").toFile()
+        val root = Files.createTempDirectory("workspace").toFile()
         try {
+            val project = File(root, "repo").apply { mkdirs() }
+            val chat = TranscriptChat("My chat", "ses_42")
             val long = "# Chat\n" + "z".repeat(MAX_INLINE_TRANSCRIPT_CHARS + 1)
 
-            val first = writeWorkspaceTranscript(attachments, "My chat", long)
+            val first = writeWorkspaceTranscript(root, project, chat, long)
             assertEquals(long, first.readText())
-            val again = writeWorkspaceTranscript(attachments, "My chat", "# Chat\nnow")
+            val again = writeWorkspaceTranscript(root, project, chat, "# Chat\nnow")
 
-            assertEquals(File(attachments, "transcripts/andcode-my-chat.md"), first)
+            assertEquals(File(project, ".andcode-attachments/transcripts/andcode-my-chat-ses_42.md"), first)
             assertEquals(first, again)
             assertEquals("# Chat\nnow", again.readText())
             // canWrite() is always true for root, so the permission bits are checked instead.
             assertFalse(PosixFilePermission.OWNER_WRITE in Files.getPosixFilePermissions(again.toPath()))
         } finally {
-            attachments.walkBottomUp().forEach {
+            root.walkBottomUp().forEach {
                 it.setWritable(true)
                 it.delete()
             }
+        }
+    }
+
+    @Test
+    fun `two chats with the same or an unspellable title get their own copies`() {
+        val sameTitle = workspaceTranscriptName(TranscriptChat("Fix the build", "ses_a"))
+        val other = workspaceTranscriptName(TranscriptChat("Fix the build", "ses_b"))
+        val japanese = workspaceTranscriptName(TranscriptChat("ビルドを直す", "ses_c"))
+
+        assertEquals("andcode-fix-the-build-ses_a.md", sameTitle)
+        assertTrue(sameTitle != other)
+        assertEquals("andcode-chat-ses_c.md", japanese)
+        assertEquals("andcode-chat-abc.md", workspaceTranscriptName(TranscriptChat("", "a/b..c")))
+        assertEquals("andcode-chat.md", workspaceTranscriptName(TranscriptChat("", null)))
+    }
+
+    @Test
+    fun `a link the guest left in the folder's place is refused, and nothing lands where it points`() {
+        val root = Files.createTempDirectory("workspace").toFile()
+        val elsewhere = Files.createTempDirectory("app-files").toFile()
+        try {
+            val attachments = File(root, ".andcode-attachments").apply { mkdirs() }
+            Files.createSymbolicLink(File(attachments, "transcripts").toPath(), elsewhere.toPath())
+
+            val refused = runCatching { writeWorkspaceTranscript(root, root, TranscriptChat("Chat", "ses_1"), "# Chat") }
+
+            assertTrue(refused.exceptionOrNull() is GuestPathRefusedException)
+            assertTrue(elsewhere.listFiles().orEmpty().isEmpty())
+        } finally {
+            root.deleteRecursively()
+            elsewhere.deleteRecursively()
         }
     }
 }

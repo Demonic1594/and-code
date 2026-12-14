@@ -359,6 +359,7 @@ fun ChatHomeScreen(
     var programmaticScroll by remember { mutableStateOf(false) }
     LaunchedEffect(state.sessionId) { scrollAnchor = ChatScrollAnchor() }
     var showActionSheet by remember { mutableStateOf<MessageActionTarget?>(null) }
+    val latestSessionId by rememberUpdatedState(state.sessionId)
     var rewindTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
     var restoreTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
     var showArtifacts by remember { mutableStateOf(false) }
@@ -880,12 +881,20 @@ fun ChatHomeScreen(
                                                 transcriptToAgent.agentReads?.let { reads ->
                                                     {
                                                         showChatMenu = false
+                                                        val askedIn = state.sessionId
                                                         reads(
-                                                            state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) },
+                                                            TranscriptChat(
+                                                                state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) },
+                                                                askedIn,
+                                                            ),
                                                             shownMessages,
                                                         ) { prompt ->
-                                                            val text = withStarter(inputValue.text, prompt)
-                                                            inputValue = TextFieldValue(text, TextRange(text.length))
+                                                            // Only into the composer of the chat it is about: the
+                                                            // user may have moved to another while it was written.
+                                                            if (latestSessionId == askedIn) {
+                                                                val text = withStarter(inputValue.text, prompt)
+                                                                inputValue = TextFieldValue(text, TextRange(text.length))
+                                                            }
                                                         }
                                                     }
                                                 },

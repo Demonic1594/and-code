@@ -5,6 +5,7 @@ import android.widget.Toast
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.feature.chat.ChatMessage
+import com.yugahashimoto.andcode.feature.chat.TranscriptChat
 import com.yugahashimoto.andcode.feature.chat.TranscriptToAgent
 import com.yugahashimoto.andcode.feature.chat.chatTranscriptMarkdown
 import com.yugahashimoto.andcode.feature.chat.inlineTranscript
@@ -13,7 +14,6 @@ import com.yugahashimoto.andcode.feature.chat.writeChatTranscript
 import com.yugahashimoto.andcode.feature.chat.writeWorkspaceTranscript
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
-import com.yugahashimoto.andcode.runtime.local.ATTACHMENT_DIRECTORY
 import com.yugahashimoto.andcode.runtime.local.AttachmentSupport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,14 +58,14 @@ internal fun transcriptToAgent(
             }
         },
         agentReads =
-            { title: String, messages: List<ChatMessage>, onSaved: (String) -> Unit ->
+            { chat: TranscriptChat, messages: List<ChatMessage>, onSaved: (String) -> Unit ->
                 scope.launch {
                     runCatching {
                         withContext(Dispatchers.IO) {
                             val root = File(context.filesDir, "runtime/workspace")
-                            val directory = File(AttachmentSupport.localAttachmentDirectory(workspacePath, root), ATTACHMENT_DIRECTORY)
-                            val markdown = chatTranscriptMarkdown(title, messages, transcriptLabels(context))
-                            val file = writeWorkspaceTranscript(directory, title, markdown)
+                            val project = AttachmentSupport.localAttachmentDirectory(workspacePath, root)
+                            val markdown = chatTranscriptMarkdown(chat.title, messages, transcriptLabels(context))
+                            val file = writeWorkspaceTranscript(root, project, chat, markdown)
                             checkNotNull(AttachmentSupport.guestWorkspacePath(file, root))
                         }
                     }.onSuccess { path ->

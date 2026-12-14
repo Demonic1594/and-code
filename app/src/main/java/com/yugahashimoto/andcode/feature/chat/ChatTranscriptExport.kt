@@ -5,7 +5,11 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.yugahashimoto.andcode.R
+import com.yugahashimoto.andcode.runtime.local.ATTACHMENT_DIRECTORY
+import com.yugahashimoto.andcode.runtime.local.GuestFiles
 import java.io.File
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -254,32 +258,62 @@ internal fun writeChatTranscript(
  */
 class TranscriptToAgent(
     val attach: (title: String, messages: List<ChatMessage>) -> Unit = { _, _ -> },
-    val agentReads: ((title: String, messages: List<ChatMessage>, onSaved: (prompt: String) -> Unit) -> Unit)? = null,
+    val agentReads: ((chat: TranscriptChat, messages: List<ChatMessage>, onSaved: (prompt: String) -> Unit) -> Unit)? = null,
+)
+
+/** Which chat a transcript is of: its title, and its session, which keeps two chats' copies apart. */
+data class TranscriptChat(
+    val title: String,
+    val sessionId: String?,
 )
 
 /**
- * Subdirectory of [ATTACHMENT_DIRECTORY][com.yugahashimoto.andcode.runtime.local.ATTACHMENT_DIRECTORY]
+ * The name of the copy of [chat]'s transcript the agent reads. The session's id is in it, not only
+ * the title: titles repeat, and one in a script the slug drops (Japanese, Arabic, Russian...) would
+ * leave every such chat writing over the same `andcode-chat.md`.
+ */
+internal fun workspaceTranscriptName(chat: TranscriptChat): String {
+    val id = chat.sessionId.orEmpty().replace(Regex("[^A-Za-z0-9_-]+"), "").take(64)
+    val name = transcriptFileName(chat.title).removeSuffix(".md")
+    return if (id.isEmpty()) "$name.md" else "$name-$id.md"
+}
+
+/**
+ * Subdirectory of [ATTACHMENT_DIRECTORY]
  * the agent's copies of a transcript go in.
  */
 internal const val TRANSCRIPT_DIRECTORY = "transcripts"
 
+/** `r--------`: the agent's copy of a transcript is a record to read, not a file to edit. */
+private val READ_ONLY: Set<PosixFilePermission> = PosixFilePermissions.fromString("r--------")
+
 /**
- * Writes [markdown] as the transcript of the chat titled [title] under [attachmentDirectory], and
- * returns the file. One file per chat title, replaced each time, so asking again gives the agent the
- * chat as it is now. Marked read-only: it is a record, and an edit to it would change nothing in the
- * chat anyway.
+ * Writes [markdown] as the transcript of [chat] into the transcripts folder of the project at
+ * [projectDir] inside the workspace [workspaceRoot], and returns the file. One file per chat,
+ * replaced each time, so asking again gives the agent the chat as it is now. Marked read-only: it is
+ * a record, and an edit to it would change nothing in the chat anyway.
+ *
+ * Through [GuestFiles], as every write into the workspace is: the guest can write there, and a link
+ * it left in place of a folder on the way must not have the transcript land among this app's own
+ * files. The path is taken relative to the workspace root for the same reason, so a project folder
+ * the guest turned into a link is refused too. The new copy is renamed over the old one, so the old
+ * one being read-only does not stop it.
+ *
+ * @throws com.yugahashimoto.andcode.runtime.local.GuestPathRefusedException when a folder on the
+ *   way is a link.
  */
 internal fun writeWorkspaceTranscript(
-    attachmentDirectory: File,
-    title: String,
+    workspaceRoot: File,
+    projectDir: File,
+    chat: TranscriptChat,
     markdown: String,
 ): File {
-    val directory = File(attachmentDirectory, TRANSCRIPT_DIRECTORY).apply { mkdirs() }
-    val file = File(directory, transcriptFileName(title))
-    if (file.exists()) file.setWritable(true)
-    file.writeText(markdown)
-    file.setReadOnly()
-    return file
+    val project = projectDir.absoluteFile.normalize().relativeTo(workspaceRoot.absoluteFile.normalize()).invariantSeparatorsPath
+    check(project != ".." && !project.startsWith("../")) { "Transcript folder is outside the workspace" }
+    val folder = listOf(project, ATTACHMENT_DIRECTORY, TRANSCRIPT_DIRECTORY).filter { it.isNotEmpty() }.joinToString("/")
+    val name = workspaceTranscriptName(chat)
+    GuestFiles.write(workspaceRoot, "$folder/$name", markdown, READ_ONLY)
+    return File(workspaceRoot, "$folder/$name")
 }
 
 /** The transcript's headings in the app's language. */
