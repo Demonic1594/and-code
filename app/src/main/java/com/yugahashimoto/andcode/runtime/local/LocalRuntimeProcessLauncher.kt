@@ -92,7 +92,11 @@ class LocalRuntimeProcessLauncher(
         startExitMonitor(started, generation)
         return JvmAcpProcessHandle(
             process = started,
-            terminator = ::terminate,
+            terminator = { current ->
+                // Retire the run before ending it, so the exit monitor never counts this as a restart.
+                synchronized(this) { if (process === started) generation++ }
+                terminate(current)
+            },
             onDestroy = {
                 synchronized(this) {
                     if (process === started) {
