@@ -74,7 +74,7 @@
         <item quantity="one">%1$d بار فکر کرد</item>
         <item quantity="other">%1$d بار فکر کرد</item>
     </plurals>
-    <string name="activity_summary_separator">، </string>
+    <string name="activity_summary_separator">"، "</string>
     <string name="activity_details_title">فعالیت</string>
     <string name="activity_details_open">نمایش جزئیات فعالیت</string>
     <string name="activity_details_close">بستن</string>

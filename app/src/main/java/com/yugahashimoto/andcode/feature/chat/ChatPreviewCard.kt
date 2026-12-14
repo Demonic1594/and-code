@@ -315,20 +315,21 @@ fun FloatingPreviewButton(
     Surface(
         onClick = onClick,
         modifier = modifier.testTag("chat-preview-floating-button"),
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
-        shadowElevation = 8.dp,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shadowElevation = 4.dp,
     ) {
+        // Sized like the small floating button above it, so the two read as one set of controls.
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(20.dp))
+            Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
             Text(
                 text = stringResource(R.string.chat_preview_link),
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
             )
         }

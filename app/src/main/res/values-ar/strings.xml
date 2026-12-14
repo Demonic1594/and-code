@@ -103,7 +103,7 @@
         <item quantity="many">%1$d عملية تفكير</item>
         <item quantity="other">%1$d عملية تفكير</item>
     </plurals>
-    <string name="activity_summary_separator">، </string>
+    <string name="activity_summary_separator">"، "</string>
     <string name="activity_details_title">النشاط</string>
     <string name="activity_details_open">إظهار تفاصيل النشاط</string>
     <string name="activity_details_close">إغلاق</string>

@@ -86,7 +86,7 @@
         <item quantity="many">%1$d raisonnements</item>
         <item quantity="other">%1$d raisonnements</item>
     </plurals>
-    <string name="activity_summary_separator">, </string>
+    <string name="activity_summary_separator">", "</string>
     <string name="activity_details_title">Activité</string>
     <string name="activity_details_open">Afficher les détails de l\'activité</string>
     <string name="activity_details_close">Fermer</string>
