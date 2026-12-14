@@ -965,11 +965,12 @@ def tool_structural_replace(args):
     language = str(args.get("language") or "").strip()
     if not pattern or rewrite is None or not language:
         raise S.ToolError("pattern, rewrite and language are required")
-    if "$$$" in str(rewrite):
-        # ast-grep writes the three dollars out as they are, so the file ends up holding `console.info($$$)`.
+    if re.search(r"\$\$\$(?![A-Z_])", str(rewrite)):
+        # An unnamed $$$ captures nothing, so ast-grep writes the three dollars out as they are and the
+        # file ends up holding `console.info($$$)`. A named one ($$$ARGS) is captured and expanded.
         raise S.ToolError(
-            "ast-grep cannot rewrite $$$ (several nodes): it writes the dollars into the file. Rewrite the nodes " +
-                "one by one with $NAME, or edit the matches with files_edit."
+            "ast-grep writes an unnamed $$$ into the file as it is. Name it in both pattern and rewrite " +
+                "(for example $$$ARGS), or edit the matches with files_edit."
         )
     root = S._resolve(args.get("path"))
     dry_run = _bool(args, "dry_run", True)

@@ -123,8 +123,10 @@ def free_port():
 
 # A port a command line names outright: `--port 5173`, `--port=5173`, `-p 5173`, `PORT=5173`.
 _PORT_OPTION = re.compile(r"(?<![\w-])(?:--port|-p|port|PORT)[ =:]+(\d{1,5})(?![\w.:-])")
-# A number of its own: `python3 -m http.server 18765`.
-_LONE_NUMBER = re.compile(r"(?<![\w.-])(\d{4,5})(?![\w.:-])")
+# A number given to a server that takes its port as a bare argument: `python3 -m http.server 18765`,
+# `php -S 127.0.0.1:8080`, `manage.py runserver 8000`. Any other number (`sleep 3000`, `--timeout 5000`)
+# is not a port.
+_LONE_NUMBER = re.compile(r"(?:http\.server|SimpleHTTPServer|runserver|php\s+-S)\s+(?:[\w.\[\]:-]*:)?(\d{2,5})(?![\w.:-])")
 
 
 def port_in_command(command):
@@ -134,10 +136,10 @@ def port_in_command(command):
     A server's port is otherwise read from the first local URL it prints, and many servers print it
     only when their output is flushed: `python3 -m http.server 18765` logs nothing of the kind when it
     is started without -u, so a start without `port` waited its whole timeout for a port that had been
-    in the command all along. An explicit option counts first; a number of its own, between 1024 and
-    65535, last.
+    in the command all along. An explicit option counts first; a bare number given to a server that
+    takes its port that way (http.server, runserver, php -S) last.
     """
-    for pattern, low in ((_PORT_OPTION, 1), (_LONE_NUMBER, 1024)):
+    for pattern, low in ((_PORT_OPTION, 1), (_LONE_NUMBER, 1)):
         found = pattern.search(command)
         if found and low <= int(found.group(1)) <= 65535:
             return int(found.group(1))
@@ -246,7 +248,10 @@ def wait_ready(name, started, mode, args, named_port=None):
         status = process.get("status")
         if status in ENDED:
             return _verdict(process, False, f"it {status} before it was ready", begun, FAILURE_EXCERPT_BYTES)
-        port = process.get("port")
+        port = process.get("port") or named_port
+        if port and not process.get("port"):
+            # The reply names the port the command gave, with its address, as if the agent had passed it.
+            process = {**process, "port": port}
         if mode == "log":
             chunk = _call("logs", {"name": name, "cursor": cursor, "maxBytes": MAX_LOG_BYTES})
             cursor = chunk.get("cursor", cursor)
@@ -325,11 +330,10 @@ def tool_start(args):
         request["maxMinutes"] = _bounded(args, "max_minutes", 0, 0, 100000)
     named_port = None
     if port is None:
+        # Waited on only: sent as the process's port it would become its $PORT, and a guess must not
+        # change what the command does.
         named_port = port_in_command(command)
-        if named_port is not None:
-            port = named_port
-            request["port"] = port
-    mode = _mode(args, port)
+    mode = _mode(args, port or named_port)
     started = _call("start", request)
     if mode == "none":
         return started

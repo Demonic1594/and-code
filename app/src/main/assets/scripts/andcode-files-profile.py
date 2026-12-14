@@ -144,7 +144,6 @@ PURPOSES = [
     ("check", re.compile(r"^(check|ci|verify|validate|all)([:_-].*)?$")),
 ]
 
-# Notes are plain text on the device and read by every later chat: keep credentials out.
 # What a note about the task at hand reads like, as against one about the repository.
 PROGRESS_PATTERNS = re.compile(
     # Phrases that are about the work at hand wherever they come.
@@ -154,6 +153,7 @@ PROGRESS_PATTERNS = re.compile(
     r"|\b(?:step|task|part|phase)\s+\d+\s+of\s+\d+\b",
     re.IGNORECASE,
 )
+# Notes are plain text on the device and read by every later chat: keep credentials out.
 SECRET_PATTERNS = re.compile(
     r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|"
     r"AIza[0-9A-Za-z_-]{35}|sk_(?:live|test)_[0-9A-Za-z]{16,}|npm_[0-9A-Za-z]{36,}|glpat-[0-9A-Za-z_-]{16,}|"

@@ -343,18 +343,18 @@ def _untracked_lines(top, path, limit_bytes):
         if S._is_binary(full):
             return None, size, 0
         with open(full, "rb") as handle:
-            text = handle.read(limit_bytes).decode("utf-8", "replace")
-            total = len(_lines(text))
-            if len(text) == limit_bytes and size > limit_bytes:
-                counted, ended = 0, b""
-                while True:
-                    chunk = handle.read(1 << 20)
-                    if not chunk:
-                        break
-                    counted += chunk.count(b"\n")
-                    ended = chunk[-1:]
-                # The kept part holds the beginning of the line the rest finishes.
-                total += counted - (1 if ended == b"\n" else 0)
+            raw = handle.read(limit_bytes)
+            # Counted in bytes, read whole: a character count is not the bytes kept once the text is
+            # decoded, and a cut that ends on a newline is no line of its own.
+            newlines, last = raw.count(b"\n"), raw[-1:]
+            while True:
+                chunk = handle.read(1 << 20)
+                if not chunk:
+                    break
+                newlines += chunk.count(b"\n")
+                last = chunk[-1:]
+            total = newlines + (1 if last and last != b"\n" else 0)
+            text = raw.decode("utf-8", "replace")
     except OSError:
         return None, 0, 0
     lines = _lines(text)

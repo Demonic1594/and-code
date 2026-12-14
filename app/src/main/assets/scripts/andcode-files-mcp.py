@@ -278,8 +278,10 @@ def _under(head, head_counting, lines, max_chars, is_result):
     note = f"… cut at {max_chars} characters; narrow the path or raise max_chars"
     kept = []
     size = 0
+    # Measured with the longest first line it can have: its count grows a digit as results are kept.
+    widest = len(head_counting(len(lines)))
     for line in lines:
-        if kept and len(head_counting(0)) + size + len(line) + len(note) + 2 > max_chars:
+        if kept and widest + size + len(line) + len(note) + 2 > max_chars:
             break
         kept.append(line)
         size += len(line) + 1

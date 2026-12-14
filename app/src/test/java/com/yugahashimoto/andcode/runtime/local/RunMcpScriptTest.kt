@@ -249,7 +249,7 @@ class RunMcpScriptTest {
             )
 
         // `python3 -m http.server` logs no URL when its output is not a terminal: the port was in the command.
-        assertEquals("[18765, 5173, 8000, 4000, 3000, None] [('start', 18765)] 1-0", result)
+        assertEquals("[18765, 5173, 8000, 4000, None, None] [('start', None)] 1-0", result)
     }
 
     @Test

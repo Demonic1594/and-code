@@ -274,6 +274,17 @@ class FilesGitScriptTest {
         assertTrue(whole, whole.contains("== db/q.sql (+0 −1 (staged))"))
     }
 
+    @Test
+    fun `an untracked file of many-byte characters that the budget cuts says it is cut`() {
+        write("notes/ünïcode.md", *Array(400) { "Zeile $it: Größe, Übermaß, straße" })
+
+        val small = tool("files_git_diff", """{"max_chars": 1000}""")
+
+        // Its bytes, not its characters, are what the budget kept: it is not shown as a whole file.
+        assertTrue(small, small.contains("(+400 (untracked))"))
+        assertTrue(small, Regex("@@ new file, its first \\d+ of 400 line\\(s\\) @@").containsMatchIn(small))
+    }
+
     private fun write(
         path: String,
         vararg lines: String,

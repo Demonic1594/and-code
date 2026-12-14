@@ -94,4 +94,23 @@ class FilesContractScriptTest : FilesScriptProject() {
 
         assertTrue(reply, reply.startsWith("ERROR ") && reply.contains("cannot parse"))
     }
+
+    @Test
+    fun `a rewrite with an unnamed triple-dollar is refused, a named one is expanded`() {
+        // Refused before ast-grep runs: an unnamed one would be written into the file as it is.
+        val unnamed =
+            callTool(
+                "files_structural_replace",
+                """{"pattern": "println(${'$'}${'$'}${'$'})", "rewrite": "log(${'$'}${'$'}${'$'})", "language": "kotlin"}""",
+            )
+        assertTrue(unnamed, unnamed.startsWith("ERROR ") && unnamed.contains("${'$'}${'$'}${'$'}ARGS"))
+
+        assumeTrue("needs ast-grep", starts("ast-grep", "--version"))
+        val named =
+            tool(
+                "files_structural_replace",
+                """{"pattern": "println(${'$'}${'$'}${'$'}ARGS)", "rewrite": "log(${'$'}${'$'}${'$'}ARGS)", "language": "kotlin"}""",
+            )
+        assertTrue(named, named.contains("+    log(report.render(1))"))
+    }
 }
