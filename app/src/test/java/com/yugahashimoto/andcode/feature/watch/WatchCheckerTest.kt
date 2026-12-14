@@ -1,5 +1,7 @@
 package com.yugahashimoto.andcode.feature.watch
 
+import com.yugahashimoto.andcode.feature.access.AccessCheck
+import com.yugahashimoto.andcode.feature.access.NativeAccessGate
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -18,6 +20,49 @@ class WatchCheckerTest {
     private var processes = listOf<WatchedProcess>()
 
     private fun checker(workspace: File = folder.root) = WatchChecker(http, { "ghp_secret" }, workspace, { processes })
+
+    @Test
+    fun `a file outside the workspace waits for the user, then is read on this phone and stays allowed`() {
+        val sdcard = folder.newFolder("sdcard")
+        File(sdcard, "report.txt").writeText("PASSED")
+        var answer: AccessCheck = AccessCheck.Pending("asked")
+        val asks = mutableListOf<Boolean>()
+        val gate =
+            NativeAccessGate { _, _, chat, ask ->
+                assertEquals("chat-1", chat)
+                asks += ask
+                answer
+            }
+        val checker =
+            WatchChecker(
+                http,
+                { null },
+                folder.root,
+                { processes },
+                outside = OutsideFiles(gate) { path -> File(sdcard, path.removePrefix("/sdcard/")) },
+            )
+        val report =
+            watch(
+                WatchKind.FILE,
+                "contains",
+                mapOf("path" to "/sdcard/report.txt", "text" to "PASSED"),
+                session = WatchSession("chat-1", "claude-code-local"),
+            )
+
+        assertTrue(checker.check(report) is CheckResult.Waiting)
+        answer = AccessCheck.Allowed
+        val fired = checker.check(report) as CheckResult.Fired
+        assertEquals("allowed", fired.memo["access"])
+
+        // An Allow once lasts for the watch: later checks do not ask again.
+        answer = AccessCheck.Pending("no rule")
+        assertTrue(checker.check(report.copy(memo = fired.memo)) is CheckResult.Fired)
+        assertEquals(listOf(true, true, false), asks)
+
+        // A Deny rule saved later still stops it.
+        answer = AccessCheck.Denied("a Deny rule covers it")
+        assertTrue((checker.check(report.copy(memo = fired.memo)) as CheckResult.Failed).permanent)
+    }
 
     @Test
     fun `a url status watch waits through refused connections and fires on the expected code`() {

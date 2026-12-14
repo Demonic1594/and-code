@@ -422,6 +422,19 @@ fun PermissionCard(
                     Text(stringResource(R.string.permission_always_allow_server, server), style = MaterialTheme.typography.labelLarge)
                 }
             }
+            // A Deny rule saved for what the card names, so the same request is never asked again.
+            if (permission.canDenyAlways) {
+                TextButton(
+                    onClick = { onPermission(permission.id, PermissionResponse.REJECT, true) },
+                    modifier = Modifier.align(Alignment.End).testTag("permission-deny-always"),
+                ) {
+                    Text(
+                        stringResource(R.string.deny_always),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
         }
     }
 }

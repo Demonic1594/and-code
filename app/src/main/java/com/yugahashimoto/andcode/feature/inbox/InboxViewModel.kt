@@ -72,7 +72,7 @@ class InboxViewModel(
         remember: Boolean,
     ) = act(request.id, InboxFailure.APPROVAL, runtimeId = null) { backend ->
         val accepted =
-            appApprovals?.takeIf { it.owns(request.id) }?.respond(request.id, response)
+            appApprovals?.takeIf { it.owns(request.id) }?.respond(request.id, response, remember)
                 ?: backend.respondToPermission(request.sessionId, request.id, response, remember)
         check(accepted) { "Permission ${request.id} was not accepted" }
         activity.resolvePermission(request.id)

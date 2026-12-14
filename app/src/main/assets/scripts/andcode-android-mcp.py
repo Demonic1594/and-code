@@ -246,10 +246,12 @@ TOOL_TABLE = {
         "adbInstallApk",
         _tool(
             "android_adb_install_apk",
-            "Install a debug APK located under /workspace/ onto this device via Wireless Debugging ADB (adb install -r). "
-            "Requires the user to turn on \"Allow APK install\" in AndCode Settings.",
+            "Install a debug APK onto this device via Wireless Debugging ADB (adb install -r). "
+            "Requires the user to turn on \"Allow APK install\" in AndCode Settings. "
+            "A path outside /workspace (such as /sdcard/Download/app.apk) needs the user's approval: "
+            "the first call asks them and returns without installing; call again once they answered.",
             {
-                "apkPath": {"type": "string", "description": "Path to a .apk file under /workspace/."},
+                "apkPath": {"type": "string", "description": "Absolute path to a .apk file, e.g. /workspace/app/build/outputs/apk/debug/app-debug.apk."},
             },
             ["apkPath"],
             destructive=True,

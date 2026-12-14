@@ -38,7 +38,7 @@ val viewModelModule =
                 pullRequestStatuses = get(),
                 // Approvals the app raises itself (an agent asking to message another chat) are answered by
                 // the service behind them, not by the runtime. Same wiring as the factory in ui/AndCodeApp.kt.
-                appApprovals = app.agentChat,
+                appApprovals = app.appApprovals,
                 // Same Codex fast-mode wiring as the factory in ui/AndCodeApp.kt; keep the two in step.
                 onCodexFastModeChanged = preferences::setCodexFastMode,
                 initialCodexFastMode = settings.codexFastMode,

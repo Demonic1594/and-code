@@ -46,12 +46,21 @@ class AgentWatches(
     sessions: WatchSessionResolver,
     waker: WatchWaker,
     appLocked: () -> Boolean,
+    /** Files outside `/workspace`: whether one may be watched, and where it is on this phone. */
+    outside: OutsideFiles = OutsideFiles(),
 ) {
     private val store = JsonWatchStore(File(context.filesDir, STORE_FILE))
     private val engine =
         WatchEngine(
             store = store,
-            checker = WatchChecker(OkHttpWatchHttp(httpClient), githubToken, workspaceDir, processes),
+            checker =
+                WatchChecker(
+                    OkHttpWatchHttp(httpClient),
+                    githubToken,
+                    workspaceDir,
+                    processes,
+                    outside = outside,
+                ),
             online = ::online,
             streamed = { streams.streamedIds() },
         )

@@ -46,6 +46,9 @@ import com.yugahashimoto.andcode.data.settings.AppPreferencesRepository
 import com.yugahashimoto.andcode.data.settings.DraftRepository
 import com.yugahashimoto.andcode.di.appModule
 import com.yugahashimoto.andcode.di.viewModelModule
+import com.yugahashimoto.andcode.feature.access.AndroidNativeAccessCardText
+import com.yugahashimoto.andcode.feature.access.FileNativeAccessRules
+import com.yugahashimoto.andcode.feature.access.NativeAccessService
 import com.yugahashimoto.andcode.feature.actions.ProjectActionsFileReader
 import com.yugahashimoto.andcode.feature.agentchat.AgentChatBridge
 import com.yugahashimoto.andcode.feature.agentchat.AgentChatService
@@ -53,6 +56,7 @@ import com.yugahashimoto.andcode.feature.agentchat.AndroidAgentChatAgentText
 import com.yugahashimoto.andcode.feature.agentchat.AndroidAgentChatCardText
 import com.yugahashimoto.andcode.feature.agentchat.AppAgentChatNotifier
 import com.yugahashimoto.andcode.feature.agentchat.AppApprovals
+import com.yugahashimoto.andcode.feature.agentchat.AppApprovalsGroup
 import com.yugahashimoto.andcode.feature.agentchat.PreferencesAgentChatAccess
 import com.yugahashimoto.andcode.feature.agentchat.RepositoryAgentChatActivity
 import com.yugahashimoto.andcode.feature.agentchat.RepositoryAgentChatCatalog
@@ -83,10 +87,12 @@ import com.yugahashimoto.andcode.feature.wakeword.VoskModelStore
 import com.yugahashimoto.andcode.feature.watch.ActiveSessionResolver
 import com.yugahashimoto.andcode.feature.watch.AgentWatches
 import com.yugahashimoto.andcode.feature.watch.ChatWaker
+import com.yugahashimoto.andcode.feature.watch.OutsideFiles
 import com.yugahashimoto.andcode.feature.watch.WatchedProcess
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktrees
 import com.yugahashimoto.andcode.feature.workspace.ServerChatWorktrees
+import com.yugahashimoto.andcode.feature.workspace.WorkspaceFolders
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.LocalRuntimeStatus
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
@@ -408,6 +414,14 @@ class AndCodeApplication : Application() {
 
     /** The app side of the `and-code-sessions` MCP server: agents reaching the user's other chats. */
     lateinit var agentChat: AgentChatService
+        private set
+
+    /** Where AndCode's own tools may reach outside `/workspace`, and the approvals that decide it. */
+    lateinit var nativeAccess: NativeAccessService
+        private set
+
+    /** Every approval the app raises itself, answered from the chat, the inbox and the notification. */
+    lateinit var appApprovals: AppApprovals
         private set
 
     lateinit var pullRequestStatusRepository: PullRequestStatusRepository
@@ -1046,6 +1060,21 @@ class AndCodeApplication : Application() {
                 scope = applicationScope,
             )
         bridgeRootfs.forEach { rootfs -> applicationScope.launch { RunBridge(rootfs, processSupervisor).run(scheduleBridgeActive) } }
+        // AndCode's own tools reaching paths outside /workspace: the user's rules, else an approval card
+        // in the calling chat, the inbox and a notification. The rules live in the app's own storage,
+        // out of every agent's reach.
+        val guestWorkspace = File(runtimeDirectory, "workspace")
+        nativeAccess =
+            NativeAccessService(
+                rules = FileNativeAccessRules(File(filesDir, NATIVE_ACCESS_RULES_FILE)),
+                activity = RepositoryAgentChatActivity(activityRepository),
+                catalog = RepositoryAgentChatCatalog(catalogRepository),
+                text = AndroidNativeAccessCardText(this),
+                scope = applicationScope,
+            )
+        val guestHostFile: (String) -> File? = { path ->
+            WorkspaceFolders.hostDirectory(null, guestWorkspace, path, DeviceStorage.mounts())
+        }
         // Agents wait for events through the and-code-watch MCP server: the app does the checking (it
         // holds the GitHub token), on the same activity rule while in use and on an idle alarm otherwise.
         agentWatches =
@@ -1072,6 +1101,7 @@ class AndCodeApplication : Application() {
                         markRunning = { activityRepository.markSessionRunning(it) },
                     ),
                 appLocked = { preferences.state.value.biometricLockEnabled },
+                outside = OutsideFiles(nativeAccess, guestHostFile),
             )
         agentWatches.start(scheduleBridgeActive)
         val cloudflared = CloudflaredInstaller(runtimeDirectory, { installer.installedRuntime()?.rootfs }, abi)
@@ -1124,7 +1154,7 @@ class AndCodeApplication : Application() {
                         context = this,
                         adbStateProvider = androidAdbState,
                         adbShellRunner = androidAdbShell,
-                        apkPackageName = { apkGuestPath -> apkArchivePackageName(this, androidControlWorkspace, apkGuestPath) },
+                        apkPackageName = { apkGuestPath -> apkArchivePackageName(this, guestHostFile(apkGuestPath)) },
                         agentDisplayStatus = agentDisplayStatusProvider(agentDisplaySession, preferences.state),
                     ),
                 context = this,
@@ -1141,6 +1171,7 @@ class AndCodeApplication : Application() {
                     isEnabled = { preferences.state.value.androidDeviceControlEnabled },
                     isApkInstallEnabled = { preferences.state.value.androidApkInstallEnabled },
                     executor = androidControlExecutor,
+                    access = nativeAccess,
                 )
             applicationScope.launch { androidControlBridge.run(scheduleBridgeActive) }
         }
@@ -1161,6 +1192,7 @@ class AndCodeApplication : Application() {
         applicationScope.launch {
             AgentChatBridge(File(runtimeDirectory, "workspace"), agentChat::handle, applicationScope).run(scheduleBridgeActive)
         }
+        appApprovals = AppApprovalsGroup(listOf(agentChat, nativeAccess))
         observeForegroundForRuntimeRestart()
         scheduleDeferredInitialization()
     }
@@ -1373,6 +1405,7 @@ class AndCodeApplication : Application() {
     }
 
     private companion object {
+        private const val NATIVE_ACCESS_RULES_FILE = "native-access-rules.json"
         private const val CODEX_KEEPALIVE_STOP_GRACE_MS = 2_000L
         private const val OPENCODE_ON_DEMAND_START_LEASE_TAG = "opencode-on-demand-start"
         private const val HTTP_CACHE_SIZE_BYTES = 10L * 1024L * 1024L

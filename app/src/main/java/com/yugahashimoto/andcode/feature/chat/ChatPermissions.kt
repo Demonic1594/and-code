@@ -46,7 +46,7 @@ internal class ChatPermissions(
         response: PermissionResponse,
         remember: Boolean,
     ) = answerPermission(permissionId) { target, request ->
-        appApprovals?.takeIf { it.owns(request.id) }?.respond(request.id, response)
+        appApprovals?.takeIf { it.owns(request.id) }?.respond(request.id, response, remember)
             ?: target.respondToPermission(request.sessionId, request.id, response, remember)
     }
 

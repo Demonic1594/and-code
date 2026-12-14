@@ -68,7 +68,8 @@ class AgentChatService internal constructor(
     override suspend fun respond(
         permissionId: String,
         response: PermissionResponse,
-    ): Boolean = approvals.respond(permissionId, response)
+        remember: Boolean,
+    ): Boolean = approvals.respond(permissionId, response, remember)
 
     private fun list(args: JSONObject): JSONObject {
         val local = chats.localTargets().map { it.id }.toSet()

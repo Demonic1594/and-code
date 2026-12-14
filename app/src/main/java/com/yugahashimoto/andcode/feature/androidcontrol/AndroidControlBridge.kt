@@ -23,10 +23,14 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.util.pollWhileActive
+import com.yugahashimoto.andcode.feature.access.AccessCheck
+import com.yugahashimoto.andcode.feature.access.NativeAccessGate
+import com.yugahashimoto.andcode.feature.access.NativeTool
 import com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay.AgentDisplayStatus
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionState
 import com.yugahashimoto.andcode.runtime.local.AdbShellRunner
 import com.yugahashimoto.andcode.runtime.local.AgentBridgeRoot
+import com.yugahashimoto.andcode.runtime.local.BridgeChat
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -519,6 +523,8 @@ class AndroidControlBridge(
     private val executor: AndroidControlExecutor,
     /** Separate user-only opt-in: `adb install` shows no confirmation on the device. */
     private val isApkInstallEnabled: () -> Boolean = { false },
+    /** Whether an APK outside `/workspace` may be installed: the user's rules, or an approval card. */
+    private val access: NativeAccessGate = NativeAccessGate.WORKSPACE_ONLY,
     private val pollIntervalMillis: Long = POLL_INTERVAL_MILLIS,
     private val staleAfterMillis: Long = STALE_AFTER_MILLIS,
     private val clock: () -> Long = System::currentTimeMillis,
@@ -596,7 +602,7 @@ class AndroidControlBridge(
         return executeDeviceOp(op, args)
             ?: executeUiOp(op, args)
             ?: executeNotificationOp(op, args)
-            ?: executeAdbOp(op, args, now)
+            ?: executeAdbOp(op, args, now, BridgeChat.of(request))
             ?: adbDevTools.execute(op, args)
             ?: adbPerfTools.execute(op, args)
             ?: adbAppDatabaseTools.execute(op, args)
@@ -732,6 +738,7 @@ class AndroidControlBridge(
         op: String,
         args: JSONObject,
         now: Long,
+        chat: String?,
     ): JSONObject? =
         when (op) {
             "adbLogcat" -> {
@@ -755,14 +762,22 @@ class AndroidControlBridge(
                 check(isApkInstallEnabled()) {
                     "APK install is turned off. The user can turn on \"Allow APK install\" under Android device control in Settings."
                 }
-                val apkPath = requiredString(args, "apkPath")
-                require(isSafeWorkspaceApkPath(apkPath)) {
-                    "apkPath must be a .apk file under /workspace/ without path traversal or shell metacharacters"
+                val apkPath = requiredString(args, "apkPath").trim()
+                require(isSafeApkPath(apkPath)) {
+                    "apkPath must be an absolute path to a .apk file without path traversal, spaces or shell metacharacters"
                 }
-                val hostFile = File(workspaceDir, apkPath.removePrefix("/workspace/")).canonicalFile
-                val workspaceRoot = workspaceDir.canonicalFile
-                require(hostFile.path.startsWith(workspaceRoot.path + File.separator)) {
-                    "apkPath resolves outside /workspace"
+                when (val allowed = access.check(NativeTool.ANDROID_INSTALL_APK, apkPath, chat)) {
+                    AccessCheck.Allowed -> Unit
+                    is AccessCheck.Denied -> throw IllegalArgumentException(allowed.message)
+                    is AccessCheck.Pending -> throw IllegalStateException(allowed.message)
+                }
+                if (apkPath.startsWith("/workspace/")) {
+                    // A link in the workspace must not reach past it without the approval a real path there would need.
+                    val hostFile = File(workspaceDir, apkPath.removePrefix("/workspace/")).canonicalFile
+                    val workspaceRoot = workspaceDir.canonicalFile
+                    require(hostFile.path.startsWith(workspaceRoot.path + File.separator)) {
+                        "apkPath resolves outside /workspace through a link; use the file's own path instead"
+                    }
                 }
                 val output = executor.adbInstallApk(apkPath)
                 ok("installed" to apkPath, "output" to output)
@@ -933,9 +948,10 @@ class AndroidControlBridge(
             "Android device control MCP is turned off. Enable \"Let the agent control this Android device\" in AndCode Settings first."
 
         private val LOGCAT_FILTER_PATTERN = Regex("[A-Za-z0-9_.*][A-Za-z0-9_.:*-]{0,127}")
-        private val SAFE_APK_PATH_PATTERN = Regex("/workspace/[A-Za-z0-9_./-]+\\.apk")
+        private val SAFE_APK_PATH_PATTERN = Regex("/[A-Za-z0-9_./-]+\\.apk")
 
-        fun isSafeWorkspaceApkPath(path: String): Boolean = SAFE_APK_PATH_PATTERN.matches(path) && !path.contains("..")
+        /** An absolute `.apk` path made only of characters safe inside the single quotes of the adb command. */
+        fun isSafeApkPath(path: String): Boolean = SAFE_APK_PATH_PATTERN.matches(path) && !path.contains("..")
     }
 }
 
@@ -999,14 +1015,12 @@ internal fun isInstalledSince(
     return updated.atZone(zone).toInstant().toEpochMilli() >= startedAtMillis - INSTALL_TIME_SLACK_MILLIS
 }
 
-/** Package name of the APK at a `/workspace` guest path, read on the host side of [workspaceDir]. */
+/** Package name of the APK at [hostFile], the phone's side of its guest path; null when there is none. */
 fun apkArchivePackageName(
     context: Context,
-    workspaceDir: File,
-    apkGuestPath: String,
+    hostFile: File?,
 ): String? {
-    val hostFile = File(workspaceDir, apkGuestPath.removePrefix("/workspace/"))
-    if (!hostFile.isFile) return null
+    if (hostFile == null || !hostFile.isFile) return null
     return context.packageManager.getPackageArchiveInfo(hostFile.path, 0)?.packageName
 }
 

@@ -443,6 +443,11 @@ data class PermissionRequest(
      * allow every tool from it; null for any other tool.
      */
     val mcpServer: String? = null,
+    /**
+     * Whether the card offers "Deny always", answered as a rejection with `remember` set: only
+     * approvals that can save a Deny rule for it (AndCode's own tools reaching outside `/workspace`).
+     */
+    val canDenyAlways: Boolean = false,
 )
 
 @Serializable

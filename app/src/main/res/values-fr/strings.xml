@@ -2418,4 +2418,20 @@
     <string name="codex_hooks_modified">Modifié</string>
     <string name="codex_hooks_managed">Géré</string>
     <string name="error_question_failed">La question a échoué</string>
+    <string name="deny_always">Toujours refuser</string>
+    <string name="native_access_tool_install_apk">Installer un fichier APK</string>
+    <string name="native_access_tool_watch_file">Surveiller les modifications apportées à un fichier</string>
+    <string name="native_access_tool_any">Tout outil AndCode</string>
+    <string name="native_access_card_always_scope">Les options « Toujours autoriser » et « Toujours refuser » s\'appliquent à : %1$s</string>
+    <string name="native_access_title">Accès aux outils natifs</string>
+    <string name="native_access_caption">Ces règles déterminent les chemins d\'accès situés en dehors du répertoire /workspace auxquels les outils propres à AndCode (installation d\'APK, surveillance de fichiers) peuvent accéder. Lorsqu\'aucune règle ne s\'applique à un chemin d\'accès, le chat vous demande votre avis. Une règle « Refuser » prévaut sur une règle « Autoriser ». Les dossiers propres à AndCode ne sont jamais accessibles.</string>
+    <string name="native_access_denied">Refusé</string>
+    <string name="native_access_allowed">Autorisé</string>
+    <string name="native_access_empty">Il n\'y a pas encore de règles. Répondez à une demande d\'autorisation en sélectionnant « Toujours autoriser » ou « Toujours refuser », ou ajoutez-en une ci-dessus.</string>
+    <string name="native_access_pattern_label">Chemin ou motif</string>
+    <string name="native_access_pattern_hint">* correspond à un niveau de dossier, ** à n\'importe quelle profondeur</string>
+    <string name="native_access_pattern_invalid">Utilisez un chemin d\'accès absolu sans « .. »</string>
+    <string name="native_access_add_allow">Autoriser</string>
+    <string name="native_access_add_deny">Refuser</string>
+    <string name="native_access_remove">Supprimer la règle pour %1$s</string>
 </resources>
