@@ -2456,7 +2456,7 @@ def _capture(page: "_PageSession", target: Path) -> None:
         sock.settimeout(SCREENSHOT_TIMEOUT)
     try:
         result = page.call("Page.captureScreenshot", format="png")
-    except (socket.timeout, TimeoutError) as late:
+    except TimeoutError as late:  # socket.timeout is TimeoutError since Python 3.10
         raise NoFrame(NO_FRAME.format(timeout=SCREENSHOT_TIMEOUT)) from late
     finally:
         if sock is not None:

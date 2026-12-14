@@ -358,9 +358,9 @@ def _untracked_lines(top, path, limit_bytes):
     except OSError:
         return None, 0, 0
     lines = _lines(text)
-    head = "@@ new file, %d line(s) @@" % len(lines)
+    head = f"@@ new file, {len(lines)} line(s) @@"
     if total > len(lines):
-        head = "@@ new file, its first %d of %d line(s) @@" % (len(lines), total)
+        head = f"@@ new file, its first {len(lines)} of {total} line(s) @@"
     return [head] + ["+" + line for line in lines], size, total
 
 

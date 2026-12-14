@@ -232,7 +232,7 @@ class RunBridge(
             ended: SupervisedProcess? = null,
         ): String {
             if (ended == null) return "No running process named \"$name\". ${listHint()} to see the processes."
-            val how = ended.status.name.lowercase() + (ended.exitCode?.let { " with exit code $it" } ?: "")
+            val how = ended.status.name.lowercase() + ended.exitCode?.let { " with exit code $it" }.orEmpty()
             return "\"$name\" is not running: it already $how, so there is nothing to stop. It stays listed with its log " +
                 "until it is started again; ${restart(name)} starts it with the same settings."
         }
