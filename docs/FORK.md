@@ -16,6 +16,7 @@ package ID.
 | Runtime port offset | `app/build.gradle.kts` (`LOCAL_RUNTIME_PORT_OFFSET`, `1` in `buildTypes.debug`, and in `release` with `-Pandcode.lhRelease=true`) | Loopback is shared by every app on the device, so two installs both serving OpenCode on `127.0.0.1:4097` collide: the one that starts second reaches the other's server, which rejects its password, and providers and replies never load. The fork's build installs its runtime on `4098` instead. |
 | Emulator check reads the package | `scripts/ci/emulator_check.sh` (`PACKAGE` read from the APK with `aapt2`) | Upstream's script named `com.yugahashimoto.andcode`, which a build under the fork's package ID is not. It falls back to that ID when the APK cannot be read, so the change is harmless upstream. |
 | Placeholder Firebase config | `app/src/debug/google-services.json` | The google-services Gradle plugin needs a client entry for the exact package name. This file carries a placeholder project with no real keys, so debug builds compile and never report to the upstream Firebase project. |
+| Upstream publishing skipped | `.github/workflows/release.yml` and `fdroid-repository.yml` (`github.repository != 'Demonic1594/and-code'` in each job's `if:`) | Both publish `com.yugahashimoto.andcode`: upstream's signed release and its F-Droid repository. On 2026-12-13 an upstream sync that bumped `.release-version` made `release.yml` publish such a release here. The fork releases only through `fork-release.yml`. |
 | Large heap | `android:largeHeap="true"` in `AndroidManifest.xml` | Upstream adopted this in v1.2.26, so the fork no longer carries its own copy. Listed here so nobody re-adds a duplicate. |
 | Support prompt names this fork | `core/ProjectLinks.kt`, `feature/support/GitHubStarSupport.kt`, the `_fork` keys in `data/connection/SecureSettingsRepository.kt` | The **Support AndCode?** prompt of a fresh install, its star count and its check whether you already starred, and the support sheet's repository, issues and license links all lead to `Demonic1594/and-code` instead of upstream. The GitHub API paths are derived from `ProjectLinks.GITHUB_REPOSITORY`, so they cannot name another repository than the links do. The star count, the starred state and the thank-you are kept under keys with a `_fork` suffix: what an earlier build stored about upstream's repository is left there and never shown as this one's. When and whether the prompt appears is unchanged, and the legal pages still credit upstream. |
 
@@ -114,7 +115,8 @@ write the fork's own notes into that version code's `fastlane/metadata/android/*
 in place of upstream's: list the fork's changes since its last release and name the upstream
 release included. Check those files after every sync, not only when they conflict. After
 the merge, also check that the fork's build pieces above are
-still present and that `AndroidManifest.xml` declares `largeHeap` exactly once.
+still present (the two publishing workflows' `if:` guards among them) and that `AndroidManifest.xml`
+declares `largeHeap` exactly once.
 
 The fork maintains only `README.md` and `README.ja.md`. The other translations come from upstream
 and follow it, so the "update every translation" rule in [`docs/TRANSLATION.md`](TRANSLATION.md)
