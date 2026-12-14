@@ -529,6 +529,44 @@ class ChatViewModelTest {
         }
 
     @Test
+    fun `with steer, a prompt sent mid-turn joins the running turn without interrupting it`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(supportsSteering = true, abortsBeforeInterrupt = true))
+            val viewModel = ChatViewModel(backend)
+            viewModel.setSendBehavior("steer")
+            advanceUntilIdle()
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("also check the tests")
+            advanceUntilIdle()
+            assertEquals(listOf("prompt:first", "prompt:also check the tests"), backend.calls)
+            // The steer keeps the session's model and agent: it names neither.
+            assertNull(backend.sentPrompts.last().second.modelId)
+            assertTrue(viewModel.uiState.value.isRunning)
+            assertEquals(2, viewModel.uiState.value.messages.count { it.isUser })
+        }
+
+    @Test
+    fun `with steer on a runtime that cannot steer, a prompt waits for the turn`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(abortsBeforeInterrupt = true))
+            val viewModel = ChatViewModel(backend)
+            viewModel.setSendBehavior("steer")
+            advanceUntilIdle()
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("second")
+            advanceUntilIdle()
+            assertEquals(listOf("prompt:first"), backend.calls)
+
+            backend.events.tryEmit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+            assertEquals(listOf("prompt:first", "prompt:second"), backend.calls)
+        }
+
+    @Test
     fun `video attachment is blocked instead of failing the session`() =
         runTest(dispatcher) {
             val backend = FakeBackend()

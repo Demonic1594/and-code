@@ -104,6 +104,8 @@ class ClaudeCodeTarget(
                 fileEditing = true,
                 contextBreakdown = true,
                 sideQuestions = true,
+                // A message written mid-turn joins the running turn; see ClaudeCodeRuntime.steer.
+                supportsSteering = true,
             )
         }
 
@@ -508,6 +510,19 @@ class ClaudeCodeTarget(
     }
 
     override suspend fun listAgents() = listOf(OpenCodeAgent("claude", "Claude Code", "primary", true))
+
+    override fun prepareSteer(
+        sessionId: String,
+        request: PromptRequest,
+    ): (suspend () -> Unit)? {
+        if (!runtime.canSteer(sessionId)) return null
+        val model = synchronized(recordsLock) { records[sessionId]?.model }
+        return {
+            val joined = withContext(Dispatchers.IO) { runtime.steer(sessionId, request.text, request.attachments, model) }
+            // The turn ended between the check and the write: the prompt goes out as a turn of its own.
+            if (!joined) sendMessage(sessionId, request)
+        }
+    }
 
     override suspend fun sendMessage(
         sessionId: String,

@@ -150,6 +150,8 @@ internal fun ChatComposer(
      * (Antigravity), so the composer offers send-while-running the way the "queue" setting does.
      */
     forcesQueue: Boolean = false,
+    /** Whether the runtime can take a prompt into a running turn; see [runningSendAction]. */
+    supportsSteering: Boolean = false,
     enterToSend: Boolean,
     contextTokensUsed: Long,
     contextLimit: Long,
@@ -542,17 +544,29 @@ internal fun ChatComposer(
                             runningSendAction(
                                 sendBehavior = sendBehavior,
                                 forcesQueue = forcesQueue,
+                                supportsSteering = supportsSteering,
                                 sideQuestion = sideQuestions && ChatSideQuestions.questionIn(input) != null,
                             )
                         if (runningSend != RunningSendAction.NONE) {
-                            if (runningSend == RunningSendAction.QUEUE) {
+                            if (runningSend == RunningSendAction.QUEUE || runningSend == RunningSendAction.STEER) {
+                                val steering = runningSend == RunningSendAction.STEER
                                 Surface(
                                     shape = AppShapes.pill,
-                                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    color =
+                                        if (steering) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.tertiaryContainer
+                                        },
+                                    contentColor =
+                                        if (steering) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        },
                                 ) {
                                     Text(
-                                        text = stringResource(R.string.status_queued),
+                                        text = stringResource(if (steering) R.string.send_behavior_steer else R.string.status_queued),
                                         modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xs),
                                         style = MaterialTheme.typography.labelSmall,
                                     )
@@ -766,21 +780,29 @@ internal enum class RunningSendAction {
 
     /** Send, unmarked: a side question is answered beside the turn, which carries on untouched. */
     SIDE_QUESTION,
+
+    /** Send, marked Steer: the prompt joins the running turn, which carries on with it. */
+    STEER,
 }
 
 /**
  * The send action mid-turn. A queueing runtime (the "queue" setting, or Antigravity, which always
  * queues, [forcesQueue]) keeps it: the prompt waits behind the running turn instead of interrupting
- * it, so a long turn can still be added to. A side question ([sideQuestion]: the draft is `/btw`
+ * it, so a long turn can still be added to. With "steer" on a runtime that can take a prompt into
+ * a running turn ([supportsSteering]), the prompt joins the turn instead. A side question ([sideQuestion]: the draft is `/btw`
  * where `/btw` asks one) keeps it whatever the setting, since it neither interrupts nor queues.
  */
 internal fun runningSendAction(
     sendBehavior: String,
     forcesQueue: Boolean,
     sideQuestion: Boolean,
+    supportsSteering: Boolean = false,
 ): RunningSendAction =
     when {
         sideQuestion -> RunningSendAction.SIDE_QUESTION
-        sendBehavior == "queue" || forcesQueue -> RunningSendAction.QUEUE
+        forcesQueue -> RunningSendAction.QUEUE
+        sendBehavior == "steer" && supportsSteering -> RunningSendAction.STEER
+        // "steer" where the runtime cannot steer waits for the turn, as "queue" does.
+        sendBehavior == "queue" || sendBehavior == "steer" -> RunningSendAction.QUEUE
         else -> RunningSendAction.NONE
     }

@@ -506,6 +506,35 @@ class ClaudeCodeRuntime(
             events.tryEmit(OpenCodeEvent.SessionIdle(sessionId))
         }
 
+    /** Whether [sessionId] has a turn running that [steer] can join. */
+    fun canSteer(sessionId: String): Boolean =
+        synchronized(this) {
+            sessions[sessionId]?.let { it.process.isAlive && !it.parser.turnFinished } == true
+        }
+
+    /**
+     * Adds [prompt] to the turn [sessionId] is running, without stopping it. A user message written
+     * to the CLI's stream-json input mid-turn reaches Claude as soon as the tool calls it is running
+     * finish, in the same turn, and is answered with the rest of the turn; if the turn ends first,
+     * the CLI starts a new one for it. So unlike [send], no new turn begins here. False when no turn
+     * is running (the caller then sends or holds the prompt as usual).
+     */
+    @Synchronized
+    fun steer(
+        sessionId: String,
+        prompt: String,
+        attachments: List<PromptAttachment>,
+        model: String?,
+    ): Boolean {
+        val session = sessions[sessionId]?.takeIf { it.process.isAlive && !it.parser.turnFinished } ?: return false
+        recordUserMessage(sessionId, prompt, attachments, model)
+        session.process.outputStream.apply {
+            write((json.encodeToString(JsonObject.serializer(), userMessage(prompt, attachments)) + "\n").toByteArray())
+            flush()
+        }
+        return true
+    }
+
     /**
      * Stops the running turn of [sessionId] while keeping its CLI process alive.
      *

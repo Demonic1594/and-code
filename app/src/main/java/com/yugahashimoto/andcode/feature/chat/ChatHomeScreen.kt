@@ -206,6 +206,7 @@ fun ChatHomeScreen(
      * does rather than hiding the send action behind the stop button.
      */
     forcesQueue: Boolean = false,
+    supportsSteering: Boolean = false,
     enterToSend: Boolean = false,
     /** Whether reasoning/thinking cards should start expanded when the activity sheet opens. */
     autoExpandReasoning: Boolean = false,
@@ -1329,6 +1330,7 @@ fun ChatHomeScreen(
                         onToggleAutoAccept = onToggleAutoAccept,
                         sendBehavior = sendBehavior,
                         forcesQueue = forcesQueue,
+                        supportsSteering = supportsSteering,
                         enterToSend = enterToSend,
                         contextTokensUsed = state.contextTokensUsed,
                         contextLimit = contextLimit,
