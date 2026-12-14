@@ -36,8 +36,6 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 import uuid
 from pathlib import Path
 
@@ -160,25 +158,37 @@ def accepting_host(port):
     return None
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Leaves a 3xx as the answer: where it leads is not this device's server."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 # Direct, never through a proxy the agent's environment may set, and never past a redirect: the server
-# is on this device, and a request of ours should not leave it.
-_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+# is on this device, and a request of ours should not leave it. urllib (with http.client and ssl) costs
+# about 7 MB and 10 ms to import, and most chats only use run_shell, so it loads on the first HTTP check.
+_DIRECT = None
+
+
+def _direct_opener():
+    global _DIRECT
+    if _DIRECT is None:
+        import urllib.request
+
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            """Leaves a 3xx as the answer: where it leads is not this device's server."""
+
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        _DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    return _DIRECT
 
 
 def http_status(host, port, path):
     """The HTTP status a GET of `path` gets, or None when nothing answers."""
+    import urllib.error
+    import urllib.request
+
     netloc = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
     if not path.startswith("/"):
         path = "/" + path
     try:
-        with _DIRECT.open(urllib.request.Request(f"http://{netloc}{path}", method="GET"), timeout=3) as response:
+        with _direct_opener().open(urllib.request.Request(f"http://{netloc}{path}", method="GET"), timeout=3) as response:
             return response.status
     except urllib.error.HTTPError as error:
         return error.code
