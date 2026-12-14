@@ -1600,6 +1600,11 @@
     <string name="chat_menu_copy_markdown">复制为 Markdown</string>
     <string name="chat_menu_give_to_agent">让智能体阅读此聊天</string>
     <string name="chat_transcript_attached">聊天记录已附加到你的下一条消息中，供智能体阅读。</string>
+    <string name="transcript_messages">消息：%1$d</string>
+    <string name="transcript_tool_calls">工具调用：%1$d</string>
+    <string name="transcript_subagent">子代理</string>
+    <string name="transcript_more_characters">……还有 %1$d 个字符</string>
+    <string name="transcript_start_left_out">……此聊天的开头已省略：完整内容太长，无法发送。</string>
     <string name="chat_usage_title">此聊天的用量</string>
     <string name="chat_usage_tokens">输入 %1$s · 输出 %2$s</string>
     <string name="transcript_user">你</string>

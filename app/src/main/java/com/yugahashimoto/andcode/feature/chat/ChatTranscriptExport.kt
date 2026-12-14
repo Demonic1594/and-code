@@ -19,6 +19,14 @@ internal data class TranscriptLabels(
     val input: String = "Input",
     val output: String = "Output",
     val reasoning: String = "Reasoning",
+    /** Format strings, each with the number or numbers they name. */
+    val messages: String = "Messages: %1\$d",
+    val toolCalls: String = "Tool calls: %1\$d",
+    val tokens: String = "%1\$s in · %2\$s out",
+    val moreCharacters: String = "… %1\$d more characters",
+    val outputCut: String = "…output truncated",
+    val subagent: String = "subagent",
+    val statuses: Map<ToolStatus, String> = emptyMap(),
 )
 
 /**
@@ -42,7 +50,7 @@ internal fun chatTranscriptMarkdown(
     buildString {
         append("# ").append(title.ifBlank { "AndCode chat" }).append("\n\n")
         append("_").append(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(exportedAt)).append("_")
-        summaryLine(messages)?.let { append(" · ").append(it) }
+        summaryLine(messages, labels)?.let { append(" · ").append(it) }
         append("\n")
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         messages.forEach { message ->
@@ -60,15 +68,18 @@ internal fun chatTranscriptMarkdown(
     }.trimEnd() + "\n"
 
 /** Messages, tool calls, tokens and cost, for the line under the title; null for an empty chat. */
-private fun summaryLine(messages: List<ChatMessage>): String? {
+private fun summaryLine(
+    messages: List<ChatMessage>,
+    labels: TranscriptLabels,
+): String? {
     if (messages.isEmpty()) return null
     val tools = messages.sumOf { message -> message.parts.count { it is ChatPart.Tool } }
     val tokens = messages.mapNotNull { it.tokens }
     val cost = messages.mapNotNull { it.costUsd }.sum()
     return buildList {
-        add("${messages.size} messages")
-        if (tools > 0) add("$tools tool calls")
-        if (tokens.isNotEmpty()) add("${tokens.sumOf { it.input }} in / ${tokens.sumOf { it.output }} out tokens")
+        add(labels.messages.format(messages.size))
+        if (tools > 0) add(labels.toolCalls.format(tools))
+        if (tokens.isNotEmpty()) add(labels.tokens.format(tokens.sumOf { it.input }.toString(), tokens.sumOf { it.output }.toString()))
         if (cost > 0) add("$" + String.format(Locale.US, "%.4f", cost))
     }.joinToString(" · ")
 }
@@ -82,7 +93,8 @@ private fun StringBuilder.appendPart(
         is ChatPart.Reasoning ->
             if (part.text.isNotBlank()) {
                 append("<details><summary>").append(labels.reasoning).append("</summary>\n\n")
-                append(part.text.trim()).append("\n\n</details>\n\n")
+                // A closing tag in the text would end the block early and spill the rest of it out.
+                append(part.text.trim().replace("</details>", "&lt;/details>")).append("\n\n</details>\n\n")
             }
         is ChatPart.Tool -> appendTool(part, labels)
         is ChatPart.Patch ->
@@ -101,11 +113,12 @@ private fun StringBuilder.appendTool(
 ) {
     append("**").append(labels.tool).append(": `").append(part.name).append("`**")
     part.title?.takeIf { it.isNotBlank() }?.let { append(" - ").append(it.lineSequence().first()) }
-    append(" _(").append(part.status.name.lowercase(Locale.ROOT)).append(")_")
-    part.subagent?.let { append(" · subagent") }
+    (labels.statuses[part.status] ?: part.status.name.lowercase(Locale.ROOT).takeIf { part.status != ToolStatus.UNKNOWN })
+        ?.let { append(" _(").append(it).append(")_") }
+    part.subagent?.let { append(" · ").append(labels.subagent) }
     append("\n\n")
     part.input?.takeIf { it.isNotBlank() }?.let { input ->
-        append(labels.input).append(":\n\n").append(fenced(clipped(input, false))).append("\n\n")
+        append(labels.input).append(":\n\n").append(fenced(clipped(input, false, labels))).append("\n\n")
     }
     part.filePaths.takeIf { it.isNotEmpty() }?.let { paths ->
         paths.forEach { append("- `").append(it).append("`\n") }
@@ -113,7 +126,7 @@ private fun StringBuilder.appendTool(
     }
     part.output?.takeIf { it.isNotBlank() }?.let { output ->
         append("<details><summary>").append(labels.output).append("</summary>\n\n")
-        append(fenced(clipped(output, part.outputTruncated))).append("\n\n</details>\n\n")
+        append(fenced(clipped(output, part.outputTruncated, labels))).append("\n\n</details>\n\n")
     }
     part.error?.takeIf { it.isNotBlank() }?.let {
         append("> **").append(labels.error).append(":** ").append(it.trim().lineSequence().first()).append("\n\n")
@@ -124,14 +137,38 @@ private fun StringBuilder.appendTool(
 private fun clipped(
     text: String,
     alreadyCut: Boolean,
+    labels: TranscriptLabels,
 ): String {
     val trimmed = text.trimEnd()
     return when {
         trimmed.length > MAX_TRANSCRIPT_TOOL_CHARS ->
-            trimmed.take(MAX_TRANSCRIPT_TOOL_CHARS) + "\n… ${trimmed.length - MAX_TRANSCRIPT_TOOL_CHARS} more characters"
-        alreadyCut -> "$trimmed\n… (cut by the runtime)"
+            trimmed.take(MAX_TRANSCRIPT_TOOL_CHARS) + "\n" + labels.moreCharacters.format(trimmed.length - MAX_TRANSCRIPT_TOOL_CHARS)
+        alreadyCut -> "$trimmed\n${labels.outputCut}"
         else -> trimmed
     }
+}
+
+/**
+ * The most of a transcript sent inline to an agent on another machine, which gets it as text in
+ * the prompt rather than as a file it can page through: about 100k tokens.
+ */
+internal const val MAX_INLINE_TRANSCRIPT_CHARS = 400_000
+
+/**
+ * [markdown] within [MAX_INLINE_TRANSCRIPT_CHARS]: its title line and its latest part, cut at a turn,
+ * with [notice] where the start was left out. The latest turns are what a question about the chat
+ * is most often about.
+ */
+internal fun inlineTranscript(
+    markdown: String,
+    notice: String,
+): String {
+    if (markdown.length <= MAX_INLINE_TRANSCRIPT_CHARS) return markdown
+    val head = markdown.substringBefore("\n## ").trimEnd()
+    val budget = MAX_INLINE_TRANSCRIPT_CHARS - head.length - notice.length - "\n\n__\n\n".length
+    val tail = markdown.takeLast(budget.coerceAtLeast(0))
+    val fromTurn = tail.indexOf("\n## ").takeIf { it >= 0 }?.let { tail.substring(it + 1) } ?: tail
+    return "$head\n\n_${notice}_\n\n$fromTurn"
 }
 
 /** [text] in a code fence longer than any run of backticks inside it, so it cannot end the fence early. */
@@ -216,4 +253,17 @@ internal fun transcriptLabels(context: Context): TranscriptLabels =
         input = context.getString(R.string.tool_input_label),
         output = context.getString(R.string.tool_output_label),
         reasoning = context.getString(R.string.reasoning_card_title),
+        messages = context.getString(R.string.transcript_messages),
+        toolCalls = context.getString(R.string.transcript_tool_calls),
+        tokens = context.getString(R.string.chat_usage_tokens),
+        moreCharacters = context.getString(R.string.transcript_more_characters),
+        outputCut = context.getString(R.string.tool_output_truncated),
+        subagent = context.getString(R.string.transcript_subagent),
+        statuses =
+            mapOf(
+                ToolStatus.PENDING to context.getString(R.string.tool_status_pending),
+                ToolStatus.RUNNING to context.getString(R.string.tool_status_running),
+                ToolStatus.COMPLETED to context.getString(R.string.tool_status_completed),
+                ToolStatus.ERROR to context.getString(R.string.tool_status_error),
+            ),
     )

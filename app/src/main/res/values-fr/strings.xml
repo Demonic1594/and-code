@@ -1639,6 +1639,11 @@
     <string name="chat_menu_copy_markdown">Copier en Markdown</string>
     <string name="chat_menu_give_to_agent">Laisser l’agent lire cette conversation</string>
     <string name="chat_transcript_attached">La transcription de la conversation est jointe à votre prochain message, pour que l’agent puisse la lire.</string>
+    <string name="transcript_messages">Messages : %1$d</string>
+    <string name="transcript_tool_calls">Appels d’outils : %1$d</string>
+    <string name="transcript_subagent">sous-agent</string>
+    <string name="transcript_more_characters">… %1$d caractères de plus</string>
+    <string name="transcript_start_left_out">… Le début de cette conversation est omis : elle est trop longue pour être envoyée en entier.</string>
     <string name="chat_usage_title">Consommation de cette discussion</string>
     <string name="chat_usage_tokens">%1$s en entrée · %2$s en sortie</string>
     <string name="transcript_user">Vous</string>

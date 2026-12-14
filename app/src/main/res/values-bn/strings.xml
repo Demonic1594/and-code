@@ -1810,6 +1810,11 @@
     <string name="chat_menu_copy_markdown">Markdown হিসেবে কপি করুন</string>
     <string name="chat_menu_give_to_agent">এজেন্টকে এই চ্যাটটি পড়তে দিন</string>
     <string name="chat_transcript_attached">চ্যাটের ট্রান্সক্রিপ্ট আপনার পরবর্তী বার্তার সাথে সংযুক্ত করা হয়েছে, এজেন্ট পড়ার জন্য।</string>
+    <string name="transcript_messages">বার্তা: %1$d</string>
+    <string name="transcript_tool_calls">টুল কল: %1$d</string>
+    <string name="transcript_subagent">সাবএজেন্ট</string>
+    <string name="transcript_more_characters">… আরও %1$d অক্ষর</string>
+    <string name="transcript_start_left_out">… এই চ্যাটের শুরুটা বাদ দেওয়া হয়েছে: পুরোটা পাঠাতে অনেক দীর্ঘ।</string>
     <string name="transcript_user">আপনি</string>
     <string name="transcript_assistant">সহকারী</string>
     <string name="transcript_tool">টুল</string>

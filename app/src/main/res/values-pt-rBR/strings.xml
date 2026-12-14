@@ -1639,6 +1639,11 @@
     <string name="chat_menu_copy_markdown">Copiar como Markdown</string>
     <string name="chat_menu_give_to_agent">Deixar o agente ler este chat</string>
     <string name="chat_transcript_attached">A transcrição do chat é anexada à sua próxima mensagem, para que o agente possa lê-la.</string>
+    <string name="transcript_messages">Mensagens: %1$d</string>
+    <string name="transcript_tool_calls">Chamadas de ferramentas: %1$d</string>
+    <string name="transcript_subagent">subagente</string>
+    <string name="transcript_more_characters">… mais %1$d caracteres</string>
+    <string name="transcript_start_left_out">… O início deste chat foi omitido: ele é longo demais para ser enviado inteiro.</string>
     <string name="chat_usage_title">Uso neste chat</string>
     <string name="chat_usage_tokens">%1$s de entrada · %2$s de saída</string>
     <string name="transcript_user">Você</string>

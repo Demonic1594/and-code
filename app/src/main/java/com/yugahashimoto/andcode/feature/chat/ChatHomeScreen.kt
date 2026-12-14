@@ -161,7 +161,8 @@ fun ChatHomeScreen(
     onToggleWorktree: (Boolean) -> Unit = {},
     attachments: List<PromptAttachment> = emptyList(),
     onAttach: () -> Unit = {},
-    onAttachFile: (android.net.Uri) -> Unit = {},
+    /** Attaches the transcript of the chat titled so, made of these messages, for the agent to read. */
+    onGiveTranscript: (title: String, messages: List<ChatMessage>) -> Unit = { _, _ -> },
     onRemoveAttachment: (Int) -> Unit = {},
     favoriteModelKeys: Set<String> = emptySet(),
     recentModelKeys: List<String> = emptyList(),
@@ -867,10 +868,10 @@ fun ChatHomeScreen(
                                     onGiveToAgent =
                                         {
                                             showChatMenu = false
-                                            val title = state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) }
-                                            val markdown = chatTranscriptMarkdown(title, shownMessages, transcriptLabels(context))
-                                            onAttachFile(writeChatTranscript(context, title, markdown))
-                                            Toast.makeText(context, R.string.chat_transcript_attached, Toast.LENGTH_SHORT).show()
+                                            onGiveTranscript(
+                                                state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) },
+                                                shownMessages,
+                                            )
                                         }.takeIf { shownMessages.isNotEmpty() && !state.isReadOnly },
                                 )
                             }

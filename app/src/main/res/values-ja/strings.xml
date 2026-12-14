@@ -1639,6 +1639,11 @@
     <string name="chat_menu_copy_markdown">Markdownとしてコピー</string>
     <string name="chat_menu_give_to_agent">このチャットをエージェントに読ませる</string>
     <string name="chat_transcript_attached">チャットの記録を次のメッセージに添付しました。エージェントが読めます。</string>
+    <string name="transcript_messages">メッセージ数: %1$d</string>
+    <string name="transcript_tool_calls">ツール呼び出し: %1$d</string>
+    <string name="transcript_subagent">サブエージェント</string>
+    <string name="transcript_more_characters">… 残り %1$d 文字</string>
+    <string name="transcript_start_left_out">… このチャットの冒頭は省略しています。全文は長すぎて送れません。</string>
     <string name="chat_usage_title">このチャットの使用量</string>
     <string name="chat_usage_tokens">入力 %1$s · 出力 %2$s</string>
     <string name="transcript_user">あなた</string>

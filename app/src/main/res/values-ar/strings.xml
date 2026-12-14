@@ -1696,6 +1696,11 @@
     <string name="chat_menu_copy_markdown">نسخ بتنسيق Markdown</string>
     <string name="chat_menu_give_to_agent">دع الوكيل يقرأ هذه المحادثة</string>
     <string name="chat_transcript_attached">أُرفق نص المحادثة برسالتك التالية ليقرأه الوكيل.</string>
+    <string name="transcript_messages">الرسائل: %1$d</string>
+    <string name="transcript_tool_calls">استدعاءات الأدوات: %1$d</string>
+    <string name="transcript_subagent">وكيل فرعي</string>
+    <string name="transcript_more_characters">… %1$d حرفًا إضافيًا</string>
+    <string name="transcript_start_left_out">… حُذفت بداية هذه المحادثة: المحادثة كاملةً أطول من أن تُرسل.</string>
     <string name="chat_usage_title">الاستهلاك في هذه المحادثة</string>
     <string name="chat_usage_tokens">%1$s دخل · %2$s خرج</string>
     <string name="transcript_user">أنت</string>
