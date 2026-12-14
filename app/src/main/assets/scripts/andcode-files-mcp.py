@@ -294,19 +294,53 @@ def _is_result_line(line):
     return re.match(r"\s+\d+:", line) is not None
 
 
-def _is_binary(path):
+_OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
+
+
+def _read_bytes(path, limit, sniff=None):
+    """The bytes of [path] with one open, one fstat and plain reads, or None when it is over [limit] bytes or
+    can't be read. Python's open() adds an fstat, an lseek and an ioctl per file. Under PRoot each system
+    call stops the process for the tracer, and the per-file calls were most of a symbol search there. With
+    [sniff], only that many bytes are read."""
     try:
-        with open(path, "rb") as handle:
-            return b"\0" in handle.read(BINARY_SNIFF_BYTES)
+        fd = os.open(path, _OPEN_FLAGS)
     except OSError:
-        return True
+        return None
+    try:
+        size = os.fstat(fd).st_size
+        if size > limit:
+            return None
+        want = min(size, sniff) if sniff else size
+        chunks = []
+        # One more byte than fstat said, so a file that grew is still read to its end.
+        left = want + (0 if sniff else 1)
+        while left > 0:
+            chunk = os.read(fd, left)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            left -= len(chunk)
+        return b"".join(chunks)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _is_binary(path):
+    head = _read_bytes(path, float("inf"), sniff=BINARY_SNIFF_BYTES)
+    return head is None or b"\0" in head
 
 
 def _read_text(path):
-    if os.path.getsize(path) > MAX_PARSE_BYTES or _is_binary(path):
+    """The file as text, like open(encoding="utf-8", errors="replace").read(), or None when it is too big or binary."""
+    if os.path.getsize(path) > MAX_PARSE_BYTES:
         return None
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        return handle.read()
+    data = _read_bytes(path, MAX_PARSE_BYTES)
+    if data is None or b"\0" in data[:BINARY_SNIFF_BYTES]:
+        return None
+    text = data.decode("utf-8", errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
 
 
 def _git_root(path):
@@ -687,9 +721,8 @@ def tool_find_symbol(args):
     # files_impact, files_callees and files_rename_symbol.
     parts = [part for part in re.split(r"\.|::", name) if part]
     member, qualifier = parts[-1], parts[:-1]
-    files = [f for f in list_files(root) if f.suffix.lower() in SOURCE_EXTENSIONS]
     # Only parse files that mention the name at all: on a large project this is most of the speed-up.
-    candidates = [f for f in files if _mentions(f, member, exact)]
+    candidates = files_mentioning(root, [member], exact)[member]
     cache = {}
     hits = []
     for key, symbols in symbols_for(candidates).items():
@@ -713,14 +746,68 @@ def tool_find_symbol(args):
     return "\n".join(out)
 
 
+def _in_git_tree(root):
+    """Whether [root] is inside a git work tree, found by looking for .git upward (no git process)."""
+    for folder in (root, *root.parents):
+        if (folder / ".git").exists():
+            return True
+    return False
+
+
+def _rg_candidates(root, needles, case_sensitive):
+    """The files under [root] ripgrep finds holding any of [needles], or None when it can't say. Under
+    PRoot one ripgrep, which reads files on several threads, took 250 ms on this app's repository where
+    listing the files and reading each in Python took 590 ms."""
+    rg = _rg()
+    if rg is None or not root.is_dir():
+        return None
+    cmd = [rg, "--files-with-matches", "--fixed-strings", "--null", "--no-messages", "--max-filesize", str(MAX_PARSE_BYTES)]
+    if _in_git_tree(root):
+        # As list_files: tracked and untracked files git does not ignore, hidden ones included.
+        cmd += ["--hidden", "--glob", "!.git"]
+    else:
+        # As list_files' own walk: no hidden files or folders, none of SKIP_DIRS.
+        cmd += [arg for folder in sorted(SKIP_DIRS) for arg in ("--glob", f"!{folder}/")]
+    if not case_sensitive:
+        cmd.append("--ignore-case")
+    for needle in needles:
+        cmd += ["-e", needle]
+    result = _run(cmd + ["--", "."], cwd=str(root))
+    if result is None or result[0] not in (0, 1):
+        return None
+    return sorted(root / name for name in result[1].split("\0") if name)
+
+
+def files_mentioning(root, needles, case_sensitive=True):
+    """{needle: [source files under [root] that hold it]}, each file read once whatever the number of
+    needles. Ripgrep narrows the files first when it is there; the check itself stays the plain one below."""
+    root = Path(root)
+    needles = [needle for needle in dict.fromkeys(needles) if needle]
+    found = {needle: [] for needle in needles}
+    if not needles:
+        return found
+    candidates = _rg_candidates(root, needles, case_sensitive)
+    if candidates is None:
+        candidates = list_files(root)
+    keys = [(needle, needle.encode() if case_sensitive else needle.lower().encode()) for needle in needles]
+    for path in candidates:
+        if path.suffix.lower() not in SOURCE_EXTENSIONS:
+            continue
+        data = _read_bytes(path, MAX_PARSE_BYTES)
+        if data is None:
+            continue
+        if not case_sensitive:
+            data = data.lower()
+        for needle, key in keys:
+            if key in data:
+                found[needle].append(path)
+    return found
+
+
 def _mentions(path, needle, case_sensitive=True):
     """Whether the file holds [needle] at all: a plain search for an exact name, one that ignores case otherwise."""
-    try:
-        if os.path.getsize(path) > MAX_PARSE_BYTES:
-            return False
-        with open(path, "rb") as handle:
-            data = handle.read()
-    except OSError:
+    data = _read_bytes(path, MAX_PARSE_BYTES)
+    if data is None:
         return False
     if case_sensitive:
         return needle.encode() in data
