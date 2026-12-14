@@ -1102,6 +1102,9 @@ class Walk:
                 for target in targets:
                     if target.contains(number) and target.path == path:
                         continue
+                    if _family(model["lang"]) != _family(target.lang):
+                        # Another language's symbol of that name: assess says so, and a server's list must not.
+                        continue
                     refs = server_refs.get(target.key)
                     other_symbol = False
                     if refs is not None:
@@ -1174,6 +1177,16 @@ def _project_root(args):
     return root if root.is_dir() else root.parent
 
 
+def _qualified_like(node, qualifier, root, model):
+    """Whether [qualifier] (the parts of a name before its last one) names [node]'s scope: that scope
+    alone (`Report.render`), behind the folders of its file (`demo.Report.render`), behind its file as
+    a module (`tools.report.render` for tools/report.py), or behind its package."""
+    scope = node.scope.split(".") if node.scope else []
+    module = _parts_without_suffix(node.path, root)
+    chains = [scope, module[:-1] + scope, module + scope, model.get("pkg", "").split(".") + scope]
+    return any(chain[-len(qualifier) :] == qualifier for chain in chains)
+
+
 def resolve_targets(root, symbol, file=None, line=None):
     """(nodes for the definition of [symbol], the grep hits for its name) or a ToolError."""
     symbol = str(symbol or "").strip()
@@ -1194,14 +1207,12 @@ def resolve_targets(root, symbol, file=None, line=None):
         for sym in model["syms"]:
             if sym["n"] != name:
                 continue
-            if qualifier:
-                scope = sym["sc"].split(".") if sym["sc"] else []
-                chains = [scope, _parts_without_suffix(path, root) + scope, model.get("pkg", "").split(".") + scope]
-                if not any(chain[-len(qualifier) :] == qualifier for chain in chains):
-                    continue
+            node = Node(path, sym, model["lang"])
+            if qualifier and not _qualified_like(node, qualifier, root, model):
+                continue
             if line and not (sym["s"] <= int(line) <= sym["e"]):
                 continue
-            found.append(Node(path, sym, model["lang"]))
+            found.append(node)
     if not found:
         where = f" in {S._show(wanted_file)}" if wanted_file else ""
         raise S.ToolError(f"No definition of {symbol!r} found{where}. files_find_symbol lists close matches.")
@@ -1219,6 +1230,83 @@ def resolve_targets(root, symbol, file=None, line=None):
     merged.lines = tuple(sorted(n.line for n in nodes))
     merged.end = max(n.end for n in nodes)
     return [merged], hits
+
+
+# Files whose matches are parsed to say what each is: past this a name is too common to be worth
+# parsing for, and its matches are listed as text.
+MAX_REFERENCE_FILES = 200
+HOW_SURE = {3: "calls", 2: "likely calls", 1: "may call"}
+HOW_SURE_CLASS = {3: "creates", 2: "likely creates", 1: "may create"}
+
+
+def reference_labels(simple, qualifier, base, matches):
+    """
+    ({path: {line: what that line is}}, whether the symbol index has the definition asked about) for
+    the text matches [matches] ((path, line, text, context) with paths under [base]) of a symbol named
+    [simple], qualified by [qualifier], for the files server's files_find_references; or None when
+    there are too many files to parse for it.
+
+    "[definition]" of the one asked about, "[definition of Other.render]" of another that carries the
+    name, or, for a call, which definition it reaches and how surely ("calls Report.render", "likely
+    calls", "may call"; "creates" a class), by the receiver and the imports, as assess weighs callers.
+    A definition and every other line keep no label.
+    """
+    paths = sorted({str(Path(base, m[0]).resolve()) for m in matches})
+    if not paths or len(paths) > MAX_REFERENCE_FILES:
+        return None
+    models = models_for([Path(path) for path in paths])
+    if not models:
+        return {}, False
+    targets, families, asked = [], {}, set()
+    for path, model in models.items():
+        for symbol in model["syms"]:
+            if symbol["n"] != simple:
+                continue
+            node = Node(path, symbol, model["lang"])
+            targets.append(node)
+            family = _family(node.lang)
+            families[family] = families.get(family, 0) + 1
+            if not qualifier or _qualified_like(node, qualifier, base, model):
+                asked.add(node.key)
+    if not targets:
+        return {}, False
+    for node in targets:
+        _TARGET_MODELS[node.path] = models[node.path]
+    word = re.compile(r"(?<![\w$])" + re.escape(simple) + r"(?![\w$])")
+    labels, lines_of = {}, {}
+    for path, number, text, _ in matches:
+        key = str(Path(base, path).resolve())
+        model = models.get(key)
+        if model is None:
+            continue
+        if key not in lines_of:
+            source = S._read_text(key)
+            lines_of[key] = source.splitlines() if source is not None else []
+            _TARGET_MODELS.setdefault(key, model)
+        raw = lines_of[key]
+        # The line as the file holds it: the columns count from its start, not from a trimmed copy.
+        line = raw[number - 1] if 0 < number <= len(raw) else text
+        here = labels.setdefault(key, {})
+        defined = [node for node in targets if node.path == key and number in node.lines]
+        if defined:
+            here[number] = "[definition]" if any(node.key in asked for node in defined) else f"[definition of {defined[0].label}]"
+            continue
+        best = None
+        for found in word.finditer(line):
+            site = classify(model, key, number, line, simple, found.start())
+            # A call: which definition it reaches is worth saying; a plain mention says it itself.
+            if site is None or site["kind"] != "call":
+                continue
+            caller = Node(key, _enclosing(model, number), model["lang"])
+            for target in targets:
+                edge = assess(site, target, model, caller, base, families.get(_family(target.lang), 0) <= 1)
+                rank = (edge or 0, target.key in asked)
+                if edge is not None and (best is None or rank > best[0]):
+                    best = (rank, target)
+        if best is not None:
+            how = (HOW_SURE_CLASS if best[1].is_class else HOW_SURE)[best[0][0]]
+            here[number] = f"{how} {best[1].label}"
+    return labels, bool(asked)
 
 
 # ----------------------------------------------------------------------------- formatting

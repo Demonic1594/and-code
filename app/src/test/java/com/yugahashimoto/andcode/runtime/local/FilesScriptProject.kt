@@ -98,6 +98,10 @@ open class FilesScriptProject {
                         listOf(
                             "import importlib.util, os",
                             "os.environ['ANDCODE_GRAPH_CACHE'] = r'''${folder.root.canonicalPath}/graph'''",
+                            // The answers here are the ones without language servers, whatever the host has turned on;
+                            // and no profile is kept in the host's own store.
+                            "os.environ['ANDCODE_LSP'] = '0'",
+                            "os.environ['ANDCODE_REPO_PROFILES'] = r'''${folder.root.canonicalPath}/profiles'''",
                             "os.chdir(r'''${project.canonicalPath}''')",
                             "spec = importlib.util.spec_from_file_location('m', r'''${script.absolutePath}''')",
                             "m = importlib.util.module_from_spec(spec)",

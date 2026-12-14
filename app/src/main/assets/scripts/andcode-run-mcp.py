@@ -127,6 +127,11 @@ _PORT_OPTION = re.compile(r"(?<![\w-])(?:--port|-p|port|PORT)[ =:]+(\d{1,5})(?![
 # `php -S 127.0.0.1:8080`, `manage.py runserver 8000`. Any other number (`sleep 3000`, `--timeout 5000`)
 # is not a port.
 _LONE_NUMBER = re.compile(r"(?:http\.server|SimpleHTTPServer|runserver|php\s+-S)\s+(?:[\w.\[\]:-]*:)?(\d{2,5})(?![\w.:-])")
+# A port given as the address to bind, after the option that names it: `gunicorn -b :8000 app`,
+# `node server.js --listen 0.0.0.0:8000`. The short -b is read after any command, not gunicorn's
+# alone. An address alone (`--bind 127.0.0.1`) names no port, and neither does a `file.py:42`, a
+# slice or a URL in a variable set before the command.
+_BIND_OPTION = re.compile(r"(?<![\w-])(?:-b|--bind|--listen)[ =]+(?:[A-Za-z0-9.\[\]:-]*:)?(\d{1,5})(?![\w.:-])")
 
 
 def port_in_command(command):
@@ -136,10 +141,10 @@ def port_in_command(command):
     A server's port is otherwise read from the first local URL it prints, and many servers print it
     only when their output is flushed: `python3 -m http.server 18765` logs nothing of the kind when it
     is started without -u, so a start without `port` waited its whole timeout for a port that had been
-    in the command all along. An explicit option counts first; a bare number given to a server that
-    takes its port that way (http.server, runserver, php -S) last.
+    in the command all along. An explicit option counts first, then what a bind option names, then a
+    bare number given to a server that takes its port that way (http.server, runserver, php -S).
     """
-    for pattern, low in ((_PORT_OPTION, 1), (_LONE_NUMBER, 1)):
+    for pattern, low in ((_PORT_OPTION, 1), (_BIND_OPTION, 1), (_LONE_NUMBER, 1)):
         found = pattern.search(command)
         if found and low <= int(found.group(1)) <= 65535:
             return int(found.group(1))
@@ -190,13 +195,6 @@ def _find(name):
         if process.get("name") == name:
             return process
     return None
-
-
-def _tail(name, max_bytes):
-    try:
-        return _call("logs", {"name": name, "maxBytes": max_bytes}).get("log", "")
-    except ToolError:
-        return ""
 
 
 def _tail_and_cursor(name, max_bytes):

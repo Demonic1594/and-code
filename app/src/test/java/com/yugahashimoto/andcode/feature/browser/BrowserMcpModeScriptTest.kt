@@ -192,6 +192,26 @@ class BrowserMcpModeScriptTest {
         assertEquals("True\nGUEST\nHID\nART", answers)
     }
 
+    /** The chat that opened the hidden browser ended: the next chat's agent starts on the visible browser. */
+    @Test
+    fun `the visible browser's not-open error says when the last chat's hidden browser closed with it`() {
+        val answers =
+            run(
+                targets + "\n" +
+                    """
+                    ended = {"mode": "visible", "ended": "chat_ended", "guestBrowserOpen": False}
+                    for state in (ended, dict(ended, ended="viewed"), dict(ended, ended=None)):
+                        try:
+                            m.choose_page(targets, state)
+                        except m.CdpError as error:
+                            plain = str(error) == m.VISIBLE_NOT_OPEN
+                            print(plain, str(error) == m._visible_not_open(state), str(error).endswith("closed when that chat ended."))
+                    """.trimIndent(),
+            )
+
+        assertEquals("False True True\nTrue True False\nTrue True False", answers)
+    }
+
     @Test
     fun `a hidden page whose renderer dies says it is gone and will not come back by itself`() {
         val outcome =

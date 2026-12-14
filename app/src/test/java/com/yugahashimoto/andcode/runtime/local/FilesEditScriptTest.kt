@@ -263,7 +263,7 @@ class FilesEditScriptTest : FilesScriptProject() {
         assertTrue(text, text.contains("    fun size(): Double") && text.contains("override fun size(): Double = 1.0"))
         assertFalse("a left-behind override of a method that no longer exists would not compile: $text", text.contains("fun area"))
         // The call through the object is a name match only at this confidence, and is listed once for its line.
-        assertTrue(text, text.contains("unit.area()"))
+        assertTrue("the call through the object stays: $text", text.contains("unit.area()"))
         assertTrue(reply, reply.contains("Shapes.kt:11"))
     }
 }
