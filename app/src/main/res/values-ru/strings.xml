@@ -91,7 +91,7 @@
         <item quantity="many">Размышлений: %1$d</item>
         <item quantity="other">Размышлений: %1$d</item>
     </plurals>
-    <string name="activity_summary_separator">, </string>
+    <string name="activity_summary_separator">", "</string>
     <string name="activity_details_title">Действия</string>
     <string name="activity_details_open">Показать подробности действий</string>
     <string name="activity_details_close">Закрыть</string>

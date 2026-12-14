@@ -25,9 +25,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1146,6 +1144,15 @@ fun ChatHomeScreen(
                     }
                 }
 
+                // A minimized preview floats over the transcript's corner, beside the composer, rather
+                // than taking a row of its own; the scroll button stacks above it.
+                val previewMinimized = previewState is PreviewUiState.Collapsed
+                if (previewMinimized) {
+                    FloatingPreviewButton(
+                        onClick = onPreviewRestore,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 10.dp),
+                    )
+                }
                 if (!isAtBottom.value) {
                     SmallFloatingActionButton(
                         onClick = {
@@ -1160,7 +1167,10 @@ fun ChatHomeScreen(
                                 }
                             }
                         },
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                        modifier =
+                            Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = if (previewMinimized) 58.dp else 16.dp),
                     ) {
                         Icon(Icons.Default.ArrowDownward, contentDescription = stringResource(R.string.cd_scroll_to_bottom))
                     }
@@ -1225,15 +1235,8 @@ fun ChatHomeScreen(
                             modifier = Modifier.padding(bottom = 6.dp),
                         )
                     }
-                is PreviewUiState.Collapsed ->
-                    // Sits directly above the message field, bottom-right, where it is easy to reach
-                    // and clearly visible against the composer.
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        FloatingPreviewButton(onClick = onPreviewRestore)
-                    }
+                // Floats over the transcript's bottom-right corner instead (above).
+                is PreviewUiState.Collapsed -> Unit
             }
 
             if (!runtimeNotReady && state.isReadOnly) {
