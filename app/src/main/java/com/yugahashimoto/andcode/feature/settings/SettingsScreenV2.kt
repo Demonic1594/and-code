@@ -146,6 +146,7 @@ fun SettingsScreenV2(
     onOpenMcp: () -> Unit = {},
     onOpenServerInfo: () -> Unit = {},
     onOpenLegal: () -> Unit = {},
+    onOpenNativeAccess: () -> Unit = {},
     currentTheme: String = "dark",
     onThemeChange: (String) -> Unit = {},
     currentLanguage: String = "system",
@@ -614,6 +615,12 @@ fun SettingsScreenV2(
                     onLockEnabledChange = onBiometricLockEnabledChange,
                     lockOnSendEnabled = biometricLockOnSendEnabled,
                     onLockOnSendEnabledChange = onBiometricLockOnSendEnabledChange,
+                )
+                SettingsDivider()
+                SettingsRow(
+                    icon = Icons.Default.Folder,
+                    title = stringResource(R.string.native_access_title),
+                    onClick = onOpenNativeAccess,
                 )
                 SettingsDivider()
                 SettingsToggleRow(

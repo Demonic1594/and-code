@@ -163,6 +163,7 @@ fun NavGraphBuilder.settingsNavGraph(
             onOpenMcp = { navController.navigate(ROUTE_SETTINGS_MCP) },
             onOpenServerInfo = { navController.navigate(ROUTE_SETTINGS_SERVER_INFO) },
             onOpenLegal = { navController.navigate(ROUTE_SETTINGS_LEGAL) },
+            onOpenNativeAccess = { navController.navigate(ROUTE_SETTINGS_NATIVE_ACCESS) },
             currentTheme = preferences().theme,
             onThemeChange = { appPreferences.setTheme(it) },
             currentLanguage = preferences().language,
