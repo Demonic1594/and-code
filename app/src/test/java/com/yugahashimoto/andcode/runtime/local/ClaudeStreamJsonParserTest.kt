@@ -203,6 +203,22 @@ class ClaudeStreamJsonParserTest {
     }
 
     @Test
+    fun `Claude answering after a result reopens the turn until its own result`() {
+        val parser = parser()
+        parser.beginTurn()
+        parser.parse("""{"type":"result","subtype":"success","session_id":"abc"}""")
+        assertTrue(parser.turnFinished)
+
+        // A message written mid-turn that arrived too late is answered in a turn the CLI starts itself.
+        parser.parse("""{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"On the tests: ..."}]}}""")
+        assertFalse(parser.turnFinished)
+
+        val parsed = parser.parse("""{"type":"result","subtype":"success","session_id":"abc"}""")
+        assertTrue(parser.turnFinished)
+        assertTrue(parsed.events.last() is OpenCodeEvent.SessionIdle)
+    }
+
+    @Test
     fun `surfaces a failed result as an error and then idles`() {
         val parsed = parser().parse("""{"type":"result","subtype":"error_during_execution","result":"boom"}""")
 

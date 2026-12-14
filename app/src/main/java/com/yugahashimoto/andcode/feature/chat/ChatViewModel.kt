@@ -1586,7 +1586,19 @@ class ChatViewModel(
             runCatching { steer() }.onFailure { error ->
                 if (error is CancellationException) throw error
                 undelivered.forget(userMessage.id)
-                _uiState.update { it.copy(error = error.message ?: error.toString()) }
+                // A steer refused (the turn ended as it arrived) must not lose what was typed: the
+                // bubble goes, and the text and attachments go back into the composer.
+                _uiState.update {
+                    val pending = it.editDraft.takeIf { _ -> it.editDraftJoinsInput }
+                    it.copy(
+                        messages = it.messages.filterNot { message -> message.id == userMessage.id },
+                        error = error.message ?: error.toString(),
+                        editDraft = listOfNotNull(pending, outgoingText.takeIf { text -> text.isNotEmpty() }).joinToString("\n\n"),
+                        editDraftJoinsInput = true,
+                        attachments = it.attachments + pendingAttachments,
+                        imagePreviews = it.imagePreviews + pendingPreviews,
+                    )
+                }
             }
         }
         return true

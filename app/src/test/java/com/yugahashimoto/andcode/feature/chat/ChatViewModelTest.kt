@@ -548,6 +548,26 @@ class ChatViewModelTest {
         }
 
     @Test
+    fun `a steer the runtime refuses puts the prompt back in the composer`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(supportsSteering = true, abortsBeforeInterrupt = true))
+            val viewModel = ChatViewModel(backend)
+            viewModel.setSendBehavior("steer")
+            advanceUntilIdle()
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+
+            backend.sendFailure = IllegalStateException("turn already finished")
+            viewModel.sendMessage("too late")
+            advanceUntilIdle()
+            val state = viewModel.uiState.value
+            assertEquals(1, state.messages.count { it.isUser })
+            assertEquals("too late", state.editDraft)
+            assertTrue(state.editDraftJoinsInput)
+            assertEquals("turn already finished", state.error)
+        }
+
+    @Test
     fun `with steer on a runtime that cannot steer, a prompt waits for the turn`() =
         runTest(dispatcher) {
             val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(abortsBeforeInterrupt = true))
@@ -4946,9 +4966,13 @@ class ChatViewModelTest {
             sessionId: String,
             request: PromptRequest,
         ) {
+            sendFailure?.let { throw it }
             sentPrompts += sessionId to request
             calls += "prompt:${request.text}"
         }
+
+        /** When set, every prompt send fails with it. */
+        var sendFailure: Exception? = null
 
         override suspend fun abortSession(sessionId: String): Boolean {
             calls += "abort:$sessionId"
