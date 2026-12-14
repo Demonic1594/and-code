@@ -284,6 +284,36 @@ internal fun ChatRoute(
             onToggleUltracode = chatViewModel::setUltracode,
             onToggleWorktree = chatViewModel::setWorktreeEnabled,
             onAttach = actions.onAttach,
+            // A file the app wrote itself (this chat's transcript) goes the way a picked file does:
+            // a copy in the chat's workspace on this phone, text for a remote runtime.
+            onAttachFile = { uri ->
+                actions.importScope.launch {
+                    runCatching {
+                        importComposerAttachments(
+                            context = context,
+                            uris = listOf(uri),
+                            workspacePath = chatState.sessionDirectory ?: chatState.selectedWorkspacePath,
+                            localRuntime = selectedRuntime?.kind == com.yugahashimoto.andcode.runtime.BackendKind.LOCAL,
+                            agent = selectedRuntime?.agent,
+                        )
+                    }.onSuccess { outcome ->
+                        outcome.ready.forEach { chatViewModel.addAttachment(it.attachment) }
+                        if (outcome.ready.isEmpty()) {
+                            android.widget.Toast.makeText(
+                                context,
+                                com.yugahashimoto.andcode.R.string.attachment_load_failed,
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }.onFailure {
+                        android.widget.Toast.makeText(
+                            context,
+                            com.yugahashimoto.andcode.R.string.attachment_load_failed,
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            },
             onRemoveAttachment = chatViewModel::removeAttachment,
             onImageAttachment = { bitmap ->
                 actions.importScope.launch {

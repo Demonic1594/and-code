@@ -161,6 +161,7 @@ fun ChatHomeScreen(
     onToggleWorktree: (Boolean) -> Unit = {},
     attachments: List<PromptAttachment> = emptyList(),
     onAttach: () -> Unit = {},
+    onAttachFile: (android.net.Uri) -> Unit = {},
     onRemoveAttachment: (Int) -> Unit = {},
     favoriteModelKeys: Set<String> = emptySet(),
     recentModelKeys: List<String> = emptyList(),
@@ -836,13 +837,7 @@ fun ChatHomeScreen(
                                     onShare = {
                                         showChatMenu = false
                                         val title = state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) }
-                                        val labels =
-                                            TranscriptLabels(
-                                                user = context.getString(R.string.transcript_user),
-                                                assistant = context.getString(R.string.transcript_assistant),
-                                                tool = context.getString(R.string.transcript_tool),
-                                                error = context.getString(R.string.transcript_error),
-                                            )
+                                        val labels = transcriptLabels(context)
                                         shareChatTranscript(
                                             context = context,
                                             title = title,
@@ -853,13 +848,7 @@ fun ChatHomeScreen(
                                     onCopy = {
                                         showChatMenu = false
                                         val title = state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) }
-                                        val labels =
-                                            TranscriptLabels(
-                                                user = context.getString(R.string.transcript_user),
-                                                assistant = context.getString(R.string.transcript_assistant),
-                                                tool = context.getString(R.string.transcript_tool),
-                                                error = context.getString(R.string.transcript_error),
-                                            )
+                                        val labels = transcriptLabels(context)
                                         val markdown = chatTranscriptMarkdown(title, shownMessages, labels)
                                         val copied =
                                             markdown.length <= MAX_CLIPBOARD_TRANSCRIPT_CHARS &&
@@ -873,6 +862,16 @@ fun ChatHomeScreen(
                                             shareChatTranscript(context, title, markdown, context.getString(R.string.chat_menu_share))
                                         }
                                     },
+                                    // A copy the agent reads: it can look through the conversation,
+                                    // and nothing it does to the file changes the chat itself.
+                                    onGiveToAgent =
+                                        {
+                                            showChatMenu = false
+                                            val title = state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) }
+                                            val markdown = chatTranscriptMarkdown(title, shownMessages, transcriptLabels(context))
+                                            onAttachFile(writeChatTranscript(context, title, markdown))
+                                            Toast.makeText(context, R.string.chat_transcript_attached, Toast.LENGTH_SHORT).show()
+                                        }.takeIf { shownMessages.isNotEmpty() && !state.isReadOnly },
                                 )
                             }
                         }

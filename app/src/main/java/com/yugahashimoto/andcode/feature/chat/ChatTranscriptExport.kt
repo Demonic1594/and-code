@@ -2,7 +2,9 @@ package com.yugahashimoto.andcode.feature.chat
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.FileProvider
+import com.yugahashimoto.andcode.R
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -14,12 +16,22 @@ internal data class TranscriptLabels(
     val assistant: String,
     val tool: String,
     val error: String,
+    val input: String = "Input",
+    val output: String = "Output",
+    val reasoning: String = "Reasoning",
 )
 
 /**
- * Renders a chat as Markdown: one heading per turn, text as-is, tool calls as a one-line summary and
- * errors as a quote. Reasoning is left out on purpose - it is the model's scratchpad, long and
- * rarely what someone sharing a chat means to share.
+ * The longest input or result of one tool call kept in a transcript. A build log or a file read can
+ * run to megabytes; the head of it is what a reader, or an agent given the chat, needs.
+ */
+internal const val MAX_TRANSCRIPT_TOOL_CHARS = 12_000
+
+/**
+ * Renders a chat as Markdown, the whole record of it: one heading per turn with its time, model and
+ * agent, the text as-is, and each tool call with its name, status, input and result. Reasoning and
+ * results sit in `<details>` blocks, so the transcript reads as a conversation where Markdown is
+ * rendered and still holds everything for an agent that is given it to read.
  */
 internal fun chatTranscriptMarkdown(
     title: String,
@@ -29,29 +41,105 @@ internal fun chatTranscriptMarkdown(
 ): String =
     buildString {
         append("# ").append(title.ifBlank { "AndCode chat" }).append("\n\n")
-        append("_").append(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(exportedAt)).append("_\n")
+        append("_").append(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(exportedAt)).append("_")
+        summaryLine(messages)?.let { append(" · ").append(it) }
+        append("\n")
+        val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         messages.forEach { message ->
-            append("\n## ").append(if (message.isUser) labels.user else labels.assistant).append("\n\n")
-            message.parts.forEach { part ->
-                when (part) {
-                    is ChatPart.Text -> if (part.text.isNotBlank()) append(part.text.trim()).append("\n\n")
-                    is ChatPart.Tool -> {
-                        append("- ").append(labels.tool).append(": `").append(part.name).append('`')
-                        part.title?.takeIf { it.isNotBlank() }?.let { append(" - ").append(it.lineSequence().first()) }
-                        append("\n\n")
-                    }
-                    is ChatPart.Patch ->
-                        if (part.files.isNotEmpty()) {
-                            part.files.forEach { append("- `").append(it).append("`\n") }
-                            append('\n')
-                        }
-                    is ChatPart.Image -> append(imageMarkdown(part)).append("\n\n")
-                    is ChatPart.Error -> append("> **").append(labels.error).append(":** ").append(part.message).append("\n\n")
-                    is ChatPart.Reasoning -> Unit
-                }
+            append("\n## ").append(if (message.isUser) labels.user else labels.assistant)
+            append(" · ").append(time.format(Date(message.timestamp)))
+            message.model?.let { append(" · ").append(it.providerId).append('/').append(it.modelId) }
+            message.agent?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
+            append("\n\n")
+            message.attachments.forEach { attachment ->
+                append("- 📎 `").append(attachment.workspacePath ?: attachment.filename).append("`\n")
             }
+            if (message.attachments.isNotEmpty()) append('\n')
+            message.parts.forEach { part -> appendPart(part, labels) }
         }
     }.trimEnd() + "\n"
+
+/** Messages, tool calls, tokens and cost, for the line under the title; null for an empty chat. */
+private fun summaryLine(messages: List<ChatMessage>): String? {
+    if (messages.isEmpty()) return null
+    val tools = messages.sumOf { message -> message.parts.count { it is ChatPart.Tool } }
+    val tokens = messages.mapNotNull { it.tokens }
+    val cost = messages.mapNotNull { it.costUsd }.sum()
+    return buildList {
+        add("${messages.size} messages")
+        if (tools > 0) add("$tools tool calls")
+        if (tokens.isNotEmpty()) add("${tokens.sumOf { it.input }} in / ${tokens.sumOf { it.output }} out tokens")
+        if (cost > 0) add("$" + String.format(Locale.US, "%.4f", cost))
+    }.joinToString(" · ")
+}
+
+private fun StringBuilder.appendPart(
+    part: ChatPart,
+    labels: TranscriptLabels,
+) {
+    when (part) {
+        is ChatPart.Text -> if (part.text.isNotBlank()) append(part.text.trim()).append("\n\n")
+        is ChatPart.Reasoning ->
+            if (part.text.isNotBlank()) {
+                append("<details><summary>").append(labels.reasoning).append("</summary>\n\n")
+                append(part.text.trim()).append("\n\n</details>\n\n")
+            }
+        is ChatPart.Tool -> appendTool(part, labels)
+        is ChatPart.Patch ->
+            if (part.files.isNotEmpty()) {
+                part.files.forEach { append("- `").append(it).append("`\n") }
+                append('\n')
+            }
+        is ChatPart.Image -> append(imageMarkdown(part)).append("\n\n")
+        is ChatPart.Error -> append("> **").append(labels.error).append(":** ").append(part.message).append("\n\n")
+    }
+}
+
+private fun StringBuilder.appendTool(
+    part: ChatPart.Tool,
+    labels: TranscriptLabels,
+) {
+    append("**").append(labels.tool).append(": `").append(part.name).append("`**")
+    part.title?.takeIf { it.isNotBlank() }?.let { append(" - ").append(it.lineSequence().first()) }
+    append(" _(").append(part.status.name.lowercase(Locale.ROOT)).append(")_")
+    part.subagent?.let { append(" · subagent") }
+    append("\n\n")
+    part.input?.takeIf { it.isNotBlank() }?.let { input ->
+        append(labels.input).append(":\n\n").append(fenced(clipped(input, false))).append("\n\n")
+    }
+    part.filePaths.takeIf { it.isNotEmpty() }?.let { paths ->
+        paths.forEach { append("- `").append(it).append("`\n") }
+        append('\n')
+    }
+    part.output?.takeIf { it.isNotBlank() }?.let { output ->
+        append("<details><summary>").append(labels.output).append("</summary>\n\n")
+        append(fenced(clipped(output, part.outputTruncated))).append("\n\n</details>\n\n")
+    }
+    part.error?.takeIf { it.isNotBlank() }?.let {
+        append("> **").append(labels.error).append(":** ").append(it.trim().lineSequence().first()).append("\n\n")
+    }
+}
+
+/** [text] cut to [MAX_TRANSCRIPT_TOOL_CHARS], saying so when it or the runtime cut it. */
+private fun clipped(
+    text: String,
+    alreadyCut: Boolean,
+): String {
+    val trimmed = text.trimEnd()
+    return when {
+        trimmed.length > MAX_TRANSCRIPT_TOOL_CHARS ->
+            trimmed.take(MAX_TRANSCRIPT_TOOL_CHARS) + "\n… ${trimmed.length - MAX_TRANSCRIPT_TOOL_CHARS} more characters"
+        alreadyCut -> "$trimmed\n… (cut by the runtime)"
+        else -> trimmed
+    }
+}
+
+/** [text] in a code fence longer than any run of backticks inside it, so it cannot end the fence early. */
+internal fun fenced(text: String): String {
+    val longest = Regex("`+").findAll(text).maxOfOrNull { it.value.length } ?: 0
+    val fence = "`".repeat(maxOf(3, longest + 1))
+    return "$fence\n$text\n$fence"
+}
 
 /**
  * An image as Markdown. Attached photos travel as `data:` URLs, hundreds of kilobytes of base64
@@ -91,11 +179,7 @@ internal fun shareChatTranscript(
     markdown: String,
     chooserTitle: String,
 ) {
-    val directory = File(context.cacheDir, "exports").apply { mkdirs() }
-    // One export at a time is enough; old ones would otherwise pile up in cache until Android clears it.
-    directory.listFiles()?.forEach { it.delete() }
-    val file = File(directory, transcriptFileName(title)).apply { writeText(markdown) }
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.exports", file)
+    val uri = writeChatTranscript(context, title, markdown)
     val send =
         Intent(Intent.ACTION_SEND).apply {
             type = "text/markdown"
@@ -105,3 +189,31 @@ internal fun shareChatTranscript(
         }
     context.startActivity(Intent.createChooser(send, chooserTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
+
+/**
+ * Writes [markdown] under cache/exports and returns a content URI for it, which the share sheet
+ * and the composer's attachments both read.
+ */
+internal fun writeChatTranscript(
+    context: Context,
+    title: String,
+    markdown: String,
+): Uri {
+    val directory = File(context.cacheDir, "exports").apply { mkdirs() }
+    // One export at a time is enough; old ones would otherwise pile up in cache until Android clears it.
+    directory.listFiles()?.forEach { it.delete() }
+    val file = File(directory, transcriptFileName(title)).apply { writeText(markdown) }
+    return FileProvider.getUriForFile(context, "${context.packageName}.exports", file)
+}
+
+/** The transcript's headings in the app's language. */
+internal fun transcriptLabels(context: Context): TranscriptLabels =
+    TranscriptLabels(
+        user = context.getString(R.string.transcript_user),
+        assistant = context.getString(R.string.transcript_assistant),
+        tool = context.getString(R.string.transcript_tool),
+        error = context.getString(R.string.transcript_error),
+        input = context.getString(R.string.tool_input_label),
+        output = context.getString(R.string.tool_output_label),
+        reasoning = context.getString(R.string.reasoning_card_title),
+    )

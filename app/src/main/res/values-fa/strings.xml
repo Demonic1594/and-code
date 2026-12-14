@@ -1864,6 +1864,8 @@
     <string name="chat_menu_more">گزینه‌های بیشتر</string>
     <string name="chat_menu_share">هم‌رسانی گفتگو</string>
     <string name="chat_menu_copy_markdown">کپی به‌صورت Markdown</string>
+    <string name="chat_menu_give_to_agent">بگذارید عامل این چت را بخواند</string>
+    <string name="chat_transcript_attached">متن گفتگو به پیام بعدی شما پیوست شده است تا عامل آن را بخواند.</string>
     <string name="transcript_user">شما</string>
     <string name="transcript_assistant">دستیار</string>
     <string name="transcript_tool">ابزار</string>

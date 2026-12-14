@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.feature.chat
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Delete
@@ -36,6 +37,8 @@ internal fun ChatOverflowMenu(
     repositoryUrl: String? = null,
     onOpenRepository: (String) -> Unit = {},
     onCopy: () -> Unit,
+    /** Attaches the whole transcript to the next prompt, for the agent to read; null hides it. */
+    onGiveToAgent: (() -> Unit)? = null,
     /** Rename, archive and delete; none until the chat exists on its runtime. */
     manage: ChatMenuManageActions = ChatMenuManageActions(),
 ) {
@@ -108,17 +111,35 @@ internal fun ChatOverflowMenu(
                 modifier = Modifier.testTag("chat-menu-rename"),
             )
         }
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.chat_menu_share)) },
-            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
-            onClick = onShare,
-        )
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.chat_menu_copy_markdown)) },
-            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
-            onClick = onCopy,
-        )
+        TranscriptItems(onShare, onCopy, onGiveToAgent)
         ArchiveAndDeleteItems(manage)
+    }
+}
+
+/** What the transcript can be made into: a shared file, a copy, or an attachment the agent reads. */
+@Composable
+private fun TranscriptItems(
+    onShare: () -> Unit,
+    onCopy: () -> Unit,
+    onGiveToAgent: (() -> Unit)?,
+) {
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.chat_menu_share)) },
+        leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+        onClick = onShare,
+    )
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.chat_menu_copy_markdown)) },
+        leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+        onClick = onCopy,
+    )
+    onGiveToAgent?.let {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.chat_menu_give_to_agent)) },
+            leadingIcon = { Icon(Icons.Default.AttachFile, contentDescription = null) },
+            onClick = it,
+            modifier = Modifier.testTag("chat-menu-give-to-agent"),
+        )
     }
 }
 

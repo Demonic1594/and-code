@@ -1637,6 +1637,8 @@
     <string name="chat_menu_more">その他のオプション</string>
     <string name="chat_menu_share">チャットを共有</string>
     <string name="chat_menu_copy_markdown">Markdownとしてコピー</string>
+    <string name="chat_menu_give_to_agent">このチャットをエージェントに読ませる</string>
+    <string name="chat_transcript_attached">チャットの記録を次のメッセージに添付しました。エージェントが読めます。</string>
     <string name="chat_usage_title">このチャットの使用量</string>
     <string name="chat_usage_tokens">入力 %1$s · 出力 %2$s</string>
     <string name="transcript_user">あなた</string>

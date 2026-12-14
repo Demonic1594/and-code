@@ -1656,6 +1656,8 @@
     <string name="chat_menu_more">Ещё</string>
     <string name="chat_menu_share">Поделиться чатом</string>
     <string name="chat_menu_copy_markdown">Копировать как Markdown</string>
+    <string name="chat_menu_give_to_agent">Дать агенту прочитать этот чат</string>
+    <string name="chat_transcript_attached">Стенограмма чата прикреплена к вашему следующему сообщению, чтобы агент мог её прочитать.</string>
     <string name="chat_usage_title">Расход в этом чате</string>
     <string name="chat_usage_tokens">Вход %1$s · выход %2$s</string>
     <string name="transcript_user">Вы</string>

@@ -1637,6 +1637,8 @@
     <string name="chat_menu_more">Más opciones</string>
     <string name="chat_menu_share">Compartir chat</string>
     <string name="chat_menu_copy_markdown">Copiar como Markdown</string>
+    <string name="chat_menu_give_to_agent">Que el agente lea este chat</string>
+    <string name="chat_transcript_attached">La transcripción del chat se adjunta a tu próximo mensaje, para que el agente pueda leerla.</string>
     <string name="chat_usage_title">Uso en este chat</string>
     <string name="chat_usage_tokens">%1$s de entrada · %2$s de salida</string>
     <string name="transcript_user">Tú</string>

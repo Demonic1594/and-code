@@ -1677,6 +1677,8 @@
     <string name="chat_menu_more">More options</string>
     <string name="chat_menu_share">Share chat</string>
     <string name="chat_menu_copy_markdown">Copy as Markdown</string>
+    <string name="chat_menu_give_to_agent">Let the agent read this chat</string>
+    <string name="chat_transcript_attached">The chat\'s transcript is attached to your next message, for the agent to read.</string>
     <string name="chat_usage_title">Usage in this chat</string>
     <string name="chat_usage_tokens">%1$s in · %2$s out</string>
     <string name="transcript_user">You</string>
