@@ -233,7 +233,7 @@ object AgentSettingsCatalog {
                 // The servers may be programs from the project itself (node_modules/.bin, .venv/bin), run by read-only tools.
                 protectedReason =
                     "Runs language servers installed in the project without asking: only the user can turn it on, " +
-                        "in the AndCode app (Settings > System).",
+                        "in the AndCode app (Settings > Agents & runtime).",
             ),
             AgentSettingDescriptor(
                 key = "ttsEnabled",
@@ -347,7 +347,9 @@ object AgentSettingsCatalog {
                 description = "Always-on wake word listening.",
                 type = AgentSettingType.BOOLEAN,
                 read = { it.wakeWordEnabled },
-                protectedReason = "Needs the microphone permission and service start: turn it on in the AndCode app (Settings > Voice).",
+                protectedReason =
+                    "Needs the microphone permission and service start: turn it on in the AndCode app " +
+                        "(Settings > Assistant & device control).",
             ),
             AgentSettingDescriptor(
                 key = "wakeWordPhrase",

@@ -461,8 +461,8 @@
     <string name="remote_url_invalid">192.168.1.10:4096-এর মতো একটি LAN বা Tailscale ঠিকানা দিন। আপনার লোকাল নেটওয়ার্কের বাইরের ঠিকানায় অবশ্যই https:// ব্যবহার করতে হবে।</string>
     <string name="remote_test_connection_button">সংযোগ পরীক্ষা করুন</string>
     <string name="remote_save_connection_button">এই সংযোগ সেভ করুন</string>
-    <string name="section_assistant_settings">অ্যাসিস্ট্যান্ট সেটিংস</string>
-    <string name="section_system_settings">সিস্টেম সেটিংস</string>
+    <string name="section_agents_runtime_settings">এজেন্ট এবং রানটাইম</string>
+    <string name="section_assistant_device_settings">অ্যাসিস্ট্যান্ট ও ডিভাইস নিয়ন্ত্রণ</string>
     <string name="section_app_settings">অ্যাপ সেটিংস</string>
     <string name="settings_home_assistant_row">ডিজিটাল অ্যাসিস্ট্যান্ট</string>
     <string name="assistant_enabled_pill">চালু</string>

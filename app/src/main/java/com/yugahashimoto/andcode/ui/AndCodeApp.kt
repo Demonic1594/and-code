@@ -89,6 +89,7 @@ import com.yugahashimoto.andcode.feature.chat.SubagentInfo
 import com.yugahashimoto.andcode.feature.chat.buildHandoffPrompt
 import com.yugahashimoto.andcode.feature.chat.loopbackPreviewTargets
 import com.yugahashimoto.andcode.feature.chat.manageableChatId
+import com.yugahashimoto.andcode.feature.chat.reopenablePreviewTargets
 import com.yugahashimoto.andcode.feature.chat.runningSessionPreviewTargets
 import com.yugahashimoto.andcode.feature.chat.runtimeModelCatalogue
 import com.yugahashimoto.andcode.feature.git.GitClient
@@ -528,7 +529,8 @@ fun AndCodeApp(
     val devServerProbe = remember { LoopbackDevServerProbe() }
     var runningPreviewTargets by remember { mutableStateOf<List<PreviewTarget.Url>>(emptyList()) }
     var previewProbeNonce by remember { mutableIntStateOf(0) }
-    LaunchedEffect(sessionPreviewTargets, selectedRuntime?.kind, appForeground, previewProbeNonce) {
+    // Also as each turn starts and ends, so a server the agent stopped stops being offered.
+    LaunchedEffect(sessionPreviewTargets, selectedRuntime?.kind, appForeground, previewProbeNonce, chatState.isRunning) {
         if (selectedRuntime?.kind != BackendKind.LOCAL || sessionPreviewTargets.isEmpty()) {
             runningPreviewTargets = emptyList()
             return@LaunchedEffect
@@ -536,6 +538,11 @@ fun AndCodeApp(
         if (!appForeground) return@LaunchedEffect
         runningPreviewTargets = runningSessionPreviewTargets(sessionPreviewTargets, devServerProbe::isListening)
     }
+    // The reopen chip above the composer: only this chat's pages that can still be shown.
+    val reopenPreviewTargets =
+        remember(lastPreviewTarget, staticPreviewTarget, runningPreviewTargets, chatState.messages) {
+            reopenablePreviewTargets(lastPreviewTarget, staticPreviewTarget, runningPreviewTargets, chatState.messages)
+        }
     var previewSessionInitialized by remember { mutableStateOf(false) }
     // The project too: a draft in one project and a draft in another both have no session id yet.
     LaunchedEffect(chatState.sessionId, chatState.selectedWorkspacePath) {
@@ -1523,7 +1530,7 @@ fun AndCodeApp(
                                     ChatPreviewProps(
                                         state = previewState,
                                         available = selectedRuntime?.agent != null,
-                                        targets = sessionPreviewTargets.takeIf { selectedRuntime?.agent != null }.orEmpty(),
+                                        targets = reopenPreviewTargets.takeIf { selectedRuntime?.agent != null }.orEmpty(),
                                         isForeground = appForeground,
                                         workspaceDir = previewWorkspaceDir,
                                         actions =

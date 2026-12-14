@@ -34,7 +34,7 @@ data class SessionToolsUiState(
      * up here without the panel knowing about each one.
      */
     val extraRows: List<SessionToolsExtraRow> = emptyList(),
-    /** Whether the user let agents reach other chats at all (Settings > System). */
+    /** Whether the user let agents reach other chats at all (Settings > Agents & runtime). */
     val agentChatEnabled: Boolean = false,
     /**
      * What agents may do with the open chat without asking; null hides the row: no chat yet, one
