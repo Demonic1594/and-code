@@ -347,7 +347,9 @@ object AgentSettingsCatalog {
                 description = "Always-on wake word listening.",
                 type = AgentSettingType.BOOLEAN,
                 read = { it.wakeWordEnabled },
-                protectedReason = "Needs the microphone permission and service start: turn it on in the AndCode app (Settings > Assistant & device control).",
+                protectedReason =
+                    "Needs the microphone permission and service start: turn it on in the AndCode app " +
+                        "(Settings > Assistant & device control).",
             ),
             AgentSettingDescriptor(
                 key = "wakeWordPhrase",
