@@ -891,10 +891,12 @@ fun ChatHomeScreen(
                                                         ) { prompt ->
                                                             // Only into the composer of the chat it is about: the
                                                             // user may have moved to another while it was written.
-                                                            if (latestSessionId == askedIn) {
+                                                            val stillHere = latestSessionId == askedIn
+                                                            if (stillHere) {
                                                                 val text = withStarter(inputValue.text, prompt)
                                                                 inputValue = TextFieldValue(text, TextRange(text.length))
                                                             }
+                                                            stillHere
                                                         }
                                                     }
                                                 },

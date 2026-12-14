@@ -285,13 +285,17 @@ internal fun ChatRoute(
             onToggleWorktree = chatViewModel::setWorktreeEnabled,
             onAttach = actions.onAttach,
             transcriptToAgent =
-                transcriptToAgent(
-                    context = context,
-                    scope = actions.importScope,
-                    runtime = selectedRuntime,
-                    workspacePath = chatState.sessionDirectory ?: chatState.selectedWorkspacePath,
-                    addAttachment = chatViewModel::addAttachment,
-                ),
+                (chatState.sessionDirectory ?: chatState.selectedWorkspacePath).let { workspacePath ->
+                    remember(context, actions.importScope, selectedRuntime, workspacePath, chatViewModel) {
+                        transcriptToAgent(
+                            context = context,
+                            scope = actions.importScope,
+                            runtime = selectedRuntime,
+                            workspacePath = workspacePath,
+                            addAttachment = chatViewModel::addAttachment,
+                        )
+                    }
+                },
             onRemoveAttachment = chatViewModel::removeAttachment,
             onImageAttachment = { bitmap ->
                 actions.importScope.launch {

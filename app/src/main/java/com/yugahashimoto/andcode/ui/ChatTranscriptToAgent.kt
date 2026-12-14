@@ -58,7 +58,7 @@ internal fun transcriptToAgent(
             }
         },
         agentReads =
-            { chat: TranscriptChat, messages: List<ChatMessage>, onSaved: (String) -> Unit ->
+            { chat: TranscriptChat, messages: List<ChatMessage>, onSaved: (String) -> Boolean ->
                 scope.launch {
                     runCatching {
                         withContext(Dispatchers.IO) {
@@ -69,8 +69,11 @@ internal fun transcriptToAgent(
                             checkNotNull(AttachmentSupport.guestWorkspacePath(file, root))
                         }
                     }.onSuccess { path ->
-                        onSaved(context.getString(R.string.chat_transcript_read_prompt, path))
-                        toast(context, R.string.chat_transcript_saved_for_agent)
+                        // No toast once the user has moved to another chat: the prompt it
+                        // describes did not go into that chat's message.
+                        if (onSaved(context.getString(R.string.chat_transcript_read_prompt, path))) {
+                            toast(context, R.string.chat_transcript_saved_for_agent)
+                        }
                     }.onFailure { toast(context, R.string.attachment_load_failed) }
                 }
                 Unit

@@ -207,4 +207,26 @@ class ChatTranscriptExportTest {
             elsewhere.deleteRecursively()
         }
     }
+
+    @Test
+    fun `deleting a chat deletes its copies, under any title, and leaves other chats' alone`() {
+        val root = Files.createTempDirectory("workspace").toFile()
+        try {
+            val project = File(root, "repo").apply { mkdirs() }
+            val old = writeWorkspaceTranscript(root, project, TranscriptChat("Old title", "ses_1"), "# a")
+            val renamed = writeWorkspaceTranscript(root, project, TranscriptChat("New title", "ses_1"), "# b")
+            val other = writeWorkspaceTranscript(root, project, TranscriptChat("Other", "ses_12"), "# c")
+
+            assertEquals(2, deleteWorkspaceTranscripts(root, project, "ses_1"))
+
+            assertFalse(old.exists())
+            assertFalse(renamed.exists())
+            assertTrue(other.exists())
+        } finally {
+            root.walkBottomUp().forEach {
+                it.setWritable(true)
+                it.delete()
+            }
+        }
+    }
 }

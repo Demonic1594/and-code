@@ -1638,9 +1638,9 @@
     <string name="chat_menu_share">Compartilhar chat</string>
     <string name="chat_menu_copy_markdown">Copiar como Markdown</string>
     <string name="chat_menu_give_to_agent">Deixar o agente ler este chat</string>
-    <string name="chat_menu_attach_transcript">Anexar este bate-papo à minha mensagem</string>
-    <string name="chat_transcript_read_prompt">A transcrição completa deste bate-papo, com todas as chamadas de ferramentas e seus resultados, está salva em `%1$s`. Leia-a quando precisar: trata-se de uma cópia somente para leitura, e alterá-la não altera nada no bate-papo.</string>
-    <string name="chat_transcript_saved_for_agent">A transcrição completa do bate-papo fica salva no espaço de trabalho, e sua mensagem pede ao agente de IA para lê-la.</string>
+    <string name="chat_menu_attach_transcript">Anexar este chat à minha mensagem</string>
+    <string name="chat_transcript_read_prompt">A transcrição completa deste chat, com todas as chamadas de ferramentas e seus resultados, está salva em `%1$s`. Leia-a quando precisar: trata-se de uma cópia somente para leitura, e alterá-la não altera nada no chat.</string>
+    <string name="chat_transcript_saved_for_agent">A transcrição completa do chat fica salva no espaço de trabalho, e sua mensagem pede ao agente de IA para lê-la.</string>
     <string name="chat_transcript_attached">A transcrição do chat é anexada à sua próxima mensagem, para que o agente possa lê-la.</string>
     <string name="transcript_messages">Mensagens: %1$d</string>
     <string name="transcript_tool_calls">Chamadas de ferramentas: %1$d</string>

@@ -258,7 +258,7 @@ internal fun writeChatTranscript(
  */
 class TranscriptToAgent(
     val attach: (title: String, messages: List<ChatMessage>) -> Unit = { _, _ -> },
-    val agentReads: ((chat: TranscriptChat, messages: List<ChatMessage>, onSaved: (prompt: String) -> Unit) -> Unit)? = null,
+    val agentReads: ((chat: TranscriptChat, messages: List<ChatMessage>, onSaved: (prompt: String) -> Boolean) -> Unit)? = null,
 )
 
 /** Which chat a transcript is of: its title, and its session, which keeps two chats' copies apart. */
@@ -273,7 +273,7 @@ data class TranscriptChat(
  * leave every such chat writing over the same `andcode-chat.md`.
  */
 internal fun workspaceTranscriptName(chat: TranscriptChat): String {
-    val id = chat.sessionId.orEmpty().replace(Regex("[^A-Za-z0-9_-]+"), "").take(64)
+    val id = transcriptSessionKey(chat.sessionId)
     val name = transcriptFileName(chat.title).removeSuffix(".md")
     return if (id.isEmpty()) "$name.md" else "$name-$id.md"
 }
@@ -283,6 +283,9 @@ internal fun workspaceTranscriptName(chat: TranscriptChat): String {
  * the agent's copies of a transcript go in.
  */
 internal const val TRANSCRIPT_DIRECTORY = "transcripts"
+
+/** The part of a transcript copy's name that comes from its session's id: file-name safe, and short. */
+private fun transcriptSessionKey(sessionId: String?): String = sessionId.orEmpty().replace(Regex("[^A-Za-z0-9_-]+"), "").take(64)
 
 /** `r--------`: the agent's copy of a transcript is a record to read, not a file to edit. */
 private val READ_ONLY: Set<PosixFilePermission> = PosixFilePermissions.fromString("r--------")
@@ -340,3 +343,23 @@ internal fun transcriptLabels(context: Context): TranscriptLabels =
                 ToolStatus.ERROR to context.getString(R.string.tool_status_error),
             ),
     )
+
+/**
+ * Deletes the copies of the chat [sessionId]'s transcript that [writeWorkspaceTranscript] left in the
+ * project at [projectDir], for a chat deleted for real: nothing of it should stay behind. Matched by
+ * the session part of the name, so a copy saved under an earlier title goes too. Through
+ * [GuestFiles], which never follows a link the guest left on the way. Returns how many went.
+ */
+internal fun deleteWorkspaceTranscripts(
+    workspaceRoot: File,
+    projectDir: File,
+    sessionId: String,
+): Int {
+    val key = transcriptSessionKey(sessionId).ifEmpty { return 0 }
+    val project = projectDir.absoluteFile.normalize().relativeTo(workspaceRoot.absoluteFile.normalize()).invariantSeparatorsPath
+    if (project == ".." || project.startsWith("../")) return 0
+    val folder = listOf(project, ATTACHMENT_DIRECTORY, TRANSCRIPT_DIRECTORY).filter { it.isNotEmpty() }.joinToString("/")
+    return GuestFiles.listFiles(workspaceRoot, folder)
+        .filter { it.name.endsWith("-$key.md") }
+        .count { GuestFiles.delete(workspaceRoot, "$folder/${it.name}") }
+}
