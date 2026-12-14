@@ -1611,6 +1611,7 @@
     <string name="transcript_editor_reset">根据聊天记录重建对话内容</string>
     <string name="transcript_editor_note">只有你可以编辑此内容。AI 代理获得的是只读副本，而聊天记录本身保持不变。</string>
     <string name="transcript_editor_saved">聊天记录已保存</string>
+    <string name="transcript_editor_save_failed">无法保存聊天记录</string>
     <string name="transcript_messages">消息：%1$d</string>
     <string name="transcript_tool_calls">工具调用：%1$d</string>
     <string name="transcript_subagent">子代理</string>

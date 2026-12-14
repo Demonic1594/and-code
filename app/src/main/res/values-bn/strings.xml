@@ -1821,6 +1821,7 @@
     <string name="transcript_editor_reset">চ্যাট থেকে ট্রান্সক্রিপ্টটি পুনর্গঠন করুন</string>
     <string name="transcript_editor_note">শুধুমাত্র আপনি এটি সম্পাদনা করতে পারবেন। এআই এজেন্ট একটি শুধুমাত্র-পঠনযোগ্য কপি পায়, এবং চ্যাটটি যেমন আছে তেমনই থাকে।</string>
     <string name="transcript_editor_saved">চ্যাট ট্রান্সক্রিপ্ট সংরক্ষিত হয়েছে</string>
+    <string name="transcript_editor_save_failed">চ্যাট ট্রান্সক্রিপ্ট সংরক্ষণ করা যায়নি।</string>
     <string name="transcript_messages">বার্তা: %1$d</string>
     <string name="transcript_tool_calls">টুল কল: %1$d</string>
     <string name="transcript_subagent">সাবএজেন্ট</string>

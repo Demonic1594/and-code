@@ -1650,6 +1650,7 @@
     <string name="transcript_editor_reset">Reconstruye el historial del chat</string>
     <string name="transcript_editor_note">Solo tú puedes editar esto. El agente de IA recibe una copia de solo lectura, y el chat en sí permanece tal y como está.</string>
     <string name="transcript_editor_saved">Transcripción del chat guardada</string>
+    <string name="transcript_editor_save_failed">No se ha podido guardar el historial del chat</string>
     <string name="transcript_messages">Mensajes: %1$d</string>
     <string name="transcript_tool_calls">Llamadas a herramientas: %1$d</string>
     <string name="transcript_subagent">subagente</string>

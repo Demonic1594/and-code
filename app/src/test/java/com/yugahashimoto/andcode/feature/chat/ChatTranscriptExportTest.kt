@@ -179,6 +179,27 @@ class ChatTranscriptExportTest {
     }
 
     @Test
+    fun `an edit rewrites the agent's copy only where the user already gave it one`() {
+        val root = Files.createTempDirectory("workspace").toFile()
+        try {
+            val project = File(root, "repo").apply { mkdirs() }
+            val chat = TranscriptChat("My chat", "ses_7")
+
+            assertFalse(refreshWorkspaceTranscript(root, project, chat, "# edited"))
+            assertFalse(File(project, ".andcode-attachments").exists())
+
+            val copy = writeWorkspaceTranscript(root, project, chat, "# Chat")
+            assertTrue(refreshWorkspaceTranscript(root, project, chat, "# edited"))
+            assertEquals("# edited", copy.readText())
+        } finally {
+            root.walkBottomUp().forEach {
+                it.setWritable(true)
+                it.delete()
+            }
+        }
+    }
+
+    @Test
     fun `two chats with the same or an unspellable title get their own copies`() {
         val sameTitle = workspaceTranscriptName(TranscriptChat("Fix the build", "ses_a"))
         val other = workspaceTranscriptName(TranscriptChat("Fix the build", "ses_b"))

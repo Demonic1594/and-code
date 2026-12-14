@@ -1650,6 +1650,7 @@
     <string name="transcript_editor_reset">チャットの記録を再構築する</string>
     <string name="transcript_editor_note">これを編集できるのはあなただけです。AIエージェントには読み取り専用のコピーが渡され、チャットの内容自体はそのまま残ります。</string>
     <string name="transcript_editor_saved">チャットの記録が保存されました</string>
+    <string name="transcript_editor_save_failed">チャットの記録を保存できませんでした</string>
     <string name="transcript_messages">メッセージ数: %1$d</string>
     <string name="transcript_tool_calls">ツール呼び出し: %1$d</string>
     <string name="transcript_subagent">サブエージェント</string>

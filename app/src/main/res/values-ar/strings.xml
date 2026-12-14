@@ -1707,6 +1707,7 @@
     <string name="transcript_editor_reset">البدء من جديد من المحادثة الحالية</string>
     <string name="transcript_editor_note">أنت وحدك من يمكنه تعديل هذا. يحصل الوكيل الذكي على نسخة للقراءة فقط، وتبقى المحادثة نفسها كما هي.</string>
     <string name="transcript_editor_saved">تم حفظ نص المحادثة</string>
+    <string name="transcript_editor_save_failed">تعذر حفظ نص المحادثة</string>
     <string name="transcript_messages">الرسائل: %1$d</string>
     <string name="transcript_tool_calls">استدعاءات الأدوات: %1$d</string>
     <string name="transcript_subagent">وكيل فرعي</string>

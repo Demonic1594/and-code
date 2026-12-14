@@ -333,12 +333,36 @@ internal fun writeWorkspaceTranscript(
     chat: TranscriptChat,
     markdown: String,
 ): File {
+    val path = workspaceTranscriptPath(workspaceRoot, projectDir, chat)
+    GuestFiles.write(workspaceRoot, path, markdown, READ_ONLY)
+    return File(workspaceRoot, path)
+}
+
+/**
+ * Rewrites the agent's copy of [chat]'s transcript with [markdown], but only where the user already
+ * gave the agent one: an edit alone must not put the chat in the project. Returns whether it did.
+ */
+internal fun refreshWorkspaceTranscript(
+    workspaceRoot: File,
+    projectDir: File,
+    chat: TranscriptChat,
+    markdown: String,
+): Boolean {
+    val path = workspaceTranscriptPath(workspaceRoot, projectDir, chat)
+    if (!File(workspaceRoot, path).isFile) return false
+    GuestFiles.write(workspaceRoot, path, markdown, READ_ONLY)
+    return true
+}
+
+private fun workspaceTranscriptPath(
+    workspaceRoot: File,
+    projectDir: File,
+    chat: TranscriptChat,
+): String {
     val project = projectDir.absoluteFile.normalize().relativeTo(workspaceRoot.absoluteFile.normalize()).invariantSeparatorsPath
     check(project != ".." && !project.startsWith("../")) { "Transcript folder is outside the workspace" }
     val folder = listOf(project, ATTACHMENT_DIRECTORY, TRANSCRIPT_DIRECTORY).filter { it.isNotEmpty() }.joinToString("/")
-    val name = workspaceTranscriptName(chat)
-    GuestFiles.write(workspaceRoot, "$folder/$name", markdown, READ_ONLY)
-    return File(workspaceRoot, "$folder/$name")
+    return "$folder/${workspaceTranscriptName(chat)}"
 }
 
 /** The transcript's headings in the app's language. */

@@ -111,12 +111,14 @@ import com.yugahashimoto.andcode.ui.components.rememberHaptics
 import com.yugahashimoto.andcode.ui.lock.LocalSendGate
 import com.yugahashimoto.andcode.ui.theme.AndCodeTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 
@@ -361,7 +363,16 @@ fun ChatHomeScreen(
     var showActionSheet by remember { mutableStateOf<MessageActionTarget?>(null) }
     var showTranscriptEditor by remember { mutableStateOf(false) }
     var transcriptDraft by remember { mutableStateOf<TranscriptDraft?>(null) }
+    // The chat the editor was opened on, and its messages then: every load, save and rebuild is
+    // for that chat, whichever one is on screen when the answer comes back.
+    var editorChat by remember { mutableStateOf<TranscriptChat?>(null) }
+    var editorMessages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     val latestSessionId by rememberUpdatedState(state.sessionId)
+    LaunchedEffect(state.sessionId) {
+        showTranscriptEditor = false
+        transcriptDraft = null
+        editorChat = null
+    }
     var rewindTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
     var restoreTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
     var showArtifacts by remember { mutableStateOf(false) }
@@ -843,32 +854,45 @@ fun ChatHomeScreen(
                                         showChatMenu = false
                                         val title = state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) }
                                         val labels = transcriptLabels(context)
-                                        shareChatTranscript(
-                                            context = context,
-                                            title = title,
-                                            markdown =
-                                                transcriptToAgent.editedText(state.sessionId)
-                                                    ?: chatTranscriptMarkdown(title, shownMessages, labels, sessionId = state.sessionId),
-                                            chooserTitle = context.getString(R.string.chat_menu_share),
-                                        )
+                                        val sessionId = state.sessionId
+                                        val messages = shownMessages
+                                        coroutineScope.launch {
+                                            val markdown =
+                                                withContext(Dispatchers.IO) {
+                                                    transcriptToAgent.editedText(sessionId)
+                                                        ?: chatTranscriptMarkdown(title, messages, labels, sessionId = sessionId)
+                                                }
+                                            shareChatTranscript(
+                                                context = context,
+                                                title = title,
+                                                markdown = markdown,
+                                                chooserTitle = context.getString(R.string.chat_menu_share),
+                                            )
+                                        }
                                     },
                                     onCopy = {
                                         showChatMenu = false
                                         val title = state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) }
                                         val labels = transcriptLabels(context)
-                                        val markdown =
-                                            transcriptToAgent.editedText(state.sessionId)
-                                                ?: chatTranscriptMarkdown(title, shownMessages, labels, sessionId = state.sessionId)
-                                        val copied =
-                                            markdown.length <= MAX_CLIPBOARD_TRANSCRIPT_CHARS &&
-                                                runCatching { clipboardManager.setText(AnnotatedString(markdown)) }.isSuccess
-                                        if (copied) {
-                                            haptics.perform(HapticEvent.CONFIRM)
-                                        } else {
-                                            // Too big for the clipboard: hand it over as a file instead.
-                                            haptics.perform(HapticEvent.REJECT)
-                                            Toast.makeText(context, R.string.chat_copy_too_long, Toast.LENGTH_LONG).show()
-                                            shareChatTranscript(context, title, markdown, context.getString(R.string.chat_menu_share))
+                                        val sessionId = state.sessionId
+                                        val messages = shownMessages
+                                        coroutineScope.launch {
+                                            val markdown =
+                                                withContext(Dispatchers.IO) {
+                                                    transcriptToAgent.editedText(sessionId)
+                                                        ?: chatTranscriptMarkdown(title, messages, labels, sessionId = sessionId)
+                                                }
+                                            val copied =
+                                                markdown.length <= MAX_CLIPBOARD_TRANSCRIPT_CHARS &&
+                                                    runCatching { clipboardManager.setText(AnnotatedString(markdown)) }.isSuccess
+                                            if (copied) {
+                                                haptics.perform(HapticEvent.CONFIRM)
+                                            } else {
+                                                // Too big for the clipboard: hand it over as a file instead.
+                                                haptics.perform(HapticEvent.REJECT)
+                                                Toast.makeText(context, R.string.chat_copy_too_long, Toast.LENGTH_LONG).show()
+                                                shareChatTranscript(context, title, markdown, context.getString(R.string.chat_menu_share))
+                                            }
                                         }
                                     },
                                     // A copy the agent reads: it can look through the conversation,
@@ -1492,9 +1516,15 @@ fun ChatHomeScreen(
                         onOpenTranscript =
                             transcriptToAgent.editing?.takeIf { state.sessionId != null && shownMessages.isNotEmpty() }?.let { editing ->
                                 {
+                                    val chat = transcriptChat()
                                     transcriptDraft = null
+                                    editorChat = chat
+                                    editorMessages = shownMessages
                                     showTranscriptEditor = true
-                                    editing.load(transcriptChat(), shownMessages) { transcriptDraft = it }
+                                    editing.load(chat, shownMessages) { draft ->
+                                        if (editorChat != chat || latestSessionId != chat.sessionId) return@load
+                                        if (draft == null) showTranscriptEditor = false else transcriptDraft = draft
+                                    }
                                 }
                             },
                     ),
@@ -1733,19 +1763,29 @@ fun ChatHomeScreen(
         }
     }
 
-    if (showTranscriptEditor) {
+    val openEditorChat = editorChat
+    if (showTranscriptEditor && openEditorChat != null) {
         val editing = transcriptToAgent.editing
+        val stillOpen = { editorChat == openEditorChat && latestSessionId == openEditorChat.sessionId }
         TranscriptEditorDialog(
             draft = transcriptDraft,
             onSave = { text ->
-                editing?.save(transcriptChat(), text)
-                transcriptDraft = TranscriptDraft(text, edited = true)
+                editing?.save(openEditorChat, text) { saved ->
+                    // Shown as saved only once it is: a failed write keeps the edit unsaved.
+                    if (saved && stillOpen()) transcriptDraft = TranscriptDraft(text, edited = true)
+                }
             },
             onReset = {
+                val previous = transcriptDraft
                 transcriptDraft = null
-                editing?.reset(transcriptChat(), shownMessages) { transcriptDraft = it }
+                editing?.reset(openEditorChat, editorMessages) { draft ->
+                    if (stillOpen()) transcriptDraft = draft ?: previous
+                }
             },
-            onDismiss = { showTranscriptEditor = false },
+            onDismiss = {
+                showTranscriptEditor = false
+                editorChat = null
+            },
         )
     }
 

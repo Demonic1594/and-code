@@ -1690,6 +1690,7 @@
     <string name="transcript_editor_reset">Rebuild from the chat</string>
     <string name="transcript_editor_note">Only you can edit this. The agent gets a read-only copy, and the chat itself stays as it is.</string>
     <string name="transcript_editor_saved">Chat transcript saved</string>
+    <string name="transcript_editor_save_failed">Couldn\'t save the chat transcript</string>
     <string name="transcript_messages">Messages: %1$d</string>
     <string name="transcript_tool_calls">Tool calls: %1$d</string>
     <string name="transcript_subagent">subagent</string>

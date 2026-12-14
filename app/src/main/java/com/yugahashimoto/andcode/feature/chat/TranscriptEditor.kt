@@ -53,9 +53,12 @@ data class TranscriptDraft(
  * rendered afresh again.
  */
 class TranscriptEditing(
-    val load: (chat: TranscriptChat, messages: List<ChatMessage>, onLoaded: (TranscriptDraft) -> Unit) -> Unit,
-    val save: (chat: TranscriptChat, text: String) -> Unit,
-    val reset: (chat: TranscriptChat, messages: List<ChatMessage>, onLoaded: (TranscriptDraft) -> Unit) -> Unit,
+    /** Calls back with the draft, or null when it could not be read. */
+    val load: (chat: TranscriptChat, messages: List<ChatMessage>, onLoaded: (TranscriptDraft?) -> Unit) -> Unit,
+    /** Calls back with whether the edit was saved. */
+    val save: (chat: TranscriptChat, text: String, onSaved: (Boolean) -> Unit) -> Unit,
+    /** Calls back with the rebuilt draft, or null when it could not be rebuilt. */
+    val reset: (chat: TranscriptChat, messages: List<ChatMessage>, onLoaded: (TranscriptDraft?) -> Unit) -> Unit,
 )
 
 /**

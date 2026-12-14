@@ -13,6 +13,7 @@ import com.yugahashimoto.andcode.feature.chat.TranscriptEdits
 import com.yugahashimoto.andcode.feature.chat.TranscriptToAgent
 import com.yugahashimoto.andcode.feature.chat.chatTranscriptMarkdown
 import com.yugahashimoto.andcode.feature.chat.inlineTranscript
+import com.yugahashimoto.andcode.feature.chat.refreshWorkspaceTranscript
 import com.yugahashimoto.andcode.feature.chat.transcriptLabels
 import com.yugahashimoto.andcode.feature.chat.writeChatTranscript
 import com.yugahashimoto.andcode.feature.chat.writeWorkspaceTranscript
@@ -22,6 +23,8 @@ import com.yugahashimoto.andcode.runtime.local.AttachmentSupport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -92,55 +95,65 @@ internal fun transcriptToAgent(
                 scope,
                 edits,
                 transcript,
-            ) { chat, text -> if (local) writeWorkspaceTranscript(root, project(), chat, text) },
+            ) { chat, text -> if (local) refreshWorkspaceTranscript(root, project(), chat, text) },
         editedText = { sessionId -> runCatching { edits.read(sessionId) }.getOrNull() },
     )
 }
 
-/** Load, save and reset of the user's own edit of a chat's transcript; [writeCopy] keeps the agent's copy in step. */
+/**
+ * Load, save and reset of the user's own edit of a chat's transcript; [refreshCopy] keeps an agent's
+ * copy, where there is one, in step. One at a time: a save and a quick rebuild must land in order.
+ */
 private fun transcriptEditing(
     context: Context,
     scope: CoroutineScope,
     edits: TranscriptEdits,
     transcript: (TranscriptChat, List<ChatMessage>) -> String,
-    writeCopy: (TranscriptChat, String) -> Unit,
-): TranscriptEditing =
-    TranscriptEditing(
+    refreshCopy: (TranscriptChat, String) -> Unit,
+): TranscriptEditing {
+    val order = Mutex()
+
+    fun <T> run(
+        work: () -> T,
+        done: (T?) -> Unit,
+    ) {
+        scope.launch {
+            val result = runCatching { order.withLock { withContext(Dispatchers.IO) { work() } } }.getOrNull()
+            done(result)
+        }
+    }
+    return TranscriptEditing(
         load = { chat, messages, onLoaded ->
-            scope.launch {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        edits.read(chat.sessionId)?.let { TranscriptDraft(it, edited = true) }
-                            ?: TranscriptDraft(transcript(chat, messages), edited = false)
-                    }
-                }.onSuccess(onLoaded).onFailure { toast(context, R.string.attachment_load_failed) }
+            run({
+                edits.read(chat.sessionId)?.let { TranscriptDraft(it, edited = true) }
+                    ?: TranscriptDraft(transcript(chat, messages), edited = false)
+            }) { draft ->
+                if (draft == null) toast(context, R.string.attachment_load_failed)
+                onLoaded(draft)
             }
         },
-        save = { chat, text ->
-            scope.launch {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        edits.write(checkNotNull(chat.sessionId), text)
-                        // The agent's read-only copy follows the edit at once, on this phone.
-                        writeCopy(chat, text)
-                    }
-                }.onSuccess { toast(context, R.string.transcript_editor_saved) }
-                    .onFailure { toast(context, R.string.attachment_load_failed) }
+        save = { chat, text, onSaved ->
+            run({
+                edits.write(checkNotNull(chat.sessionId), text)
+                refreshCopy(chat, text)
+            }) { saved ->
+                toast(context, if (saved != null) R.string.transcript_editor_saved else R.string.transcript_editor_save_failed)
+                onSaved(saved != null)
             }
         },
         reset = { chat, messages, onLoaded ->
-            scope.launch {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        edits.clear(chat.sessionId)
-                        val fresh = transcript(chat, messages)
-                        writeCopy(chat, fresh)
-                        TranscriptDraft(fresh, edited = false)
-                    }
-                }.onSuccess(onLoaded).onFailure { toast(context, R.string.attachment_load_failed) }
+            run({
+                edits.clear(chat.sessionId)
+                val fresh = transcript(chat, messages)
+                refreshCopy(chat, fresh)
+                TranscriptDraft(fresh, edited = false)
+            }) { draft ->
+                if (draft == null) toast(context, R.string.transcript_editor_save_failed)
+                onLoaded(draft)
             }
         },
     )
+}
 
 private fun toast(
     context: Context,

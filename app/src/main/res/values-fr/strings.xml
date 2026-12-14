@@ -1650,6 +1650,7 @@
     <string name="transcript_editor_reset">Reconstituez la transcription à partir du chat</string>
     <string name="transcript_editor_note">Vous seul pouvez modifier ce contenu. L\'agent IA reçoit une copie en lecture seule, et le chat lui-même reste inchangé.</string>
     <string name="transcript_editor_saved">Transcription de la conversation enregistrée</string>
+    <string name="transcript_editor_save_failed">La transcription de la conversation n\'a pas pu être enregistrée</string>
     <string name="transcript_messages">Messages : %1$d</string>
     <string name="transcript_tool_calls">Appels d’outils : %1$d</string>
     <string name="transcript_subagent">sous-agent</string>

@@ -1877,6 +1877,7 @@
     <string name="transcript_editor_reset">گفت‌وگو را از نو بازسازی کن</string>
     <string name="transcript_editor_note">فقط شما می‌توانید این را ویرایش کنید. نمایندهٔ هوش مصنوعی یک نسخهٔ فقط-خواندنی دریافت می‌کند و خود چت دست‌نخورده باقی می‌ماند.</string>
     <string name="transcript_editor_saved">متن گفتگو ذخیره شد</string>
+    <string name="transcript_editor_save_failed">نتوانستیم متن گفتگو را ذخیره کنیم.</string>
     <string name="transcript_messages">پیام‌ها: %1$d</string>
     <string name="transcript_tool_calls">فراخوانی‌های ابزار: %1$d</string>
     <string name="transcript_subagent">زیرعامل</string>
