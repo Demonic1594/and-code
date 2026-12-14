@@ -1642,6 +1642,14 @@
     <string name="chat_transcript_read_prompt">このチャットの完全な記録（すべてのツール呼び出しとその結果を含む）は、`%1$s` に保存されています。必要に応じてご確認ください。これは読み取り専用のコピーであり、内容を変更してもチャットの内容には一切影響しません。</string>
     <string name="chat_transcript_saved_for_agent">チャットの全記録はワークスペース内にファイルとして保存されており、あなたのメッセージはAIエージェントにそのファイルを開くよう依頼するものです。</string>
     <string name="chat_transcript_attached">チャットの記録を次のメッセージに添付しました。エージェントが読めます。</string>
+    <string name="transcript_turn">会話のターン %1$d</string>
+    <string name="transcript_session">セッション</string>
+    <string name="transcript_exported">%1$s にエクスポートされました</string>
+    <string name="session_tools_transcript">チャットの会話記録</string>
+    <string name="session_tools_transcript_subtitle">このチャットの全記録を読む・編集する</string>
+    <string name="transcript_editor_reset">チャットの記録を再構築する</string>
+    <string name="transcript_editor_note">これを編集できるのはあなただけです。AIエージェントには読み取り専用のコピーが渡され、チャットの内容自体はそのまま残ります。</string>
+    <string name="transcript_editor_saved">チャットの記録が保存されました</string>
     <string name="transcript_messages">メッセージ数: %1$d</string>
     <string name="transcript_tool_calls">ツール呼び出し: %1$d</string>
     <string name="transcript_subagent">サブエージェント</string>

@@ -5,7 +5,11 @@ import android.widget.Toast
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.feature.chat.ChatMessage
+import com.yugahashimoto.andcode.feature.chat.TRANSCRIPT_EDITS_DIRECTORY
 import com.yugahashimoto.andcode.feature.chat.TranscriptChat
+import com.yugahashimoto.andcode.feature.chat.TranscriptDraft
+import com.yugahashimoto.andcode.feature.chat.TranscriptEditing
+import com.yugahashimoto.andcode.feature.chat.TranscriptEdits
 import com.yugahashimoto.andcode.feature.chat.TranscriptToAgent
 import com.yugahashimoto.andcode.feature.chat.chatTranscriptMarkdown
 import com.yugahashimoto.andcode.feature.chat.inlineTranscript
@@ -39,16 +43,23 @@ internal fun transcriptToAgent(
     addAttachment: (PromptAttachment) -> Unit,
 ): TranscriptToAgent {
     val local = runtime?.kind == BackendKind.LOCAL
+    val edits = TranscriptEdits(File(context.filesDir, TRANSCRIPT_EDITS_DIRECTORY))
+    val root = File(context.filesDir, "runtime/workspace")
+    val project = { AttachmentSupport.localAttachmentDirectory(workspacePath, root) }
+    // The user's edit, where there is one, is the chat's transcript from then on.
+    val transcript = { chat: TranscriptChat, messages: List<ChatMessage> ->
+        edits.read(chat.sessionId) ?: chatTranscriptMarkdown(chat.title, messages, transcriptLabels(context), sessionId = chat.sessionId)
+    }
     return TranscriptToAgent(
-        attach = { title, messages ->
+        attach = { chat, messages ->
             scope.launch {
                 runCatching {
                     val uri =
                         withContext(Dispatchers.IO) {
-                            val markdown = chatTranscriptMarkdown(title, messages, transcriptLabels(context))
+                            val markdown = transcript(chat, messages)
                             val sent =
                                 if (local) markdown else inlineTranscript(markdown, context.getString(R.string.transcript_start_left_out))
-                            writeChatTranscript(context, title, sent)
+                            writeChatTranscript(context, chat.title, sent)
                         }
                     importComposerAttachments(context, listOf(uri), workspacePath, local, runtime?.agent)
                 }.onSuccess { outcome ->
@@ -62,10 +73,7 @@ internal fun transcriptToAgent(
                 scope.launch {
                     runCatching {
                         withContext(Dispatchers.IO) {
-                            val root = File(context.filesDir, "runtime/workspace")
-                            val project = AttachmentSupport.localAttachmentDirectory(workspacePath, root)
-                            val markdown = chatTranscriptMarkdown(chat.title, messages, transcriptLabels(context))
-                            val file = writeWorkspaceTranscript(root, project, chat, markdown)
+                            val file = writeWorkspaceTranscript(root, project(), chat, transcript(chat, messages))
                             checkNotNull(AttachmentSupport.guestWorkspacePath(file, root))
                         }
                     }.onSuccess { path ->
@@ -78,8 +86,61 @@ internal fun transcriptToAgent(
                 }
                 Unit
             }.takeIf { local },
+        editing =
+            transcriptEditing(
+                context,
+                scope,
+                edits,
+                transcript,
+            ) { chat, text -> if (local) writeWorkspaceTranscript(root, project(), chat, text) },
+        editedText = { sessionId -> runCatching { edits.read(sessionId) }.getOrNull() },
     )
 }
+
+/** Load, save and reset of the user's own edit of a chat's transcript; [writeCopy] keeps the agent's copy in step. */
+private fun transcriptEditing(
+    context: Context,
+    scope: CoroutineScope,
+    edits: TranscriptEdits,
+    transcript: (TranscriptChat, List<ChatMessage>) -> String,
+    writeCopy: (TranscriptChat, String) -> Unit,
+): TranscriptEditing =
+    TranscriptEditing(
+        load = { chat, messages, onLoaded ->
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        edits.read(chat.sessionId)?.let { TranscriptDraft(it, edited = true) }
+                            ?: TranscriptDraft(transcript(chat, messages), edited = false)
+                    }
+                }.onSuccess(onLoaded).onFailure { toast(context, R.string.attachment_load_failed) }
+            }
+        },
+        save = { chat, text ->
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        edits.write(checkNotNull(chat.sessionId), text)
+                        // The agent's read-only copy follows the edit at once, on this phone.
+                        writeCopy(chat, text)
+                    }
+                }.onSuccess { toast(context, R.string.transcript_editor_saved) }
+                    .onFailure { toast(context, R.string.attachment_load_failed) }
+            }
+        },
+        reset = { chat, messages, onLoaded ->
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        edits.clear(chat.sessionId)
+                        val fresh = transcript(chat, messages)
+                        writeCopy(chat, fresh)
+                        TranscriptDraft(fresh, edited = false)
+                    }
+                }.onSuccess(onLoaded).onFailure { toast(context, R.string.attachment_load_failed) }
+            }
+        },
+    )
 
 private fun toast(
     context: Context,

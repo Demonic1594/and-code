@@ -359,6 +359,8 @@ fun ChatHomeScreen(
     var programmaticScroll by remember { mutableStateOf(false) }
     LaunchedEffect(state.sessionId) { scrollAnchor = ChatScrollAnchor() }
     var showActionSheet by remember { mutableStateOf<MessageActionTarget?>(null) }
+    var showTranscriptEditor by remember { mutableStateOf(false) }
+    var transcriptDraft by remember { mutableStateOf<TranscriptDraft?>(null) }
     val latestSessionId by rememberUpdatedState(state.sessionId)
     var rewindTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
     var restoreTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
@@ -446,6 +448,7 @@ fun ChatHomeScreen(
     val haptics = rememberHaptics()
     val sendGate = LocalSendGate.current
     val context = androidx.compose.ui.platform.LocalContext.current
+    val transcriptChat = { TranscriptChat(state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) }, state.sessionId) }
     val replySpeaker =
         rememberReplySpeaker(onUnavailable = { Toast.makeText(context, R.string.reply_speech_unavailable, Toast.LENGTH_LONG).show() })
     // A reply being read belongs to the chat it is in.
@@ -843,7 +846,9 @@ fun ChatHomeScreen(
                                         shareChatTranscript(
                                             context = context,
                                             title = title,
-                                            markdown = chatTranscriptMarkdown(title, shownMessages, labels),
+                                            markdown =
+                                                transcriptToAgent.editedText(state.sessionId)
+                                                    ?: chatTranscriptMarkdown(title, shownMessages, labels, sessionId = state.sessionId),
                                             chooserTitle = context.getString(R.string.chat_menu_share),
                                         )
                                     },
@@ -851,7 +856,9 @@ fun ChatHomeScreen(
                                         showChatMenu = false
                                         val title = state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) }
                                         val labels = transcriptLabels(context)
-                                        val markdown = chatTranscriptMarkdown(title, shownMessages, labels)
+                                        val markdown =
+                                            transcriptToAgent.editedText(state.sessionId)
+                                                ?: chatTranscriptMarkdown(title, shownMessages, labels, sessionId = state.sessionId)
                                         val copied =
                                             markdown.length <= MAX_CLIPBOARD_TRANSCRIPT_CHARS &&
                                                 runCatching { clipboardManager.setText(AnnotatedString(markdown)) }.isSuccess
@@ -871,7 +878,10 @@ fun ChatHomeScreen(
                                             attach = {
                                                 showChatMenu = false
                                                 transcriptToAgent.attach(
-                                                    state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) },
+                                                    TranscriptChat(
+                                                        state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) },
+                                                        state.sessionId,
+                                                    ),
                                                     shownMessages,
                                                 )
                                             },
@@ -1479,6 +1489,14 @@ fun ChatHomeScreen(
                         // Like the context sheet: only where the agent compacts on request, and not mid-turn.
                         onCompact = contextActions.onCompact.takeIf { state.compactAvailable && !state.isRunning },
                         onOpenArtifacts = { showArtifacts = true },
+                        onOpenTranscript =
+                            transcriptToAgent.editing?.takeIf { state.sessionId != null && shownMessages.isNotEmpty() }?.let { editing ->
+                                {
+                                    transcriptDraft = null
+                                    showTranscriptEditor = true
+                                    editing.load(transcriptChat(), shownMessages) { transcriptDraft = it }
+                                }
+                            },
                     ),
             )
         }
@@ -1713,6 +1731,22 @@ fun ChatHomeScreen(
                 }
             }
         }
+    }
+
+    if (showTranscriptEditor) {
+        val editing = transcriptToAgent.editing
+        TranscriptEditorDialog(
+            draft = transcriptDraft,
+            onSave = { text ->
+                editing?.save(transcriptChat(), text)
+                transcriptDraft = TranscriptDraft(text, edited = true)
+            },
+            onReset = {
+                transcriptDraft = null
+                editing?.reset(transcriptChat(), shownMessages) { transcriptDraft = it }
+            },
+            onDismiss = { showTranscriptEditor = false },
+        )
     }
 
     selectedImage?.let { source ->

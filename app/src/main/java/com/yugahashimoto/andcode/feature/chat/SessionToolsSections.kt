@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Insights
@@ -404,6 +405,14 @@ internal fun ThisChatSection(
     ) {
         if (state.artifactCount > 0) CountBadge(state.artifactCount)
     }
+    PanelRow(
+        icon = Icons.Default.Description,
+        title = stringResource(R.string.session_tools_transcript),
+        subtitle = stringResource(R.string.session_tools_transcript_subtitle),
+        enabled = chatActions.onOpenTranscript != null,
+        onClick = chatActions.onOpenTranscript ?: {},
+        modifier = Modifier.testTag("session-tools-transcript"),
+    )
     onOpenUsage?.let { open ->
         PanelRow(
             icon = Icons.Default.Insights,

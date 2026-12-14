@@ -1699,6 +1699,14 @@
     <string name="chat_transcript_read_prompt">يتم حفظ النص الكامل لهذه المحادثة، بما في ذلك كل استدعاء للأداة ونتيجته، في `%1$s`. يمكنك قراءته حسب حاجتك: فهذه نسخة للقراءة فقط، ولا يؤدي تغييرها إلى تغيير أي شيء في المحادثة.</string>
     <string name="chat_transcript_saved_for_agent">يتم حفظ النص الكامل للمحادثة في مساحة العمل، وتطلب رسالتك من الوكيل الذكي قراءتها.</string>
     <string name="chat_transcript_attached">أُرفق نص المحادثة برسالتك التالية ليقرأه الوكيل.</string>
+    <string name="transcript_turn">دور المحادثة %1$d</string>
+    <string name="transcript_session">الجلسة</string>
+    <string name="transcript_exported">تم التصدير في %1$s</string>
+    <string name="session_tools_transcript">نص المحادثة</string>
+    <string name="session_tools_transcript_subtitle">قراءة وتحرير السجل الكامل لهذه المحادثة</string>
+    <string name="transcript_editor_reset">البدء من جديد من المحادثة الحالية</string>
+    <string name="transcript_editor_note">أنت وحدك من يمكنه تعديل هذا. يحصل الوكيل الذكي على نسخة للقراءة فقط، وتبقى المحادثة نفسها كما هي.</string>
+    <string name="transcript_editor_saved">تم حفظ نص المحادثة</string>
     <string name="transcript_messages">الرسائل: %1$d</string>
     <string name="transcript_tool_calls">استدعاءات الأدوات: %1$d</string>
     <string name="transcript_subagent">وكيل فرعي</string>

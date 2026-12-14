@@ -1661,6 +1661,14 @@
     <string name="chat_transcript_read_prompt">Полная стенограмма этого чата, включающая все вызовы инструментов и их результаты, сохранена в файле `%1$s`. Просматривайте её по мере необходимости: это копия, доступная только для чтения, и её изменение никак не повлияет на содержимое чата.</string>
     <string name="chat_transcript_saved_for_agent">Полная стенограмма чата сохраняется в рабочей области, и в вашем сообщении содержится просьба к ИИ-агенту прочитать её.</string>
     <string name="chat_transcript_attached">Стенограмма чата прикреплена к вашему следующему сообщению, чтобы агент мог её прочитать.</string>
+    <string name="transcript_turn">Очередь в разговоре %1$d</string>
+    <string name="transcript_session">Сессия</string>
+    <string name="transcript_exported">Экспортировано %1$s</string>
+    <string name="session_tools_transcript">Стенограмма чата</string>
+    <string name="session_tools_transcript_subtitle">Прочитать и отредактировать полную историю этого чата</string>
+    <string name="transcript_editor_reset">Восстановите стенограмму чата</string>
+    <string name="transcript_editor_note">Редактировать это можете только вы. Агент ИИ получает копию, доступную только для чтения, а сам чат остаётся без изменений.</string>
+    <string name="transcript_editor_saved">Стенограмма чата сохранена</string>
     <string name="transcript_messages">Сообщения: %1$d</string>
     <string name="transcript_tool_calls">Вызовы инструментов: %1$d</string>
     <string name="transcript_subagent">субагент</string>

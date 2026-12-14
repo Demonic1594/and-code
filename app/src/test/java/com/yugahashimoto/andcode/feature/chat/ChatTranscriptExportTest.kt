@@ -51,7 +51,8 @@ class ChatTranscriptExportTest {
             )
         assertTrue(markdown, markdown.startsWith("# Fix bug\n"))
         assertTrue(markdown, markdown.contains("Messages: 2 · Tool calls: 2 · 120 in · 30 out"))
-        assertTrue(markdown, Regex("## You · [0-9-]+ [0-9:]+\n\nPlease fix it").containsMatchIn(markdown))
+        assertTrue(markdown, Regex("\n## Turn 1 · You · [0-9-]+ [0-9:]+\n\nPlease fix it").containsMatchIn(markdown))
+        assertTrue(markdown, Regex("\n### Assistant · [0-9-]+ [0-9:]+ · zai/glm-5.4 · build\n").containsMatchIn(markdown))
         assertTrue(markdown, markdown.contains(" · zai/glm-5.4 · build\n"))
         assertTrue(markdown, markdown.contains("<details><summary>Reasoning</summary>\n\ncheck the tests first\n\n</details>"))
         assertTrue(
@@ -133,13 +134,13 @@ class ChatTranscriptExportTest {
 
     @Test
     fun `a transcript too long to send inline keeps its title and its latest turns, from a turn's start`() {
-        val turn = "\n## You · 2026-01-01 00:00\n\n" + "x".repeat(1_000) + "\n"
+        val turn = "\n## Turn 1 · You · 2026-01-01 00:00\n\n" + "x".repeat(1_000) + "\n"
         val markdown = "# Long\n\n_2026-01-01 00:00_\n" + turn.repeat(MAX_INLINE_TRANSCRIPT_CHARS / 1_000 + 10)
 
         val inline = inlineTranscript(markdown, "The start is left out.")
 
         assertTrue(inline.length <= MAX_INLINE_TRANSCRIPT_CHARS)
-        assertTrue(inline, inline.startsWith("# Long\n\n_2026-01-01 00:00_\n\n_The start is left out._\n\n## You"))
+        assertTrue(inline, inline.startsWith("# Long\n\n_2026-01-01 00:00_\n\n_The start is left out._\n\n## Turn 1 · You"))
         assertTrue(inline.endsWith(turn.drop(1)))
         assertEquals("short", inlineTranscript("short", "unused"))
     }
@@ -227,6 +228,51 @@ class ChatTranscriptExportTest {
                 it.setWritable(true)
                 it.delete()
             }
+        }
+    }
+
+    @Test
+    fun `the header names the session and the span, and each prompt opens a numbered turn`() {
+        val markdown =
+            chatTranscriptMarkdown(
+                title = "Plan",
+                messages =
+                    listOf(
+                        ChatMessage(isUser = true, parts = listOf(ChatPart.Text("a", "one")), timestamp = 0),
+                        ChatMessage(isUser = false, parts = listOf(ChatPart.Text("b", "reply")), timestamp = 60_000),
+                        ChatMessage(isUser = true, parts = listOf(ChatPart.Text("c", "two")), timestamp = 120_000),
+                    ),
+                labels = labels,
+                exportedAt = Date(0),
+                sessionId = "ses_9",
+            )
+
+        assertTrue(markdown, markdown.contains("\n- Session: `ses_9`\n"))
+        assertTrue(markdown, Regex("\n- [0-9-]+ [0-9:]+ → [0-9-]+ [0-9:]+\n").containsMatchIn(markdown))
+        assertTrue(markdown, markdown.contains("\n- Exported "))
+        assertTrue(markdown, markdown.contains("\n## Turn 1 · You"))
+        assertTrue(markdown, markdown.contains("\n### Assistant"))
+        assertTrue(markdown, markdown.contains("\n## Turn 2 · You"))
+    }
+
+    @Test
+    fun `the user's edit is kept per session, replaced on save and gone on reset`() {
+        val dir = Files.createTempDirectory("edits").toFile()
+        try {
+            val edits = TranscriptEdits(dir)
+            assertEquals(null, edits.read("ses_1"))
+
+            edits.write("ses_1", "# mine")
+            edits.write("ses_1", "# mine, again")
+            edits.write("ses_2", "# other")
+
+            assertEquals("# mine, again", edits.read("ses_1"))
+            assertTrue(edits.clear("ses_1"))
+            assertEquals(null, edits.read("ses_1"))
+            assertEquals("# other", edits.read("ses_2"))
+            assertEquals(null, edits.read(null))
+        } finally {
+            dir.deleteRecursively()
         }
     }
 }

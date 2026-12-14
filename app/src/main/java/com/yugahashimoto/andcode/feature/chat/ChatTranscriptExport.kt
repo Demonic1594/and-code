@@ -30,6 +30,11 @@ internal data class TranscriptLabels(
     val moreCharacters: String = "… %1\$d more characters",
     val outputCut: String = "…output truncated",
     val subagent: String = "subagent",
+    /** Format strings for the header and the turn headings. */
+    val turn: String = "Turn %1\$d",
+    val session: String = "Session",
+    val span: String = "%1\$s → %2\$s",
+    val exported: String = "Exported %1\$s",
     val statuses: Map<ToolStatus, String> = emptyMap(),
 )
 
@@ -40,25 +45,38 @@ internal data class TranscriptLabels(
 internal const val MAX_TRANSCRIPT_TOOL_CHARS = 12_000
 
 /**
- * Renders a chat as Markdown, the whole record of it: one heading per turn with its time, model and
- * agent, the text as-is, and each tool call with its name, status, input and result. Reasoning and
- * results sit in `<details>` blocks, so the transcript reads as a conversation where Markdown is
- * rendered and still holds everything for an agent that is given it to read.
+ * Renders a chat as Markdown, the whole record of it. A header names the session, the span of time
+ * the chat covers, when it was exported and its totals. Each of the user's messages opens a numbered
+ * turn (`## Turn n`), and the replies to it follow as `###` headings with their time, model and
+ * agent; each tool call shows its name, status, input and result. Reasoning and results sit in
+ * `<details>` blocks, so the transcript reads as a conversation where Markdown is rendered and still
+ * holds everything for an agent that is given it to read.
  */
 internal fun chatTranscriptMarkdown(
     title: String,
     messages: List<ChatMessage>,
     labels: TranscriptLabels,
     exportedAt: Date = Date(),
+    sessionId: String? = null,
 ): String =
     buildString {
-        append("# ").append(title.ifBlank { "AndCode chat" }).append("\n\n")
-        append("_").append(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(exportedAt)).append("_")
-        summaryLine(messages, labels)?.let { append(" · ").append(it) }
-        append("\n")
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+        append("# ").append(title.ifBlank { "AndCode chat" }).append("\n\n")
+        sessionId?.takeIf { it.isNotBlank() }?.let { append("- ").append(labels.session).append(": `").append(it).append("`\n") }
+        if (messages.isNotEmpty()) {
+            val span = labels.span.format(time.format(Date(messages.first().timestamp)), time.format(Date(messages.last().timestamp)))
+            append("- ").append(span).append("\n")
+        }
+        append("- ").append(labels.exported.format(time.format(exportedAt))).append("\n")
+        summaryLine(messages, labels)?.let { append("- ").append(it).append("\n") }
+        var turn = 0
         messages.forEach { message ->
-            append("\n## ").append(if (message.isUser) labels.user else labels.assistant)
+            if (message.isUser) {
+                turn += 1
+                append("\n## ").append(labels.turn.format(turn)).append(" · ").append(labels.user)
+            } else {
+                append("\n### ").append(labels.assistant)
+            }
             append(" · ").append(time.format(Date(message.timestamp)))
             message.model?.let { append(" · ").append(it.providerId).append('/').append(it.modelId) }
             message.agent?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
@@ -257,8 +275,12 @@ internal fun writeChatTranscript(
  * on another machine.
  */
 class TranscriptToAgent(
-    val attach: (title: String, messages: List<ChatMessage>) -> Unit = { _, _ -> },
+    val attach: (chat: TranscriptChat, messages: List<ChatMessage>) -> Unit = { _, _ -> },
     val agentReads: ((chat: TranscriptChat, messages: List<ChatMessage>, onSaved: (prompt: String) -> Boolean) -> Unit)? = null,
+    /** The transcript editor in the session tools panel; null where there is nowhere to keep an edit. */
+    val editing: TranscriptEditing? = null,
+    /** The user's edited transcript of a session, which every export uses in place of the chat as rendered. */
+    val editedText: (sessionId: String?) -> String? = { null },
 )
 
 /** Which chat a transcript is of: its title, and its session, which keeps two chats' copies apart. */
@@ -285,7 +307,7 @@ internal fun workspaceTranscriptName(chat: TranscriptChat): String {
 internal const val TRANSCRIPT_DIRECTORY = "transcripts"
 
 /** The part of a transcript copy's name that comes from its session's id: file-name safe, and short. */
-private fun transcriptSessionKey(sessionId: String?): String = sessionId.orEmpty().replace(Regex("[^A-Za-z0-9_-]+"), "").take(64)
+internal fun transcriptSessionKey(sessionId: String?): String = sessionId.orEmpty().replace(Regex("[^A-Za-z0-9_-]+"), "").take(64)
 
 /** `r--------`: the agent's copy of a transcript is a record to read, not a file to edit. */
 private val READ_ONLY: Set<PosixFilePermission> = PosixFilePermissions.fromString("r--------")
@@ -335,6 +357,9 @@ internal fun transcriptLabels(context: Context): TranscriptLabels =
         moreCharacters = context.getString(R.string.transcript_more_characters),
         outputCut = context.getString(R.string.tool_output_truncated),
         subagent = context.getString(R.string.transcript_subagent),
+        turn = context.getString(R.string.transcript_turn),
+        session = context.getString(R.string.transcript_session),
+        exported = context.getString(R.string.transcript_exported),
         statuses =
             mapOf(
                 ToolStatus.PENDING to context.getString(R.string.tool_status_pending),

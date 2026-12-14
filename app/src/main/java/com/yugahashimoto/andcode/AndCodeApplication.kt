@@ -71,6 +71,8 @@ import com.yugahashimoto.andcode.feature.browser.HiddenAgentBrowser
 import com.yugahashimoto.andcode.feature.browser.startAgentBrowser
 import com.yugahashimoto.andcode.feature.chat.InterruptedRunTracker
 import com.yugahashimoto.andcode.feature.chat.ProcessExitReasons
+import com.yugahashimoto.andcode.feature.chat.TRANSCRIPT_EDITS_DIRECTORY
+import com.yugahashimoto.andcode.feature.chat.TranscriptEdits
 import com.yugahashimoto.andcode.feature.chat.deleteWorkspaceTranscripts
 import com.yugahashimoto.andcode.feature.schedule.AgentScheduleNotifications
 import com.yugahashimoto.andcode.feature.schedule.AppScheduleApprovalSettings
@@ -976,6 +978,10 @@ class AndCodeApplication : Application() {
                     drafts.clear(id)
                     activityRepository.markSessionRead(id)
                     messageSearch.forget(id)
+                    // The user's own edit of the chat's transcript goes with the chat.
+                    applicationScope.launch(Dispatchers.IO) {
+                        runCatching { TranscriptEdits(File(filesDir, TRANSCRIPT_EDITS_DIRECTORY)).clear(id) }
+                    }
                     folder?.let { forgetTranscriptCopies(id, it) }
                     folder?.let { removeChatWorktree(id, it) }
                 },

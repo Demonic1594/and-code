@@ -1642,6 +1642,14 @@
     <string name="chat_transcript_read_prompt">La transcripción completa de este chat, con cada llamada a una herramienta y su resultado, se guarda en `%1$s`. Léela cuando lo necesites: es una copia de solo lectura, y modificarla no cambia nada en el chat.</string>
     <string name="chat_transcript_saved_for_agent">La transcripción completa se guarda en el espacio de trabajo, y tu mensaje solicita al agente que la lea.</string>
     <string name="chat_transcript_attached">La transcripción del chat se adjunta a tu próximo mensaje, para que el agente pueda leerla.</string>
+    <string name="transcript_turn">Turno de conversación %1$d</string>
+    <string name="transcript_session">Sesión</string>
+    <string name="transcript_exported">Exportado el %1$s</string>
+    <string name="session_tools_transcript">Transcripción del chat</string>
+    <string name="session_tools_transcript_subtitle">Leer y editar el historial completo de este chat</string>
+    <string name="transcript_editor_reset">Reconstruye el historial del chat</string>
+    <string name="transcript_editor_note">Solo tú puedes editar esto. El agente de IA recibe una copia de solo lectura, y el chat en sí permanece tal y como está.</string>
+    <string name="transcript_editor_saved">Transcripción del chat guardada</string>
     <string name="transcript_messages">Mensajes: %1$d</string>
     <string name="transcript_tool_calls">Llamadas a herramientas: %1$d</string>
     <string name="transcript_subagent">subagente</string>
