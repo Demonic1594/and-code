@@ -146,14 +146,15 @@ internal class ChatHeldPrompts(
     }
 
     /**
-     * Whether a prompt sent now waits for the running turn: with send behaviour "queue", or when
+     * Whether a prompt sent now waits for the running turn: with send behaviour "queue" (or "steer",
+     * when the runtime could not take it into the turn), or when
      * [queues] says this prompt always waits (a runtime that cannot interrupt, a review); never for
      * a prompt the user chose to send now.
      */
     fun holdsForRunningTurn(
         queues: Boolean,
         sendNow: Boolean,
-    ): Boolean = !sendNow && uiState.value.isRunning && (sendBehavior.value == "queue" || queues)
+    ): Boolean = !sendNow && uiState.value.isRunning && (sendBehavior.value in WAITING_BEHAVIOURS || queues)
 
     /** Drops a held prompt; it is not sent. */
     fun remove(id: String) {
@@ -204,4 +205,9 @@ internal class ChatHeldPrompts(
         queuedPrompt: QueuedPrompt,
         sendNow: Boolean = false,
     ) = send(queuedPrompt, sendNow)
+
+    private companion object {
+        /** Send behaviours under which a prompt waits for the running turn. */
+        val WAITING_BEHAVIOURS = setOf("queue", "steer")
+    }
 }

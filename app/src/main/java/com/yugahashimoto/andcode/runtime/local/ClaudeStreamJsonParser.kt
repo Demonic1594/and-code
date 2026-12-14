@@ -24,6 +24,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.UUID
 
+/** Line types carrying Claude's own output, which only a running turn produces. */
+private val MODEL_OUTPUT_TYPES = setOf("assistant", "stream_event")
+
 /**
  * Translates one line of Claude Code's `--output-format stream-json` into app events.
  *
@@ -96,6 +99,11 @@ class ClaudeStreamJsonParser(
         turnMessageIds.clear()
     }
 
+    private fun reopenTurn() {
+        turnFinished = false
+        turnMessageIds.clear()
+    }
+
     fun requestInterrupt() {
         interruptRequested = true
     }
@@ -161,7 +169,13 @@ class ClaudeStreamJsonParser(
     fun parse(line: String): Parsed {
         val root = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull() ?: return Parsed()
         val parentToolUseId = parentToolUseIdOf(root)
-        return when (root.string("type")) {
+        val type = root.string("type")
+        // Claude answering after a result is a turn the CLI started itself: a message written mid-turn
+        // that arrived too late to join it (a steer), or a background task's notification. It is a
+        // turn like any other, so Stop, a crash and its own result treat it as running.
+        val mainThreadOutput = parentToolUseId == null && type in MODEL_OUTPUT_TYPES
+        if (turnFinished && mainThreadOutput) reopenTurn()
+        return when (type) {
             "system" -> if (parentToolUseId != null) Parsed() else parseSystem(root)
             "assistant" ->
                 if (parentToolUseId != null) {

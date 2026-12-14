@@ -529,6 +529,64 @@ class ChatViewModelTest {
         }
 
     @Test
+    fun `with steer, a prompt sent mid-turn joins the running turn without interrupting it`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(supportsSteering = true, abortsBeforeInterrupt = true))
+            val viewModel = ChatViewModel(backend)
+            viewModel.setSendBehavior("steer")
+            advanceUntilIdle()
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("also check the tests")
+            advanceUntilIdle()
+            assertEquals(listOf("prompt:first", "prompt:also check the tests"), backend.calls)
+            // The steer keeps the session's model and agent: it names neither.
+            assertNull(backend.sentPrompts.last().second.modelId)
+            assertTrue(viewModel.uiState.value.isRunning)
+            assertEquals(2, viewModel.uiState.value.messages.count { it.isUser })
+        }
+
+    @Test
+    fun `a steer the runtime refuses puts the prompt back in the composer`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(supportsSteering = true, abortsBeforeInterrupt = true))
+            val viewModel = ChatViewModel(backend)
+            viewModel.setSendBehavior("steer")
+            advanceUntilIdle()
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+
+            backend.sendFailure = IllegalStateException("turn already finished")
+            viewModel.sendMessage("too late")
+            advanceUntilIdle()
+            val state = viewModel.uiState.value
+            assertEquals(1, state.messages.count { it.isUser })
+            assertEquals("too late", state.editDraft)
+            assertTrue(state.editDraftJoinsInput)
+            assertEquals("turn already finished", state.error)
+        }
+
+    @Test
+    fun `with steer on a runtime that cannot steer, a prompt waits for the turn`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(abortsBeforeInterrupt = true))
+            val viewModel = ChatViewModel(backend)
+            viewModel.setSendBehavior("steer")
+            advanceUntilIdle()
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("second")
+            advanceUntilIdle()
+            assertEquals(listOf("prompt:first"), backend.calls)
+
+            backend.events.tryEmit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+            assertEquals(listOf("prompt:first", "prompt:second"), backend.calls)
+        }
+
+    @Test
     fun `video attachment is blocked instead of failing the session`() =
         runTest(dispatcher) {
             val backend = FakeBackend()
@@ -4908,9 +4966,13 @@ class ChatViewModelTest {
             sessionId: String,
             request: PromptRequest,
         ) {
+            sendFailure?.let { throw it }
             sentPrompts += sessionId to request
             calls += "prompt:${request.text}"
         }
+
+        /** When set, every prompt send fails with it. */
+        var sendFailure: Exception? = null
 
         override suspend fun abortSession(sessionId: String): Boolean {
             calls += "abort:$sessionId"

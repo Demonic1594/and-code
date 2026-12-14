@@ -124,6 +124,12 @@ class ClaudeCodeRuntime(
     private val sessions = linkedMapOf<String, SessionProcess>()
 
     /**
+     * The same processes, readable without this object's lock: [canSteer] is asked on the main thread,
+     * while [send] holds the lock for as long as starting a CLI takes.
+     */
+    private val liveSessions = java.util.concurrent.ConcurrentHashMap<String, SessionProcess>()
+
+    /**
      * Whether Claude Code is told to refuse writes outside the chat's folder
      * (`permissions.blockWritesOutsideWorkingDirectories`). Kept as a marker file; off by default,
      * because agents write scratch files to `/tmp` and config under the home folder.
@@ -391,6 +397,7 @@ class ClaudeCodeRuntime(
         session: SessionProcess,
     ) {
         sessions[sessionId] = session
+        liveSessions[sessionId] = session
         hasLiveSessions.value = true
     }
 
@@ -407,6 +414,7 @@ class ClaudeCodeRuntime(
         val session = sessions[sessionId] ?: return null
         if (onlyProcess != null && session.process !== onlyProcess) return null
         sessions.remove(sessionId)
+        liveSessions.remove(sessionId, session)
         hasLiveSessions.value = sessions.isNotEmpty()
         return session
     }
@@ -505,6 +513,37 @@ class ClaudeCodeRuntime(
             events.tryEmit(OpenCodeEvent.SessionError(sessionId, error.message))
             events.tryEmit(OpenCodeEvent.SessionIdle(sessionId))
         }
+
+    /**
+     * Whether [sessionId] has a turn running that [steer] can join. Takes no lock, so the main thread
+     * never waits behind a CLI being started; [steer] checks again under the lock before writing.
+     */
+    fun canSteer(sessionId: String): Boolean = liveSessions[sessionId]?.let { it.process.isAlive && !it.parser.turnFinished } == true
+
+    /**
+     * Adds [prompt] to the turn [sessionId] is running, without stopping it. A user message written
+     * to the CLI's stream-json input mid-turn reaches Claude as soon as the tool calls it is running
+     * finish, and is answered with the rest of the turn; when no tool call is left to finish (Claude
+     * is already writing its last reply), the CLI answers it in a new turn right after this one. So
+     * unlike [send], no new turn begins here. False when no turn
+     * is running (the caller then sends or holds the prompt as usual).
+     */
+    @Synchronized
+    fun steer(
+        sessionId: String,
+        prompt: String,
+        attachments: List<PromptAttachment>,
+        model: String?,
+    ): Boolean {
+        val session =
+            sessions[sessionId]?.takeIf { it.process.isAlive && !it.parser.turnFinished } ?: return false
+        recordUserMessage(sessionId, prompt, attachments, model)
+        session.process.outputStream.apply {
+            write((json.encodeToString(JsonObject.serializer(), userMessage(prompt, attachments)) + "\n").toByteArray())
+            flush()
+        }
+        return true
+    }
 
     /**
      * Stops the running turn of [sessionId] while keeping its CLI process alive.

@@ -1397,6 +1397,21 @@ class ChatViewModel(
         // it - interrupting there kills the in-flight one-shot process instead of cancelling a
         // request, which surfaced as a crash. See RuntimeCapabilities.forcesQueue.
         val mustQueue = (currentBackend as? RuntimeTarget)?.capabilities?.forcesQueue == true
+        // A review, a held prompt sent now, or a runtime that must queue never joins the running turn.
+        val mayJoinTurn = fromComposer && !sendNow && !mustQueue
+        if (mayJoinTurn &&
+            steerIntoRunningTurn(
+                currentBackend,
+                normalized,
+                outgoingText,
+                modelAttachments,
+                pendingAttachments,
+                pendingPreviews,
+                usesComposer,
+            )
+        ) {
+            return
+        }
         if (heldPrompts.holdsForRunningTurn(queues = mustQueue || !fromComposer, sendNow = sendNow)) {
             heldPrompts.hold(
                 QueuedPrompt(
@@ -1520,6 +1535,78 @@ class ChatViewModel(
                 sentTurn.failSend(error, capturedSessionId, draftGeneration)
             }
         }
+    }
+
+    /**
+     * With the "steer" send behaviour, adds a prompt to the turn that is running instead of
+     * stopping it or waiting for it: Codex's `turn/steer`, OpenCode V2's prompt endpoint and a
+     * message written into Claude Code's running stream all reach the agent before its turn ends.
+     * The prompt keeps the session's model and agent. False when steering does not apply (another
+     * behaviour, nothing running, a runtime that cannot steer, a turn not ready for it), and the
+     * prompt then waits for the turn as with "queue" (see [ChatHeldPrompts.holdsForRunningTurn]).
+     */
+    private fun steerIntoRunningTurn(
+        currentBackend: OpenCodeBackend,
+        /** What was typed, before the attachment notes; what a refused steer puts back. */
+        typedText: String,
+        outgoingText: String,
+        modelAttachments: List<PromptAttachment>,
+        pendingAttachments: List<PromptAttachment>,
+        pendingPreviews: List<android.graphics.Bitmap>,
+        usesComposer: Boolean,
+    ): Boolean {
+        val state = _uiState.value
+        val sessionId = state.sessionId?.takeIf { state.isRunning && sendBehavior.value == SendBehavior.STEER.key }
+        val target = currentBackend as? RuntimeTarget
+        if (sessionId == null || target == null) return false
+        val request =
+            PromptRequest(
+                text = outgoingText,
+                attachments = requestAttachments(modelAttachments, state.selectedProviderId, state.selectedModelId),
+            )
+        val steer = target.prepareSteer(sessionId, request) ?: return false
+        val userMessage =
+            ChatMessage(
+                isUser = true,
+                parts =
+                    outgoingText.takeIf { it.isNotEmpty() }?.let {
+                        listOf(ChatPart.Text(id = UUID.randomUUID().toString(), text = it))
+                    }.orEmpty(),
+                attachments = pendingAttachments,
+                imagePreviews = pendingPreviews,
+            )
+        _uiState.update {
+            it.copy(
+                messages = it.messages + userMessage,
+                attachments = if (usesComposer) emptyList() else it.attachments,
+                imagePreviews = if (usesComposer) emptyList() else it.imagePreviews,
+            )
+        }
+        // Until the runtime reports the prompt, a transcript reload must not drop its bubble.
+        undelivered.track(sessionId, userMessage.id)
+        if (usesComposer) clearDraft(sessionId)
+        viewModelScope.launch {
+            runCatching { steer() }.onFailure { error ->
+                if (error is CancellationException) throw error
+                undelivered.forget(userMessage.id)
+                // A steer refused (the turn ended as it arrived) must not lose what was typed: the
+                // bubble goes, and the text and attachments go back into the composer - only this
+                // chat's, so a prompt is never put where it could be sent to another chat.
+                _uiState.update {
+                    if (it.sessionId != sessionId) return@update it
+                    val pending = it.editDraft.takeIf { _ -> it.editDraftJoinsInput }
+                    it.copy(
+                        messages = it.messages.filterNot { message -> message.id == userMessage.id },
+                        error = error.message ?: error.toString(),
+                        editDraft = listOfNotNull(pending, typedText.takeIf { text -> text.isNotEmpty() }).joinToString("\n\n"),
+                        editDraftJoinsInput = true,
+                        attachments = it.attachments + pendingAttachments,
+                        imagePreviews = it.imagePreviews + pendingPreviews,
+                    )
+                }
+            }
+        }
+        return true
     }
 
     /**

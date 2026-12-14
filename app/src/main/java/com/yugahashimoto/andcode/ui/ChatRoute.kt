@@ -338,6 +338,7 @@ internal fun ChatRoute(
             onToggleAutoAccept = settingsViewModel::setAutoAcceptPermissions,
             sendBehavior = sendBehavior,
             forcesQueue = selectedRuntime?.capabilities?.forcesQueue == true,
+            supportsSteering = selectedRuntime?.capabilities?.supportsSteering == true,
             enterToSend = preferences.enterToSend,
             autoExpandReasoning = preferences.autoExpandReasoning,
             onSendMessage = { text ->

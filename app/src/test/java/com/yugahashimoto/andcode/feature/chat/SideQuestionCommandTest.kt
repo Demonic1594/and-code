@@ -65,4 +65,21 @@ class SideQuestionCommandTest {
         assertEquals(RunningSendAction.SIDE_QUESTION, runningSendAction("queue", forcesQueue = false, sideQuestion = true))
         assertEquals(RunningSendAction.SIDE_QUESTION, runningSendAction("interrupt", forcesQueue = true, sideQuestion = true))
     }
+
+    @Test
+    fun `mid-turn, steer keeps the send action where the runtime can steer and queues elsewhere`() {
+        assertEquals(
+            RunningSendAction.STEER,
+            runningSendAction("steer", forcesQueue = false, sideQuestion = false, supportsSteering = true),
+        )
+        assertEquals(
+            RunningSendAction.QUEUE,
+            runningSendAction("steer", forcesQueue = false, sideQuestion = false, supportsSteering = false),
+        )
+        assertEquals(RunningSendAction.QUEUE, runningSendAction("steer", forcesQueue = true, sideQuestion = false, supportsSteering = true))
+        assertEquals(
+            RunningSendAction.NONE,
+            runningSendAction("interrupt", forcesQueue = false, sideQuestion = false, supportsSteering = true),
+        )
+    }
 }

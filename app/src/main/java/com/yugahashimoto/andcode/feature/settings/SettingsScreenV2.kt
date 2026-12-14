@@ -350,15 +350,10 @@ fun SettingsScreenV2(
                 SettingsRow(
                     icon = Icons.AutoMirrored.Filled.Send,
                     title = stringResource(R.string.send_behavior_row),
-                    // Interrupt or queue until steering reaches the fork's composer: it treats every
-                    // other mode as interrupt, so offering Steer or Auto would cut the turn short.
-                    value =
-                        if (sendBehavior == "queue") {
-                            stringResource(R.string.send_behavior_queue)
-                        } else {
-                            stringResource(R.string.send_behavior_interrupt)
-                        },
-                    onClick = { onSendBehaviorChange(if (sendBehavior == "queue") "interrupt" else "queue") },
+                    // Interrupt stops the turn, Queue waits for it, Steer adds the prompt to it where the
+                    // runtime can (Codex, OpenCode V2, Claude Code) and waits for it elsewhere.
+                    value = stringResource(sendBehaviorLabel(sendBehavior)),
+                    onClick = { onSendBehaviorChange(nextSendBehavior(sendBehavior)) },
                 )
                 SettingsDivider()
                 SettingsToggleRow(
@@ -1311,3 +1306,19 @@ private fun SettingsScreenV2Preview() {
         )
     }
 }
+
+/** The label of the send behaviour [key] names; anything unknown reads as Interrupt, as the composer treats it. */
+internal fun sendBehaviorLabel(key: String): Int =
+    when (key) {
+        "queue" -> R.string.send_behavior_queue
+        "steer" -> R.string.send_behavior_steer
+        else -> R.string.send_behavior_interrupt
+    }
+
+/** The send behaviour a tap on the row moves to: Interrupt, then Queue, then Steer. */
+internal fun nextSendBehavior(key: String): String =
+    when (key) {
+        "queue" -> "steer"
+        "steer" -> "interrupt"
+        else -> "queue"
+    }
