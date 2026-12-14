@@ -376,7 +376,7 @@ class AgentChatService internal constructor(
             .coerceIn(1, AgentChatLimits.MAX_TIMEOUT_SECONDS) * 1000L
 
     private companion object {
-        const val OFF_HINT = "Agent-to-agent messaging is off. The user can turn it on in AndCode under Settings > System."
+        const val OFF_HINT = "Agent-to-agent messaging is off. The user can turn it on in AndCode under Settings > Agents & runtime."
         const val WAIT_REFUSED_HINT =
             "the chat's reply is not open to agents until the user allows reading it. Your own message's" +
                 " answer is yours: pass the replyTicket that session_send or session_create returned, or use" +
