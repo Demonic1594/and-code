@@ -61,13 +61,45 @@ class RunMcpScriptTest {
     }
 
     @Test
-    fun `the server lists the seven run tools`() {
+    fun `the server lists the eight run tools`() {
         val names =
             run(
                 "def bridge(op, args): raise AssertionError(op)",
                 "print(','.join(sorted(t['name'] for t in m.TOOLS)))",
             )
-        assertEquals("run_list,run_logs,run_restart,run_shell,run_shell_job,run_start,run_stop", names)
+        assertEquals("run_environment,run_list,run_logs,run_restart,run_shell,run_shell_job,run_start,run_stop", names)
+    }
+
+    @Test
+    fun `run_environment reports the machine and tells a program that starts from one that is broken`() {
+        val result =
+            run(
+                "def bridge(op, args): raise AssertionError(op)",
+                """
+                import os, tempfile
+                bin_dir = tempfile.mkdtemp()
+                for name, body in (('good', 'echo good 1.2.3'), ('bad', 'echo cannot map memory >&2; exit 1')):
+                    path = os.path.join(bin_dir, name)
+                    with open(path, 'w') as handle:
+                        handle.write('#!/bin/sh\n' + body + '\n')
+                    os.chmod(path, 0o755)
+                os.environ['PATH'] = bin_dir + os.pathsep + os.environ.get('PATH', '')
+                m.TOOLCHAIN = (('good', '--version'), ('bad', '--version'), ('missing', '--version'))
+                plain = m.tool_environment({})
+                print(sorted(k for k in ('arch', 'cpus', 'memoryMb', 'underProot', 'disk', 'suggestedJobs') if k in plain), 'toolchain' in plain)
+                print(plain['suggestedJobs'] >= 1, plain['underProot'])
+                full = m.tool_environment({'tools': True})
+                print(full['toolchain'])
+                print(any('bad' in note for note in [full.get('note', '')]))
+                """,
+            )
+        assertEquals(
+            "['arch', 'cpus', 'disk', 'memoryMb', 'suggestedJobs', 'underProot'] False\n" +
+                "True False\n" +
+                "{'good': 'good 1.2.3', 'bad': \"can't start (exit 1): cannot map memory\"}\n" +
+                "True",
+            result,
+        )
     }
 
     @Test
@@ -77,7 +109,7 @@ class RunMcpScriptTest {
                 "def bridge(op, args): raise AssertionError(op)",
                 "print(','.join(sorted(t['name'] for t in m.TOOLS if t['annotations']['readOnlyHint'])))",
             )
-        assertEquals("run_list,run_logs", readOnly)
+        assertEquals("run_environment,run_list,run_logs", readOnly)
     }
 
     @Test

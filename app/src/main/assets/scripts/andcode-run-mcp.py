@@ -33,6 +33,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -998,6 +999,164 @@ def tool_shell_job(args):
     return _dump(result) + "\n--- output ---\n" + text
 
 
+# ----------------------------------------------------------------------------- run_environment
+
+# Commands an agent reaches for, with the flag that prints a version. Run only when asked (tools: true):
+# under PRoot each start costs tens of milliseconds, and the check is there to catch a program that is
+# installed but can't start, such as a JVM refused by the device's W^X rule.
+TOOLCHAIN = (
+    ("python3", "--version"),
+    ("node", "--version"),
+    ("npm", "--version"),
+    ("java", "-version"),
+    ("gcc", "--version"),
+    ("clang", "--version"),
+    ("make", "--version"),
+    ("go", "version"),
+    ("rustc", "--version"),
+    ("git", "--version"),
+    ("rg", "--version"),
+    ("ctags", "--version"),
+    ("ast-grep", "--version"),
+)
+TOOL_CHECK_TIMEOUT_S = 15
+# Android 12 and later stop child processes of all apps together past 32 ("phantom processes").
+PHANTOM_LIMIT = 32
+# Room a parallel compile or test worker needs, for the suggested job count.
+MB_PER_JOB = 700
+
+
+def _meminfo():
+    info = {}
+    try:
+        with open("/proc/meminfo", encoding="ascii", errors="replace") as handle:
+            for line in handle:
+                key, _, rest = line.partition(":")
+                fields = rest.split()
+                if fields and fields[0].isdigit():
+                    info[key] = int(fields[0]) // 1024  # MB
+    except OSError:
+        pass
+    return info
+
+
+def _tracer():
+    """The name of the program tracing this one (proot, a debugger), or None."""
+    try:
+        with open("/proc/self/status", encoding="ascii", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("TracerPid:"):
+                    pid = line.split()[1]
+                    break
+            else:
+                return None
+    except OSError:
+        return None
+    if pid == "0":
+        return None
+    try:
+        with open(f"/proc/{pid}/comm", encoding="utf-8", errors="replace") as handle:
+            return handle.read().strip() or "unknown"
+    except OSError:
+        return "unknown"
+
+
+def _free_mb(path):
+    try:
+        stat = os.statvfs(path)
+    except OSError:
+        return None
+    return {"freeMb": stat.f_bavail * stat.f_frsize // (1024 * 1024), "totalMb": stat.f_blocks * stat.f_frsize // (1024 * 1024)}
+
+
+def _process_count():
+    try:
+        return sum(1 for name in os.listdir("/proc") if name.isdigit())
+    except OSError:
+        return None
+
+
+def _toolchain():
+    """{program: its version line, or why it can't start} for each one installed, checked side by side."""
+    import concurrent.futures
+
+    installed = [(name, flag, shutil.which(name)) for name, flag in TOOLCHAIN]
+    installed = [(name, flag, path) for name, flag, path in installed if path]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        answers = list(pool.map(lambda item: _version_of(*item), installed))
+    return {name: answer for (name, _, _), answer in zip(installed, answers)}
+
+
+def _version_of(name, flag, path):
+    """Its version line, or why it can't start."""
+    try:
+        proc = subprocess.run(
+            [path, flag], capture_output=True, text=True, errors="replace", timeout=TOOL_CHECK_TIMEOUT_S, stdin=subprocess.DEVNULL
+        )
+    except subprocess.TimeoutExpired:
+        return f"did not answer {flag} within {TOOL_CHECK_TIMEOUT_S} s"
+    except OSError as error:
+        return f"can't start: {error.strerror or error}"
+    # The JVM names JAVA_TOOL_OPTIONS before its version.
+    text = [line for line in (proc.stdout.strip() or proc.stderr.strip()).splitlines() if not line.startswith("Picked up ")]
+    first = text[0][:120] if text else ""
+    return first if proc.returncode == 0 else f"can't start (exit {proc.returncode}): {' '.join(text[-2:])[:200]}"
+
+
+def tool_environment(args):
+    memory = _meminfo()
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    available = memory.get("MemAvailable")
+    tracer = _tracer()
+    result = {
+        "arch": os.uname().machine,
+        "kernel": os.uname().release,
+        "cpus": cpus,
+        "memoryMb": {"total": memory.get("MemTotal"), "available": available, "swapFree": memory.get("SwapFree")},
+        "underProot": tracer == "proot",
+    }
+    if tracer and tracer != "proot":
+        result["tracedBy"] = tracer
+    try:
+        result["load1m"] = round(os.getloadavg()[0], 2)
+    except OSError:
+        pass
+    disks = {}
+    for label, path in (("workspace", "/workspace"), ("tmp", tempfile.gettempdir()), ("home", str(Path.home()))):
+        if os.path.isdir(path):
+            disks[label] = dict(path=path, **(_free_mb(path) or {}))
+    result["disk"] = disks
+    processes = _process_count()
+    if processes is not None:
+        result["processes"] = processes
+    jobs = max(1, min(cpus, available // MB_PER_JOB)) if available else cpus
+    result["suggestedJobs"] = jobs
+    notes = []
+    if available is not None and available < 1500:
+        notes.append(f"Only {available} MB of memory is free: build and test with -j{jobs} or fewer, and stop servers you no longer need.")
+    if result["underProot"]:
+        notes.append(
+            "Running under PRoot: every system call is relayed, so many small file operations and process starts are slow."
+            " Prefer one batched command or the files_* tools over loops of small shell commands."
+        )
+    if processes is not None and processes >= PHANTOM_LIMIT - 8:
+        notes.append(
+            f"{processes} processes are running. Android 12+ may stop child processes past {PHANTOM_LIMIT} across all apps"
+            " (\"signal 9\"), so stop what you no longer need."
+        )
+    for label, disk in disks.items():
+        if disk.get("freeMb") is not None and disk["freeMb"] < 1024:
+            notes.append(f"{label} ({disk['path']}) has only {disk['freeMb']} MB free.")
+    if args.get("tools") is True:
+        result["toolchain"] = _toolchain()
+        broken = [name for name, line in result["toolchain"].items() if line.startswith(("can't start", "did not answer"))]
+        if broken:
+            notes.append(f"Installed but not working: {', '.join(broken)}.")
+    if notes:
+        result["note"] = " ".join(notes)
+    return result
+
+
 PROCESS_NOTE = (
     " The app keeps it running after your turn, keeps the phone awake and shows it to the user;"
     " a shell background job dies when the phone sleeps."
@@ -1073,6 +1232,18 @@ TOOLS = [
         "annotations": {"title": "Read process output", **READ_ONLY},
     },
     {
+        "name": "run_environment",
+        "description": "Use instead of uname, nproc, free, df, ps | wc and --version checks in the shell: this machine's CPU "
+        "architecture, cores, free memory and disk, whether it runs under PRoot, how many processes run, a safe parallel job "
+        "count (-j), and warnings that matter here (little memory, Android's limit on child processes). tools: true also "
+        "checks which compilers, runtimes and search tools are installed and actually start.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"tools": {"type": "boolean", "description": "Also check the toolchain (slower: starts each program once)."}},
+        },
+        "annotations": {"title": "Machine and toolchain", **READ_ONLY},
+    },
+    {
         "name": "run_list",
         "description": "Use instead of ps or `andcode-run list`: every kept process with status, port (portSource given or detected), URL, uptime, restarts and exit code.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -1142,6 +1313,7 @@ HANDLERS = {
     "run_start": tool_start,
     "run_logs": tool_logs,
     "run_list": tool_list,
+    "run_environment": tool_environment,
     "run_stop": tool_stop,
     "run_restart": tool_restart,
 }
