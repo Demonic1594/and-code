@@ -11,7 +11,7 @@ class ReleaseMetadataTest {
         val releaseVersion = repositoryRoot().resolve(".release-version").readText().trim().removePrefix("v")
 
         assertEquals(releaseVersion, BuildConfig.VERSION_NAME)
-        assertEquals(82, BuildConfig.VERSION_CODE)
+        assertEquals(84, BuildConfig.VERSION_CODE)
     }
 
     @Test

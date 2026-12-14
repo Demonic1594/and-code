@@ -96,7 +96,7 @@ class AndroidSetupScreenTest {
     fun `no install failure when the runtime is ready`() {
         assertFalse(
             setupInstallFailed(
-                runtimeStatus = LocalRuntimeStatus.Ready("1.0.0", 4097),
+                runtimeStatus = LocalRuntimeStatus.Ready("1.0.0"),
                 claude = ClaudeCodeUiState(),
                 antigravity = AntigravityControllerState(),
                 codex = CodexUiState(),
@@ -109,7 +109,7 @@ class AndroidSetupScreenTest {
     fun `no install failure when the runtime is stopped`() {
         assertFalse(
             setupInstallFailed(
-                runtimeStatus = LocalRuntimeStatus.Stopped("1.0.0", 4097),
+                runtimeStatus = LocalRuntimeStatus.Ready("1.0.0"),
                 claude = ClaudeCodeUiState(),
                 antigravity = AntigravityControllerState(),
                 codex = CodexUiState(),

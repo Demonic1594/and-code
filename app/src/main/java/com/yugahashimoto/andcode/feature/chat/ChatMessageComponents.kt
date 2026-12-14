@@ -5,7 +5,6 @@ import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -527,14 +527,18 @@ internal fun InlineText(
     // Agent-authored Markdown can contain file:// links: the default UriHandler would
     // forward those to another app and crash with FileUriExposedException (issue #300).
     ProvideSafeUriHandler {
-        SelectionContainer {
-            // Resolve paragraph direction from the content (first-strong heuristic) instead of
-            // the app layout direction, so mixed Arabic/English text (issue #341) is not laid out
-            // with a forced base direction that visually reverses line starts and ends.
-            Column {
-                Text(text = shown, style = style.copy(textDirection = TextDirection.Content))
-                if (bounded.shortened) {
-                    ChatDisplayShortenedNote()
+        // A new generation disposes this container and with it the selection and its toolbar, which
+        // is the only way to clear them when the user taps outside every inline selection (issue #696).
+        key(LocalChatSelectionReset.current?.generation) {
+            SelectionContainer {
+                // Resolve paragraph direction from the content (first-strong heuristic) instead of
+                // the app layout direction, so mixed Arabic/English text (issue #341) is not laid out
+                // with a forced base direction that visually reverses line starts and ends.
+                Column {
+                    Text(text = shown, style = style.copy(textDirection = TextDirection.Content))
+                    if (bounded.shortened) {
+                        ChatDisplayShortenedNote()
+                    }
                 }
             }
         }
@@ -718,7 +722,7 @@ private fun CodeBlockView(code: String) {
     // `code` from the button below.
     val boundedCode = remember(code) { boundTextForDisplay(code) }
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().replyActions(),
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -909,14 +913,14 @@ private fun ChatImageThumbnail(
         Image(
             bitmap = bitmap.asImageBitmap(),
             contentDescription = source.filename ?: stringResource(R.string.cd_image_preview),
-            modifier = modifier.testTag("chat-image-thumbnail").clickable { onImageClick(source.copy(preview = bitmap)) },
+            modifier = modifier.testTag("chat-image-thumbnail").replyActions { onImageClick(source.copy(preview = bitmap)) },
             contentScale = ContentScale.Fit,
         )
     } else {
         Surface(
             shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-            modifier = modifier.testTag("chat-image-thumbnail").clickable { onImageClick(source) },
+            modifier = modifier.testTag("chat-image-thumbnail").replyActions { onImageClick(source) },
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

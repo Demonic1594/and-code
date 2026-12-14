@@ -257,6 +257,11 @@
     <string name="open_file">باز کردن</string>
 
     <string name="local_runtime_screen_title">runtime(محیط اجرا) محلی</string>
+    <string name="runtime_check_pending">در انتظار بررسی</string>
+    <string name="runtime_check_active">در حال بررسی…</string>
+    <string name="runtime_scanning">در حال اسکن…</string>
+    <string name="runtime_loading">در حال بارگذاری…</string>
+    <string name="opencode_service_status">سرویس OpenCode</string>
     <string name="refresh_diagnostics_description">به‌روزرسانی تشخیص‌ها و اطلاعات به‌روزرسانی</string>
     <string name="operation_failed_title">عملیات نشد</string>
     <string name="update_confirm_title">به OpenCode %1$s به‌روزرسانی شود؟</string>
@@ -885,10 +890,14 @@
     <string name="side_panel_files_title">فایل‌ها</string>
     <string name="side_panel_files_desc">مرورگر فایل</string>
     <string name="action_copy">کپی</string>
+    <string name="message_actions">عملیات پیام</string>
     <string name="action_copy_markdown">کپی به‌صورت Markdown(مارک‌داون)</string>
     <string name="action_copied">کپی شد</string>
     <string name="tool_copy_block">کپی %1$s</string>
     <string name="action_edit_message">ویرایش و فرستادن دوباره</string>
+    <string name="action_delete_from_here">حذف از اینجا</string>
+    <string name="delete_message_from_here_title">این پیام و همهٔ بعد از آن حذف شود؟</string>
+    <string name="delete_message_from_here_body">آنها از گفتگو و از زمینهٔ مدل حذف می‌شوند. این کار برگشت‌پذیر نیست.</string>
     <string name="action_fork_session">انشعاب نشست</string>
     <string name="attach_file">فایل</string>
     <string name="attach_camera">دوربین</string>
@@ -1074,6 +1083,7 @@
     <string name="activity_event_error">خطای اجرا</string>
     <string name="activity_event_stalled">اجرا ساکت شده</string>
     <string name="activity_event_settled">اجرای گیرکرده حل شد</string>
+    <string name="activity_event_runtime_restarted">سرور محلی OpenCode در حین اجرای این فرآیند مجدداً راه‌اندازی شد</string>
     <string name="activity_event_question">سؤال</string>
     <string name="activity_event_unknown">رویداد پشتیبانی‌نشده</string>
     <string name="connection_info_incomplete">اطلاعات اتصال ناقص است</string>

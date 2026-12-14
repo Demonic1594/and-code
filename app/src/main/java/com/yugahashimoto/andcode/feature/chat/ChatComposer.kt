@@ -73,6 +73,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -319,7 +320,10 @@ internal fun ChatComposer(
         }
 
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .dismissComposerMenuOnTap(LocalView.current, baseTextToolbar),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -373,7 +377,7 @@ internal fun ChatComposer(
                                                 }
                                             },
                                     )
-                                    .testTag("chat-message-input")
+                                    .testTag(COMPOSER_INPUT_TAG)
                                     .onPreviewKeyEvent { event ->
                                         val pasteImage =
                                             event.type == KeyEventType.KeyDown &&

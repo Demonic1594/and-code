@@ -48,7 +48,6 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Policy
-import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.SmartToy
@@ -112,15 +111,13 @@ fun SettingsScreenV2(
     onToggleNotifications: (Boolean) -> Unit,
     analyticsEnabled: Boolean = false,
     onToggleAnalytics: (Boolean) -> Unit = {},
-    localRuntimeIdleStopEnabled: Boolean = true,
-    onToggleLocalRuntimeIdleStop: (Boolean) -> Unit = {},
-    appVersion: String,
     onOpenDrawer: () -> Unit,
     onOpenAssistantSettings: () -> Unit,
     onOpenVoiceSettings: () -> Unit,
     onOpenProviderSettings: () -> Unit,
     onOpenAgentSettings: () -> Unit = {},
     onOpenGitHubSettings: () -> Unit = {},
+    onOpenAdb: () -> Unit,
     onOpenLocalRuntime: () -> Unit,
     onOpenGuestBrowser: () -> Unit = {},
     languageServersEnabled: Boolean = false,
@@ -256,14 +253,28 @@ fun SettingsScreenV2(
                     onClick = onOpenLocalRuntime,
                 )
                 SettingsDivider()
-                SettingsToggleRow(
-                    icon = Icons.Default.PowerSettingsNew,
-                    title = stringResource(R.string.local_runtime_idle_stop_row),
-                    subtitle = stringResource(R.string.local_runtime_idle_stop_row_description),
-                    checked = localRuntimeIdleStopEnabled,
-                    onCheckedChange = onToggleLocalRuntimeIdleStop,
-                )
-                SettingsDivider()
+                val androidControlStatus = rememberAndroidControlStatus()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    SettingsRow(
+                        icon = Icons.Default.Terminal,
+                        title = stringResource(R.string.android_adb_settings_row),
+                        trailing = {
+                            StatusPill(
+                                text =
+                                    stringResource(
+                                        if (androidControlStatus.adbConnected) {
+                                            R.string.android_control_status_connected
+                                        } else {
+                                            R.string.android_control_status_disconnected
+                                        },
+                                    ),
+                                active = androidControlStatus.adbConnected,
+                            )
+                        },
+                        onClick = onOpenAdb,
+                    )
+                    SettingsDivider()
+                }
                 SettingsRow(
                     icon = Icons.Default.Build,
                     title = stringResource(R.string.server_info_settings_row),
@@ -568,27 +579,6 @@ fun SettingsScreenV2(
                         )
                     }
                     SettingsDivider()
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        SettingsRow(
-                            icon = Icons.Default.Terminal,
-                            title = stringResource(R.string.android_adb_settings_row),
-                            trailing = {
-                                StatusPill(
-                                    text =
-                                        stringResource(
-                                            if (androidControlStatus.adbConnected) {
-                                                R.string.android_control_status_connected
-                                            } else {
-                                                R.string.android_control_status_disconnected
-                                            },
-                                        ),
-                                    active = androidControlStatus.adbConnected,
-                                )
-                            },
-                            onClick = onOpenLocalRuntime,
-                        )
-                        SettingsDivider()
-                    }
                     SettingsToggleRow(
                         icon = Icons.Default.Build,
                         title = stringResource(R.string.android_apk_install_title),
@@ -1293,12 +1283,12 @@ private fun SettingsScreenV2Preview() {
             assistantConfigured = true,
             notificationsEnabled = true,
             onToggleNotifications = {},
-            appVersion = "0.2.0",
             onOpenDrawer = {},
             onOpenAssistantSettings = {},
             onOpenVoiceSettings = {},
             onOpenProviderSettings = {},
             onOpenAgentSettings = {},
+            onOpenAdb = {},
             onOpenLocalRuntime = {},
             onOpenRemoteConnection = {},
             onOpenWorkspaces = {},

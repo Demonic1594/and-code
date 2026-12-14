@@ -217,13 +217,6 @@ object AgentSettingsCatalog {
                 read = { it.autoArchiveMaxSessions },
             ),
             AgentSettingDescriptor(
-                key = "localRuntimeIdleStopEnabled",
-                category = "runtime",
-                description = "Stop the on-device runtime after it has been idle in the background (saves battery).",
-                type = AgentSettingType.BOOLEAN,
-                read = { it.localRuntimeIdleStopEnabled },
-            ),
-            AgentSettingDescriptor(
                 key = "languageServersEnabled",
                 category = "runtime",
                 description =

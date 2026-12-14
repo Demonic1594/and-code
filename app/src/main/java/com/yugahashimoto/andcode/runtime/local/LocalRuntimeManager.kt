@@ -5,8 +5,11 @@ import com.yugahashimoto.andcode.runtime.LocalRuntimeStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -15,15 +18,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.ServerSocket
-import java.net.Socket
 
 @Serializable
 data class LocalRuntimeMetadata(
     @SerialName("version") val version: String,
-    @SerialName("port") val port: Int,
     @SerialName("installedAt") val installedAt: Long,
     @SerialName("runtimeVersion") val runtimeVersion: String = "legacy",
     @SerialName("abi") val abi: String = "unknown",
@@ -50,25 +48,20 @@ data class LocalRuntimeMetadata(
     fun without(agent: LocalAgent): LocalRuntimeMetadata = copy(components = components - agent.id)
 }
 
+@Suppress("TooManyFunctions", "LongParameterList")
 class LocalRuntimeManager(
     private val runtimeDirectory: File,
     private val abi: String,
-    private val portProbe: (Int) -> Boolean = ::defaultPortProbe,
-    /** A loopback port nothing listens on, for when another app's server holds ours. */
-    private val freePort: () -> Int = ::defaultFreePort,
     private val installer: LocalRuntimeInstaller? = null,
     private val processLauncher: LocalRuntimeProcessLauncher? = null,
-    /** Whether the server process we started is still alive, independent of whether it answers. */
+    /** Whether the `opencode acp` child process we started is still alive. */
     private val processAlive: () -> Boolean = { processLauncher?.isRunning() == true },
     private val updateEngine: LocalRuntimeUpdateEngine? = null,
     private val runtimeOperations: LocalRuntimeOperations? = null,
+    private val onStopActiveProcess: suspend () -> Unit = {},
     /**
-     * The system-prompt preset OpenCode should start with, read at start time.
-     *
-     * Written here rather than only from a collector watching [state]: the collector runs after
-     * [LocalRuntimeStatus.Ready] is published, so the first turn of a freshly started runtime - one
-     * whose guest filesystem a reinstall has just replaced - could go out before the file existed
-     * and silently miss the preset.
+     * The system-prompt preset OpenCode should use, written into the guest instructions file when
+     * the runtime is prepared.
      */
     private val systemPrompt: () -> String? = { null },
     private val messages: LocalRuntimeMessages = LocalRuntimeMessages,
@@ -85,39 +78,47 @@ class LocalRuntimeManager(
             encodeDefaults = true
         }
     private val operationMutex = Mutex()
+    private val stateLock = Any()
     private val mutableState = MutableStateFlow(computeStatus())
     val state: StateFlow<LocalRuntimeStatus> = mutableState.asStateFlow()
+
+    private val mutableProcessExits = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
+
+    /**
+     * Emits whenever the on-demand `opencode acp` process is stopped by a runtime operation (stop,
+     * restart, update, reinstall, delete) while it was running, or the runtime stops being ready,
+     * so observers can settle sessions whose turn died with that process.
+     */
+    val processExits: SharedFlow<Unit> = mutableProcessExits.asSharedFlow()
 
     private val mutableLastOperation = MutableStateFlow<LocalRuntimeOperationResult?>(null)
     val lastOperation: StateFlow<LocalRuntimeOperationResult?> = mutableLastOperation.asStateFlow()
 
+    private fun updateState(next: LocalRuntimeStatus): LocalRuntimeStatus =
+        synchronized(stateLock) {
+            mutableState.value = next
+            next
+        }
+
+    private fun isProcessRunning(): Boolean = processAlive()
+
     fun status(): LocalRuntimeStatus {
         val operation = mutableState.value
-        if (
-            operation is LocalRuntimeStatus.Installing ||
-            operation is LocalRuntimeStatus.Starting ||
-            operation is LocalRuntimeStatus.Updating
-        ) {
+        if (operation is LocalRuntimeStatus.Installing || operation is LocalRuntimeStatus.Updating) {
             return operation
         }
-        // An install, start or update can begin while the probe runs. Publishing over it would hide
-        // that work, and whoever watches the state would release the wake lock it holds.
         val computed = computeStatus()
-        return if (mutableState.compareAndSet(operation, computed)) computed else mutableState.value
-    }
-
-    fun installedPort(): Int? = readMetadata()?.port
-
-    /**
-     * The basic-auth secret protecting the on-device OpenCode server, or null when nothing is
-     * installed. See [LocalServerAuth] for why the server is not reachable without it.
-     */
-    fun localServerPassword(): String? = readMetadata()?.let { LocalServerAuth.password(runtimeDirectory) }
-
-    fun isHealthy(): Boolean = installedPort()?.let(portProbe) == true
-
-    fun setOnExit(callback: ((Int?, Long?, Long) -> Unit)?) {
-        processLauncher?.setOnExit(callback)
+        val died =
+            synchronized(stateLock) {
+                val previous = mutableState.value
+                // An install or update can begin while the probe runs. Publishing over it would hide
+                // that work, and whoever watches the state would release the wake lock it holds.
+                if (previous is LocalRuntimeStatus.Installing || previous is LocalRuntimeStatus.Updating) return previous
+                mutableState.value = computed
+                previous is LocalRuntimeStatus.Ready && computed !is LocalRuntimeStatus.Ready
+            }
+        if (died) mutableProcessExits.tryEmit(Unit)
+        return computed
     }
 
     fun lastExitCode(): Int? = processLauncher?.exitRecord()?.first
@@ -143,31 +144,17 @@ class LocalRuntimeManager(
                         installFullDevelopmentTools,
                         installLanguageServers = installLanguageServers,
                     ) { progress, step, agent ->
-                        mutableState.value = LocalRuntimeStatus.Installing(progress, step, agent)
+                        updateState(LocalRuntimeStatus.Installing(progress, step, agent))
                     }
-                mutableState.value = LocalRuntimeStatus.Stopped(installed.metadata.version, installed.metadata.port)
-                startInstalled(installed)
+                prepareInstalled(installed)
             }.onFailure { error ->
-                mutableState.value =
-                    LocalRuntimeStatus.Broken(
-                        messages.describe(error) ?: messages.installFailed,
-                    )
+                updateState(LocalRuntimeStatus.Broken(messages.describe(error) ?: messages.installFailed))
             }
-        }
-
-    suspend fun start(): Result<LocalRuntimeStatus.Ready> =
-        operationMutex.withLock {
-            startLocked()
         }
 
     suspend fun ensureRunning(): Result<LocalRuntimeStatus.Ready> =
         withContext(Dispatchers.IO) {
             operationMutex.withLock {
-                // A prior update/rollback can be interrupted (app killed mid-swap) in a way recovery
-                // itself cannot repair - e.g. the expected binary for either version is simply gone.
-                // Every other recovery caller in this class wraps the attempt; left bare here, that
-                // exception used to escape ensureRunning() uncaught and crash the app on every
-                // subsequent start of the local runtime.
                 runCatching { updateEngine?.recover() }
                 val metadata =
                     readMetadata()
@@ -180,57 +167,70 @@ class LocalRuntimeManager(
                     val updated = updateToLatestLocked()
                     if (updated.isSuccess) return@withLock updated
                 }
-                // Same reasoning as computeStatus(): only restart a server that is genuinely gone. A
-                // live process that missed a probe is busy, and stopping it here would end whatever it
-                // was busy with. Something else answering on the port is not ours: start our own,
-                // which moves to a free port (startInstalled).
-                if (serverIsOurs(metadata.port)) {
-                    return@withLock Result.success(
-                        LocalRuntimeStatus.Ready(metadata.version, metadata.port).also { mutableState.value = it },
-                    )
+                val installed = installer?.installedRuntime()
+                if (installed != null) {
+                    return@withLock Result.success(prepareInstalled(installed))
                 }
-                processLauncher?.stop()
-                startLocked()
+                Result.success(LocalRuntimeStatus.Ready(metadata.version).also(::updateState))
             }
         }
 
-    suspend fun stop(): Result<LocalRuntimeStatus.Stopped> =
+    /** Stops any active on-demand `opencode acp` child process without changing installed status. */
+    suspend fun stop(): Result<Unit> =
         operationMutex.withLock {
             runCatching {
-                withContext(Dispatchers.IO) { processLauncher?.stop() }
-                val metadata = readMetadata() ?: error("Local runtime metadata is missing")
-                LocalRuntimeStatus.Stopped(metadata.version, metadata.port).also { mutableState.value = it }
-            }.onFailure { error ->
-                mutableState.value =
-                    LocalRuntimeStatus.Broken(
-                        messages.describe(error) ?: messages.stopFailed,
-                    )
+                stopForOperation()
             }
         }
 
+    /**
+     * Restores a runtime left half-swapped by an update the OS interrupted, e.g. by killing the
+     * app between the binary and metadata swaps.
+     *
+     * Runs under [operationMutex] so it waits for an in-flight update, reinstall or delete instead
+     * of racing it. The lazy ACP launch calls this so interactive use gets the recovery that used
+     * to live on the resident-server start path.
+     */
+    suspend fun recoverInterruptedUpdate() =
+        withContext(Dispatchers.IO) {
+            operationMutex.withLock {
+                runRecoveryStep { updateEngine?.recover() }
+                if (runtimeOperations == null) {
+                    runRecoveryStep { installer?.recoverInterruptedActivation() }
+                }
+            }
+        }
+
+    private suspend fun runRecoveryStep(step: suspend () -> Unit) {
+        try {
+            step()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+            // Recovery is best-effort: a failure must not stop the caller from attempting a launch.
+        }
+    }
+
+    /** Stops any active `opencode acp` child process so the next turn launches with fresh config/mounts. */
     suspend fun restart(): Result<LocalRuntimeStatus.Ready> =
         withContext(Dispatchers.IO) {
             operationMutex.withLock {
                 runCatching {
                     stopForOperation()
+                    val metadata = currentMetadataForOperation() ?: error("Local runtime is not installed")
+                    LocalRuntimeStatus.Ready(metadata.version).also(::updateState)
                 }.onFailure { error ->
                     if (error is CancellationException) throw error
-                    mutableState.value =
-                        LocalRuntimeStatus.Broken(
-                            error.message ?: messages.stopFailed,
-                        )
-                    return@withLock Result.failure(error)
+                    updateState(LocalRuntimeStatus.Broken(messages.describe(error) ?: messages.stopFailed))
                 }
-                startLocked()
             }
         }
 
     suspend fun deleteRuntime(): Result<LocalRuntimeStatus.NotInstalled> =
         operationMutex.withLock {
             runCatching {
-                beforeGuestChange()
                 withContext(Dispatchers.IO) {
-                    processLauncher?.stop()
+                    stopForOperation()
                     // A guest tool update would keep writing into the folder as it is deleted.
                     installer?.stopGuestToolUpdate()
                     // Never File.deleteRecursively: it walks into a folder the guest linked from its
@@ -240,19 +240,15 @@ class LocalRuntimeManager(
                     }
                 }
                 mutableLastOperation.value = null
-                LocalRuntimeStatus.NotInstalled.also { mutableState.value = it }
+                LocalRuntimeStatus.NotInstalled.also(::updateState)
             }.onFailure { error ->
-                mutableState.value =
-                    LocalRuntimeStatus.Broken(
-                        messages.describe(error) ?: messages.deleteFailed,
-                    )
+                updateState(LocalRuntimeStatus.Broken(messages.describe(error) ?: messages.deleteFailed))
             }
         }
 
     suspend fun reinstall(): Result<LocalRuntimeStatus.Ready> =
         operationMutex.withLock {
-            beforeGuestChange()
-            withContext(Dispatchers.IO) { processLauncher?.stop() }
+            stopForOperation()
             val previousMetadata = readMetadata()
             File(runtimeDirectory, METADATA_FILE).delete()
             val configuredInstaller =
@@ -267,19 +263,18 @@ class LocalRuntimeManager(
                         installFullDebianDevelopmentTools = options.installFullDebianDevelopmentTools,
                         installLanguageServers = options.installLanguageServers,
                     ) { progress, step, agent ->
-                        mutableState.value = LocalRuntimeStatus.Installing(progress, step, agent)
+                        updateState(LocalRuntimeStatus.Installing(progress, step, agent))
                     }
-                startInstalled(installed)
+                prepareInstalled(installed)
             }.onFailure { error ->
-                mutableState.value =
-                    LocalRuntimeStatus.Broken(
-                        messages.describe(error) ?: messages.reinstallFailed,
-                    )
+                updateState(LocalRuntimeStatus.Broken(messages.describe(error) ?: messages.reinstallFailed))
             }
         }
 
     // UI readers must not wait on the installer's write lock during a long package download.
     fun fullDevelopmentToolsInstalled(): Boolean = readMetadata()?.hasFullDevelopmentTools() == true
+
+    fun runtimeEnvironmentInstalled(): Boolean = readMetadata() != null && File(runtimeDirectory, "environment/rootfs").isDirectory
 
     fun languageServersInstalled(): Boolean = readMetadata()?.languageServersInstalled == true
 
@@ -289,8 +284,6 @@ class LocalRuntimeManager(
     /** Whether an agent that runs in the shared sandbox is installed: Antigravity alone cannot use the servers. */
     fun sharedSandboxAgentInstalled(): Boolean =
         readMetadata()?.let { metadata -> LocalAgent.entries.any { it != LocalAgent.ANTIGRAVITY && metadata.has(it) } } == true
-
-    fun runtimeEnvironmentInstalled(): Boolean = readMetadata() != null && File(runtimeDirectory, "environment/rootfs").isDirectory
 
     suspend fun installFullDevelopmentTools(): Result<Unit> =
         installAddon(
@@ -307,10 +300,9 @@ class LocalRuntimeManager(
         )
 
     /**
-     * Adds an optional component to the installed runtime without rebuilding it. The server is
-     * stopped for the install and started again after it, and a failed download must not turn an
-     * otherwise usable runtime into a broken one: the state it had before is restored, and the
-     * attempt is reported as the failed [operation].
+     * Adds an optional component to the installed runtime without rebuilding it. A failed download
+     * must not turn an otherwise usable runtime into a broken one: the state it had before is
+     * restored, and the attempt is reported as the failed [operation].
      */
     private suspend fun installAddon(
         operation: String,
@@ -325,18 +317,13 @@ class LocalRuntimeManager(
                 return@withLock Result.success(Unit)
             }
             mutableLastOperation.value = null
-            val wasRunning = status() is LocalRuntimeStatus.Ready
             try {
-                if (wasRunning) withContext(Dispatchers.IO) { processLauncher?.stop() }
+                stopForOperation()
                 install(configuredInstaller) { progress, step, agent ->
-                    mutableState.value = LocalRuntimeStatus.Installing(progress, step, agent)
+                    updateState(LocalRuntimeStatus.Installing(progress, step, agent))
                 }
                 val installed = configuredInstaller.installedRuntime() ?: error("Local runtime is not installed")
-                if (wasRunning) {
-                    startInstalled(installed)
-                } else {
-                    mutableState.value = LocalRuntimeStatus.Stopped(installed.metadata.version, installed.metadata.port)
-                }
+                prepareInstalled(installed)
                 mutableLastOperation.value = null
                 Result.success(Unit)
             } catch (error: Throwable) {
@@ -346,16 +333,12 @@ class LocalRuntimeManager(
                     withContext(NonCancellable) {
                         runCatching {
                             val installed = configuredInstaller.installedRuntime() ?: error("Local runtime is not installed")
-                            if (wasRunning) {
-                                startInstalled(installed)
-                            } else {
-                                mutableState.value = LocalRuntimeStatus.Stopped(installed.metadata.version, installed.metadata.port)
-                            }
+                            prepareInstalled(installed)
                         }.exceptionOrNull()
                     }
                 if (restoreError != null) {
                     error.addSuppressed(restoreError)
-                    mutableState.value = LocalRuntimeStatus.Broken(messages.describe(error) ?: messages.installFailed)
+                    updateState(LocalRuntimeStatus.Broken(messages.describe(error) ?: messages.installFailed))
                 }
                 if (error is CancellationException) throw error
                 mutableLastOperation.value =
@@ -439,36 +422,32 @@ class LocalRuntimeManager(
                 }
 
         if (check is LocalRuntimeUpdateCheck.UpToDate) {
-            val ready =
-                if (serverIsOurs(current.port)) {
-                    LocalRuntimeStatus.Ready(current.version, current.port)
-                        .also { mutableState.value = it }
-                } else {
-                    startForOperation()
-                }
+            val ready = LocalRuntimeStatus.Ready(current.version).also(::updateState)
             mutableLastOperation.value = LocalRuntimeOperationResult.UpdateSkipped(current.version)
             return Result.success(ready)
         }
 
         val available = check as LocalRuntimeUpdateCheck.Available
         val targetVersion = available.release.version
-        mutableState.value =
+        updateState(
             LocalRuntimeStatus.Updating(
                 currentVersion = current.version,
                 targetVersion = targetVersion,
                 progress = null,
                 step = messages.preparingUpdate(),
-            )
+            ),
+        )
         val prepared =
             runCatching {
                 engine.prepare(available.release) { progress, step ->
-                    mutableState.value =
+                    updateState(
                         LocalRuntimeStatus.Updating(
                             currentVersion = current.version,
                             targetVersion = targetVersion,
                             progress = progress,
                             step = step,
-                        )
+                        ),
+                    )
                 }
             }.getOrElse { error ->
                 restoreStateBeforeMutation(current)
@@ -484,9 +463,9 @@ class LocalRuntimeManager(
         return try {
             stopForOperation()
             engine.activate(prepared)
-            val ready = startForOperation()
+            val ready = verifyAfterMutation()
             engine.commit()
-            mutableState.value = ready
+            updateState(ready)
             mutableLastOperation.value =
                 LocalRuntimeOperationResult.Updated(
                     fromVersion = current.version,
@@ -529,19 +508,20 @@ class LocalRuntimeManager(
                 }
                 ?: return Result.failure(IllegalStateException("Rollback version is unavailable"))
 
-        mutableState.value =
+        updateState(
             LocalRuntimeStatus.Updating(
                 currentVersion = current.version,
                 targetVersion = targetVersion,
                 progress = null,
                 step = messages.rollingBackTo(targetVersion),
-            )
+            ),
+        )
         return try {
             stopForOperation()
             engine.rollback()
-            val ready = startForOperation()
+            val ready = verifyAfterMutation()
             engine.commit()
-            mutableState.value = ready
+            updateState(ready)
             mutableLastOperation.value =
                 LocalRuntimeOperationResult.RolledBack(
                     fromVersion = current.version,
@@ -577,10 +557,10 @@ class LocalRuntimeManager(
         val recoveryError = runCatching { engine.recover() }.exceptionOrNull()
         recoveryError?.let(originalError::addSuppressed)
         val restoredMetadata = currentMetadataForOperation() ?: fallbackMetadata
-        val restart = runCatching { startForOperation() }
+        val restart = runCatching { verifyAfterMutation() }
         return restart.fold(
             onSuccess = { ready ->
-                mutableState.value = ready
+                updateState(ready)
                 mutableLastOperation.value =
                     if (rollbackOperation) {
                         LocalRuntimeOperationResult.RollbackFailedRestored(
@@ -599,10 +579,11 @@ class LocalRuntimeManager(
             },
             onFailure = { restartError ->
                 originalError.addSuppressed(restartError)
-                mutableState.value =
+                updateState(
                     LocalRuntimeStatus.Broken(
                         messages.restoredButCannotStart(restoredMetadata.version, messages.describe(restartError).orEmpty()),
-                    )
+                    ),
+                )
                 mutableLastOperation.value =
                     LocalRuntimeOperationResult.Failed(
                         operation = if (rollbackOperation) "rollback-recovery" else "update-recovery",
@@ -614,27 +595,25 @@ class LocalRuntimeManager(
     }
 
     private fun restoreStateBeforeMutation(metadata: LocalRuntimeMetadata) {
-        mutableState.value =
-            if (serverIsOurs(metadata.port)) {
-                LocalRuntimeStatus.Ready(metadata.version, metadata.port)
-            } else {
-                LocalRuntimeStatus.Stopped(metadata.version, metadata.port)
-            }
+        updateState(LocalRuntimeStatus.Ready(metadata.version))
     }
 
     private fun currentMetadataForOperation(): LocalRuntimeMetadata? = runtimeOperations?.currentMetadata() ?: readMetadata()
 
     private suspend fun stopForOperation() {
         beforeGuestChange()
+        val wasRunning = isProcessRunning()
         val operations = runtimeOperations
         if (operations != null) {
             operations.stop()
         } else {
+            runCatching { onStopActiveProcess() }
             withContext(Dispatchers.IO) { processLauncher?.stop() }
         }
+        if (wasRunning) mutableProcessExits.tryEmit(Unit)
     }
 
-    private suspend fun startForOperation(): LocalRuntimeStatus.Ready {
+    private suspend fun verifyAfterMutation(): LocalRuntimeStatus.Ready {
         runtimeOperations?.let { return it.start() }
         val configuredInstaller =
             installer
@@ -642,107 +621,17 @@ class LocalRuntimeManager(
         val installed =
             configuredInstaller.installedRuntime()
                 ?: error("Local runtime is not installed")
-        return startInstalled(installed)
+        return prepareInstalled(installed)
     }
 
-    private suspend fun startLocked(): Result<LocalRuntimeStatus.Ready> =
-        runCatching {
-            updateEngine?.recover()
-            runtimeOperations?.let { operations ->
-                val ready = operations.start()
-                mutableState.value = ready
-                return@runCatching ready
-            }
-            val configuredInstaller =
-                installer
-                    ?: error("Local runtime installer is not configured")
-            withContext(Dispatchers.IO) {
-                configuredInstaller.recoverInterruptedActivation()
-            }
-            val installed =
-                configuredInstaller.installedRuntime()
-                    ?: error("Local runtime is not installed")
-            startInstalled(installed)
-        }.onFailure { error ->
-            if (error is CancellationException) throw error
-            mutableState.value =
-                LocalRuntimeStatus.Broken(
-                    messages.describe(error) ?: messages.startFailed,
-                )
-        }
-
-    /**
-     * Internal rather than private so [LocalRuntimeManagerTest] can drive the start ordering
-     * directly: every public entry point reaches this through [LocalRuntimeInstaller], which needs a
-     * `Context` a JVM unit test has no way to supply.
-     */
-    internal suspend fun startInstalled(installed: LocalRuntimeInstaller.InstalledRuntime): LocalRuntimeStatus.Ready =
+    internal suspend fun prepareInstalled(installed: LocalRuntimeInstaller.InstalledRuntime): LocalRuntimeStatus.Ready =
         withContext(Dispatchers.IO) {
-            val launcher =
-                processLauncher
-                    ?: error("Local runtime process launcher is not configured")
-            // Published first, so a status check running meanwhile does not hide the start.
-            mutableState.value = LocalRuntimeStatus.Starting(installed.metadata.version, installed.metadata.port)
-            val runtime = onFreePortIfTaken(installed)
-            startOn(launcher, runtime)
+            runCatching { installer?.provisionGuestCapabilitiesForExistingInstall() }
+            applyOpenCodeSystemPrompt(installed.rootfs, systemPrompt())
+            val ready = LocalRuntimeStatus.Ready(installed.metadata.version)
+            updateState(ready)
+            ready
         }
-
-    private fun startOn(
-        launcher: LocalRuntimeProcessLauncher,
-        installed: LocalRuntimeInstaller.InstalledRuntime,
-    ): LocalRuntimeStatus.Ready {
-        mutableState.value = LocalRuntimeStatus.Starting(installed.metadata.version, installed.metadata.port)
-        // Runtimes installed before the guest MCP provisioning existed pick it up here; the
-        // call is idempotent and a failure must never block the runtime start.
-        runCatching { installer?.provisionGuestCapabilitiesForExistingInstall() }
-        // Before the server starts, so its first turn already reads the selected preset.
-        applyOpenCodeSystemPrompt(installed.rootfs, systemPrompt())
-        if (!portProbe(installed.metadata.port)) launcher.start(installed)
-        val ready =
-            LocalRuntimeStatus.Ready(
-                installed.metadata.version,
-                installed.metadata.port,
-            )
-        mutableState.value = ready
-        return ready
-    }
-
-    /**
-     * Whether the server on [port] is this app's. Something answering is not enough: another
-     * AndCode install (an upstream build beside this fork, or two builds of the same kind) can hold
-     * the same port, and talking to it would send this app's password to a server that rejects it.
-     * Ours is the process we started, or a server of ours that outlived an earlier app process
-     * (which [LocalRuntimeProcessLauncher.start] replaces). A live process of ours counts even when
-     * it misses a probe: it is busy, not gone.
-     */
-    private fun serverIsOurs(port: Int): Boolean = processAlive() || (portProbe(port) && processLauncher?.hasResidualServer(port) == true)
-
-    /**
-     * [installed] moved to a free port, recorded in the metadata, when something that is not ours
-     * listens on its port; otherwise [installed] as it is. Every start comes through here, so a port
-     * that an update or rollback brings back with older metadata is moved again if it is taken.
-     */
-    private fun onFreePortIfTaken(installed: LocalRuntimeInstaller.InstalledRuntime): LocalRuntimeInstaller.InstalledRuntime {
-        val port = installed.metadata.port
-        if (!portProbe(port) || serverIsOurs(port)) return installed
-        val moved = installed.metadata.copy(port = freePort())
-        writeMetadata(moved)
-        return installed.copy(metadata = moved)
-    }
-
-    /** Replaces metadata.json in one rename, under the installer's lock when there is one. */
-    private fun writeMetadata(metadata: LocalRuntimeMetadata) {
-        val write = {
-            val staged = File(runtimeDirectory, "$METADATA_FILE.port")
-            staged.writeText(json.encodeToString(LocalRuntimeMetadata.serializer(), metadata))
-            try {
-                replaceFileAtomically(source = staged, destination = File(runtimeDirectory, METADATA_FILE))
-            } finally {
-                staged.delete()
-            }
-        }
-        installer?.withMetadataLock(write) ?: write()
-    }
 
     private fun computeStatus(): LocalRuntimeStatus {
         if (abi !in SUPPORTED_ABIS) return LocalRuntimeStatus.UnsupportedAbi(abi)
@@ -754,23 +643,16 @@ class LocalRuntimeManager(
             }.getOrElse { error ->
                 return LocalRuntimeStatus.Broken("Runtime metadata is invalid: ${error.message}")
             }
-        // A sandbox provisioned for Claude Code only is not a broken OpenCode install: OpenCode was
-        // never asked for, so it is simply not installed and the UI should offer to add it.
         if (!metadata.has(LocalAgent.OPEN_CODE)) return LocalRuntimeStatus.NotInstalled
         val rootfs = File(runtimeDirectory, "environment/rootfs")
         val openCode = File(rootfs, "usr/local/bin/opencode")
         if (!rootfs.isDirectory || !openCode.isFile) {
             return LocalRuntimeStatus.Broken(messages.missingFiles)
         }
-        if (metadata.version.isBlank() || metadata.port !in 1..65535) {
+        if (metadata.version.isBlank()) {
             return LocalRuntimeStatus.Broken("Runtime metadata contains invalid values")
         }
-        // A missed probe is not proof of death. Our own child process is: if it is still running,
-        // the server exists and is merely too busy to answer, and restarting it would destroy work
-        // in progress rather than recover anything. Another app's server answering on the port is
-        // not ours running (serverIsOurs).
-        if (serverIsOurs(metadata.port)) return LocalRuntimeStatus.Ready(metadata.version, metadata.port)
-        return LocalRuntimeStatus.Stopped(metadata.version, metadata.port)
+        return LocalRuntimeStatus.Ready(metadata.version)
     }
 
     private fun readMetadata(): LocalRuntimeMetadata? {
@@ -783,33 +665,10 @@ class LocalRuntimeManager(
 
     companion object {
         private const val METADATA_FILE = "metadata.json"
-        private val SUPPORTED_ABIS = setOf("arm64-v8a", "x86_64")
-
-        /**
-         * Timeout for the liveness probe.
-         *
-         * A loopback connect to a listening socket returns in well under a millisecond, so a
-         * generous limit costs nothing while the server is healthy. It matters only when the device
-         * is loaded — and the heaviest load this app produces is a Claude Code turn, a 250 MB
-         * binary running under PRoot. At the previous 300 ms the probe missed under that load, the
-         * watchdog read it as a dead server, and a perfectly healthy OpenCode was killed and
-         * restarted. That is the "OpenCode keeps crashing" the logs never showed a crash for.
-         */
-        private const val PROBE_TIMEOUT_MILLIS = 2_500
-
-        /** A port the system just handed out on loopback, so nothing listens on it. */
-        fun defaultFreePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { socket -> socket.localPort }
 
         /** The operation a language server install is reported under, when it fails. */
         private const val LANGUAGE_SERVERS_INSTALL = "language-servers-install"
-
-        fun defaultPortProbe(port: Int): Boolean =
-            runCatching {
-                Socket().use { socket ->
-                    socket.connect(InetSocketAddress("127.0.0.1", port), PROBE_TIMEOUT_MILLIS)
-                }
-                true
-            }.getOrDefault(false)
+        private val SUPPORTED_ABIS = setOf("arm64-v8a", "x86_64")
     }
 }
 

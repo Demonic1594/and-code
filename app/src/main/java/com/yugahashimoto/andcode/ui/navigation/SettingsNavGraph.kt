@@ -123,15 +123,13 @@ fun NavGraphBuilder.settingsNavGraph(
             onToggleNotifications = onToggleNotifications,
             analyticsEnabled = preferences().analyticsEnabled,
             onToggleAnalytics = appPreferences::setAnalyticsEnabled,
-            localRuntimeIdleStopEnabled = preferences().localRuntimeIdleStopEnabled,
-            onToggleLocalRuntimeIdleStop = appPreferences::setLocalRuntimeIdleStopEnabled,
-            appVersion = appVersion,
             onOpenDrawer = onOpenDrawer,
             onOpenAssistantSettings = onOpenAssistantSettings,
             onOpenVoiceSettings = { navController.navigate(ROUTE_SETTINGS_VOICE) },
             onOpenProviderSettings = { navController.navigate(ROUTE_SETTINGS_PROVIDERS) },
             onOpenAgentSettings = { navController.navigate(ROUTE_SETTINGS_AGENTS) },
             onOpenGitHubSettings = { navController.navigate(ROUTE_SETTINGS_GITHUB) },
+            onOpenAdb = { navController.navigate(ADB_SETTINGS_ROUTE) },
             onOpenLocalRuntime = { navController.navigate(LOCAL_RUNTIME_MANAGEMENT_ROUTE) },
             onOpenGuestBrowser = { navController.navigate(ROUTE_GUEST_BROWSER) },
             languageServersEnabled = preferences().languageServersEnabled,
@@ -766,7 +764,7 @@ fun NavGraphBuilder.settingsNavGraph(
                             busy = {
                                 app.runtimeWork.active.value ||
                                     app.localRuntimeManager.state.value.let {
-                                        it is LocalRuntimeStatus.Installing || it is LocalRuntimeStatus.Updating || it is LocalRuntimeStatus.Starting
+                                        it is LocalRuntimeStatus.Installing || it is LocalRuntimeStatus.Updating
                                     } ||
                                     app.claudeCodeController.state.value.install is ClaudeInstallStatus.Installing ||
                                     app.codexController.state.value.install is CodexInstallStatus.Installing ||
