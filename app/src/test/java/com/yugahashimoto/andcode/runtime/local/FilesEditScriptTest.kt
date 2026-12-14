@@ -236,4 +236,34 @@ class FilesEditScriptTest : FilesScriptProject() {
         tool("files_edit", """{"edits": [{"path": "src/plain.txt", "old_text": "old", "new_text": "new"}]}""")
         assertEquals("new\n", read("src/plain.txt"))
     }
+
+    @Test
+    fun `a rename of an interface method renames the override inside an object expression`() {
+        write(
+            "src/demo/Shapes.kt",
+            "package demo",
+            "",
+            "interface Shape {",
+            "    fun area(): Double",
+            "}",
+            "",
+            "fun shapes(): Double {",
+            "    val unit = object : Shape {",
+            "        override fun area(): Double = 1.0",
+            "    }",
+            "    return unit.area()",
+            "}",
+        )
+
+        val reply = tool("files_rename_symbol", """{"symbol": "Shape.area", "new_name": "size", "dry_run": false}""")
+        val text = read("src/demo/Shapes.kt")
+
+        // The override has the enclosing function as its scope, not a class known as a subtype of Shape.
+        assertTrue(reply, reply.contains("2 occurrence(s) in 1 file(s) (1 exact, 1 likely)"))
+        assertTrue(text, text.contains("    fun size(): Double") && text.contains("override fun size(): Double = 1.0"))
+        assertFalse(text, "a left-behind override of a method that no longer exists would not compile", text.contains("fun area"))
+        // The call through the object is a name match only at this confidence, and is listed once for its line.
+        assertTrue(text, text.contains("unit.area()"))
+        assertTrue(reply, reply.contains("Shapes.kt:11"))
+    }
 }

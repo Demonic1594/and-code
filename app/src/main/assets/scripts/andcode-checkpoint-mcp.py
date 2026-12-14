@@ -560,6 +560,8 @@ def handle(msg: dict):
             return {"content": [{"type": "text", "text": "timed out: the folder may be too big to checkpoint"}], "isError": True}
         except Exception as exc:  # noqa: BLE001 - report any failure to the agent
             return {"content": [{"type": "text", "text": str(exc) or type(exc).__name__}], "isError": True}
+    if method == "ping":
+        return {}
     if mid is not None:
         raise LookupError(method)
     return None

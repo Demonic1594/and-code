@@ -1103,11 +1103,12 @@ class Walk:
                     if target.contains(number) and target.path == path:
                         continue
                     refs = server_refs.get(target.key)
+                    other_symbol = False
                     if refs is not None:
-                        # The language server decides: listed means exact, not listed means another symbol.
-                        edge = 3 if (path, number) in refs else None
-                        if edge is None:
-                            self.server_dropped += 1
+                        # The language server decides: listed means exact. A use it does not list is another
+                        # symbol of that name, which min_confidence: possible shows as the name match it is.
+                        other_symbol = (path, number) not in refs
+                        edge = 1 if other_symbol else 3
                     else:
                         unique = families.get((name, _family(target.lang)), 0) <= 1
                         edge = assess(site, target, model, caller, self.root, unique)
@@ -1115,7 +1116,10 @@ class Walk:
                         continue
                     level = min(edge, self.level[target.key])
                     if level < self.min_level:
-                        self.hidden += 1
+                        if other_symbol:
+                            self.server_dropped += 1
+                        else:
+                            self.hidden += 1
                         continue
                     key = caller.key
                     if key in self.depth and self.depth[key] < depth:
@@ -1484,20 +1488,30 @@ def _innermost_changed(model, ranges):
 
 
 def _changed_definitions(root, base):
-    """The source files changed against [base], with the definitions changed in them, those removed, and new files."""
+    """
+    The source files changed against [base], with the definitions changed in them, those the change
+    defines (the keys of those nodes in `changed_nodes`), those removed, and new files.
+    """
     files = _diff_files(root, base)
     changed_nodes, removed_nodes, added = [], [], []
+    added_keys = set()
     summary = []
     for entry in files:
         new_model = models_for([entry["new"]]).get(entry["new"]) if entry["new"] else None
         old_model = _old_model(root, base, entry["old"]) if entry["old"] else None
         new_keys = {(s["sc"], s["n"]) for s in new_model["syms"]} if new_model else set()
-        names = []
+        old_keys = {(s["sc"], s["n"]) for s in old_model["syms"]} if old_model else set()
+        names, new_names = [], []
         if new_model and not entry.get("untracked"):
             for symbol in _innermost_changed(new_model, entry["new_ranges"]).values():
                 node = Node(entry["new"], symbol, new_model["lang"])
                 changed_nodes.append(node)
-                names.append(node.label)
+                if (symbol["sc"], symbol["n"]) not in old_keys:
+                    # Defined by this change, not changed by it: nothing called it before it existed.
+                    added_keys.add(node.key)
+                    new_names.append(node.label)
+                else:
+                    names.append(node.label)
         if entry.get("untracked") and new_model:
             added.append(S._show(entry["new"]))
         removed = []
@@ -1510,21 +1524,23 @@ def _changed_definitions(root, base):
                     removed.append(node.label)
             if entry["new"] is None or not new_model:
                 _TARGET_MODELS[entry["old"]] = old_model
-        if names or removed:
+        if names or new_names or removed:
             bits = []
             if names:
                 bits.append("changed " + ", ".join(names[:8]) + (f" (+{len(names) - 8})" if len(names) > 8 else ""))
+            if new_names:
+                bits.append("added " + ", ".join(new_names[:8]) + (f" (+{len(new_names) - 8})" if len(new_names) > 8 else ""))
             if removed:
                 bits.append("removed " + ", ".join(removed[:8]))
             summary.append(f"  {S._show(entry['new'] or entry['old'])}: " + "; ".join(bits))
-    return files, changed_nodes, removed_nodes, added, summary
+    return files, changed_nodes, removed_nodes, added, added_keys, summary
 
 
 def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]):
     """{test file: [test functions]} that reach what changed against [base], for the test runner.
 
     Changed definitions inside test files count too. Raises S.ToolError as files_change_impact does."""
-    _, changed_nodes, removed_nodes, _, _ = _changed_definitions(root, base)
+    _, changed_nodes, removed_nodes, _, _, _ = _changed_definitions(root, base)
     starts = changed_nodes + removed_nodes
     tests = {}
     for node in starts:
@@ -1552,12 +1568,17 @@ def tool_change_impact(args):
     if S._git_root(root) is None:
         raise S.ToolError(f"{S._show(root)} is not inside a git work tree")
     started = time.monotonic()
-    files, changed_nodes, removed_nodes, added, summary = _changed_definitions(root, base)
+    files, changed_nodes, removed_nodes, added, added_keys, summary = _changed_definitions(root, base)
     if not files:
         return f"No changes to source files against {base}."
     starts = changed_nodes + removed_nodes
     removed_keys = {n.key for n in removed_nodes}
-    header = [f"Changes against {base}: {len(changed_nodes)} changed and {len(removed_nodes)} removed definition(s) in {len(files)} file(s)."]
+    # Defined by the change is not changed by it: an added function has no caller to break.
+    header = [
+        f"Changes against {base}: {len(changed_nodes) - len(added_keys)} changed"
+        + (f", {len(added_keys)} added" if added_keys else "")
+        + f" and {len(removed_nodes)} removed definition(s) in {len(files)} file(s)."
+    ]
     header += summary
     if added:
         header.append("New files (not traced): " + ", ".join(added[:10]))

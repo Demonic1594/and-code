@@ -261,6 +261,34 @@ def _clip(text, max_chars):
     return text[:cut] + f"\n… cut at {max_chars} characters; narrow the path or raise max_chars"
 
 
+def _under(head, head_counting, lines, max_chars, is_result):
+    """
+    A reply that is one counting line and then [lines], whole ones only, within [max_chars].
+
+    [head] is the first line as it reads with every result in place, [head_counting](n) the first line
+    when n results are shown. Written before the cut, the first line promised "first 200 shown" over
+    the 69 lines that fitted the budget.
+    """
+    text = "\n".join([head] + lines)
+    if len(text) <= max_chars:
+        return text
+    note = f"… cut at {max_chars} characters; narrow the path or raise max_chars"
+    kept = []
+    size = 0
+    for line in lines:
+        if kept and len(head_counting(0)) + size + len(line) + len(note) + 2 > max_chars:
+            break
+        kept.append(line)
+        size += len(line) + 1
+    shown = sum(1 for line in kept if is_result(line))
+    return "\n".join([head_counting(shown)] + kept + [note])
+
+
+def _is_result_line(line):
+    """A numbered line that is a result (`12: text`), not the context around one (`12- text`)."""
+    return re.match(r"\s+\d+:", line) is not None
+
+
 def _is_binary(path):
     try:
         with open(path, "rb") as handle:
@@ -611,14 +639,21 @@ def tool_find_symbol(args):
     exact = args.get("exact", True) is not False
     kind = str(args.get("kind") or "").strip().lower()
     max_results = _int(args, "max_results", 50, high=1000)
+    # Report.render and tools.report.render name one method of one class, as they do for
+    # files_impact, files_callees and files_rename_symbol.
+    parts = [part for part in re.split(r"\.|::", name) if part]
+    member, qualifier = parts[-1], parts[:-1]
     files = [f for f in list_files(root) if f.suffix.lower() in SOURCE_EXTENSIONS]
     # Only parse files that mention the name at all: on a large project this is most of the speed-up.
-    candidates = [f for f in files if _mentions(f, name)]
+    candidates = [f for f in files if _mentions(f, member, exact)]
     cache = {}
     hits = []
     for key, symbols in symbols_for(candidates).items():
         for symbol in symbols:
-            matched = symbol["name"] == name if exact else name.lower() in symbol["name"].lower()
+            matched = symbol["name"] == member if exact else member.lower() in symbol["name"].lower()
+            if qualifier:
+                scope = symbol["scope"].split(".") if symbol["scope"] else []
+                matched = matched and scope[-len(qualifier) :] == qualifier
             if matched and (not kind or symbol["kind"] == kind):
                 hits.append((Path(key), symbol))
     if not hits:
@@ -634,14 +669,18 @@ def tool_find_symbol(args):
     return "\n".join(out)
 
 
-def _mentions(path, needle):
+def _mentions(path, needle, case_sensitive=True):
+    """Whether the file holds [needle] at all: a plain search for an exact name, one that ignores case otherwise."""
     try:
         if os.path.getsize(path) > MAX_PARSE_BYTES:
             return False
         with open(path, "rb") as handle:
-            return needle.encode() in handle.read()
+            data = handle.read()
     except OSError:
         return False
+    if case_sensitive:
+        return needle.encode() in data
+    return needle.lower().encode() in data.lower()
 
 
 def _rg():
@@ -996,13 +1035,53 @@ MAX_LSP_DEFINITIONS = 4
 LSP_CALL_BUDGET_S = 80
 
 
+OFF_NOTE = "Language servers are off in AndCode's settings, so these are name matches, comments and strings included."
+
+# Families asked at a text match when the symbol index has no definition, at most this many per call.
+MAX_LSP_FALLBACKS = 3
+
+
+def _fallback_positions(name, base, wanted, line, matches):
+    """
+    (path, line) to ask at when the symbol index holds no definition of [name].
+
+    A references request is answered from any use of a name, so a text match will do: the one that
+    reads like a definition if there is one, else the first. Without `file`, one per language family
+    among the matches, since each has its own server.
+    """
+    definition = re.compile(r"\b" + DEFINITION_WORDS + r"\s+(?:[\w.<>]+\.)?" + re.escape(name) + r"\b")
+    if wanted:
+        if line is not None:
+            return [(Path(wanted), line, False)]
+        here = [m for m in matches if str(Path(base, m[0]).resolve()) == wanted]
+        look = [m for m in here if definition.search(m[2])] or here
+        return [(Path(base, look[0][0]).resolve(), look[0][1], definition.search(look[0][2]) is not None)] if look else []
+    by_family = {}
+    for path, number, text, _ in matches:
+        spec = LSP.spec_for(path) if LSP is not None else None
+        if spec:
+            by_family.setdefault(spec["family"], []).append((path, number, text))
+    positions = []
+    for group in list(by_family.values())[:MAX_LSP_FALLBACKS]:
+        look = [m for m in group if definition.search(m[2])] or group
+        first = sorted(look, key=lambda m: (m[0], m[1]))[0]
+        positions.append((Path(base, first[0]).resolve(), first[1], definition.search(first[2]) is not None))
+    return positions
+
+
 def _server_references(name, root, base, args, matches):
     """
-    (reply, None) with the references a language server reports for the definitions of [name], or
-    (None, a note) when language servers are off, none fits, or one fails: the caller lists text matches then.
+    (reply, None) with the references a language server reports for [name], or (None, a note) when
+    language servers are off, none fits, or one fails: the caller lists text matches then.
+
+    The server is asked at the definition the symbol index knows. Where the index has none (C and Lua
+    files are not parsed for definitions, and a name can come from a library), it is asked at a text
+    match instead: see [_fallback_positions].
     """
-    if args.get("text") is True or LSP is None or not LSP.enabled():
+    if args.get("text") is True:
         return None, None
+    if LSP is None or not LSP.enabled():
+        return None, OFF_NOTE if LSP is not None else None
     wanted = str(_resolve(args.get("file"))) if args.get("file") else None
     line = args.get("line")
     if line is not None:
@@ -1023,35 +1102,47 @@ def _server_references(name, root, base, args, matches):
             if line is not None and not (symbol["line"] <= line <= (symbol["end"] or symbol["line"])):
                 continue
             definitions.append((key, symbol))
-    if not definitions:
-        return None, f"Language server not used: no definition of {name!r} found here to ask about, so these are text matches."
-    definitions.sort(key=lambda d: (d[0], d[1]["line"]))
-    if len(definitions) > MAX_LSP_DEFINITIONS:
-        return None, (
-            f"{name!r} has {len(definitions)} definitions; pass file (and line) to get one's references from the language server. "
-            "These are text matches."
-        )
+    # (path, line, title, whether that line is the definition to mark)
+    asks = []
+    if definitions:
+        definitions.sort(key=lambda d: (d[0], d[1]["line"]))
+        if len(definitions) > MAX_LSP_DEFINITIONS:
+            return None, (
+                f"{name!r} has {len(definitions)} definitions; pass file (and line) to get one's references from the language server. "
+                "These are text matches."
+            )
+        for key, symbol in definitions:
+            scope = f"{symbol['scope']}." if symbol["scope"] else ""
+            asks.append((key, symbol["line"], f"{symbol['kind']} {scope}{name} defined at {_show(key)}:{symbol['line']}", True))
+    else:
+        for key, number, is_definition in _fallback_positions(name, base, wanted, line, matches):
+            asks.append((key, number, f"{name} at {_show(key)}:{number}", is_definition))
+        if not asks:
+            return None, f"Language server not used: no definition of {name!r} found here to ask about, so these are text matches."
     cache = {}
     found = set()
     sections = []
     servers = set()
+    reasons = []
     budget = LSP.within(LSP_CALL_BUDGET_S)
-    for key, symbol in definitions:
-        column = LSP.column_of(key, symbol["line"], name)
+    for key, number, title, is_definition in asks:
+        column = LSP.column_of(key, number, name)
         if column is None:
+            reasons.append(f"could not find {name!r} on line {number} of {_show(key)}")
             continue
         try:
             with budget:
-                refs, server = LSP.references_at(key, symbol["line"], column, str(base), uses=sorted(str(p) for p in paths))
+                refs, server = LSP.references_at(key, number, column, str(base), uses=sorted(str(p) for p in paths))
         except LSP.LspError as exc:
-            return None, f"Language server not used: {exc}. These are text matches."
+            reasons.append(str(exc))
+            continue
         servers.add(server)
         inside = [r for r in refs if Path(r[0]) == base or base in Path(r[0]).parents]
         found.update((r[0], r[1]) for r in inside)
-        scope = f"{symbol['scope']}." if symbol["scope"] else ""
-        sections.append((f"{symbol['kind']} {scope}{name} defined at {_show(key)}:{symbol['line']}", inside, (key, symbol["line"])))
+        sections.append((title, inside, (key, number) if is_definition else None))
     if not servers:
-        return None, None
+        why = "; ".join(reasons[:2]) or f"no definition of {name!r} found here to ask about"
+        return None, f"Language server not used: {why}. These are text matches."
     max_results = _int(args, "max_results", 200, high=5000)
     total = sum(len(refs) for _, refs, _ in sections)
     out = [f"{total} reference(s) of {name!r} from {', '.join(sorted(servers))}" + (f", first {max_results} shown" if total > max_results else "")]
@@ -1072,13 +1163,17 @@ def _server_references(name, root, base, args, matches):
                 mark = " [definition]" if (path, number) == definition else ""
                 out.append(f"{'    ' if len(sections) > 1 else '  '}{number}:{mark} {_shorten(_line_of(Path(path), number, cache))}")
                 shown += 1
-    others = {(str(Path(base, m[0]).resolve()), m[1]) for m in matches} - found
+    # The definition asked about is not "another line that mentions the name", whichever way a server counts
+    # it; the symbol index and the text search may spell one path differently, so both are normalised.
+    definitions = {(os.path.normpath(str(definition[0])), definition[1]) for _, _, definition in sections if definition}
+    others = {(os.path.normpath(str(Path(base, m[0]).resolve())), m[1]) for m in matches} - found - definitions
     if others:
         out.append(
             f"{len(others)} other line(s) mention {name!r} as text (comments, strings, other symbols of that name); pass text: true to list them."
         )
+    if reasons:
+        out.append("Not from a language server: " + "; ".join(reasons[:2]) + ".")
     return "\n".join(out), None
-
 
 def tool_find_references(args):
     name = str(args.get("name") or "").strip()
@@ -1094,7 +1189,8 @@ def tool_find_references(args):
     answer, server_note = _server_references(name, root, base.resolve(), args, matches)
     if answer is not None:
         return answer
-    if server_note:
+    # With nothing that mentions the name, why no server was asked says nothing an agent can use.
+    if server_note and matches:
         note = f"{note}\n{server_note}" if note else server_note
     if not matches:
         return f"No uses of {name!r} under {root}." + (f"\n{note}" if note else "")
@@ -1179,7 +1275,7 @@ def tool_search(args):
         return _clip("\n".join([head] + [show(p) for p in files[:max_results]] + tail), max_chars)
     if mode == "count":
         return _clip("\n".join([head] + [f"{show(p)}: {counts[p]}" for p in files[:max_results]] + tail), max_chars)
-    out = [head + (f", first {max_results} shown" if len(hits) > max_results else "")]
+    out = []
     current = None
     shown = 0
     last = None
@@ -1195,7 +1291,13 @@ def tool_search(args):
             out.append("  --")
         out.append(f"  {number}{'-' if is_context else ':'} {_shorten(text, 300)}")
         last = number
-    return _clip("\n".join(out + tail), max_chars)
+    return _under(
+        head + (f", first {max_results} shown" if len(hits) > max_results else ""),
+        lambda shown: head + (f", first {shown} shown" if shown < len(hits) else ""),
+        out + tail,
+        max_chars,
+        _is_result_line,
+    )
 
 
 def _parse_age(value):
@@ -1894,6 +1996,19 @@ def tool_check(args, trusted=False):
 # ----------------------------------------------------------------------------- ast-grep
 
 
+def _pattern_error(stderr):
+    """
+    Why ast-grep could not parse a pattern, or None. It exits 0 and only warns on stderr, so an
+    invalid pattern read as "no matches" and a correct one that finds nothing reads the same way.
+    """
+    match = re.search(r"Pattern contains an ERROR node[^.]*\.?", stderr or "")
+    if match:
+        return f"ast-grep cannot parse this pattern: {match.group(0).strip()}"
+    if re.search(r"custom language\b|not supported|invalid (?:value|pattern|language)", stderr or "", re.IGNORECASE):
+        return " ".join(err_line.strip() for err_line in (stderr or "").strip().splitlines()[:2]) or "ast-grep rejected the pattern"
+    return None
+
+
 def tool_structural_search(args):
     pattern = args.get("pattern")
     language = str(args.get("language") or "").strip()
@@ -1921,15 +2036,24 @@ def tool_structural_search(args):
             continue
         start = hit.get("range", {}).get("start", {})
         hits.append((hit.get("file", ""), start.get("line", 0) + 1, hit.get("text") or hit.get("lines") or ""))
+    if not hits and _pattern_error(err):
+        raise ToolError(_pattern_error(err))
     if not hits:
         return f"No matches for the {language} pattern {pattern!r} under {root}."
-    out_lines = [f"{len(hits)} match(es)" + (f", first {max_results} shown" if len(hits) > max_results else "")]
+    head = f"{len(hits)} match(es)"
+    out_lines = []
     for path, number, text in hits[:max_results]:
         first = text.strip().splitlines()[0] if text.strip() else ""
         extra = text.strip().count("\n")
         shown = _show(Path(base, path))
         out_lines.append(f"{shown}:{number}: {_shorten(first, 200)}" + (f" (+{extra} lines)" if extra else ""))
-    return "\n".join(out_lines)
+    return _under(
+        head + (f", first {max_results} shown" if len(hits) > max_results else ""),
+        lambda shown: head + (f", first {shown} shown" if shown < len(hits) else ""),
+        out_lines,
+        DEFAULT_MAX_CHARS,
+        lambda line: True,
+    )
 
 
 # ----------------------------------------------------------------------------- MCP plumbing
@@ -1984,7 +2108,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string"},
+                "name": {"type": "string", "description": "The symbol's name: render, or Report.render for a method of one class."},
                 "at": {"type": "string", "description": "Where name is used, as path:line or path:line:column: returns the definition it resolves to."},
                 "path": PATH_PROP,
                 "exact": {"type": "boolean", "description": "false matches any symbol containing name (case-insensitive). Default true."},
@@ -2005,7 +2129,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string"},
+                "name": {"type": "string", "description": "The name whose uses to find: render, or Report.render for one method's."},
                 "path": PATH_PROP,
                 "file": {"type": "string", "description": "File that defines name, when it has several definitions."},
                 "line": {"type": "integer", "description": "A line inside the wanted definition in file."},
@@ -2027,7 +2151,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "pattern": {"type": "string"},
+                "pattern": {"type": "string", "description": "A regular expression in ripgrep syntax; with literal: true, plain text."},
                 "path": PATH_PROP,
                 "literal": {"type": "boolean", "description": "Treat pattern as plain text."},
                 "ignore_case": {"type": "boolean", "description": "Omit for smart case."},
@@ -2100,7 +2224,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "pattern": {"type": "string"},
+                "pattern": {"type": "string", "description": "An ast-grep pattern: $NAME matches one node, $$$ any number, e.g. 'console.log($$$)' or 'fun $F($$$): Unit'."},
                 "language": {"type": "string", "description": "e.g. kotlin, java, python, typescript, tsx, go, rust."},
                 "path": PATH_PROP,
                 "max_results": {"type": "integer", "description": "Default 50."},
@@ -2197,6 +2321,8 @@ def handle(msg):
         }
     if method in ("notifications/initialized", "initialized") or mid is None:
         return None
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": mid, "result": {}}
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}
     if method == "tools/call":

@@ -86,6 +86,10 @@ class FilesLspScriptTest {
         assertTrue(text, text.contains("# render in a comment"))
         val off = tool("files_find_references", """{"name": "render"}""", enabled = "0")
         assertTrue(off, off.contains("pkg/b.py"))
+        assertTrue(
+            off,
+            off.contains("Language servers are off in AndCode's settings, so these are name matches, comments and strings included."),
+        )
         assertFalse("no server started while off", log.exists())
     }
 
@@ -195,6 +199,44 @@ class FilesLspScriptTest {
                 idleSeconds = 1,
             )
         assertTrue(reply, reply.contains("RUNNING=[]"))
+    }
+
+    @Test
+    fun `a name that ends its line is still found on it, so the server is asked or its absence named`() {
+        write("pkg/lone.rb", "def render", "end", "", "render")
+        val config = File(folder.root, "lsp.json")
+        config.writeText(LanguageServerConfig.text(true))
+
+        // "" is `in` every string: the lookup used to refuse a definition that ends its line.
+        assertEquals("4", python(listOf("print(m.LSP.column_of(os.path.abspath('pkg/lone.rb'), 1, 'render'))")))
+
+        val reply = tool("files_find_references", """{"name": "render", "path": "pkg/lone.rb"}""", config = config)
+        // No server for Ruby: said, where the reply used to fall back to text matches without a word.
+        assertTrue(reply, reply.contains("Language server not used: no language server installed for ruby files (looked for solargraph"))
+        assertTrue(reply, reply.contains("  5: render"))
+    }
+
+    @Test
+    fun `without a definition the symbol index knows, the server is asked at a text match`() {
+        File(bin, "clangd").apply {
+            writeText(fakeServer.readText())
+            setExecutable(true)
+        }
+        write("pkg/util.c", "int target(void) {", "    return 1;", "}")
+
+        // C is not parsed for definitions; the stand-in clangd answers from the fixture wherever it is asked.
+        val reply = tool("files_find_references", """{"name": "target", "path": "pkg/util.c"}""")
+
+        assertTrue(reply, reply.startsWith("4 reference(s) of 'target' from clangd"))
+        assertFalse("the text matches are not repeated as references", reply.contains("int target(void)"))
+    }
+
+    @Test
+    fun `text true lists text matches while servers are on, and does not call them off`() {
+        val reply = tool("files_find_references", """{"name": "render", "text": true}""")
+
+        assertTrue(reply, reply.contains("use(s) of 'render'") && reply.contains("# render in a comment"))
+        assertFalse(reply, reply.contains("are off"))
     }
 
     private fun write(

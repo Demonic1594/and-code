@@ -952,6 +952,8 @@ def column_of(path, line, name):
             return None
         before = text[index - 1] if index > 0 else ""
         after = text[index + len(name)] if index + len(name) < len(text) else ""
-        if not (before.isalnum() or before in "_$") and not (after.isalnum() or after in "_$"):
+        # Compared against a tuple: "" is `in` every string, so `before in "_$"` held at the line's start
+        # and end, and a definition that begins or ends its line (def render, main() {) was never found.
+        if not (before.isalnum() or before in ("_", "$")) and not (after.isalnum() or after in ("_", "$")):
             return index
         start = index + 1

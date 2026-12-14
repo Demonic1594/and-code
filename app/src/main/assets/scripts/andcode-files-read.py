@@ -776,7 +776,9 @@ def tool_read_slices(args):
         head = [f"== {shown} ({total} lines)" + ("" if entry["whole"] and merged == [[1, total]] else f": {spans}")]
         pieces.append(Piece(path, head, rows, numbers=numbers, ranges=merged))
     if not pieces:
-        return "\n".join(notes) or "Nothing to read."
+        # Next to slices that were read, a refused slice is a note in the reply. Alone, it is all the
+        # reply says, and then it is an error result, as every other tool's refusal is.
+        raise S.ToolError("\n".join(notes) or "Nothing to read.")
     return _assemble([], pieces + (["\n".join(notes)] if notes else []), max_chars)
 
 

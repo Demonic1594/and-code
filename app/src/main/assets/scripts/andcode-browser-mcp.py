@@ -3047,6 +3047,8 @@ def main() -> None:
             )
         elif method in ("notifications/initialized", "initialized"):
             continue
+        elif method == "ping":
+            respond({"jsonrpc": "2.0", "id": mid, "result": {}})
         elif method == "tools/list":
             respond({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
         elif method == "tools/call":

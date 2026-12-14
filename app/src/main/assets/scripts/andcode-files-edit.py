@@ -270,9 +270,13 @@ def _report(header, changes, dry_run, args, extra=()):
         lines.append("Nothing to change.")
         return "\n".join(lines)
     if dry_run:
-        lines.append("Preview only, nothing written. Call again with dry_run: false to apply.")
-        for change in changed:
-            problem = _writable_problem(change)
+        problems = [(change, _writable_problem(change)) for change in changed]
+        if changed and all(problem for _, problem in problems):
+            # It used to end with "call again with dry_run: false to apply" over changes that would all be refused.
+            lines.append("Preview only, nothing written: every change would be refused, so there is nothing to apply.")
+        else:
+            lines.append("Preview only, nothing written. Call again with dry_run: false to apply.")
+        for _, problem in problems:
             if problem:
                 lines.append(f"Would be refused: {problem}")
     added = sum(1 for c in changed if c.before is None)
@@ -961,6 +965,12 @@ def tool_structural_replace(args):
     language = str(args.get("language") or "").strip()
     if not pattern or rewrite is None or not language:
         raise S.ToolError("pattern, rewrite and language are required")
+    if "$$$" in str(rewrite):
+        # ast-grep writes the three dollars out as they are, so the file ends up holding `console.info($$$)`.
+        raise S.ToolError(
+            "ast-grep cannot rewrite $$$ (several nodes): it writes the dollars into the file. Rewrite the nodes " +
+                "one by one with $NAME, or edit the matches with files_edit."
+        )
     root = S._resolve(args.get("path"))
     dry_run = _bool(args, "dry_run", True)
     binary = S._which("ast-grep")
@@ -984,6 +994,9 @@ def tool_structural_replace(args):
         path = Path(base, hit.get("file", ""))
         per_file.setdefault(str(path.resolve()), []).append((offsets["start"], offsets["end"], hit["replacement"], hit.get("text", "")))
     if not per_file:
+        # ast-grep exits 0 on a pattern it cannot parse and only says so on stderr.
+        if S._pattern_error(err):
+            raise S.ToolError(S._pattern_error(err))
         return f"No matches for the {language} pattern {pattern!r} under {S._show(root)}."
     expected = args.get("expected_count")
     total = sum(len(v) for v in per_file.values())
@@ -1065,13 +1078,31 @@ def _import_names_target(graph, model, path, text, target, root):
     return False
 
 
-def _overrides(graph, model, symbol, target):
-    """True when [symbol] is a method of a class that extends or implements the target method's class."""
+def _overrides(graph, model, symbol, target, path):
+    """
+    True when [symbol] is a method of a class that extends or implements the target method's class, or
+    of an object expression written as that class: Kotlin `object : Shape { ... }`, Java `new Shape() { ... }`.
+    The methods of those have the enclosing function as their scope, not a class the model knows as a
+    subtype, so they used to be skipped without a word: renaming Shape.area then left
+    `override fun area()` behind in the object expression, and the file no longer compiled.
+    """
     if not target.member or not symbol["sc"]:
         return False
     cls = target.scope.split(".")[-1]
     own = symbol["sc"].split(".")[-1]
-    return cls in model.get("sup", {}).get(own, ())
+    if cls in model.get("sup", {}).get(own, ()):
+        return True
+    pattern = graph._ANON.get(model.get("lang", ""))
+    if not pattern:
+        return False
+    text = S._read_text(path)
+    if text is None:
+        return False
+    lines = text.split("\n")
+    enclosing = next((s for s in model["syms"] if s["n"] == own and s["s"] <= symbol["s"] <= (s["e"] or s["s"])), None)
+    start = enclosing["s"] if enclosing else max(1, symbol["s"] - 3)
+    written = re.compile(pattern.format(name=re.escape(cls)))
+    return any(written.search(lines[number - 1]) for number in range(start, symbol["s"]) if 0 < number <= len(lines))
 
 
 def _non_source_mentions(root, name):
@@ -1150,7 +1181,7 @@ def tool_rename_symbol(args):
                 if path == target.path and number in target.lines:
                     level = 3
                 elif defined_here:
-                    if any(_overrides(graph, model, s, target) for s in defined_here):
+                    if any(_overrides(graph, model, s, target, path) for s in defined_here):
                         level = 2
                     else:
                         continue
@@ -1206,10 +1237,16 @@ def tool_rename_symbol(args):
     extra = []
     if doubtful:
         extra.append(f"Left alone, below the {level_name} confidence (check these by hand, or call again with confidence: possible):")
-        for path, number, text, _ in doubtful[:20]:
-            extra.append(f"  {_label(path)}:{number}: {S._shorten(text.strip(), 140)}")
-        if len(doubtful) > 20:
-            extra.append(f"  … and {len(doubtful) - 20} more")
+        # One row per line: two uses on one line read as one place to look, said once.
+        per_line = {}
+        for path, number, text, _ in doubtful:
+            text, uses = per_line.get((path, number), (text, 0))
+            per_line[(path, number)] = (text, uses + 1)
+        for (path, number), (text, uses) in list(per_line.items())[:20]:
+            times = f" ({uses} use(s))" if uses > 1 else ""
+            extra.append(f"  {_label(path)}:{number}{times}: {S._shorten(text.strip(), 140)}")
+        if len(per_line) > 20:
+            extra.append(f"  … and {len(per_line) - 20} more")
     if quiet:
         first = ", ".join(f"{_label(p)}:{n}" for p, n, _ in quiet[:5])
         extra.append(f"{len(quiet)} mention(s) in comments or strings left alone ({first}{', …' if len(quiet) > 5 else ''}).")
@@ -1243,12 +1280,13 @@ def _tools():
                 "properties": {
                     "edits": {
                         "type": "array",
+                        "description": "The edits, applied in order; all are written or none.",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "path": {"type": "string"},
-                                "old_text": {"type": "string", "description": "Text to replace; must match one place unless replace_all."},
-                                "new_text": {"type": "string"},
+                                "path": {"type": "string", "description": "File to edit, relative to the project or absolute inside it."},
+                                "old_text": {"type": "string", "description": "Text to replace; must match one place unless replace_all. Empty creates the file."},
+                                "new_text": {"type": "string", "description": "What replaces old_text; empty deletes it."},
                                 "replace_all": {"type": "boolean", "description": "Replace every match. Default false."},
                             },
                             "required": ["path", "old_text", "new_text"],
@@ -1271,7 +1309,7 @@ def _tools():
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "patch": {"type": "string"},
+                    "patch": {"type": "string", "description": "A unified diff in git format (--- a/path, +++ b/path, @@ hunks). Hunks are placed by their text, so line numbers need not be right."},
                     "path": {"type": "string", "description": "Folder the patch's paths are relative to. Default '.'."},
                     "dry_run": dry_run_off,
                     "max_chars": max_chars,
@@ -1290,8 +1328,8 @@ def _tools():
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "pattern": {"type": "string"},
-                    "rewrite": {"type": "string"},
+                    "pattern": {"type": "string", "description": "An ast-grep pattern: $NAME matches one node, $$$ any number, e.g. 'Log.d($TAG, $MSG)'."},
+                    "rewrite": {"type": "string", "description": "What replaces each match, reusing the pattern's $NAMES, e.g. 'logger.debug($MSG)'."},
                     "language": {"type": "string", "description": "e.g. kotlin, java, python, typescript, tsx, go, rust."},
                     "path": path,
                     "glob": {"type": "array", "items": {"type": "string"}, "description": "Only files matching these globs (! to exclude)."},
@@ -1314,7 +1352,7 @@ def _tools():
                 "type": "object",
                 "properties": {
                     "symbol": {"type": "string", "description": "'render', 'Report.render' or 'tools.report.render'."},
-                    "new_name": {"type": "string"},
+                    "new_name": {"type": "string", "description": "The new name, a plain identifier like renderReport."},
                     "file": {"type": "string", "description": "File that defines the symbol, when the name has several definitions."},
                     "line": {"type": "integer", "description": "A line inside the wanted definition."},
                     "path": path,

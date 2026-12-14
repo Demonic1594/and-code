@@ -152,9 +152,13 @@ class FilesMcpScriptTest {
                 "  14: println(Greeter(\"phone\").text())",
                 "notes.md",
                 "  1: Greeter says hello",
+                "Language servers are off in AndCode's settings, so these are name matches, comments and strings included.",
             ).joinToString("\n")
-        assertEquals(expected, tool("files_find_references", """{"name": "Greeter"}"""))
-        assertEquals(expected, tool("files_find_references", """{"name": "Greeter"}""", withoutPrograms = true))
+        assertEquals(expected, tool("files_find_references", """{"name": "Greeter"}""", setup = "os.environ['ANDCODE_LSP'] = '0'"))
+        assertEquals(
+            expected,
+            tool("files_find_references", """{"name": "Greeter"}""", withoutPrograms = true, setup = "os.environ['ANDCODE_LSP'] = '0'"),
+        )
     }
 
     @Test
