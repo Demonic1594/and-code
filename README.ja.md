@@ -5,14 +5,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Demonic1594/and-code" alt="License: MIT" /></a>
   <a href="https://github.com/yuga-hashimoto/and-code"><img src="https://img.shields.io/badge/fork%20of-yuga--hashimoto%2Fand--code-blue" alt="Fork of yuga-hashimoto/and-code" /></a>
   <a href="https://github.com/Demonic1594/and-code/releases/latest"><img src="https://img.shields.io/github/v/release/Demonic1594/and-code?label=AndCode%20LH" alt="Fork release" /></a>
-  <a href="https://github.com/yuga-hashimoto/and-code/releases/latest"><img src="https://img.shields.io/github/v/release/yuga-hashimoto/and-code?label=upstream%20release" alt="Upstream release" /></a>
 </p>
 
 **Claude Code・OpenAI Codex・OpenCode・Google AntigravityをAndroidのネイティブGUIでローカル実行 — ターミナルもPCも不要です。**
 
 AndCodeはAIコーディングエージェントをスマートフォンで快適に扱うためのネイティブAndroid GUIアプリ（Kotlin / Jetpack Compose）です。PRootによる自動セットアップ済みのオンデバイスLinux環境で実行することも、PC/Mac/Linux上のOpenCodeサーバーへリモート接続して会話途中でハンドオフすることもできます。
 
-[フォークのリリース](https://github.com/Demonic1594/and-code/releases/latest) · [アップストリームのリリース](https://github.com/yuga-hashimoto/and-code/releases/latest) · [フォーク独自の機能](docs/FEATURES.md) · [フォークのメモ](docs/FORK.md)
+[フォークのリリース](https://github.com/Demonic1594/and-code/releases/latest) · [フォーク独自の機能](docs/FEATURES.md) · [フォークのメモ](docs/FORK.md)
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md)（日本語と英語以外の翻訳はアップストリームのもので、このフォーク独自の機能は含みません）
 
@@ -232,7 +231,7 @@ OpenAIのCodex CLIは、OpenCodeやClaude Codeと同じAlpine/PRootサンドボ�
 
 ### オンデバイス実行（PC不要）
 
-1. APKをインストール：このフォークの[リリース](https://github.com/Demonic1594/and-code/releases/latest)、またはアップストリームの[リリース](https://github.com/yuga-hashimoto/and-code/releases/latest)から
+1. このフォークの [リリース](https://github.com/Demonic1594/and-code/releases/latest) から APK をインストールしてください。
 2. アプリを開く → **作業先** → **このAndroid端末** → **この端末へセットアップ**
 3. ランタイムのダウンロード・インストールを待つ（約2分）
 4. コーディングエージェントを選択してチャット開始
@@ -361,7 +360,7 @@ adb install -r app/build/outputs/apk/github/debug/app-github-debug.apk
 
 ## コントリビューション
 
-コード、バグ報告、端末の動作確認レポート、翻訳など、どんな貢献も歓迎します！ワークフローの共有や質問は[GitHub Discussions](https://github.com/yuga-hashimoto/and-code/discussions)へどうぞ。セットアップと開発フローは[CONTRIBUTING.md](CONTRIBUTING.md)を、翻訳で協力したい場合は[docs/TRANSLATION.md](docs/TRANSLATION.md)を参照してください。
+コード、バグ報告、デバイスの互換性に関する報告、翻訳など、あらゆる貢献を歓迎します！このフォークの [GitHub Issues](https://github.com/Demonic1594/and-code/issues) で、ワークフローを共有したり、質問をしたりしてください。セットアップやワークフローについては [CONTRIBUTING.md](CONTRIBUTING.md) を、アプリの翻訳にご協力いただける場合は [docs/TRANSLATION.md](docs/TRANSLATION.md) をご覧ください。
 
 ## 法的情報・第三者ソフトウェア
 

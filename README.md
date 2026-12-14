@@ -5,15 +5,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Demonic1594/and-code" alt="License: MIT" /></a>
   <a href="https://github.com/yuga-hashimoto/and-code"><img src="https://img.shields.io/badge/fork%20of-yuga--hashimoto%2Fand--code-blue" alt="Fork of yuga-hashimoto/and-code" /></a>
   <a href="https://github.com/Demonic1594/and-code/releases/latest"><img src="https://img.shields.io/github/v/release/Demonic1594/and-code?label=AndCode%20LH" alt="Fork release" /></a>
-  <a href="https://github.com/yuga-hashimoto/and-code/releases/latest"><img src="https://img.shields.io/github/v/release/yuga-hashimoto/and-code?label=upstream%20release" alt="Upstream release" /></a>
-  <a href="https://snyk.io/test/github/yuga-hashimoto/and-code"><img src="https://snyk.io/test/github/yuga-hashimoto/and-code/badge.svg" alt="Known Vulnerabilities" /></a>
+  <a href="https://snyk.io/test/github/Demonic1594/and-code"><img src="https://snyk.io/test/github/Demonic1594/and-code/badge.svg" alt="Known Vulnerabilities" /></a>
 </p>
 
 **Run Claude Code, OpenAI Codex, OpenCode, and Google Antigravity locally on Android through a native GUI — no terminal or PC required.**
 
 AndCode brings official AI coding agents to your phone in a touch-first Kotlin/Jetpack Compose app. Run agents directly on-device via an auto-configured PRoot Linux runtime, or connect remotely to an OpenCode server on your PC/Mac/Linux with mid-conversation handoff.
 
-[Fork releases](https://github.com/Demonic1594/and-code/releases/latest) · [Upstream releases](https://github.com/yuga-hashimoto/and-code/releases/latest) · [Fork features](docs/FEATURES.md) · [Fork notes](docs/FORK.md)
+[Fork releases](https://github.com/Demonic1594/and-code/releases/latest) · [Fork features](docs/FEATURES.md) · [Fork notes](docs/FORK.md)
 
 [English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md) (the translations other than Japanese are upstream's and do not cover this fork's additions)
 
@@ -233,7 +232,7 @@ In addition to on-device agents, AndCode can connect to OpenCode running on your
 
 ### Option A: On-Device (no PC needed)
 
-1. Install the APK: this fork's from its [Releases](https://github.com/Demonic1594/and-code/releases/latest), or upstream's from [its releases](https://github.com/yuga-hashimoto/and-code/releases/latest)
+1. Install the APK from this fork's [Releases](https://github.com/Demonic1594/and-code/releases/latest)
 2. Open the app → tap **Workspaces** → **This Android device** → **Set up on this device**
 3. Wait for the runtime to download and install (~2 min on a good connection)
 4. Select your coding agent and start chatting
@@ -366,7 +365,7 @@ Security scanning is provided by [Snyk](https://snyk.io/).
 
 ## Contributing
 
-Contributions are welcome — code, bug reports, device compatibility reports, and translations! Join [GitHub Discussions](https://github.com/yuga-hashimoto/and-code/discussions) to share workflows or ask questions, see [CONTRIBUTING.md](CONTRIBUTING.md) for setup and workflow, and check [docs/TRANSLATION.md](docs/TRANSLATION.md) if you'd like to help translate the app.
+Code, bug reports, device compatibility reports, translations: all contributions are welcome! Share workflows or ask questions in this fork's [GitHub Issues](https://github.com/Demonic1594/and-code/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and workflow, and [docs/TRANSLATION.md](docs/TRANSLATION.md) if you'd like to help translate the app.
 
 ## Legal & Third-Party Software
 
