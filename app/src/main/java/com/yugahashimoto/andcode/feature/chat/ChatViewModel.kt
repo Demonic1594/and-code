@@ -1402,6 +1402,7 @@ class ChatViewModel(
         if (mayJoinTurn &&
             steerIntoRunningTurn(
                 currentBackend,
+                normalized,
                 outgoingText,
                 modelAttachments,
                 pendingAttachments,
@@ -1546,6 +1547,8 @@ class ChatViewModel(
      */
     private fun steerIntoRunningTurn(
         currentBackend: OpenCodeBackend,
+        /** What was typed, before the attachment notes; what a refused steer puts back. */
+        typedText: String,
         outgoingText: String,
         modelAttachments: List<PromptAttachment>,
         pendingAttachments: List<PromptAttachment>,
@@ -1587,13 +1590,15 @@ class ChatViewModel(
                 if (error is CancellationException) throw error
                 undelivered.forget(userMessage.id)
                 // A steer refused (the turn ended as it arrived) must not lose what was typed: the
-                // bubble goes, and the text and attachments go back into the composer.
+                // bubble goes, and the text and attachments go back into the composer - only this
+                // chat's, so a prompt is never put where it could be sent to another chat.
                 _uiState.update {
+                    if (it.sessionId != sessionId) return@update it
                     val pending = it.editDraft.takeIf { _ -> it.editDraftJoinsInput }
                     it.copy(
                         messages = it.messages.filterNot { message -> message.id == userMessage.id },
                         error = error.message ?: error.toString(),
-                        editDraft = listOfNotNull(pending, outgoingText.takeIf { text -> text.isNotEmpty() }).joinToString("\n\n"),
+                        editDraft = listOfNotNull(pending, typedText.takeIf { text -> text.isNotEmpty() }).joinToString("\n\n"),
                         editDraftJoinsInput = true,
                         attachments = it.attachments + pendingAttachments,
                         imagePreviews = it.imagePreviews + pendingPreviews,
