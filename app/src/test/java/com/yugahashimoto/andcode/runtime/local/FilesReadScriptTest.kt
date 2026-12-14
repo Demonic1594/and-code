@@ -107,6 +107,18 @@ class FilesReadScriptTest {
     }
 
     @Test
+    fun `an outline shows where each definition ends in brace languages`() {
+        listOf(Mode.GRAPH, Mode.NO_GRAPH).forEach { mode ->
+            // ctags gives no end line for Kotlin or TypeScript, so before, these showed only the start.
+            val kotlin = tool("files_outline", """{"path": "src/demo/Greeter.kt"}""", mode)
+            assertTrue("$mode: $kotlin", kotlin.contains("method loud  [15-18]"))
+            assertTrue("$mode: $kotlin", kotlin.contains("function render  [21-23]"))
+            val typescript = tool("files_outline", """{"path": "web/app.ts"}""", mode)
+            assertTrue("$mode: $typescript", typescript.contains("function render  [5-8]"))
+        }
+    }
+
+    @Test
     fun `names may be qualified, numbered, several, or found by file and line`() {
         val several = tool("files_read_symbol", """{"name": ["Report.size", "report.render", "/Report/render"]}""")
         // One import list for the file, covering every definition read from it.

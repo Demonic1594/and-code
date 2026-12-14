@@ -606,6 +606,8 @@ def tool_outline(args):
         if path.suffix.lower() not in SOURCE_EXTENSIONS:
             return f"{path.name}: not a source file this tool knows ({', '.join(sorted(SOURCE_EXTENSIONS))})."
         return f"{path.name}: no classes or functions found."
+    if any(not symbol["end"] for symbol in symbols):
+        symbols = _with_ends(path, symbols)
     cache = {}
     out = [f"{_show(path)} ({len(symbols)} symbols)"]
     for symbol in symbols:
@@ -614,6 +616,21 @@ def tool_outline(args):
         source = _shorten(_line_of(path, symbol["line"], cache))
         out.append(f"{'  ' * depth}{symbol['kind']} {symbol['name']}  [{span}]  {source}")
     return "\n".join(out)
+
+
+def _with_ends(path, symbols):
+    """[symbols] with the last lines ctags left out. Universal-ctags gives none for Kotlin, TypeScript and
+    Rust (and for Go before 6.x), so an outline showed only where each one starts and an agent read the
+    whole file to find where it ends. The extents files_read_symbol uses fill them in."""
+    read = globals().get("MODULES", {}).get("andcode_files_read")
+    if read is None:
+        return symbols
+    try:
+        model = read._models([str(path)]).get(str(path)) or {}
+    except Exception:  # noqa: BLE001 - the outline still lists what ctags found
+        return symbols
+    ends = {(sym["n"], sym["s"]): sym.get("e") for sym in model.get("syms", [])}
+    return [dict(symbol, end=symbol["end"] or ends.get((symbol["name"], symbol["line"]))) for symbol in symbols]
 
 
 def _parse_at(value, project=None):
