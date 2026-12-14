@@ -194,8 +194,9 @@ class WatchChecker(
     }
 
     /**
-     * Null when [path] may be read now. A watch keeps the user's Allow once for its whole life
-     * ([ACCESS_MEMO] in its memo), though a Deny rule saved later still stops it.
+     * Null when [path] may be read now. A watch keeps the access it was first given (Allow once or
+     * an Allow rule) for its whole life ([ACCESS_MEMO] in its memo), so removing that rule later does not
+     * stop it; a Deny rule saved later still does.
      */
     private fun accessFailure(
         watch: AgentWatch,

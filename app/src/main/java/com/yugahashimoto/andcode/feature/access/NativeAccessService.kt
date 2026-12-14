@@ -86,7 +86,7 @@ class NativeAccessService(
             AccessVerdict.Allow -> AccessCheck.Allowed
             is AccessVerdict.Deny -> AccessCheck.Denied(verdict.reason)
             AccessVerdict.Ask ->
-                if (ask) ask(tool, requireNotNull(NativeAccessPolicy.normalize(path)), chat) else AccessCheck.Pending(UNDECIDED)
+                if (ask) ask(tool, requireNotNull(NativeAccessPolicy.canonical(path)), chat) else AccessCheck.Pending(UNDECIDED)
         }
 
     private fun ask(
@@ -96,6 +96,9 @@ class NativeAccessService(
     ): AccessCheck {
         val key = keyOf(tool, path)
         val now = clock()
+        val session = chat?.let { id -> catalog.sessions().firstOrNull { it.session.id == id } }
+        val request = Asked(ID_PREFIX + UUID.randomUUID().toString(), tool, path)
+        // One lock for the check and the insert, so two calls for the same path raise one card.
         val settled =
             synchronized(lock) {
                 grantedUntil.entries.removeAll { it.value <= now }
@@ -104,18 +107,19 @@ class NativeAccessService(
                     grantedUntil.remove(key) != null -> AccessCheck.Allowed
                     key in refusedUntil -> AccessCheck.Denied(REFUSED.format(path))
                     asked.values.any { it.key == key } -> AccessCheck.Pending(WAITING.format(path))
-                    else -> null
+                    // Without a chat there is nowhere to show the card that would belong to it.
+                    session == null -> AccessCheck.Denied(NO_CHAT.format(path))
+                    else -> {
+                        asked[request.id] = request
+                        null
+                    }
                 }
             }
-        if (settled != null) return settled
-        val session = chat?.let { id -> catalog.sessions().firstOrNull { it.session.id == id } }
-        if (session == null) {
-            // Without a chat there is nowhere to show the card that would belong to it.
-            catalog.refresh()
-            return AccessCheck.Denied(NO_CHAT.format(path))
+        if (settled != null) {
+            if (session == null && settled is AccessCheck.Denied) catalog.refresh()
+            return settled
         }
-        val request = Asked(ID_PREFIX + UUID.randomUUID().toString(), tool, path)
-        synchronized(lock) { asked[request.id] = request }
+        requireNotNull(session)
         scope.launch {
             try {
                 activity.raisePermission(card(request, session.session.id), session.session.title.ifBlank { null }, session.runtimeId)

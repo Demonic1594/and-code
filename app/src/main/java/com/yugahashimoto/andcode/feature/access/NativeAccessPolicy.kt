@@ -57,11 +57,15 @@ sealed interface AccessVerdict {
 object NativeAccessPolicy {
     const val ANY_TOOL = "*"
     const val WORKSPACE = "/workspace"
+    private const val SHARED_STORAGE = "/sdcard"
+    private const val VOLUMES = "/storage"
+    private val SHARED_STORAGE_ALIASES = listOf("/storage/emulated/0", "/storage/self/primary")
 
     private val PROTECTED =
         listOf(
             "/root/.local/share/and-code",
             "/root/.andcode",
+            "/root/.and-code",
             "$WORKSPACE/.and-code",
             "/proc",
             "/sys",
@@ -73,7 +77,7 @@ object NativeAccessPolicy {
         path: String,
         rules: List<AccessRule>,
     ): AccessVerdict {
-        val clean = normalize(path) ?: return AccessVerdict.Deny("$path is not an absolute path without '..'")
+        val clean = canonical(path) ?: return AccessVerdict.Deny("$path is not an absolute path without '..'")
         val applicable = rules.filter { it.tool == ANY_TOOL || it.tool == tool.id }
         return when {
             PROTECTED.any { isWithin(clean, it) } -> AccessVerdict.Deny("$clean is one of AndCode's own folders, which agents never reach")
@@ -85,12 +89,32 @@ object NativeAccessPolicy {
         }
     }
 
-    /** What "always" on a card for [path] saves: every file in the folder it is in, at any depth. */
+    /**
+     * What "always" on a card for [path] saves: every file in the folder it is in, at any depth. A
+     * file directly under `/` saves only itself, so one answer never covers the whole file system.
+     */
     fun alwaysPattern(path: String): String {
-        val clean = normalize(path) ?: return path
-        val folder = clean.substringBeforeLast('/').ifEmpty { "" }
-        return "$folder/**"
+        val clean = canonical(path) ?: return path
+        val folder = clean.substringBeforeLast('/')
+        return if (folder.isEmpty()) clean else "$folder/**"
     }
+
+    /** Whether [path] is on the phone's shared storage (`/sdcard`, `/storage`), which the app can read too. */
+    fun isDeviceStorage(path: String): Boolean {
+        val clean = canonical(path) ?: return false
+        return isWithin(clean, SHARED_STORAGE) || isWithin(clean, VOLUMES)
+    }
+
+    /**
+     * [normalize]d, with the other names of the primary shared volume (`/storage/emulated/0`,
+     * `/storage/self/primary`) spelled `/sdcard`, so a rule on one name covers the same files under the others.
+     */
+    fun canonical(path: String): String? = normalize(path)?.let(::sharedStorageName)
+
+    private fun sharedStorageName(path: String): String =
+        SHARED_STORAGE_ALIASES.firstOrNull { isWithin(path, it) }
+            ?.let { alias -> SHARED_STORAGE + path.removePrefix(alias) }
+            ?: path
 
     /** [path] as an absolute guest path with no empty, `.` or trailing parts; null with `..` or when relative. */
     fun normalize(path: String): String? {
@@ -106,8 +130,8 @@ object NativeAccessPolicy {
         pattern: String,
         path: String,
     ): Boolean {
-        val clean = normalize(path) ?: return false
-        val trimmedPattern = pattern.trim()
+        val clean = canonical(path) ?: return false
+        val trimmedPattern = sharedStorageName(pattern.trim())
         if (trimmedPattern.endsWith("/**") && clean == trimmedPattern.removeSuffix("/**")) return true
         return globRegex(trimmedPattern).matches(clean)
     }

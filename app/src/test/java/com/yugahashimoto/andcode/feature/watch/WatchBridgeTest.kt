@@ -125,7 +125,10 @@ class WatchBridgeTest {
         assertTrue(errorOf("kind" to "github_run", "repo" to "o/r").contains("exactly one of"))
         assertEquals("url must be an http or https address", errorOf("kind" to "url", "url" to "file:///etc/passwd"))
         assertEquals("url must not carry a user name or password", errorOf("kind" to "url", "url" to "https://u:p@example.com/"))
-        // A path outside /workspace is accepted here: whether it may be read is decided when the watch runs.
+        // Device storage is accepted here (whether it may be read is decided when the watch runs); other
+        // paths are refused, because the app cannot read them.
+        assertTrue(errorOf("kind" to "file", "path" to "/root/build/out.log").startsWith("path must be under /workspace or device storage"))
+        assertTrue(errorOf("kind" to "file", "path" to "/tmp/x.log").startsWith("path must be under /workspace or device storage"))
         assertTrue(errorOf("kind" to "file", "path" to "etc/passwd").startsWith("path must be an absolute file path"))
         assertTrue(errorOf("kind" to "file", "path" to "/workspace/../etc/passwd").startsWith("path must be an absolute file path"))
         assertTrue(errorOf("kind" to "process", "name" to "nope").startsWith("no andcode-run process is named nope"))

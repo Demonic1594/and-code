@@ -169,7 +169,7 @@ KIND_HELP = (
     "github_run: GitHub Actions runs (repo and one of run_id, branch or sha; optional workflow name or file). "
     "github_notifications: your GitHub notifications (optional repo). "
     "url: an http(s) address (until status|contains|changes; expect, text). "
-    "file: a file by absolute path (path; until exists|gone|changes|contains; text); outside /workspace the user is asked first. "
+    "file: a file under /workspace or device storage (/sdcard, /storage) (path; until exists|gone|changes|contains; text); outside /workspace the user is asked first. "
     "process: a command started with andcode-run (name; until exits)."
 )
 
@@ -202,7 +202,7 @@ TOOLS = [
                 "workflow": {"type": "string", "description": "Only runs of this workflow (its name or file name), for github_run."},
                 "url": {"type": "string", "description": "http(s) address, for url. No credentials are sent."},
                 "expect": {"type": "integer", "description": "HTTP status to wait for with until=status (default 200)."},
-                "path": {"type": "string", "description": "Absolute file path, for file (e.g. /workspace/app/out.log or /sdcard/Download/report.txt)."},
+                "path": {"type": "string", "description": "File under /workspace or device storage, for file (e.g. /workspace/app/out.log or /sdcard/Download/report.txt)."},
                 "name": {"type": "string", "description": "andcode-run process name, for process."},
                 "text": {"type": "string", "description": "Text to wait for with until=contains."},
                 "label": {"type": "string", "description": "Short name shown in the notification."},

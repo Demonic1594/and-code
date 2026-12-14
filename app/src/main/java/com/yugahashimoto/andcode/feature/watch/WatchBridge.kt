@@ -273,6 +273,10 @@ class WatchBridge(
                         "path must be an absolute file path without '..', like /workspace/app/out.log"
                     }
                 require(clean != NativeAccessPolicy.WORKSPACE) { "path must be a file, like /workspace/app/out.log" }
+                // The app reads the file itself, and it reaches only the workspace and shared storage.
+                require(clean.startsWith(NativeAccessPolicy.WORKSPACE + "/") || NativeAccessPolicy.isDeviceStorage(clean)) {
+                    "path must be under /workspace or device storage (/sdcard, /storage), which AndCode can read"
+                }
                 target["path"] = clean
             }
             WatchKind.PROCESS -> {

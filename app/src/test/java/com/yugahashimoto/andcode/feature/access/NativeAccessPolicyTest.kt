@@ -73,4 +73,25 @@ class NativeAccessPolicyTest {
         assertFalse(NativeAccessPolicy.isValidPattern("sdcard/**"))
         assertFalse(NativeAccessPolicy.isValidPattern("/sdcard/../etc"))
     }
+
+    @Test
+    fun `other names of shared storage are the same files for rules`() {
+        val deny = AccessRule(NativeAccessPolicy.ANY_TOOL, "/sdcard/Download/**", AccessEffect.DENY)
+        assertTrue(decide("/storage/emulated/0/Download/x.apk", deny) is AccessVerdict.Deny)
+        assertTrue(decide("/storage/self/primary/Download/x.apk", deny) is AccessVerdict.Deny)
+        val allow = AccessRule(NativeAccessPolicy.ANY_TOOL, "/storage/emulated/0/Docs/**", AccessEffect.ALLOW)
+        assertEquals(AccessVerdict.Allow, decide("/sdcard/Docs/a.txt", allow))
+        assertEquals("/sdcard/Download/**", NativeAccessPolicy.alwaysPattern("/storage/emulated/0/Download/x.apk"))
+        assertTrue(NativeAccessPolicy.isDeviceStorage("/storage/1A2B-3C4D/a.txt"))
+        assertFalse(NativeAccessPolicy.isDeviceStorage("/root/a.txt"))
+        assertFalse(NativeAccessPolicy.isDeviceStorage("/storagex/a.txt"))
+    }
+
+    @Test
+    fun `always on a file directly under the root covers only that file`() {
+        assertEquals("/app.apk", NativeAccessPolicy.alwaysPattern("/app.apk"))
+        val deny = AccessRule(NativeTool.WATCH_FILE.id, NativeAccessPolicy.alwaysPattern("/app.apk"), AccessEffect.DENY)
+        assertEquals(AccessVerdict.Allow, decide("/workspace/a.txt", deny))
+        assertTrue(decide("/app.apk", deny) is AccessVerdict.Deny)
+    }
 }
