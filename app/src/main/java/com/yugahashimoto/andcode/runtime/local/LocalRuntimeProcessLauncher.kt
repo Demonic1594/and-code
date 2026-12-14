@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import com.yugahashimoto.andcode.BuildConfig
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -465,6 +466,8 @@ internal fun localRuntimeEnvironment(
         put("USER", "root")
         put("LOGNAME", "root")
         put("SHELL", "/bin/bash")
+        // Which AndCode the agent runs in, for a bug report or a check that a fix has shipped.
+        put("ANDCODE_VERSION", BuildConfig.VERSION_NAME)
         put("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin")
         put("JAVA_HOME", "/usr/lib/jvm/java-17-openjdk")
         put("TMPDIR", "/tmp")

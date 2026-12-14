@@ -41,10 +41,11 @@ class BrowserMcpHandoffScriptTest {
                 """.trimIndent(),
             )
 
-        assertEquals(
-            listOf("True", "True", "True", "True", "False", "requested the app to show http://127.0.0.1:5173/ as an inline preview"),
-            answers.lines(),
-        )
+        assertEquals(listOf("True", "True", "True", "True", "False"), answers.lines().take(5))
+        val reply = answers.lines().drop(5).joinToString("\n")
+        assertTrue(reply, reply.startsWith("requested the app to show http://127.0.0.1:5173/ as an inline preview in the chat"))
+        // The agent learns up front that the preview is read, not driven, and how to drive a page instead.
+        assertTrue(reply, reply.contains("never drive it") && reply.contains("target: \"preview\"") && reply.contains("browser_show"))
         assertEquals("http://127.0.0.1:5173/", (consumeBrowserCommand(LocalAgent.CLAUDE_CODE, runtime) as? BrowserCommand.Preview)?.url)
     }
 

@@ -356,7 +356,7 @@ class BrowserMcpToolsScriptTest {
 
         assertEquals(
             listOf(
-                "http://127.0.0.1:5173/ (reloaded), screen 412x915 CSS px",
+                "http://127.0.0.1:5173/ (reloaded past the cache), screen 412x915 CSS px",
                 "Console: 1 error, 1 warning",
                 "  [uncaught] TypeError: x is undefined (app.js:12)",
                 "  [warn] React key missing",
@@ -370,13 +370,15 @@ class BrowserMcpToolsScriptTest {
                 "  no <meta name=\"viewport\"> tag, so phones show the page zoomed out",
                 "  2 links or buttons are smaller than 24x24 px to tap: a.close 16x16",
                 "Screenshot: <shot>",
-                "next: browser_console since=d2:4, browser_network since=d2:3; browser_inspect for one element",
+                "next: browser_console since=d2:4 and browser_network since=d2:3 read only what comes after this check " +
+                    "(without since, everything this page logged); browser_inspect for one element",
                 "['Page.reload', 'Page.captureScreenshot'] b'png'",
                 "http://127.0.0.1:5173/ (not reloaded), screen 412x915 CSS px",
                 "Requests: 1",
                 "Layout: fits the screen, no broken images",
                 "No console errors, failed requests or layout problems found.",
-                "next: browser_console since=d3:1, browser_network since=d3:1; browser_inspect for one element",
+                "next: browser_console since=d3:1 and browser_network since=d3:1 read only what comes after this check " +
+                    "(without since, everything this page logged); browser_inspect for one element",
                 "[]",
                 "True True",
                 "True True True False",

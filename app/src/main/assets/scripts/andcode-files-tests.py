@@ -1022,6 +1022,11 @@ def tool_run_tests(args):
     if not plan.runs:
         if plan.scope.startswith("0 file(s) changed"):
             return f"No files changed against {args.get('base') or 'HEAD'}, so there is nothing to test. Pass scope: \"all\" to run every test."
+        if args.get("scope") == "all":
+            # Advice to pass scope "all" would only repeat the call: say what was missing instead.
+            reasons = plan.notes or ["No test runner was found for this folder (pytest, jest, vitest, go, cargo or Gradle)."]
+            hint = " Pass path to the project's folder, or runner for the one its tests use." if not args.get("runner") else ""
+            return f"Nothing to run for {plan.scope}. " + " ".join(reasons) + hint
         reasons = plan.notes or ["No tests are near these files: no test file changed, none is named after a changed file, and the call graph found none."]
         return f"Nothing to run for {plan.scope}. " + " ".join(reasons) + ' Pass scope: "all" to run every test.'
     if args.get("dry_run") is True:

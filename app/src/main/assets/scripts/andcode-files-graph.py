@@ -1252,7 +1252,7 @@ def _fit(sections, max_chars, header, footer):
         if len(text) <= max_chars:
             return text
     # Leave room for the clip notice, so the reply stays within the budget.
-    return S._clip(text, max(max_chars - 80, 200))
+    return S._clip(text, max_chars)
 
 
 def _walk_report(walk, root, max_depth, starts, skip=()):
@@ -1315,7 +1315,7 @@ def tool_impact(args):
     root = _project_root(args)
     max_depth = S._int(args, "depth", 2, high=5)
     min_level = _level_arg(args, "min_confidence", "likely")
-    max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=500, high=100000)
+    max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=200, high=100000)
     started = time.monotonic()
     starts, hits = resolve_targets(root, args.get("symbol"), args.get("file"), args.get("line"))
     walk = Walk(root, min_level, max(min_level, 2)).run(starts, max_depth, hits)
@@ -1339,7 +1339,7 @@ def tool_callees(args):
     root = _project_root(args)
     max_depth = S._int(args, "depth", 1, high=3)
     min_level = _level_arg(args, "min_confidence", "likely")
-    max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=500, high=100000)
+    max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=200, high=100000)
     starts, _ = resolve_targets(root, args.get("symbol"), args.get("file"), args.get("line"))
     sections = []
     external = set()
@@ -1564,7 +1564,7 @@ def tool_change_impact(args):
         raise S.ToolError("base must be a git ref, like HEAD or main")
     max_depth = S._int(args, "depth", 2, high=4)
     min_level = _level_arg(args, "min_confidence", "likely")
-    max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=500, high=100000)
+    max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=200, high=100000)
     if S._git_root(root) is None:
         raise S.ToolError(f"{S._show(root)} is not inside a git work tree")
     started = time.monotonic()
@@ -1823,7 +1823,7 @@ def _overrides(impls, member):
 def tool_implementations(args):
     root = _project_root(args)
     max_depth = S._int(args, "depth", 3, high=6)
-    max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=500, high=100000)
+    max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=200, high=100000)
     min_level = _level_arg(args, "min_confidence", "likely")
     targets, _ = resolve_targets(root, args.get("symbol"), args.get("file"), args.get("line"))
     target = targets[0]

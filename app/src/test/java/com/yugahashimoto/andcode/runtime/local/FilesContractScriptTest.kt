@@ -32,7 +32,7 @@ class FilesContractScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `find_symbol takes Class.method and, with exact false, any symbol containing the name in any case`() {
+    fun `find_symbol takes a Class-dot-method name and, with exact false, any symbol containing the name in any case`() {
         val qualified = tool("files_find_symbol", """{"name": "Report.render"}""")
         assertTrue(qualified, qualified.startsWith("1 definition(s) of 'Report.render'"))
         assertTrue(qualified, qualified.contains("src/demo/Report.kt:4: method render in Report"))
@@ -85,6 +85,10 @@ class FilesContractScriptTest : FilesScriptProject() {
     @Test
     fun `an ast-grep pattern that does not parse is an error, not an empty search`() {
         assumeTrue("needs ast-grep", starts("ast-grep", "--version"))
+        assertEquals(
+            "1 match(es)\nsrc/demo/Main.kt:10: println(report.render(1))",
+            tool("files_structural_search", """{"pattern": "println(report.render(${'$'}${'$'}${'$'}))", "language": "kotlin"}"""),
+        )
 
         val reply = callTool("files_structural_search", """{"pattern": "def ($$$ broken syntax", "language": "python"}""")
 

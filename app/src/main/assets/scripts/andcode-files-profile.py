@@ -267,6 +267,8 @@ def _fingerprint(repo):
     parts["server"] = _code_digest(_g["__file__"])  # the languages and the file list come from it
     for workflow in _workflows(top):
         parts[_g["_rel"](workflow, top)] = _stat(workflow)
+    # The projects in subfolders too: a manifest added, changed or removed below the root changes their commands.
+    parts["modules"] = [[str(folder.relative_to(top)), name, _stat(folder / name)] for folder, name in _modules(top)]
     try:
         parts["/"] = sorted(entry.name for entry in top.iterdir())
     except OSError:
@@ -891,7 +893,7 @@ def _render(repo, profile, status, notes, warming):
         head = _git(repo.top, "log", "-1", "--format=%h %s") or ""
         out.append(f"Checked out: {branch} at {head[:100]}" + (f"; origin {profile['remote']}" if profile.get("remote") else ""))
     languages = ", ".join(f"{name} {count}" for name, count in profile.get("languages", []))
-    out.append(f"Files: {profile.get('files', 0)} tracked; source by language: {languages or 'none found'}; {profile.get('test_files', 0)} test files.")
+    out.append(f"Files: {profile.get('files', 0)} (tracked and new, not ignored); source by language: {languages or 'none found'}; {profile.get('test_files', 0)} test files.")
     folders = ", ".join(f"{name}/ ({count})" for name, count in profile.get("folders", []))
     if folders:
         out.append(f"Folders: {folders}")

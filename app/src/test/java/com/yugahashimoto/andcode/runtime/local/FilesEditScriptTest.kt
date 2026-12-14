@@ -261,7 +261,7 @@ class FilesEditScriptTest : FilesScriptProject() {
         // The override has the enclosing function as its scope, not a class known as a subtype of Shape.
         assertTrue(reply, reply.contains("2 occurrence(s) in 1 file(s) (1 exact, 1 likely)"))
         assertTrue(text, text.contains("    fun size(): Double") && text.contains("override fun size(): Double = 1.0"))
-        assertFalse(text, "a left-behind override of a method that no longer exists would not compile", text.contains("fun area"))
+        assertFalse("a left-behind override of a method that no longer exists would not compile: $text", text.contains("fun area"))
         // The call through the object is a name match only at this confidence, and is listed once for its line.
         assertTrue(text, text.contains("unit.area()"))
         assertTrue(reply, reply.contains("Shapes.kt:11"))

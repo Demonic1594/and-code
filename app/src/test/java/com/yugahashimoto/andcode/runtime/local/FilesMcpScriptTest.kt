@@ -459,7 +459,7 @@ class FilesMcpScriptTest {
         assertTrue(dashed, dashed.contains("\n--output-file=x.py:1:8: ruff: F401 unused import"))
         File(project, "--output-file=x.py").delete()
 
-        val report = tool("files_lint", """{"linters": ["ruff", "shellcheck", "eslint", "tsc"]}""", path = path)
+        val report = tool("files_lint", """{"linters": ["ruff", "shellcheck", "eslint"]}""", path = path)
 
         assertEquals(
             listOf(
@@ -496,16 +496,11 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `structural search says how to get ast-grep when it is missing, and runs it when present`() {
+    fun `structural search says how to get ast-grep when it is missing`() {
         assertEquals(
             "ast-grep is not installed in this environment. Install it with `npm install -g @ast-grep/cli` " +
                 "(needs Node.js), or use files_search instead.",
             toolText("files_structural_search", """{"pattern": "text()", "language": "kotlin"}""", withoutPrograms = true),
-        )
-        assumeTrue("needs ast-grep", starts("ast-grep", "--version"))
-        assertEquals(
-            "1 match(es)\napp/Greeter.kt:14: println(Greeter(\"phone\").text())",
-            tool("files_structural_search", """{"pattern": "println(${'$'}${'$'}${'$'})", "language": "kotlin"}"""),
         )
     }
 

@@ -285,8 +285,12 @@ def _verdict(process, ready, reason, begun, excerpt_bytes, host=None):
     result["ready"] = ready
     result["readiness"] = reason
     result["waitedSeconds"] = round(time.monotonic() - begun, 1)
-    if host == "::1" and result.get("port"):
-        result["url"] = f"http://[::1]:{result['port']}"
+    if result.get("port") and process.get("status") not in ENDED:
+        # The address it really answers on: a server bound to 127.0.0.1 alone is not at every "localhost"
+        # (a client may try ::1 first), and one bound to ::1 alone is not at 127.0.0.1.
+        host = host or accepting_host(result["port"])
+        if host:
+            result["url"] = f"http://[{host}]:{result['port']}" if ":" in host else f"http://{host}:{result['port']}"
     output, cursor = _tail_and_cursor(process.get("name", ""), excerpt_bytes)
     if output:
         result["recentOutput"] = output

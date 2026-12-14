@@ -208,12 +208,12 @@ class FilesLspScriptTest {
         config.writeText(LanguageServerConfig.text(true))
 
         // "" is `in` every string: the lookup used to refuse a definition that ends its line.
-        assertEquals("4", python(listOf("print(m.LSP.column_of(os.path.abspath('pkg/lone.rb'), 1, 'render'))")))
+        assertEquals("4", python(listOf("print(m.LSP.column_of(r'''${File(project, "pkg/lone.rb").canonicalPath}''', 1, 'render'))")))
 
         val reply = tool("files_find_references", """{"name": "render", "path": "pkg/lone.rb"}""", config = config)
         // No server for Ruby: said, where the reply used to fall back to text matches without a word.
         assertTrue(reply, reply.contains("Language server not used: no language server installed for ruby files (looked for solargraph"))
-        assertTrue(reply, reply.contains("  5: render"))
+        assertTrue(reply, reply.contains("  4: render"))
     }
 
     @Test
@@ -223,6 +223,8 @@ class FilesLspScriptTest {
             setExecutable(true)
         }
         write("pkg/util.c", "int target(void) {", "    return 1;", "}")
+        // The fixture's paths are relative to the project folder, so clangd is rooted there.
+        write("compile_flags.txt", "-std=c11")
 
         // C is not parsed for definitions; the stand-in clangd answers from the fixture wherever it is asked.
         val reply = tool("files_find_references", """{"name": "target", "path": "pkg/util.c"}""")

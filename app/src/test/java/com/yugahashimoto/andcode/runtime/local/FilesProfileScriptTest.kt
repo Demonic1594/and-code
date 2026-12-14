@@ -164,6 +164,43 @@ class FilesProfileScriptTest {
     }
 
     @Test
+    fun `a note on how far a task has got is refused, a lasting fact is kept`() {
+        listOf(
+            "TODO: finish step 3 of the refactor",
+            "Currently working on the parser",
+            "In progress: migrating tests",
+            "WIP: task 2 of 5 completed",
+            "Next steps: wire up the UI",
+        ).forEach { progress ->
+            val reply = JSONObject(callTool("files_repo_note", "{\"add\": \"$progress\"}"))
+            assertTrue(progress, reply.optBoolean("isError"))
+            assertTrue(progress, reply.getJSONArray("content").getJSONObject(0).getString("text").contains("task progress"))
+        }
+        listOf(
+            "pytest needs PYTHONPATH=src",
+            "The todo app lives in examples/todo",
+            "Builds need JDK 17; JDK 21 fails at step 2 of the annotation processor",
+        ).forEach { fact ->
+            assertFalse(fact, JSONObject(callTool("files_repo_note", "{\"add\": \"$fact\"}")).optBoolean("isError"))
+        }
+    }
+
+    @Test
+    fun `removing a subfolder project's manifest rebuilds the profile`() {
+        write("py/pyproject.toml", "[project]", "name = \"py\"", "[tool.pytest.ini_options]")
+        write("go/go.mod", "module example.com/demo")
+        val profile = tool("files_repo_profile", "{\"refresh\": true}")
+        assertTrue(profile, profile.contains("in py/") && profile.contains("Go modules in go/"))
+        assertTrue(tool("files_repo_profile", "{}").contains(", kept from "))
+
+        // Only the top-level listing used to be in the fingerprint, so this kept a profile that named go/.
+        File(project, "go/go.mod").delete()
+        val rebuilt = tool("files_repo_profile", "{}")
+        assertTrue(rebuilt, rebuilt.contains("rebuilt now, the repository changed since"))
+        assertFalse(rebuilt, rebuilt.contains("in go/"))
+    }
+
+    @Test
     fun `symbols are cached on disk once the repository has a profile`() {
         tool("files_project_map", "{}")
         assertTrue("no cache before a profile", store.walk().none { it.path.contains("symbols") })

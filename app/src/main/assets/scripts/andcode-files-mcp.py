@@ -254,11 +254,14 @@ def _int(args, key, default, low=1, high=100000):
 
 
 def _clip(text, max_chars):
+    """[text], or its start and a notice that it was cut, never longer than [max_chars] with the notice."""
     if len(text) <= max_chars:
         return text
-    cut = text.rfind("\n", 0, max_chars)
-    cut = cut if cut > 0 else max_chars
-    return text[:cut] + f"\n… cut at {max_chars} characters; narrow the path or raise max_chars"
+    notice = f"\n… cut at {max_chars} characters; narrow the path or raise max_chars"
+    room = max(max_chars - len(notice), 0)
+    cut = text.rfind("\n", 0, room + 1)
+    cut = cut if cut > 0 else room
+    return text[:cut] + notice
 
 
 def _under(head, head_counting, lines, max_chars, is_result):
@@ -380,11 +383,33 @@ def _ctags_symbols(files):
     return symbols
 
 
+_PY_DEF_LINE = re.compile(r"^([ \t]*)(?:async[ \t]+)?(def|class)[ \t]+([A-Za-z_]\w*)")
+
+
+def _python_symbols_by_line(text):
+    """The definitions of a file Python cannot parse, read line by line: one syntax error in a file
+    must not hide every class and function in it. Scopes follow indentation; end lines are unknown."""
+    found, stack = [], []  # stack of (indent, qualified name)
+    for number, line in enumerate(text.split("\n"), 1):
+        match = _PY_DEF_LINE.match(line)
+        if not match:
+            continue
+        indent = len(match.group(1).expandtabs(8))
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        scope = stack[-1][1] if stack else ""
+        keyword, name = match.group(2), match.group(3)
+        kind = "class" if keyword == "class" else ("method" if scope else "function")
+        found.append({"name": name, "kind": kind, "line": number, "end": None, "scope": scope, "signature": ""})
+        stack.append((indent, f"{scope}.{name}" if scope else name))
+    return found
+
+
 def _python_symbols(text):
     try:
         tree = ast.parse(text)
-    except SyntaxError:
-        return []
+    except (SyntaxError, ValueError):
+        return _python_symbols_by_line(text)
     found = []
 
     def visit(node, scope):
@@ -550,7 +575,7 @@ def tool_project_map(args):
     if root.is_file():
         return tool_outline(args)
     max_files = _int(args, "max_files", 150, high=2000)
-    max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=500, high=200000)
+    max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=200, high=200000)
     globs = _globs(args.get("include"))
     base = root if root.is_dir() else root.parent
     files = [f for f in list_files(root) if f.suffix.lower() in SOURCE_EXTENSIONS and _matches(f, base, globs)]
@@ -1137,7 +1162,8 @@ def _server_references(name, root, base, args, matches):
             reasons.append(str(exc))
             continue
         servers.add(server)
-        inside = [r for r in refs if Path(r[0]) == base or base in Path(r[0]).parents]
+        # A server may name a file removed since it indexed; reading it would end the whole reply.
+        inside = [r for r in refs if (Path(r[0]) == base or base in Path(r[0]).parents) and Path(r[0]).is_file()]
         found.update((r[0], r[1]) for r in inside)
         sections.append((title, inside, (key, number) if is_definition else None))
     if not servers:
@@ -1230,7 +1256,7 @@ def tool_search(args):
     if mode not in ("content", "files", "count"):
         raise ToolError("output must be content, files or count")
     max_results = _int(args, "max_results", 100, high=10000)
-    max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=500, high=200000)
+    max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=200, high=200000)
     cmd = []
     if literal:
         cmd.append("-F")
@@ -1849,6 +1875,7 @@ def _lint(files, base, wanted, deadline, trusted=False):
     """
     problems, notes, ran, missing = [], [], {}, {}
     untrusted_skipped = []
+    unconfigured = {}  # linter name -> the config files it needs, for linters that found none
     # The project may have changed since the last call; the caches only serve this one.
     _config_dir_from.cache_clear()
     _local_tool.cache_clear()
@@ -1871,6 +1898,7 @@ def _lint(files, base, wanted, deadline, trusted=False):
             if "config" in linter:
                 cwd = _config_dir(path, base, *linter["config"])
                 if cwd is None:
+                    unconfigured.setdefault(linter["name"], linter["config"])
                     continue
             else:
                 cwd = base
@@ -1918,6 +1946,11 @@ def _lint(files, base, wanted, deadline, trusted=False):
                     notes.append(f"{linter['name']}: {elsewhere} more in files not checked here")
     for kind, name in sorted(missing.items()):
         notes.append(f"no {kind} linter installed (for example {name})")
+    for name, configs in sorted(unconfigured.items()):
+        # Installed but not run is easy to take for "ran and found nothing": say so.
+        if name not in ran and name not in present and _which(name):
+            files_named = list(dict.fromkeys(list(configs[0])[:4] + [f"a section in {f}" for f, _ in configs[1]]))
+            notes.append(f"{name} is installed but was not run: it runs only where the project configures it ({', '.join(files_named)})")
     if untrusted_skipped:
         notes.append(
             f"{', '.join(untrusted_skipped)} not run: files_check runs nothing that loads the project's own code; use files_lint"
