@@ -19,7 +19,10 @@ jobs:
   release:
     # Needs this repository's signing secrets and client ID. A fork that has not set the client ID
     # variable skips the job instead of failing it on the missing keystore (see fork-release.yml).
-    if: ${{ vars.AND_CODE_GITHUB_CLIENT_ID != '' }}
+    # Demonic1594/and-code releases only through fork-release.yml (package com.amatsuhara.andcode):
+    # this flow builds upstream's com.yugahashimoto.andcode, so it never runs here, whatever variables
+    # are set. It used to, when an upstream sync changed .release-version with the variable set.
+    if: ${{ github.repository != 'Demonic1594/and-code' && vars.AND_CODE_GITHUB_CLIENT_ID != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:

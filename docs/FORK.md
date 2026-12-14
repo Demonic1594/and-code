@@ -88,9 +88,10 @@ not let a debug-signed install update to the signed one (or back), so moving bet
 uninstalling first, which removes that install's data.
 
 `release.yml` (upstream's signed flow, which builds `com.yugahashimoto.andcode` with upstream's
-Firebase project) is skipped on a repository whose `AND_CODE_GITHUB_CLIENT_ID` variable is not set.
-Leave that variable unset here: setting it would switch `release.yml` back on and publish an APK
-that clashes with an upstream install.
+Firebase project) never runs on this repository: its job is skipped here by name, whatever variables
+are set, so an upstream sync that bumps `.release-version` publishes nothing. Releases of this fork
+come only from `fork-release.yml`, as `com.amatsuhara.andcode`. (On other forks it is still skipped
+while the `AND_CODE_GITHUB_CLIENT_ID` variable is unset.)
 
 ## Syncing with upstream
 
