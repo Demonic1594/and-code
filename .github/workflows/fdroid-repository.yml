@@ -22,6 +22,9 @@ concurrency:
 
 jobs:
   publish:
+    # Upstream's F-Droid repository of com.yugahashimoto.andcode: the fork publishes no such
+    # repository (its releases are andcode-<tag>.apk from fork-release.yml), so it never runs here.
+    if: ${{ github.repository != 'Demonic1594/and-code' }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
