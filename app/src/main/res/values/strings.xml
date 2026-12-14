@@ -2368,6 +2368,10 @@
     <string name="diagnostics_model">Model</string>
     <string name="diagnostics_android">Android</string>
     <string name="diagnostics_share_button">Share Diagnostics</string>
+    <string name="diagnostics_send_button">Send to developer</string>
+    <string name="diagnostics_send_disclosure">Send to developer uploads the report shown above to the diagnostics server of this fork of AndCode. Nothing is sent until you tap it.</string>
+    <string name="diagnostics_send_done">Sent. Thank you!</string>
+    <string name="diagnostics_send_failed">Couldn\'t send the report. Check your connection and try again.</string>
     <string name="diagnostics_share_subject">AndCode diagnostics</string>
     <!-- Agents messaging other chats (the and-code-sessions MCP server): the switch, the per-chat control in the chat's Tools panel, and the approvals. -->
     <string name="agent_chat_setting_title">Let agents message other chats</string>

@@ -13,7 +13,7 @@ Security fixes are applied to the latest release on `main`:
 
 **Please do not open a public GitHub issue for security vulnerabilities.**
 
-Instead, report vulnerabilities privately through [GitHub Security Advisories](https://github.com/yuga-hashimoto/and-code/security/advisories/new).
+Instead, report vulnerabilities privately through [GitHub Security Advisories](https://github.com/Demonic1594/and-code/security/advisories/new).
 
 Please include as much of the following as possible:
 
