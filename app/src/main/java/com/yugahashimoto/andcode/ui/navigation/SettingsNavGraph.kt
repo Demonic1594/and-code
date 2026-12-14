@@ -799,6 +799,17 @@ fun NavGraphBuilder.settingsNavGraph(
         )
     }
 
+    composable(ROUTE_SETTINGS_NATIVE_ACCESS) {
+        val access = (context.applicationContext as com.yugahashimoto.andcode.AndCodeApplication).nativeAccess.rules
+        val rules by access.rules.collectAsState()
+        com.yugahashimoto.andcode.feature.access.NativeAccessRulesScreen(
+            rules = rules,
+            onSave = access::save,
+            onRemove = access::remove,
+            onBack = { navController.popBackStack() },
+        )
+    }
+
     composable(ROUTE_SETTINGS_LEGAL) {
         com.yugahashimoto.andcode.feature.settings.LegalScreen(
             onOpenDocument = { document -> navController.navigate(settingsLegalDocumentRoute(document.name)) },

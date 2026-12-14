@@ -1,5 +1,8 @@
 package com.yugahashimoto.andcode.feature.watch
 
+import com.yugahashimoto.andcode.feature.access.AccessCheck
+import com.yugahashimoto.andcode.feature.access.NativeAccessGate
+import com.yugahashimoto.andcode.feature.access.NativeTool
 import com.yugahashimoto.andcode.runtime.local.GuestFiles
 import java.io.File
 import java.io.IOException
@@ -34,6 +37,14 @@ sealed interface CheckResult {
     ) : CheckResult
 }
 
+/** How a watch reaches a file outside `/workspace`. */
+class OutsideFiles(
+    /** Whether the file may be watched: the user's rules, or an approval card. */
+    val access: NativeAccessGate = NativeAccessGate.WORKSPACE_ONLY,
+    /** The file on this phone behind a guest path, or null when none can be reached. */
+    val hostFile: (String) -> File? = { null },
+)
+
 /** An `andcode-run` process as a watch sees it. */
 data class WatchedProcess(
     val name: String,
@@ -52,7 +63,12 @@ class WatchChecker(
     private val workspaceDir: File,
     private val processes: () -> List<WatchedProcess>,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Files outside `/workspace`: whether one may be watched, and where it is on this phone. */
+    private val outside: OutsideFiles = OutsideFiles(),
 ) {
+    private val access: NativeAccessGate get() = outside.access
+    private val hostFile: (String) -> File? get() = outside.hostFile
+
     private val github = GitHubWatchChecks(http, githubToken, clock)
 
     fun check(watch: AgentWatch): CheckResult =
@@ -130,11 +146,11 @@ class WatchChecker(
 
     private fun file(watch: AgentWatch): CheckResult {
         val path = watch.target.getValue("path")
-        val relative = workspaceRelative(path) ?: return CheckResult.Failed("$path is not inside /workspace", permanent = true)
         val memo = watch.memo.toMutableMap()
+        accessFailure(watch, path, memo)?.let { return it }
         val content =
             try {
-                GuestFiles.readText(workspaceDir, relative, MAX_FILE_BYTES)
+                read(path)
             } catch (refused: IOException) {
                 return CheckResult.Failed("cannot read $path: ${refused.message}", permanent = false, memo = memo)
             }
@@ -177,6 +193,34 @@ class WatchChecker(
         }
     }
 
+    /**
+     * Null when [path] may be read now. A watch keeps the user's Allow once for its whole life
+     * ([ACCESS_MEMO] in its memo), though a Deny rule saved later still stops it.
+     */
+    private fun accessFailure(
+        watch: AgentWatch,
+        path: String,
+        memo: MutableMap<String, String>,
+    ): CheckResult? {
+        val allowedBefore = memo[ACCESS_MEMO] == ACCESS_ALLOWED
+        return when (val allowed = access.check(NativeTool.WATCH_FILE, path, watch.session?.sessionId, ask = !allowedBefore)) {
+            AccessCheck.Allowed -> {
+                if (workspaceRelative(path) == null) memo[ACCESS_MEMO] = ACCESS_ALLOWED
+                null
+            }
+            is AccessCheck.Denied -> CheckResult.Failed(allowed.message, permanent = true, memo = memo)
+            is AccessCheck.Pending -> if (allowedBefore) null else CheckResult.Waiting("waiting for the user to allow $path", memo)
+        }
+    }
+
+    /** The text of the file at guest [path], or null when there is none. */
+    private fun read(path: String): String? {
+        workspaceRelative(path)?.let { return GuestFiles.readText(workspaceDir, it, MAX_FILE_BYTES) }
+        val file = hostFile(path) ?: throw IOException("AndCode cannot reach $path from the app")
+        val folder = file.parentFile ?: throw IOException("AndCode cannot reach $path from the app")
+        return GuestFiles.readText(folder, file.name, MAX_FILE_BYTES)
+    }
+
     private fun process(watch: AgentWatch): CheckResult {
         val name = watch.target.getValue("name")
         val process =
@@ -194,6 +238,8 @@ class WatchChecker(
         private const val DEFAULT_EXPECTED_STATUS = 200
         private const val MAX_FILE_BYTES = 4L * 1024 * 1024
         private const val MISSING = "missing"
+        private const val ACCESS_MEMO = "access"
+        private const val ACCESS_ALLOWED = "allowed"
         private val INVALID_PARTS = setOf("", ".", "..")
 
         /** `/workspace/a/b` as `a/b`, or null for anything outside the workspace or with `..` in it. */

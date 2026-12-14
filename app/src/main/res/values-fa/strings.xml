@@ -2404,4 +2404,20 @@
     <string name="codex_hooks_modified">تغییریافته</string>
     <string name="codex_hooks_managed">مدیریت‌شده</string>
     <string name="error_question_failed">سؤال نشد</string>
+    <string name="deny_always">همیشه رد کن</string>
+    <string name="native_access_tool_install_apk">نصب APK</string>
+    <string name="native_access_tool_watch_file">نظارت بر یک فایل برای تغییرات</string>
+    <string name="native_access_tool_any">هر ابزار AndCode</string>
+    <string name="native_access_card_always_scope">«همیشه اجازه بده» و «همیشه رد کن» برای این اعمال می‌شوند: %1$s</string>
+    <string name="native_access_title">دسترسی به ابزار بومی</string>
+    <string name="native_access_caption">ابزارهای داخلی AndCode (نصب APK، نظارت بر فایل‌ها) تنها زمانی می‌توانند به مسیری خارج از پوشه /workspace دسترسی پیدا کنند که این قوانین اجازه دهند. وقتی هیچ قانونی مسیری را پوشش ندهد، چت از شما می‌پرسد. قانون «رد» بر قانون «اجازه» اولویت دارد. پوشه‌های داخلی AndCode هرگز قابل دسترسی نیستند.</string>
+    <string name="native_access_denied">رد شده</string>
+    <string name="native_access_allowed">مجاز</string>
+    <string name="native_access_empty">هنوز هیچ قاعده‌ای وجود ندارد. به تأیید با «همیشه اجازه بده» یا «همیشه رد کن» پاسخ دهید، یا یکی از آن‌ها را در بالا اضافه کنید.</string>
+    <string name="native_access_pattern_label">مسیر یا الگو</string>
+    <string name="native_access_pattern_hint">* یک سطح پوشه را مطابقت می‌دهد، ** هر عمق</string>
+    <string name="native_access_pattern_invalid">از یک مسیر مطلق بدون .. استفاده کنید.</string>
+    <string name="native_access_add_allow">اجازه بده</string>
+    <string name="native_access_add_deny">رد کن</string>
+    <string name="native_access_remove">قانون مربوط به %1$s را حذف کنید.</string>
 </resources>

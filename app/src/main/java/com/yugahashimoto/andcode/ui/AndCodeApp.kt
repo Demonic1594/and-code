@@ -272,7 +272,7 @@ fun AndCodeApp(
                         pendingDeletion = app.chatLifecycle.pendingDeletion,
                         onStopped = app.notifications::cancelStalled,
                         // An approval the app raised for a message to another chat is answered by the service behind it.
-                        appApprovals = app.agentChat,
+                        appApprovals = app.appApprovals,
                     )
                 },
         )
@@ -373,7 +373,7 @@ fun AndCodeApp(
                         onPermissionResolved = app.activityRepository::resolvePermission,
                         // Approvals the app raises itself (an agent asking to message another chat) are
                         // not the runtime's to answer. Keep in step with di/ViewModelModule.kt.
-                        appApprovals = app.agentChat,
+                        appApprovals = app.appApprovals,
                         onQuestionResolved = app.notifications::cancelQuestion,
                         onSessionCreated = app.catalogRepository::refreshSessionsOnly,
                         // Only Claude Code carries a system prompt, so the chat view model holds

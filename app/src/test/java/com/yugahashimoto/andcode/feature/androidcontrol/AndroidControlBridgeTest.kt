@@ -1,6 +1,9 @@
 package com.yugahashimoto.andcode.feature.androidcontrol
 
 import android.content.ContextWrapper
+import com.yugahashimoto.andcode.feature.access.AccessCheck
+import com.yugahashimoto.andcode.feature.access.NativeAccessGate
+import com.yugahashimoto.andcode.feature.access.NativeTool
 import com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay.AgentDisplayState
 import com.yugahashimoto.andcode.feature.androidcontrol.agentdisplay.AgentDisplayStatus
 import com.yugahashimoto.andcode.runtime.local.AdbConnectionState
@@ -357,6 +360,54 @@ class AndroidControlBridgeTest {
 
         val apk = callBridge(bridge, "adbInstallApk", JSONObject().put("apkPath", "/workspace/app-debug.apk"))
         assertFalse(apk.getBoolean("ok"))
+        assertEquals(null, executor.lastApk)
+    }
+
+    @Test
+    fun `an apk outside the workspace is installed only once access is allowed`() {
+        val executor = FakeExecutor()
+        var answer: AccessCheck = AccessCheck.Pending("asked the user")
+        val asked = mutableListOf<Pair<NativeTool, String>>()
+        val bridge =
+            AndroidControlBridge(
+                rootfsDir = folder.root,
+                workspaceDir = folder.root,
+                isEnabled = { true },
+                executor = executor,
+                isApkInstallEnabled = { true },
+                access =
+                    NativeAccessGate { tool, path, _, _ ->
+                        asked += tool to path
+                        answer
+                    },
+                clock = { 2_000L },
+            )
+
+        val waiting = callBridge(bridge, "adbInstallApk", JSONObject().put("apkPath", "/sdcard/Download/app.apk"))
+        assertFalse(waiting.getBoolean("ok"))
+        assertTrue(waiting.getString("error").contains("asked the user"))
+        assertEquals(null, executor.lastApk)
+        assertEquals(listOf(NativeTool.ANDROID_INSTALL_APK to "/sdcard/Download/app.apk"), asked)
+
+        answer = AccessCheck.Allowed
+        assertTrue(callBridge(bridge, "adbInstallApk", JSONObject().put("apkPath", "/sdcard/Download/app.apk")).getBoolean("ok"))
+        assertEquals("/sdcard/Download/app.apk", executor.lastApk)
+    }
+
+    @Test
+    fun `without an access gate an apk outside the workspace is refused`() {
+        val executor = FakeExecutor()
+        val bridge =
+            AndroidControlBridge(
+                rootfsDir = folder.root,
+                workspaceDir = folder.root,
+                isEnabled = { true },
+                executor = executor,
+                isApkInstallEnabled = { true },
+                clock = { 2_000L },
+            )
+
+        assertFalse(callBridge(bridge, "adbInstallApk", JSONObject().put("apkPath", "/sdcard/Download/app.apk")).getBoolean("ok"))
         assertEquals(null, executor.lastApk)
     }
 

@@ -2546,4 +2546,20 @@
     <string name="codex_hooks_modified">معدّل</string>
     <string name="codex_hooks_managed">مُدار</string>
     <string name="error_question_failed">فشل السؤال</string>
+    <string name="deny_always">الرفض دائمًا</string>
+    <string name="native_access_tool_install_apk">تثبيت ملف APK</string>
+    <string name="native_access_tool_watch_file">مراقبة ملف لرصد التغييرات</string>
+    <string name="native_access_tool_any">أي أداة من أدوات AndCode</string>
+    <string name="native_access_card_always_scope">تنطبق خيارات «السماح دائمًا» و«الرفض دائمًا» على: %1$s</string>
+    <string name="native_access_title">الوصول إلى الأدوات الأصلية</string>
+    <string name="native_access_caption">تحدد هذه القواعد المسارات التي يمكن لأدوات AndCode الخاصة (تثبيت ملفات APK، ومراقبة الملفات) الوصول إليها خارج مجلد /workspace. وعندما لا توجد قاعدة تغطي مسارًا ما، ستظهر لك رسالة في نافذة الدردشة تطلب منك الموافقة. وتكون قاعدة «الرفض» لها الأسبقية على قاعدة «السماح». ولا يمكن الوصول أبدًا إلى المجلدات الخاصة بـ AndCode.</string>
+    <string name="native_access_denied">مرفوض</string>
+    <string name="native_access_allowed">مسموح به</string>
+    <string name="native_access_empty">لا توجد قواعد حتى الآن. قم بالرد على طلب الموافقة باختيار «السماح دائمًا» أو «الرفض دائمًا»، أو أضف قاعدة جديدة أعلاه.</string>
+    <string name="native_access_pattern_label">المسار أو النمط</string>
+    <string name="native_access_pattern_hint">* يطابق مستوى مجلد واحد، ** أي عمق</string>
+    <string name="native_access_pattern_invalid">استخدم مسارًا مطلقًا بدون ..</string>
+    <string name="native_access_add_allow">السماح</string>
+    <string name="native_access_add_deny">رفض</string>
+    <string name="native_access_remove">إزالة القاعدة الخاصة بـ %1$s</string>
 </resources>

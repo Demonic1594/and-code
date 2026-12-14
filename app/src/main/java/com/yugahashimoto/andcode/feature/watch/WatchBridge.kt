@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.feature.watch
 
 import com.yugahashimoto.andcode.core.util.pollWhileActive
+import com.yugahashimoto.andcode.feature.access.NativeAccessPolicy
 import com.yugahashimoto.andcode.runtime.local.GuestFiles
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
@@ -267,8 +268,12 @@ class WatchBridge(
             }
             WatchKind.FILE -> {
                 val path = requiredString(args, "path")
-                requireNotNull(WatchChecker.workspaceRelative(path)) { "path must be a file under /workspace, like /workspace/app/out.log" }
-                target["path"] = path.trim()
+                val clean =
+                    requireNotNull(NativeAccessPolicy.normalize(path)) {
+                        "path must be an absolute file path without '..', like /workspace/app/out.log"
+                    }
+                require(clean != NativeAccessPolicy.WORKSPACE) { "path must be a file, like /workspace/app/out.log" }
+                target["path"] = clean
             }
             WatchKind.PROCESS -> {
                 val name = requiredString(args, "name")

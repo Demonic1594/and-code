@@ -33,11 +33,15 @@ class ChatAppApprovalsTest {
 
         override fun owns(permissionId: String): Boolean = AppApprovals.isAppRaised(permissionId)
 
+        val remembered = mutableListOf<Boolean>()
+
         override suspend fun respond(
             permissionId: String,
             response: PermissionResponse,
+            remember: Boolean,
         ): Boolean {
             answered += permissionId to response
+            remembered += remember
             return true
         }
     }

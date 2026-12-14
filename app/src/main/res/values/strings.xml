@@ -2428,4 +2428,20 @@
     <string name="codex_hooks_modified">Modified</string>
     <string name="codex_hooks_managed">Managed</string>
     <string name="error_question_failed">The question failed</string>
+    <string name="deny_always">Deny always</string>
+    <string name="native_access_tool_install_apk">Install an APK</string>
+    <string name="native_access_tool_watch_file">Watch a file</string>
+    <string name="native_access_tool_any">Any AndCode tool</string>
+    <string name="native_access_card_always_scope">\"Always\" answers cover: %1$s</string>
+    <string name="native_access_title">Native tool access</string>
+    <string name="native_access_caption">These rules control which paths outside /workspace AndCode\'s own tools (APK install, file watches) can reach. When no rule covers a path, the chat asks you. A Deny rule wins over an Allow rule. AndCode\'s own folders are never reachable.</string>
+    <string name="native_access_denied">Denied</string>
+    <string name="native_access_allowed">Allowed</string>
+    <string name="native_access_empty">No rules yet. Answer an approval with Always allow or Deny always, or add one above.</string>
+    <string name="native_access_pattern_label">Path or pattern</string>
+    <string name="native_access_pattern_hint">* matches one folder level, ** any depth</string>
+    <string name="native_access_pattern_invalid">Use an absolute path without ..</string>
+    <string name="native_access_add_allow">Allow</string>
+    <string name="native_access_add_deny">Deny</string>
+    <string name="native_access_remove">Remove the rule for %1$s</string>
 </resources>

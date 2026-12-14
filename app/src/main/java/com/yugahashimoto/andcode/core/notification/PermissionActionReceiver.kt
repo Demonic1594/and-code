@@ -47,10 +47,11 @@ class PermissionActionReceiver : BroadcastReceiver() {
                         // goAsync() only keeps the process alive for a short window, so a hung
                         // request must not outlive it.
                         withTimeout(RESPONSE_TIMEOUT_MS) {
-                            // An approval the app raised itself (an agent asking to reach another chat)
-                            // is answered by the service that waits for it, not by a runtime.
-                            if (app.agentChat.owns(permissionId)) {
-                                app.agentChat.respond(permissionId, response)
+                            // An approval the app raised itself (an agent asking to reach another chat, or
+                            // a tool of AndCode's to reach a path outside /workspace) is answered by the
+                            // service that waits for it, not by a runtime.
+                            if (app.appApprovals.owns(permissionId)) {
+                                app.appApprovals.respond(permissionId, response, remember)
                             } else {
                                 val backend =
                                     runtimeId
@@ -66,7 +67,7 @@ class PermissionActionReceiver : BroadcastReceiver() {
                     .onSuccess { accepted ->
                         if (accepted) {
                             runCatching { app.activityRepository.resolvePermission(permissionId) }
-                        } else if (app.agentChat.owns(permissionId)) {
+                        } else if (app.appApprovals.owns(permissionId)) {
                             // Its card is gone (it expired, or AndCode restarted): the buttons lead nowhere.
                             app.notifications.cancelPermission(permissionId)
                         }

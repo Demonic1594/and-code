@@ -2356,4 +2356,20 @@
     <string name="codex_hooks_modified">変更済み</string>
     <string name="codex_hooks_managed">管理対象</string>
     <string name="error_question_failed">質問の処理に失敗しました</string>
+    <string name="deny_always">常に拒否</string>
+    <string name="native_access_tool_install_apk">APKをインストール</string>
+    <string name="native_access_tool_watch_file">ファイルの変更を監視</string>
+    <string name="native_access_tool_any">AndCodeのすべてのツール</string>
+    <string name="native_access_card_always_scope">「常に許可」および「常に拒否」は、%1$s に適用されます。</string>
+    <string name="native_access_title">ネイティブツールへのアクセス</string>
+    <string name="native_access_caption">これらのルールは、/workspace 以外のどのパスに AndCode の独自ツール（APK インストール、ファイル監視）がアクセスできるかを制御します。ルールに該当するパスがない場合、チャットで確認のメッセージが表示されます。「拒否」ルールは「許可」ルールよりも優先されます。AndCode の独自フォルダには、いかなる場合もアクセスできません。</string>
+    <string name="native_access_denied">拒否済み</string>
+    <string name="native_access_allowed">許可済み</string>
+    <string name="native_access_empty">まだルールはありません。「常に許可」または「常に拒否」で承認に回答するか、上にルールを追加してください。</string>
+    <string name="native_access_pattern_label">パスまたはパターン</string>
+    <string name="native_access_pattern_hint">* 1つのフォルダレベルに一致、** 任意の深さ</string>
+    <string name="native_access_pattern_invalid">「..」を含まない絶対パスを使用してください。</string>
+    <string name="native_access_add_allow">許可</string>
+    <string name="native_access_add_deny">拒否</string>
+    <string name="native_access_remove">%1$s に関するルールを削除</string>
 </resources>

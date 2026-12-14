@@ -243,11 +243,12 @@ internal class AgentChatApprovals(
         }
     }
 
-    override fun owns(permissionId: String): Boolean = AppApprovals.isAppRaised(permissionId)
+    override fun owns(permissionId: String): Boolean = permissionId.startsWith(AppApprovals.ID_PREFIX)
 
     override suspend fun respond(
         permissionId: String,
         response: PermissionResponse,
+        remember: Boolean,
     ): Boolean = synchronized(lock) { approvals[permissionId] }?.answer?.complete(response) == true
 
     private companion object {
