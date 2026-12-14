@@ -903,6 +903,10 @@ fun ChatHomeScreen(
                     scrollAnchor = ChatScrollAnchor()
                 }
             }
+            // A minimized preview floats over the transcript's bottom corner (below): the content leaves
+            // room under it, so the last card's buttons can always be scrolled clear of the pill.
+            val previewMinimized = previewState is PreviewUiState.Collapsed
+            val underPill = if (previewMinimized) 60.dp else 0.dp
             Box(modifier = Modifier.weight(1f)) {
                 when {
                     state.isLoadingHistory -> LoadingState()
@@ -920,12 +924,13 @@ fun ChatHomeScreen(
                                 val text = withStarter(inputValue.text, prompt)
                                 inputValue = TextFieldValue(text, TextRange(text.length))
                             },
+                            modifier = Modifier.padding(bottom = underPill),
                         )
                     else -> {
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp + underPill),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             // "Edit & resend" is offered only on the conversation's very last user
@@ -1144,35 +1149,32 @@ fun ChatHomeScreen(
                     }
                 }
 
-                // A minimized preview floats over the transcript's corner, beside the composer, rather
-                // than taking a row of its own; the scroll button stacks above it.
-                val previewMinimized = previewState is PreviewUiState.Collapsed
-                if (previewMinimized) {
-                    FloatingPreviewButton(
-                        onClick = onPreviewRestore,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 10.dp),
-                    )
-                }
-                if (!isAtBottom.value) {
-                    SmallFloatingActionButton(
-                        onClick = {
-                            scrollAnchor = scrollAnchor.copy(stickToBottom = true)
-                            isAtBottom.value = true
-                            coroutineScope.launch {
-                                programmaticScroll = true
-                                try {
-                                    listState.scrollToBottomOfList(animate = true)
-                                } finally {
-                                    programmaticScroll = false
+                // Stacked in one column, so the scroll button sits above the pill at any font size.
+                Column(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = if (previewMinimized) 10.dp else 16.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (!isAtBottom.value) {
+                        SmallFloatingActionButton(
+                            onClick = {
+                                scrollAnchor = scrollAnchor.copy(stickToBottom = true)
+                                isAtBottom.value = true
+                                coroutineScope.launch {
+                                    programmaticScroll = true
+                                    try {
+                                        listState.scrollToBottomOfList(animate = true)
+                                    } finally {
+                                        programmaticScroll = false
+                                    }
                                 }
-                            }
-                        },
-                        modifier =
-                            Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 16.dp, bottom = if (previewMinimized) 58.dp else 16.dp),
-                    ) {
-                        Icon(Icons.Default.ArrowDownward, contentDescription = stringResource(R.string.cd_scroll_to_bottom))
+                            },
+                        ) {
+                            Icon(Icons.Default.ArrowDownward, contentDescription = stringResource(R.string.cd_scroll_to_bottom))
+                        }
+                    }
+                    if (previewMinimized) {
+                        FloatingPreviewButton(onClick = onPreviewRestore)
                     }
                 }
             }
