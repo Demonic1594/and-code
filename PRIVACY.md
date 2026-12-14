@@ -257,6 +257,18 @@ the release APKs on GitHub, which the project's self-hosted F-Droid repository a
 `-fdroid-release.apk` asset — excludes Firebase entirely: its `CrashReporter` and
 `AnalyticsReporter` do nothing, so no crash reports or analytics are collected there.
 
+**Send to developer** (Settings → Diagnostics) uploads the diagnostics report built in that sheet,
+and nothing else, to this fork's own Supabase project (`myonjgeyvpugwqkegsom.supabase.co`), only when
+you tap it. The report holds the app version, build type, device model, Android version, connection
+and runtime status, memory and storage figures, and the full last crash record if there is one (the
+sheet shows only its first lines; a stack trace can include file paths and error messages). It is
+stored with a random identifier created on your device the first time you send a report, which links
+your reports to each other but not to you or your accounts. As with any web request, Supabase also
+sees your IP address and the time of the request. The app can only add reports; it cannot read them
+back. Reports are kept until the fork's maintainer deletes them; to ask for yours to be deleted, open
+an issue on the fork with the time you sent it and your device model. Both build flavors include
+this button.
+
 Crashlytics and Analytics data is governed by Google's and Firebase's own privacy terms; see
 [THIRD_PARTY_SERVICES.md](THIRD_PARTY_SERVICES.md).
 

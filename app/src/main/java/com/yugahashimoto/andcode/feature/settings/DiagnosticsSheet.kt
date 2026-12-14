@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -17,7 +20,11 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -28,9 +35,12 @@ import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.BuildConfig
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.diagnostics.CrashLog
+import com.yugahashimoto.andcode.core.diagnostics.DiagnosticsReport
+import com.yugahashimoto.andcode.core.diagnostics.DiagnosticsReporter
 import com.yugahashimoto.andcode.ui.components.LabelValueRow
 import com.yugahashimoto.andcode.ui.components.SectionCard
 import com.yugahashimoto.andcode.ui.theme.CodeFontFamily
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,11 +104,19 @@ fun DiagnosticsSheet(
             }
         }
 
+    val scope = rememberCoroutineScope()
+    val reporter = remember { DiagnosticsReporter() }
+    var sendState by remember { mutableStateOf(SendState.Idle) }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
+            // Scrolls: with a crash record the sheet is taller than the screen, and its buttons were
+            // out of reach below the fold. The bottom inset keeps the last one clear of the nav bar.
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -190,10 +208,58 @@ fun DiagnosticsSheet(
                 Text(stringResource(R.string.diagnostics_share_button))
             }
 
+            // Sends this report, and only this report, to the developer of this fork when tapped.
+            Text(
+                text = stringResource(R.string.diagnostics_send_disclosure),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = {
+                    sendState = SendState.Sending
+                    scope.launch {
+                        val sent =
+                            reporter.send(
+                                DiagnosticsReport(
+                                    appVersion = appVersion,
+                                    buildType = buildType,
+                                    deviceModel = deviceModel,
+                                    androidVersion = androidVersion,
+                                    body = markdown,
+                                ),
+                                installId = { DiagnosticsReporter.installId(context) },
+                            )
+                        sendState = if (sent) SendState.Sent else SendState.Failed
+                    }
+                },
+                enabled = sendState != SendState.Sending && sendState != SendState.Sent,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.diagnostics_send_button))
+            }
+            when (sendState) {
+                SendState.Sent -> stringResource(R.string.diagnostics_send_done)
+                SendState.Failed -> stringResource(R.string.diagnostics_send_failed)
+                else -> null
+            }?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color =
+                        if (sendState == SendState.Failed) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                )
+            }
+
             Spacer(Modifier.height(24.dp))
         }
     }
 }
+
+private enum class SendState { Idle, Sending, Sent, Failed }
 
 @Composable
 private fun DiagnosticsSectionHeader(title: String) {

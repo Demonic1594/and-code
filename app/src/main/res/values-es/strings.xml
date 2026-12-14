@@ -2361,6 +2361,10 @@
     <string name="diagnostics_model">Modelo</string>
     <string name="diagnostics_android">Android</string>
     <string name="diagnostics_share_button">Compartir diagnóstico</string>
+    <string name="diagnostics_send_button">Enviar al desarrollador</string>
+    <string name="diagnostics_send_disclosure">La opción «Enviar al desarrollador» envía el informe que se muestra arriba al servidor de diagnóstico de esta bifurcación de AndCode. No se envía nada hasta que pulses sobre ella.</string>
+    <string name="diagnostics_send_done">Enviado. ¡Gracias!</string>
+    <string name="diagnostics_send_failed">No se ha podido enviar el informe. Comprueba tu conexión e inténtalo de nuevo.</string>
     <string name="diagnostics_share_subject">Diagnóstico de AndCode</string>
     <!-- Agents messaging other chats (the and-code-sessions MCP server): added in the fork and not yet reviewed by a speaker of this language; corrections are welcome. -->
     <string name="agent_chat_setting_title">Permitir que los agentes envíen mensajes a otros chats</string>

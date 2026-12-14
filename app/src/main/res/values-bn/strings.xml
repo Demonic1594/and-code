@@ -1435,6 +1435,10 @@
     <string name="diagnostics_model">মডেল</string>
     <string name="diagnostics_android">Android</string>
     <string name="diagnostics_share_button">ডায়াগনস্টিকস শেয়ার করুন</string>
+    <string name="diagnostics_send_button">ডেভেলপারকে পাঠান</string>
+    <string name="diagnostics_send_disclosure">\'ডেভেলপারকে পাঠান\'-এ ট্যাপ করলে উপরের রিপোর্টটি AndCode-এর এই ফর্কের ডায়াগনস্টিক সার্ভারে আপলোড হয়। আপনি ট্যাপ না করা পর্যন্ত কিছুই পাঠানো হয় না।</string>
+    <string name="diagnostics_send_done">প্রেরিত। ধন্যবাদ!</string>
+    <string name="diagnostics_send_failed">রিপোর্ট পাঠানো যায়নি। আপনার সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।</string>
     <string name="diagnostics_share_subject">AndCode ডায়াগনস্টিকস</string>
     <!-- Strings added by the Demonic1594/and-code fork: machine-translated with DeepL and post-edited; corrections are welcome. -->
     <string name="permission_risk_read_only">পড়ে</string>

@@ -2361,6 +2361,10 @@
     <string name="diagnostics_model">Modèle</string>
     <string name="diagnostics_android">Android</string>
     <string name="diagnostics_share_button">Partager les diagnostics</string>
+    <string name="diagnostics_send_button">Envoyer au développeur</string>
+    <string name="diagnostics_send_disclosure">L\'option « Envoyer au développeur » envoie le rapport affiché ci-dessus au serveur de diagnostic de cette branche d\'AndCode. Aucune donnée n\'est envoyée tant que vous n\'avez pas appuyé dessus.</string>
+    <string name="diagnostics_send_done">Envoyé. Merci !</string>
+    <string name="diagnostics_send_failed">Impossible d\'envoyer le rapport. Vérifiez votre connexion et réessayez.</string>
     <string name="diagnostics_share_subject">Diagnostics AndCode</string>
     <!-- Agents messaging other chats (the and-code-sessions MCP server): added in the fork and not yet reviewed by a speaker of this language; corrections are welcome. -->
     <string name="agent_chat_setting_title">Laisser les agents écrire à d’autres discussions</string>
