@@ -161,8 +161,8 @@ fun ChatHomeScreen(
     onToggleWorktree: (Boolean) -> Unit = {},
     attachments: List<PromptAttachment> = emptyList(),
     onAttach: () -> Unit = {},
-    /** Attaches the transcript of the chat titled so, made of these messages, for the agent to read. */
-    onGiveTranscript: (title: String, messages: List<ChatMessage>) -> Unit = { _, _ -> },
+    /** Gives the agent the transcript of the chat: attached, or saved for it to read itself. */
+    transcriptToAgent: TranscriptToAgent = TranscriptToAgent(),
     onRemoveAttachment: (Int) -> Unit = {},
     favoriteModelKeys: Set<String> = emptySet(),
     recentModelKeys: List<String> = emptyList(),
@@ -865,14 +865,31 @@ fun ChatHomeScreen(
                                     },
                                     // A copy the agent reads: it can look through the conversation,
                                     // and nothing it does to the file changes the chat itself.
-                                    onGiveToAgent =
-                                        {
-                                            showChatMenu = false
-                                            onGiveTranscript(
-                                                state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) },
-                                                shownMessages,
-                                            )
-                                        }.takeIf { shownMessages.isNotEmpty() && !state.isReadOnly },
+                                    toAgent =
+                                        TranscriptMenuToAgent(
+                                            attach = {
+                                                showChatMenu = false
+                                                transcriptToAgent.attach(
+                                                    state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) },
+                                                    shownMessages,
+                                                )
+                                            },
+                                            // The prompt goes into the composer rather than out on its
+                                            // own, so the question about the chat can go with it.
+                                            read =
+                                                transcriptToAgent.agentReads?.let { reads ->
+                                                    {
+                                                        showChatMenu = false
+                                                        reads(
+                                                            state.sessionTitle.ifBlank { context.getString(R.string.chat_home_title) },
+                                                            shownMessages,
+                                                        ) { prompt ->
+                                                            val text = withStarter(inputValue.text, prompt)
+                                                            inputValue = TextFieldValue(text, TextRange(text.length))
+                                                        }
+                                                    }
+                                                },
+                                        ).takeIf { shownMessages.isNotEmpty() && !state.isReadOnly },
                                 )
                             }
                         }

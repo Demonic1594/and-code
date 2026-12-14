@@ -3,8 +3,12 @@ package com.yugahashimoto.andcode.feature.chat
 import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
 import com.yugahashimoto.andcode.core.api.OpenCodeSessionTokens
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
 import java.util.Date
 
 class ChatTranscriptExportTest {
@@ -137,5 +141,36 @@ class ChatTranscriptExportTest {
         assertTrue(inline, inline.startsWith("# Long\n\n_2026-01-01 00:00_\n\n_The start is left out._\n\n## You"))
         assertTrue(inline.endsWith(turn.drop(1)))
         assertEquals("short", inlineTranscript("short", "unused"))
+    }
+
+    @Test
+    fun `a transcript up to 500k characters goes inline whole`() {
+        val markdown = "# Chat\n" + "y".repeat(499_000)
+
+        assertEquals(500_000, MAX_INLINE_TRANSCRIPT_CHARS)
+        assertEquals(markdown, inlineTranscript(markdown, "unused"))
+    }
+
+    @Test
+    fun `the copy the agent reads is saved whole, read-only, and replaced when asked again`() {
+        val attachments = Files.createTempDirectory("transcript").toFile()
+        try {
+            val long = "# Chat\n" + "z".repeat(MAX_INLINE_TRANSCRIPT_CHARS + 1)
+
+            val first = writeWorkspaceTranscript(attachments, "My chat", long)
+            assertEquals(long, first.readText())
+            val again = writeWorkspaceTranscript(attachments, "My chat", "# Chat\nnow")
+
+            assertEquals(File(attachments, "transcripts/andcode-my-chat.md"), first)
+            assertEquals(first, again)
+            assertEquals("# Chat\nnow", again.readText())
+            // canWrite() is always true for root, so the permission bits are checked instead.
+            assertFalse(PosixFilePermission.OWNER_WRITE in Files.getPosixFilePermissions(again.toPath()))
+        } finally {
+            attachments.walkBottomUp().forEach {
+                it.setWritable(true)
+                it.delete()
+            }
+        }
     }
 }

@@ -31,11 +31,7 @@ import com.yugahashimoto.andcode.feature.chat.QueuedPromptActions
 import com.yugahashimoto.andcode.feature.chat.SessionToolsActions
 import com.yugahashimoto.andcode.feature.chat.SessionToolsUiState
 import com.yugahashimoto.andcode.feature.chat.SubagentInfo
-import com.yugahashimoto.andcode.feature.chat.chatTranscriptMarkdown
 import com.yugahashimoto.andcode.feature.chat.forkPromptLabels
-import com.yugahashimoto.andcode.feature.chat.inlineTranscript
-import com.yugahashimoto.andcode.feature.chat.transcriptLabels
-import com.yugahashimoto.andcode.feature.chat.writeChatTranscript
 import com.yugahashimoto.andcode.feature.git.GitClient
 import com.yugahashimoto.andcode.feature.git.gitHubRepositoryUrl
 import com.yugahashimoto.andcode.feature.settings.SettingsUiState
@@ -288,52 +284,14 @@ internal fun ChatRoute(
             onToggleUltracode = chatViewModel::setUltracode,
             onToggleWorktree = chatViewModel::setWorktreeEnabled,
             onAttach = actions.onAttach,
-            // The transcript goes the way a picked file does: a copy in the chat's workspace on this
-            // phone, text for a remote runtime. Built and written off the main thread: with every
-            // tool result in it, a long chat runs to megabytes.
-            onGiveTranscript = { title, messages ->
-                actions.importScope.launch {
-                    val local = selectedRuntime?.kind == com.yugahashimoto.andcode.runtime.BackendKind.LOCAL
-                    runCatching {
-                        val uri =
-                            withContext(Dispatchers.IO) {
-                                val markdown = chatTranscriptMarkdown(title, messages, transcriptLabels(context))
-                                val sent =
-                                    if (local) {
-                                        markdown
-                                    } else {
-                                        inlineTranscript(
-                                            markdown,
-                                            context.getString(com.yugahashimoto.andcode.R.string.transcript_start_left_out),
-                                        )
-                                    }
-                                writeChatTranscript(context, title, sent)
-                            }
-                        importComposerAttachments(
-                            context = context,
-                            uris = listOf(uri),
-                            workspacePath = chatState.sessionDirectory ?: chatState.selectedWorkspacePath,
-                            localRuntime = local,
-                            agent = selectedRuntime?.agent,
-                        )
-                    }.onSuccess { outcome ->
-                        outcome.ready.forEach { chatViewModel.addAttachment(it.attachment) }
-                        val said =
-                            if (outcome.ready.isEmpty()) {
-                                com.yugahashimoto.andcode.R.string.attachment_load_failed
-                            } else {
-                                com.yugahashimoto.andcode.R.string.chat_transcript_attached
-                            }
-                        android.widget.Toast.makeText(context, said, android.widget.Toast.LENGTH_SHORT).show()
-                    }.onFailure {
-                        android.widget.Toast.makeText(
-                            context,
-                            com.yugahashimoto.andcode.R.string.attachment_load_failed,
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                }
-            },
+            transcriptToAgent =
+                transcriptToAgent(
+                    context = context,
+                    scope = actions.importScope,
+                    runtime = selectedRuntime,
+                    workspacePath = chatState.sessionDirectory ?: chatState.selectedWorkspacePath,
+                    addAttachment = chatViewModel::addAttachment,
+                ),
             onRemoveAttachment = chatViewModel::removeAttachment,
             onImageAttachment = { bitmap ->
                 actions.importScope.launch {

@@ -150,9 +150,9 @@ private fun clipped(
 
 /**
  * The most of a transcript sent inline to an agent on another machine, which gets it as text in
- * the prompt rather than as a file it can page through: about 100k tokens.
+ * the prompt rather than as a file it can page through: about 125k tokens.
  */
-internal const val MAX_INLINE_TRANSCRIPT_CHARS = 400_000
+internal const val MAX_INLINE_TRANSCRIPT_CHARS = 500_000
 
 /**
  * [markdown] within [MAX_INLINE_TRANSCRIPT_CHARS]: its title line and its latest part, cut at a turn,
@@ -241,6 +241,45 @@ internal fun writeChatTranscript(
     directory.listFiles()?.forEach { it.delete() }
     val file = File(directory, transcriptFileName(title)).apply { writeText(markdown) }
     return FileProvider.getUriForFile(context, "${context.packageName}.exports", file)
+}
+
+/**
+ * The two ways the chat menu hands the transcript to the agent.
+ *
+ * [attach] puts it on the next message, like a picked file. [agentReads] instead saves the whole of
+ * it in the chat's workspace and hands back a prompt that asks the agent to read it there, so the
+ * agent pages through it with its own file tools, as much or as little as the question needs, and
+ * nothing is cut for length. Null where the agent cannot open a file the phone writes: a runtime
+ * on another machine.
+ */
+class TranscriptToAgent(
+    val attach: (title: String, messages: List<ChatMessage>) -> Unit = { _, _ -> },
+    val agentReads: ((title: String, messages: List<ChatMessage>, onSaved: (prompt: String) -> Unit) -> Unit)? = null,
+)
+
+/**
+ * Subdirectory of [ATTACHMENT_DIRECTORY][com.yugahashimoto.andcode.runtime.local.ATTACHMENT_DIRECTORY]
+ * the agent's copies of a transcript go in.
+ */
+internal const val TRANSCRIPT_DIRECTORY = "transcripts"
+
+/**
+ * Writes [markdown] as the transcript of the chat titled [title] under [attachmentDirectory], and
+ * returns the file. One file per chat title, replaced each time, so asking again gives the agent the
+ * chat as it is now. Marked read-only: it is a record, and an edit to it would change nothing in the
+ * chat anyway.
+ */
+internal fun writeWorkspaceTranscript(
+    attachmentDirectory: File,
+    title: String,
+    markdown: String,
+): File {
+    val directory = File(attachmentDirectory, TRANSCRIPT_DIRECTORY).apply { mkdirs() }
+    val file = File(directory, transcriptFileName(title))
+    if (file.exists()) file.setWritable(true)
+    file.writeText(markdown)
+    file.setReadOnly()
+    return file
 }
 
 /** The transcript's headings in the app's language. */

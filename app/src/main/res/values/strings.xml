@@ -1678,6 +1678,9 @@
     <string name="chat_menu_share">Share chat</string>
     <string name="chat_menu_copy_markdown">Copy as Markdown</string>
     <string name="chat_menu_give_to_agent">Let the agent read this chat</string>
+    <string name="chat_menu_attach_transcript">Attach this chat to my message</string>
+    <string name="chat_transcript_read_prompt">This chat\'s full transcript, with every tool call and its result, is saved at `%1$s`. Read it as you need: it is a read-only copy, and changing it changes nothing in the chat.</string>
+    <string name="chat_transcript_saved_for_agent">The full transcript is saved in the workspace, and your message asks the agent to read it.</string>
     <string name="chat_transcript_attached">The chat\'s transcript is attached to your next message, for the agent to read.</string>
     <string name="transcript_messages">Messages: %1$d</string>
     <string name="transcript_tool_calls">Tool calls: %1$d</string>
