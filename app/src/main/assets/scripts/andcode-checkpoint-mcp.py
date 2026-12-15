@@ -338,7 +338,10 @@ def repository_between(parent: str, folder: str) -> str:
     while current.startswith(top + "/"):
         if os.path.lexists(os.path.join(current, ".git")):
             return current
-        current = os.path.dirname(current)
+        up = os.path.dirname(current)
+        if up == current:
+            break
+        current = up
     return ""
 
 
