@@ -310,17 +310,27 @@ def _read_bytes(path, limit, sniff=None):
         size = os.fstat(fd).st_size
         if size > limit:
             return None
-        want = min(size, sniff) if sniff else size
         chunks = []
-        # One more byte than fstat said, so a file that grew is still read to its end.
-        left = want + (0 if sniff else 1)
-        while left > 0:
-            chunk = os.read(fd, left)
+        total = 0
+        if sniff:
+            left = min(size, sniff)
+            while left > 0:
+                chunk = os.read(fd, left)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                left -= len(chunk)
+            return b"".join(chunks)
+        # To the end, as fstat's size is a hint: one read past it shows the end, and a file that grew since
+        # is read on, unless it grew past [limit].
+        while True:
+            chunk = os.read(fd, size - total + 1 if total < size else 65536)
             if not chunk:
-                break
+                return b"".join(chunks)
             chunks.append(chunk)
-            left -= len(chunk)
-        return b"".join(chunks)
+            total += len(chunk)
+            if total > limit:
+                return None
     except OSError:
         return None
     finally:
@@ -746,12 +756,57 @@ def tool_find_symbol(args):
     return "\n".join(out)
 
 
-def _in_git_tree(root):
-    """Whether [root] is inside a git work tree, found by looking for .git upward (no git process)."""
+def _git_dot(root):
+    """The .git (folder, or file in a worktree) above [root], found without a git process, or None."""
     for folder in (root, *root.parents):
-        if (folder / ".git").exists():
-            return True
-    return False
+        dot = folder / ".git"
+        if dot.exists():
+            return dot
+    return None
+
+
+def _in_git_tree(root):
+    return _git_dot(root) is not None
+
+
+_TRACKED_IGNORED = {}  # root -> (git index stamp, [tracked files .gitignore would hide])
+MAX_TRACKED_IGNORED = 2000
+
+
+def _index_stamp(dot):
+    """Changes whenever git's index does, so the list below is asked for again only then."""
+    gitdir = dot
+    if dot.is_file():
+        try:
+            line = dot.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return None
+        if not line.startswith("gitdir:"):
+            return None
+        gitdir = (dot.parent / line[len("gitdir:"):].strip()).resolve()
+    try:
+        stat = os.stat(gitdir / "index")
+    except OSError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+
+
+def _tracked_ignored(root, dot):
+    """Tracked files under [root] that a .gitignore matches. list_files has them, as git does, and ripgrep's
+    walk skips them, so they go to ripgrep by name. None when there are too many to name."""
+    stamp = _index_stamp(dot)
+    cached = _TRACKED_IGNORED.get(root)
+    if stamp is not None and cached and cached[0] == stamp:
+        return cached[1]
+    result = _run(["git", "ls-files", "-z", "--cached", "--ignored", "--exclude-standard"], cwd=str(root), timeout=15)
+    if result is None or result[0] != 0:
+        return None
+    names = [name for name in result[1].split("\0") if name]
+    if len(names) > MAX_TRACKED_IGNORED:
+        names = None
+    if stamp is not None:
+        _TRACKED_IGNORED[root] = (stamp, names)
+    return names
 
 
 def _rg_candidates(root, needles, case_sensitive):
@@ -761,10 +816,18 @@ def _rg_candidates(root, needles, case_sensitive):
     rg = _rg()
     if rg is None or not root.is_dir():
         return None
-    cmd = [rg, "--files-with-matches", "--fixed-strings", "--null", "--no-messages", "--max-filesize", str(MAX_PARSE_BYTES)]
-    if _in_git_tree(root):
-        # As list_files: tracked and untracked files git does not ignore, hidden ones included.
+    # ripgrep's own .ignore and .rgignore files are not git's, and list_files does not read them.
+    cmd = [rg, "--files-with-matches", "--fixed-strings", "--null", "--no-messages", "--no-ignore-dot"]
+    cmd += ["--max-filesize", str(MAX_PARSE_BYTES)]
+    named = []
+    dot = _git_dot(root)
+    if dot is not None:
+        # As list_files: tracked and untracked files git does not ignore, hidden ones included, and tracked
+        # files a .gitignore matches, which ripgrep searches when it is given their names.
         cmd += ["--hidden", "--glob", "!.git"]
+        named = _tracked_ignored(root, dot)
+        if named is None:
+            return None
     else:
         # As list_files' own walk: no hidden files or folders, none of SKIP_DIRS.
         cmd += [arg for folder in sorted(SKIP_DIRS) for arg in ("--glob", f"!{folder}/")]
@@ -772,10 +835,10 @@ def _rg_candidates(root, needles, case_sensitive):
         cmd.append("--ignore-case")
     for needle in needles:
         cmd += ["-e", needle]
-    result = _run(cmd + ["--", "."], cwd=str(root))
+    result = _run(cmd + ["--", ".", *named], cwd=str(root))
     if result is None or result[0] not in (0, 1):
         return None
-    return sorted(root / name for name in result[1].split("\0") if name)
+    return sorted({root / name for name in result[1].split("\0") if name})
 
 
 def files_mentioning(root, needles, case_sensitive=True):
