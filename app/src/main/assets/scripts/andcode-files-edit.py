@@ -390,24 +390,21 @@ def _indent_of(line):
     return line[: len(line) - len(line.lstrip())]
 
 
-def _reindent(new, old, matched):
+def _shift_indents(text, pairs):
     """
-    [new] re-indented to fit [matched], the file's text that loosely matched [old]: each indentation
-    [old] used maps to the one the file has on the same line, and any other indentation is shifted
-    as much as the first line was.
+    [text] with each indentation the first of [pairs] holds mapped to the second (the first pair to
+    hold it wins), and any other indentation shifted as much as the first pair's was.
     """
-    old_lines = [line for line in old.splitlines() if line.strip()]
-    have_lines = [line for line in matched.splitlines() if line.strip()]
-    if not old_lines or not have_lines:
-        return new
+    if not pairs:
+        return text
     mapping = {}
-    for want, have in zip(old_lines, have_lines):
-        mapping.setdefault(_indent_of(want), _indent_of(have))
-    first_old, first_have = _indent_of(old_lines[0]), _indent_of(have_lines[0])
+    for want, have in pairs:
+        mapping.setdefault(want, have)
+    first_old, first_have = pairs[0]
     if all(k == v for k, v in mapping.items()):
-        return new
+        return text
     out = []
-    for line in new.splitlines(keepends=True):
+    for line in text.splitlines(keepends=True):
         if not line.strip():
             out.append(line)
             continue
@@ -421,21 +418,125 @@ def _reindent(new, old, matched):
     return "".join(out)
 
 
+def _reindent(new, old, matched, before=""):
+    """
+    [new] re-indented to fit [matched], the file's text that matched [old]: each indentation [old]
+    used maps to the one the file has on the same line, and any other indentation is shifted as much
+    as the first line was.
+
+    [before] is the file's text in front of [matched] on its line. When it is not empty, the match
+    starts partway through a line, and the whitespace at the start of [old] is not that line's
+    indentation. Then [new]'s first line, which goes on after [before], only drops the leading
+    whitespace that [matched] left out, and [old]'s later lines say how to indent [new]'s later lines.
+    When [old] is one line, starts with whitespace and has only whitespace in front of it, its
+    whitespace stands for the line's indentation and maps to the whole of it, unless a later line of
+    [new] is indented less than [old].
+    """
+    old_lines = [line for line in old.splitlines() if line.strip()]
+    have_lines = [line for line in matched.splitlines() if line.strip()]
+    if not old_lines or not have_lines:
+        return new
+    pairs = [(_indent_of(want), _indent_of(have)) for want, have in zip(old_lines, have_lines)]
+    if not before or not matched.split("\n", 1)[0].strip():
+        return _shift_indents(new, pairs)
+    return _reindent_mid_line(new, pairs, before)
+
+
+def _reindent_mid_line(new, pairs, before):
+    """[_reindent] for a match that starts after [before], the file's text in front of it on its line."""
+    first_old, first_have = pairs[0]
+    head, newline, rest = new.partition("\n")
+    if first_old != first_have and head.strip():
+        indent = _indent_of(head)
+        head = first_have + (head[len(first_old) :] if indent.startswith(first_old) else head.lstrip(" \t"))
+    if len(pairs) > 1:
+        rest = _shift_indents(rest, pairs[1:])
+    elif first_old and not before.strip():
+        rest = _indent_later_lines(rest, first_old, before + first_have)
+    return head + newline + rest
+
+
+def _indent_later_lines(rest, first_old, whole):
+    """
+    [rest], new_text's lines after its first, with the leading [first_old] of each line replaced by
+    [whole], the full indentation of the line old_text starts on.
+    """
+    lines = rest.splitlines(keepends=True)
+    # A later line less indented than old_text (a new top-level definition, a closing brace) shows that new_text
+    # was written with the file's own indentation: it is left as written.
+    if not all(line.startswith(first_old) for line in lines if line.strip()):
+        return rest
+    return "".join(whole + line[len(first_old) :] if line.strip() else line for line in lines)
+
+
 def _line_no(text, pos):
     return text.count("\n", 0, pos) + 1
 
 
-def _as_file_ends(new, text, at):
+def _ending_of_line(text, stop):
+    """How the file ends the line whose newline is at [stop] ("\r\n" or "\n"). The last line, when it has
+    none (stop < 0), is ended as the file ends the line before it."""
+    if stop < 0:
+        stop = text.rfind("\n")
+    return "\r\n" if stop > 0 and text[stop - 1] == "\r" else "\n"
+
+
+class _Lines:
+    """
+    Where each match of one edit sits in the file's lines, read forward once: the matches come in order, so
+    finding each one's line start and line end costs the text between them, not a whole long line per
+    match (a minified file is one line, with every replace_all match on it).
+    """
+
+    def __init__(self, text):
+        self.text = text
+        self.start = 0
+        self.scanned = 0
+        self.indent_end = -1
+        self.indent_of = -1
+        self.end = -1
+        self.ending = "\n"
+        self.has_newline = "\n" in text
+
+    def before(self, at):
+        """
+        What [_reindent] needs of the file's text in front of [at] on its line: all of it while that is only
+        indentation, else the indentation and the one character after it (whether there is more than
+        indentation is all that is asked of it then).
+        """
+        text = self.text
+        newline = text.rfind("\n", self.scanned, at)
+        if newline >= 0:
+            self.start = newline + 1
+        self.scanned = max(self.scanned, at)
+        if self.indent_of != self.start:
+            self.indent_of = self.start
+            end = self.start
+            # Any whitespace but a newline, as str.strip() counts it: a form feed, a lone CR or a
+            # no-break space after the spaces is still "nothing but indentation in front".
+            while end < len(text) and text[end] != "\n" and text[end].isspace():
+                end += 1
+            self.indent_end = end
+        if at <= self.indent_end:
+            return text[self.start : at]
+        return text[self.start : self.indent_end + 1]
+
+    def ending_at(self, at):
+        """How the file ends the line that holds [at]."""
+        if at > self.end:
+            stop = self.text.find("\n", at)
+            self.end = stop if stop >= 0 else len(self.text)
+            self.ending = _ending_of_line(self.text, stop)
+        return self.ending
+
+
+def _as_file_ends(new, text, at, lines=None):
     """[new] with its line breaks as the file ends the line that holds [at]. A "\r\n" and a bare "\n"
     both take that ending; a file with no newline of its own, or a replacement with none, is left as
-    written."""
-    if "\n" not in new or "\n" not in text:
+    written. [lines] reads the ending once per line for an edit with many matches."""
+    if "\n" not in new or not (lines.has_newline if lines is not None else "\n" in text):
         return new
-    stop = text.find("\n", at)
-    if stop < 0:
-        # The last line, when it has no newline: the file ends its other lines as it ends the last of them.
-        stop = text.rfind("\n")
-    ending = "\r\n" if stop > 0 and text[stop - 1] == "\r" else "\n"
+    ending = lines.ending_at(at) if lines is not None else _ending_of_line(text, text.find("\n", at))
     return new.replace("\r\n", "\n").replace("\n", ending)
 
 
@@ -475,16 +576,25 @@ def apply_edit(change, old, new, replace_all):
                 kept.append((start, end))
         out = []
         last = 0
+        shifted = None
+        lines = _Lines(text)
         for start, end in kept:
             matched = text[start:end]
+            # The file's text in front of the match on its line: not empty when the match starts partway through it.
+            before = lines.before(start)
             replacement = new
             if name != "exact":
                 if old.endswith("\n") and replacement.endswith("\n") and not matched.endswith("\n"):
                     replacement = replacement[:-2] if replacement.endswith("\r\n") else replacement[:-1]
-                replacement = _reindent(replacement, old, matched)
+                replacement = _reindent(replacement, old, matched, before)
+            elif before:
+                # An exact match after part of a line's indentation: old_text took the rest of it for the whole.
+                replacement = _reindent(replacement, old, matched, before)
+                if shifted is None and replacement != new:
+                    shifted = _line_no(text, start)
             # The lines of the replacement end as the line it replaces ends in the file: one written with
             # plain newlines in a CRLF file leaves no LF lines inside it.
-            replacement = _as_file_ends(replacement, text, start)
+            replacement = _as_file_ends(replacement, text, start, lines)
             out.append(text[last:start])
             out.append(replacement)
             last = end
@@ -493,6 +603,10 @@ def apply_edit(change, old, new, replace_all):
         first_line = _line_no(text, kept[0][0])
         if name != "exact":
             change.notes.append(f"old_text matched by {name} at line {first_line}; check the diff")
+        elif shifted:
+            change.notes.append(
+                f"new_text re-indented to fit line {shifted}, where old_text starts after part of the indentation; check the diff"
+            )
         return name, len(kept), first_line
     raise S.ToolError(f"{where}: old_text not found, even ignoring whitespace and indentation.{_closest(text, old)}")
 
@@ -1277,7 +1391,8 @@ def _tools():
             "description": (
                 "Use instead of several edit calls: many old_text -> new_text edits across files in one call, all written or none. "
                 "Edits to one file apply in order. old_text that misses by whitespace or indentation still matches (new_text is "
-                "re-indented; the reply says so). Empty old_text creates a file. Returns the diff."
+                "re-indented; the reply says so). new_text's later lines keep the file's indentation, also when old_text starts "
+                "partway through a line. Empty old_text creates a file. Returns the diff."
             ),
             "inputSchema": {
                 "type": "object",
