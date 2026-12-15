@@ -422,6 +422,38 @@ class FilesTestsScriptTest {
         if (starts("python3", "-c", "import pytest")) assertTrue(text, text.contains("tests/test_core.py"))
     }
 
+    @Test
+    fun `a same-named function imported from elsewhere does not count against the limit`() {
+        write("pyproject.toml", "[project]", "name = \"demo\"", "version = \"0\"")
+        write("pkg/__init__.py")
+        write("pkg/http.py", "def patch(url):", "    return url")
+        write("pkg/client.py", "class Client:", "    pass")
+        write("tests/test_http.py", "from pkg.http import patch", "", "", "def test_patch():", "    assert patch(\"u\") == \"u\"")
+        for (i in 1..250) {
+            write(
+                "tests/test_mock_$i.py",
+                "import os",
+                "from unittest.mock import patch",
+                "",
+                "from pkg.client import Client",
+                "",
+                "",
+                "@patch(\"os.getcwd\")",
+                "def test_mock_$i(cwd):",
+                "    assert Client() is not None",
+            )
+        }
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "python")
+
+        write("pkg/http.py", "def patch(url):", "    return url + \"\"")
+        val result = JSONObject(callTool("files_run_tests", """{"dry_run": true}"""))
+        val text = result.getJSONArray("content").getJSONObject(0).getString("text")
+        assertFalse(result.toString(), result.optBoolean("isError"))
+        assertFalse(text, text.contains("test_mock_"))
+        if (starts("python3", "-c", "import pytest")) assertTrue(text, text.contains("tests/test_http.py"))
+    }
+
     /** Whether [pid] is a live process (not a zombie); unit tests compile against android.jar, which has no ProcessHandle. */
     private fun alive(pid: Long): Boolean {
         val stat = File("/proc/$pid/stat")

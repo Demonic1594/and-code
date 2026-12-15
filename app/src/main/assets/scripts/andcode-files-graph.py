@@ -37,6 +37,7 @@ matching missed (aliased imports) are added.
 
 import ast
 import bisect
+import functools
 import json
 import os
 import re
@@ -64,9 +65,10 @@ CACHE_PRUNE_DAYS = 30
 
 FAMILY = {"kotlin": "jvm", "java": "jvm", "scala": "jvm", "javascript": "js", "typescript": "js", "c": "c", "cpp": "c"}
 C_LIKE = {"kotlin", "java", "javascript", "typescript", "go", "rust", "swift", "c", "cpp", "csharp", "dart", "scala", "php"}
-# Languages whose comments the token regex tells apart from code with no doubt: no `#` comments, regex
-# literals or raw strings it can't read. Elsewhere a comment-only change is not trusted to be one.
-COMMENTS_SURE = {"kotlin", "java", "scala", "dart", "go", "c"}
+# Languages whose comments the token regex tells apart from code with no doubt (no `#` comments, regex
+# literals or raw strings it can't read) and whose old version _old_source can parse. Elsewhere a
+# comment-only change is not trusted to be one.
+COMMENTS_SURE = {"kotlin", "java", "go"}
 CHAR_QUOTE = {"kotlin", "java", "rust", "c", "cpp", "csharp", "go", "scala"}
 TRAILING_LAMBDA = {"kotlin", "swift", "scala", "groovy"}
 CLASS_KINDS = {"class", "interface", "object", "struct", "enum", "trait", "record", "type", "typealias", "protocol", "union"}
@@ -759,30 +761,81 @@ class Node:
         return self.kind != "file" and min(self.lines) <= line <= self.end
 
 
-_IMPORT_LINE = re.compile(r"\s*(?:from|import|using|use|require|#\s*include)\b")
-_PACKAGE_IMPORTS = {}
+_HOME_FACTS = {}
 
 
-def _top_package(path, root):
-    """The top-level Python package of [path] (skipping a src/ folder), or None for a lone module."""
-    parts = _parts_without_suffix(path, root)
-    if parts and parts[0] == "src":
-        parts = parts[1:]
-    return parts[0] if len(parts) > 1 or (parts and Path(path).name == "__init__.py") else None
+def _start_home(node, root):
+    """
+    What a test file has to import to use [node]: ("python", its top package or module), ("jvm", its
+    package), ("file", its file name without the extension), or None when nothing tells.
+    """
+    if node.lang == "python":
+        parts = _parts_without_suffix(node.path, root)
+        if parts and parts[0] == "src":
+            parts = parts[1:]
+        return ("python", parts[0]) if parts else None
+    if _family(node.lang) == "jvm":
+        match = re.search(r"^\s*package\s+([\w.]+)", S._read_text(node.path) or "", re.M)
+        return ("jvm", match.group(1)) if match else None
+    return ("file", Path(node.path).stem)
 
 
-def _imports_package(path, top):
-    """Whether the Python file at [path] imports [top] or something inside it."""
+def _home_facts(path, home):
+    """
+    For the file at [path] and a [home] from _start_home: (whether it imports from that home or lives in
+    it, the names it imports from there by name, with "*" for a star import). Cached until the file changes.
+    """
     try:
-        key = (path, top, os.stat(path).st_mtime_ns)
+        key = (path, home, os.stat(path).st_mtime_ns)
     except OSError:
-        return False
-    if key not in _PACKAGE_IMPORTS:
-        if len(_PACKAGE_IMPORTS) > 20000:
-            _PACKAGE_IMPORTS.clear()
+        return False, set()
+    facts = _HOME_FACTS.get(key)
+    if facts is None:
+        if len(_HOME_FACTS) > 20000:
+            _HOME_FACTS.clear()
         text = S._read_text(path) or ""
-        _PACKAGE_IMPORTS[key] = bool(re.search(rf"^\s*(?:from|import)\s+{re.escape(top)}\b", text, re.M))
-    return _PACKAGE_IMPORTS[key]
+        kind, where = home
+        place = re.escape(where)
+        if kind == "python":
+            # `import pkg`, `from pkg.x import a, b`, `from . import a` (a test inside the package).
+            imports = bool(re.search(rf"^\s*(?:import\s+{place}\b|from\s+(?:{place}\b|\.))", text, re.M))
+            names = set()
+            for match in re.finditer(rf"^\s*from\s+(?:{place}(?:\.[\w.]+)?|\.[\w.]*)\s+import\s+(\([^)]*\)|[^\n]*)", text, re.M):
+                names.update(re.findall(r"\*|\w+", match.group(1)))
+        elif kind == "jvm":
+            same = re.search(rf"^\s*package\s+{place}\s*;?\s*$", text, re.M)
+            names = set(re.findall(rf"^\s*import\s+(?:static\s+)?{place}\.(\w+|\*)", text, re.M))
+            imports = bool(same) or bool(names)
+            if same:
+                names.add("*")
+        else:
+            imports = bool(re.search(rf"^\s*(?:import|from|use|using|#\s*include)\b.*\b{place}\b|\brequire\s*\(.*\b{place}\b", text, re.M))
+            names = {"*"} if imports else set()
+        facts = _HOME_FACTS[key] = (imports, names)
+    return facts
+
+
+def _test_uses_start(path, name, homes, lines):
+    """
+    Whether a test file calls or imports [name] from one of the start's [homes], judged from its matching
+    [lines] and its imports. A same-named function from elsewhere (`from unittest.mock import patch`),
+    an attribute (`box.size`) or a word in prose doesn't count.
+    """
+    for home in homes:
+        imports, names = _home_facts(path, home)
+        if not imports:
+            continue
+        if name in names and home[0] != "file":
+            return True  # imported by name from where it is defined
+        for _, text, found in lines:
+            for word, col in found:
+                if word != name or not text[col + len(name) :].lstrip().startswith("("):
+                    continue
+                qualified = text[:col].rstrip().endswith((".", "->", "::"))
+                # `nx.Graph()` once the file imports the package; a bare `size(` only if size came from there.
+                if (qualified and home[0] != "jvm") or (not qualified and "*" in names):
+                    return True
+    return False
 
 
 def _is_test(path, root):
@@ -1254,6 +1307,7 @@ class Walk:
             and not any(n.member and n.name not in ("__init__", "constructor") for n in nodes)
             and all(families.get((name, _family(n.lang)), 0) <= 1 for n in nodes)
         }
+        homes = {name: {_start_home(n, self.root) for n in nodes} - {None} for name, nodes in unique.items()}
         if not unique:
             return False
         using = set(self.tests)
@@ -1263,7 +1317,7 @@ class Walk:
             if path in own or not _is_test(path, self.root) or not any(name in unique for _, _, found in lines for name, _ in found):
                 continue
             mentioned += 1
-            if path not in using and any(self._looks_used(path, text, name, col, unique[name]) for _, text, found in lines for name, col in found if name in unique):
+            if path not in using and any(_test_uses_start(path, name, homes[name], lines) for name in homes):
                 using.add(path)
         self.mentioned = max(self.mentioned, mentioned)
         if len(using) <= self.max_tests:
@@ -1273,19 +1327,6 @@ class Walk:
         self.tests = using
         self.stop = {"depth": depth, "why": "tests", "partial": True, "estimate": True}
         return True
-
-    def _looks_used(self, path, text, name, col, nodes):
-        """Whether the line [text] imports [name] or calls it (a class: builds one); attributes and words in prose don't count."""
-        if _IMPORT_LINE.match(text):
-            return True
-        if not text[col + len(name) :].lstrip().startswith("("):
-            return False
-        before = text[:col].rstrip()
-        if not before.endswith((".", "->", "::")):
-            return True
-        # `nx.Graph()`: qualified calls count in Python test files that import the start's top package.
-        tops = {_top_package(n.path, self.root) for n in nodes if n.lang == "python"} - {None}
-        return bool(tops) and any(_imports_package(path, top) for top in tops)
 
     def out_of_time(self):
         return self.deadline is not None and time.monotonic() > self.deadline
@@ -1761,28 +1802,32 @@ def _old_source(root, base, old_path):
 # callers see, so its callers are not traced.
 
 
-def _python_defs(text, scope, name):
-    """The def and class nodes at [scope].[name], found as _python_symbols finds them, or None if [text] doesn't parse."""
+@functools.lru_cache(maxsize=4)
+def _python_defs_index(text):
+    """
+    {(scope, name): [ast.dump of each def or class there, docstrings left out]}, found as _python_symbols
+    finds them, or None if [text] doesn't parse. One parse per file version, however many symbols changed.
+    """
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError):
         return None
-    found = []
+    found = {}
 
     def visit(node, at):
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                if at == scope and child.name == name:
-                    found.append(child)
+                found.setdefault((at, child.name), []).append(child)
                 visit(child, f"{at}.{child.name}" if at else child.name)
 
     visit(tree, "")
-    return found
+    _drop_docstrings(tree)
+    return {key: [ast.dump(node) for node in nodes] for key, nodes in found.items()}
 
 
-def _without_docstrings(node):
-    """ast.dump of [node] with every docstring inside it left out: comments and layout are not in the tree."""
-    for inner in ast.walk(node):
+def _drop_docstrings(tree):
+    """Removes the docstring of every def and class in [tree]: comments and layout are not in the tree anyway."""
+    for inner in ast.walk(tree):
         body = getattr(inner, "body", None)
         if (
             isinstance(inner, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
@@ -1792,7 +1837,11 @@ def _without_docstrings(node):
             and isinstance(body[0].value.value, str)
         ):
             inner.body = body[1:]
-    return ast.dump(node)
+
+
+@functools.lru_cache(maxsize=4)
+def _text_lines(text):
+    return tuple(text.splitlines())
 
 
 def _code_only(lines, lang):
@@ -1835,15 +1884,14 @@ def _same_for_callers(old_text, new_text, old_model, new_model, symbol, hunks):
             return False
     lang = new_model["lang"]
     if lang == "python":
-        old_defs, new_defs = _python_defs(old_text, *key), _python_defs(new_text, *key)
-        if old_defs is None or new_defs is None:
+        old_index, new_index = _python_defs_index(old_text), _python_defs_index(new_text)
+        if old_index is None or new_index is None:
             return False  # one side doesn't parse: indentation may matter, so no text comparison
-        return len(old_defs) == len(new_defs) and all(
-            _without_docstrings(a) == _without_docstrings(b) for a, b in zip(old_defs, new_defs, strict=True)
-        )
+        old_defs, new_defs = old_index.get(key), new_index.get(key)
+        return bool(old_defs) and old_defs == new_defs
     if lang not in COMMENTS_SURE:
         return False
-    old_lines, new_lines = old_text.splitlines(), new_text.splitlines()
+    old_lines, new_lines = _text_lines(old_text), _text_lines(new_text)
     return all(
         _code_only(old_lines[a["s"] - 1 : a["e"]], lang) == _code_only(new_lines[b["s"] - 1 : b["e"]], lang)
         for a, b in zip(olds, news, strict=True)
