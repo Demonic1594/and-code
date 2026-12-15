@@ -496,6 +496,7 @@ class _Lines:
         self.indent_of = -1
         self.end = -1
         self.ending = "\n"
+        self.has_newline = "\n" in text
 
     def before(self, at):
         """
@@ -511,7 +512,9 @@ class _Lines:
         if self.indent_of != self.start:
             self.indent_of = self.start
             end = self.start
-            while end < len(text) and text[end] in " \t":
+            # Any whitespace but a newline, as str.strip() counts it: a form feed, a lone CR or a
+            # no-break space after the spaces is still "nothing but indentation in front".
+            while end < len(text) and text[end] != "\n" and text[end].isspace():
                 end += 1
             self.indent_end = end
         if at <= self.indent_end:
@@ -531,7 +534,7 @@ def _as_file_ends(new, text, at, lines=None):
     """[new] with its line breaks as the file ends the line that holds [at]. A "\r\n" and a bare "\n"
     both take that ending; a file with no newline of its own, or a replacement with none, is left as
     written. [lines] reads the ending once per line for an edit with many matches."""
-    if "\n" not in new or "\n" not in text:
+    if "\n" not in new or not (lines.has_newline if lines is not None else "\n" in text):
         return new
     ending = lines.ending_at(at) if lines is not None else _ending_of_line(text, text.find("\n", at))
     return new.replace("\r\n", "\n").replace("\n", ending)

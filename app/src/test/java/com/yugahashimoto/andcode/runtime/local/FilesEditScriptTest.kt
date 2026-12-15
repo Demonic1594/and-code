@@ -257,6 +257,23 @@ class FilesEditScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `text after a form feed or a no-break space is not indentation, so new_text is written as given`() {
+        File(project, "feed.py").writeText("\u000cx = 1  # c\n")
+        File(project, "total.txt").writeText("\u00a0Total:    42\n")
+
+        val reply =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": "feed.py", "old_text": "  # c", "new_text": "  # c\n  y = 2"}, """ +
+                    """{"path": "total.txt", "old_text": "    42", "new_text": "    42\n    43"}]}""",
+            )
+
+        assertEquals("\u000cx = 1  # c\n  y = 2\n", File(project, "feed.py").readText())
+        assertEquals("\u00a0Total:    42\n    43\n", File(project, "total.txt").readText())
+        assertFalse(reply, reply.contains("re-indented"))
+    }
+
+    @Test
     fun `replace_all re-indents every match that starts after part of the indentation, in a Windows file`() {
         File(project, "many.py").writeText("def f(x):\r\n    if x:\r\n        return x\r\n    else:\r\n        return x\r\n")
 
