@@ -1210,12 +1210,24 @@ def _qualified_like(node, qualifier, root, model):
     return any(chain[-len(qualifier) :] == qualifier for chain in chains)
 
 
+def _listed(path, root):
+    """[path] as the list of definitions prints it: as [S._show] does, or absolute where that relative
+    form would also name another file under the project [root], so the form printed picks this one."""
+    shown = S._show(path)
+    if not os.path.isabs(shown):
+        other = Path(root, shown).resolve()
+        if other != Path(path).resolve() and other.is_file():
+            return str(Path(path).resolve())
+    return shown
+
+
 def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_arg="line"):
     """
     (nodes for the definition of [symbol], the grep hits for its name) or a ToolError.
 
     [file] picks one definition when the name has several. It is taken as the ambiguity list prints it,
-    relative to the project [root], relative to the current directory, or absolute, symlinks followed.
+    relative to the project [root], relative to the current directory, or absolute, symlinks followed;
+    a relative path that fits a defining file in both places is an error that asks for the absolute one.
     [file_arg] and [line_arg] are the arguments the caller reads them from, named in the list of definitions.
     """
     symbol = str(symbol or "").strip()
@@ -1240,12 +1252,13 @@ def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_ar
         return found
 
     if file:
-        # Only the named file is parsed: the definition must be in it.
-        found = []
-        for candidate in S._resolve_in(file, root):
-            found = definitions([str(candidate)])
-            if found:
-                break
+        # Only the named file is parsed: the definition must be in it. A relative path can name a file
+        # under the project and another under the current directory: when both define it, ask which.
+        by_file = {str(c): definitions([str(c)]) for c in S._resolve_in(file, root)}
+        holding = [path for path, nodes in by_file.items() if nodes]
+        if len(holding) > 1:
+            raise S._two_files(file, holding)
+        found = by_file[holding[0]] if holding else []
         if not found:
             raise S.ToolError(f"No definition of {symbol!r} found in {file}. files_find_symbol lists close matches.")
     else:
@@ -1261,7 +1274,7 @@ def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_ar
         lines = [f"{symbol!r} has {len(groups)} definitions; pass {pick} or a qualified name like Class.{name} or module.{name}:"]
         for (path, scope, _), nodes in sorted(groups.items())[:15]:
             label = f"{scope}.{name}" if scope else name
-            lines.append(f"  {S._show(path)}:{nodes[0].line} {nodes[0].kind} {label}")
+            lines.append(f"  {_listed(path, root)}:{nodes[0].line} {nodes[0].kind} {label}")
         raise S.ToolError("\n".join(lines))
     nodes = next(iter(groups.values()))
     merged = nodes[0]

@@ -311,6 +311,25 @@ class FilesGraphScriptTest {
     }
 
     @Test
+    fun `from a subfolder, a relative path that fits a file there and one at the top is asked about, never guessed`() {
+        val graphs = SameNames()
+        writeIn(graphs.graphs, "utils.py", "def helper():", "    return 1")
+        writeIn(graphs.graphs, "sub/utils.py", "def helper():", "    return 2", "", "def inner():", "    return helper()")
+        val sub = File(graphs.graphs, "sub")
+        val inSub = "${graphs.root}/sub/utils.py"
+
+        // The list prints the one in the subfolder in full, since utils.py would also name the top one.
+        val listing = text(graphs.callPath(null, to = "helper", from = "inner", cwd = sub))
+        assertTrue(listing, listing.contains("  $inSub:1 function helper"))
+        assertTrue(text(graphs.callPath(inSub, to = "helper", from = "inner", cwd = sub)).startsWith("inner reaches helper in 1 call(s)"))
+
+        val both = graphs.callPath("utils.py", to = "helper", from = "inner", cwd = sub)
+        assertTrue(both.getBoolean("isError"))
+        assertTrue(text(both), text(both).startsWith("utils.py names two files that both fit"))
+        assertTrue(text(both), text(both).contains(inSub))
+    }
+
+    @Test
     fun `within one file a line picks the definition, and from_file and from_line pick the calling end`() {
         val graphs = SameNames()
         val sameFile = graphs.callPath(PAINT, to = "paint", from = "fill")
