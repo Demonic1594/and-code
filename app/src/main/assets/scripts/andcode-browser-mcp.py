@@ -327,6 +327,13 @@ def _is_inline_preview(page: dict) -> bool:
     return (urllib.parse.urlsplit(str(page.get("url") or "")).hostname or "") == STATIC_PREVIEW_HOST
 
 
+def _visible_not_open(state: dict) -> str:
+    """VISIBLE_NOT_OPEN, saying too what became of the hidden browser when the chat that opened it ended: the
+    next chat's agent starts on the visible browser, as every agent does, and left its hidden page behind."""
+    ended = " The hidden browser the last chat opened was closed when that chat ended."
+    return VISIBLE_NOT_OPEN + (ended if state.get("ended") == "chat_ended" else "")
+
+
 def choose_page(targets: list[dict], state: dict | None) -> dict | None:
     """The page of the browser this agent chose (chosen_mode), or None when it shows none.
 
@@ -353,7 +360,7 @@ def choose_page(targets: list[dict], state: dict | None) -> dict | None:
             if page.get("id") == viewed:
                 return page
     if not state.get("guestBrowserOpen"):
-        raise CdpError(VISIBLE_NOT_OPEN)
+        raise CdpError(_visible_not_open(state))
     hidden = state.get("hidden") if isinstance(state.get("hidden"), dict) else {}
     others = [p for p in pages if p.get("id") != hidden.get("targetId") and not _is_marker(p) and not _is_inline_preview(p)]
     return choose_target(others)

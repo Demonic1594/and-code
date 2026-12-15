@@ -957,6 +957,17 @@ class Job:
         else:
             verdict = "PASSED"
         head = [f"{verdict}: {failed} failed, {passed} passed, {skipped} skipped in {took:.0f} s ({self.plan.scope})."]
+        if not stopped and not broken and not (passed or failed or skipped):
+            # "PASSED" alone read as a clean run where the runner had found no test to run. A run that broke
+            # says so below: there the runner may well have had tests. Only a report that was read says the
+            # runner found none: with no report (Gradle skips a test task that is up to date) nothing is known.
+            if all(o.parsed for _, _, o, _ in self.results):
+                head.append("No tests ran: the runner found none to run where it looked (no test files there, or none matching name).")
+            else:
+                head.append(
+                    "No test results: the runner finished without a report to read (Gradle skips a test task that is "
+                    "up to date; change a file or pass the runner's rerun option to run it again)."
+                )
         picked = self.plan.picked
         if any(picked.values()):
             given = "given" if self.plan.scope.endswith("given file(s)") else "changed"
@@ -1024,7 +1035,12 @@ def tool_run_tests(args):
             return f"No files changed against {args.get('base') or 'HEAD'}, so there is nothing to test. Pass scope: \"all\" to run every test."
         if args.get("scope") == "all":
             # Advice to pass scope "all" would only repeat the call: say what was missing instead.
-            reasons = plan.notes or ["No test runner was found for this folder (pytest, jest, vitest, go, cargo or Gradle)."]
+            wanted = str(args.get("runner") or "").strip()
+            reasons = plan.notes or [
+                f"No {wanted} tests found under {S._show(root)}, no matter which files changed."
+                if wanted
+                else "No test runner was found for this folder (pytest, jest, vitest, go, cargo or Gradle)."
+            ]
             hint = " Pass path to the project's folder, or runner for the one its tests use." if not args.get("runner") else ""
             return f"Nothing to run for {plan.scope}. " + " ".join(reasons) + hint
         reasons = plan.notes or ["No tests are near these files: no test file changed, none is named after a changed file, and the call graph found none."]

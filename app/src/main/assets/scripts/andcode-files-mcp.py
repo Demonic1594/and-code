@@ -432,9 +432,10 @@ def _ctags_symbols(files):
 _PY_DEF_LINE = re.compile(r"^([ \t]*)(?:async[ \t]+)?(def|class)[ \t]+([A-Za-z_]\w*)")
 
 
-def _python_symbols_by_line(text):
+def _python_symbols_by_line(text, error=None):
     """The definitions of a file Python cannot parse, read line by line: one syntax error in a file
-    must not hide every class and function in it. Scopes follow indentation; end lines are unknown."""
+    must not hide every class and function in it. Scopes follow indentation; end lines are unknown.
+    Each symbol says on which line the file stopped parsing (`unparsed`), for the reply to say so."""
     found, stack = [], []  # stack of (indent, qualified name)
     for number, line in enumerate(text.split("\n"), 1):
         match = _PY_DEF_LINE.match(line)
@@ -446,7 +447,17 @@ def _python_symbols_by_line(text):
         scope = stack[-1][1] if stack else ""
         keyword, name = match.group(2), match.group(3)
         kind = "class" if keyword == "class" else ("method" if scope else "function")
-        found.append({"name": name, "kind": kind, "line": number, "end": None, "scope": scope, "signature": ""})
+        found.append(
+            {
+                "name": name,
+                "kind": kind,
+                "line": number,
+                "end": None,
+                "scope": scope,
+                "signature": "",
+                "unparsed": (error.lineno or 0) if error else 0,
+            }
+        )
         stack.append((indent, f"{scope}.{name}" if scope else name))
     return found
 
@@ -454,7 +465,9 @@ def _python_symbols_by_line(text):
 def _python_symbols(text):
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    except SyntaxError as error:
+        return _python_symbols_by_line(text, error)
+    except ValueError:
         return _python_symbols_by_line(text)
     found = []
 
@@ -476,6 +489,14 @@ def _python_symbols(text):
 
     visit(tree, "")
     return found
+
+
+def _unparsed_note(symbols):
+    """How a file's symbols were read when the file does not parse, or None when it does."""
+    lines = sorted({symbol["unparsed"] for symbol in symbols if symbol.get("unparsed")})
+    if not lines:
+        return None
+    return f"python syntax error at line {lines[0]}: symbols read by line pattern, so a nested function may pass for a method"
 
 
 _IDENT = r"([A-Za-z_$][\w$]*)"
@@ -633,7 +654,8 @@ def tool_project_map(args):
     out = [f"{len(files)} source files under {_show(root)}" + (f" (first {max_files} shown)" if len(files) > max_files else "")]
     for path in shown:
         entries = [s for s in symbols.get(str(path.resolve()), []) if s["scope"].count(".") < 1]
-        out.append(_show(path) + ("" if entries else " (no symbols found)"))
+        note = _unparsed_note(entries)
+        out.append(_show(path) + ("" if entries else " (no symbols found)") + (f" ({note})" if note else ""))
         for symbol in entries:
             indent = "    " if symbol["scope"] else "  "
             source = _line_of(path, symbol["line"], cache)
@@ -652,14 +674,17 @@ def tool_outline(args):
         return f"{path.name}: no classes or functions found."
     if any(not symbol["end"] for symbol in symbols):
         symbols = _with_ends(path, symbols)
+    max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=500, high=200000)
     cache = {}
-    out = [f"{_show(path)} ({len(symbols)} symbols)"]
+    note = _unparsed_note(symbols)
+    out = [f"{_show(path)} ({len(symbols)} symbols)" + (f"; {note}" if note else "")]
     for symbol in symbols:
         depth = symbol["scope"].count(".") + 1 if symbol["scope"] else 0
         span = f"{symbol['line']}-{symbol['end']}" if symbol["end"] else str(symbol["line"])
         source = _shorten(_line_of(path, symbol["line"], cache))
         out.append(f"{'  ' * depth}{symbol['kind']} {symbol['name']}  [{span}]  {source}")
-    return "\n".join(out)
+    # One file can hold more than the budget: the outline used to be the one reply that ignored max_chars.
+    return _clip("\n".join(out), max_chars)
 
 
 def _with_ends(path, symbols):
@@ -714,6 +739,24 @@ def _definition_at(name, at, project):
     return "\n".join(out), None
 
 
+def _qualifier_chains(scope, key, folder):
+    """
+    The chains of names a qualifier may match at their end, for a symbol of scope [scope] defined in
+    [key] under [folder], as the call graph reads them too: the scope alone (`Report.render`), the
+    file's folders before it (`demo.Report.render` for a class of package demo under src/demo), and
+    the file itself as a module (`tools.report.render` for a function of tools/report.py). The call
+    graph takes a package name before the scope as well; this one has no package to look at.
+    """
+    try:
+        module = list(Path(key).resolve().relative_to(folder.resolve()).with_suffix("").parts)
+    except ValueError:
+        module = []
+    if module and module[-1] in ("__init__", "index", "mod"):
+        module.pop()
+    scope = scope.split(".") if scope else []
+    return (scope, module[:-1] + scope, module + scope)
+
+
 def tool_find_symbol(args):
     name = str(args.get("name") or "").strip()
     if not name:
@@ -730,7 +773,10 @@ def tool_find_symbol(args):
     # Report.render and tools.report.render name one method of one class, as they do for
     # files_impact, files_callees and files_rename_symbol.
     parts = [part for part in re.split(r"\.|::", name) if part]
+    if not parts:
+        raise ToolError("name is required")
     member, qualifier = parts[-1], parts[:-1]
+    folder = root if root.is_dir() else root.parent
     # Only parse files that mention the name at all: on a large project this is most of the speed-up.
     candidates = files_mentioning(root, [member], exact)[member]
     cache = {}
@@ -739,8 +785,8 @@ def tool_find_symbol(args):
         for symbol in symbols:
             matched = symbol["name"] == member if exact else member.lower() in symbol["name"].lower()
             if qualifier:
-                scope = symbol["scope"].split(".") if symbol["scope"] else []
-                matched = matched and scope[-len(qualifier) :] == qualifier
+                chains = _qualifier_chains(symbol["scope"], key, folder)
+                matched = matched and any(chain[-len(qualifier) :] == qualifier for chain in chains)
             if matched and (not kind or symbol["kind"] == kind):
                 hits.append((Path(key), symbol))
     if not hits:
@@ -1263,10 +1309,11 @@ def _fallback_positions(name, base, wanted, line, matches):
     return positions
 
 
-def _server_references(name, root, base, args, matches):
+def _server_references(name, simple, qualifier, root, base, args, matches):
     """
-    (reply, None) with the references a language server reports for [name], or (None, a note) when
-    language servers are off, none fits, or one fails: the caller lists text matches then.
+    (reply, None) with the references a language server reports for [name] (its last part [simple],
+    qualified by [qualifier] as in Report.render), or (None, a note) when language servers are off,
+    none fits, or one fails: the caller lists text matches then.
 
     The server is asked at the definition the symbol index knows. Where the index has none (C and Lua
     files are not parsed for definitions, and a name can come from a library), it is asked at a text
@@ -1291,7 +1338,9 @@ def _server_references(name, root, base, args, matches):
         if wanted and key != wanted:
             continue
         for symbol in symbols:
-            if symbol["name"] != name:
+            if symbol["name"] != simple:
+                continue
+            if qualifier and not any(chain[-len(qualifier) :] == qualifier for chain in _qualifier_chains(symbol["scope"], key, base)):
                 continue
             if line is not None and not (symbol["line"] <= line <= (symbol["end"] or symbol["line"])):
                 continue
@@ -1307,9 +1356,13 @@ def _server_references(name, root, base, args, matches):
             )
         for key, symbol in definitions:
             scope = f"{symbol['scope']}." if symbol["scope"] else ""
-            asks.append((key, symbol["line"], f"{symbol['kind']} {scope}{name} defined at {_show(key)}:{symbol['line']}", True))
+            asks.append((key, symbol["line"], f"{symbol['kind']} {scope}{simple} defined at {_show(key)}:{symbol['line']}", True))
     else:
-        for key, number, is_definition in _fallback_positions(name, base, wanted, line, matches):
+        if qualifier:
+            # The qualifier names one definition: with none in the index, a match of the bare name is
+            # another symbol's, whoever answers for it.
+            return None, f"Language server not used: no definition of {name!r} found here to ask about. These are text matches."
+        for key, number, is_definition in _fallback_positions(simple, base, wanted, line, matches):
             asks.append((key, number, f"{name} at {_show(key)}:{number}", is_definition))
         if not asks:
             return None, f"Language server not used: no definition of {name!r} found here to ask about, so these are text matches."
@@ -1320,9 +1373,9 @@ def _server_references(name, root, base, args, matches):
     reasons = []
     budget = LSP.within(LSP_CALL_BUDGET_S)
     for key, number, title, is_definition in asks:
-        column = LSP.column_of(key, number, name)
+        column = LSP.column_of(key, number, simple)
         if column is None:
-            reasons.append(f"could not find {name!r} on line {number} of {_show(key)}")
+            reasons.append(f"could not find {simple!r} on line {number} of {_show(key)}")
             continue
         try:
             with budget:
@@ -1333,8 +1386,9 @@ def _server_references(name, root, base, args, matches):
         servers.add(server)
         # A server may name a file removed since it indexed; reading it would end the whole reply.
         inside = [r for r in refs if (Path(r[0]) == base or base in Path(r[0]).parents) and Path(r[0]).is_file()]
-        found.update((r[0], r[1]) for r in inside)
-        sections.append((title, inside, (key, number) if is_definition else None))
+        found.update((os.path.normpath(str(r[0])), r[1]) for r in inside)
+        # Paths as text, so a server's and the index's spellings of one file compare equal below.
+        sections.append((title, inside, (os.path.normpath(str(key)), number) if is_definition else None))
     if not servers:
         why = "; ".join(reasons[:2]) or f"no definition of {name!r} found here to ask about"
         return None, f"Language server not used: {why}. These are text matches."
@@ -1355,12 +1409,12 @@ def _server_references(name, root, base, args, matches):
             for number in sorted(grouped[path]):
                 if shown >= max_results:
                     break
-                mark = " [definition]" if (path, number) == definition else ""
+                mark = " [definition]" if definition and (os.path.normpath(str(path)), number) == definition else ""
                 out.append(f"{'    ' if len(sections) > 1 else '  '}{number}:{mark} {_shorten(_line_of(Path(path), number, cache))}")
                 shown += 1
     # The definition asked about is not "another line that mentions the name", whichever way a server counts
     # it; the symbol index and the text search may spell one path differently, so both are normalised.
-    definitions = {(os.path.normpath(str(definition[0])), definition[1]) for _, _, definition in sections if definition}
+    definitions = {definition for _, _, definition in sections if definition}
     others = {(os.path.normpath(str(Path(base, m[0]).resolve())), m[1]) for m in matches} - found - definitions
     if others:
         out.append(
@@ -1377,11 +1431,17 @@ def tool_find_references(args):
     root = _resolve(args.get("path"))
     max_results = _int(args, "max_results", 200, high=5000)
     base = root if root.is_dir() else root.parent
-    matches, note = _grep(root, base, ["-w", "-F"], name, _fresh(args))
+    # Report.render is written report.render(1) where it is used: the last part is matched as a word, and
+    # the symbol index says which definition each line is or calls.
+    parts = [part for part in re.split(r"\.|::", name) if part]
+    if not parts:
+        raise ToolError("name is required")
+    simple, qualifier = parts[-1], parts[:-1]
+    matches, note = _grep(root, base, ["-w", "-F"], simple, _fresh(args))
     if matches is None:
-        matches = _python_grep(root, re.compile(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])"), [])
+        matches = _python_grep(root, re.compile(r"(?<![\w$])" + re.escape(simple) + r"(?![\w$])"), [])
     matches = [m for m in matches if not m[3]]
-    answer, server_note = _server_references(name, root, base.resolve(), args, matches)
+    answer, server_note = _server_references(name, simple, qualifier, root, base.resolve(), args, matches)
     if answer is not None:
         return answer
     # With nothing that mentions the name, why no server was asked says nothing an agent can use.
@@ -1389,21 +1449,38 @@ def tool_find_references(args):
         note = f"{note}\n{server_note}" if note else server_note
     if not matches:
         return f"No uses of {name!r} under {root}." + (f"\n{note}" if note else "")
-    definition = re.compile(r"\b" + DEFINITION_WORDS + r"\s+(?:[\w.<>]+\.)?" + re.escape(name) + r"\b")
+    # None when there are too many files to parse for the answer: then nothing is said about the index.
+    graph = MODULES.get("andcode_files_graph")
+    labels = graph.reference_labels(simple, qualifier, base, matches) if graph else None
+    known = labels is None or labels[1]
+    labels = labels[0] if labels else {}
+    # Said once: a language server that was not asked for the same reason says it in its own note.
+    if name != simple and matches and not known and f"no definition of {name!r}" not in note:
+        missing = f"The symbol index has no definition of {name!r}; every use of {simple!r} is listed."
+        note = f"{note}\n{missing}" if note else missing
     grouped = {}
     for path, number, text, _ in matches:
         grouped.setdefault(path, []).append((number, text))
-    out = [f"{len(matches)} use(s) of {name!r} in {len(grouped)} file(s)" + (f", first {max_results} shown" if len(matches) > max_results else "")]
+    asked = f" (asked as {name})" if name != simple else ""
+    out = [
+        f"{len(matches)} use(s) of {simple!r}{asked} in {len(grouped)} file(s)"
+        + (f", first {max_results} shown" if len(matches) > max_results else "")
+    ]
+    definition = re.compile(r"\b" + DEFINITION_WORDS + r"\s+(?:[\w.<>]+\.)?" + re.escape(simple) + r"\b")
     shown = 0
     for path in sorted(grouped):
         if shown >= max_results:
             break
         out.append(_show(Path(base, path)))
+        here = labels.get(str(Path(base, path).resolve()), {})
         for number, text in grouped[path]:
             if shown >= max_results:
                 break
-            mark = " [definition]" if definition.search(text) else ""
-            out.append(f"  {number}:{mark} {_shorten(text.strip())}")
+            # A label in brackets goes first; one that says what the line calls follows it.
+            label = here.get(number) or ("[definition]" if definition.search(text) else "")
+            front = f"{label} " if label.startswith("[") else ""
+            after = f"  — {label}" if label and not label.startswith("[") else ""
+            out.append(f"  {number}: {front}{_shorten(text.strip())}{after}")
             shown += 1
     if note:
         out.append(note)
@@ -2331,7 +2408,13 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "The name whose uses to find: render, or Report.render for one method's."},
+                "name": {
+                    "type": "string",
+                    "description": (
+                        "The name whose uses to find: render, or Report.render for one method's. The part after the last"
+                        " dot or :: is what is matched, as a whole word, so Foo::bar finds every bar."
+                    ),
+                },
                 "path": PATH_PROP,
                 "file": {"type": "string", "description": "File that defines name, when it has several definitions."},
                 "line": {"type": "integer", "description": "A line inside the wanted definition in file."},

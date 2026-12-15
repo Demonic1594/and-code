@@ -235,6 +235,44 @@ class FilesTestsScriptTest {
         assertTrue(reply.toString(), text.contains("not inside a git work tree"))
     }
 
+    /** "PASSED" over nothing that ran is not a clean run, and scope "all" is not advised to a call that passed it. */
+    @Test
+    fun `a run where the runner found no test says so, and scope all is not advised to a call that passed it`() {
+        // A runner that reports a suite with no test in it, as Gradle does for a class without @Test.
+        write(
+            "gradlew",
+            "#!/bin/sh",
+            "mkdir -p app/build/test-results/test",
+            "cat > app/build/test-results/test/TEST-demo.OtherTest.xml <<'EOF'",
+            "<testsuite name=\"demo.OtherTest\" tests=\"0\" failures=\"0\">",
+            "</testsuite>",
+            "EOF",
+        )
+        File(project, "gradlew").setExecutable(true)
+
+        val ranNothing = tool("files_run_tests", """{"scope": "all"}""")
+
+        assertTrue(ranNothing, ranNothing.startsWith("PASSED: 0 failed, 0 passed, 0 skipped in"))
+        assertTrue(
+            ranNothing,
+            ranNothing.contains("No tests ran: the runner found none to run where it looked (no test files there, or none matching name)."),
+        )
+        assertFalse("scope all was passed: $ranNothing", ranNothing.contains("Pass scope"))
+
+        // An up-to-date Gradle task writes no new report: that is not "no tests found".
+        File(project, "app/build").deleteRecursively()
+        write("gradlew", "#!/bin/sh", "exit 0")
+        val upToDate = tool("files_run_tests", """{"scope": "all"}""")
+
+        assertTrue(upToDate, upToDate.contains("No test results: the runner finished without a report to read"))
+        assertFalse(upToDate, upToDate.contains("No tests ran"))
+
+        val noPytest = tool("files_run_tests", """{"scope": "all", "runner": "pytest"}""")
+
+        assertTrue(noPytest, noPytest.contains("No pytest tests found under ., no matter which files changed."))
+        assertFalse("scope all was passed: $noPytest", noPytest.contains("Pass scope"))
+    }
+
     @Test
     fun `go test JSON and cargo test output are read into failures`() {
         val go =

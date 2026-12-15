@@ -9,9 +9,10 @@ import java.io.File
 
 /**
  * What an agent relies on before it has made a successful call: the protocol answers a ping, the schema
- * describes every argument a call needs, a name may be written `Class.method`, and a reply that was cut,
- * refused or invalid says so in a way the agent can see. Found by driving the server as an agent does,
- * over MCP stdio against a fixture of every language it knows. Skipped where python3 is missing.
+ * describes every argument a call needs, a name may be written `Class.method` wherever one is taken, and
+ * a reply that was cut, refused or invalid says so in a way the agent can see. Found by driving the
+ * server as an agent does, over MCP stdio against a fixture of every language it knows. Skipped where
+ * python3 is missing.
  */
 class FilesContractScriptTest : FilesScriptProject() {
     @Test
@@ -42,6 +43,18 @@ class FilesContractScriptTest : FilesScriptProject() {
         val cased = tool("files_find_symbol", """{"name": "EPORT", "exact": false}""")
         assertTrue(cased, cased.startsWith("1 definition(s) of 'EPORT'"))
         assertTrue(cased, cased.contains("src/demo/Report.kt:3: class Report"))
+
+        // A package's folders may qualify the class, as the call graph reads them.
+        val packaged = tool("files_find_symbol", """{"name": "demo.Report.render"}""")
+
+        assertTrue(packaged, packaged.startsWith("1 definition(s) of 'demo.Report.render'"))
+
+        // A module's path may qualify a top-level function, as Python writes it.
+        write("tools/report.py", "def render(rows):", "    return rows")
+
+        val byModule = tool("files_find_symbol", """{"name": "tools.report.render"}""")
+
+        assertTrue(byModule, byModule.startsWith("1 definition(s) of 'tools.report.render'"))
     }
 
     @Test
@@ -127,5 +140,93 @@ class FilesContractScriptTest : FilesScriptProject() {
                 """{"pattern": "println(${'$'}${'$'}${'$'}ARGS)", "rewrite": "log(${'$'}${'$'}${'$'}ARGS)", "language": "kotlin"}""",
             )
         assertTrue(named, named.contains("+    log(report.render(1))"))
+    }
+
+    @Test
+    fun `find_references takes a qualified name and says which definition each use is or calls`() {
+        write(
+            "src/demo/More.kt",
+            "package demo",
+            "",
+            "class Helper {",
+            "    fun render(): String = \"helper\"",
+            "}",
+            "",
+            "fun draw(other: Other) {",
+            "    println(other.render())",
+            "}",
+        )
+
+        // A use is written report.render(1), never Report.render: matching the whole name found none.
+        val reply = tool("files_find_references", """{"name": "Report.render"}""")
+
+        assertTrue(reply, reply.startsWith("7 use(s) of 'render' (asked as Report.render) in 3 file(s)"))
+        assertTrue(reply, reply.contains("  4: [definition] fun render(x: Int): String {"))
+        assertTrue(reply, reply.contains("[definition of Other.render] fun render(): String = \"other\""))
+        assertTrue(reply, reply.contains("[definition of Helper.render]"))
+        assertTrue(reply, reply.contains("println(report.render(1))  — calls Report.render"))
+        assertTrue(reply, reply.contains("println(Other().render())  — calls Other.render"))
+        assertTrue(reply, reply.contains("println(other.render())  — calls Other.render"))
+        assertTrue(reply, reply.contains("name matches, comments and strings included"))
+
+        val unknown = tool("files_find_references", """{"name": "Nowhere.render"}""")
+
+        assertTrue(unknown, unknown.contains("The symbol index has no definition of 'Nowhere.render'; every use of 'render' is listed."))
+    }
+
+    @Test
+    fun `impact names the uses of another symbol with the name as possible callers when asked for any confidence`() {
+        write(
+            "src/demo/More.kt",
+            "package demo",
+            "",
+            "class Helper {",
+            "    fun render(): String = \"helper\"",
+            "}",
+            "",
+            "fun draw(other: Other) {",
+            "    println(other.render())",
+            "}",
+        )
+
+        val likely = tool("files_impact", """{"symbol": "Report.render"}""")
+
+        assertTrue(likely, likely.contains("Left out: 2 use(s) below min_confidence."))
+
+        val possible = tool("files_impact", """{"symbol": "Report.render", "min_confidence": "possible"}""")
+
+        assertTrue(possible, possible.contains("8 possible: draw — println(other.render())"))
+    }
+
+    @Test
+    fun `a Python file that does not parse says so, and the outline keeps to max_chars`() {
+        write("broken.py", "def good():", "    return 1", "", "def broken(:", "    pass")
+
+        val outline = tool("files_outline", """{"path": "broken.py"}""")
+
+        assertTrue(outline, outline.startsWith("broken.py (2 symbols); python syntax error at line 4: symbols read by line pattern"))
+        assertTrue(outline, outline.contains("function broken  [4-5]  def broken(:"))
+        assertTrue(
+            tool(
+                "files_project_map",
+                """{"path": "."}""",
+            ).contains("broken.py (python syntax error at line 4: symbols read by line pattern"),
+        )
+
+        write("many.py", *Array(40) { "def function_number_$it(argument_one, argument_two):\n    return argument_one + argument_two\n" })
+        val cut = tool("files_outline", """{"path": "many.py", "max_chars": 500}""")
+
+        assertTrue(cut, cut.endsWith("… cut at 500 characters; narrow the path or raise max_chars"))
+        assertTrue(cut, cut.lines().size < 12)
+        assertFalse(tool("files_outline", """{"path": "many.py", "max_chars": 5000}""").contains("cut at"))
+    }
+
+    @Test
+    fun `the profile says its file count is of tracked and new files alike`() {
+        assertTrue(tool("files_repo_profile", "{}").contains("Files: 2 (tracked and new, not ignored);"))
+
+        write("notes.txt", "untracked or not, a file")
+
+        assertTrue(tool("files_repo_profile", "{}").contains("Files: 3 (tracked and new, not ignored);"))
     }
 }

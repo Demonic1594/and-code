@@ -30,6 +30,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import threading
 import time
 from datetime import datetime, timezone
@@ -615,18 +616,30 @@ def _modules(top):
     Python package, a Node app and a Go module in folders of their own and have no manifest at its root,
     and the profile then knew none of their commands.
     """
+    top = Path(top)
+    looked = [name for name, (_, root_forms) in MODULE_DETECTORS.items() if not any((top / form).exists() for form in root_forms)]
+    if not looked:
+        return []  # every kind of project is the root's own: below it are its workspaces
     found = []
-    for folder, dirs, files in os.walk(top):
-        depth = len(Path(folder).relative_to(top).parts)
-        dirs[:] = sorted(d for d in dirs if d not in MODULE_SKIP and not d.startswith(".")) if depth < MODULE_DEPTH else []
-        if Path(folder) == top:
+    pending = [top]  # a queue: the folders nearest the root are looked at first
+    while pending and len(found) < MAX_MODULES:
+        folder = pending.pop(0)
+        try:
+            with os.scandir(folder) as entries:
+                dirs, files = [], []
+                for entry in entries:
+                    # A link to a folder is not walked: it may lead out of the repository, or round.
+                    (dirs if entry.is_dir(follow_symlinks=False) else files).append(entry.name)
+        except OSError:
             continue
-        for name, (_, root_forms) in MODULE_DETECTORS.items():
-            if name in files and not any((top / form).exists() for form in root_forms):
-                found.append((Path(folder), name))
-                break
-        if len(found) >= MAX_MODULES:
-            break
+        if folder != top:
+            for name in looked:
+                if name in files:
+                    found.append((folder, name))
+                    dirs = []  # a project of its own: what it holds belongs to its workspace
+                    break
+        if len(folder.relative_to(top).parts) < MODULE_DEPTH:
+            pending.extend(folder / name for name in sorted(dirs) if name not in MODULE_SKIP and not name.startswith("."))
     return found
 
 
@@ -642,7 +655,7 @@ def _derive(repo):
         systems.extend(f"{label} in {within}/" for label in sub_systems if f"{label} in {within}/" not in systems)
         for purpose, command, source in sub_commands:
             # Run from the root, where an agent that called the profile stands.
-            _add(commands, purpose, f"cd {within} && {command}", f"{within}/{source}")
+            _add(commands, purpose, f"cd {shlex.quote(str(within))} && {command}", f"{within}/{source}")
     layout = _layout_and_languages(repo)
     layout["entries"] = list(dict.fromkeys(_package_entries(top) + layout["entries"]))[:MAX_ENTRY_POINTS]
     order = ["setup", "build", "test", "lint", "typecheck", "format", "run", "check"]
@@ -1021,7 +1034,11 @@ TOOLS = [
                     "type": "string",
                     "description": f"The note, kept as one line (line breaks and repeated spaces become spaces), at most {MAX_NOTE_CHARS} characters.",
                 },
-                "remove": {"type": "array", "items": {"type": "integer"}, "description": "Note numbers from files_repo_profile."},
+                "remove": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "Note numbers as files_repo_profile lists them now; they change when notes are removed.",
+                },
                 "path": {"type": "string", "description": "Any path in the repository. Default '.'."},
             },
         },

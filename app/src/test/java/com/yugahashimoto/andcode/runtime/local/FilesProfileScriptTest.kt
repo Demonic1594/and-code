@@ -292,7 +292,6 @@ class FilesProfileScriptTest {
         assertTrue(names.toString(), names.containsAll(listOf("files_project_map", "files_repo_profile", "files_repo_note")))
     }
 
-    /** Whether [file] is a work tree's symbol cache (not the list of them), under the store. */
     @Test
     fun `projects of their own below the root are read when the root has no manifest of theirs`() {
         listOf("package.json", "pnpm-lock.yaml").forEach { File(project, it).delete() }
@@ -333,6 +332,7 @@ class FilesProfileScriptTest {
         assertFalse(quirk.toString(), quirk.optBoolean("isError"))
     }
 
+    /** Whether [file] is a work tree's symbol cache (not the list of them), under the store. */
     private fun isSymbolCache(file: File): Boolean = file.isFile && file.parentFile.name == "symbols" && file.name != "work-trees.json"
 
     /** The work tree's one symbol cache file. */

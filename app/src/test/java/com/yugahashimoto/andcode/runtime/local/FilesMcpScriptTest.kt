@@ -149,7 +149,7 @@ class FilesMcpScriptTest {
                 "3 use(s) of 'Greeter' in 2 file(s)",
                 "app/Greeter.kt",
                 "  7: [definition] class Greeter(private val name: String) : Greeting {",
-                "  14: println(Greeter(\"phone\").text())",
+                "  14: println(Greeter(\"phone\").text())  — creates Greeter",
                 "notes.md",
                 "  1: Greeter says hello",
                 "Language servers are off in AndCode's settings, so these are name matches, comments and strings included.",

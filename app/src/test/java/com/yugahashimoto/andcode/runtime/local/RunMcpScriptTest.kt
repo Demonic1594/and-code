@@ -241,15 +241,26 @@ class RunMcpScriptTest {
                         return {'name': 'web', 'status': 'running', 'logCursor': '1-0'}
                 """,
                 """
-                    named = [m.port_in_command(c) for c in ('python3 -m http.server 18765 --bind 127.0.0.1', 'npm run dev -- --port 5173',
-                        'PORT=8000 node server.js', '-p 4000 ./bin', 'sleep 3000 --max-minutes 60', 'node server.js --host 127.0.0.1')]
+                    commands = (
+                        'python3 -m http.server 18765 --bind 127.0.0.1', 'npm run dev -- --port 5173', 'PORT=8000 node server.js',
+                        '-p 4000 ./bin', 'gunicorn -b :9000 app:app', 'manage.py runserver 8000', 'sleep 3000 --max-minutes 60',
+                        'node --max-old-space-size=4096 watcher.js', 'worker.py --interval 5000', 'node server.js --host 127.0.0.1',
+                        'pytest tests/test_a.py:42', 'VITE_API=http://127.0.0.1:8000 npm run dev', 'npx serve -s dist --max-age 3600',
+                        'python3 -m http.server -d dist && sleep 3000'
+                    )
+                    named = [m.port_in_command(c) for c in commands]
                     reply = m.tool_start({'name': 'web', 'command': 'python3 -u -m http.server 18765', 'wait_for': 'none'})
                     print(named, seen, reply.get('logCursor'))
                 """,
             )
 
         // `python3 -m http.server` logs no URL when its output is not a terminal: the port was in the command.
-        assertEquals("[18765, 5173, 8000, 4000, None, None] [('start', None)] 1-0", result)
+        // A number that is not a server's port is left alone, or a watcher would wait for a port never opened;
+        // and the port the command names is waited on only: the bridge is asked to start without one.
+        assertEquals(
+            "[18765, 5173, 8000, 4000, 9000, 8000, None, None, None, None, None, None, None, None] [('start', None)] 1-0",
+            result,
+        )
     }
 
     @Test

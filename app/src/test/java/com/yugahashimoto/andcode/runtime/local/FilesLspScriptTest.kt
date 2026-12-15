@@ -241,6 +241,29 @@ class FilesLspScriptTest {
         assertFalse(reply, reply.contains("are off"))
     }
 
+    @Test
+    fun `with min_confidence possible, a use the server did not list is a possible caller, of the same language only`() {
+        write("app/Ui.kt", "class Ui {", "    fun draw() {", "        render()", "    }", "}")
+
+        val reply = tool("files_impact", """{"symbol": "render", "file": "pkg/a.py", "depth": 1, "min_confidence": "possible"}""")
+
+        assertTrue(reply, reply.contains("possible: other — return render(5)"))
+        assertFalse("a Kotlin call of a Python name is no caller", reply.contains("Ui"))
+    }
+
+    @Test
+    fun `a qualified name the symbol index does not know is not asked of a language server`() {
+        val reply = tool("files_find_references", """{"name": "Nowhere.render"}""")
+
+        assertFalse("the same-named uses are another symbol's", reply.contains("reference(s) of"))
+        assertTrue(
+            reply,
+            reply.contains("Language server not used: no definition of 'Nowhere.render' found here to ask about. These are text matches."),
+        )
+        // Said once: the note about the language server already gives the reason.
+        assertFalse(reply, reply.contains("The symbol index has no definition"))
+    }
+
     private fun write(
         path: String,
         vararg lines: String,
