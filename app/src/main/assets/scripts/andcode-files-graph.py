@@ -56,11 +56,17 @@ LSP_BUDGET_S = 60
 # time is not counted: it has LSP_BUDGET_S), or once this many callers are found, and says so.
 IMPACT_BUDGET_S = 10
 MAX_CALLERS = 300
+# When far more test files mention a start than max_tests allows, the walk gets only this long to show that
+# fewer really reach it, so a refusal that is likely anyway comes quickly.
+QUICK_CHECK_S = 2
 CACHE_ENV = "ANDCODE_GRAPH_CACHE"
 CACHE_PRUNE_DAYS = 30
 
 FAMILY = {"kotlin": "jvm", "java": "jvm", "scala": "jvm", "javascript": "js", "typescript": "js", "c": "c", "cpp": "c"}
 C_LIKE = {"kotlin", "java", "javascript", "typescript", "go", "rust", "swift", "c", "cpp", "csharp", "dart", "scala", "php"}
+# Languages whose comments the token regex tells apart from code with no doubt: no `#` comments, regex
+# literals or raw strings it can't read. Elsewhere a comment-only change is not trusted to be one.
+COMMENTS_SURE = {"kotlin", "java", "scala", "dart", "go", "c"}
 CHAR_QUOTE = {"kotlin", "java", "rust", "c", "cpp", "csharp", "go", "scala"}
 TRAILING_LAMBDA = {"kotlin", "swift", "scala", "groovy"}
 CLASS_KINDS = {"class", "interface", "object", "struct", "enum", "trait", "record", "type", "typealias", "protocol", "union"}
@@ -753,6 +759,32 @@ class Node:
         return self.kind != "file" and min(self.lines) <= line <= self.end
 
 
+_IMPORT_LINE = re.compile(r"\s*(?:from|import|using|use|require|#\s*include)\b")
+_PACKAGE_IMPORTS = {}
+
+
+def _top_package(path, root):
+    """The top-level Python package of [path] (skipping a src/ folder), or None for a lone module."""
+    parts = _parts_without_suffix(path, root)
+    if parts and parts[0] == "src":
+        parts = parts[1:]
+    return parts[0] if len(parts) > 1 or (parts and Path(path).name == "__init__.py") else None
+
+
+def _imports_package(path, top):
+    """Whether the Python file at [path] imports [top] or something inside it."""
+    try:
+        key = (path, top, os.stat(path).st_mtime_ns)
+    except OSError:
+        return False
+    if key not in _PACKAGE_IMPORTS:
+        if len(_PACKAGE_IMPORTS) > 20000:
+            _PACKAGE_IMPORTS.clear()
+        text = S._read_text(path) or ""
+        _PACKAGE_IMPORTS[key] = bool(re.search(rf"^\s*(?:from|import)\s+{re.escape(top)}\b", text, re.M))
+    return _PACKAGE_IMPORTS[key]
+
+
 def _is_test(path, root):
     return bool(TEST_PATH.search(S._rel(path, root).replace(os.sep, "/")))
 
@@ -1022,6 +1054,7 @@ class Walk:
         self.unread = 0  # files that use a name, left unread when the time ran out
         self.unread_tests = 0
         self.tests = set()  # test files among the callers
+        self.mentioned = 0  # test files with a line that names a start (a loose upper bound)
         self.min_level = min_level
         self.expand_level = expand_level
         self.nodes = {}  # key -> Node
@@ -1210,22 +1243,49 @@ class Walk:
 
     def _too_many_tests_by_name(self, hits, names, families, depth):
         """
-        Before reading any file: True (and stops) when more test files than max_tests use, by name, a
-        start whose name is defined only once in its language, so that almost every use is a real one.
+        Before reading any file: True (and stops) when more test files than max_tests call or import a
+        start that is not a member, whose name is defined only once in its language. Such a line is
+        almost always a real use, so the count is a fair estimate without parsing anything.
         """
         unique = {
-            name for name, nodes in names.items() if all(families.get((name, _family(n.lang)), 0) <= 1 for n in nodes) and name not in KEYWORDS
+            name: nodes
+            for name, nodes in names.items()
+            if name not in KEYWORDS
+            and not any(n.member and n.name not in ("__init__", "constructor") for n in nodes)
+            and all(families.get((name, _family(n.lang)), 0) <= 1 for n in nodes)
         }
+        if not unique:
+            return False
         using = set(self.tests)
         own = {n.path for nodes in names.values() for n in nodes}  # where the starts are defined
+        mentioned = 0
         for path, lines in hits.items():
-            if path not in own and _is_test(path, self.root) and any(name in unique for _, _, found in lines for name, _ in found):
+            if path in own or not _is_test(path, self.root) or not any(name in unique for _, _, found in lines for name, _ in found):
+                continue
+            mentioned += 1
+            if path not in using and any(self._looks_used(path, text, name, col, unique[name]) for _, text, found in lines for name, col in found if name in unique):
                 using.add(path)
+        self.mentioned = max(self.mentioned, mentioned)
         if len(using) <= self.max_tests:
+            if mentioned > self.max_tests and self.deadline is not None:
+                self.deadline = min(self.deadline, self.started + QUICK_CHECK_S)
             return False
         self.tests = using
         self.stop = {"depth": depth, "why": "tests", "partial": True, "estimate": True}
         return True
+
+    def _looks_used(self, path, text, name, col, nodes):
+        """Whether the line [text] imports [name] or calls it (a class: builds one); attributes and words in prose don't count."""
+        if _IMPORT_LINE.match(text):
+            return True
+        if not text[col + len(name) :].lstrip().startswith("("):
+            return False
+        before = text[:col].rstrip()
+        if not before.endswith((".", "->", "::")):
+            return True
+        # `nx.Graph()`: qualified calls count in Python test files that import the start's top package.
+        tops = {_top_package(n.path, self.root) for n in nodes if n.lang == "python"} - {None}
+        return bool(tops) and any(_imports_package(path, top) for top in tops)
 
     def out_of_time(self):
         return self.deadline is not None and time.monotonic() > self.deadline
@@ -1533,8 +1593,9 @@ def tool_impact(args):
     sections, footer, tests = _walk_report(walk, root, max_depth, starts)
     affected = [k for k, d in walk.depth.items() if d > 0]
     files = {walk.nodes[k].path for k in affected}
+    reached = walk.stop["depth"] if walk.stop else max_depth
     header = [
-        f"Impact of {_describe(starts[0])}, callers to depth {max_depth}:",
+        f"Impact of {_describe(starts[0])}, callers to depth {reached}:",
         f"{len(affected)} caller(s) in {len(files)} file(s), {sum(len(v) for v in tests.values())} in tests ({time.monotonic() - started:.1f} s)."
         if affected
         else "No callers found.",
@@ -1775,10 +1836,13 @@ def _same_for_callers(old_text, new_text, old_model, new_model, symbol, hunks):
     lang = new_model["lang"]
     if lang == "python":
         old_defs, new_defs = _python_defs(old_text, *key), _python_defs(new_text, *key)
-        if old_defs is not None and new_defs is not None:
-            return len(old_defs) == len(new_defs) and all(
-                _without_docstrings(a) == _without_docstrings(b) for a, b in zip(old_defs, new_defs, strict=True)
-            )
+        if old_defs is None or new_defs is None:
+            return False  # one side doesn't parse: indentation may matter, so no text comparison
+        return len(old_defs) == len(new_defs) and all(
+            _without_docstrings(a) == _without_docstrings(b) for a, b in zip(old_defs, new_defs, strict=True)
+        )
+    if lang not in COMMENTS_SURE:
+        return False
     old_lines, new_lines = old_text.splitlines(), new_text.splitlines()
     return all(
         _code_only(old_lines[a["s"] - 1 : a["e"]], lang) == _code_only(new_lines[b["s"] - 1 : b["e"]], lang)
@@ -1864,8 +1928,8 @@ def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]
     Changed definitions inside test files count too. Raises S.ToolError as files_change_impact does.
     With [budget_s] or [max_tests] the walk stops early; then [info] (a dict) gets "stop" (as Walk.stop),
     "seconds", "tests" (how many test files were found, or use the names, past max_tests), "unread_tests",
-    "over" (True when more than max_tests test files reach the change), "names" (the changed definitions)
-    and "search_names" (the names their callers use)."""
+    "over" (True when more than max_tests test files reach the change), "names" (the changed definitions),
+    "search_names" (the names their callers use) and "mentioned" (test files with a line naming one)."""
     _, changed_nodes, removed_nodes, _, _, _, _ = _changed_definitions(root, base)
     starts = changed_nodes + removed_nodes
     tests = {}
@@ -1887,6 +1951,7 @@ def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]
             over=walk.stop["why"] == "tests",
             names=sorted({node.label for node in starts}),
             search_names=sorted({node.search_name for node in starts}),
+            mentioned=walk.mentioned,
         )
     for key, depth in walk.depth.items():
         node = walk.nodes[key]
@@ -2260,7 +2325,7 @@ def _tools():
             "description": "What breaks if code changes: callers level by level, each with file:line, the calling function, a confidence label "
             "and the call line, plus the tests that reach them. Give symbol for one function, method or class, or leave it out for everything "
             "changed in git against base (callers of removed code marked will-break; a definition whose only changes are to docstrings, "
-            "comments or blank lines is not traced). It stops widening after about "
+            "comments or blank lines is not traced; pass symbol to trace it anyway). It stops widening after about "
             f"{IMPACT_BUDGET_S} s or {MAX_CALLERS} callers and says where. Use instead of grep before changing a signature or "
             "finishing a change.",
             "inputSchema": {

@@ -402,6 +402,26 @@ class FilesTestsScriptTest {
         assertTrue(changedText, changedText.startsWith("205 test files are near the changes, over the limit of 200, so nothing ran."))
     }
 
+    @Test
+    fun `a name used only as an attribute in many test files does not count against the limit`() {
+        write("pyproject.toml", "[project]", "name = \"demo\"", "version = \"0\"")
+        write("pkg/__init__.py")
+        write("pkg/core.py", "def size(x):", "    return len(x)")
+        write("tests/test_core.py", "from pkg.core import size", "", "", "def test_size():", "    assert size(\"ab\") == 2")
+        for (i in 1..250) {
+            write("tests/test_box_$i.py", "class Box:", "    size = 3", "", "", "def test_box_$i():", "    assert Box().size == 3")
+        }
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "python")
+
+        write("pkg/core.py", "def size(x):", "    return len(x) + 0")
+        val result = JSONObject(callTool("files_run_tests", """{"dry_run": true}"""))
+        val text = result.getJSONArray("content").getJSONObject(0).getString("text")
+        assertFalse(result.toString(), result.optBoolean("isError"))
+        assertFalse(text, text.contains("test_box_"))
+        if (starts("python3", "-c", "import pytest")) assertTrue(text, text.contains("tests/test_core.py"))
+    }
+
     /** Whether [pid] is a live process (not a zombie); unit tests compile against android.jar, which has no ProcessHandle. */
     private fun alive(pid: Long): Boolean {
         val stat = File("/proc/$pid/stat")

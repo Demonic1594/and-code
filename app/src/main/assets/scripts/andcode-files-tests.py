@@ -619,6 +619,15 @@ def make_plan(root, args, job_dir):
 
         names = info.get("search_names") if info["stop"].get("estimate") else info.get("names")
         raise S.ToolError(_too_many(root, files, info["tests"], how, names or [], [Path(p) for p in info.get("sample", [])]))
+    if info.get("stop", {}).get("why") == "time" and info.get("mentioned", 0) > MAX_SELECTED_FILES:
+        # The graph could not show in time that fewer reach it: running what it found might miss most of them.
+        def ran_out(count, what):
+            return (
+                f"The call graph ran out of time after {info['seconds']:.1f} s, and about {count} test files "
+                f"mention {what}, over the limit of {MAX_SELECTED_FILES}"
+            )
+
+        raise S.ToolError(_too_many(root, files, info["mentioned"], ran_out, info.get("search_names") or [], []))
     picked = _select(root, files, kinds & {"gradle", "python"}, graph, plan)
     gradle = {home: tests for (kind, home), tests in picked.items() if kind == "gradle"}
     python = {home: tests for (kind, home), tests in picked.items() if kind == "python"}
@@ -1171,7 +1180,8 @@ def _tools():
                 "Vitest, go test, cargo test. Picks tests by changed test files, tests named after a changed file and "
                 "the call graph (Gradle, pytest), the runner's own related-tests mode (Jest, Vitest), or the changed "
                 f"packages and crates (Go, Rust). Over {MAX_SELECTED_FILES} test files near the change, it says so at once and names the "
-                "tests in the changed files' own folders to pass as files. Use after edits, before saying you are done. This runs project code. "
+                f"tests in the changed files' own folders to pass as files. The call graph gets about {GRAPH_BUDGET_S} s and says when "
+                "it stopped early. Use after edits, before saying you are done. This runs project code. "
                 "A run longer than `wait` keeps going in the background: fetch it with files_test_results. "
                 "dry_run: true shows the commands without running them."
             ),
