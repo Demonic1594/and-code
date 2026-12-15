@@ -102,18 +102,22 @@ the emulator against the installed 0.155.1, where `config.toml` gained and lost 
 `config/mcpServer/reload` (params `null` per the schema). Like Claude Code and Antigravity, a configured
 server is always used, so the screen offers removal rather than a connect toggle.
 
-AndCode's own `and-code-files` server (the shared file tools the other agents get from the installer;
-read-only but for `files_lint`, the test runner, the editing tools and `files_repo_note`, which saves
-a note for later chats; its search tools write and at once remove a small marker file at the project's
-top, and `files_repo_profile` keeps its profile and symbol cache under the app's own state folder),
-`and-code-run` (kept processes and `run_shell`; only `run_list` and `run_logs` are marked read-only, so
-Codex asks before the rest) and `and-code-watch` server (waiting for PR checks, merges and other
-events) are not written to `config.toml` either. `CodexSandboxLauncher` passes them to every `codex`
-process as `-c mcp_servers.and-code-files.*`, `-c mcp_servers.and-code-run.*` and
-`-c mcp_servers.and-code-watch.*` overrides (`CodexMcp.BUILT_IN_OVERRIDES`), and the list command
-carries the same overrides so the screen shows them. Codex loads `-c` values as its
+AndCode's built-in servers are not written to `config.toml` either. Codex gets all eleven the other agents
+get (`LocalRuntimeInstaller.BUILT_IN_MCPS`): `and-code-files` (read-only but for `files_lint`, the test
+runner, the editing tools and `files_repo_note`, which saves a note for later chats; its search tools write
+and at once remove a small marker file at the project's top, and `files_repo_profile` keeps its profile and
+symbol cache under the app's own state folder), `and-code-run` (kept processes and `run_shell`; only
+`run_environment`, `run_list` and `run_logs` are marked read-only), `and-code-chat`, `and-code-sessions`,
+`and-code-watch` (waiting for PR checks, merges and other events), `and-code-checkpoints`, `and-code-deps`,
+`and-code-schedule`, `and-code-settings`, `and-code-browser` and `and-code-android`. Codex asks before a tool
+that is not marked read-only. The servers that reach the app do it through their bridges under
+`/root/.local/share/and-code`, which Codex can write to. `CodexSandboxLauncher` passes them to every `codex`
+process as `-c mcp_servers.<name>.*` overrides (`CodexMcp.BUILT_IN_OVERRIDES`, derived from the same list),
+and the list command carries the same overrides so the screen shows them. Codex loads `-c` values as its
 highest-precedence "session flags" layer, never writes them back, and keeps them across
-`config/mcpServer/reload`; it starts each server per thread in the thread's own `cwd`. So the user's file
+`config/mcpServer/reload`; it starts each server per thread in the thread's own `cwd` (so the checkpoint
+server's default folder is the chat's project), each through the same lazy starter as for the other agents,
+which starts Python only on the first tool call. So the user's file
 stays untouched, the servers cannot drift out of date, and like the other agents' built-ins they cannot be
 removed: `CodexMcp` refuses to add or remove a server under those names. A `codex` started by hand in the
 terminal does not get them. Behaviour taken from Codex's source (config loader, `stdio_server_launcher.rs`,
@@ -350,8 +354,10 @@ follows Codex's own `/side`:
    (`codexSideForkParams`). Of the tools left in, the search tools write a marker file at the project's top
    and remove it again within milliseconds (about 1.5 seconds at most), to wait for the search index, and
    `files_repo_profile` keeps its profile and a symbol cache under the app's state folder (see the privacy
-   notice). The same override turns the `and-code-chat`, `and-code-run` and `and-code-watch` servers off
-   for the fork: the run server starts, stops and runs commands, none of which a side question should do.
+   notice). The same override turns every other built-in server off for the fork: the run server starts,
+   stops and runs commands, none of which a side question should do, a message to the user would never be
+   shown, a watch could wake the parent chat, and the rest act on the device, the browser, the app's
+   settings, schedules, checkpoints or other chats.
 2. `turn/start` on the fork with the question, and the model, effort and tier the chat's last turn
    was sent with (none, so Codex's own defaults, when the chat has had no turn since AndCode
    started). Every notification whose `threadId` is the fork's goes to its `CodexSideAnswer`, never

@@ -35,15 +35,17 @@ class CodexSideQuestionTest {
         val tools = params["config"]!!.jsonObject["mcp_servers.and-code-files.enabled_tools"]!!.jsonArray
         assertEquals(CodexMcp.SIDE_QUESTION_FILES_TOOLS, tools.map { it.jsonPrimitive.content })
         assertFalse(tools.contains(JsonPrimitive("files_lint")))
-        // Its events never reach the chat, so a message to the user from it would be lost.
-        assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-chat.enabled"])
         // Language servers can run project code, which the fork must not do.
         assertEquals(JsonPrimitive("0"), params["config"]!!.jsonObject["mcp_servers.and-code-files.env.ANDCODE_LSP"])
-        // The run server starts, stops and runs commands, none of which a side question should do.
-        assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-run.enabled"])
-        // Nor one to another chat: the fork must not message anything on the chat's behalf.
-        assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-sessions.enabled"])
-        assertEquals(JsonPrimitive(false), params["config"]!!.jsonObject["mcp_servers.and-code-watch.enabled"])
+        // Every other built-in server is off: they message the user (lost, as the fork's events never
+        // reach the chat), run commands, reach other chats, or act on the device, browser or app.
+        val disabled =
+            params["config"]!!.jsonObject.filterValues { it == JsonPrimitive(false) }.keys
+                .map { it.removePrefix("mcp_servers.").removeSuffix(".enabled") }
+                .toSet()
+        assertEquals(CodexMcp.BUILT_IN - LocalRuntimeInstaller.FILES_MCP_NAME, disabled)
+        assertTrue("and-code-chat" in disabled && "and-code-run" in disabled && "and-code-android" in disabled)
+        assertNull(params["config"]!!.jsonObject["mcp_servers.and-code-files.enabled"])
     }
 
     @Test

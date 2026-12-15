@@ -796,17 +796,7 @@ class LocalRuntimeInstaller(
                 // must not keep the others, or the other rootfs, from being provisioned.
                 runCatching { ensureGuestTmpDirectory(rootfs, chmod) }
                 runCatching { installAndroidHelperScripts(rootfs) }
-                runCatching { provisionBrowserMcp(rootfs) }
-                runCatching { provisionScheduleMcp(rootfs) }
-                runCatching { provisionSettingsMcp(rootfs) }
-                runCatching { provisionAndroidMcp(rootfs) }
-                runCatching { provisionFilesMcp(rootfs) }
-                runCatching { provisionChatMcp(rootfs) }
-                runCatching { provisionSessionsMcp(rootfs) }
-                runCatching { provisionCheckpointMcp(rootfs) }
-                runCatching { provisionDepsMcp(rootfs) }
-                runCatching { provisionRunMcp(rootfs) }
-                runCatching { provisionWatchMcp(rootfs) }
+                BUILT_IN_MCPS.forEach { runCatching { provisionBuiltInMcp(rootfs, it.name, it.bin, it.timeoutMillis) } }
                 provisionClaudePermissionHook(rootfs)
             }
     }
@@ -968,46 +958,8 @@ class LocalRuntimeInstaller(
 
     /** Registers every built-in guest MCP server with every agent in [rootfs]. */
     private fun provisionBuiltInMcps(rootfs: File) {
-        provisionBrowserMcp(rootfs)
-        provisionScheduleMcp(rootfs)
-        provisionSettingsMcp(rootfs)
-        provisionAndroidMcp(rootfs)
-        provisionFilesMcp(rootfs)
-        provisionChatMcp(rootfs)
-        provisionSessionsMcp(rootfs)
-        provisionCheckpointMcp(rootfs)
-        provisionDepsMcp(rootfs)
-        provisionRunMcp(rootfs)
-        provisionWatchMcp(rootfs)
+        BUILT_IN_MCPS.forEach { provisionBuiltInMcp(rootfs, it.name, it.bin, it.timeoutMillis) }
     }
-
-    private fun provisionBrowserMcp(rootfs: File) =
-        provisionBuiltInMcp(rootfs, BROWSER_MCP_NAME, BROWSER_MCP_BIN, BROWSER_MCP_TIMEOUT_MILLIS)
-
-    private fun provisionScheduleMcp(rootfs: File) =
-        provisionBuiltInMcp(rootfs, SCHEDULE_MCP_NAME, SCHEDULE_MCP_BIN, SCHEDULE_MCP_TIMEOUT_MILLIS)
-
-    private fun provisionSettingsMcp(rootfs: File) =
-        provisionBuiltInMcp(rootfs, SETTINGS_MCP_NAME, SETTINGS_MCP_BIN, SETTINGS_MCP_TIMEOUT_MILLIS)
-
-    private fun provisionAndroidMcp(rootfs: File) =
-        provisionBuiltInMcp(rootfs, ANDROID_MCP_NAME, ANDROID_MCP_BIN, ANDROID_MCP_TIMEOUT_MILLIS)
-
-    private fun provisionFilesMcp(rootfs: File) = provisionBuiltInMcp(rootfs, FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS)
-
-    private fun provisionChatMcp(rootfs: File) = provisionBuiltInMcp(rootfs, CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS)
-
-    private fun provisionSessionsMcp(rootfs: File) =
-        provisionBuiltInMcp(rootfs, SESSIONS_MCP_NAME, SESSIONS_MCP_BIN, SESSIONS_MCP_TIMEOUT_MILLIS)
-
-    private fun provisionCheckpointMcp(rootfs: File) =
-        provisionBuiltInMcp(rootfs, CHECKPOINT_MCP_NAME, CHECKPOINT_MCP_BIN, CHECKPOINT_MCP_TIMEOUT_MILLIS)
-
-    private fun provisionDepsMcp(rootfs: File) = provisionBuiltInMcp(rootfs, DEPS_MCP_NAME, DEPS_MCP_BIN, DEPS_MCP_TIMEOUT_MILLIS)
-
-    private fun provisionRunMcp(rootfs: File) = provisionBuiltInMcp(rootfs, RUN_MCP_NAME, RUN_MCP_BIN, RUN_MCP_TIMEOUT_MILLIS)
-
-    private fun provisionWatchMcp(rootfs: File) = provisionBuiltInMcp(rootfs, WATCH_MCP_NAME, WATCH_MCP_BIN, WATCH_MCP_TIMEOUT_MILLIS)
 
     /**
      * Registers a built-in guest MCP server with every agent (OpenCode, Claude Code, Antigravity)
@@ -1137,7 +1089,7 @@ class LocalRuntimeInstaller(
         // app startup and database tools).
         internal const val ANDROID_MCP_TIMEOUT_MILLIS = 1_020_000
 
-        // Internal: Codex gets the same server through CodexMcp's command-line overrides.
+        // Internal: a Codex side question's fork keeps only this server's read-only tools (CodexSideQuestions).
         internal const val FILES_MCP_NAME = "and-code-files"
         internal const val FILES_MCP_BIN = "/usr/local/bin/andcode-files-mcp.py"
 
@@ -1155,8 +1107,7 @@ class LocalRuntimeInstaller(
         internal const val CHAT_MCP_BIN = "/usr/local/bin/andcode-chat-mcp.py"
         internal const val CHAT_MCP_TIMEOUT_MILLIS = 30000
 
-        // Agents reaching the user's other chats (feature/agentchat). Internal: Codex gets the same
-        // server through CodexMcp's command-line overrides.
+        // Agents reaching the user's other chats (feature/agentchat).
         internal const val SESSIONS_MCP_NAME = "and-code-sessions"
         internal const val SESSIONS_MCP_BIN = "/usr/local/bin/andcode-sessions-mcp.py"
 
@@ -1172,19 +1123,37 @@ class LocalRuntimeInstaller(
         // undo id arrive first.
         private const val CHECKPOINT_MCP_TIMEOUT_MILLIS = 360000
 
-        // Internal: Codex gets the same server through CodexMcp's command-line overrides.
         internal const val RUN_MCP_NAME = "and-code-run"
         internal const val RUN_MCP_BIN = "/usr/local/bin/andcode-run-mcp.py"
 
         // Above the server's own 100 s limit on a readiness or log wait, so it answers before the client gives up.
         internal const val RUN_MCP_TIMEOUT_MILLIS = 120000
 
-        // Internal for the same reason as the files server: Codex gets it through CodexMcp.
         internal const val WATCH_MCP_NAME = "and-code-watch"
         internal const val WATCH_MCP_BIN = "/usr/local/bin/andcode-watch-mcp.py"
 
         // watch_wait blocks for at most 50 s and each bridge call for at most 30 s.
         internal const val WATCH_MCP_TIMEOUT_MILLIS = 120000
+
+        /**
+         * Every built-in server, in the order they are registered. The installer writes them into the
+         * configuration of OpenCode, Claude Code and Antigravity; Codex gets the same list as
+         * command-line overrides ([CodexMcp.BUILT_IN_OVERRIDES]), so every agent has the same tools.
+         */
+        internal val BUILT_IN_MCPS: List<BuiltInMcp> =
+            listOf(
+                BuiltInMcp(BROWSER_MCP_NAME, BROWSER_MCP_BIN, BROWSER_MCP_TIMEOUT_MILLIS),
+                BuiltInMcp(SCHEDULE_MCP_NAME, SCHEDULE_MCP_BIN, SCHEDULE_MCP_TIMEOUT_MILLIS),
+                BuiltInMcp(SETTINGS_MCP_NAME, SETTINGS_MCP_BIN, SETTINGS_MCP_TIMEOUT_MILLIS),
+                BuiltInMcp(ANDROID_MCP_NAME, ANDROID_MCP_BIN, ANDROID_MCP_TIMEOUT_MILLIS),
+                BuiltInMcp(FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS),
+                BuiltInMcp(CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS),
+                BuiltInMcp(SESSIONS_MCP_NAME, SESSIONS_MCP_BIN, SESSIONS_MCP_TIMEOUT_MILLIS),
+                BuiltInMcp(CHECKPOINT_MCP_NAME, CHECKPOINT_MCP_BIN, CHECKPOINT_MCP_TIMEOUT_MILLIS),
+                BuiltInMcp(DEPS_MCP_NAME, DEPS_MCP_BIN, DEPS_MCP_TIMEOUT_MILLIS),
+                BuiltInMcp(RUN_MCP_NAME, RUN_MCP_BIN, RUN_MCP_TIMEOUT_MILLIS),
+                BuiltInMcp(WATCH_MCP_NAME, WATCH_MCP_BIN, WATCH_MCP_TIMEOUT_MILLIS),
+            )
 
         /** Required by OpenCode and AndCode's built-in Git, MCP, and Android-device features. */
         val REQUIRED_RUNTIME_PACKAGES =
@@ -1236,6 +1205,13 @@ class LocalRuntimeInstaller(
             )
     }
 }
+
+/** A built-in guest MCP server: its name in every agent's configuration, its script and its tool timeout. */
+internal data class BuiltInMcp(
+    val name: String,
+    val bin: String,
+    val timeoutMillis: Int,
+)
 
 /**
  * Whether a rebuilt Debian (Antigravity) rootfs gets the full toolchain: only when asked for, or
