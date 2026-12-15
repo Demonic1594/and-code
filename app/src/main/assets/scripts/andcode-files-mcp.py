@@ -2714,13 +2714,13 @@ class _Calls:
         self.workers = workers
         self.shared = shared
         self.cond = threading.Condition()
-        self.queue = collections.deque()  # (id key, message, is shared)
+        self.queue: collections.deque = collections.deque()  # (id key, message, is shared)
         self.readers = 0
         self.writing = False
         self.threads = 0
         self.idle = 0
-        self.running = set()
-        self.cancelled = set()
+        self.running: set = set()
+        self.cancelled: set = set()
 
     def submit(self, msg):
         """Queues a tools/call request, starting a thread when more calls wait than threads are idle."""

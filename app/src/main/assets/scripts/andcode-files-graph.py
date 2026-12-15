@@ -508,16 +508,15 @@ class _DiskCache:
 
 
 _MEMORY = {}
-_DISK = None
+_DISK: list = []  # the one _DiskCache, made on first use
 _DISK_LOCK = threading.Lock()
 
 
 def _disk():
-    global _DISK
     with _DISK_LOCK:  # one connection, though two worker threads may ask for it first at once
-        if _DISK is None:
-            _DISK = _DiskCache()
-    return _DISK
+        if not _DISK:
+            _DISK.append(_DiskCache())
+        return _DISK[0]
 
 
 def _language(path):
