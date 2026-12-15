@@ -234,6 +234,25 @@ class FilesLspScriptTest {
     }
 
     @Test
+    fun `a file without a definition the symbol index knows is asked at its text match, or at the line given`() {
+        File(bin, "clangd").apply {
+            writeText(fakeServer.readText())
+            setExecutable(true)
+        }
+        write("pkg/util.c", "int target(void) {", "    return 1;", "}")
+        write("compile_flags.txt", "-std=c11")
+
+        listOf(
+            """{"name": "target", "file": "pkg/util.c"}""",
+            """{"name": "target", "file": "pkg/util.c", "line": 1}""",
+            """{"name": "target", "file": "${File(project, "pkg/util.c").canonicalPath}"}""",
+        ).forEach { arguments ->
+            val reply = tool("files_find_references", arguments)
+            assertTrue("$arguments: $reply", reply.startsWith("4 reference(s) of 'target' from clangd"))
+        }
+    }
+
+    @Test
     fun `text true lists text matches while servers are on, and does not call them off`() {
         val reply = tool("files_find_references", """{"name": "render", "text": true}""")
 
