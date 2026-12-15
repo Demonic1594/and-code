@@ -515,11 +515,13 @@ class FilesMcpScriptTest {
                 """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"files_nope","arguments":{}}}""",
                 """{"jsonrpc":"2.0","id":5,"method":"nope"}""",
             ).map(::JSONObject)
+                // Tool calls run on worker threads, so their replies can come after a later reply.
+                .associateBy { it.getInt("id") }
 
-        assertEquals(5, replies.size)
-        assertEquals("and-code-files", replies[0].getJSONObject("result").getJSONObject("serverInfo").getString("name"))
-        assertEquals("2025-06-18", replies[0].getJSONObject("result").getString("protocolVersion"))
-        val tools = replies[1].getJSONObject("result").getJSONArray("tools")
+        assertEquals(setOf(1, 2, 3, 4, 5), replies.keys)
+        assertEquals("and-code-files", replies.getValue(1).getJSONObject("result").getJSONObject("serverInfo").getString("name"))
+        assertEquals("2025-06-18", replies.getValue(1).getJSONObject("result").getString("protocolVersion"))
+        val tools = replies.getValue(2).getJSONObject("result").getJSONArray("tools")
         val names = (0 until tools.length()).map { tools.getJSONObject(it).getString("name") }
         assertEquals(
             listOf(
@@ -563,11 +565,11 @@ class FilesMcpScriptTest {
         // A Codex side question never asks, so it may call exactly the read-only tools.
         val readOnly = (0 until tools.length()).filter { tools.getJSONObject(it).getJSONObject("annotations").getBoolean("readOnlyHint") }
         assertEquals(readOnly.map(names::get), CodexMcp.SIDE_QUESTION_FILES_TOOLS)
-        val missing = replies[2].getJSONObject("result")
+        val missing = replies.getValue(3).getJSONObject("result")
         assertTrue(missing.getBoolean("isError"))
         assertEquals("no such file or directory: missing.kt", missing.getJSONArray("content").getJSONObject(0).getString("text"))
-        assertTrue(replies[3].getJSONObject("result").getBoolean("isError"))
-        assertEquals(-32601, replies[4].getJSONObject("error").getInt("code"))
+        assertTrue(replies.getValue(4).getJSONObject("result").getBoolean("isError"))
+        assertEquals(-32601, replies.getValue(5).getJSONObject("error").getInt("code"))
     }
 
     private fun write(

@@ -760,15 +760,29 @@ def _prune(base):
         shutil.rmtree(old, ignore_errors=True)
 
 
-def _die_with_parent():
-    # Runs in the child before exec: the kernel sends it SIGTERM when the thread that started it dies
-    # (PR_SET_PDEATHSIG = 1), so a run never outlives a files server that was killed outright.
+def _load_libc():
     try:
         import ctypes
 
-        ctypes.CDLL(None).prctl(1, signal.SIGTERM)
-    except Exception:  # noqa: BLE001, S110 - best effort; the atexit hook still stops it
-        pass
+        return ctypes.CDLL(None)
+    except Exception:  # noqa: BLE001 - no prctl here; the atexit hook still stops a run
+        return None
+
+
+# Loaded with the module, before the files server's worker threads start: a child forked while another
+# thread holds the loader's lock would hang if it had to import or dlopen before exec.
+_LIBC = _load_libc()
+
+
+def _die_with_parent():
+    # Runs in the child before exec: the kernel sends it SIGTERM when the thread that started it dies
+    # (PR_SET_PDEATHSIG = 1), so a run never outlives a files server that was killed outright. Only a
+    # plain call here.
+    if _LIBC is not None:
+        try:
+            _LIBC.prctl(1, signal.SIGTERM)
+        except Exception:  # noqa: BLE001, S110 - best effort; the atexit hook still stops it
+            pass
 
 
 def _copy_capped(stream, log):

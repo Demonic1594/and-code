@@ -39,6 +39,7 @@ import bisect
 import json
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -453,10 +454,12 @@ def _build_model(text, lang, symbols):
 
 
 class _DiskCache:
-    """Per-file models in SQLite under the runtime's cache folder; any failure just turns it off."""
+    """Per-file models in SQLite under the runtime's cache folder; any failure just turns it off. One
+    connection, used by the server's worker threads in turn."""
 
     def __init__(self):
         self.db = None
+        self.lock = threading.Lock()
         setting = os.environ.get(CACHE_ENV, "")
         if setting.lower() in ("off", "0", "false", "none"):
             return
@@ -465,7 +468,7 @@ class _DiskCache:
 
             folder = Path(setting) if setting else Path.home() / ".cache" / "andcode" / "graph"
             folder.mkdir(parents=True, exist_ok=True)
-            self.db = sqlite3.connect(str(folder / f"models-v{MODEL_VERSION}.sqlite"), timeout=5)
+            self.db = sqlite3.connect(str(folder / f"models-v{MODEL_VERSION}.sqlite"), timeout=5, check_same_thread=False)
             self.db.execute("PRAGMA synchronous=OFF")
             self.db.execute("CREATE TABLE IF NOT EXISTS models (path TEXT PRIMARY KEY, mtime INTEGER, size INTEGER, used INTEGER, data TEXT)")
             cutoff = int(time.time()) - CACHE_PRUNE_DAYS * 86400
@@ -481,11 +484,12 @@ class _DiskCache:
         found = {}
         try:
             keys = list(keys)
-            for i in range(0, len(keys), 500):
-                chunk = keys[i : i + 500]
-                rows = self.db.execute(f"SELECT path, mtime, size, data FROM models WHERE path IN ({','.join('?' * len(chunk))})", chunk)
-                for path, mtime, size, data in rows:
-                    found[path] = (mtime, size, json.loads(data))
+            with self.lock:
+                for i in range(0, len(keys), 500):
+                    chunk = keys[i : i + 500]
+                    rows = self.db.execute(f"SELECT path, mtime, size, data FROM models WHERE path IN ({','.join('?' * len(chunk))})", chunk)
+                    for path, mtime, size, data in rows:
+                        found[path] = (mtime, size, json.loads(data))
         except Exception:  # noqa: BLE001
             return {}
         return found
@@ -495,23 +499,24 @@ class _DiskCache:
             return
         now = int(time.time())
         try:
-            self.db.executemany(
-                "INSERT OR REPLACE INTO models (path, mtime, size, used, data) VALUES (?, ?, ?, ?, ?)",
-                [(path, mtime, size, now, json.dumps(model, separators=(",", ":"))) for path, (mtime, size, model) in rows.items()],
-            )
-            self.db.commit()
+            values = [(path, mtime, size, now, json.dumps(model, separators=(",", ":"))) for path, (mtime, size, model) in rows.items()]
+            with self.lock:
+                self.db.executemany("INSERT OR REPLACE INTO models (path, mtime, size, used, data) VALUES (?, ?, ?, ?, ?)", values)
+                self.db.commit()
         except Exception:  # noqa: BLE001, S110 - a cache that cannot be written is simply skipped
             pass
 
 
 _MEMORY = {}
 _DISK = None
+_DISK_LOCK = threading.Lock()
 
 
 def _disk():
     global _DISK
-    if _DISK is None:
-        _DISK = _DiskCache()
+    with _DISK_LOCK:  # one connection, though two worker threads may ask for it first at once
+        if _DISK is None:
+            _DISK = _DiskCache()
     return _DISK
 
 
@@ -803,7 +808,8 @@ def _jvm_visibility(model, package, top_name):
 def _is_subtype(name, cls, model, target):
     """Whether class [name] extends or implements [cls], directly or through other known classes."""
     tables = [model.get("sup", {}), _TARGET_MODELS.get(target.path, {}).get("sup", {})]
-    tables += [m.get("sup", {}) for m in _TARGET_MODELS.values()]
+    # list(): one step, so another worker thread adding a model cannot change the dict mid-loop.
+    tables += [m.get("sup", {}) for m in list(_TARGET_MODELS.values())]
     seen, todo = set(), [name]
     while todo:
         current = todo.pop()
@@ -883,7 +889,7 @@ def assess(site, target, model, caller, root, unique):
             return 3
         if receiver and receiver[:1].islower() and receiver not in model["vars"]:
             # `other.greetAll()` names another package's function, not this one.
-            packages = {m.get("pkg", "").split(".")[0] for m in _TARGET_MODELS.values()}
+            packages = {m.get("pkg", "").split(".")[0] for m in list(_TARGET_MODELS.values())}
             packages.update(fq.split(".")[0] for fq, _, _ in model.get("imp", []))
             if receiver in packages - {""}:
                 return None
