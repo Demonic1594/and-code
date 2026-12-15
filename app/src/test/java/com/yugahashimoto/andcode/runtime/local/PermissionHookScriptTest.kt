@@ -105,7 +105,8 @@ class PermissionHookScriptTest {
     fun `AndCode's reading tools are reading, but not those that can start a language server while that is on`() {
         File(bridge, "class-rules.json").writeText("""{"allow":["read"]}""")
         val servers = File(folder.root, "language-servers.json")
-        val env = mapOf("ANDCODE_LSP_CONFIG" to servers.absolutePath, "ANDCODE_LSP" to "")
+        val lsp = "ANDCODE_LSP"
+        val env = mapOf("ANDCODE_LSP_CONFIG" to servers.absolutePath, lsp to "")
 
         fun call(tool: String) = toolCall(tool, """{"query":"x"}""")
         val search = "mcp__and-code-files__files_search"
@@ -123,9 +124,9 @@ class PermissionHookScriptTest {
         assertEquals("deny", runHook(call(references), response = declined, env = env).behavior())
         assertEquals("allow", runHook(call(search), env = env).behavior())
         // The variable the files server reads first decides, both ways.
-        assertEquals("allow", runHook(call(impact), env = env + ("ANDCODE_LSP" to "0")).behavior())
+        assertEquals("allow", runHook(call(impact), env = env + (lsp to "0")).behavior())
         servers.delete()
-        val forced = env + ("ANDCODE_LSP" to " On ")
+        val forced = env + (lsp to " On ")
         assertEquals("deny", runHook(call(impact), response = declined, env = forced).behavior())
     }
 
