@@ -259,6 +259,14 @@ class FilesTestsScriptTest {
         )
         assertFalse("scope all was passed: $ranNothing", ranNothing.contains("Pass scope"))
 
+        // An up-to-date Gradle task writes no new report: that is not "no tests found".
+        File(project, "app/build").deleteRecursively()
+        write("gradlew", "#!/bin/sh", "exit 0")
+        val upToDate = tool("files_run_tests", """{"scope": "all"}""")
+
+        assertTrue(upToDate, upToDate.contains("No test results: the runner finished without a report to read"))
+        assertFalse(upToDate, upToDate.contains("No tests ran"))
+
         val noPytest = tool("files_run_tests", """{"scope": "all", "runner": "pytest"}""")
 
         assertTrue(noPytest, noPytest.contains("No pytest tests found under ., no matter which files changed."))

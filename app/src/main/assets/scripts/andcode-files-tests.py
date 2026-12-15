@@ -959,8 +959,15 @@ class Job:
         head = [f"{verdict}: {failed} failed, {passed} passed, {skipped} skipped in {took:.0f} s ({self.plan.scope})."]
         if not stopped and not broken and not (passed or failed or skipped):
             # "PASSED" alone read as a clean run where the runner had found no test to run. A run that broke
-            # says so below: there the runner may well have had tests.
-            head.append("No tests ran: the runner found none to run where it looked (no test files there, or none matching name).")
+            # says so below: there the runner may well have had tests. Only a report that was read says the
+            # runner found none: with no report (Gradle skips a test task that is up to date) nothing is known.
+            if all(o.parsed for _, _, o, _ in self.results):
+                head.append("No tests ran: the runner found none to run where it looked (no test files there, or none matching name).")
+            else:
+                head.append(
+                    "No test results: the runner finished without a report to read (Gradle skips a test task that is "
+                    "up to date; change a file or pass the runner's rerun option to run it again)."
+                )
         picked = self.plan.picked
         if any(picked.values()):
             given = "given" if self.plan.scope.endswith("given file(s)") else "changed"
