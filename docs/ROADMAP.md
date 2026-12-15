@@ -8,33 +8,26 @@ Update this file in the same PR that starts, finishes or drops an item.
 
 ## Next
 
-1. **Device check, then release 1.2.49** (Next).
+1. **Device check, then release 1.2.53** (Next).
    Nothing merged since v1.2.29 (#107 onwards) has run on a phone. Go through
-   `docs/DEVICE_VALIDATION.md` plus the device checks listed in each PR since then (approvals and
-   checks, rename, Markdown in your own messages, the context window sheet, held prompts, the code
-   block copy button, and the dependency update's Compose 1.8 screens and a local runtime install,
-   whose .deb and tar.xz unpacking no unit test covers). Also try what the upstream syncs up to
-   v1.2.49 brought in: Android device control (its accessibility service and notification listener,
-   both opt-in) and the agent display (Wireless Debugging, Android 11 or later), share, save and
-   delete in the Files view, removing an installed agent, Antigravity's live session, Codex question
-   cards, and the history load's Try again. Then run **Fork release**:
-   the fork's version follows upstream's from here, so this release is 1.2.49 (skipping 1.2.30 to
-   1.2.48). It is the first release that can be signed with the fork's own key, and the first under
-   the fork's package ID `com.amatsuhara.andcode` named AndCode, so do the device check on a fresh
-   install of that build: AndCode LH cannot update to it (`docs/FORK.md`). The
-   version, `ReleaseMetadataTest` and the release notes are ready on `main`: versionCode 80, as
-   upstream's v1.2.49, notes in `fastlane/metadata/android/*/changelogs/80.txt`.
+   `docs/DEVICE_VALIDATION.md` plus the device checks listed in each PR since then, on a fresh
+   install of the fork's package ID `com.amatsuhara.andcode` (AndCode LH cannot update to it;
+   `docs/FORK.md`). Also try what the upstream syncs up to v1.2.53 brought in: Android device
+   control and the agent display, on-device OpenCode over ACP (no background server; rewind and
+   steering are not available for it yet), deleting from a message onward, and the wireless
+   debugging screen. Then run **Fork release**: this release is 1.2.53 (versionCode 84, as
+   upstream's v1.2.53; notes in `fastlane/metadata/android/*/changelogs/84.txt`). It needs the
+   signing key and its four secrets (`RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`,
+   `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`).
 
-2. **Agent context: a short summary always, the details on demand** (steps 1 to 3 done:
+2. **Agent context: a short summary always, the details on demand** (steps 1 to 4 done:
    `docs/superpowers/plans/2026-12-11-agent-context-on-demand.md`).
-   `and-code-agent-context.md`, loaded into every turn, is down to about 3,400 characters (budget
-   4,500 in `AgentContextAssetTest`): the hard rules and a line per tool group. The how-to detail is
-   in the Agent Skills `andcode-run`, `andcode-artifacts` and `andcode-browser`, installed into
-   `~/.claude/skills` (Claude Code, OpenCode), `~/.agents/skills` (Codex, OpenCode) and
-   `~/.gemini/config/skills` (Antigravity), with plain guides in `~/.config/and-code/guides` as the
-   fallback. Left: the device check in the plan (each agent lists the skills and loads
-   `andcode-run` for a dev server; which folder Antigravity's version reads), and step 4, a summary
-   line (and a skill where needed) for each of #172 to #182 when they are taken over.
+   `and-code-agent-context.md`, loaded into every turn, keeps the hard rules and a line per tool
+   group; the how-to detail is in the Agent Skills `andcode-run`, `andcode-artifacts` and
+   `andcode-browser`. #172 to #182 each have their line. It is at about 4,500 characters, the whole
+   budget in `AgentContextAssetTest`, so the next tool group merges a line or raises the budget.
+   Left: the device check in the plan (each agent lists the skills and loads `andcode-run` for a
+   dev server; which folder Antigravity's version reads).
 
 ## Before the next release
 
@@ -45,9 +38,13 @@ Update this file in the same PR that starts, finishes or drops an item.
 
 - Codex's usage figure and compact action, read from its app-server (harness plan, item 6).
 - From the landscape doc: best-of-N attempts, E2E relay pairing and spec-driven templates.
-- Extend "approve from notification" beyond the cases it covers today.
-- Side questions (`/btw`) for OpenCode. It has no fork that leaves nothing behind: a forked session
-  shows in the chat list until it is deleted.
+- Extend "approve from notification" beyond approvals and questions (#186).
+- Side questions (`/btw`) for OpenCode. It had no fork that leaves nothing behind; look again now
+  that on-device OpenCode runs over ACP.
+- Rewind and steering for on-device OpenCode over ACP (dropped by the v1.2.53 sync).
+- From the toolset audit: warn once about Android 12+'s limit of 32 child processes, answer the
+  tool bridge on a file event instead of a 500 to 800 ms poll, and register fewer built-in servers
+  per chat.
 - Device-side test runs for the Git and chat fixes, so they stop depending on a manual check.
 - A Guest Browser that keeps your place (no plan yet; look at how open-source WebView browsers
   such as Lightning Browser and FOSS Browser keep and restore tabs first, and weigh the trade-offs
@@ -89,3 +86,18 @@ Update this file in the same PR that starts, finishes or drops an item.
 - Answering an agent's question from its notification: option buttons and a typed answer (#186).
 - `ChatViewModel.kt` split into its pieces with no change in behaviour, from 3,985 lines to 1,719
   (`2026-11-14-chat-viewmodel-split.md`; the first half, then #156, #158 to #162 and #164 to #166).
+- Saved prompts as files in the repository (#187); own worktree on a remote OpenCode server (#190).
+- Agent tools: the `and-code-files` editing, targeted-read, implementation and git tools (#194 to
+  #196, #199, #203), native run tools (#197, #209), browser inspection (#198), on-device test,
+  performance and database tools (#200, #205), the dependency lookup (#206), opt-in language
+  servers (#211, #218), messaging other chats (#215), private file bridges (#210), and reliable
+  answers from the files, run and browser tools (#230).
+- PR autopilot (#201); one-tap undo and checkpoints (#204); the redesigned Tools panel (#202);
+  paged long transcripts (#207).
+- Fork identity: the fork's links (#213, #223), only the signed `com.amatsuhara.andcode` APK
+  published (#217, #229).
+- Settings: legal documents and license list (#221), diagnostics sheet (#222), clearer sections
+  (#225); path access rules for AndCode's tools (#227).
+- Chat: changes card for writing tools (#219), Preview chip (#226), steering a running turn (#228),
+  the minimized preview (#231), the full transcript with a user-only editor (#232).
+- Upstream syncs to v1.2.51 (#216) and v1.2.53 (#234).
