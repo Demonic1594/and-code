@@ -378,6 +378,8 @@ class LocalRuntimeInstaller(
                 ensureAndCodeAgentContext(rootfs, context, userAgentInstructions())
                 refreshHelperScriptsOnce(rootfs)
             }
+            // Repairs sandboxes whose `java` became JDK 21 before the pin existed; see [pinDefaultJvm].
+            runCatching { pinDefaultJvm(installed.rootfs) }
         }
 
     /**
@@ -681,6 +683,8 @@ class LocalRuntimeInstaller(
             // it off the screen the error is read on.
             throw InstallerErrors.Environment.packagesFailed(readTail(installLog, 4000))
         }
+        // `gradle` brings in JDK 21, which java-common would make the default `java`; see [pinDefaultJvm].
+        runCatching { pinDefaultJvm(rootfs) }
     }
 
     /** Ends a guest install that ran out of time, together with the guest programs it started. */

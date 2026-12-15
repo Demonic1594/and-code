@@ -411,8 +411,8 @@ Androidローカル実行はPCの完全な代替ではない。
 
 JDKはバージョンによって挙動が異なる。
 
-- `openjdk21`（`default-jvm` の既定）は起動時に `mprotect(PROT_EXEC)` で失敗し、`-XX:` オプションの解析前に終了するため調整できない。ただしこのメッセージはHotSpotが実行可能メモリ周りの任意の失敗で出すもので、AndroidのW^Xポリシーを示すとは限らない（`mmap`/`mprotect` 自体は成功する）。表示される「grsecurity/PaX」のヒントは当てにならず、`strace -f java -version` で実際に失敗する要求を確認する。
-- `openjdk17`（`/usr/lib/jvm/java-17-openjdk`）はランタイム内で起動し、Gradle・Kotlin/Javaコンパイル・D8・apksignerが動作したという報告がある（Xiaomi 24117RN76E 1台での報告であり、全端末での保証ではない）。ランタイムは `JAVA_HOME=/usr/lib/jvm/java-17-openjdk` を既定で設定している（`default-jvm` が指すJDK 21は使わない）。別のシェルから使う場合は同じ値を設定する。
+- `openjdk21` はランタイム内で起動できない。HotSpotは起動時に `mmap` で書き込み可能なページを確保し、`mprotect(PROT_EXEC)` でそのページを実行可能にできるかを確認する。JDK 21ではそのページが読み書き可能なため、カーネルはそれをすぐ上のマッピング、つまり確認を行うスレッドのスタックと結合する（musl環境では、Javaランチャーはこのスレッドにガードページを置かない）。AndroidのSELinuxポリシーはプロセスが自身のスタックを実行可能にすること（`execstack`）を一切許可しないため、`mprotect` はEACCESで失敗し、Javaは「Failed to mark memory page as executable - check if grsecurity/PaX is enabled」で停止する。AndroidにPaXはなく、このヒントは誤りである。この確認を省く `-XX:` オプションはない。JDK 17ではページを書き込み専用で確保するため、スタックと結合されず確認を通過する。
+- `openjdk17`（`/usr/lib/jvm/java-17-openjdk`）はランタイム内で起動し、Gradle・Kotlin/Javaコンパイル・D8・apksignerが動作したという報告がある（Xiaomi 24117RN76E 1台での報告であり、全端末での保証ではない）。`gradle` パッケージは `openjdk21` に依存し、Alpineの `java-common` は `default-jvm` を、ひいては `/usr/bin/java` を、インストール済みの最新のJDKに向ける。そのためAndCodeは、パッケージのインストール後とランタイムを開くたびに `/usr/lib/jvm/forced-jvm` を `java-17-openjdk` に、`default-jvm` を `forced-jvm` にリンクする。これで以前にセットアップしたランタイムも直る。`java-common` はその後のインストールやアップグレードでも `forced-jvm` に従い続ける。それでも別のJDKを使う場合は、`forced-jvm` をそのJDKに向ける（例: `ln -sfn java-21-openjdk /usr/lib/jvm/forced-jvm`）。AndCodeは既にある `forced-jvm` をそのまま残す。ランタイムは `JAVA_HOME=/usr/lib/jvm/java-17-openjdk` も既定で設定している。別のシェルから使う場合は同じ値を設定する。
 
 arm64でAndroidアプリをビルドする場合の注意:
 
