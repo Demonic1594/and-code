@@ -1144,7 +1144,7 @@ def _tool_check_folder():
         except OSError:
             current = None
         if current != AST_GREP_CONFIG:
-            partial = folder / f".sgconfig.{os.getpid()}.tmp"
+            partial = folder / f".sgconfig.{os.getpid()}.{threading.get_ident()}.tmp"
             partial.write_text(AST_GREP_CONFIG, encoding="utf-8")
             os.replace(partial, config)
     except OSError:

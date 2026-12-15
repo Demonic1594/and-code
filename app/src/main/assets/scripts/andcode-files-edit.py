@@ -984,7 +984,7 @@ def tool_structural_replace(args):
     cmd = ["--pattern", str(pattern), "--rewrite", str(rewrite), "--lang", language, "--json=stream"]
     for glob in S._globs(args.get("glob")):
         cmd += ["--globs", glob]
-    result = S._ast_grep_run(binary, cmd + [str(root)], base)
+    result = S.ast_grep_run(binary, cmd + [str(root)], base)
     if result is None:
         raise S.ToolError("ast-grep could not be started.")
     code, out, err = result

@@ -15,7 +15,9 @@ package com.yugahashimoto.andcode.runtime.local
  * take any path, so in Plan one can read such a file unasked: it reaches only the model, as anything
  * Accept edits' Bash reads does, and nothing pre-approved in Plan sends it anywhere else.
  * files_structural_search runs ast-grep with a config of the server's own, never a project's, whose
- * custom languages would load native libraries.
+ * custom languages would load native libraries; symbol reads start ctags with `--options=NONE`, so no
+ * `.ctags` or `.ctags.d` of the project's applies; and run_environment asks each program its version in
+ * AndCode's own folder, never the project.
  */
 internal object AndCodeReadTools {
     /** The run server's read-only tools. */

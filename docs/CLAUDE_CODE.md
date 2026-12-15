@@ -126,7 +126,9 @@ Unlike Read, which asks before a file outside the project, these tools take any 
 read such a file without asking; it reaches only the model, as anything Accept edits' pre-approved Bash reads
 does. `files_structural_search` runs ast-grep with an empty config of the server's own
 (`~/.cache/andcode/ast-grep/sgconfig.yml`), never the project's `sgconfig.yml`, whose custom languages
-make older ast-grep releases load a native library from the project.
+make older ast-grep releases load a native library from the project. Symbol reads start ctags with
+`--options=NONE`, so no `.ctags` or `.ctags.d` of the project's applies, and `run_environment` asks each
+program its version in AndCode's own folder, never in the project.
 
 Claude Code defers MCP tools behind its tool search, while its own Read, Edit and Bash stay loaded. The
 built-in servers mark their core tools `_meta["anthropic/alwaysLoad"]`, so these load upfront too (about

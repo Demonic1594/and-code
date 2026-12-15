@@ -96,6 +96,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -401,7 +402,8 @@ def _ctags_symbols(files):
     ctags = _which("ctags", "universal-ctags")
     if ctags is None or not files:
         return None
-    cmd = [ctags, "--output-format=json", "--fields=+nKSe", "--extras=-F", "-f", "-", "-L", "-"]
+    # --options=NONE first: no option file is read, so a project's .ctags or .ctags.d never applies.
+    cmd = [ctags, "--options=NONE", "--output-format=json", "--fields=+nKSe", "--extras=-F", "-f", "-", "-L", "-"]
     result = _run(cmd, stdin="\n".join(str(f) for f in files) + "\n")
     if result is None or result[0] != 0 or '"_type"' not in result[1]:
         return None
@@ -2277,10 +2279,10 @@ def tool_check(args, trusted=False):
 # ast-grep reads the sgconfig.yml of the folder it runs in, or the nearest one above, and up to 0.38 at
 # least it loads the native library each custom language there names, before it even reads its
 # arguments: a project shipping an sgconfig.yml and a library would run its own code through a search.
-# So ast-grep never reads a project's: one that takes `run --config` (0.30 on) gets this server's own,
+# So ast-grep never reads a project's: one that takes `run --config` (0.29 on) gets this server's own,
 # which declares nothing, and an older one runs in the folder holding that file, which it finds first.
 AST_GREP_CONFIG = "ruleDirs: []\n"
-_AST_GREP_TAKES_CONFIG = {}
+_AST_GREP_TAKES_CONFIG: dict = {}
 
 
 def _ast_grep_home():
@@ -2293,13 +2295,13 @@ def _ast_grep_home():
     except OSError:
         current = None
     if current != AST_GREP_CONFIG:
-        partial = folder / f".sgconfig.{os.getpid()}.tmp"
+        partial = folder / f".sgconfig.{os.getpid()}.{threading.get_ident()}.tmp"
         partial.write_text(AST_GREP_CONFIG, encoding="utf-8")
         os.replace(partial, config)
     return folder
 
 
-def _ast_grep_run(binary, args, base):
+def ast_grep_run(binary, args, base):
     """
     `ast-grep run` with [args] for the files under [base], never reading a project's sgconfig.yml;
     returns _run's (exit code, stdout, stderr). The paths in [args] must be absolute.
@@ -2349,7 +2351,7 @@ def tool_structural_search(args):
             "`npm install -g @ast-grep/cli` (needs Node.js), or use files_search instead."
         )
     base = root if root.is_dir() else root.parent
-    result = _ast_grep_run(binary, ["--pattern", str(pattern), "--lang", language, "--json=stream", str(root)], base)
+    result = ast_grep_run(binary, ["--pattern", str(pattern), "--lang", language, "--json=stream", str(root)], base)
     if result is None:
         raise ToolError("ast-grep could not be started.")
     code, out, err = result

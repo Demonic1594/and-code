@@ -9,23 +9,23 @@ class ClaudePermissionModeTest {
     @Test
     fun `accept edits pre-approves bash so common commands keep working, and AndCode's reading tools`() {
         assertEquals(listOf("Bash") + AndCodeReadTools.CLAUDE_TOOL_NAMES, ClaudePermissionMode.ACCEPT_EDITS.allowedTools)
-        assertTrue("mcp__and-code-files__files_search" in ClaudePermissionMode.ACCEPT_EDITS.allowedTools)
-        assertTrue("mcp__and-code-files__files_find_references" in ClaudePermissionMode.ACCEPT_EDITS.allowedTools)
-        assertTrue("mcp__and-code-run__run_logs" in ClaudePermissionMode.ACCEPT_EDITS.allowedTools)
+        assertTrue("${FILES}files_search" in ClaudePermissionMode.ACCEPT_EDITS.allowedTools)
+        assertTrue("${FILES}files_find_references" in ClaudePermissionMode.ACCEPT_EDITS.allowedTools)
+        assertTrue("${RUN}run_logs" in ClaudePermissionMode.ACCEPT_EDITS.allowedTools)
         // Nothing that changes files, runs a command or starts a process.
         listOf("files_edit", "files_lint", "files_run_tests", "files_repo_note").forEach {
-            assertFalse(it, "mcp__and-code-files__$it" in ClaudePermissionMode.ACCEPT_EDITS.allowedTools)
+            assertFalse(it, "${FILES}$it" in ClaudePermissionMode.ACCEPT_EDITS.allowedTools)
         }
         listOf("run_shell", "run_start", "run_stop").forEach {
-            assertFalse(it, "mcp__and-code-run__$it" in ClaudePermissionMode.ACCEPT_EDITS.allowedTools)
+            assertFalse(it, "${RUN}$it" in ClaudePermissionMode.ACCEPT_EDITS.allowedTools)
         }
     }
 
     @Test
     fun `AndCode's reading tools are the files and run servers' read-only ones, under Claude Code's names`() {
         assertEquals(
-            CodexMcp.SIDE_QUESTION_FILES_TOOLS.map { "mcp__and-code-files__$it" } +
-                listOf("mcp__and-code-run__run_environment", "mcp__and-code-run__run_list", "mcp__and-code-run__run_logs"),
+            CodexMcp.SIDE_QUESTION_FILES_TOOLS.map { "${FILES}$it" } +
+                listOf("${RUN}run_environment", "${RUN}run_list", "${RUN}run_logs"),
             AndCodeReadTools.CLAUDE_TOOL_NAMES,
         )
         assertTrue(CodexMcp.SIDE_QUESTION_FILES_TOOLS.containsAll(AndCodeReadTools.LANGUAGE_SERVER_TOOLS))
@@ -42,10 +42,10 @@ class ClaudePermissionModeTest {
     fun `plan approves only AndCode's reading tools that never run the project's code`() {
         val plan = ClaudePermissionMode.PLAN.allowedTools
         assertEquals(AndCodeReadTools.CLAUDE_TOOL_NAMES_WITHOUT_LANGUAGE_SERVERS, plan)
-        assertTrue("mcp__and-code-files__files_search" in plan)
-        assertTrue("mcp__and-code-files__files_read_symbol" in plan)
+        assertTrue("${FILES}files_search" in plan)
+        assertTrue("${FILES}files_read_symbol" in plan)
         // These can start a language server installed in the project once the user turns them on.
-        AndCodeReadTools.LANGUAGE_SERVER_TOOLS.forEach { assertFalse(it, "mcp__and-code-files__$it" in plan) }
+        AndCodeReadTools.LANGUAGE_SERVER_TOOLS.forEach { assertFalse(it, "${FILES}$it" in plan) }
         assertFalse("Bash" in plan)
         assertEquals(AndCodeReadTools.CLAUDE_TOOL_NAMES.size - AndCodeReadTools.LANGUAGE_SERVER_TOOLS.size, plan.size)
     }
@@ -67,5 +67,10 @@ class ClaudePermissionModeTest {
     @Test
     fun `default remains accept edits until ask is opted in`() {
         assertEquals(ClaudePermissionMode.ACCEPT_EDITS, ClaudePermissionMode.DEFAULT)
+    }
+
+    private companion object {
+        const val FILES = "mcp__and-code-files__"
+        const val RUN = "mcp__and-code-run__"
     }
 }
