@@ -381,6 +381,9 @@ class FilesGraphScriptTest {
     fun `a change only to docstrings, comments or blank lines traces no callers`() {
         assumeTrue("needs git", starts("git", "--version"))
         write("tools/run.sh", "run_it() {", "  if [ \$# -gt 0 ]; then echo hi; fi", "}", "", "main() {", "  run_it \"\$@\"", "}")
+        write("tools/limits.py", "LIMIT = 10")
+        val url = "fun url(secure: Boolean, host: String) = \"\${if (secure) \"https://\" else \"http://\"}\$host\""
+        write("app/src/main/kotlin/demo/Url.kt", "package demo", "", url)
         commitAll()
         write(
             "tools/report.py",
@@ -410,12 +413,21 @@ class FilesGraphScriptTest {
 
         // A string is code: changing one is traced.
         greeter.writeText(greeter.readText().replace("\"shout() in a string\"", "\"shout() in a string!\""))
-        // In shell, `#` after `$` is code, so a change there is traced, not taken for a comment.
+        // A change outside every definition is not called comment-only.
+        File(project, "tools/limits.py").writeText("LIMIT = 99\n")
+        val mixed = tool("files_impact", "{}")
+        assertTrue(mixed, mixed.contains("No callers traced: the changes in definitions touch only docstrings, comments or blank lines,"))
+        assertFalse(mixed, mixed.contains("No callers affected"))
+
+        // In shell, `#` after `$` is code, and in Kotlin `//` inside a string in a template is too: both are traced.
         val script = File(project, "tools/run.sh")
         script.writeText(script.readText().replace("-gt 0", "-gt 1"))
+        val urlFile = File(project, "app/src/main/kotlin/demo/Url.kt")
+        urlFile.writeText(urlFile.readText().replace("\$host\"", "\$host/api\""))
         val loud = tool("files_impact", "{}")
         assertTrue(loud, loud.contains("app/src/main/kotlin/demo/Greeter.kt: changed Greeter.loud"))
         assertTrue(loud, loud.contains("tools/run.sh: changed run_it"))
+        assertTrue(loud, loud.contains("app/src/main/kotlin/demo/Url.kt: changed url"))
         assertTrue(loud, loud.contains("Depth 1, direct callers"))
     }
 

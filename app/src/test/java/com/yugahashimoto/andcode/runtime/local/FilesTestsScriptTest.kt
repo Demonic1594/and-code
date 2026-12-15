@@ -447,6 +447,14 @@ class FilesTestsScriptTest {
         git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "python")
 
         write("pkg/http.py", "def patch(url):", "    return url + \"\"")
+        // With no time to read the files, the call graph stops; the imports still show the test files don't count.
+        val noTime = listOf("m.MODULES['andcode_files_tests'].GRAPH_BUDGET_S = 0")
+        val hurried = JSONObject(callTool("files_run_tests", """{"dry_run": true}""", setup = noTime))
+        val hurriedText = hurried.getJSONArray("content").getJSONObject(0).getString("text")
+        assertFalse(hurried.toString(), hurried.optBoolean("isError"))
+        assertTrue(hurriedText, hurriedText.contains("The call graph stopped after"))
+        assertFalse(hurriedText, hurriedText.contains("test_mock_"))
+
         val result = JSONObject(callTool("files_run_tests", """{"dry_run": true}"""))
         val text = result.getJSONArray("content").getJSONObject(0).getString("text")
         assertFalse(result.toString(), result.optBoolean("isError"))
@@ -487,15 +495,18 @@ class FilesTestsScriptTest {
         return reply.getJSONArray("content").getJSONObject(0).getString("text")
     }
 
+    /** [setup] runs after the server is loaded, before the call: lines like `m.MODULES['andcode_files_tests'].GRAPH_BUDGET_S = 0`. */
     private fun callTool(
         name: String,
         arguments: String,
         environment: Map<String, String> = emptyMap(),
+        setup: List<String> = emptyList(),
     ): String {
         val request = JSONObject().put("name", name).put("arguments", JSONObject(arguments))
         return python(
             "import json, os",
             *environment.map { (key, value) -> "os.environ['$key'] = r'''$value'''" }.toTypedArray(),
+            *setup.toTypedArray(),
             "request = json.loads(r'''$request''')",
             "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
             "print(json.dumps(reply['result']))",

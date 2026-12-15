@@ -51,7 +51,7 @@ MAX_GRAPH_FILES = 200
 MAX_SELECTED_FILES = 200
 # The call graph that picks the tests near a change stops after this many seconds of name matching
 # (a language server's time aside), or as soon as it finds more than MAX_SELECTED_FILES test files.
-GRAPH_BUDGET_S = 5
+GRAPH_BUDGET_S = 3
 MAX_SUGGESTED = 8
 
 TEST_PATH = re.compile(
@@ -621,7 +621,7 @@ def make_plan(root, args, job_dir):
         raise S.ToolError(_too_many(root, files, info["tests"], how, names or [], [Path(p) for p in info.get("sample", [])]))
     stop = info.get("stop") or {}
     if stop.get("why") == "time" and stop["depth"] == 1 and stop.get("partial") and info.get("mentioned", 0) > MAX_SELECTED_FILES:
-        # The graph could not read the direct callers in time: running what it found might miss most tests.
+        # The graph could not read the direct callers in time, and their imports could not be checked either.
         def ran_out(count, what):
             return (
                 f"The call graph ran out of time after {info['seconds']:.1f} s (files read so far are cached, so calling "

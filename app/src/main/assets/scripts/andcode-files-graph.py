@@ -57,9 +57,6 @@ LSP_BUDGET_S = 60
 # time is not counted: it has LSP_BUDGET_S), or once this many callers are found, and says so.
 IMPACT_BUDGET_S = 10
 MAX_CALLERS = 300
-# When far more test files mention a start than max_tests allows, the walk gets only this long to show that
-# fewer really reach it, so a refusal that is likely anyway comes quickly.
-QUICK_CHECK_S = 2
 CACHE_ENV = "ANDCODE_GRAPH_CACHE"
 CACHE_PRUNE_DAYS = 30
 
@@ -780,13 +777,13 @@ def _start_home(node, root):
     return ("file", Path(node.path).stem)
 
 
-def _home_facts(path, home):
+def _home_facts(path, home, root):
     """
     For the file at [path] and a [home] from _start_home: (whether it imports from that home or lives in
     it, the names it imports from there by name, with "*" for a star import). Cached until the file changes.
     """
     try:
-        key = (path, home, os.stat(path).st_mtime_ns)
+        key = (path, home, root, os.stat(path).st_mtime_ns)
     except OSError:
         return False, set()
     facts = _HOME_FACTS.get(key)
@@ -797,10 +794,13 @@ def _home_facts(path, home):
         kind, where = home
         place = re.escape(where)
         if kind == "python":
-            # `import pkg`, `from pkg.x import a, b`, `from . import a` (a test inside the package).
-            imports = bool(re.search(rf"^\s*(?:import\s+{place}\b|from\s+(?:{place}\b|\.))", text, re.M))
+            # `import pkg`, `from pkg.x import a, b`, and `from . import a` in a test inside the package.
+            parts = _parts_without_suffix(path, root)
+            inside = (parts[1:2] if parts[:1] == ["src"] else parts[:1]) == [where]
+            relative = r"|\.[\w.]*" if inside else ""
+            imports = bool(re.search(rf"^\s*(?:import\s+{place}\b|from\s+(?:{place}\b{relative}))", text, re.M))
             names = set()
-            for match in re.finditer(rf"^\s*from\s+(?:{place}(?:\.[\w.]+)?|\.[\w.]*)\s+import\s+(\([^)]*\)|[^\n]*)", text, re.M):
+            for match in re.finditer(rf"^\s*from\s+(?:{place}(?:\.[\w.]+)?{relative})\s+import\s+(\([^)]*\)|[^\n]*)", text, re.M):
                 names.update(re.findall(r"\*|\w+", match.group(1)))
         elif kind == "jvm":
             same = re.search(rf"^\s*package\s+{place}\s*;?\s*$", text, re.M)
@@ -815,14 +815,14 @@ def _home_facts(path, home):
     return facts
 
 
-def _test_uses_start(path, name, homes, lines):
+def _test_uses_start(path, name, homes, lines, root):
     """
     Whether a test file calls or imports [name] from one of the start's [homes], judged from its matching
     [lines] and its imports. A same-named function from elsewhere (`from unittest.mock import patch`),
     an attribute (`box.size`) or a word in prose doesn't count.
     """
     for home in homes:
-        imports, names = _home_facts(path, home)
+        imports, names = _home_facts(path, home, root)
         if not imports:
             continue
         if name in names and home[0] != "file":
@@ -1107,7 +1107,7 @@ class Walk:
         self.unread = 0  # files that use a name, left unread when the time ran out
         self.unread_tests = 0
         self.tests = set()  # test files among the callers
-        self.mentioned = 0  # test files with a line that names a start (a loose upper bound)
+        self.mentioned = 0  # test files naming a start whose home is unknown, so their imports can't be checked
         self.min_level = min_level
         self.expand_level = expand_level
         self.nodes = {}  # key -> Node
@@ -1312,17 +1312,18 @@ class Walk:
             return False
         using = set(self.tests)
         own = {n.path for nodes in names.values() for n in nodes}  # where the starts are defined
+        blind = {name for name, found in homes.items() if not found}
         mentioned = 0
         for path, lines in hits.items():
-            if path in own or not _is_test(path, self.root) or not any(name in unique for _, _, found in lines for name, _ in found):
+            if path in own or not _is_test(path, self.root):
                 continue
-            mentioned += 1
-            if path not in using and any(_test_uses_start(path, name, homes[name], lines) for name in homes):
+            named = {name for _, _, found in lines for name, _ in found}
+            if named & blind:
+                mentioned += 1
+            if path not in using and any(_test_uses_start(path, name, homes[name], lines, self.root) for name in named if homes.get(name)):
                 using.add(path)
         self.mentioned = max(self.mentioned, mentioned)
         if len(using) <= self.max_tests:
-            if mentioned > self.max_tests and self.deadline is not None:
-                self.deadline = min(self.deadline, self.started + QUICK_CHECK_S)
             return False
         self.tests = using
         self.stop = {"depth": depth, "why": "tests", "partial": True, "estimate": True}
@@ -1841,7 +1842,8 @@ def _drop_docstrings(tree):
 
 @functools.lru_cache(maxsize=4)
 def _text_lines(text):
-    return tuple(text.splitlines())
+    """[text]'s lines, split only at newlines, as git and the models count them."""
+    return tuple(text.split("\n"))
 
 
 def _code_only(lines, lang):
@@ -1892,6 +1894,10 @@ def _same_for_callers(old_text, new_text, old_model, new_model, symbol, hunks):
     if lang not in COMMENTS_SURE:
         return False
     old_lines, new_lines = _text_lines(old_text), _text_lines(new_text)
+    if lang == "kotlin" and any(
+        "${" in "\n".join(lines[sym["s"] - 1 : sym["e"]]) for lines, syms in ((old_lines, olds), (new_lines, news)) for sym in syms
+    ):
+        return False  # a string inside a template (`"${if (a) "x" else "y"}"`) can't be told from code here
     return all(
         _code_only(old_lines[a["s"] - 1 : a["e"]], lang) == _code_only(new_lines[b["s"] - 1 : b["e"]], lang)
         for a, b in zip(olds, news, strict=True)
@@ -1913,10 +1919,12 @@ def _changed_definitions(root, base):
     """
     The source files changed against [base], with the definitions changed in them, those the change
     defines (the keys of those nodes in `changed_nodes`), those removed, new files, and the definitions
-    whose only changes are to docstrings, comments or blank lines (`unseen`, not in `changed_nodes`).
+    whose only changes are to docstrings, comments or blank lines (`unseen`, not in `changed_nodes`), and
+    whether any change lies outside every definition (`outside`).
     """
     files = _diff_files(root, base)
     changed_nodes, removed_nodes, added, unseen = [], [], [], []
+    outside = False
     added_keys = set()
     summary = []
     for entry in files:
@@ -1926,6 +1934,10 @@ def _changed_definitions(root, base):
         old_keys = {(s["sc"], s["n"]) for s in old_model["syms"]} if old_model else set()
         new_text = None
         names, new_names, quiet_names = [], [], []
+        if not new_model:
+            outside = outside or not old_model
+        elif not entry.get("untracked"):
+            outside = outside or any(not any(sym["s"] <= low and high <= sym["e"] for sym in new_model["syms"]) for low, high in entry["new_ranges"])
         if new_model and not entry.get("untracked"):
             for symbol in _innermost_changed(new_model, entry["new_ranges"]).values():
                 node = Node(entry["new"], symbol, new_model["lang"])
@@ -1967,7 +1979,7 @@ def _changed_definitions(root, base):
             if removed:
                 bits.append("removed " + ", ".join(removed[:8]))
             summary.append(f"  {S._show(entry['new'] or entry['old'])}: " + "; ".join(bits))
-    return files, changed_nodes, removed_nodes, added, added_keys, summary, unseen
+    return files, changed_nodes, removed_nodes, added, added_keys, summary, unseen, outside
 
 
 def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"], budget_s=None, max_tests=None, info=None):
@@ -1977,8 +1989,8 @@ def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]
     With [budget_s] or [max_tests] the walk stops early; then [info] (a dict) gets "stop" (as Walk.stop),
     "seconds", "tests" (how many test files were found, or use the names, past max_tests), "unread_tests",
     "over" (True when more than max_tests test files reach the change), "names" (the changed definitions),
-    "search_names" (the names their callers use) and "mentioned" (test files with a line naming one)."""
-    _, changed_nodes, removed_nodes, _, _, _, _ = _changed_definitions(root, base)
+    "search_names" (the names their callers use) and "mentioned" (test files naming a start whose imports can't be checked)."""
+    _, changed_nodes, removed_nodes, _, _, _, _, _ = _changed_definitions(root, base)
     starts = changed_nodes + removed_nodes
     tests = {}
     for node in starts:
@@ -2019,7 +2031,7 @@ def tool_change_impact(args):
     if S._git_root(root) is None:
         raise S.ToolError(f"{S._show(root)} is not inside a git work tree")
     started = time.monotonic()
-    files, changed_nodes, removed_nodes, added, added_keys, summary, unseen = _changed_definitions(root, base)
+    files, changed_nodes, removed_nodes, added, added_keys, summary, unseen, outside = _changed_definitions(root, base)
     if not files:
         return f"No changes to source files against {base}."
     starts = changed_nodes + removed_nodes
@@ -2034,8 +2046,13 @@ def tool_change_impact(args):
     if added:
         header.append("New files (not traced): " + ", ".join(added[:10]))
     if not starts:
-        if unseen:
+        if unseen and not outside:
             header.append("No callers affected: the changes touch only docstrings, comments or blank lines.")
+        elif unseen:
+            header.append(
+                "No callers traced: the changes in definitions touch only docstrings, comments or blank lines, "
+                "and the rest are outside any definition."
+            )
         else:
             header.append("No changed functions or classes found (changes are outside any definition).")
         return S._clip("\n".join(header), max_chars)
