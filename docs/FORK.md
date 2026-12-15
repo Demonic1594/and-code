@@ -109,15 +109,17 @@ upstream has merged into its `main`; an open upstream PR waits until it lands th
 The fork's version follows upstream's: from v1.2.49 on, a release carries the `versionName` and
 `versionCode` of the upstream release it includes, not numbers of its own (1.2.30 to 1.2.48 were
 skipped to get there). One exception, by the owner's choice: the release that includes upstream's
-v1.2.53 is named v1.2.50 (`versionName` 1.2.50, with v1.2.53's `versionCode` 84, so it still
-updates v1.2.29). The next sync of a newer upstream release takes upstream's numbers again.
-So when a sync brings in a new upstream release, take upstream's
-`.release-version`, `versionCode`, `versionName` and the version in `ReleaseMetadataTest`, and
-write the fork's own notes into that version code's `fastlane/metadata/android/*/changelogs/` file
-in place of upstream's: list the fork's changes since its last release and name the upstream
-release included. Check those files after every sync, not only when they conflict. After
-the merge, also check that the fork's build pieces above are
-still present (the two publishing workflows' `if:` guards among them) and that `AndroidManifest.xml`
+v1.2.53 is named v1.2.50 (`versionName` 1.2.50, with v1.2.53's `versionCode` 84, so it still updates
+v1.2.29). The next sync of a newer upstream release takes upstream's numbers again. Upstream has a
+v1.2.50 tag of its own (versionCode 81): a clone that fetched upstream's tags holds that one under
+the name, and fetching `origin` does not replace it, so use `origin`'s tag (or the release's commit)
+when listing the fork's changes since this release. So when a sync brings in a new upstream release,
+take upstream's `.release-version`, `versionCode`, `versionName` and the version in
+`ReleaseMetadataTest`, and write the fork's own notes into that version code's
+`fastlane/metadata/android/*/changelogs/` file in place of upstream's: list the fork's changes since
+its last release and name the upstream release included. Check those files after every sync, not
+only when they conflict. After the merge, also check that the fork's build pieces above are still
+present (the two publishing workflows' `if:` guards among them) and that `AndroidManifest.xml`
 declares `largeHeap` exactly once.
 
 The fork maintains only `README.md` and `README.ja.md`. The other translations come from upstream
