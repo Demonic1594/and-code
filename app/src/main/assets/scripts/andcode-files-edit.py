@@ -1006,7 +1006,7 @@ def _apply_hunks(change, hunks):
             )
         if how != "exact":
             change.notes.append(f"hunk {number} placed {how} at line {start + 1}")
-        elif not bare and start != max(hunk["line"] - 1 + offset, 0) and hunk["before"]:
+        elif not bare and not any_bare and start != max(hunk["line"] - 1 + offset, 0) and hunk["before"]:
             change.notes.append(f"hunk {number} found at line {start + 1}, not {hunk['line']}")
         # One walk through the hunk as the patch gives it, with `at` on the file line each hunk line is
         # about. A context line is that file line, kept as it was. A "-" line is dropped. A "+" line is

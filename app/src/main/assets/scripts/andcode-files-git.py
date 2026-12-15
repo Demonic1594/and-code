@@ -667,7 +667,7 @@ FOLDER_FILES_SHOWN = 8
 
 def _folder_for_blame(top, rel, target):
     """What to say when blame is given a folder: blame reads one file, so name some of the folder's."""
-    code, out, _ = _git(top, ["ls-files", "-z", "--", rel or "."], check=False)
+    code, out, _ = _git(top, ["ls-files", "-z", "--", f":(top,literal){rel}" if rel else ":(top)"], check=False)
     names = [name for name in out.split("\0") if name] if code == 0 else []
     # Paths as the agent passes them back: from its own folder, which may be below the repository's top.
     where = S._show(target)
