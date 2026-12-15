@@ -49,6 +49,10 @@ LOG_TAIL_BYTES = 2 * 1024 * 1024
 MESSAGE_LINES = 8
 MAX_GRAPH_FILES = 200
 MAX_SELECTED_FILES = 200
+# The call graph that picks the tests near a change stops after this many seconds of name matching
+# (a language server's time aside), or as soon as it finds more than MAX_SELECTED_FILES test files.
+GRAPH_BUDGET_S = 3
+MAX_SUGGESTED = 8
 
 TEST_PATH = re.compile(
     r"(^|/)(tests?|__tests__|spec|specs|testFixtures|test[A-Z]\w*)/"
@@ -190,7 +194,8 @@ def _named_tests(source, candidates, kind):
     return [path for path in candidates if path.name in wanted]
 
 
-def _graph_tests(root, base, changed, plan):
+def _graph_tests(root, base, changed, plan, info):
+    """{test file: [test functions]} the call graph finds; [info] tells when it stopped early (see tests_for_changes)."""
     graph = S.MODULES.get("andcode_files_graph")
     if graph is None or not hasattr(graph, "tests_for_changes"):
         return {}
@@ -198,10 +203,62 @@ def _graph_tests(root, base, changed, plan):
         plan.notes.append(f"Call graph skipped: over {MAX_GRAPH_FILES} changed files.")
         return {}
     try:
-        return graph.tests_for_changes(root, base)
+        tests = graph.tests_for_changes(root, base, budget_s=GRAPH_BUDGET_S, max_tests=MAX_SELECTED_FILES, info=info)
     except Exception as exc:  # noqa: BLE001 - the graph only adds tests; name matching still works
         plan.notes.append(f"Call graph not used: {exc}")
         return {}
+    stop = info.get("stop")
+    if stop and stop["why"] == "time":
+        plan.notes.append(
+            f"The call graph stopped after {info['seconds']:.1f} s at depth {stop['depth']}, so it may have missed tests; "
+            "it keeps what it read, so the next call finds more. Pass files to name the tests yourself."
+        )
+    return tests
+
+
+_TEST_NAME = re.compile(r"^(?:test_.*\.py|.*_test\.py|.*(?:Test|Tests|Spec|IT)\.\w+)$")
+
+
+def _beside(root, files, listing):
+    """
+    The test files named after a changed file, then the others in the changed files' own folders (the same
+    folder, its tests/ or test/, or src/test for src/main). Helpers in a test folder are left out.
+    """
+    folders = set()
+    named = []
+    for path in files:
+        kind = _kind(path)
+        if kind not in ("gradle", "python"):
+            continue
+        if _is_test(path, root):
+            folders.add(path.parent)
+            continue
+        named += _named_tests(path, listing, kind)
+        folder = path.parent
+        folders.update({folder, folder / "tests", folder / "test"})
+        parts = folder.parts
+        if "main" in parts:
+            index = len(parts) - 1 - parts[::-1].index("main")
+            folders.add(Path(*parts[:index], "test", *parts[index + 1 :]))
+    others = sorted(p for p in listing if p.parent in folders and _TEST_NAME.match(p.name) and _kind(p) in ("gradle", "python"))
+    return list(dict.fromkeys(sorted(named) + others))
+
+
+def _too_many(root, files, count, how, names, sample):
+    """The refusal when the tests near a change are over MAX_SELECTED_FILES, with tests to pass instead."""
+    listing = [p for p in S.list_files(root) if _is_test(p, root)]
+    beside = _beside(root, files, listing)
+    what = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "") if names else "what changed"
+    text = f"{how(count, what)}, so nothing ran."
+    if beside:
+        shown = ", ".join(S._show(p) for p in beside[:MAX_SUGGESTED])
+        more = f" and {len(beside) - MAX_SUGGESTED} more" if len(beside) > MAX_SUGGESTED else ""
+        text += f" The tests in the changed files' own folders are {shown}{more}. Pass some as files to run just those."
+    elif sample:
+        text += f" Pass some as files to run just those, like {', '.join(S._show(p) for p in sample)}."
+    else:
+        text += " Pass files to run some of them."
+    return text + ' Or pass scope: "all" to run every test.'
 
 
 def _select(root, files, kinds, graph, plan):
@@ -547,7 +604,29 @@ def make_plan(root, args, job_dir):
             cargo.add(home)
     # Kinds where the tests are picked here: changed tests, tests named after a changed file, and the call graph.
     needs_graph = scope == "changed" and (kinds & {"gradle", "python"} or go)
-    graph = _graph_tests(root, base, files, plan) if needs_graph else {}
+    info = {}
+    graph = _graph_tests(root, base, files, plan, info) if needs_graph else {}
+    if info.get("over"):
+        # Known before reading most of the project: say so now, not after the slow part.
+        stop = info["stop"]
+        if stop.get("estimate") and stop["depth"] > 1:
+            # Counted by the name of a caller found on the way, not by what changed.
+            changed = info.get("names", [])
+            reached = (", ".join(changed[:3]) + (f" and {len(changed) - 3} more" if len(changed) > 3 else "")) or "what changed"
+
+            def how(count, what):
+                return f"About {count} test files use the name {what}, which calls {reached}, over the limit of {MAX_SELECTED_FILES}"
+        elif stop.get("estimate"):
+
+            def how(count, what):
+                return f"About {count} test files use the name {what}, over the limit of {MAX_SELECTED_FILES}"
+        else:
+
+            def how(count, what):
+                return f"More than {MAX_SELECTED_FILES} test files reach {what}, the limit"
+
+        names = (stop.get("names") or info.get("search_names")) if stop.get("estimate") else info.get("names")
+        raise S.ToolError(_too_many(root, files, info["tests"], how, names or [], [Path(p) for p in info.get("sample", [])]))
     picked = _select(root, files, kinds & {"gradle", "python"}, graph, plan)
     gradle = {home: tests for (kind, home), tests in picked.items() if kind == "gradle"}
     python = {home: tests for (kind, home), tests in picked.items() if kind == "python"}
@@ -559,7 +638,12 @@ def make_plan(root, args, job_dir):
             plan.picked["graph"] += 1
     total = sum(len(t) for t in gradle.values()) + sum(len(t) for t in python.values())
     if total > MAX_SELECTED_FILES:
-        raise S.ToolError(f"{total} test files are near these changes, over {MAX_SELECTED_FILES}; pass files, or scope: \"all\"")
+
+        def near(count, what):
+            return f"{count} test files are near the changes, over the limit of {MAX_SELECTED_FILES}"
+
+        sample = sorted(set().union(*gradle.values(), *python.values()))[:5]
+        raise S.ToolError(_too_many(root, files, total, near, [], sample))
     _plan_gradle(plan, gradle, root, args, False)
     _plan_python(plan, python, args, job_dir)
     _plan_js(plan, js, root, args, job_dir, False)
@@ -1094,7 +1178,9 @@ def _tools():
                 "Finds the runner: Gradle (Android unit tests via testDebugUnitTest, JVM via test), pytest, Jest, "
                 "Vitest, go test, cargo test. Picks tests by changed test files, tests named after a changed file and "
                 "the call graph (Gradle, pytest), the runner's own related-tests mode (Jest, Vitest), or the changed "
-                "packages and crates (Go, Rust). Use after edits, before saying you are done. This runs project code. "
+                f"packages and crates (Go, Rust). Over {MAX_SELECTED_FILES} test files near the change, it says so at once and names the "
+                f"tests in the changed files' own folders to pass as files. The call graph gets about {GRAPH_BUDGET_S} s and says when "
+                "it stopped early. Use after edits, before saying you are done. This runs project code. "
                 "A run longer than `wait` keeps going in the background: fetch it with files_test_results. "
                 "dry_run: true shows the commands without running them."
             ),
