@@ -3253,6 +3253,10 @@ def _reopen_after_idle() -> tuple[bool, str] | None:
     state = read_state()
     if chosen_mode(state) != "hidden" or not state or state.get("ended") != "idle" or state.get("hidden") is not None:
         return None
+    # A chat switch ends the hidden browser by setting the app's mode back to visible, but leaves the idle
+    # close in place: a server shared by several chats must not reopen the last chat's page in the next one.
+    if state.get("mode") != "hidden":
+        return None
     # The status is the app's, shared by every agent: only the agent whose page closed opens it again,
     # and only once per close, so an app that does not answer is not asked again on every call.
     closed = state.get("lastRequestId")

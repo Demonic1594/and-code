@@ -409,13 +409,15 @@ class BrowserMcpModeScriptTest {
         // browser_status describes the closed browser, it does not reopen it.
         assertEquals("ran browser_status\n[]", run(prelude + "\nprint(m.run_tool('browser_status', {}))\nprint(calls)"))
         // Kept closed: a page closed another way, no address, another agent's page that closed (the status is
-        // shared), and a call that reads the chat's preview, which does not need the hidden page.
+        // shared), the app back on the visible browser after a chat switch (a server may serve several chats),
+        // and a call that reads the chat's preview, which does not need the hidden page.
         val kept =
             listOf(
                 "state['ended'] = 'closed_by_user'",
                 "state['ended'] = 'renderer_gone'",
                 "m._last_hidden_url = None",
                 "state['lastRequestId'] = 'theirs'",
+                "state['mode'] = 'visible'",
             )
         assertEquals("ran browser_text\n[]", run(prelude + "\nprint(m.run_tool('browser_text', {'target': 'preview'}))\nprint(calls)"))
         for (change in kept) {
