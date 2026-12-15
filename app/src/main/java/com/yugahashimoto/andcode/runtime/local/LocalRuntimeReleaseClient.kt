@@ -188,6 +188,15 @@ internal fun compareRuntimeVersions(
 
 internal fun normalizeRuntimeVersion(version: String): String = parseRuntimeVersion(version).joinToString(".")
 
+/**
+ * True for an OpenCode 2.x or later version, whose CLI, HTTP server and key storage differ from
+ * 1.x. An unknown version counts as 1.x, the release the app bundles.
+ */
+internal fun isOpenCodeTwoOrLater(version: String?): Boolean {
+    val major = version?.let { runCatching { normalizeRuntimeVersion(it) }.getOrNull() }?.substringBefore('.')?.toIntOrNull()
+    return major != null && major >= 2
+}
+
 private fun parseRuntimeVersion(version: String): List<Int> {
     // `opencode --version` output varies by release: a bare "1.19.6", "opencode v2.4.4",
     // "2.5.1 (abc123)", ANSI colour codes, or warning lines printed before the version.

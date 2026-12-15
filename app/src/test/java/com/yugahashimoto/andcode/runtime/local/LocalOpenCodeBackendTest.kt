@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.runtime.local
 import com.yugahashimoto.andcode.core.acp.AcpRpcException
 import com.yugahashimoto.andcode.core.api.OpenCodeApi
 import com.yugahashimoto.andcode.core.api.OpenCodeApiClient
+import com.yugahashimoto.andcode.core.api.OpenCodeV2ApiClient
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeFileChange
 import com.yugahashimoto.andcode.core.api.OpenCodeTodo
@@ -29,8 +30,10 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -854,6 +857,173 @@ class LocalOpenCodeBackendTest {
         }
 
     @Test
+    fun `listProviders on OpenCode 2 reads plain model lines and counts every listed provider as connected`() =
+        runBlocking {
+            // 2.x has no `models --verbose`: it prints bare `provider/model` lines, and only for the
+            // providers it can use, including ones connected by OAuth that never touch auth.json.
+            val commands = CopyOnWriteArrayList<String>()
+            val installed = createFakeInstalledRuntime(temporaryFolder.newFolder("models-two"), OPENCODE_TWO)
+            val runtime =
+                LocalOpenCodeAcpRuntime(
+                    runtimeDirectory = temporaryFolder.newFolder("models-two-runtime"),
+                    installedRuntimeProvider = { installed },
+                    processStarter = { error("listing models must not launch ACP") },
+                    commandRunner = { command, _, _ ->
+                        commands += command
+                        if (command.contains(MODELS_TWO)) {
+                            LocalRuntimeCommandResult(
+                                exitCode = 0,
+                                output = "INFO service=plugin path=/root/.config/opencode loaded\n$ZAI/glm-4.6\nopencode/big-pickle\n",
+                            )
+                        } else {
+                            LocalRuntimeCommandResult(exitCode = 1, output = "unknown flag")
+                        }
+                    },
+                )
+
+            val catalog = runtime.listProviders()
+
+            assertTrue(commands.single().contains(MODELS_TWO))
+            assertEquals(setOf(ZAI, "opencode"), catalog.all.map { it.id }.toSet())
+            assertEquals(setOf("glm-4.6"), catalog.all.single { it.id == ZAI }.models.keys)
+            assertTrue(ZAI in catalog.connected)
+        }
+
+    @Test
+    fun `providerDirectory on OpenCode 2 hands over API keys it is missing, once`() =
+        runBlocking {
+            // 2.x copied auth.json into its database once, on first start; a key saved after that
+            // never reached it, so the provider showed connected here but had no models there.
+            val runtimeDir = temporaryFolder.newFolder("directory-two")
+            val installed = createFakeInstalledRuntime(runtimeDir, OPENCODE_TWO)
+            File(installed.rootfs, "root/.local/share/opencode/auth.json").apply {
+                parentFile?.mkdirs()
+                writeText(
+                    """{"$ZAI":{"type":"api","key":"zk"},"$OPENAI":{"type":"oauth","refresh":"r","access":"a","expires":1}}""",
+                )
+            }
+            val sentKeys = CopyOnWriteArrayList<String>()
+            val server = MockWebServer()
+            server.dispatcher = openCodeTwoServer(sentKeys)
+            server.start()
+            try {
+                val runtime =
+                    LocalOpenCodeAcpRuntime(
+                        runtimeDirectory = runtimeDir,
+                        installedRuntimeProvider = { installed },
+                        processStarter = { error("listing providers must not launch ACP") },
+                        commandRunner = { _, _, _ -> LocalRuntimeCommandResult(exitCode = 1, output = "") },
+                        ephemeralHttp = mockBridge(server, openCodeTwo = true),
+                    )
+
+                val directory = runtime.providerDirectory()
+
+                // Only the API key goes over; an OAuth entry has no key to hand over.
+                assertEquals(listOf("$ZAI=zk"), sentKeys)
+                assertTrue(ZAI in directory.connected)
+                assertEquals(setOf("glm-4.6"), directory.all.single { it.id == ZAI }.models.keys)
+
+                runtime.providerDirectory()
+                assertEquals(1, sentKeys.size)
+            } finally {
+                server.shutdown()
+            }
+        }
+
+    @Test
+    fun `setProviderApiKey on OpenCode 2 saves the key through the server too`() =
+        runBlocking {
+            val runtimeDir = temporaryFolder.newFolder("set-key-two")
+            val installed = createFakeInstalledRuntime(runtimeDir, OPENCODE_TWO)
+            val sentKeys = CopyOnWriteArrayList<String>()
+            val server = MockWebServer()
+            server.dispatcher = openCodeTwoServer(sentKeys)
+            server.start()
+            try {
+                val runtime =
+                    LocalOpenCodeAcpRuntime(
+                        runtimeDirectory = runtimeDir,
+                        installedRuntimeProvider = { installed },
+                        processStarter = { error("saving a key must not launch ACP") },
+                        ephemeralHttp = mockBridge(server, openCodeTwo = true),
+                    )
+
+                assertTrue(runtime.setProviderApiKey(ZAI, "zk"))
+
+                assertEquals(listOf("$ZAI=zk"), sentKeys)
+                // auth.json is still written, for a rollback to 1.x.
+                assertTrue(File(installed.rootfs, "root/.local/share/opencode/auth.json").readText().contains("zk"))
+            } finally {
+                server.shutdown()
+            }
+        }
+
+    @Test
+    fun `setProviderApiKey on OpenCode 1 writes auth json without starting a server`() =
+        runBlocking {
+            val runtimeDir = temporaryFolder.newFolder("set-key-one")
+            val installed = createFakeInstalledRuntime(runtimeDir)
+            val runtime =
+                LocalOpenCodeAcpRuntime(
+                    runtimeDirectory = runtimeDir,
+                    installedRuntimeProvider = { installed },
+                    processStarter = { error("saving a key must not launch ACP") },
+                    ephemeralHttp =
+                        object : EphemeralOpenCodeHttpBridge {
+                            override suspend fun <T> withClient(block: suspend (OpenCodeApi) -> T): T = error(NO_SERVER_ON_ONE)
+
+                            override suspend fun <T> beginAuthSession(block: suspend (OpenCodeApi) -> T): T = error(NO_SERVER_ON_ONE)
+
+                            override suspend fun <T> finishAuthSession(block: suspend (OpenCodeApi) -> T): T = error(NO_SERVER_ON_ONE)
+
+                            override suspend fun resetAuthSession() = Unit
+
+                            override fun close() = Unit
+                        },
+                )
+
+            assertTrue(runtime.setProviderApiKey(ZAI, "zk"))
+            assertTrue(File(installed.rootfs, "root/.local/share/opencode/auth.json").readText().contains("zk"))
+        }
+
+    /**
+     * A minimal OpenCode 2.x server: [ZAI] is a key integration that becomes connected, with one
+     * model, once a key is posted to it. Each posted key is recorded as `provider=key`.
+     */
+    private fun openCodeTwoServer(sentKeys: MutableList<String>): Dispatcher =
+        object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val connected = sentKeys.isNotEmpty()
+                val path = request.path.orEmpty().substringBefore('?')
+                val body =
+                    when {
+                        request.method == "POST" && path == "/api/integration/$ZAI/connect/key" -> {
+                            val key = Json.parseToJsonElement(request.body.readUtf8()).jsonObject["key"]?.jsonPrimitive?.content
+                            sentKeys += "$ZAI=$key"
+                            return MockResponse().setResponseCode(204)
+                        }
+                        request.method == "POST" -> return MockResponse().setResponseCode(404)
+                        path == "/api/integration" ->
+                            """{"data":[{"id":"$ZAI","name":"Z.AI Coding Plan","methods":[{"type":"key"}],""" +
+                                """"connections":${if (connected) "[{\"id\":\"c1\"}]" else "[]"}}]}"""
+                        path == "/api/provider" -> {
+                            val activation = if (connected) "enabled" else "disabled"
+                            """{"data":[{"id":"$ZAI","name":"Z.AI Coding Plan","activation":"$activation"}]}"""
+                        }
+                        path == "/api/model" ->
+                            if (connected) {
+                                """{"data":[{"id":"glm-4.6","providerID":"$ZAI","name":"GLM 4.6","enabled":true}]}"""
+                            } else {
+                                """{"data":[]}"""
+                            }
+                        path == "/api/model/default" -> """{"data":null}"""
+                        else -> return MockResponse().setResponseCode(404)
+                    }
+                return MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+            }
+        }
+
+    @Test
     fun `parseModelsVerboseOutput parses JSON metadata blocks cleanly`() {
         val sample =
             """
@@ -1450,11 +1620,12 @@ class LocalOpenCodeBackendTest {
             }
         }
 
-    private fun mockBridge(server: MockWebServer): EphemeralOpenCodeHttpBridge {
-        val api =
-            OpenCodeApiClient(
-                profile = ConnectionProfile(name = "test", baseUrl = server.url("/").toString()),
-            )
+    private fun mockBridge(
+        server: MockWebServer,
+        openCodeTwo: Boolean = false,
+    ): EphemeralOpenCodeHttpBridge {
+        val profile = ConnectionProfile(name = "test", baseUrl = server.url("/").toString())
+        val api: OpenCodeApi = if (openCodeTwo) OpenCodeV2ApiClient(profile) else OpenCodeApiClient(profile)
         return object : EphemeralOpenCodeHttpBridge {
             override suspend fun <T> withClient(block: suspend (OpenCodeApi) -> T): T = block(api)
 
@@ -1590,6 +1761,33 @@ class LocalOpenCodeBackendTest {
                 assertTrue(bridge.finishAuthSession { it.health().healthy })
                 assertEquals(2, spawnedProcesses.size)
                 assertFalse(spawnedProcesses[1].isAlive)
+            } finally {
+                bridge.close()
+                server.shutdown()
+            }
+        }
+
+    @Test
+    fun `DefaultEphemeralOpenCodeHttpBridge waits for the 2_x health check when OpenCode 2 is installed`() =
+        runBlocking {
+            val server = MockWebServer()
+            server.start()
+            val runtimeDir = temporaryFolder.newFolder("bridge-two")
+            val installed = createFakeInstalledRuntime(runtimeDir, OPENCODE_TWO)
+            val bridge =
+                DefaultEphemeralOpenCodeHttpBridge(
+                    runtimeDirectory = runtimeDir,
+                    installedRuntimeProvider = { installed },
+                    httpClient = OkHttpClient.Builder().build(),
+                    portProvider = { server.port },
+                    processStarter = { FakeBridgeProcess() },
+                )
+            try {
+                server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"version":"$OPENCODE_TWO"}"""))
+                server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"version":"$OPENCODE_TWO"}"""))
+
+                assertEquals(OPENCODE_TWO, bridge.withClient { it.health().version })
+                assertEquals("/api/info", server.takeRequest().path)
             } finally {
                 bridge.close()
                 server.shutdown()
@@ -1924,10 +2122,13 @@ class LocalOpenCodeBackendTest {
             assertEquals("https://proxy.example.com", anthropicOptions["baseURL"]?.jsonPrimitive?.content)
         }
 
-    private fun createFakeInstalledRuntime(runtimeDir: File): LocalRuntimeInstaller.InstalledRuntime {
+    private fun createFakeInstalledRuntime(
+        runtimeDir: File,
+        openCodeVersion: String = OPENCODE_ONE,
+    ): LocalRuntimeInstaller.InstalledRuntime {
         val rootfs = File(runtimeDir, "environment/rootfs").apply { mkdirs() }
         return LocalRuntimeInstaller.InstalledRuntime(
-            metadata = LocalRuntimeMetadata(version = "2.5.0", installedAt = 123L),
+            metadata = LocalRuntimeMetadata(version = openCodeVersion, installedAt = 123L),
             commandSuite =
                 EmbeddedCommandSuite.Paths(
                     home = rootfs,
@@ -2025,7 +2226,7 @@ class LocalOpenCodeBackendTest {
         val rootfs = File(runtimeDir, "environment/rootfs").apply { mkdirs() }
         val installed =
             LocalRuntimeInstaller.InstalledRuntime(
-                metadata = LocalRuntimeMetadata(version = "2.5.0", installedAt = 123L),
+                metadata = LocalRuntimeMetadata(version = OPENCODE_ONE, installedAt = 123L),
                 commandSuite =
                     EmbeddedCommandSuite.Paths(
                         home = rootfs,
@@ -2215,6 +2416,11 @@ class LocalOpenCodeBackendTest {
         const val REQUEST_TIMEOUT_SECONDS = 5L
         const val NO_DIFF_TIMEOUT_MILLIS = 200L
         const val ANTHROPIC = "anthropic"
+        const val ZAI = "zai-coding-plan"
+        const val OPENCODE_ONE = "1.19.6"
+        const val OPENCODE_TWO = "2.5.1"
+        const val MODELS_TWO = "models --standalone"
+        const val NO_SERVER_ON_ONE = "1.x reads auth.json itself"
         const val OPENAI = "openai"
     }
 }

@@ -109,7 +109,7 @@ class LocalOpenCodeBackend(
         providerId: String,
         apiKey: String,
         metadata: Map<String, String>,
-    ): Boolean = acpRuntime.setProviderApiKey(providerId, apiKey)
+    ): Boolean = acpRuntime.setProviderApiKey(providerId, apiKey, metadata)
 
     override suspend fun removeProviderAuth(providerId: String): Boolean = acpRuntime.removeProviderAuth(providerId)
 

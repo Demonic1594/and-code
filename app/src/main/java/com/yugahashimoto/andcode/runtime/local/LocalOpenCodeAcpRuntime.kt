@@ -1035,12 +1035,13 @@ class LocalOpenCodeAcpRuntime(
             val rootfs = installedRuntimeProvider()?.rootfs
             val connectedFromAuth = readConnectedProviderIds(rootfs)
             val customDefs = customProviders?.definitions().orEmpty()
+            val openCodeTwo = isOpenCodeTwo()
 
             // Prefer official CLI `opencode models --verbose` for rich model metadata (context limits,
             // names, providers). Fall back to the last good CLI listing, then to ACP configOptions.
             // A brand-new chat has no ACP session yet, so the CLI is the only source there.
             val cliResult =
-                runCatching { commandRunner("/usr/local/bin/opencode models --verbose", MODELS_CLI_TIMEOUT_SECONDS, null) }
+                runCatching { commandRunner(modelsCommand(openCodeTwo), MODELS_CLI_TIMEOUT_SECONDS, null) }
                     .getOrNull()
             val parsedCli =
                 if (cliResult != null && cliResult.exitCode == 0) {
@@ -1088,6 +1089,9 @@ class LocalOpenCodeAcpRuntime(
             val connected =
                 buildSet {
                     addAll(connectedFromAuth)
+                    // OpenCode 2.x lists only the models it can use, so every provider it names is
+                    // connected, including ones connected by OAuth, which 2.x keeps out of auth.json.
+                    if (openCodeTwo) addAll(fromCli.keys)
                     if ("opencode" in mergedProviders) add("opencode")
                     customDefs.forEach { def -> if (providerCredentials?.hasCredential(def.id) == true) add(def.id) }
                 }.toList()
@@ -1124,8 +1128,10 @@ class LocalOpenCodeAcpRuntime(
                 runCatching {
                     ephemeralHttp.withClient { api ->
                         val catalog = api.providers()
+                        // Read before keys are handed over: on 2.x it also tells the client each key's form.
                         val methods = runCatching { api.providerAuthMethods() }.getOrNull()
-                        catalog to methods
+                        val carried = if (isOpenCodeTwo()) carryKeysOver(api, catalog.connected.toSet()) else 0
+                        (if (carried > 0) api.providers() else catalog) to methods
                     }
                 }.getOrNull()
             fetched?.second?.takeIf { it.isNotEmpty() }?.let { methods -> directoryAuthMethods = nowMillis() to methods }
@@ -1203,6 +1209,7 @@ class LocalOpenCodeAcpRuntime(
     suspend fun setProviderApiKey(
         providerId: String,
         apiKey: String,
+        metadata: Map<String, String> = emptyMap(),
     ): Boolean =
         withContext(Dispatchers.IO) {
             val rootfs = installedRuntimeProvider()?.rootfs ?: return@withContext false
@@ -1212,8 +1219,19 @@ class LocalOpenCodeAcpRuntime(
             } else {
                 writeAuthEntry(rootfs, providerId, apiKey)
             }
+            // OpenCode 2.x reads auth.json only once, when it first starts, and keeps keys in its own
+            // database after that, so the key has to reach it through its server.
+            val saved =
+                !isOpenCodeTwo() ||
+                    runCatching {
+                        ephemeralHttp.withClient { api ->
+                            // Fills the client's list of key methods, which carries the key's form.
+                            runCatching { api.providerAuthMethods() }
+                            api.setProviderApiKey(providerId, apiKey, metadata)
+                        }
+                    }.getOrDefault(false)
             stopIfIdle()
-            true
+            saved
         }
 
     suspend fun removeProviderAuth(providerId: String): Boolean =
@@ -1221,8 +1239,11 @@ class LocalOpenCodeAcpRuntime(
             val rootfs = installedRuntimeProvider()?.rootfs ?: return@withContext false
             providerCredentials?.clearCredential(providerId)
             removeAuthEntry(rootfs, providerId)
+            val removed =
+                !isOpenCodeTwo() ||
+                    runCatching { ephemeralHttp.withClient { api -> api.removeProviderAuth(providerId) } }.getOrDefault(false)
             stopIfIdle()
-            true
+            removed
         }
 
     suspend fun config(): JsonElement =
@@ -1435,6 +1456,38 @@ class LocalOpenCodeAcpRuntime(
             title = customTitle?.takeIf(String::isNotBlank) ?: info.title.orEmpty(),
             time = OpenCodeTime(created = updatedMillis, updated = updatedMillis, archived = archivedAt),
         )
+    }
+
+    /** Whether the installed OpenCode is a 2.x release, whose CLI, server and key storage differ from 1.x. */
+    private fun isOpenCodeTwo(): Boolean = isOpenCodeTwoOrLater(installedRuntimeProvider()?.metadata?.version)
+
+    /**
+     * Hands OpenCode 2.x the API keys the app holds for providers [connected] leaves out. 2.x copied
+     * auth.json into its database once, on first start, so a key saved after that (or before an
+     * update to 2.x that found nothing to copy) never reached it. Returns how many were handed over.
+     */
+    private suspend fun carryKeysOver(
+        api: OpenCodeApi,
+        connected: Set<String>,
+    ): Int {
+        val rootfs = installedRuntimeProvider()?.rootfs
+        val keys = readAuthApiKeys(rootfs) + providerCredentials?.credentials().orEmpty()
+        return keys
+            .filter { (providerId, key) -> providerId !in connected && key.isNotBlank() }
+            .count { (providerId, key) -> runCatching { api.setProviderApiKey(providerId, key) }.getOrDefault(false) }
+    }
+
+    /** The API keys auth.json holds, by provider. OAuth entries are left out. */
+    private fun readAuthApiKeys(rootfs: File?): Map<String, String> {
+        if (rootfs == null) return emptyMap()
+        val authFile = File(rootfs, OPENCODE_AUTH_PATH)
+        if (!authFile.isFile) return emptyMap()
+        val obj = runCatching { json.parseToJsonElement(authFile.readText()).jsonObject }.getOrNull() ?: return emptyMap()
+        return obj.mapNotNull { (providerId, entry) ->
+            val fields = entry as? JsonObject ?: return@mapNotNull null
+            if ((fields[KEY_TYPE] as? JsonPrimitive)?.contentOrNull != "api") return@mapNotNull null
+            (fields["key"] as? JsonPrimitive)?.contentOrNull?.let { key -> providerId to key }
+        }.toMap()
     }
 
     private fun readConnectedProviderIds(rootfs: File?): Set<String> {
@@ -1787,6 +1840,15 @@ class LocalOpenCodeAcpRuntime(
         private const val KEY_MODEL = "model"
         private const val MODELS_CLI_TIMEOUT_SECONDS = 45L
 
+        /**
+         * `opencode models` as each major release takes it. 1.x prints each model's JSON with
+         * `--verbose`. 2.x has no `--verbose` and prints only `provider/model` lines, which
+         * [parseModelsVerboseOutput] reads too, and without `--standalone` it would start a
+         * background service that outlives the call.
+         */
+        internal fun modelsCommand(openCodeTwo: Boolean): String =
+            if (openCodeTwo) "/usr/local/bin/opencode models --standalone" else "/usr/local/bin/opencode models --verbose"
+
         /** How long auth methods read alongside the provider directory are reused. */
         private const val DIRECTORY_AUTH_METHODS_FRESH_MS = 60_000L
 
@@ -2050,7 +2112,12 @@ class LocalOpenCodeAcpRuntime(
             return result
         }
 
-        private fun isModelHeaderLine(line: String): Boolean = line.contains('/') && !line.startsWith("{") && !line.startsWith("}")
+        /**
+         * A `provider/model` line. Model ids hold no spaces, so a log or warning line the CLI prints
+         * beside them, which may hold a path or URL, is not taken for one.
+         */
+        private fun isModelHeaderLine(line: String): Boolean =
+            line.contains('/') && !line.startsWith("{") && !line.startsWith("}") && line.none(Char::isWhitespace)
 
         private fun readJsonBlock(
             lines: List<String>,
