@@ -1,6 +1,6 @@
 # A short agent context, with the details on demand (2026-12-11)
 
-Status: steps 1 to 3 **done**; step 4 waits for the open PRs to be taken over.
+Status: steps 1 to 4 **done** (#172 to #182 merged; the context is 4,496 of the 4,500 budget); the device check is left.
 
 `and-code-agent-context.md` goes into every turn of every agent: AndCode writes it to OpenCode's
 instructions file, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md`
