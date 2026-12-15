@@ -1,0 +1,190 @@
+package com.yugahashimoto.andcode.runtime.local
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * files_impact on the changes against HEAD: what calls a changed or removed definition, which changes
+ * touch only docstrings, comments or blank lines, and how the walk stops on a very popular function.
+ * Run against the project of [FilesGraphProject]; skipped where python3 or git is missing.
+ */
+class FilesImpactScriptTest : FilesGraphProject() {
+    @Test
+    fun `change impact lists what calls a removed or changed definition and the tests to run`() {
+        assumeTrue("needs git", starts("git", "--version"))
+        git("init", "-q")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "base")
+        write(
+            "app/src/main/kotlin/demo/Screen.kt",
+            "package demo",
+            "",
+            "class Screen {",
+            "    private val greeter: Greeter = Greeter(\"x\")",
+            "",
+            "    fun refresh() {",
+            "        render()",
+            "    }",
+            "}",
+        )
+        write("tools/new.py", "def fresh():", "    return 1")
+
+        val change = tool("files_impact", "{}")
+        // The old name, no longer listed, still answers.
+        val timing = Regex("""\(\d+\.\d s\)""")
+        assertEquals(change.replace(timing, ""), tool("files_change_impact", "{}").replace(timing, ""))
+        assertTrue(change, change.contains("Will break"))
+        assertTrue(change, change.contains("app/src/main/kotlin/demo/Screen.kt: changed Screen.refresh; removed Screen.render"))
+        assertTrue(
+            change,
+            change.contains(
+                "Will break (uses a removed definition):\n" +
+                    "  app/src/main/kotlin/demo/Screen.kt:7 Screen.refresh still uses removed Screen.render",
+            ),
+        )
+        assertTrue(change, change.contains("Tests to run: app/src/test/kotlin/demo/ScreenTest.kt"))
+        assertTrue(change, change.contains("tools/new.py"))
+    }
+
+    @Test
+    fun `a change only to docstrings, comments or blank lines traces no callers`() {
+        assumeTrue("needs git", starts("git", "--version"))
+        write("tools/run.sh", "run_it() {", "  if [ \$# -gt 0 ]; then echo hi; fi", "}", "", "main() {", "  run_it \"\$@\"", "}")
+        write("tools/limits.py", "LIMIT = 10")
+        val url = "fun url(secure: Boolean, host: String) = \"\${if (secure) \"https://\" else \"http://\"}\$host\""
+        write("app/src/main/kotlin/demo/Url.kt", "package demo", "", url)
+        commitAll()
+        write(
+            "tools/report.py",
+            "import json",
+            "",
+            "",
+            "class Report:",
+            "    def render(self, rows):",
+            "        \"\"\"Turns rows into JSON text.\"\"\"",
+            "",
+            "        # One line per call.",
+            "        return json.dumps(rows)",
+            "",
+            "",
+            "def build_report(rows):",
+            "    return Report().render(rows)",
+        )
+        val greeter = File(project, "app/src/main/kotlin/demo/Greeter.kt")
+        val comment = "/* loud() named in a comment\n       is still not a call */"
+        greeter.writeText(greeter.readText().replace("// loud() in a comment is not a call", comment))
+
+        val quiet = tool("files_impact", "{}")
+        assertTrue(quiet, quiet.contains("tools/report.py: only docstrings, comments or blank lines in Report.render"))
+        assertTrue(quiet, quiet.contains("app/src/main/kotlin/demo/Greeter.kt: only docstrings, comments or blank lines in Greeter.loud"))
+        assertTrue(quiet, quiet.contains("No callers affected: the changes touch only docstrings, comments or blank lines."))
+        assertFalse(quiet, quiet.contains("Depth 1"))
+
+        // A change outside every definition is not called comment-only.
+        File(project, "tools/limits.py").writeText("LIMIT = 99\n")
+        val mixed = tool("files_impact", "{}")
+        assertTrue(mixed, mixed.contains("No callers traced: the changes in definitions touch only docstrings, comments or blank lines,"))
+        assertFalse(mixed, mixed.contains("No callers affected"))
+
+        // A string is code: changing one is traced.
+        greeter.writeText(greeter.readText().replace("\"shout() in a string\"", "\"shout() in a string!\""))
+        val string = tool("files_impact", "{}")
+        assertTrue(string, string.contains("app/src/main/kotlin/demo/Greeter.kt: changed Greeter.loud"))
+        assertTrue(string, string.contains("Depth 1, direct callers"))
+
+        // In shell, `#` after `$` is code, and in Kotlin `//` inside a string in a template is too: both are traced.
+        val script = File(project, "tools/run.sh")
+        script.writeText(script.readText().replace("-gt 0", "-gt 1"))
+        val urlFile = File(project, "app/src/main/kotlin/demo/Url.kt")
+        urlFile.writeText(urlFile.readText().replace("\$host\"", "\$host/api\""))
+        val loud = tool("files_impact", "{}")
+        assertTrue(loud, loud.contains("app/src/main/kotlin/demo/Greeter.kt: changed Greeter.loud"))
+        assertTrue(loud, loud.contains("tools/run.sh: changed run_it"))
+        assertTrue(loud, loud.contains("app/src/main/kotlin/demo/Url.kt: changed url"))
+        assertTrue(loud, loud.contains("Depth 1, direct callers"))
+    }
+
+    @Test
+    fun `code between two same-named definitions is traced even when the same hunk changes a comment in one`() {
+        assumeTrue("needs git", starts("git", "--version"))
+        val shape = listOf("class C:", "    @property", "    def x(self):", "        return self._x  # c", "    y = 1", "")
+        val setter = listOf("    @x.setter", "    def x(self, value):", "        self._x = value")
+        write("lib/shape.py", *(shape + setter).toTypedArray())
+        commitAll()
+        // One hunk runs from the getter's comment into the class attribute after it: that attribute is code.
+        val changed = shape.map { it.replace("# c", "# c2").replace("y = 1", "y = 2") }
+        write("lib/shape.py", *(changed + setter).toTypedArray())
+
+        val reply = tool("files_impact", "{}")
+        assertTrue(reply, reply.contains("lib/shape.py: changed C.x"))
+        assertFalse(reply, reply.contains("only docstrings, comments or blank lines"))
+        assertFalse(reply, reply.contains("No callers affected"))
+    }
+
+    @Test
+    fun `a changed Python file holding an if-elif chain too deep to compare is still traced`() {
+        assumeTrue("needs git", starts("git", "--version"))
+        val branches = (1..400).flatMap { listOf("    ${if (it == 1) "if" else "elif"} x == $it:", "        return $it") }
+        val dispatch = listOf("def dispatch(x):") + branches + listOf("", "")
+        write("lib/core.py", *(dispatch + listOf("def f():", "    return \"one\"")).toTypedArray())
+        commitAll()
+        write("lib/core.py", *(dispatch + listOf("def f():", "    return \"two\"")).toTypedArray())
+
+        val reply = tool("files_impact", "{}")
+        assertTrue(reply, reply.contains("lib/core.py: changed f"))
+        assertFalse(reply, reply.contains("RecursionError"))
+    }
+
+    @Test
+    fun `impact on a very popular function stops at the time budget or the caller limit and says so`() {
+        assumeTrue("needs git", starts("git", "--version"))
+        writePopular()
+        commitAll()
+        val graph = "m.MODULES['andcode_files_graph']"
+
+        // First, while no file that calls it has been read (and cached) yet.
+        write("lib/core.py", "def popular():", "    return 2")
+        val timed = tool("files_impact", "{}", setup = listOf("$graph.IMPACT_BUDGET_S = 0"))
+        assertTrue(timed, timed.contains("lib/core.py: changed popular"))
+        assertTrue(timed, timed.contains("Stopped early at depth 1 of 2: the 0 s time budget ran out;"))
+        assertTrue(timed, timed.contains("30 file(s) that use the name were not read"))
+        assertTrue(timed, timed.contains("The list is incomplete. Files read so far are cached, so calling again gets further."))
+        assertTrue(timed, timed.contains("To narrow it, pass depth: 1, symbol (with file) to trace one definition,"))
+
+        val full = tool("files_impact", """{"symbol": "popular"}""")
+        assertTrue(full, full.contains("31 caller(s) in 31 file(s)"))
+        assertTrue(full, full.contains("Depth 2, indirect"))
+        assertFalse(full, full.contains("Stopped"))
+
+        val capped = tool("files_impact", """{"symbol": "popular"}""", setup = listOf("$graph.MAX_CALLERS = 10"))
+        assertTrue(capped, capped.contains("30 caller(s) in 30 file(s)"))
+        assertTrue(capped, capped.contains("Stopped after depth 1 of 2: 30 callers passed the limit of 10,"))
+        assertTrue(capped, capped.contains("so deeper callers were not traced"))
+        assertTrue(capped, capped.contains("To narrow it, pass depth: 1, file and line to pick one definition,"))
+        assertFalse(capped, capped.contains("Depth 2"))
+
+        // Far more callers at one depth than the limit: matching stops inside that depth too.
+        val fewer = listOf("$graph.MAX_CALLERS = 2", "$graph.CALLERS_IN_LEVEL_FACTOR = 5")
+        val crowded = tool("files_impact", """{"symbol": "popular"}""", setup = fewer)
+        assertTrue(crowded, crowded.contains("10 caller(s) in 10 file(s)"))
+        assertTrue(crowded, crowded.contains("Stopped at depth 1 of 2: more than 10 callers were found there,"))
+        assertTrue(crowded, crowded.contains("so the rest of that depth and deeper callers were not traced"))
+        assertTrue(crowded, crowded.contains("The list is incomplete."))
+        assertFalse(crowded, crowded.contains("Depth 2"))
+    }
+
+    /** lib.core.popular, called from 30 files, one of whose callers is called in turn. */
+    private fun writePopular() {
+        write("lib/__init__.py")
+        write("lib/core.py", "def popular():", "    return 1")
+        write("app/__init__.py")
+        for (i in 0 until 30) {
+            write("app/use_$i.py", "from lib.core import popular", "", "", "def use_$i():", "    return popular()")
+        }
+        write("app/top.py", "from app.use_0 import use_0", "", "", "def top():", "    return use_0()")
+    }
+}
