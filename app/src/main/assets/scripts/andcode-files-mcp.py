@@ -78,10 +78,17 @@ follows tgrep's own agent runtime (scripts/agent/runtime.py in microsoft/tgrep).
 
 Speaks MCP over stdio (newline-delimited JSON-RPC) with no third-party deps so
 it runs on the bare runtime rootfs python3 (3.11 or newer).
+
+Tool calls run on a few worker threads (DEFAULT_WORKERS, or ANDCODE_FILES_WORKERS), so read-only calls
+an agent sends together answer side by side instead of one after another: most of their time is spent
+waiting on ripgrep, git, ctags or a language server, which run without Python's lock. A call to a tool
+that is not marked read-only (an edit, a rename, the test runner) waits for the calls before it, and the
+calls after it wait for it. Requests are taken in the order they arrive, and each reply is written whole.
 """
 
 import ast
 import atexit
+import collections
 import fcntl
 import fnmatch
 import functools
@@ -1003,6 +1010,7 @@ _UNSYNCABLE = {}
 # Where the last content search looked: "index", "ripgrep", "tgrep" (reading files) or "" (plain Python).
 _LAST_SEARCH = ""
 _TGREP_CHILDREN = []
+_TGREP_START_LOCK = threading.Lock()
 # At most this many index servers per files server; an agent rarely works in more projects at once.
 TGREP_MAX_SERVERS = 2
 _NEVER_INDEXED = {Path("/"), Path.home()}
@@ -1074,15 +1082,30 @@ def _tgrep_status(index):
         return None
 
 
-def _die_with_parent():
-    # Runs in the child before exec: ask the kernel to stop the index server if this process dies without
-    # cleaning up, so it never outlives the agent (PR_SET_PDEATHSIG = 1).
+def _load_libc():
+    """The C library, for prctl; None where ctypes cannot load it."""
     try:
         import ctypes
 
-        ctypes.CDLL(None).prctl(1, signal.SIGTERM)
-    except Exception:  # noqa: BLE001 - best effort; the atexit hook still stops it
-        pass
+        return ctypes.CDLL(None)
+    except Exception:  # noqa: BLE001 - no prctl here; the atexit hook still stops the index servers
+        return None
+
+
+# Looked up here, before any worker thread starts: a child forked while another thread holds the loader's
+# lock would hang if it had to import, dlopen or look a symbol up before exec.
+_PRCTL = getattr(_load_libc(), "prctl", None)
+
+
+def _die_with_parent():
+    # Runs in the child before exec: ask the kernel to stop the index server if the thread that started it
+    # dies without cleaning up, so it never outlives the agent (PR_SET_PDEATHSIG = 1). Worker threads live
+    # as long as the server, so that is when this process exits. Only a plain call here.
+    if _PRCTL is not None:
+        try:
+            _PRCTL(1, signal.SIGTERM)
+        except Exception:  # noqa: BLE001, S110 - best effort; the atexit hook still stops it
+            pass
 
 
 def _tgrep_start(binary, top, state, index, flags):
@@ -1143,12 +1166,13 @@ def _tgrep_ready(root):
     index = state / "index"
     status = _tgrep_status(index)
     if status is None:
-        if sum(child.poll() is None for child in _TGREP_CHILDREN) >= TGREP_MAX_SERVERS:
-            return None
-        try:
-            _tgrep_start(binary, top, state, index, flags)
-        except OSError:
-            pass
+        with _TGREP_START_LOCK:  # calls run on several threads: count and start as one step
+            if sum(child.poll() is None for child in _TGREP_CHILDREN) >= TGREP_MAX_SERVERS:
+                return None
+            try:
+                _tgrep_start(binary, top, state, index, flags)
+            except OSError:
+                pass
         return None
     if status.get("indexing") or status.get("index_build_error") or status.get("publication_recovery_required"):
         return None
@@ -1194,7 +1218,7 @@ def _index_caught_up(index, top, status):
     if until is not None:
         if time.monotonic() < until:
             return False
-        del _UNSYNCABLE[key]
+        _UNSYNCABLE.pop(key, None)  # pop: another worker thread may have dropped it already
     if not status.get("watcher_active") or status.get("watch_mode_active") != "native":
         return False
     token = "andcode-sync-" + secrets.token_hex(12)
@@ -2672,9 +2696,35 @@ def _load_tool_modules():
 _load_tool_modules()
 
 
+# Replies come from several threads; each is written whole under this lock.
+_OUT_LOCK = threading.Lock()
+
+
+def _stdout_fd():
+    """stdout's file descriptor, or None when stdout is not a file (a test's StringIO)."""
+    try:
+        return sys.stdout.fileno()
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
 def respond(obj):
-    sys.stdout.write(json.dumps(obj) + "\n")
-    sys.stdout.flush()
+    line = json.dumps(obj) + "\n"
+    with _OUT_LOCK:
+        try:
+            fd = _stdout_fd()
+            if fd is None:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                return
+            # Written to the descriptor, not through sys.stdout's buffer: a worker blocked here on a client
+            # that stopped reading must not hold the buffer's lock, which exit needs to flush stdout, or
+            # SIGTERM could never stop the server.
+            data = memoryview(line.encode("utf-8"))
+            while data:
+                data = data[os.write(fd, data) :]
+        except (OSError, ValueError):
+            pass  # the client has gone; main() ends when stdin closes
 
 
 def handle(msg):
@@ -2700,7 +2750,7 @@ def handle(msg):
     if method == "tools/call":
         params = msg.get("params") or {}
         name = params.get("name")
-        handler = HANDLERS.get(name)
+        handler = HANDLERS.get(name) if isinstance(name, str) else None
         if handler is None:
             return _tool_reply(mid, f"unknown tool: {name}", True)
         try:
@@ -2719,9 +2769,145 @@ def _tool_reply(mid, text, is_error):
     return {"jsonrpc": "2.0", "id": mid, "result": result}
 
 
+WORKERS_ENV = "ANDCODE_FILES_WORKERS"
+# Three threads: a batch of read-only calls overlaps, while a phone running several chats, each with its
+# own files server, is not handed a dozen ripgrep and git processes per chat at once.
+DEFAULT_WORKERS = 3
+MAX_WORKERS = 8
+# Hidden aliases, answered with the annotations of the listed tool they stand for.
+_ALIASES = {"files_outline": "files_project_map", "files_change_impact": "files_impact"}
+
+
+def _worker_count():
+    """How many threads run tool calls: ANDCODE_FILES_WORKERS, kept between 1 and MAX_WORKERS."""
+    try:
+        return max(1, min(MAX_WORKERS, int(os.environ.get(WORKERS_ENV, DEFAULT_WORKERS))))
+    except ValueError:
+        return DEFAULT_WORKERS
+
+
+def _shared_tools():
+    """Tools marked read-only, which may run beside each other. Every other tool runs alone. A tool marked
+    read-only must keep any module-level cache it changes safe for threads."""
+    shared = {tool["name"] for tool in TOOLS if (tool.get("annotations") or {}).get("readOnlyHint") is True}
+    return shared | {alias for alias, listed in _ALIASES.items() if listed in shared}
+
+
+def _id_key(mid):
+    """A request id as a dict key: 1 and "1" are different ids."""
+    try:
+        return json.dumps(mid, sort_keys=True)
+    except (TypeError, ValueError):
+        return repr(mid)
+
+
+class _Calls:
+    """
+    Runs tools/call requests on up to [workers] threads, in the order they arrived: a call to a shared
+    (read-only) tool starts once no exclusive call is running; an exclusive call starts once nothing else
+    is. A call never overtakes one sent before it, so a read sent after an edit sees the edit, and an
+    edit never starts while a read sent before it is still going.
+
+    The pattern is a reader-writer gate in front of a small thread pool, as language servers like
+    rust-analyzer run read requests on a pool and changes on their own; MCP's Python SDK starts a task
+    for every request. Threads are started only as calls need them and then live as long as the server:
+    a language server or index server a call starts dies with the thread that started it (see
+    _die_with_parent), so a worker thread must never exit early.
+    """
+
+    def __init__(self, workers, shared):
+        self.workers = workers
+        self.shared = shared
+        self.cond = threading.Condition()
+        self.queue: collections.deque = collections.deque()  # (id key, message, is shared)
+        self.readers = 0
+        self.writing = False
+        self.threads = 0
+        self.idle = 0
+        self.running: collections.Counter = collections.Counter()  # id key -> calls running with it
+        self.cancelled: set = set()
+
+    def submit(self, msg):
+        """Queues a tools/call request, starting a thread when more calls wait than threads are idle."""
+        name = (msg.get("params") or {}).get("name")
+        with self.cond:
+            self.queue.append((_id_key(msg.get("id")), msg, isinstance(name, str) and name in self.shared))
+            # Count calls, not threads: an idle thread may not have woken yet when more calls arrive.
+            if len(self.queue) > self.idle and self.threads < self.workers:
+                self.threads += 1
+                threading.Thread(target=self._work, name=f"files-call-{self.threads}", daemon=True).start()
+            self.cond.notify_all()
+
+    def cancel(self, request_id):
+        """notifications/cancelled: a call still waiting is dropped; a running one finishes unanswered, as
+        MCP asks. Tools have no way to stop part way, and each keeps to its own time limit."""
+        key = _id_key(request_id)
+        with self.cond:
+            for item in self.queue:
+                if item[0] == key:
+                    self.queue.remove(item)
+                    self.cond.notify_all()
+                    return
+            if key in self.running:
+                self.cancelled.add(key)
+
+    def _startable(self):
+        """Whether the call at the head of the queue may start now. Called with the condition held."""
+        if not self.queue or self.writing:
+            return False
+        return self.queue[0][2] or self.readers == 0
+
+    def _work(self):
+        """One worker thread: takes calls in order as the gate lets them start, runs and answers each."""
+        while True:
+            with self.cond:
+                self.idle += 1
+                while not self._startable():
+                    self.cond.wait()
+                self.idle -= 1
+                key, msg, shared = self.queue.popleft()
+                if shared:
+                    self.readers += 1
+                else:
+                    self.writing = True
+                self.running[key] += 1
+                # Another shared call may be able to start beside this one.
+                self.cond.notify_all()
+            try:
+                reply = handle(msg)
+                with self.cond:
+                    dropped = key in self.cancelled
+                if reply is not None and not dropped:
+                    respond(reply)
+            except BaseException as exc:  # noqa: BLE001 - keeps the id answered and this thread alive (see above)
+                with self.cond:
+                    dropped = key in self.cancelled
+                if not dropped:
+                    respond(_tool_reply(msg.get("id"), f"{type(exc).__name__}: {exc}", True))
+            finally:
+                with self.cond:
+                    if shared:
+                        self.readers -= 1
+                    else:
+                        self.writing = False
+                    self.running[key] -= 1
+                    if not self.running[key]:
+                        del self.running[key]
+                        self.cancelled.discard(key)
+                    self.cond.notify_all()
+
+    def drain(self):
+        """Waits until every call received has been answered (stdin closed: the replies still go out)."""
+        with self.cond:
+            while self.queue or self.running:
+                self.cond.wait()
+
+
 def main():
-    # Stop the index servers this process started when the agent stops it (atexit runs on SystemExit).
+    # Stop the index servers this process started when the agent stops it (atexit runs on SystemExit;
+    # the worker threads are daemons, so they do not hold the exit up).
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    calls = _Calls(_worker_count(), _shared_tools())
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -2744,9 +2930,16 @@ def main():
             if msg.get("id") is not None:
                 respond({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32602, "message": "invalid params: params and arguments must be JSON objects"}})
             continue
+        if msg.get("method") == "notifications/cancelled" and msg.get("id") is None:
+            calls.cancel(params.get("requestId"))
+            continue
+        if msg.get("method") == "tools/call" and msg.get("id") is not None:
+            calls.submit(msg)
+            continue
         reply = handle(msg)
         if reply is not None:
             respond(reply)
+    calls.drain()
 
 
 def _load_profile_tools():
