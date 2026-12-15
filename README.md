@@ -1,53 +1,241 @@
-# AndCode
-
-<p align="center">
-  <a href="https://github.com/Demonic1594/and-code/actions/workflows/android.yml"><img src="https://github.com/Demonic1594/and-code/actions/workflows/android.yml/badge.svg" alt="CI" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Demonic1594/and-code" alt="License: MIT" /></a>
-  <a href="https://github.com/yuga-hashimoto/and-code"><img src="https://img.shields.io/badge/fork%20of-yuga--hashimoto%2Fand--code-blue" alt="Fork of yuga-hashimoto/and-code" /></a>
-  <a href="https://github.com/Demonic1594/and-code/releases/latest"><img src="https://img.shields.io/github/v/release/Demonic1594/and-code?label=AndCode%20LH" alt="Fork release" /></a>
-  <a href="https://snyk.io/test/github/Demonic1594/and-code"><img src="https://snyk.io/test/github/Demonic1594/and-code/badge.svg" alt="Known Vulnerabilities" /></a>
-</p>
-
-**Run Claude Code, OpenAI Codex, OpenCode, and Google Antigravity locally on Android through a native GUI — no terminal or PC required.**
-
-AndCode brings official AI coding agents to your phone in a touch-first Kotlin/Jetpack Compose app. Run agents directly on-device via an auto-configured PRoot Linux runtime, or connect remotely to an OpenCode server on your PC/Mac/Linux with mid-conversation handoff.
-
-[Fork releases](https://github.com/Demonic1594/and-code/releases/latest) · [Fork features](docs/FEATURES.md) · [Fork notes](docs/FORK.md)
-
-[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md) (the translations other than Japanese are upstream's and do not cover this fork's additions)
-
-## About this fork
-
-This repository is a fork of [yuga-hashimoto/and-code](https://github.com/yuga-hashimoto/and-code). It tracks upstream `main` and adds a deliberate set of features on top (everything below the upstream list is documented in [docs/FEATURES.md](docs/FEATURES.md)):
-
-- **Browser with DevTools** — a redesigned in-app browser for the pages your agent serves, with Console, Network, Elements, Storage, Sources and Performance panels, desktop site, find in page and zoom
-- **Code editor** — syntax colours for about 30 file types, a key bar, inline find & replace (regex, whole word), go to line, and a status bar
-- **Git panel** — stage, commit, amend, branches, stashes, history and diffs from a full source-control screen
-- **Storage manager** — see what uses space, clean caches and install leftovers safely, and browse folders by size
-- **Usage page** — tokens and cost across every chat, by day, model and agent
-- **Changes review, Inbox and Rewind** — review what an answer changed with line comments, handle approvals and finished chats in one list, and rewind a chat to any of your messages, files included
-- **Artifacts** — preview the pages, drawings, documents and pictures the agent made, with a desktop layout and zoom
-- **Approvals you can tune** — the risk of each call on its card for every agent that asks, and for Claude Code always-allow rules per project or for a whole MCP server, blocked commands, allowing reading, web or editing by kind, and a history of what was allowed or refused
-- **Claude Code controls** — checks it runs after each edit or before it ends a turn, a switch keeping its Write, Edit and NotebookEdit tools inside the project (shell commands, MCP tools and hooks can still write elsewhere), Ultracode, and a view of what fills its context window
-- **Servers that stay up** — dev servers the agent starts keep running after the turn, with a Processes screen; servers started in the terminal can be shared by link
-- **A new look** — one design language across the app, Material You colours, JetBrains Mono for code, haptics, and a Run settings sheet
-- **Privacy and automation** — an app lock behind the phone's fingerprint, face or screen lock, and schedules that Tasker or other apps can run
-- **Chat quality of life** — search inside messages, find in chat, pinned and renamed chats, `@` file mentions, prompts held while a reply runs (with Send behavior set to Queue), saved prompts with arguments, restore files to any message, a real delete and an Archive, full Markdown in answers and your own messages (nested lists, task boxes, tables, footnotes), share as Markdown, paste images, and live-run notifications you can reply from
-
-The fork's build installs as **AndCode** with its own package ID (`com.amatsuhara.andcode`) beside an upstream install, with its own data and local runtime port, so the two never collide. Download it from this repository's [Releases](https://github.com/Demonic1594/and-code/releases/latest), build it yourself (see [Building from Source](#building-from-source)), or get one for a pull request with the `build-apk` label or the **PR APK Build** workflow. Features merged since the latest release arrive with the next one. [docs/FORK.md](docs/FORK.md) explains the builds and how releases are made.
-
-> Independent, local-first MIT client — bring your own account or API key. Not affiliated with OpenCode, Anthropic, Google, or OpenAI. No AndCode backend relays your prompts or tokens. See [Legal & Third-Party Software](#legal--third-party-software).
-
 <div align="center">
 
-### Screenshots
+<img src="fastlane/metadata/android/en-US/images/icon.png" width="96" alt="AndCode app icon">
+
+# AndCode
+
+**AI coding agents on your Android phone.**
+
+Run Claude Code, OpenAI Codex, OpenCode and Google Antigravity on the phone itself, through a native,
+touch-first app. No computer and no terminal needed.
+
+<p>
+  <a href="https://github.com/Demonic1594/and-code/releases/latest"><img src="https://img.shields.io/github/v/release/Demonic1594/and-code?label=release" alt="Latest release" /></a>
+  <a href="https://github.com/Demonic1594/and-code/actions/workflows/android.yml"><img src="https://github.com/Demonic1594/and-code/actions/workflows/android.yml/badge.svg" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&amp;logoColor=white" alt="Android 8.0 or later" />
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Demonic1594/and-code" alt="License: MIT" /></a>
+  <a href="https://github.com/yuga-hashimoto/and-code"><img src="https://img.shields.io/badge/fork%20of-yuga--hashimoto%2Fand--code-blue" alt="Fork of yuga-hashimoto/and-code" /></a>
+  <a href="https://snyk.io/test/github/Demonic1594/and-code"><img src="https://snyk.io/test/github/Demonic1594/and-code/badge.svg" alt="Known vulnerabilities" /></a>
+</p>
+
+[**Download**](https://github.com/Demonic1594/and-code/releases/latest) ·
+[Features](#features) ·
+[Getting started](#getting-started) ·
+[Documentation](#documentation) ·
+[Report a problem](https://github.com/Demonic1594/and-code/issues)
+
+[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md)
+
+<sub>The translations other than Japanese come from upstream and do not cover this fork's additions.</sub>
+
+<br>
+
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/fork-chat.jpg" width="170" alt="A chat where the agent fixed a bug, with the changes card under its answer"><br><sub>Chat</sub></td>
+    <td align="center"><img src="screenshots/fork-review.jpg" width="170" alt="Diff review with line-numbered changes to comment on"><br><sub>Review changes</sub></td>
+    <td align="center"><img src="screenshots/fork-devtools-console.jpg" width="170" alt="In-app browser with the DevTools Console showing logs, a warning, an error and a JavaScript prompt"><br><sub>Browser and DevTools</sub></td>
+    <td align="center"><img src="screenshots/fork-git.jpg" width="170" alt="Source control screen with ahead/behind counts, a commit box and staged and unstaged files"><br><sub>Git</sub></td>
+  </tr>
+</table>
+
+</div>
+
+> [!NOTE]
+> AndCode is an independent, local-first MIT client. You use your own account or API key, and no
+> AndCode server relays your prompts, files or tokens. It is not affiliated with Anthropic, OpenAI,
+> Google or OpenCode. See [Legal and third-party software](#legal-and-third-party-software).
+
+## Contents
+
+- [Overview](#overview)
+- [Supported agents](#supported-agents)
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Getting started](#getting-started)
+- [Agent notes](#agent-notes)
+- [How the on-device runtime works](#how-the-on-device-runtime-works)
+- [Security and privacy](#security-and-privacy)
+- [Building from source](#building-from-source)
+- [Documentation](#documentation)
+- [About this fork](#about-this-fork)
+- [Contributing](#contributing)
+- [Legal and third-party software](#legal-and-third-party-software)
+- [License](#license)
+
+## Overview
+
+AndCode turns an Android phone into a complete workstation for AI coding agents. It installs a small
+Linux environment on the device (Alpine Linux run through PRoot, plus Debian for Antigravity),
+downloads the official agent CLIs from their own release channels, and wraps them in a native Kotlin
+and Jetpack Compose interface built for touch: chats, approvals, diffs, files, Git, a browser for the
+pages your agent builds, and a set of tools that help agents work well on a phone.
+
+It can also connect to OpenCode running on your computer, over your local network or Tailscale, and
+move a conversation between the phone and the computer.
+
+| | AndCode | Termux / SSH | Mobile code editors (e.g. Acode) |
+|---|:---:|:---:|:---:|
+| Touch-first agent interface (approvals, diffs, PR badges) | ✓ | — | — |
+| One-tap setup for four official agent CLIs | ✓ | Manual | Manual |
+| Live preview card and an agent-driven browser | ✓ | — | — |
+| Move a conversation between phone and computer | ✓ | — | — |
+| Built-in tools for agents (code navigation, tests, browser, checkpoints) | ✓ | — | — |
+| Scheduled prompts, voice, wake word and a home screen widget | ✓ | Manual | — |
+
+## Supported agents
+
+| Agent | On the phone | On a computer | Sign-in | Status |
+|-------|:------------:|:-------------:|---------|--------|
+| [OpenCode](https://github.com/sst/opencode) | ✓ | ✓ | Your providers and API keys, local models through Ollama or LM Studio | Stable |
+| [Claude Code](https://github.com/anthropics/claude-code) | ✓ | — | Claude account (browser sign-in) | Beta |
+| [OpenAI Codex](https://github.com/openai/codex) | ✓ | — | ChatGPT account or OpenAI API key | Beta |
+| [Google Antigravity](https://github.com/google-antigravity/antigravity-cli) | ✓ | — | Google account (browser sign-in) | Beta |
+
+Every agent is the official, unmodified CLI. OpenCode, Claude Code and Codex share the Alpine
+environment; Antigravity runs in a Debian environment beside it, because its binary needs glibc.
+
+## Features
+
+A short tour of what AndCode does. [docs/FEATURES.md](docs/FEATURES.md) describes each of this fork's
+features in full: where to find it and exactly how it behaves.
+
+### Chat
+
+- **Live, structured replies.** Answers stream in with collapsible reasoning, tool calls and command
+  output. Long chats open on their newest turns and load older ones as you scroll.
+- **Talk to a running turn.** Steer it with a new message (Claude Code, Codex, OpenCode on its newer
+  protocol), hold prompts until it ends with **Send now**, **Edit** and **Remove**, or ask a `/btw`
+  side question that does not interrupt it (Claude Code, Codex).
+- **Act on any reply.** An action row under each answer copies, retries, reads aloud, shares, quotes
+  or shows details; the same actions open from the text selection toolbar. Edit and resend a
+  message, or delete it and everything after it.
+- **Write prompts faster.** `@` to mention a project file, saved prompts as `/commands` with
+  arguments (kept on the phone or as files in the project), a full-screen editor, voice input,
+  pasted or picked images and files, and a GitHub issue link that becomes the task.
+- **Full Markdown.** Answers and your own messages render tables, task lists, footnotes, nested
+  lists and code blocks with a copy button.
+- **Organise and find.** Rename, pin, archive or really delete chats, see them grouped by project,
+  search the messages of every chat, and find text inside one.
+- **Share the whole chat.** Share or copy a chat as Markdown, let the agent read its own transcript,
+  or attach it to a message. You can edit the copy that gets shared without changing the chat.
+- **Run settings in one sheet.** Model and runtime picker with favourites, a thinking level
+  remembered per model, permission mode, fast mode, Ultracode and system prompt presets.
+- **Inbox.** Approvals, running chats and unread replies from every agent in one list, with Allow,
+  Reject, Stop and Reply.
+
+### Review, undo and approvals
+
+- **See what changed.** A changes card under each answer that edited files opens a full diff review;
+  comments you leave on lines go back to the agent as one message.
+- **Undo safely.** One tap undoes the latest reply's file changes. Files can go back to how they were
+  before any of your messages, OpenCode chats can rewind, and agents can save and restore their own
+  checkpoints, all without touching the project's git history.
+- **Approvals you can tune.** Every approval shows the call's risk. For Claude Code: always-allow
+  rules per project or per MCP server, blocked commands, allowing reading, web or editing by kind, a
+  history of decisions, a switch keeping file edits inside the project, and checks it runs after each
+  edit or before it finishes.
+- **Paths outside the workspace.** AndCode's own tools reach paths outside `/workspace` only under
+  allow and deny rules you set.
+- **Know the context.** A breakdown of what fills the context window (Claude Code, Codex), with
+  **Compact now** for Codex, and retries, compaction and model fallback shown in the chat.
+
+### Code and projects
+
+- **Workspaces.** Open folders in the on-device environment or, with all-files access, anywhere on
+  the phone's storage, SD cards and USB drives included.
+- **Code editor.** Syntax colours for about 30 file types, a key bar above the keyboard, find and
+  replace with regular expressions, go to line and a status bar.
+- **Git panel.** Stage, discard, commit (Claude Code can write the message for you), amend, pull,
+  push, branches, stashes, history and diffs.
+- **GitHub account.** Connect it in one tap or with a personal access token; git, pull requests,
+  issue links and the agents' pull request watches then use it.
+- **Terminal.** An interactive shell in the on-device environment; servers started in it appear as
+  chips that open in the browser, and can be shared by link through a Cloudflare quick tunnel.
+- **Worktree per chat.** Start a chat in its own git worktree, so several chats can work on one
+  project at once, on the phone or on a remote OpenCode server.
+- **Tools panel.** Branch and ahead/behind, uncommitted changes, running servers and processes,
+  context use and cost for the open chat, in one side panel.
+- **Servers that stay up.** Dev servers an agent starts keep running after the turn, restart after a
+  crash, and are managed from the **Processes** screen.
+- **Pull request badges.** Pull requests opened in a chat stay above the composer with their state
+  and diff size.
+
+### Browser and previews
+
+- **Guest Browser with DevTools.** Console with a JavaScript prompt, Network with headers, payloads
+  and a waterfall, Elements with tap-to-inspect, Storage, Sources and Performance, plus desktop
+  mode, find in page and zoom.
+- **Inline live preview.** A local dev server can be pinned inside the chat as a live card that
+  reloads as files change.
+- **Artifacts.** Pages, drawings, documents and pictures the agent made open in a full-screen preview,
+  next to the local servers it started.
+- **A browser agents can drive.** Agents open pages in the visible browser or in a hidden one that
+  never takes your screen, then read, click, type, fill forms, inspect requests and elements, and
+  check a page for errors in one call. They hand the page to you when you need to sign in, and
+  password fields are always refused.
+
+### Built-in tools for every agent
+
+Every agent on the phone gets the same eleven built-in MCP servers, each named `and-code-<name>`.
+Claude Code loads the most-used tools from the start and does not ask before the ones that only read.
+
+| Server | What it gives agents |
+|--------|----------------------|
+| `files` | Project map, outlines, find definition and references, fast indexed search, call graph and impact analysis, targeted reads, compact git diff, history and blame, syntax checks and linters, a test runner that returns only failures, multi-file edits, patches, structural rewrites and renames, and a repository profile that carries over between chats. Language servers are an optional extra. |
+| `run` | Long-running processes with readiness checks and logs, a shell per chat that keeps its folder and variables, and an environment check |
+| `browser` | The browser tools described above |
+| `checkpoints` | Save, compare and restore the project's files without touching git |
+| `deps` | A dependency's latest version, known vulnerabilities (OSV) and the README for the version in use |
+| `watch` | Wait for pull request checks, merges, reviews, Actions runs, URLs or files, and carry a draft pull request to green in the background (it never merges) |
+| `chat` | Send you a message mid-turn without ending the turn |
+| `sessions` | List, read and message your other chats (opt-in, with approval per chat) |
+| `schedule` | Create and change scheduled prompts (you are notified) |
+| `settings` | Change AndCode's settings and register MCP servers for every agent |
+| `android` | Android device control (opt-in): UI automation, notifications, and over Wireless Debugging, app install, launch, logs, tests, performance, startup time and debug-app databases |
+
+### Automation and notifications
+
+- **Scheduled prompts.** One-time or recurring (cron) runs, with templates and run history. Tasker
+  and other apps can start a schedule with a token you create.
+- **Act from the notification shade.** A live notification shows the running step with **Stop**;
+  reply to a finished chat, approve a tool call or answer an agent's question without opening the app.
+- **Agent watches and autopilot.** Agents can wait for events in the background and pick the work
+  up again when they happen.
+- **Floating todo card** (opt-in). Keeps the running chat's task list over other apps.
+
+### Phone integration
+
+- **Voice.** Push-to-talk, a wake word, and replies read aloud.
+- **Everywhere on the phone.** Default digital assistant, a home screen widget, a Quick Settings tile
+  and app shortcuts for pinned chats.
+- **Android device control** (opt-in). Agents automate apps through Accessibility, read
+  notifications, and use Wireless Debugging, which has its own pairing screen. On Android 11 and later,
+  the apps an agent opens can run on an invisible display while you keep using yours.
+
+### The app
+
+- **Usage.** Tokens and cost across every chat, by day, model and agent, with list-price estimates
+  for plans that report turns as free.
+- **Storage manager.** What AndCode uses, one-tap cleanup that never touches your projects, and a
+  folder browser sorted by size.
+- **Privacy.** An app lock behind the phone's fingerprint, face or screen lock, and credentials kept
+  in Android Keystore.
+- **Settings in clear sections**, with a diagnostics sheet that sends a report to the developer only
+  when you tap **Send to developer**, and the legal documents, licenses and dependency list
+  available offline.
+- **Look and feel.** Material You colours, JetBrains Mono for code, haptic feedback, and ten
+  languages: English, Japanese, Simplified Chinese, Spanish, French, Brazilian Portuguese, Russian,
+  Arabic, Bengali and Persian.
+
+## Screenshots
 
 <details>
-<summary><strong>View 15 screenshots</strong> (chat, Inbox, review, rewind, artifacts, browser, editor, Git, Usage, storage and more)</summary>
+<summary><strong>View all 15 screenshots</strong></summary>
 <br>
 <table>
   <tr>
-    <td align="center"><img src="screenshots/fork-chat.jpg" width="180" alt="A chat where the agent fixed a bug, with the changes card under its answer"><br><em>Chat &amp; changes card</em></td>
+    <td align="center"><img src="screenshots/fork-chat.jpg" width="180" alt="A chat where the agent fixed a bug, with the changes card under its answer"><br><em>Chat and changes card</em></td>
     <td align="center"><img src="screenshots/fork-drawer.jpg" width="180" alt="Navigation drawer with agents, projects, recent chats, Inbox, Archive, Schedules, Usage and Settings"><br><em>Navigation drawer</em></td>
     <td align="center"><img src="screenshots/fork-inbox.jpg" width="180" alt="Inbox with an approval, running chats and finished chats"><br><em>Inbox</em></td>
   </tr>
@@ -67,246 +255,87 @@ The fork's build installs as **AndCode** with its own package ID (`com.amatsuhar
     <td align="center"><img src="screenshots/fork-storage.jpg" width="180" alt="Storage manager with a cleanup card and a breakdown of what uses space"><br><em>Storage manager</em></td>
   </tr>
   <tr>
-    <td align="center"><img src="screenshots/fork-model-picker.jpg" width="180" alt="Model and runtime picker with searchable favorite models"><br><em>Model &amp; runtime picker</em></td>
+    <td align="center"><img src="screenshots/fork-model-picker.jpg" width="180" alt="Model and runtime picker with searchable favorite models"><br><em>Model and runtime picker</em></td>
     <td align="center"><img src="screenshots/fork-schedules.jpg" width="180" alt="Scheduled prompts with daily and weekly runs"><br><em>Schedules</em></td>
     <td align="center"><img src="screenshots/fork-settings.jpg" width="180" alt="Settings grouped in cards with icon tiles"><br><em>Settings</em></td>
   </tr>
 </table>
+
+<sub>Rendered from the app's own screens with sample data, so they match the current interface. The
+page inside the browser is not drawn in these renders.</sub>
 </details>
 
-<sub>Rendered from the app's own screens with sample data, so they match the current UI. The page inside the browser is not drawn in these renders.</sub>
+## Getting started
 
-</div>
+### Requirements
 
----
+- Android 8.0 (API 26) or later, on a 64-bit ARM (`arm64-v8a`) or `x86_64` device
+- Free storage for the Linux environment and the agents you install. The optional language servers
+  add about 0.8 GB, and Antigravity adds a Debian environment of its own.
+- An internet connection for setup, and an account or API key for the agent you want to use
 
-## Table of Contents
+### Install
 
-- [About this fork](#about-this-fork)
-- [Why AndCode?](#why-andcode)
-- [Supported Agents](#supported-agents)
-- [Features](#features)
-- [Antigravity](#antigravity)
-- [Codex](#codex)
-- [Remote OpenCode](#remote-opencode)
-- [Screens](#screens)
-- [Quick Start](#quick-start)
-- [Security](#security)
-- [On-Device Runtime Details](#on-device-runtime-details)
-- [Handoff (Runtime Switching Mid-Conversation)](#handoff-runtime-switching-mid-conversation)
-- [Connecting to OpenCode Desktop](#connecting-to-opencode-desktop)
-- [Building from Source](#building-from-source)
-- [Documentation](#documentation)
-- [Testing](#testing)
-- [Contributing](#contributing)
-- [Legal & Third-Party Software](#legal--third-party-software)
-- [License](#license)
+1. Download `andcode-<version>.apk` from the [latest release](https://github.com/Demonic1594/and-code/releases/latest).
+   Its `.sha256` file lets you check the download.
+2. Open the APK on the phone and allow installing from that source when Android asks.
 
-## Why AndCode?
+> [!IMPORTANT]
+> Releases from v1.2.50 on are signed with this fork's own key and install as
+> `com.amatsuhara.andcode`. They do not update **AndCode LH** (v1.2.29 and earlier), which is a
+> separate app, and Android refuses to install over a debug build of the same package until that
+> build is uninstalled, which removes its data. See [docs/FORK.md](docs/FORK.md).
 
-| Capability | AndCode | Termux / SSH | Mobile Code Editors (e.g. Acode) |
-|------------|:-------:|:------------:|:--------------------------------:|
-| Touch-first native agent GUI (approvals, diffs, PR badges) | ✓ | — | — |
-| One-tap setup for 4 official CLIs (OpenCode, Claude Code, Codex, Antigravity) | ✓ | Manual | Manual |
-| Inline live preview card with auto-reload & agent-driven browser | ✓ | — | — |
-| Mid-conversation handoff between phone & PC/Mac/Linux | ✓ | — | — |
-| Built-in opt-in Android device control MCP (`and-code-android`) | ✓ | — | — |
-| Opt-in agents messaging other chats MCP (`and-code-sessions`) | ✓ | — | — |
-| Cron scheduled prompts, voice/wake word & home widget | ✓ | Manual | — |
+### Run agents on the phone
 
-## Supported Agents
+1. Open AndCode and tap **Start setup on Android**.
+2. AndCode downloads and checks the Linux environment and the agent (about two minutes on a good
+   connection). You can also include the complete development toolchain.
+3. Connect a provider or sign in to the agent, then start a chat.
 
-| Agent | On-Device | Remote PC | Status |
-|-------|:---------:|:---------:|--------|
-| [OpenCode](https://github.com/sst/opencode) | ✓ | ✓ | Stable |
-| [Claude Code](https://github.com/anthropics/claude-code) | ✓ | — | Beta |
-| [Google Antigravity](https://github.com/google-antigravity/antigravity-cli) | ✓ | — | Beta |
-| [OpenAI Codex](https://github.com/openai/codex) | ✓ | — | Beta |
+More agents, the language servers and the development tools can be added later from
+**Settings → Local runtime**.
 
-On-device agents run inside a Linux environment via PRoot. OpenCode, Claude Code, and Codex use Alpine Linux; Google Antigravity additionally installs a Debian Bookworm rootfs alongside Alpine, since the official `agy` binary links against glibc.
+### Connect to OpenCode on a computer
 
-## Features
+1. Start OpenCode on your computer:
 
-- **Native Android GUI** — Touch-first interface for coding agents; no CLI or terminal required for day-to-day use
-- **On-device runtime** — Alpine Linux, Git, bash, curl, ripgrep, and coding agents auto-installed on your Android device via PRoot
-- **Repository & workspace** — Open git repositories on-device, browse the file tree, and view files with syntax highlighting
-- **Device files** — Grant all-files access and the whole phone (`/sdcard`, SD cards, USB drives) becomes browsable in the folder picker and reachable by the agent, opened in place instead of copied into the app
-- **Git support** — Browse status and review diffs from the GUI (this fork adds a full Git panel, below)
-- **Diff viewer** — Review code changes inline before accepting
-- **Embedded terminal** — An interactive shell (real PTY) inside the on-device runtime: streamed output, stdin, Ctrl+C, colours, and it opens in the workspace you came from. Dev servers started in it (Vite, `python -m http.server`, …) show up as chips that open the page in the in-app browser. Full-screen programs such as `vim` are not supported yet
-- **Inline live preview** — A loopback dev server or a static site from the workspace can be pinned inside the conversation as a live, interactive card (requested by the agent's `browser_preview` tool or a localhost link). It auto-reloads as files change, can be minimized to a floating button or cancelled, and expands to the full-screen Guest Browser. Only pages on the device are previewed in the chat
-- **Agent-driven browser** — The agent can open a page in the Guest Browser or preview one in the chat, and, while **Let agents control this browser** is on (in the Guest Browser's ⋮ menu) and the browser is on screen, operate it for you: hand it to you to sign in (`browser_handoff`) and attach a photo from `/sdcard` (`browser_upload`). Password fields are refused
-- **Pull request badges** — Pull requests opened in a chat stay pinned above the composer with their diff size and state (draft, open, conflict, merged, closed); tap to open them on GitHub
-- **Tool approvals** — Approve or reject dangerous tool operations (this fork adds risk labels, rules and history, below)
-- **Session management** — Create, resume, rename, and delete sessions
-- **Scheduled tasks** — Run prompts automatically on a one-time or recurring (cron) schedule, with run history
-- **Agent-managed settings** — Ask any agent to change AndCode's settings (theme, fonts, model picks, voice, auto-archive, ...) or to register an MCP server with all agents, via the built-in `and-code-settings` MCP server. Security-sensitive switches stay user-only
-- **Agent watches** — Agents can wait for a pull request's checks, a merge, a review or comment, an Actions run, GitHub notifications, a URL, a workspace file or an `andcode-run` command through the built-in `and-code-watch` MCP server. AndCode does the checking in the background (pull request events arrive at once over GitHub Event Streams where GitHub has turned it on for the account) and posts a notification when it happens; the agent can ask for a follow-up message in its chat
-- **Autopilot for pull requests** — After pushing a draft PR, an agent can hand it to AndCode, which waits for the checks, asks the agent to fix failures (a few times at most) and notifies you only when the PR is green or needs you. It never merges
-- **Android device control MCP (opt-in)** — Enable the built-in `and-code-android` MCP server to let agents automate UI interactions (Accessibility), read notifications, or run wireless ADB dev/QA loops directly on-device (off by default)
-  - **Agent display (opt-in, Android 11+)** — With **Run agent apps in the background** on, the apps an agent opens run on an invisible display, so you keep using your own screen; see [docs/AGENT_DISPLAY.md](docs/AGENT_DISPLAY.md)
-- **Agents messaging other chats (opt-in)** — Turn on the built-in `and-code-sessions` MCP server to let an agent list your chats on this device, read one, message it or start a new one, on any agent. Each chat asks before it is read or messaged until you allow it, and a new chat always asks (off by default)
-- **Code navigation tools for every agent** — The built-in `and-code-files` MCP server gives every on-device agent the same read-only tools: a project map of files and their classes and functions, a file outline, find definition, find references, ripgrep search with globs and context, file finding by name, size or age, syntax checks for changed files (Python, JSON, TOML, XML, shell, JavaScript, merge-conflict markers) followed by whichever linters and type checkers are installed (ruff or flake8, shellcheck, ktlint, and tsc and pyright where the project configures them), ast-grep structural search, a call graph that answers what breaks if a function changes (callers by depth with a confidence for each, tests to run, and the same for uncommitted changes), and targeted reads of one function or class by name (with its doc comment and the imports it uses) or of many line ranges in one call, what implements an interface or overrides a method, and compact git diff, history and blame that cut lockfiles and generated files to one line, and `files_lint`, which is not read-only, for the linters that run the project's own code (its own copies, eslint, mypy), plus a test runner that finds the project's test command (Gradle, pytest, Jest, Vitest, Go, Cargo), runs only the tests near the changed files in the background and returns just the failures with their file and line. Like `files_lint`, the test runner runs project code. The runtime ships `fd`, universal-ctags and tgrep, whose index speeds up searches in git projects of 5,000 files or more; ast-grep comes with the full development toolchain. Language servers for find definition and find references (pyright, typescript-language-server, gopls, rust-analyzer, clangd, lua-language-server, kotlin-language-server) are one optional download from Local runtime, also offered by the first-run guide. Agents can also edit through it: many edits across files in one call (matched even when whitespace or indentation is off), a unified diff placed by its text rather than its line numbers, an ast-grep rewrite, and a rename that follows the call graph across files; each writes all of its files or none and returns the diff, and the rewrite and rename show a preview first.
-- **Checkpoints and one-tap undo** — The built-in `and-code-checkpoints` MCP server lets agents save the project's files before a risky change, see what changed since, and put all or some files back without touching the project's git; every restore can itself be undone. Under the latest reply that changed files, an Undo arrow puts them back to how they were before your message
-- **Dependency and docs lookup for every agent** — The built-in `and-code-deps` MCP server's `deps_lookup` tool tells an agent a library's latest version, the known vulnerabilities (from OSV) in the version the project uses, and the part of that version's README that answers its question. It reads the version from the project's lockfiles and manifests (npm, Python, Gradle and Maven, Cargo, Go, Ruby, PHP, .NET and Dart), and `audit: true` checks all pinned dependencies at once
-- **Dynamic models** — Models, providers, and agents fetched live from your connected agent instance
-- **Real-time streaming** — SSE-based live responses, tool execution, and approval requests
-- **Structured timeline** — Collapsible reasoning, tool calls, and command output
-- **Repository profile that carries over between chats** — `files_repo_profile` tells an agent how to work in a repository in one call: languages, layout, instruction files, the build, test, lint and run commands its manifests and CI declare (with no manifest at the root, those of the projects in its folders), entry points and notes saved in earlier chats (`files_repo_note`, which refuses notes about the task at hand). It is kept on the device, rebuilt only when the repository changes, and keeps the symbol index warm, so a new chat skips re-discovering the project
-- **Voice + Wake Word** — Push-to-talk with Android speech recognition + wake word detection
-- **Text-to-speech** — Read responses aloud
-- **Digital assistant** — Register as Android's default assistant (home gesture / corner swipe)
-- **Home screen widget** — Fire off a prompt straight from the launcher without opening the app first
-- **Secure storage** — Connection credentials encrypted with Android Keystore
-- **Localized UI** — Switch between [supported languages](docs/TRANSLATION.md#currently-supported-languages) from Settings
+   ```bash
+   OPENCODE_SERVER_PASSWORD='your-strong-password' \
+     opencode serve --hostname 0.0.0.0 --port 4096 --mdns
+   ```
 
-### Added in this fork
+2. In AndCode, tap **Connect to a PC or Mac**, or **Workspaces → Add connection** later on.
+3. Tap **Discover on LAN**, enter the address yourself, or scan a QR code, then enter the password.
+   For example:
 
-- **Guest Browser and DevTools** — Console (with a JavaScript prompt), Network (headers, payloads, waterfall, copy as cURL), Elements (tap-to-inspect, CSS rules, box model, edit attributes), Storage, Sources and Performance, docked under the page
-- **Code editor** — Colours as you type for about 30 file types, line numbers that follow wrapped lines, auto-indent, a key bar above the keyboard, inline find & replace, go to line and text size
-- **Git panel** — Branch with ahead/behind, fetch/pull/push, staged and unstaged changes, diffs, commit and amend, history, branches and stashes
-- **Storage manager** — Breakdown of what AndCode uses, one-tap cleanup that never touches your projects or a running install, and a size-sorted folder browser
-- **Usage** — Tokens and cost across every chat, with a day-by-day chart and breakdowns by model and agent
-- **Changes card and review** — See which files an answer edited and leave line comments that go back to the agent as one message
-- **Inbox** — Approvals, running chats and unread chats from every agent in one list, with Allow / Reject, Stop and Reply
-- **Rewind** — Put an OpenCode chat and the files the agent changed back to how they were at any of your messages
-- **Restore files to a message** — For on-device agents without their own checkpoints (Claude Code, Codex, Antigravity, OpenCode on the new API): put the project's files back to how they were before any of your messages, from snapshots the app keeps outside the folder (dependency and build folders, gitignored files and nested Git repositories are not snapshotted and stay as they are)
-- **Artifacts** — Full-screen preview of what the agent made, and a list of the local servers it started
-- **Servers that stay up** — `andcode-run` keeps the dev servers agents start alive after the turn, restarts a crash, and lists them under Settings → Processes. A server started in the terminal can be shared by link through a Cloudflare quick tunnel
-- **Approvals** — A risk chip on each approval, for every agent that asks. For Claude Code: always-allow rules kept per project (or for every tool of one MCP server), blocked commands refused in every mode, reading, web or editing allowed by kind, and a history of decisions
-- **Claude Code checks and guards** — A command it runs after each file edit or before finishing a turn, with failures sent back to fix; a switch keeping its Write, Edit and NotebookEdit tools inside the project (shell commands, MCP tools and hooks can still write elsewhere); a context window breakdown from the meter; retries, compaction and model fallback shown in the chat
-- **Stays live** — After you have been away for a few seconds, the chat reconnects as soon as you come back and catches up on anything it missed, so you no longer need to reopen the session to see a reply
-- **Markdown in messages** — Answers and your own messages render CommonMark with GitHub tables, task lists, strikethrough and footnotes: nested lists, quotes holding lists and code, aligned table columns, reference links
-- **Search and organise** — Search inside every chat's messages, find in a chat, pin and rename chats, archive and really delete them
-- **Composer** — `@` to mention a project file, a full-screen editor for long messages, and, with Send behavior set to Queue, prompts sent during a reply held with Send now, Edit and Remove
-- **Saved prompts** — `/name` commands with `$ARGUMENTS` and `$1`, `$2` placeholders
-- **Live run notification** — One ongoing notification with the current step and **Stop**, and **Reply** from the shade
-- **Run settings sheet** — Agent or permission mode, thinking level, fast mode and system prompt preset in one place
-- **App lock** — Ask for the phone's fingerprint, face or screen lock to open the app, and optionally before each message
-- **Run schedules from other apps** — Tasker and other apps can run a schedule with a token you create
-- **Usage estimates** — List-price estimates for turns a plan reports as free, from an auto-updating price catalog
-- **GitHub token sign-in** — Use a personal access token when the build has no OAuth client ID
+   ```text
+   Name:     Mac mini
+   URL:      http://192.168.1.10:4096
+   Username: opencode
+   Password: your-strong-password
+   ```
 
-## Antigravity
+Tailscale addresses work too, such as `http://100.x.y.z:4096` or
+`http://your-mac.tailnet-name.ts.net:4096`.
 
-Google Antigravity (`agy`) runs on-device inside the same PRoot environment. Unlike OpenCode and Claude Code which run in Alpine Linux, Antigravity uses a Debian Bookworm rootfs for glibc compatibility with the official CLI binary.
+<details>
+<summary>Connect with a QR code</summary>
 
-- **OAuth sign-in** — Authenticate via the browser URL + one-time code flow; credentials are stored only in the Linux rootfs (`~/.gemini`), never in Android preferences
-- **Model selection** — Live model catalog fetched from the signed-in `agy` instance (Gemini, Claude, GPT-OSS variants)
-- **Permission modes** — Three-tier control: Plan, Accept Edits, and Full Access (`--dangerously-skip-permissions`)
-- **MCP servers** — Read/write `~/.gemini/config/mcp_config.json` directly, matching the official CLI's config format
-- **Sandbox launcher** — PTY-based process with explicit terminal geometry; `AGY_CLI_DISABLE_AUTO_UPDATE=1` keeps updates app-controlled
-
-## Codex
-
-OpenAI's Codex CLI runs on-device inside the same Alpine/PRoot sandbox as OpenCode and Claude Code, talking to the app over its `app-server` JSON-RPC protocol.
-
-- **Sign-in** — ChatGPT account (browser flow) or an OpenAI API key, through the same sign-in dialog as other providers
-- **MCP servers** — Managed with the official `codex mcp` subcommand, so the app never edits `~/.codex/config.toml` by hand
-- **Image generation** — Images from the built-in `image_gen` tool are shown inline in the chat
-- **Setup** — Installable from the setup guide or Settings → Agents → Codex; no separate rootfs, since Codex's musl-linked binary runs directly in the shared Alpine environment
-
-See [docs/CODEX.md](docs/CODEX.md) for implementation details.
-
-## Remote OpenCode
-
-In addition to on-device agents, AndCode can connect to OpenCode running on your PC/Mac/Linux as an additional feature:
-
-- **Remote connection** — Connect over LAN or Tailscale
-- **Runtime switching** — Seamlessly switch between local and remote execution, even mid-conversation (handoff)
-- **Discovery** — Find PCs via QR code or mDNS (zero-config LAN discovery)
-
-## Screens
-
-| Screen | Description |
-|--------|-------------|
-| Chat | Home screen and conversation view — recent sessions, collapsible reasoning/tools, voice input, model switching, approvals, handoff |
-| Workspaces | Local runtime setup, PC connections, working folders, file browser, code viewer, embedded terminal |
-| Inbox | What is waiting on you across every agent: approvals, running chats and chats that finished unread |
-| Schedules | Create, edit, enable/disable, and review the run history of one-time or recurring (cron) prompts |
-| Usage | Tokens and cost across every chat, by day, model and agent (Drawer → Usage) |
-| Git | Source control for a workspace: changes, commits, history, branches and stashes (from the file explorer's top bar) |
-| Browser | The pages your agent serves, with DevTools (Settings → Guest Browser, or a local server under Artifacts) |
-| Settings | Agents & providers, GitHub, MCP servers, model visibility, voice/TTS, digital assistant, language, and Storage |
-
-## Quick Start
-
-### Option A: On-Device (no PC needed)
-
-1. Install the APK from this fork's [Releases](https://github.com/Demonic1594/and-code/releases/latest)
-2. Open the app → tap **Workspaces** → **This Android device** → **Set up on this device**
-3. Wait for the runtime to download and install (~2 min on a good connection)
-4. Select your coding agent and start chatting
-
-### Option B: Remote PC
-
-1. Start OpenCode on your PC:
-
-```bash
-OPENCODE_SERVER_PASSWORD='your-strong-password' \
-  opencode serve --hostname 0.0.0.0 --port 4096 --mdns
-```
-
-2. Install the APK on your Android device
-3. Open the app → **Workspaces** → **Add connection**
-4. Enter your PC's IP (or use **LAN search** / **QR code** for auto-discovery)
-
-```text
-Name:     Mac mini
-URL:      http://192.168.1.10:4096
-Username: opencode
-Password: your-strong-password
-```
-
-> Tailscale works too: `http://100.x.y.z:4096` or `http://your-mac.tailnet-name.ts.net:4096`
-
-### QR Code Setup
-
-Generate a QR code on your PC:
+Generate a code on the computer:
 
 ```bash
 npx qrcode "opencode://connect?name=Mac%20mini&url=http%3A%2F%2F192.168.1.10%3A4096&username=opencode&password=your-password&insecure=true"
 ```
 
-Then scan it from **Workspaces** → **Add via QR** in the app.
+Then scan it from **Workspaces → Add via QR**. The code holds the password in plain text, so treat
+it like the password itself.
+</details>
 
-## Security
+<details>
+<summary>Use the OpenCode desktop app</summary>
 
-- **Never** expose port 4096 directly to the internet
-- Use LAN or Tailscale for connectivity
-- Use an HTTPS reverse proxy on public networks
-- The app never auto-approves dangerous operations
-- Plaintext HTTP on LAN requires explicit per-connection opt-in
-- PRoot is a compatibility runtime, not a full security sandbox. Full-access / bypass-permissions modes let the official CLI run commands and edit files without asking; the app warns before you turn one on, but you should still back up important files and only point an agent at repositories, prompts, and MCP servers you trust
-- QR codes generated for the `opencode://connect` flow can embed a plaintext connection password — only scan codes from a source you trust, and treat a printed/displayed QR code the same as sharing that password
-
-## On-Device Runtime Details
-
-The setup process (triggered from Workspaces):
-
-1. Verifies the native PRoot runner bundled in the APK
-2. Downloads Alpine Linux minirootfs from the official CDN
-3. Downloads the agent binary from GitHub Releases
-4. Validates SHA-256 checksums for both
-5. Extracts to a private app directory
-6. Installs Git, bash, curl, ripgrep, and CA certificates inside Alpine
-7. Starts the agent server on `127.0.0.1:4097` (`4098` in the fork's build, so it does not collide with an upstream install)
-8. Switches the app to the local runtime
-
-Pinned versions (updatable via app releases without agent changes; see [`local-runtime-manifest.json`](app/src/main/assets/local-runtime-manifest.json)):
-
-- Alpine Linux 3.24.1
-- OpenCode 1.19.6
-- Google Antigravity CLI 1.5.27 (Debian Bookworm rootfs)
-- Architectures: arm64-v8a, x86_64
-
-## Handoff (Runtime Switching Mid-Conversation)
-
-From the chat header menu → **Continue on another runtime** — the app generates a conversation summary prompt and sends it to the selected runtime, letting you pick up where you left off (e.g., start on-device while commuting, continue on your PC at home).
-
-## Connecting to OpenCode Desktop
-
-Add server config to `~/.config/opencode/opencode.json`:
+Add the server settings to `~/.config/opencode/opencode.json` and restart the app:
 
 ```json
 {
@@ -318,67 +347,189 @@ Add server config to `~/.config/opencode/opencode.json`:
 }
 ```
 
-Restart the desktop app, then discover it from the Android app via **LAN search**.
+It then shows up under **Discover on LAN**.
+</details>
 
-## Building from Source
+### Move a conversation between phone and computer
 
-Requirements: JDK 17, Android SDK, Python 3, network access (first build only)
+Pick another runtime in the model and runtime picker during a chat. AndCode sends a summary of the
+conversation to the runtime you picked, so you can start on the phone and carry on at your desk, or
+the other way round.
+
+## Agent notes
+
+<details>
+<summary><strong>Claude Code</strong></summary>
+
+- Signs in through the browser; its credentials stay in Claude Code's own store inside the Linux
+  environment.
+- Gets the most of AndCode's approval controls: per-project rules, blocked commands, allowing by kind,
+  history, checks after edits and a switch keeping file edits inside the project.
+- Ultracode, the context window breakdown, side questions (`/btw`), steering and pictures returned by
+  tools are supported.
+
+See [docs/CLAUDE_CODE.md](docs/CLAUDE_CODE.md).
+</details>
+
+<details>
+<summary><strong>OpenAI Codex</strong></summary>
+
+- Runs in the shared Alpine environment and talks to the app over its `app-server` JSON-RPC protocol.
+- Signs in with a ChatGPT account (browser flow) or an OpenAI API key.
+- MCP servers are managed with the official `codex mcp` command, so `~/.codex/config.toml` is never
+  edited by hand.
+- Images from its `image_gen` tool show in the chat; its context meter, **Compact now**, `/btw` and
+  question cards are supported.
+
+See [docs/CODEX.md](docs/CODEX.md).
+</details>
+
+<details>
+<summary><strong>Google Antigravity</strong></summary>
+
+- Runs in a Debian Bookworm environment beside Alpine, because the official `agy` binary needs glibc.
+- Signs in through the browser with a one-time code; credentials stay in the Linux environment
+  (`~/.gemini`), never in Android settings.
+- Live model catalogue, three permission modes (Plan, Accept edits, Full access), and MCP servers in
+  the official `~/.gemini/config/mcp_config.json` format.
+
+See [docs/ANTIGRAVITY.md](docs/ANTIGRAVITY.md).
+</details>
+
+<details>
+<summary><strong>OpenCode</strong></summary>
+
+- On the phone it runs over the Agent Client Protocol (ACP): AndCode starts it when needed and talks
+  to it directly, with no background server and no port. Rewind and steering are not available on ACP
+  yet.
+- On a computer it runs as `opencode serve`, reached over your local network or Tailscale.
+- Any provider OpenCode supports, with presets for local models in Ollama and LM Studio.
+
+See [docs/LOCAL_RUNTIME.md](docs/LOCAL_RUNTIME.md) and [docs/ACP.md](docs/ACP.md).
+</details>
+
+## How the on-device runtime works
+
+Setup, started from the first-run guide or **Settings → Local runtime**:
+
+1. Verifies the PRoot runner bundled in the APK.
+2. Downloads the Alpine Linux minirootfs and the agent from their official sources, and checks their
+   SHA-256 checksums.
+3. Extracts them into the app's private storage.
+4. Installs Git, bash, curl, ripgrep, fd, universal-ctags and CA certificates inside Alpine, adds
+   tgrep, and installs the complete development toolchain if you chose it.
+5. Starts agents on demand, each talking to the app over its own protocol, and switches the app to the
+   local runtime.
+
+Pinned versions, updated with app releases (see
+[`local-runtime-manifest.json`](app/src/main/assets/local-runtime-manifest.json)):
+
+| Component | Version |
+|-----------|---------|
+| Alpine Linux | 3.24.1 |
+| OpenCode | 1.19.6 |
+| Google Antigravity CLI | 1.5.27 (Debian Bookworm) |
+| Architectures | arm64-v8a, x86_64 |
+
+PRoot is a compatibility layer, not a security sandbox: the agents run as AndCode's own Android user
+and can reach what the app can. Details are in [docs/LOCAL_RUNTIME.md](docs/LOCAL_RUNTIME.md).
+
+## Security and privacy
+
+- AndCode has no backend. Requests go straight from the agent to the provider you configured, and
+  each agent keeps its own sign-in inside the Linux environment.
+- Connection credentials are encrypted with Android Keystore.
+- The app never approves risky operations on its own. Full-access modes let an agent run commands
+  and edit files without asking, and the app warns before you turn one on.
+- Point agents only at repositories, prompts and MCP servers you trust, and keep backups of important
+  files.
+- Never expose an OpenCode server's port to the internet. Use your local network or Tailscale, and an
+  HTTPS reverse proxy on public networks; plain HTTP on a LAN needs an explicit opt-in per connection.
+- Diagnostics are sent only when you tap **Send to developer**.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Building from source
+
+Requirements: JDK 17, the Android SDK, Python 3, and network access for the first build.
 
 ```bash
-./gradlew detekt spotlessCheck :app:lintGithubDebug :app:testGithubDebugUnitTest :app:assembleGithubDebug :app:assembleGithubRelease
-```
-
-Output APKs:
-
-```text
-app/build/outputs/apk/github/debug/app-github-debug.apk
-app/build/outputs/apk/github/release/app-github-release-unsigned.apk
-```
-
-Install to device:
-
-```bash
+./gradlew detekt spotlessCheck :app:lintGithubDebug :app:testGithubDebugUnitTest :app:assembleGithubDebug
 adb install -r app/build/outputs/apk/github/debug/app-github-debug.apk
 ```
 
+The debug build installs as `com.amatsuhara.andcode` and is signed with your debug key. Signed
+releases are built by the **Fork release** workflow; [docs/FORK.md](docs/FORK.md) explains how.
+
 ## Documentation
 
-- [On-Device Runtime Design](docs/LOCAL_RUNTIME.md)
-- [Antigravity Local Runtime](docs/ANTIGRAVITY.md)
-- [Antigravity Agent Parity Design](docs/superpowers/specs/2026-07-27-antigravity-agent-parity-design.md)
-- [Claude Code Local Runtime](docs/CLAUDE_CODE.md)
-- [Codex Local Runtime](docs/CODEX.md)
-- [CI Guide](docs/CI.md)
-- [Release Guide](docs/RELEASE.md)
-- [Translation Guide](docs/TRANSLATION.md)
-- [Device Validation Matrix](docs/device-matrix.md)
-- [Fork Notes (debug build, upstream sync)](docs/FORK.md)
-- [Fork Features (what this fork adds, and where to find it)](docs/FEATURES.md)
-- [Fork Roadmap (planned work, in order)](docs/ROADMAP.md)
-- [Token Efficiency](docs/TOKEN_EFFICIENCY.md)
-- [Agentic Coding Landscape (25 tools surveyed)](docs/AGENTIC_CODING_LANDSCAPE.md)
+| Topic | Document |
+|-------|----------|
+| Every fork feature, where to find it and how it behaves | [docs/FEATURES.md](docs/FEATURES.md) |
+| On-device runtime design | [docs/LOCAL_RUNTIME.md](docs/LOCAL_RUNTIME.md) |
+| Claude Code, Codex, Antigravity | [docs/CLAUDE_CODE.md](docs/CLAUDE_CODE.md) · [docs/CODEX.md](docs/CODEX.md) · [docs/ANTIGRAVITY.md](docs/ANTIGRAVITY.md) |
+| Agent Client Protocol support | [docs/ACP.md](docs/ACP.md) |
+| Agent display for apps an agent opens | [docs/AGENT_DISPLAY.md](docs/AGENT_DISPLAY.md) |
+| Authentication and data flow | [docs/AUTHENTICATION_AND_DATA_FLOW.md](docs/AUTHENTICATION_AND_DATA_FLOW.md) |
+| Token efficiency | [docs/TOKEN_EFFICIENCY.md](docs/TOKEN_EFFICIENCY.md) |
+| Fork notes: builds, releases and upstream syncs | [docs/FORK.md](docs/FORK.md) |
+| Roadmap | [docs/ROADMAP.md](docs/ROADMAP.md) |
+| CI, releases and device validation | [docs/CI.md](docs/CI.md) · [docs/RELEASE.md](docs/RELEASE.md) · [docs/device-matrix.md](docs/device-matrix.md) |
+| Translating the app | [docs/TRANSLATION.md](docs/TRANSLATION.md) |
+| Survey of 25 agentic coding tools | [docs/AGENTIC_CODING_LANDSCAPE.md](docs/AGENTIC_CODING_LANDSCAPE.md) |
 
-## Testing
+## About this fork
 
-This project is tested with BrowserStack.
+This repository is a fork of [yuga-hashimoto/and-code](https://github.com/yuga-hashimoto/and-code).
+It follows upstream's `main` and adds its own features on top, among them the browser with DevTools,
+the code editor, the Git panel, review, undo and checkpoints, the approval controls, the Inbox, Usage
+and Storage screens, and most of the built-in agent tools. [docs/FEATURES.md](docs/FEATURES.md)
+lists every one.
 
-Security scanning is provided by [Snyk](https://snyk.io/).
+- **Separate app.** The fork installs as **AndCode** (`com.amatsuhara.andcode`) beside an upstream
+  install, with its own data, so the two never collide.
+- **Versions follow upstream.** Each release carries the version of the upstream release it includes;
+  v1.2.50 includes upstream v1.2.53.
+- **Builds.** Get the signed APK from [Releases](https://github.com/Demonic1594/and-code/releases/latest),
+  build it yourself, or get a test build for a pull request with the `build-apk` label or the
+  **PR APK Build** workflow. Features merged since the latest release arrive with the next one.
 
 ## Contributing
 
-Code, bug reports, device compatibility reports, translations: all contributions are welcome! Share workflows or ask questions in this fork's [GitHub Issues](https://github.com/Demonic1594/and-code/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and workflow, and [docs/TRANSLATION.md](docs/TRANSLATION.md) if you'd like to help translate the app.
+Code, bug reports, device compatibility reports and translations are all welcome. Open an issue in
+[this fork's tracker](https://github.com/Demonic1594/and-code/issues), and see
+[CONTRIBUTING.md](CONTRIBUTING.md) for setup and workflow and [docs/TRANSLATION.md](docs/TRANSLATION.md)
+to help translate the app.
 
-## Legal & Third-Party Software
+The project is tested with BrowserStack, and security scanning is provided by [Snyk](https://snyk.io/).
 
-- **Not affiliated.** AndCode is an independent project. It is not affiliated with, endorsed by, sponsored by, or officially supported by OpenCode, Anthropic, Google, or OpenAI.
-- **Official CLIs run on-device.** OpenCode, Claude Code, Google Antigravity, and OpenAI Codex are the official, unmodified binaries from their respective projects, downloaded from their official distribution channels and executed inside the PRoot Linux environment on your device (or, for OpenCode, on your own PC/Mac/Linux machine). AndCode does not fork, patch, or re-implement their agent logic.
-- **You bring your own account or API access.** AndCode does not sell, resell, or otherwise provide Claude, Antigravity, Codex, OpenCode-model, or GitHub access. You authenticate with your own account or provider configuration, subject to that provider's current terms of service.
-- **AndCode does not relay prompts or tokens through its own servers.** There is no AndCode backend that prompts, files, or OAuth tokens pass through. Requests go directly from the on-device CLI (or your PC's OpenCode server) to the provider you configured. See [docs/AUTHENTICATION_AND_DATA_FLOW.md](docs/AUTHENTICATION_AND_DATA_FLOW.md).
-- **OAuth tokens are not reused across tools.** Claude Code, Antigravity, and Codex each keep their own OAuth credentials inside the Linux/Debian rootfs the way their official CLI normally would; AndCode never copies them into Android app settings, another agent's credential store, or an external service.
-- **See also:** [PRIVACY.md](PRIVACY.md), [TERMS.md](TERMS.md), [THIRD_PARTY_SERVICES.md](THIRD_PARTY_SERVICES.md), [TRADEMARKS.md](TRADEMARKS.md), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (OSS licenses for bundled runtime components and dependencies). All of these are also reachable offline from **Settings → Legal & Privacy** in the app.
+## Legal and third-party software
 
-Runtime generation reuses generic Termux package resolution/extraction logic redesigned for coding agents, inspired by the MIT-licensed Hermes Agent Android implementation. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full list of bundled third-party components and their licenses.
+- **Not affiliated.** AndCode is an independent project. It is not affiliated with, endorsed by,
+  sponsored by or officially supported by OpenCode, Anthropic, Google or OpenAI.
+- **Official CLIs.** OpenCode, Claude Code, Google Antigravity and OpenAI Codex are the official,
+  unmodified binaries from their projects, downloaded from their official channels and run in the
+  Linux environment on your phone (or, for OpenCode, on your own computer). AndCode does not fork,
+  patch or re-implement their agent logic.
+- **Your own access.** AndCode does not sell, resell or provide access to Claude, Antigravity, Codex,
+  OpenCode models or GitHub. You sign in with your own account or provider configuration, under that
+  provider's terms.
+- **No relay.** No AndCode server sees your prompts, files or OAuth tokens. See
+  [docs/AUTHENTICATION_AND_DATA_FLOW.md](docs/AUTHENTICATION_AND_DATA_FLOW.md).
+- **Separate credentials.** Claude Code, Antigravity and Codex each keep their own OAuth credentials
+  in the Linux environment, as their CLIs normally do. AndCode never copies them into Android
+  settings, another agent's store or an outside service.
+- **More:** [PRIVACY.md](PRIVACY.md), [TERMS.md](TERMS.md),
+  [THIRD_PARTY_SERVICES.md](THIRD_PARTY_SERVICES.md), [TRADEMARKS.md](TRADEMARKS.md) and
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), all also available offline under
+  **Settings → Legal & Privacy**.
+
+The runtime reuses generic Termux package resolution and extraction logic, redesigned for coding
+agents and inspired by the MIT-licensed Hermes Agent Android implementation.
 
 ## License
 
-The **AndCode source code** in this repository is [MIT licensed](LICENSE). That license covers AndCode's own Kotlin/Android code only — it does **not** extend to the third-party CLIs, runtimes, or packages AndCode installs or launches (Claude Code, Google Antigravity, OpenAI Codex, OpenCode, PRoot, Alpine/Debian packages, and others), each of which is distributed under its own upstream license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [TRADEMARKS.md](TRADEMARKS.md).
+AndCode's source code is [MIT licensed](LICENSE). The license covers AndCode's own code only, not the
+third-party CLIs, runtimes and packages it installs or launches (Claude Code, Google Antigravity,
+OpenAI Codex, OpenCode, PRoot, Alpine and Debian packages and others), each of which keeps its own
+license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [TRADEMARKS.md](TRADEMARKS.md).

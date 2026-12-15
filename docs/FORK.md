@@ -52,8 +52,22 @@ Crash and usage reporting in the signed build uses the placeholder Firebase proj
 sent to upstream's Firebase project. Collection stays off until the user opts in; the debug build
 keeps both reporters off.
 
-GitHub device sign-in needs an OAuth app's client ID, read from the optional repository variable
-`FORK_GITHUB_CLIENT_ID`. Without it, sign-in with a personal access token still works.
+One-tap GitHub sign-in (**Connect GitHub** in Settings → **GitHub / Git Operations**, and in the
+first-run setup) uses GitHub's device flow, which needs an OAuth app's client ID built into the APK.
+The release reads it from the repository variable `FORK_GITHUB_CLIENT_ID`. Without it the app shows
+only sign-in with a personal access token, and the release run carries a warning; v1.2.50 was built
+that way. To add it once:
+
+1. On GitHub, open **Settings → Developer settings → OAuth Apps → New OAuth App**. Use any name (for
+   example AndCode), and this repository's URL as both the homepage and the callback URL; the device
+   flow never calls the callback.
+2. After registering, tick **Enable Device Flow** and save. Copy the **Client ID**. The app needs
+   no client secret, so do not create one for it.
+3. In this repository, open **Settings → Secrets and variables → Actions → Variables** and add
+   `FORK_GITHUB_CLIENT_ID` with that client ID. It is a variable, not a secret: a client ID is
+   public, and it ends up inside the APK anyway.
+
+The next release run builds it in.
 
 The APK has a `.sha256` file. Releases up to v1.2.29 were AndCode LH
 (`com.yugahashimoto.andcode.heap`), published debug-signed only: a separate app that cannot update
