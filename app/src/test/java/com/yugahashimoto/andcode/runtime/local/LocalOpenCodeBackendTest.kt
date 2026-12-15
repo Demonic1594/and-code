@@ -885,7 +885,7 @@ class LocalOpenCodeBackendTest {
 
             assertTrue(commands.single().contains(MODELS_TWO))
             assertEquals(setOf(ZAI, "opencode"), catalog.all.map { it.id }.toSet())
-            assertEquals(setOf("glm-4.6"), catalog.all.single { it.id == ZAI }.models.keys)
+            assertEquals(setOf(GLM), catalog.all.single { it.id == ZAI }.models.keys)
             assertTrue(ZAI in catalog.connected)
         }
 
@@ -896,7 +896,7 @@ class LocalOpenCodeBackendTest {
             // never reached it, so the provider showed connected here but had no models there.
             val runtimeDir = temporaryFolder.newFolder("directory-two")
             val installed = createFakeInstalledRuntime(runtimeDir, OPENCODE_TWO)
-            File(installed.rootfs, "root/.local/share/opencode/auth.json").apply {
+            File(installed.rootfs, AUTH_JSON).apply {
                 parentFile?.mkdirs()
                 writeText(
                     """{"$ZAI":{"type":"api","key":"zk"},"$OPENAI":{"type":"oauth","refresh":"r","access":"a","expires":1}}""",
@@ -921,7 +921,7 @@ class LocalOpenCodeBackendTest {
                 // Only the API key goes over; an OAuth entry has no key to hand over.
                 assertEquals(listOf("$ZAI=zk"), sentKeys)
                 assertTrue(ZAI in directory.connected)
-                assertEquals(setOf("glm-4.6"), directory.all.single { it.id == ZAI }.models.keys)
+                assertEquals(setOf(GLM), directory.all.single { it.id == ZAI }.models.keys)
 
                 runtime.providerDirectory()
                 assertEquals(1, sentKeys.size)
@@ -952,7 +952,7 @@ class LocalOpenCodeBackendTest {
 
                 assertEquals(listOf("$ZAI=zk"), sentKeys)
                 // auth.json is still written, for a rollback to 1.x.
-                assertTrue(File(installed.rootfs, "root/.local/share/opencode/auth.json").readText().contains("zk"))
+                assertTrue(File(installed.rootfs, AUTH_JSON).readText().contains("zk"))
             } finally {
                 server.shutdown()
             }
@@ -983,7 +983,7 @@ class LocalOpenCodeBackendTest {
                 )
 
             assertTrue(runtime.setProviderApiKey(ZAI, "zk"))
-            assertTrue(File(installed.rootfs, "root/.local/share/opencode/auth.json").readText().contains("zk"))
+            assertTrue(File(installed.rootfs, AUTH_JSON).readText().contains("zk"))
         }
 
     /**
@@ -998,7 +998,7 @@ class LocalOpenCodeBackendTest {
                 val body =
                     when {
                         request.method == "POST" && path == "/api/integration/$ZAI/connect/key" -> {
-                            val key = Json.parseToJsonElement(request.body.readUtf8()).jsonObject["key"]?.jsonPrimitive?.content
+                            val key = Json.parseToJsonElement(request.body.readUtf8()).jsonObject.getValue("key").jsonPrimitive.content
                             sentKeys += "$ZAI=$key"
                             return MockResponse().setResponseCode(204)
                         }
@@ -1012,14 +1012,14 @@ class LocalOpenCodeBackendTest {
                         }
                         path == "/api/model" ->
                             if (connected) {
-                                """{"data":[{"id":"glm-4.6","providerID":"$ZAI","name":"GLM 4.6","enabled":true}]}"""
+                                """{"data":[{"id":"$GLM","providerID":"$ZAI","name":"GLM 4.6","enabled":true}]}"""
                             } else {
                                 """{"data":[]}"""
                             }
                         path == "/api/model/default" -> """{"data":null}"""
                         else -> return MockResponse().setResponseCode(404)
                     }
-                return MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+                return MockResponse().setHeader(CONTENT_TYPE, JSON_TYPE).setBody(body)
             }
         }
 
@@ -1783,8 +1783,8 @@ class LocalOpenCodeBackendTest {
                     processStarter = { FakeBridgeProcess() },
                 )
             try {
-                server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"version":"$OPENCODE_TWO"}"""))
-                server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"version":"$OPENCODE_TWO"}"""))
+                server.enqueue(MockResponse().setHeader(CONTENT_TYPE, JSON_TYPE).setBody("""{"version":"$OPENCODE_TWO"}"""))
+                server.enqueue(MockResponse().setHeader(CONTENT_TYPE, JSON_TYPE).setBody("""{"version":"$OPENCODE_TWO"}"""))
 
                 assertEquals(OPENCODE_TWO, bridge.withClient { it.health().version })
                 assertEquals("/api/info", server.takeRequest().path)
@@ -2422,5 +2422,9 @@ class LocalOpenCodeBackendTest {
         const val MODELS_TWO = "models --standalone"
         const val NO_SERVER_ON_ONE = "1.x reads auth.json itself"
         const val OPENAI = "openai"
+        const val GLM = "glm-4.6"
+        const val AUTH_JSON = "root/.local/share/opencode/auth.json"
+        const val CONTENT_TYPE = "Content-Type"
+        const val JSON_TYPE = "application/json"
     }
 }
