@@ -411,13 +411,17 @@ class FilesGraphScriptTest {
         assertTrue(quiet, quiet.contains("No callers affected: the changes touch only docstrings, comments or blank lines."))
         assertFalse(quiet, quiet.contains("Depth 1"))
 
-        // A string is code: changing one is traced.
-        greeter.writeText(greeter.readText().replace("\"shout() in a string\"", "\"shout() in a string!\""))
         // A change outside every definition is not called comment-only.
         File(project, "tools/limits.py").writeText("LIMIT = 99\n")
         val mixed = tool("files_impact", "{}")
         assertTrue(mixed, mixed.contains("No callers traced: the changes in definitions touch only docstrings, comments or blank lines,"))
         assertFalse(mixed, mixed.contains("No callers affected"))
+
+        // A string is code: changing one is traced.
+        greeter.writeText(greeter.readText().replace("\"shout() in a string\"", "\"shout() in a string!\""))
+        val string = tool("files_impact", "{}")
+        assertTrue(string, string.contains("app/src/main/kotlin/demo/Greeter.kt: changed Greeter.loud"))
+        assertTrue(string, string.contains("Depth 1, direct callers"))
 
         // In shell, `#` after `$` is code, and in Kotlin `//` inside a string in a template is too: both are traced.
         val script = File(project, "tools/run.sh")
