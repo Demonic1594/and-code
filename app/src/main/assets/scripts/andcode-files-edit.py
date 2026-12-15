@@ -446,7 +446,11 @@ def _reindent_mid_line(new, pairs, before):
     """[_reindent] for a match that starts after [before], the file's text in front of it on its line."""
     first_old, first_have = pairs[0]
     head, newline, rest = new.partition("\n")
-    if first_old != first_have and head.strip():
+    if not first_old and before and not before.strip() and head.startswith(before) and head.strip():
+        # old_text left out the line's indentation and new_text wrote it: [before] stays in the file in
+        # front of the match, so new_text's copy of it would indent the line twice.
+        head = head[len(before) :]
+    elif first_old != first_have and head.strip():
         indent = _indent_of(head)
         head = first_have + (head[len(first_old) :] if indent.startswith(first_old) else head.lstrip(" \t"))
     if len(pairs) > 1:
@@ -605,7 +609,7 @@ def apply_edit(change, old, new, replace_all):
             change.notes.append(f"old_text matched by {name} at line {first_line}; check the diff")
         elif shifted:
             change.notes.append(
-                f"new_text re-indented to fit line {shifted}, where old_text starts after part of the indentation; check the diff"
+                f"new_text re-indented to fit line {shifted}, after the indentation in front of old_text; check the diff"
             )
         return name, len(kept), first_line
     raise S.ToolError(f"{where}: old_text not found, even ignoring whitespace and indentation.{_closest(text, old)}")
@@ -673,6 +677,9 @@ def tool_edit(args):
 
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+# A hunk header without line numbers: "@@" alone, or "@@ def render" as some agents and apply_patch formats
+# write it. The hunk is placed by its text, after the hunk before it.
+_BARE_HUNK = re.compile(r"^@@(?:\s.*)?$")
 
 
 def _patch_path(raw):
@@ -690,7 +697,7 @@ def _ends_hunk(lines, i):
     if i >= len(lines):
         return True
     line = lines[i]
-    header = _HUNK.match(line) or line.startswith("diff ")
+    header = _HUNK.match(line) or _BARE_HUNK.match(line) or line.startswith("diff ")
     file = line.startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ ")
     return bool(header or file or line[:1] not in (" ", "-", "+"))
 
@@ -754,13 +761,19 @@ def parse_patch(text):
         if line.startswith("Binary files ") or line.startswith("GIT binary patch"):
             raise S.ToolError("binary patches can't be applied here")
         match = _HUNK.match(line)
-        if match:
+        bare = not match and _BARE_HUNK.match(line)
+        if match or bare:
             if current is None:
+                if bare and not files:
+                    raise S.ToolError(
+                        "no file headers found; the patch needs '--- a/path' and '+++ b/path' lines before its hunks"
+                        " (the '*** Update File:' patch format is not read here)"
+                    )
                 raise S.ToolError(f"hunk before any ---/+++ file header: {line}")
             # "-l,0": the hunk removes nothing and comes after old line l.
             hunk = {
-                "line": int(match.group(1)),
-                "after_line": match.group(2) == "0",
+                "line": int(match.group(1)) if match else None,
+                "after_line": bool(match) and match.group(2) == "0",
                 "before": [],
                 "after": [],
                 "lines": [],
@@ -871,15 +884,29 @@ def _inside(path, base):
         return False
 
 
-def _find_hunk(lines, before, hint):
-    """The line index where [before] sits in [lines], nearest [hint]; exact first, then ignoring whitespace."""
+def _count_places(lines, before):
+    """How many places in [lines] hold [before] exactly."""
+    size = len(before)
+    want = [b.rstrip("\r") for b in before]
+    return sum(
+        1
+        for start in range(len(lines) - size + 1)
+        if all(lines[start + k].rstrip("\r") == want[k] for k in range(size))
+    )
+
+
+def _find_hunk(lines, before, hint, first=0):
+    """
+    The line index where [before] sits in [lines], nearest [hint]; exact first, then ignoring whitespace.
+    Only places from line index [first] on are considered.
+    """
     if not before:
         return min(max(hint, 0), len(lines)), "exact"
     size = len(before)
     for name, norm in (("exact", lambda s: s.rstrip("\r")), ("ignoring whitespace", _collapse)):
         want = [norm(b) for b in before]
         best = None
-        for start in range(len(lines) - size + 1):
+        for start in range(first, len(lines) - size + 1):
             if norm(lines[start]) != want[0]:
                 continue
             if all(norm(lines[start + k]) == want[k] for k in range(1, size)):
@@ -932,10 +959,42 @@ def _apply_hunks(change, hunks):
     final = bool(lines) and lines[-1] == ""
     count = len(lines) - (1 if final else 0)
     offset = 0
+    # Where the last hunk placed ended: a hunk with no line numbers is looked for from there.
+    after_last = 0
+    # Bare hunks can be placed out of order, so the last hunk by number need not be the one at the end.
+    any_bare = any(hunk["line"] is None for hunk in hunks)
     for number, hunk in enumerate(hunks, start=1):
+        if hunk["line"] is None and not hunk["before"] and count == 0:
+            # Only added lines, into a new or empty file: they are the whole file, so there is one place.
+            hunk["line"] = 1
+        if hunk["line"] is None:
+            if not hunk["before"]:
+                raise S.ToolError(
+                    f"{_label(change.path)}: hunk {number} has a bare @@ and no context or removed lines, so there is "
+                    "nothing to place it by; write its header as @@ -a,b +c,d @@ or add a context line"
+                )
+            start, how = _find_hunk(lines, hunk["before"], after_last, after_last)
+            where = "after the hunk before it" if number > 1 else "from the top of the file"
+            if start is None:
+                start, how = _find_hunk(lines, hunk["before"], after_last)
+                where = "before the hunk before it, since its text is not after it"
+            if start is None:
+                first = next((b for b in hunk["before"] if b.strip()), "")
+                raise S.ToolError(f"{_label(change.path)}: hunk {number} (a bare @@) does not match the file.{_closest(text, first)}")
+            hunk["line"] = start + 1 - offset
+            many = _count_places(lines, hunk["before"])
+            others = f"; its text is also at {many - 1} other place(s)" if many > 1 else ""
+            change.notes.append(
+                f"hunk {number} has no line numbers; placed by its text at line {start + 1}, the first match {where}"
+                f"{others}; check the diff"
+            )
+            bare = True
+        else:
+            bare = False
         # "-l,0" is a hunk that removes nothing and comes after old line l; any other starts at its line.
         hint = hunk["line"] + offset if hunk["after_line"] else hunk["line"] - 1 + offset
-        start, how = _find_hunk(lines, hunk["before"], hint)
+        if not bare:
+            start, how = _find_hunk(lines, hunk["before"], hint)
         present = count + offset
         if not hunk["before"] and start is not None:
             # Placed by its line number alone, which may name a line past the end of the file.
@@ -947,7 +1006,7 @@ def _apply_hunks(change, hunks):
             )
         if how != "exact":
             change.notes.append(f"hunk {number} placed {how} at line {start + 1}")
-        elif start != max(hunk["line"] - 1 + offset, 0) and hunk["before"]:
+        elif not bare and not any_bare and start != max(hunk["line"] - 1 + offset, 0) and hunk["before"]:
             change.notes.append(f"hunk {number} found at line {start + 1}, not {hunk['line']}")
         # One walk through the hunk as the patch gives it, with `at` on the file line each hunk line is
         # about. A context line is that file line, kept as it was. A "-" line is dropped. A "+" line is
@@ -980,7 +1039,7 @@ def _apply_hunks(change, hunks):
         # The last hunk, when it takes in the file's last line, decides how the file ends. A bare line
         # that is no longer last gets the file's whole ending; the new last line has none when the
         # marker says so.
-        ends = number == len(hunks) and at >= present
+        ends = (number == len(hunks) or any_bare) and at >= present
         for index, entry in enumerate(block):
             body, cr, bare = entry
             if bare and newline == "\r\n":
@@ -990,6 +1049,7 @@ def _apply_hunks(change, hunks):
             entry[2] = body + cr
         lines[start:at] = [entry[2] for entry in block]
         offset += len(block) - (at - start)
+        after_last = start + len(block)
         if ends:
             if at == start and start and not final and block:
                 # Only new lines came after the file's last line: it is no longer last.
