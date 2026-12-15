@@ -122,6 +122,22 @@ class FilesGitScriptTest {
     }
 
     @Test
+    fun `blame at a ref follows a file back to the name it had then`() {
+        write("docs/README.md", "line one", "line two")
+        commit("add readme")
+        git("mv", "docs/README.md", "docs/GUIDE.md")
+        commit("rename readme")
+
+        val blame = tool("files_git_blame", """{"path": "docs/GUIDE.md", "ref": "HEAD~1"}""")
+        assertTrue(blame, blame.startsWith("docs/GUIDE.md lines 1-2: 1 run(s) from 1 commit(s) (named docs/README.md at HEAD~1;"))
+        assertTrue(blame, blame.contains("add readme"))
+
+        // A file that did not exist at the ref is not called uncommitted.
+        val error = callTool("files_git_blame", """{"path": "docs/GUIDE.md", "ref": "HEAD~2"}""")
+        assertTrue(error, error.contains("did not exist at HEAD~2"))
+    }
+
+    @Test
     fun `a revision that looks like an option is refused before git sees it`() {
         val reply = callTool("files_git_diff", """{"base": "--output=/tmp/owned"}""")
         assertTrue(reply, JSONObject(reply).getBoolean("isError"))

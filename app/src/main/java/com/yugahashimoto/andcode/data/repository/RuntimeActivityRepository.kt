@@ -14,8 +14,7 @@ import com.yugahashimoto.andcode.core.diagnostics.diagnoseStall
 import com.yugahashimoto.andcode.core.diagnostics.inspectRun
 import com.yugahashimoto.andcode.core.diagnostics.provesRunProgress
 import com.yugahashimoto.andcode.core.util.safeMessage
-import com.yugahashimoto.andcode.feature.chat.ChatErrorKind
-import com.yugahashimoto.andcode.feature.chat.classifyChatError
+import com.yugahashimoto.andcode.feature.chat.isSafeToAutoResume
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
@@ -84,7 +83,7 @@ data class AgentMessage(
 
 @Suppress("LongParameterList")
 class RuntimeActivityRepository(
-    registry: RuntimeRegistry,
+    private val registry: RuntimeRegistry,
     scope: CoroutineScope,
     private val retryDelayMillis: Long = 2_000L,
     private val maxRetryDelayMillis: Long = 30_000L,
@@ -259,6 +258,12 @@ class RuntimeActivityRepository(
      * announce the same stall again. Cleared by [recordActivity]; guarded by [activityLock].
      */
     private val wedgedSessionIds = mutableSetOf<String>()
+
+    /**
+     * Owning runtime target ID for each active session, guarded by [activityLock], so a local
+     * server restart settles only sessions that were actually running on that target.
+     */
+    private val sessionTargets = mutableMapOf<String, String>()
     private val activityLock = Any()
 
     /**
@@ -298,28 +303,52 @@ class RuntimeActivityRepository(
                 // opening eagerly and retrying is both simpler and strictly more robust.
                 coroutineScope {
                     launch { streamEvents(target) }
+                    val exits = target.processExits
+                    if (exits != null) {
+                        launch { exits.collect { settleInterruptedSessions(target) } }
+                    }
                     if (onSessionStalled != null) launch { watchForStalls(target) }
 
                     // Losing the runtime clears in-flight state, but never the unread markers:
                     // a dropped connection says nothing about what the user has read. Once it is
                     // back, what is still running is marked so again.
                     var cleared = false
+                    var wasConnected = false
                     target.state.collect { runtimeState ->
                         when (runtimeState) {
-                            is RuntimeState.Connected ->
+                            is RuntimeState.Connected -> {
+                                wasConnected = true
                                 if (cleared) {
                                     cleared = false
                                     restoreBusySessions(target)
                                 }
+                            }
                             is RuntimeState.Connecting -> Unit
                             else -> {
                                 cleared = true
-                                mutableState.update {
-                                    it.copy(
-                                        activeSessionIds = emptySet(),
-                                        permissions = it.permissions.filter(keepPermission),
-                                        currentSteps = emptyMap(),
-                                    )
+                                val lostConnection = wasConnected
+                                wasConnected = false
+                                // A runtime whose process died lost its turns with it: those are
+                                // settled as interrupted. Otherwise only this target's sessions
+                                // stop counting as running, until the reconnect says again.
+                                if (exits != null && lostConnection) {
+                                    settleInterruptedSessions(target)
+                                } else {
+                                    mutableState.update { current ->
+                                        val owned =
+                                            synchronized(activityLock) {
+                                                current.activeSessionIds
+                                                    .filterTo(mutableSetOf()) { sid ->
+                                                        val owner = sessionTargets[sid]
+                                                        owner == null || owner == target.id
+                                                    }.also { ids -> ids.forEach { sessionTargets -= it } }
+                                            }
+                                        current.copy(
+                                            activeSessionIds = current.activeSessionIds - owned,
+                                            permissions = current.permissions.filter(keepPermission),
+                                            currentSteps = current.currentSteps - owned,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -427,7 +456,8 @@ class RuntimeActivityRepository(
                         stallDetectedAt.keys.retainAll(active)
                     }
                     for (sessionId in active) {
-                        if (now() - lastActivitySince(sessionId) < stallThresholdMillis) continue
+                        val lastActivity = synchronized(activityLock) { lastActivityAt.getOrPut(sessionId) { now() } }
+                        if (now() - lastActivity < stallThresholdMillis) continue
                         // Already diagnosed and not yet worth a re-probe: the settle grace is
                         // still running. Once it elapses the session is probed exactly once per
                         // re-arm, so a wedged run costs one transcript read per grace period.
@@ -567,8 +597,66 @@ class RuntimeActivityRepository(
         appendLog(messages.eventSettled, diagnosis.reason.name, sessionId)
     }
 
-    /** When [sessionId] last produced something; sessions never seen count as silent from now. */
-    private fun lastActivitySince(sessionId: String): Long = synchronized(activityLock) { lastActivityAt.getOrPut(sessionId) { now() } }
+    /**
+     * Settles every session that was running on [target] when its server process exited or
+     * restarted.
+     *
+     * A restarted local OpenCode server comes back with no in-memory turn loops for runs that were
+     * in flight before the crash, so those sessions never emit `session.idle` or `session.error`
+     * on their own. Settling them here clears the drawer spinner, releases the wake-lock lease,
+     * notifies background users, and emits a [OpenCodeEvent.SessionError] so any open chat stops
+     * spinning immediately instead of waiting for the stall watchdog.
+     */
+    private suspend fun settleInterruptedSessions(target: RuntimeTarget) {
+        var interrupted = emptySet<String>()
+        mutableState.update { current ->
+            interrupted =
+                synchronized(activityLock) {
+                    current.activeSessionIds.filterTo(mutableSetOf()) { sid ->
+                        val owner = sessionTargets[sid]
+                        owner == null || owner == target.id
+                    }
+                }
+            if (interrupted.isEmpty() && current.permissions.isEmpty()) {
+                current
+            } else {
+                current.copy(
+                    activeSessionIds = current.activeSessionIds - interrupted,
+                    settledSessionIds = current.settledSessionIds + interrupted,
+                    mutedSessionIds = current.mutedSessionIds + interrupted,
+                    permissions = current.permissions.filter(keepPermission),
+                    currentSteps = current.currentSteps - interrupted,
+                )
+            }
+        }
+        if (interrupted.isEmpty()) return
+        synchronized(parentLock) { runtimeIdleSessionIds.addAll(interrupted) }
+        synchronized(activityLock) {
+            interrupted.forEach { sessionId ->
+                lastActivityAt -= sessionId
+                reportedStalls -= sessionId
+                stallDetectedAt -= sessionId
+                sessionTargets -= sessionId
+            }
+        }
+        val detail = messages.runtimeRestartedError
+        for (sessionId in interrupted) {
+            mutableEvents.emit(
+                OpenCodeEvent.SessionError(
+                    sessionId = sessionId,
+                    message = detail,
+                    name = RUNTIME_RESTARTED_ERROR_NAME,
+                ),
+            )
+            appendLog(messages.eventError, detail, sessionId)
+        }
+        for (sessionId in interrupted) {
+            val parentId = parentOf(sessionId)
+            if (parentId == null || parentId !in interrupted) {
+                onSessionError?.invoke(sessionId, detail, RUNTIME_RESTARTED_ERROR_NAME, target.id)
+            }
+        }
+    }
 
     private fun recordActivity(sessionId: String) {
         if (sessionId.isBlank()) return
@@ -640,6 +728,9 @@ class RuntimeActivityRepository(
     fun markSessionRunning(sessionId: String) {
         if (sessionId.isBlank()) return
         synchronized(parentLock) { runtimeIdleSessionIds.remove(sessionId) }
+        registry.selected.value?.id?.let { targetId ->
+            synchronized(activityLock) { sessionTargets[sessionId] = targetId }
+        }
         recordActivity(sessionId)
         mutableState.update { current ->
             current.copy(
@@ -843,6 +934,7 @@ class RuntimeActivityRepository(
             markRuntimeIdle(event.sessionId)
         } else {
             markRuntimeRunning(event.sessionId)
+            synchronized(activityLock) { sessionTargets[event.sessionId] = target.id }
         }
         mutableState.update { current ->
             current.copy(
@@ -876,8 +968,9 @@ class RuntimeActivityRepository(
     }
 
     /**
-     * Settles a session the runtime reported failed, resuming its turn instead when the
-     * failure is a dropped provider stream.
+     * Settles a session the runtime reported failed, resuming its turn instead when the failure
+     * is transient: a dropped provider stream, or the provider being briefly overloaded,
+     * unavailable or behind a failed gateway.
      */
     private fun handleSessionError(
         target: RuntimeTarget,
@@ -885,6 +978,7 @@ class RuntimeActivityRepository(
     ) {
         event.sessionId?.let { sessionId ->
             markRuntimeIdle(sessionId)
+            synchronized(activityLock) { sessionTargets -= sessionId }
             mutableState.update { current ->
                 current.copy(
                     activeSessionIds = current.activeSessionIds - sessionId,
@@ -899,19 +993,20 @@ class RuntimeActivityRepository(
         // settle their own state; there is nothing to log or notify here.
         if (event.isAbort) return
         appendLog(messages.eventError, event.message, event.sessionId)
-        // A dropped provider stream (ECONNRESET while reading the response) is transient
-        // by nature: the runtime, the model and the task are all fine, only the socket
-        // died - and it dies for every session sharing the device's network path at the
-        // same instant. Resuming the turn is worth more than notifying about it, so the
-        // failure notification is skipped for exactly the failures the resume covers;
-        // the transcript keeps the error card and the activity log keeps the entry either
-        // way. Anything else - including a streak whose resumes are exhausted - keeps
-        // its notification. Skipping the notification also skips the crash/analytics
-        // recording behind it, which is intended: a drop that resumed is not a failure,
+        // A dropped provider stream (ECONNRESET while reading the response) and a provider
+        // that was briefly overloaded or unavailable (HTTP 502/503/504, "overloaded",
+        // "service unavailable", ...) are transient by nature: the runtime, the model and
+        // the task are all fine, and a later prompt usually finishes the turn. Resuming is
+        // worth more than notifying about it, so the failure notification is skipped for
+        // exactly the failures the resume covers; the transcript keeps the error card and
+        // the activity log keeps the entry either way. Rate limits (429) and content-safety
+        // refusals keep their notification, as does anything else - including a streak whose
+        // resumes are exhausted. Skipping the notification also skips the crash/analytics
+        // recording behind it, which is intended: a failure that resumed is not a failure,
         // and an exhausted streak reports on the failure that finally surfaces.
         val sessionId = event.sessionId
         if (sessionId != null &&
-            classifyChatError(event.message) == ChatErrorKind.TRANSIENT_CONNECTION &&
+            isSafeToAutoResume(event.message) &&
             transportResumeScheduler.canResume(sessionId)
         ) {
             transportResumeScheduler.schedule(
@@ -995,13 +1090,16 @@ class RuntimeActivityRepository(
         force: Boolean = false,
     ) {
         if (sessionId.isBlank()) return
+        var activated = false
         mutableState.update { current ->
             if (!force && (sessionId in current.settledSessionIds || sessionId in current.completedSessionIds)) {
                 current
             } else {
+                activated = true
                 current.copy(activeSessionIds = current.activeSessionIds + sessionId)
             }
         }
+        if (activated) synchronized(activityLock) { sessionTargets[sessionId] = target.id }
         activateAncestors(target, sessionId)
     }
 
@@ -1028,6 +1126,7 @@ class RuntimeActivityRepository(
             // no proof about the child, but it is proof that the parent is waiting on something —
             // and a child that has genuinely wedged is still caught on its own clock.
             recordActivity(ancestorId)
+            synchronized(activityLock) { sessionTargets[ancestorId] = target.id }
             mutableState.update { current ->
                 current.copy(
                     activeSessionIds = current.activeSessionIds + ancestorId,
@@ -1143,6 +1242,7 @@ class RuntimeActivityRepository(
 
         /** How long a reconnect waits for the runtime to say what is running before going on without. */
         private const val BUSY_SESSIONS_TIMEOUT_MILLIS = 5_000L
+        const val RUNTIME_RESTARTED_ERROR_NAME = "RuntimeRestarted"
     }
 }
 

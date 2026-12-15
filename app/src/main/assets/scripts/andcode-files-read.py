@@ -521,16 +521,15 @@ def _the_file(file_arg):
 def _files_mentioning(root, needles):
     """{needle: [source files under [root] that contain it]}. Every file is read once, whatever the
     number of needles: with twenty names that is twenty times fewer reads."""
+    shared = S._ns.get("files_mentioning")
+    if shared is not None:
+        return shared(root, needles)
     found = {needle: [] for needle in needles}
     for path in S.list_files(root):
         if path.suffix.lower() not in S.SOURCE_EXTENSIONS:
             continue
-        try:
-            if os.path.getsize(path) > S.MAX_PARSE_BYTES:
-                continue
-            with open(path, "rb") as handle:
-                data = handle.read()
-        except OSError:
+        data = S._read_bytes(path, S.MAX_PARSE_BYTES)
+        if data is None:
             continue
         for needle in needles:
             if needle.encode() in data:

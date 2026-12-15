@@ -313,6 +313,14 @@ interface RuntimeTarget : OpenCodeBackend {
     val state: StateFlow<RuntimeState>
 
     /**
+     * Emits whenever the server process backing this target exits or restarts, ending any
+     * in-flight turns whose server-side loop died with it without sending `session.idle` or
+     * `session.error`.
+     */
+    val processExits: Flow<Unit>?
+        get() = null
+
+    /**
      * Which Android-local agent this target drives, or null for remote targets.
      *
      * The UI branches on this rather than on [id] so that adding an agent never means hunting for

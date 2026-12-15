@@ -48,6 +48,10 @@ same processes:
   in the file named by `fullOutput`. A command still running after `timeout_s` (at most 110) keeps
   running as a job: poll it with `run_shell_job` (`wait_s`, `cancel`). `on_timeout: "stop"` stops it
   instead. Use `run_start` for servers and watchers.
+- `run_environment` gives the CPU architecture, cores, free memory and disk, whether you run under
+  PRoot, the process count and a safe `-j` for builds, with a note when memory, disk or Android's
+  limit on child processes is tight. `tools: true` also says which compilers and runtimes start.
+  Call it once before a heavy build or test run instead of `uname`, `nproc`, `free` and `df`.
 
 ## Examples
 

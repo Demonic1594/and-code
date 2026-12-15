@@ -33,10 +33,9 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 import uuid
 from pathlib import Path
 
@@ -164,25 +163,37 @@ def accepting_host(port):
     return None
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Leaves a 3xx as the answer: where it leads is not this device's server."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 # Direct, never through a proxy the agent's environment may set, and never past a redirect: the server
-# is on this device, and a request of ours should not leave it.
-_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+# is on this device, and a request of ours should not leave it. urllib (with http.client and ssl) costs
+# about 7 MB and 10 ms to import, and most chats only use run_shell, so it loads on the first HTTP check.
+_DIRECT = None
+
+
+def _direct_opener():
+    global _DIRECT
+    if _DIRECT is None:
+        import urllib.request
+
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            """Leaves a 3xx as the answer: where it leads is not this device's server."""
+
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        _DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    return _DIRECT
 
 
 def http_status(host, port, path):
     """The HTTP status a GET of `path` gets, or None when nothing answers."""
+    import urllib.error
+    import urllib.request
+
     netloc = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
     if not path.startswith("/"):
         path = "/" + path
     try:
-        with _DIRECT.open(urllib.request.Request(f"http://{netloc}{path}", method="GET"), timeout=3) as response:
+        with _direct_opener().open(urllib.request.Request(f"http://{netloc}{path}", method="GET"), timeout=3) as response:
             return response.status
     except urllib.error.HTTPError as error:
         return error.code
@@ -717,6 +728,10 @@ class Shell:
         self.env_file = self.state / f"{self.tag}.env"
         self.jobs = {}
         self.job_count = 0
+        # One command at a time per shell; another chat's shell runs at the same time.
+        self.lock = threading.Lock()
+        self.cancelled = False
+        self.used = time.monotonic()
 
     def _spawn(self):
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -801,7 +816,8 @@ class Shell:
                 logs.append((path.stat().st_mtime, path))
             except OSError:
                 continue
-        running = {job.log for job in self.jobs.values() if job.running()}
+        # Every chat's shell writes to this folder, so a log is kept while any of them still runs its job.
+        running = {job.log for shell in all_shells() for job in list(shell.jobs.values()) if job.running()}
         for _, old in sorted(logs)[:-KEEP_SHELL_LOGS]:
             if old not in running:
                 old.unlink(missing_ok=True)
@@ -809,8 +825,16 @@ class Shell:
         for job_id in finished[: max(0, len(self.jobs) - KEEP_JOBS)]:
             del self.jobs[job_id]
 
+    def interrupt(self):
+        """The client cancelled the command running now: stop it and everything it started."""
+        proc = self.proc
+        if proc is not None and proc.poll() is None:
+            self.cancelled = True
+            _kill_group(proc)
+
     def run(self, command, timeout, cwd=None, background=True, limit_s=DEFAULT_JOB_MINUTES * 60):
         notes = []
+        self.cancelled = False
         if not self.alive():
             if self.proc is not None or self.count:
                 self.stop()
@@ -879,7 +903,11 @@ class Shell:
             script.unlink(missing_ok=True)
             env_out.unlink(missing_ok=True)
             result.update(exitCode=code, cwd=self.cwd)
-            notes.append(f"The command ended the shell (exit or exec). The next command starts a new one in {self.cwd}.")
+            if self.cancelled:
+                result["cancelled"] = True
+                notes.append(f"Cancelled, with everything it started. The next command starts a new shell in {self.cwd}.")
+            else:
+                notes.append(f"The command ended the shell (exit or exec). The next command starts a new one in {self.cwd}.")
         try:
             output, unread = _read_log(log)
         except OSError:
@@ -891,6 +919,53 @@ class Shell:
 
 
 SHELL = Shell()
+# OpenCode and Codex run one server for all their chats. Each chat they name gets its own shell, so its
+# folder, exported variables and background jobs are not another chat's. Calls that name no chat, and
+# the chat this process was started for, use SHELL.
+_SHELLS = {}
+_SHELLS_LOCK = threading.Lock()
+# The tools/call each thread is answering, so a cancellation can find the shell running it.
+_CALL = threading.local()
+_RUNNING = {}
+
+
+# Bash processes kept running for chats at once. Each is a real process under PRoot, and Android 12 and
+# later stop child processes of all apps past 32 together, so a server that serves many chats ends the
+# shells used longest ago. Their folder and exported variables are saved, so the chat's next command
+# starts a new shell where the last one was; background jobs are processes of their own and go on.
+MAX_LIVE_SHELLS = 4
+
+
+def chat_shell():
+    """The shell of the chat the current call comes from."""
+    chat = andcode_bridge.current_chat()
+    if not chat or chat == andcode_bridge._clean_chat(os.environ.get(andcode_bridge.SESSION_ENV)):
+        shell = SHELL
+    else:
+        with _SHELLS_LOCK:
+            shell = _SHELLS.get(chat)
+            if shell is None:
+                shell = _SHELLS[chat] = Shell(SHELL.dir, SHELL.state)
+    shell.used = time.monotonic()
+    _end_idle_shells(shell)
+    return shell
+
+
+def _end_idle_shells(keep):
+    """Stops the bash of the shells used longest ago, past MAX_LIVE_SHELLS, but never one running a command."""
+    live = [shell for shell in all_shells() if shell is not keep and shell.alive()]
+    live.sort(key=lambda shell: shell.used, reverse=True)
+    for shell in live[MAX_LIVE_SHELLS - 1 :]:
+        if shell.lock.acquire(blocking=False):
+            try:
+                shell.stop()
+            finally:
+                shell.lock.release()
+
+
+def all_shells():
+    with _SHELLS_LOCK:
+        return [SHELL, *_SHELLS.values()]
 
 
 def tool_shell(args):
@@ -904,9 +979,22 @@ def tool_shell(args):
         raise ToolError("on_timeout must be background or stop")
     minutes = _bounded(args, "max_minutes", DEFAULT_JOB_MINUTES, 1, MAX_JOB_MINUTES)
     cwd = args.get("cwd") or None
-    if args.get("fresh"):
-        SHELL.forget()
-    result, output, log, notes = SHELL.run(command, timeout, cwd, background=on_timeout == "background", limit_s=minutes * 60)
+    shell = chat_shell()
+    request_id = getattr(_CALL, "id", None)
+    with shell.lock:
+        if _was_cancelled(request_id):
+            # Cancelled while it waited for this chat's earlier command: it never runs.
+            raise ToolError("cancelled before it started")
+        if request_id is not None:
+            _RUNNING[request_id] = shell
+        try:
+            if args.get("fresh"):
+                shell.forget()
+            result, output, log, notes = shell.run(
+                command, timeout, cwd, background=on_timeout == "background", limit_s=minutes * 60
+            )
+        finally:
+            _RUNNING.pop(request_id, None)
     text, trimmed = trim_output(output, max_chars, full_log=str(log))
     if trimmed:
         result["trimmed"] = trimmed
@@ -918,12 +1006,14 @@ def tool_shell(args):
 
 def tool_shell_job(args):
     job_id = str(args.get("job") or "").strip()
+    shell = chat_shell()
     if not job_id:
-        if not SHELL.jobs:
+        jobs = list(shell.jobs.values())
+        if not jobs:
             return "No background commands in this session."
-        rows = [_dump(dict(job.summary(), command=job.command[:200])) for job in SHELL.jobs.values()]
+        rows = [_dump(dict(job.summary(), command=job.command[:200])) for job in jobs]
         return "\n".join(rows)
-    job = SHELL.jobs.get(job_id)
+    job = shell.jobs.get(job_id)
     if job is None:
         raise ToolError(f"no background command {job_id} in this session (the run server may have restarted)")
     max_chars = _bounded(args, "max_chars", DEFAULT_SHELL_CHARS, 500, MAX_SHELL_CHARS)
@@ -943,6 +1033,177 @@ def tool_shell_job(args):
     if job.running():
         result["note"] = f"Still running. Call run_shell_job again with job \"{job.id}\" to keep waiting, or cancel: true to stop it."
     return _dump(result) + "\n--- output ---\n" + text
+
+
+# ----------------------------------------------------------------------------- run_environment
+
+# Commands an agent reaches for, with the flag that prints a version. Run only when asked (tools: true):
+# under PRoot each start costs tens of milliseconds, and the check is there to catch a program that is
+# installed but can't start, such as a JVM refused by the device's W^X rule.
+TOOLCHAIN = (
+    ("python3", "--version"),
+    ("node", "--version"),
+    ("npm", "--version"),
+    ("java", "-version"),
+    ("gcc", "--version"),
+    ("clang", "--version"),
+    ("make", "--version"),
+    ("go", "version"),
+    ("rustc", "--version"),
+    ("git", "--version"),
+    ("rg", "--version"),
+    ("ctags", "--version"),
+    ("ast-grep", "--version"),
+)
+TOOL_CHECK_TIMEOUT_S = 15
+# Android 12 and later stop child processes of all apps together past 32 ("phantom processes").
+PHANTOM_LIMIT = 32
+# Room a parallel compile or test worker needs, for the suggested job count.
+MB_PER_JOB = 700
+
+
+def _meminfo():
+    info = {}
+    try:
+        with open("/proc/meminfo", encoding="ascii", errors="replace") as handle:
+            for line in handle:
+                key, _, rest = line.partition(":")
+                fields = rest.split()
+                if fields and fields[0].isdigit():
+                    info[key] = int(fields[0]) // 1024  # MB
+    except OSError:
+        pass
+    return info
+
+
+def _tracer():
+    """The name of the program tracing this one (proot, a debugger), or None."""
+    try:
+        with open("/proc/self/status", encoding="ascii", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("TracerPid:"):
+                    pid = line.split()[1]
+                    break
+            else:
+                return None
+    except OSError:
+        return None
+    if pid == "0":
+        return None
+    # The program's own file name: the kernel cuts comm to 15 characters, and the app starts PRoot as
+    # libopencode_android_proot.so, which comm shows as "libopencode_and".
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as handle:
+            argv0 = handle.read().split(b"\0", 1)[0].decode("utf-8", "replace")
+        if argv0:
+            return os.path.basename(argv0)
+    except OSError:
+        pass
+    try:
+        with open(f"/proc/{pid}/comm", encoding="utf-8", errors="replace") as handle:
+            return handle.read().strip() or "unknown"
+    except OSError:
+        return "unknown"
+
+
+def _is_proot(tracer):
+    return bool(tracer) and "proot" in tracer.lower()
+
+
+def _free_mb(path):
+    try:
+        stat = os.statvfs(path)
+    except OSError:
+        return None
+    return {"freeMb": stat.f_bavail * stat.f_frsize // (1024 * 1024), "totalMb": stat.f_blocks * stat.f_frsize // (1024 * 1024)}
+
+
+def _process_count():
+    try:
+        return sum(1 for name in os.listdir("/proc") if name.isdigit())
+    except OSError:
+        return None
+
+
+def _toolchain():
+    """{program: its version line, or why it can't start} for each one installed, checked side by side."""
+    import concurrent.futures
+
+    installed = [(name, flag, shutil.which(name)) for name, flag in TOOLCHAIN]
+    installed = [(name, flag, path) for name, flag, path in installed if path]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        answers = list(pool.map(lambda item: _version_of(*item), installed))
+    return {name: answer for (name, _, _), answer in zip(installed, answers)}
+
+
+def _version_of(name, flag, path):
+    """Its version line, or why it can't start."""
+    try:
+        proc = subprocess.run(
+            [path, flag], capture_output=True, text=True, errors="replace", timeout=TOOL_CHECK_TIMEOUT_S, stdin=subprocess.DEVNULL
+        )
+    except subprocess.TimeoutExpired:
+        return f"did not answer {flag} within {TOOL_CHECK_TIMEOUT_S} s"
+    except OSError as error:
+        return f"can't start: {error.strerror or error}"
+    # The JVM names JAVA_TOOL_OPTIONS before its version.
+    text = [line for line in (proc.stdout.strip() or proc.stderr.strip()).splitlines() if not line.startswith("Picked up ")]
+    first = text[0][:120] if text else ""
+    return first if proc.returncode == 0 else f"can't start (exit {proc.returncode}): {' '.join(text[-2:])[:200]}"
+
+
+def tool_environment(args):
+    memory = _meminfo()
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    available = memory.get("MemAvailable")
+    tracer = _tracer()
+    result = {
+        "arch": os.uname().machine,
+        "kernel": os.uname().release,
+        "cpus": cpus,
+        "memoryMb": {"total": memory.get("MemTotal"), "available": available, "swapFree": memory.get("SwapFree")},
+        "underProot": _is_proot(tracer),
+    }
+    if tracer and not _is_proot(tracer):
+        result["tracedBy"] = tracer
+    try:
+        result["load1m"] = round(os.getloadavg()[0], 2)
+    except OSError:
+        pass
+    disks = {}
+    for label, path in (("workspace", "/workspace"), ("tmp", tempfile.gettempdir()), ("home", str(Path.home()))):
+        if os.path.isdir(path):
+            disks[label] = dict(path=path, **(_free_mb(path) or {}))
+    result["disk"] = disks
+    processes = _process_count()
+    if processes is not None:
+        result["processes"] = processes
+    jobs = max(1, min(cpus, available // MB_PER_JOB)) if available else cpus
+    result["suggestedJobs"] = jobs
+    notes = []
+    if available is not None and available < 1500:
+        notes.append(f"Only {available} MB of memory is free: build and test with -j{jobs} or fewer, and stop servers you no longer need.")
+    if result["underProot"]:
+        notes.append(
+            "Running under PRoot: every system call is relayed, so many small file operations and process starts are slow."
+            " Prefer one batched command or the files_* tools over loops of small shell commands."
+        )
+    if processes is not None and processes >= PHANTOM_LIMIT - 8:
+        notes.append(
+            f"{processes} processes are running. Android 12+ may stop child processes past {PHANTOM_LIMIT} across all apps"
+            " (\"signal 9\"), so stop what you no longer need."
+        )
+    for label, disk in disks.items():
+        if disk.get("freeMb") is not None and disk["freeMb"] < 1024:
+            notes.append(f"{label} ({disk['path']}) has only {disk['freeMb']} MB free.")
+    if args.get("tools") is True:
+        result["toolchain"] = _toolchain()
+        broken = [name for name, line in result["toolchain"].items() if line.startswith(("can't start", "did not answer"))]
+        if broken:
+            notes.append(f"Installed but not working: {', '.join(broken)}.")
+    if notes:
+        result["note"] = " ".join(notes)
+    return result
 
 
 PROCESS_NOTE = (
@@ -1020,6 +1281,18 @@ TOOLS = [
         "annotations": {"title": "Read process output", **READ_ONLY},
     },
     {
+        "name": "run_environment",
+        "description": "Use instead of uname, nproc, free, df, ps | wc and --version checks in the shell: this machine's CPU "
+        "architecture, cores, free memory and disk, whether it runs under PRoot, how many processes run, a safe parallel job "
+        "count (-j), and warnings that matter here (little memory, Android's limit on child processes). tools: true also "
+        "checks which compilers, runtimes and search tools are installed and actually start.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"tools": {"type": "boolean", "description": "Also check the toolchain (slower: starts each program once)."}},
+        },
+        "annotations": {"title": "Machine and toolchain", **READ_ONLY},
+    },
+    {
         "name": "run_list",
         "description": "Use instead of ps or `andcode-run list`: every kept process with status, port (portSource given or detected), URL, uptime, restarts and exit code.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -1089,6 +1362,7 @@ HANDLERS = {
     "run_start": tool_start,
     "run_logs": tool_logs,
     "run_list": tool_list,
+    "run_environment": tool_environment,
     "run_stop": tool_stop,
     "run_restart": tool_restart,
 }
@@ -1117,6 +1391,20 @@ def serve(stdin, stdout):
         try:
             msg = json.loads(line)
         except json.JSONDecodeError:
+            print("and-code-run: skipped a line that is not JSON", file=sys.stderr, flush=True)
+            continue
+        if not isinstance(msg, dict):
+            # A batch or a bare value. MCP sends one object per line, and an answer to these has no id
+            # a client could match, so it is logged and the server keeps serving.
+            print("and-code-run: skipped a line that is not one JSON-RPC object", file=sys.stderr, flush=True)
+            continue
+        if msg.get("params") is None:
+            msg["params"] = {}
+        params = msg["params"]
+        if not isinstance(params, dict) or not isinstance(params.get("arguments") or {}, dict):
+            # Positional params, or arguments that are not an object: refused, not a crash that ends the server.
+            if msg.get("id") is not None:
+                respond(stdout, {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32602, "message": "invalid params: params and arguments must be JSON objects"}})
             continue
         method = msg.get("method")
         mid = msg.get("id")
@@ -1140,20 +1428,70 @@ def serve(stdin, stdout):
         elif method == "tools/list":
             respond(stdout, {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
         elif method == "tools/call":
-            params = msg.get("params", {})
-            andcode_bridge.note_call(params)
-            text, is_error = handle(params.get("name"), params.get("arguments") or {})
-            result = {"content": [{"type": "text", "text": text}]}
-            if is_error:
-                result["isError"] = True
-            respond(stdout, {"jsonrpc": "2.0", "id": mid, "result": result})
+            # Each call on its own thread: a long run_shell or a start waiting for its port no longer
+            # holds up a run_shell_job, a run_stop or another chat's command behind it.
+            call = threading.Thread(target=_answer_call, args=(stdout, mid, msg.get("params", {})), daemon=True)
+            with _CALLS_LOCK:
+                _CALLS[call] = mid
+            call.start()
+        elif method == "notifications/cancelled":
+            cancel(msg.get("params", {}).get("requestId"))
         elif mid is not None:
             respond(stdout, {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
+    # Input ended: the calls still running are answered before the server goes.
+    with _CALLS_LOCK:
+        calls = list(_CALLS)
+    for call in calls:
+        call.join()
+
+
+_CALLS = {}  # running call thread -> its request id
+_CALLS_LOCK = threading.Lock()
+_CANCELLED = set()
+_STDOUT_LOCK = threading.Lock()
+
+
+def _answer_call(stdout, mid, params):
+    _CALL.id = mid
+    try:
+        andcode_bridge.note_call(params)
+        text, is_error = handle(params.get("name"), params.get("arguments") or {})
+        result = {"content": [{"type": "text", "text": text}]}
+        if is_error:
+            result["isError"] = True
+        with _CALLS_LOCK:
+            cancelled = mid in _CANCELLED
+            _CANCELLED.discard(mid)
+            _CALLS.pop(threading.current_thread(), None)
+        # A cancelled request gets no answer, as MCP asks.
+        if not cancelled:
+            respond(stdout, {"jsonrpc": "2.0", "id": mid, "result": result})
+    finally:
+        with _CALLS_LOCK:
+            _CALLS.pop(threading.current_thread(), None)
+
+
+def _was_cancelled(request_id):
+    with _CALLS_LOCK:
+        return request_id is not None and request_id in _CANCELLED
+
+
+def cancel(request_id):
+    """The client gave up on a call: a run_shell command it was waiting on is stopped."""
+    with _CALLS_LOCK:
+        if request_id is None or request_id not in _CALLS.values():
+            return
+        _CANCELLED.add(request_id)
+    shell = _RUNNING.get(request_id)
+    if shell is not None:
+        shell.interrupt()
 
 
 def respond(stream, obj):
-    stream.write(json.dumps(obj) + "\n")
-    stream.flush()
+    line = json.dumps(obj) + "\n"
+    with _STDOUT_LOCK:
+        stream.write(line)
+        stream.flush()
 
 
 def main():
@@ -1165,7 +1503,8 @@ def main():
     try:
         serve(sys.stdin, sys.stdout)
     finally:
-        SHELL.close()
+        for shell in all_shells():
+            shell.close()
 
 
 if __name__ == "__main__":

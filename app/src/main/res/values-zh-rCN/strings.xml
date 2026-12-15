@@ -271,7 +271,12 @@
     <string name="no_uncommitted_changes">没有未提交的更改</string>
     <string name="open_file">打开</string>
 
-    <string name="local_runtime_screen_title">本地 OpenCode</string>
+    <string name="local_runtime_screen_title">本地运行环境</string>
+    <string name="runtime_check_pending">待检测</string>
+    <string name="runtime_check_active">检测中…</string>
+    <string name="runtime_scanning">扫描中…</string>
+    <string name="runtime_loading">加载中…</string>
+    <string name="opencode_service_status">OpenCode 服务状态</string>
     <string name="refresh_diagnostics_description">刷新诊断和更新信息</string>
     <string name="operation_failed_title">操作失败</string>
     <string name="update_confirm_title">更新到 OpenCode %1$s？</string>
@@ -582,7 +587,7 @@
     <string name="assistant_disabled_pill">已禁用</string>
     <string name="voice_settings_row">语音设置</string>
     <string name="provider_settings_row">提供商设置</string>
-    <string name="settings_local_runtime_row">本地运行时</string>
+    <string name="settings_local_runtime_row">本地运行环境</string>
     <string name="remote_connection_row">远程连接</string>
     <string name="settings_workspace_row">工作区</string>
     <string name="notifications_row">通知</string>
@@ -937,6 +942,7 @@
     <string name="side_panel_files_title">文件</string>
     <string name="side_panel_files_desc">文件浏览器</string>
     <string name="action_copy">复制</string>
+    <string name="message_actions">消息操作</string>
     <string name="action_copy_markdown">复制为 Markdown</string>
     <string name="reply_action_copy">复制回复</string>
     <string name="reply_copied">已复制</string>
@@ -959,6 +965,9 @@
     <string name="reply_speech_code_omitted">已省略代码。</string>
     <string name="reply_speech_unavailable">此设备无法朗读。请在系统设置中安装或启用文字转语音引擎。</string>
     <string name="action_edit_message">编辑并重新发送</string>
+    <string name="action_delete_from_here">从这里删除</string>
+    <string name="delete_message_from_here_title">删除这条消息及其之后的所有内容？</string>
+    <string name="delete_message_from_here_body">它们将从聊天和模型上下文中移除。此操作无法撤销。</string>
     <string name="attach_file">文件</string>
     <string name="attach_camera">相机</string>
     <string name="attach_gallery">图库</string>
@@ -1381,6 +1390,7 @@
     <string name="activity_event_error">执行错误</string>
     <string name="activity_event_stalled">运行已无响应</string>
     <string name="activity_event_settled">已结束停滞的运行</string>
+    <string name="activity_event_runtime_restarted">本次运行期间本地 OpenCode 服务器已重启</string>
     <string name="activity_event_question">问题</string>
     <string name="activity_event_unknown">不支持的事件</string>
     <string name="connection_info_incomplete">连接信息不完整</string>
@@ -1598,6 +1608,25 @@
     <string name="chat_menu_more">更多选项</string>
     <string name="chat_menu_share">分享聊天</string>
     <string name="chat_menu_copy_markdown">复制为 Markdown</string>
+    <string name="chat_menu_give_to_agent">让智能体阅读此聊天</string>
+    <string name="chat_menu_attach_transcript">将此聊天记录附加到我的消息中</string>
+    <string name="chat_transcript_read_prompt">本次聊天的完整记录（包括每次工具调用及其结果）已保存在 `%1$s` 中。请根据需要查阅：这是一份只读副本，对其进行修改不会对聊天内容产生任何影响。</string>
+    <string name="chat_transcript_saved_for_agent">完整的聊天记录已作为文件保存在工作区中，而您的消息是要求 AI 代理打开该文件。</string>
+    <string name="chat_transcript_attached">聊天记录已附加到你的下一条消息中，供智能体阅读。</string>
+    <string name="transcript_turn">对话轮次 %1$d</string>
+    <string name="transcript_session">会话</string>
+    <string name="transcript_exported">已于 %1$s 导出</string>
+    <string name="session_tools_transcript">聊天记录</string>
+    <string name="session_tools_transcript_subtitle">阅读并编辑此聊天记录的完整内容</string>
+    <string name="transcript_editor_reset">根据聊天记录重建对话内容</string>
+    <string name="transcript_editor_note">只有你可以编辑此内容。AI 代理获得的是只读副本，而聊天记录本身保持不变。</string>
+    <string name="transcript_editor_saved">聊天记录已保存</string>
+    <string name="transcript_editor_save_failed">无法保存聊天记录</string>
+    <string name="transcript_messages">消息：%1$d</string>
+    <string name="transcript_tool_calls">工具调用：%1$d</string>
+    <string name="transcript_subagent">子代理</string>
+    <string name="transcript_more_characters">……还有 %1$d 个字符</string>
+    <string name="transcript_start_left_out">……此聊天的开头已省略：完整内容太长，无法发送。</string>
     <string name="chat_usage_title">此聊天的用量</string>
     <string name="chat_usage_tokens">输入 %1$s · 输出 %2$s</string>
     <string name="transcript_user">你</string>

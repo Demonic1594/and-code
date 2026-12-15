@@ -99,6 +99,53 @@ class BridgeModuleScriptTest {
     }
 
     @Test
+    fun `a reply the app writes at once is read in milliseconds, not after a whole poll`() {
+        val bridgeDir = temp.newFolder("fast-bridge")
+        val result =
+            run(
+                """
+                import pathlib, threading, time
+                pending = pathlib.Path(r'${bridgeDir.absolutePath}') / 'pending'
+                responses = pathlib.Path(r'${bridgeDir.absolutePath}') / 'responses'
+                def app():
+                    while True:
+                        for f in (pending.glob('*.json') if pending.exists() else []):
+                            f.unlink()
+                            b.write_atomic(responses / f.name, {'ok': True, 'data': 'done'})
+                            return
+                        time.sleep(0.002)
+                threading.Thread(target=app, daemon=True).start()
+                started = time.monotonic()
+                print(b.request(pending, responses, 'list', {}, 10, 1.0))
+                print(time.monotonic() - started < 0.5)
+                """,
+            )
+        assertEquals("done\nTrue", result)
+    }
+
+    @Test
+    fun `calls handled on two threads each send their own chat`() {
+        val result =
+            run(
+                """
+                import threading
+                seen = {}
+                def call(chat):
+                    b.note_call({'_meta': {'ai.opencode/sessionID': chat}})
+                    started.wait()
+                    seen[chat] = b.current_chat()
+                started = threading.Event()
+                threads = [threading.Thread(target=call, args=(c,)) for c in ('ses_a', 'ses_b')]
+                for t in threads: t.start()
+                started.set()
+                for t in threads: t.join()
+                print(seen['ses_a'], seen['ses_b'])
+                """,
+            )
+        assertEquals("ses_a ses_b", result)
+    }
+
+    @Test
     fun `an Android tool's own wait reaches the bridge`() {
         val android = File(script.parentFile, "andcode-android-mcp.py")
         val result =

@@ -266,4 +266,33 @@ class FilesEditScriptTest : FilesScriptProject() {
         assertTrue("the call through the object stays: $text", text.contains("unit.area()"))
         assertTrue(reply, reply.contains("Shapes.kt:11"))
     }
+
+    @Test
+    fun `a rename of a method renames the calls made on a subclass`() {
+        write(
+            "src/demo/Shapes.kt",
+            "package demo",
+            "",
+            "abstract class Shape {",
+            "    abstract fun area(): Double",
+            "}",
+            "",
+            "class Circle(val r: Double) : Shape() {",
+            "    override fun area(): Double = 3.14 * r * r",
+            "}",
+            "",
+            "fun main() {",
+            "    val c = Circle(2.0)",
+            "    println(c.area())",
+            "}",
+        )
+
+        tool("files_rename_symbol", """{"symbol": "Shape.area", "new_name": "surfaceArea", "dry_run": false}""")
+        val text = read("src/demo/Shapes.kt")
+
+        // The override is renamed, so a call left on the subclass would name a method that no longer exists.
+        assertTrue(text, text.contains("override fun surfaceArea(): Double"))
+        assertTrue("the call on the Circle was left behind: $text", text.contains("println(c.surfaceArea())"))
+        assertFalse(text, text.contains("area()"))
+    }
 }

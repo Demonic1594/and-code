@@ -1,15 +1,13 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import com.yugahashimoto.andcode.runtime.local.RunMcpScriptDriver.SHELL_SETUP
+import com.yugahashimoto.andcode.runtime.local.RunMcpScriptDriver.pythonStarts
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.File
-import java.util.concurrent.TimeUnit
 
 /**
  * The guest's `and-code-run` MCP server, run under the host's python3 with the app's side of the
@@ -24,50 +22,52 @@ class RunMcpScriptTest {
         assumeTrue("python3 is not installed", pythonStarts())
     }
 
-    /** Loads the script as module `m` with fast polling, plus a fake bridge `bridge(op, args)` set by [setup], and runs [code]. */
     private fun run(
         setup: String,
         code: String,
-    ): String {
-        val driver =
-            temp.newFile("driver.py").apply {
-                writeText(
-                    "import importlib.util, json, socket, threading, http.server, time\n" +
-                        "spec = importlib.util.spec_from_file_location('m', r'''${script.absolutePath}''')\n" +
-                        "m = importlib.util.module_from_spec(spec)\n" +
-                        "spec.loader.exec_module(m)\n" +
-                        "m.CHECK_INTERVAL_S = 0.01\n" +
-                        "m.SETTLE_S = 0.05\n" +
-                        setup.trimIndent() + "\n" +
-                        "m._call = bridge\n" +
-                        code.trimIndent() + "\n",
-                )
-            }
-        val out = temp.newFile("out.txt")
-        val process =
-            ProcessBuilder("python3", "-I", "-B", driver.absolutePath)
-                .redirectErrorStream(true)
-                .redirectOutput(out)
-                .start()
-        if (!process.waitFor(60, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            error("python3 timed out")
-        }
-        val output = out.readText()
-        check(process.exitValue() == 0) { output }
-        driver.delete()
-        out.delete()
-        return output.trim()
-    }
+    ): String = RunMcpScriptDriver.run(temp, setup, code)
 
     @Test
-    fun `the server lists the seven run tools`() {
+    fun `the server lists the eight run tools`() {
         val names =
             run(
                 "def bridge(op, args): raise AssertionError(op)",
                 "print(','.join(sorted(t['name'] for t in m.TOOLS)))",
             )
-        assertEquals("run_list,run_logs,run_restart,run_shell,run_shell_job,run_start,run_stop", names)
+        assertEquals("run_environment,run_list,run_logs,run_restart,run_shell,run_shell_job,run_start,run_stop", names)
+    }
+
+    @Test
+    fun `run_environment reports the machine and tells a program that starts from one that is broken`() {
+        val result =
+            run(
+                "def bridge(op, args): raise AssertionError(op)",
+                """
+                import os, tempfile
+                bin_dir = tempfile.mkdtemp()
+                for name, body in (('good', 'echo good 1.2.3'), ('bad', 'echo cannot map memory >&2; exit 1')):
+                    path = os.path.join(bin_dir, name)
+                    with open(path, 'w') as handle:
+                        handle.write('#!/bin/sh\n' + body + '\n')
+                    os.chmod(path, 0o755)
+                os.environ['PATH'] = bin_dir + os.pathsep + os.environ.get('PATH', '')
+                m.TOOLCHAIN = (('good', '--version'), ('bad', '--version'), ('missing', '--version'))
+                plain = m.tool_environment({})
+                keys = ('arch', 'cpus', 'memoryMb', 'underProot', 'disk', 'suggestedJobs')
+                print(sorted(k for k in keys if k in plain), 'toolchain' in plain)
+                print(plain['suggestedJobs'] >= 1, plain['underProot'])
+                full = m.tool_environment({'tools': True})
+                print(full['toolchain'])
+                print(any('bad' in note for note in [full.get('note', '')]))
+                """,
+            )
+        assertEquals(
+            "['arch', 'cpus', 'disk', 'memoryMb', 'suggestedJobs', 'underProot'] False\n" +
+                "True False\n" +
+                "{'good': 'good 1.2.3', 'bad': \"can't start (exit 1): cannot map memory\"}\n" +
+                "True",
+            result,
+        )
     }
 
     @Test
@@ -77,7 +77,7 @@ class RunMcpScriptTest {
                 "def bridge(op, args): raise AssertionError(op)",
                 "print(','.join(sorted(t['name'] for t in m.TOOLS if t['annotations']['readOnlyHint'])))",
             )
-        assertEquals("run_list,run_logs", readOnly)
+        assertEquals("run_environment,run_list,run_logs", readOnly)
     }
 
     @Test
@@ -566,47 +566,5 @@ class RunMcpScriptTest {
                 """,
             )
         assertEquals("1 2000 True", result)
-    }
-
-    @Test
-    fun `a server told to stop takes its shell and its saved variables with it`() {
-        val shell = temp.newFolder("shell")
-        // The saved variables live in the private folder under HOME, not beside the output logs.
-        val home = temp.newFolder("home")
-        val builder = ProcessBuilder("python3", "-I", "-B", script.absolutePath).redirectErrorStream(true)
-        builder.environment()["ANDCODE_RUN_SHELL_DIR"] = shell.absolutePath
-        builder.environment()["HOME"] = home.absolutePath
-        val process = builder.start()
-        try {
-            process.outputStream.write((SHELL_CALL + "\n").toByteArray())
-            process.outputStream.flush()
-            val reply = process.inputStream.bufferedReader().readLine()
-            assertTrue(reply, reply.contains("exitCode") && !reply.contains("isError"))
-            val saved = home.walk().single { it.extension == "env" }
-            assertTrue(saved.path, saved.exists())
-
-            process.destroy()
-            check(process.waitFor(30, TimeUnit.SECONDS)) { "the server did not stop on SIGTERM" }
-            assertFalse(saved.path, saved.exists())
-        } finally {
-            process.destroyForcibly()
-        }
-    }
-
-    private companion object {
-        /** A shell whose logs go to a temporary folder, and a bridge that must not be called. */
-        const val SHELL_SETUP = "import tempfile\nm.SHELL = m.Shell(tempfile.mkdtemp())\ndef bridge(op, args): raise AssertionError(op)"
-
-        /** One run_shell call, as a client writes it. */
-        const val SHELL_CALL =
-            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run_shell","arguments":{"command":"export A=1"}}}"""
-
-        val script: File =
-            listOf("src/main/assets/scripts/andcode-run-mcp.py", "app/src/main/assets/scripts/andcode-run-mcp.py")
-                .map(::File)
-                .first { it.isFile }
-
-        fun pythonStarts(): Boolean =
-            runCatching { ProcessBuilder("python3", "-c", "pass").start().waitFor(30, TimeUnit.SECONDS) }.getOrDefault(false)
     }
 }

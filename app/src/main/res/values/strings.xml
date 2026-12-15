@@ -268,6 +268,11 @@
     <string name="open_file">Open</string>
 
     <string name="local_runtime_screen_title">Local runtime</string>
+    <string name="runtime_check_pending">Waiting</string>
+    <string name="runtime_check_active">Checking…</string>
+    <string name="runtime_scanning">Scanning…</string>
+    <string name="runtime_loading">Loading…</string>
+    <string name="opencode_service_status">OpenCode service</string>
     <string name="refresh_diagnostics_description">Refresh diagnostics and update info</string>
     <string name="operation_failed_title">Operation failed</string>
     <string name="update_confirm_title">Update to OpenCode %1$s?</string>
@@ -958,6 +963,7 @@
     <string name="side_panel_files_title">Files</string>
     <string name="side_panel_files_desc">File explorer</string>
     <string name="action_copy">Copy</string>
+    <string name="message_actions">Message actions</string>
     <string name="action_copy_markdown">Copy as Markdown</string>
     <string name="reply_action_copy">Copy reply</string>
     <string name="reply_copied">Copied</string>
@@ -982,6 +988,9 @@
     <string name="action_copied">Copied</string>
     <string name="tool_copy_block">Copy %1$s</string>
     <string name="action_edit_message">Edit &amp; resend</string>
+    <string name="action_delete_from_here">Delete from here</string>
+    <string name="delete_message_from_here_title">Delete this message and everything after it?</string>
+    <string name="delete_message_from_here_body">They will be removed from the chat and from the model\'s context. This cannot be undone.</string>
     <string name="action_fork_session">Fork session</string>
     <string name="chat_fork_prompt_intro">Continuing from a forked conversation.</string>
     <string name="chat_fork_prompt_user">User</string>
@@ -1211,6 +1220,7 @@
     <string name="activity_event_error">Execution error</string>
     <string name="activity_event_stalled">Run has gone quiet</string>
     <string name="activity_event_settled">Stalled run settled</string>
+    <string name="activity_event_runtime_restarted">The local OpenCode server restarted while this run was in progress</string>
     <string name="activity_event_question">Question</string>
     <string name="activity_event_unknown">Unsupported event</string>
     <string name="connection_info_incomplete">Connection information is incomplete</string>
@@ -1677,6 +1687,25 @@
     <string name="chat_menu_more">More options</string>
     <string name="chat_menu_share">Share chat</string>
     <string name="chat_menu_copy_markdown">Copy as Markdown</string>
+    <string name="chat_menu_give_to_agent">Let the agent read this chat</string>
+    <string name="chat_menu_attach_transcript">Attach this chat to my message</string>
+    <string name="chat_transcript_read_prompt">This chat\'s full transcript, with every tool call and its result, is saved at `%1$s`. Read it as you need: it is a read-only copy, and changing it changes nothing in the chat.</string>
+    <string name="chat_transcript_saved_for_agent">The full transcript is saved in the workspace, and your message asks the agent to read it.</string>
+    <string name="chat_transcript_attached">The chat\'s transcript is attached to your next message, for the agent to read.</string>
+    <string name="transcript_turn">Turn %1$d</string>
+    <string name="transcript_session">Session</string>
+    <string name="transcript_exported">Exported on %1$s</string>
+    <string name="session_tools_transcript">Chat transcript</string>
+    <string name="session_tools_transcript_subtitle">Read and edit this chat\'s full record</string>
+    <string name="transcript_editor_reset">Rebuild from the chat</string>
+    <string name="transcript_editor_note">Only you can edit this. The agent gets a read-only copy, and the chat itself stays as it is.</string>
+    <string name="transcript_editor_saved">Chat transcript saved</string>
+    <string name="transcript_editor_save_failed">Couldn\'t save the chat transcript</string>
+    <string name="transcript_messages">Messages: %1$d</string>
+    <string name="transcript_tool_calls">Tool calls: %1$d</string>
+    <string name="transcript_subagent">subagent</string>
+    <string name="transcript_more_characters">… %1$d more characters</string>
+    <string name="transcript_start_left_out">… The start of this chat is left out: the whole of it is too long to send.</string>
     <string name="chat_usage_title">Usage in this chat</string>
     <string name="chat_usage_tokens">%1$s in · %2$s out</string>
     <string name="transcript_user">You</string>

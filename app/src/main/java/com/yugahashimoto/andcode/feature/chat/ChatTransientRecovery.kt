@@ -94,7 +94,8 @@ internal class ChatTransientRecovery(
     }
 
     /**
-     * True while the chat is still reporting the transient disconnect that triggered recovery.
+     * True while the chat is still reporting the transient failure that triggered recovery: a dropped
+     * connection, or a provider overload or gateway failure the repository resumes.
      *
      * [ChatUiState.isConnected] is deliberately not consulted: it is a sticky "has ever connected"
      * flag that stays true after a mid-run send failure, so keying on it would stop recovery before
@@ -102,6 +103,6 @@ internal class ChatTransientRecovery(
      */
     private fun stillDisconnected(): Boolean {
         val error = uiState.value.error ?: return false
-        return classifyChatError(error) == ChatErrorKind.TRANSIENT_CONNECTION
+        return isSafeToAutoResume(error)
     }
 }

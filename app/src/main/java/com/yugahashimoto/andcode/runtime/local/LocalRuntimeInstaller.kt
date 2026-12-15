@@ -292,7 +292,6 @@ class LocalRuntimeInstaller(
                 val metadata =
                     LocalRuntimeMetadata(
                         version = if (withOpenCode) manifest.openCodeVersion else "",
-                        port = manifest.port + BuildConfig.LOCAL_RUNTIME_PORT_OFFSET,
                         installedAt = System.currentTimeMillis(),
                         runtimeVersion = manifest.runtimeVersion,
                         abi = abi,

@@ -58,6 +58,21 @@ class FilesContractScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `find_symbol sees tracked files a gitignore matches and ignores ripgrep's own ignore files`() {
+        assumeTrue("needs git", starts("git", "--version"))
+        write(".gitignore", "gen/")
+        write(".ignore", "src/")
+        write("gen/Made.kt", "package gen", "", "class Made")
+        val git = listOf("git", "-c", "user.name=t", "-c", "user.email=t@t")
+        val commands = listOf(listOf("init", "-q"), listOf("add", "-A"), listOf("add", "-f", "gen/Made.kt"), listOf("commit", "-qm", "x"))
+        for (command in commands) {
+            check(ProcessBuilder(git + command).directory(project).start().waitFor() == 0) { command.toString() }
+        }
+        assertTrue(tool("files_find_symbol", """{"name": "Made"}""").contains("gen/Made.kt:3: class Made"))
+        assertTrue(tool("files_find_symbol", """{"name": "Report"}""").contains("src/demo/Report.kt:3: class Report"))
+    }
+
+    @Test
     fun `a reply cut to its budget counts the lines it kept, not the ones there were`() {
         write("big.txt", *Array(300) { "line $it ${"x".repeat(60)}" })
 
@@ -190,7 +205,7 @@ class FilesContractScriptTest : FilesScriptProject() {
         val outline = tool("files_outline", """{"path": "broken.py"}""")
 
         assertTrue(outline, outline.startsWith("broken.py (2 symbols); python syntax error at line 4: symbols read by line pattern"))
-        assertTrue(outline, outline.contains("function broken  [4]  def broken(:"))
+        assertTrue(outline, outline.contains("function broken  [4-5]  def broken(:"))
         assertTrue(
             tool(
                 "files_project_map",

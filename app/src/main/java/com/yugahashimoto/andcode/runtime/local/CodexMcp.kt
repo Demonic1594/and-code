@@ -71,7 +71,7 @@ object CodexMcp {
      * [SIDE_QUESTION_FILES_TOOLS]), `and-code-chat`, whose one tool lets the agent message the user
      * mid-turn, `and-code-run`, which reaches the app's kept processes through the run bridge under
      * /root/.local/share/and-code (Codex runs with full access inside PRoot, so it can write there; only
-     * run_list and run_logs are marked read-only, and a side question gets none of its tools),
+     * run_environment, run_list and run_logs are marked read-only, and a side question gets none of its tools),
      * `and-code-sessions`, through which an agent reaches the user's other chats behind the app's
      * approvals, and
      * `and-code-watch`, which reaches the app through the shared `/workspace` bridge. Codex starts each

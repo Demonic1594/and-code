@@ -284,6 +284,18 @@ internal fun ChatRoute(
             onToggleUltracode = chatViewModel::setUltracode,
             onToggleWorktree = chatViewModel::setWorktreeEnabled,
             onAttach = actions.onAttach,
+            transcriptToAgent =
+                (chatState.sessionDirectory ?: chatState.selectedWorkspacePath).let { workspacePath ->
+                    remember(context, actions.importScope, selectedRuntime, workspacePath, chatViewModel) {
+                        transcriptToAgent(
+                            context = context,
+                            scope = actions.importScope,
+                            runtime = selectedRuntime,
+                            workspacePath = workspacePath,
+                            addAttachment = chatViewModel::addAttachment,
+                        )
+                    }
+                },
             onRemoveAttachment = chatViewModel::removeAttachment,
             onImageAttachment = { bitmap ->
                 actions.importScope.launch {
@@ -369,6 +381,10 @@ internal fun ChatRoute(
                 // overwrite.
                 actions.onStopVoice()
                 chatViewModel.editLastUserMessage()
+            },
+            onDeleteMessagesFrom = { messageId ->
+                actions.onStopVoice()
+                chatViewModel.deleteMessagesFrom(messageId)
             },
             canForkSessions = selectedRuntime != null,
             onForkSession = { messageId ->

@@ -289,7 +289,12 @@
     <string name="no_uncommitted_changes">No hay cambios sin confirmar</string>
     <string name="open_file">Abrir</string>
 
-    <string name="local_runtime_screen_title">OpenCode local</string>
+    <string name="local_runtime_screen_title">Entorno de ejecución local</string>
+    <string name="runtime_check_pending">Pendiente</string>
+    <string name="runtime_check_active">Comprobando…</string>
+    <string name="runtime_scanning">Analizando…</string>
+    <string name="runtime_loading">Cargando…</string>
+    <string name="opencode_service_status">Servicio de OpenCode</string>
     <string name="refresh_diagnostics_description">Actualizar diagnósticos e información de actualización</string>
     <string name="operation_failed_title">Operación fallida</string>
     <string name="update_confirm_title">¿Actualizar a OpenCode %1$s?</string>
@@ -969,6 +974,7 @@
     <string name="side_panel_files_title">Archivos</string>
     <string name="side_panel_files_desc">Explorador de archivos</string>
     <string name="action_copy">Copiar</string>
+    <string name="message_actions">Acciones del mensaje</string>
     <string name="action_copy_markdown">Copiar como Markdown</string>
     <string name="reply_action_copy">Copiar respuesta</string>
     <string name="reply_copied">Copiado</string>
@@ -991,6 +997,9 @@
     <string name="reply_speech_code_omitted">Código omitido.</string>
     <string name="reply_speech_unavailable">La lectura en voz alta no está disponible en este dispositivo. Instale o active un motor de texto a voz en los ajustes del sistema.</string>
     <string name="action_edit_message">Editar y reenviar</string>
+    <string name="action_delete_from_here">Borrar desde aquí</string>
+    <string name="delete_message_from_here_title">¿Borrar este mensaje y todo lo siguiente?</string>
+    <string name="delete_message_from_here_body">Se eliminarán del chat y del contexto del modelo. Esto no se puede deshacer.</string>
     <string name="attach_file">Archivo</string>
     <string name="attach_camera">Cámara</string>
     <string name="attach_gallery">Galería</string>
@@ -1416,6 +1425,7 @@
     <string name="activity_event_error">Error de ejecución</string>
     <string name="activity_event_stalled">La ejecución se ha quedado en silencio</string>
     <string name="activity_event_settled">Ejecución estancada finalizada</string>
+    <string name="activity_event_runtime_restarted">El servidor local de OpenCode se reinició mientras esta ejecución estaba en curso</string>
     <string name="activity_event_question">Pregunta</string>
     <string name="activity_event_unknown">Evento no compatible</string>
     <string name="connection_info_incomplete">La información de conexión está incompleta</string>
@@ -1637,6 +1647,25 @@
     <string name="chat_menu_more">Más opciones</string>
     <string name="chat_menu_share">Compartir chat</string>
     <string name="chat_menu_copy_markdown">Copiar como Markdown</string>
+    <string name="chat_menu_give_to_agent">Que el agente lea este chat</string>
+    <string name="chat_menu_attach_transcript">Adjuntar este chat a mi mensaje</string>
+    <string name="chat_transcript_read_prompt">La transcripción completa de este chat, con cada llamada a una herramienta y su resultado, se guarda en `%1$s`. Léela cuando lo necesites: es una copia de solo lectura, y modificarla no cambia nada en el chat.</string>
+    <string name="chat_transcript_saved_for_agent">La transcripción completa se guarda en el espacio de trabajo, y tu mensaje solicita al agente que la lea.</string>
+    <string name="chat_transcript_attached">La transcripción del chat se adjunta a tu próximo mensaje, para que el agente pueda leerla.</string>
+    <string name="transcript_turn">Turno de conversación %1$d</string>
+    <string name="transcript_session">Sesión</string>
+    <string name="transcript_exported">Exportado el %1$s</string>
+    <string name="session_tools_transcript">Transcripción del chat</string>
+    <string name="session_tools_transcript_subtitle">Leer y editar el historial completo de este chat</string>
+    <string name="transcript_editor_reset">Reconstruye el historial del chat</string>
+    <string name="transcript_editor_note">Solo tú puedes editar esto. El agente de IA recibe una copia de solo lectura, y el chat en sí permanece tal y como está.</string>
+    <string name="transcript_editor_saved">Transcripción del chat guardada</string>
+    <string name="transcript_editor_save_failed">No se ha podido guardar el historial del chat</string>
+    <string name="transcript_messages">Mensajes: %1$d</string>
+    <string name="transcript_tool_calls">Llamadas a herramientas: %1$d</string>
+    <string name="transcript_subagent">subagente</string>
+    <string name="transcript_more_characters">… %1$d caracteres más</string>
+    <string name="transcript_start_left_out">… Se omite el comienzo de este chat: completo es demasiado largo para enviarlo.</string>
     <string name="chat_usage_title">Uso en este chat</string>
     <string name="chat_usage_tokens">%1$s de entrada · %2$s de salida</string>
     <string name="transcript_user">Tú</string>

@@ -129,6 +129,7 @@ fun SessionToolsPanel(
                             onOpenContextBreakdown = chatActions.onOpenContextBreakdown?.let(closing),
                             onCompact = chatActions.onCompact?.let(closing),
                             onOpenArtifacts = closing(chatActions.onOpenArtifacts),
+                            onOpenTranscript = chatActions.onOpenTranscript?.let(closing),
                         ),
                     onOpenUsage = actions.onOpenUsage?.let(closing),
                     onSetAgentChatAccess = actions.onSetAgentChatAccess,

@@ -74,6 +74,8 @@ data class SessionToolsChatActions(
     /** Compacts the conversation now; null where the agent can't, or while a turn runs. */
     val onCompact: (() -> Unit)? = null,
     val onOpenArtifacts: () -> Unit = {},
+    /** Opens the transcript editor; null where the chat has no session yet to keep an edit for. */
+    val onOpenTranscript: (() -> Unit)? = null,
 )
 
 /** One row another feature adds to the panel's Running section. */

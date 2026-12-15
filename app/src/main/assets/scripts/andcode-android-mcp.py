@@ -237,7 +237,7 @@ TOOL_TABLE = {
         "adbScreenshot",
         _tool(
             "android_adb_screenshot",
-            "Capture a PNG screenshot of the Android device over Wireless Debugging ADB into /workspace/.and-code/android-bridge/screenshots/.",
+            "Capture a PNG screenshot of the Android device over Wireless Debugging ADB into /workspace/.and-code/android-bridge/screenshots/. When background mode is on, this captures the agent's invisible display.",
             {},
             read_only=True,
         ),
@@ -623,6 +623,20 @@ def main() -> None:
         try:
             msg = json.loads(line)
         except json.JSONDecodeError:
+            print("and-code-android: skipped a line that is not JSON", file=sys.stderr, flush=True)
+            continue
+        if not isinstance(msg, dict):
+            # A batch or a bare value. MCP sends one object per line, and an answer to these has no id
+            # a client could match, so it is logged and the server keeps serving.
+            print("and-code-android: skipped a line that is not one JSON-RPC object", file=sys.stderr, flush=True)
+            continue
+        if msg.get("params") is None:
+            msg["params"] = {}
+        params = msg["params"]
+        if not isinstance(params, dict) or not isinstance(params.get("arguments") or {}, dict):
+            # Positional params, or arguments that are not an object: refused, not a crash that ends the server.
+            if msg.get("id") is not None:
+                respond({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32602, "message": "invalid params: params and arguments must be JSON objects"}})
             continue
         method = msg.get("method")
         mid = msg.get("id")

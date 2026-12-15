@@ -102,6 +102,47 @@ private fun classifyByStatusCode(code: Int): ChatErrorKind =
 private val HTTP_CODE_REGEX = Regex("""http\s+(\d{3})""")
 
 /**
+ * Whether a failed turn may be re-prompted automatically, so a provider that was briefly overloaded
+ * or unavailable can finish the run instead of leaving it dead until the user types "continue".
+ *
+ * Content-safety refusals and rate limits are never retried this way: repeating them cannot help,
+ * and a rate limit would only add load. An HTTP 429 wins over any overload wording in the same
+ * message, while a content-safety refusal wins over everything, including a 5xx code.
+ */
+internal fun isSafeToAutoResume(message: String?): Boolean {
+    val normalized = autoResumeNormalized(message) ?: return false
+    if (normalized.contains(CONTENT_SAFETY_SIGNAL)) return false
+    val httpCode = autoResumeHttpCode(normalized)
+    if (httpCode == RATE_LIMIT_STATUS_CODE) return false
+    return classifyChatError(normalized) == ChatErrorKind.TRANSIENT_CONNECTION ||
+        (httpCode != null && httpCode in AUTO_RESUME_STATUS_CODES) ||
+        AUTO_RESUME_SIGNALS.any(normalized::contains)
+}
+
+/** Provider wording for a request that failed for a reason that a later retry can clear. */
+private val AUTO_RESUME_SIGNALS =
+    listOf(
+        "overloaded",
+        "service unavailable",
+        "bad gateway",
+        "gateway timeout",
+        // Gemini answers a tool declaration the connection drop left stale with "Function id '…'
+        // version 'null': Specified function in account '…' is not found". The task is intact and
+        // the next turn regenerates the call (#713), so the same resume that covers a dropped
+        // stream covers it - still capped by the bounded streak, so a provider that keeps saying
+        // it is reported instead of retried forever.
+        "specified function in account",
+    )
+
+private val AUTO_RESUME_STATUS_CODES = setOf(502, 503, 504)
+private const val RATE_LIMIT_STATUS_CODE = 429
+private const val CONTENT_SAFETY_SIGNAL = "content safety"
+
+private fun autoResumeNormalized(message: String?): String? = message?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+
+private fun autoResumeHttpCode(normalized: String): Int? = HTTP_CODE_REGEX.find(normalized)?.groupValues?.get(1)?.toIntOrNull()
+
+/**
  * The title and body string resources that explain a [ChatErrorKind] with a known way out, in place
  * of the runtime's raw message, or null when the raw message is shown as it is.
  */

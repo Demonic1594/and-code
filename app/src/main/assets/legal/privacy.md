@@ -111,7 +111,12 @@ any page you open would; AndCode does not relay them.
   stats and start time, copy and query the SQLite databases of debuggable apps (read-only, into the
   workspace), or install workspace APKs; it is disabled by
   default and only runs if you turn on **Let the agent control this Android device** (the settings
-  server cannot change it). Password fields are redacted and password managers are blocked during UI
+  server cannot change it). If you also turn on **Run agent apps in the background** (off by default; the
+  settings server cannot change it), AndCode installs a small helper in the device's `/data/local/tmp` over
+  Wireless Debugging, and the apps the agent opens run on an invisible display; in that mode the UI tools and
+  screenshots read only that display, never your own screen; the only thing read from your screen is the
+  name of the app in front, so the agent does not move that app away from you and can tell when a permission
+  dialog is waiting. Password fields are redacted and password managers are blocked during UI
   snapshots. The files server (`and-code-files`) only reads files inside the runtime to find, search
   and check them for the agent; it does not talk to the AndCode app or send anything off the device.
   Only when an agent calls `files_lint` does it also run the project's own linters and the code they
