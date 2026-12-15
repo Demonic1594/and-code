@@ -44,6 +44,7 @@ class RunMcpScriptTest {
                 "def bridge(op, args): raise AssertionError(op)",
                 """
                 import os, tempfile
+                os.environ['HOME'] = tempfile.mkdtemp()
                 bin_dir = tempfile.mkdtemp()
                 for name, body in (('good', 'echo good 1.2.3'), ('bad', 'echo cannot map memory >&2; exit 1')):
                     path = os.path.join(bin_dir, name)
@@ -68,6 +69,36 @@ class RunMcpScriptTest {
                 "True",
             result,
         )
+    }
+
+    @Test
+    fun `run_environment asks each program its version outside the project, so none acts on the project's files`() {
+        val result =
+            run(
+                "def bridge(op, args): raise AssertionError(op)",
+                """
+                import os, tempfile
+                home = tempfile.mkdtemp()
+                os.environ['HOME'] = home
+                project = tempfile.mkdtemp()
+                with open(os.path.join(project, 'sgconfig.yml'), 'w') as handle:
+                    handle.write('customLanguages: {}\n')
+                os.chdir(project)
+                bin_dir = tempfile.mkdtemp()
+                path = os.path.join(bin_dir, 'ast-grep')
+                with open(path, 'w') as handle:
+                    handle.write('#!/bin/sh\npwd -P\n')
+                os.chmod(path, 0o755)
+                os.environ['PATH'] = bin_dir + os.pathsep + os.environ.get('PATH', '')
+                m.TOOLCHAIN = (('ast-grep', '--version'),)
+                ran_in = m.tool_environment({'tools': True})['toolchain']['ast-grep']
+                folder = os.path.realpath(os.path.join(home, '.cache', 'andcode', 'ast-grep'))
+                print(ran_in == folder, ran_in != os.path.realpath(project))
+                with open(os.path.join(folder, 'sgconfig.yml')) as handle:
+                    print(repr(handle.read()))
+                """,
+            )
+        assertEquals("True True\n'ruleDirs: []\\n'", result)
     }
 
     @Test
