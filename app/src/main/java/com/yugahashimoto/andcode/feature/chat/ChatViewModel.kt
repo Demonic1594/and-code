@@ -1041,7 +1041,7 @@ class ChatViewModel(
         lastOpenedDirectory = null
         lastOpenedReadOnly = false
         heldPrompts.dropNewChatPrompts()
-        streamCache.forgetChat()
+        streamCache.forgetChat(awaitTranscript = false)
         subagentView.forgetInline()
         questions.forgetDismissals()
         pullRequestBadges.forgetDismissals()

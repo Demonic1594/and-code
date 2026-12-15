@@ -58,11 +58,14 @@ internal class ChatStreamCache(
     /** Starts a transcript read and returns its generation, which makes any read still out stale. */
     fun nextTranscript(): Long = ++transcriptGeneration
 
-    /** Forgets everything about the chat being left, and makes its reads still out stale. */
-    fun forgetChat() {
+    /**
+     * Forgets everything about the chat being left, and makes its reads still out stale. An opened
+     * chat's transcript is on its way ([awaitTranscript]); a new chat has none to wait for.
+     */
+    fun forgetChat(awaitTranscript: Boolean = true) {
         streamedParts.clear()
         begunMidway.clear()
-        awaitingTranscript = true
+        awaitingTranscript = awaitTranscript
         transcriptGeneration++
         messageRoles.clear()
     }
@@ -119,20 +122,29 @@ internal class ChatStreamCache(
 
     /**
      * A transcript merged with the stream is on screen as [messages]. While the turn runs ([running]),
-     * the replies after the last prompt become the streamed copy: the cache held only what streamed
-     * since the chat was opened, so the next part or delta would otherwise show those few parts in
-     * place of every part already on screen, text and tool cards alike, until the turn's end reloads it.
+     * the replies after the last recorded prompt become the streamed copy: the cache held only what
+     * streamed since the chat was opened, so the next part or delta would otherwise show those few
+     * parts in place of every part already on screen, text and tool cards alike, until the turn's end
+     * reloads it. [unrecorded] names the bubbles of prompts sent into the turn that the runtime has not
+     * recorded yet: they are drawn last, after the reply still streaming.
      */
     fun adoptTranscript(
         messages: List<ChatMessage>,
         running: Boolean,
+        unrecorded: Set<String> = emptySet(),
     ) {
         awaitingTranscript = false
         if (running) {
-            val lastUser = messages.indexOfLast { it.isUser }
+            val lastUser = messages.indexOfLast { it.isUser && it.id !in unrecorded }
             adopt(messages.drop(lastUser + 1).filter { !it.isUser && it.parts.isNotEmpty() })
         }
         // The merge that put [messages] on screen joined those parts to their start.
+        begunMidway.clear()
+    }
+
+    /** The opened chat's transcript did not load: nothing on screen holds a part's start to continue. */
+    fun transcriptUnavailable() {
+        awaitingTranscript = false
         begunMidway.clear()
     }
 

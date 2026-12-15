@@ -283,6 +283,30 @@ class ChatSessionOpeningTest {
         }
 
     @Test
+    fun `a running chat reopened with a follow-up still unrecorded keeps the reply it streams on`() =
+        runTest {
+            val followUp = ChatMessage(id = "u2", isUser = true, parts = listOf(ChatPart.Text("u2-p", "and the tests")))
+            val prompts = ChatUndeliveredPrompts(uiState, isOfflinePlaceholder = { false })
+            // Sent into the running turn, after the first prompt was recorded.
+            uiState.update { it.copy(messages = listOf(ChatMessage(id = "u1", isUser = true), followUp)) }
+            prompts.track("s1", "u2")
+            // Reopened: the runtime records the follow-up only once the turn ends, so its bubble is put
+            // back and drawn last, after the reply.
+            uiState.update { it.copy(messages = listOf(followUp), isRunning = true) }
+            streamCache.forgetChat()
+            val backend = TranscriptBackend(listOf(message("u1", "user", "fix it"), replyInProgress))
+
+            ChatHistory(this, uiState, streamCache, onLoaded = { loaded += it }, undelivered = prompts).load(backend, "s1", generation = 0)
+            runCurrent()
+            streamCache.showDelta(answerDelta(", in parse()"))
+
+            assertEquals(listOf("u1", "a1", "u2"), uiState.value.messages.map { it.id })
+            val reply = uiState.value.messages.single { it.id == "a1" }
+            assertEquals(listOf(INTRO, TOOL, ANSWER), reply.parts.map { it.id })
+            assertEquals(ANSWER_IN_FULL, (reply.parts.last() as ChatPart.Text).text)
+        }
+
+    @Test
     fun `text that streamed in while the transcript was loading continues the part's start`() =
         runTest {
             uiState.update { it.copy(isRunning = true) }

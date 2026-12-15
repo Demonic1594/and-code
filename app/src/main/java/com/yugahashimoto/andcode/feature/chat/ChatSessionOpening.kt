@@ -186,7 +186,7 @@ internal class ChatHistory(
                     }
                     if (uiState.value.chatGeneration != generation) return@onSuccess
                     // A turn still running streams on from here: its next part extends what is shown.
-                    streamCache.adoptTranscript(uiState.value.messages, uiState.value.isRunning)
+                    streamCache.adoptTranscript(uiState.value.messages, uiState.value.isRunning, stillWaitingIds)
                     onLoaded(sessionId)
                 }
                 .onFailure { error ->
@@ -194,6 +194,7 @@ internal class ChatHistory(
                     // A load that fails after the user switched chats must not clear the new
                     // chat's spinner or show the old chat's error there (#652).
                     if (uiState.value.chatGeneration != generation || uiState.value.sessionId != sessionId) return@onFailure
+                    streamCache.transcriptUnavailable()
                     uiState.update {
                         it.copy(
                             isLoadingHistory = false,

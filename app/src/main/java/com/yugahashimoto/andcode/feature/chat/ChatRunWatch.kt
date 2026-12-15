@@ -171,7 +171,7 @@ internal class ChatRunWatch(
         }
         if (!uiState.value.isRunning) return
         // The stream cache now matches the screen, so the next delta extends what is shown.
-        streamCache.adoptTranscript(uiState.value.messages, running = true)
+        streamCache.adoptTranscript(uiState.value.messages, running = true, unrecorded = retainUserIds)
         // A turn that ended while the stream was silent sent its idle into the void. Only trusted
         // once the stream has been quiet a while: between two steps of a live turn the newest
         // message is briefly complete too.

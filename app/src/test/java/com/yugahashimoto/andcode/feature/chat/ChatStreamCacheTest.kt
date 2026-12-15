@@ -87,6 +87,20 @@ class ChatStreamCacheTest {
     }
 
     @Test
+    fun `a new chat, or an opened one whose transcript failed to load, holds no part begun midway`() {
+        cache.forgetChat(awaitTranscript = false)
+        cache.showDelta(delta("whole"))
+
+        assertEquals(emptySet<String>(), cache.partsBegunMidway("a1"))
+
+        cache.forgetChat()
+        cache.transcriptUnavailable()
+        cache.showDelta(delta("whole"))
+
+        assertEquals(emptySet<String>(), cache.partsBegunMidway("a1"))
+    }
+
+    @Test
     fun `a part event brings a part begun midway its whole text`() {
         cache.forgetChat()
         cache.showDelta(delta("end"))
@@ -105,6 +119,8 @@ class ChatStreamCacheTest {
         assertEquals(start, continuedText(start, "Found"))
         assertEquals("$start now", continuedText(start, "Found it now"))
         assertEquals("abcabcabd", continuedText("abcabc", "abcabd"))
+        // Read after the live text came: the snapshot already holds it, and more.
+        assertEquals("$whole and then", continuedText("$whole and then", "it, in parse()"))
     }
 
     @Test
