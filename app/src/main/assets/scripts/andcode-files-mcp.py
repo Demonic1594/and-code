@@ -1065,18 +1065,18 @@ def _load_libc():
         return None
 
 
-# Loaded here, before any worker thread starts: a child forked while another thread holds the loader's
-# lock would hang if it had to import or dlopen before exec.
-_LIBC = _load_libc()
+# Looked up here, before any worker thread starts: a child forked while another thread holds the loader's
+# lock would hang if it had to import, dlopen or look a symbol up before exec.
+_PRCTL = getattr(_load_libc(), "prctl", None)
 
 
 def _die_with_parent():
     # Runs in the child before exec: ask the kernel to stop the index server if the thread that started it
     # dies without cleaning up, so it never outlives the agent (PR_SET_PDEATHSIG = 1). Worker threads live
     # as long as the server, so that is when this process exits. Only a plain call here.
-    if _LIBC is not None:
+    if _PRCTL is not None:
         try:
-            _LIBC.prctl(1, signal.SIGTERM)
+            _PRCTL(1, signal.SIGTERM)
         except Exception:  # noqa: BLE001, S110 - best effort; the atexit hook still stops it
             pass
 
@@ -2724,7 +2724,8 @@ class _Calls:
         name = (msg.get("params") or {}).get("name")
         with self.cond:
             self.queue.append((_id_key(msg.get("id")), msg, name in self.shared))
-            if self.idle == 0 and self.threads < self.workers:
+            # Count calls, not threads: an idle thread may not have woken yet when more calls arrive.
+            if len(self.queue) > self.idle and self.threads < self.workers:
                 self.threads += 1
                 threading.Thread(target=self._work, name=f"files-call-{self.threads}", daemon=True).start()
             self.cond.notify_all()
@@ -2768,7 +2769,7 @@ class _Calls:
                     dropped = key in self.cancelled
                 if reply is not None and not dropped:
                     respond(reply)
-            except Exception as exc:  # noqa: BLE001 - handle() reports tool errors; this keeps the id answered
+            except BaseException as exc:  # noqa: BLE001 - keeps the id answered and this thread alive (see above)
                 respond(_tool_reply(msg.get("id"), f"{type(exc).__name__}: {exc}", True))
             finally:
                 with self.cond:

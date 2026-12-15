@@ -27,6 +27,20 @@ class FilesParallelScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `a batch sent after a first call still runs side by side`() {
+        // The thread that answered the first call is idle but may not have woken when the batch arrives;
+        // the batch still gets threads of its own.
+        val requests = listOf(call(1, READ, "first", sleep = 0.05), pause(0.3)) + List(3) { call(it + 2, READ, "r$it") }
+
+        val (replies, log) = serve(requests)
+
+        assertEquals(4, replies.size)
+        val batch = log.filter { it.tag != "first" }
+        assertEquals(3, batch.size)
+        assertTrue(log.toString(), batch.maxOf { it.start } < batch.minOf { it.end })
+    }
+
+    @Test
     fun `replies stay whole lines with their own ids`() {
         // Big replies written by three threads at once, and ids of every JSON kind a client may use.
         val ids = listOf<Any>(7, "seven", JSONObject().put("weird", 1), 8, "id-9", 10)

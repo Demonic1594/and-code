@@ -769,18 +769,18 @@ def _load_libc():
         return None
 
 
-# Loaded with the module, before the files server's worker threads start: a child forked while another
-# thread holds the loader's lock would hang if it had to import or dlopen before exec.
-_LIBC = _load_libc()
+# Looked up with the module, before the files server's worker threads start: a child forked while another
+# thread holds the loader's lock would hang if it had to import, dlopen or look a symbol up before exec.
+_PRCTL = getattr(_load_libc(), "prctl", None)
 
 
 def _die_with_parent():
     # Runs in the child before exec: the kernel sends it SIGTERM when the thread that started it dies
     # (PR_SET_PDEATHSIG = 1), so a run never outlives a files server that was killed outright. Only a
     # plain call here.
-    if _LIBC is not None:
+    if _PRCTL is not None:
         try:
-            _LIBC.prctl(1, signal.SIGTERM)
+            _PRCTL(1, signal.SIGTERM)
         except Exception:  # noqa: BLE001, S110 - best effort; the atexit hook still stops it
             pass
 
