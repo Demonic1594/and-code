@@ -87,7 +87,7 @@ class FilesToolQuirksScriptTest {
         val text = reply("files_apply_patch", JSONObject().put("patch", patch))
         assertTrue(
             text,
-            text.contains("hunk 1 has no line numbers; placed by its text at line 10, the first match after the hunk before it;"),
+            text.contains("hunk 1 has no line numbers; placed by its text at line 10, the first match from the top of the file;"),
         )
         assertTrue(
             text,
@@ -104,6 +104,23 @@ class FilesToolQuirksScriptTest {
         val result = call("files_apply_patch", JSONObject().put("patch", patch))
         assertTrue(result.toString(), result.optBoolean("isError"))
         assertTrue(result.toString(), text(result).contains("bare @@ and no context or removed lines"))
+    }
+
+    @Test
+    fun `a new file written with a bare @@ gets the added lines`() {
+        val patch = listOf("--- /dev/null", "+++ b/src/new.ts", "@@", "+export const a = 1;").joinToString("\n", postfix = "\n")
+        reply("files_apply_patch", JSONObject().put("patch", patch))
+        assertEquals("export const a = 1;\n", File(project, "src/new.ts").readText())
+    }
+
+    @Test
+    fun `blame of a folder names its files from the agent's folder, below the repository's top`() {
+        val result = call("files_git_blame", JSONObject().put("path", "."), File(project, "src"))
+        assertEquals(
+            ". is a folder (1 committed file(s)); blame reads one file at a time, so pass one of them: a.ts." +
+                " files_git_history with path: . lists the folder's commits.",
+            text(result),
+        )
     }
 
     @Test
@@ -148,6 +165,7 @@ class FilesToolQuirksScriptTest {
     private fun call(
         name: String,
         arguments: JSONObject,
+        from: File = project,
     ): JSONObject {
         val request = JSONObject().put("name", name).put("arguments", arguments)
         val driver =
@@ -159,7 +177,7 @@ class FilesToolQuirksScriptTest {
                         "spec = importlib.util.spec_from_file_location('m', r'''${script.absolutePath}''')",
                         "m = importlib.util.module_from_spec(spec)",
                         "spec.loader.exec_module(m)",
-                        "os.chdir(r'''${project.canonicalPath}''')",
+                        "os.chdir(r'''${from.canonicalPath}''')",
                         "request = json.loads(r'''$request''')",
                         "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
                         "print(json.dumps(reply['result']))",

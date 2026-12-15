@@ -926,7 +926,7 @@ class Shell:
         except OSError:
             ran_in = ""  # The cd failed, so the command never ran: its output says why.
         ran_file.unlink(missing_ok=True)
-        if ran_in and ran_in != result.get("cwd"):
+        if ran_in and os.path.realpath(ran_in) != os.path.realpath(result.get("cwd") or ran_in):
             # cwd covers this one command, so the shell's folder in "cwd" is not where it ran: say both.
             result["ranIn"] = ran_in
             notes.append(

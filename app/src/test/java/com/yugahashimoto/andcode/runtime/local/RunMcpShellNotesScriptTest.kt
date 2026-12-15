@@ -30,18 +30,17 @@ class RunMcpShellNotesScriptTest {
             run(
                 SHELL_SETUP,
                 """
-                import os
                 home = tempfile.mkdtemp()
                 other = tempfile.mkdtemp()
                 m.tool_shell({'command': 'cd ' + home})
                 head = json.loads(m.tool_shell({'command': 'pwd', 'cwd': other}).split('\n')[0])
-                print(head['ranIn'] == os.path.realpath(other), head['cwd'] == home, 'the shell is now in' in head['note'])
+                print(head['ranIn'] == other, head['cwd'] == home, 'the shell is now in' in head['note'])
                 plain = json.loads(m.tool_shell({'command': 'pwd'}).split('\n')[0])
                 print('ranIn' in plain, 'note' in plain)
                 missing = json.loads(m.tool_shell({'command': 'pwd', 'cwd': other + '/missing'}).split('\n')[0])
                 print(missing['exitCode'], 'ranIn' in missing, missing['cwd'] == home)
                 moved = json.loads(m.tool_shell({'command': 'cd /', 'cwd': other}).split('\n')[0])
-                print(moved['ranIn'] == os.path.realpath(other), moved['cwd'], 'the shell is now in /.' in moved['note'])
+                print(moved['ranIn'] == other, moved['cwd'], 'the shell is now in /.' in moved['note'])
                 """,
             )
         assertEquals("True True True\nFalse False\n1 False True\nTrue / True", result)

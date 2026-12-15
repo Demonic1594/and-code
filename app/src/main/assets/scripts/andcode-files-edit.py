@@ -961,7 +961,12 @@ def _apply_hunks(change, hunks):
     offset = 0
     # Where the last hunk placed ended: a hunk with no line numbers is looked for from there.
     after_last = 0
+    # Bare hunks can be placed out of order, so the last hunk by number need not be the one at the end.
+    any_bare = any(hunk["line"] is None for hunk in hunks)
     for number, hunk in enumerate(hunks, start=1):
+        if hunk["line"] is None and not hunk["before"] and count == 0:
+            # Only added lines, into a new or empty file: they are the whole file, so there is one place.
+            hunk["line"] = 1
         if hunk["line"] is None:
             if not hunk["before"]:
                 raise S.ToolError(
@@ -969,7 +974,7 @@ def _apply_hunks(change, hunks):
                     "nothing to place it by; write its header as @@ -a,b +c,d @@ or add a context line"
                 )
             start, how = _find_hunk(lines, hunk["before"], after_last, after_last)
-            where = "after the hunk before it"
+            where = "after the hunk before it" if number > 1 else "from the top of the file"
             if start is None:
                 start, how = _find_hunk(lines, hunk["before"], after_last)
                 where = "before the hunk before it, since its text is not after it"
@@ -1034,7 +1039,7 @@ def _apply_hunks(change, hunks):
         # The last hunk, when it takes in the file's last line, decides how the file ends. A bare line
         # that is no longer last gets the file's whole ending; the new last line has none when the
         # marker says so.
-        ends = number == len(hunks) and at >= present
+        ends = (number == len(hunks) or any_bare) and at >= present
         for index, entry in enumerate(block):
             body, cr, bare = entry
             if bare and newline == "\r\n":
