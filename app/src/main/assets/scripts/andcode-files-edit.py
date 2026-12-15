@@ -473,17 +473,67 @@ def _line_no(text, pos):
     return text.count("\n", 0, pos) + 1
 
 
-def _as_file_ends(new, text, at):
+def _ending_of_line(text, stop):
+    """How the file ends the line whose newline is at [stop] ("\r\n" or "\n"). The last line, when it has
+    none (stop < 0), is ended as the file ends the line before it."""
+    if stop < 0:
+        stop = text.rfind("\n")
+    return "\r\n" if stop > 0 and text[stop - 1] == "\r" else "\n"
+
+
+class _Lines:
+    """
+    Where each match of one edit sits in the file's lines, read forward once: the matches come in order, so
+    finding each one's line start and line end costs the text between them, not a whole long line per
+    match (a minified file is one line, with every replace_all match on it).
+    """
+
+    def __init__(self, text):
+        self.text = text
+        self.start = 0
+        self.scanned = 0
+        self.indent_end = -1
+        self.indent_of = -1
+        self.end = -1
+        self.ending = "\n"
+
+    def before(self, at):
+        """
+        What [_reindent] needs of the file's text in front of [at] on its line: all of it while that is only
+        indentation, else the indentation and the one character after it (whether there is more than
+        indentation is all that is asked of it then).
+        """
+        text = self.text
+        newline = text.rfind("\n", self.scanned, at)
+        if newline >= 0:
+            self.start = newline + 1
+        self.scanned = max(self.scanned, at)
+        if self.indent_of != self.start:
+            self.indent_of = self.start
+            end = self.start
+            while end < len(text) and text[end] in " \t":
+                end += 1
+            self.indent_end = end
+        if at <= self.indent_end:
+            return text[self.start : at]
+        return text[self.start : self.indent_end + 1]
+
+    def ending_at(self, at):
+        """How the file ends the line that holds [at]."""
+        if at > self.end:
+            stop = self.text.find("\n", at)
+            self.end = stop if stop >= 0 else len(self.text)
+            self.ending = _ending_of_line(self.text, stop)
+        return self.ending
+
+
+def _as_file_ends(new, text, at, lines=None):
     """[new] with its line breaks as the file ends the line that holds [at]. A "\r\n" and a bare "\n"
     both take that ending; a file with no newline of its own, or a replacement with none, is left as
-    written."""
+    written. [lines] reads the ending once per line for an edit with many matches."""
     if "\n" not in new or "\n" not in text:
         return new
-    stop = text.find("\n", at)
-    if stop < 0:
-        # The last line, when it has no newline: the file ends its other lines as it ends the last of them.
-        stop = text.rfind("\n")
-    ending = "\r\n" if stop > 0 and text[stop - 1] == "\r" else "\n"
+    ending = lines.ending_at(at) if lines is not None else _ending_of_line(text, text.find("\n", at))
     return new.replace("\r\n", "\n").replace("\n", ending)
 
 
@@ -524,10 +574,11 @@ def apply_edit(change, old, new, replace_all):
         out = []
         last = 0
         shifted = None
+        lines = _Lines(text)
         for start, end in kept:
             matched = text[start:end]
             # The file's text in front of the match on its line: not empty when the match starts partway through it.
-            before = text[text.rfind("\n", 0, start) + 1 : start]
+            before = lines.before(start)
             replacement = new
             if name != "exact":
                 if old.endswith("\n") and replacement.endswith("\n") and not matched.endswith("\n"):
@@ -540,7 +591,7 @@ def apply_edit(change, old, new, replace_all):
                     shifted = _line_no(text, start)
             # The lines of the replacement end as the line it replaces ends in the file: one written with
             # plain newlines in a CRLF file leaves no LF lines inside it.
-            replacement = _as_file_ends(replacement, text, start)
+            replacement = _as_file_ends(replacement, text, start, lines)
             out.append(text[last:start])
             out.append(replacement)
             last = end

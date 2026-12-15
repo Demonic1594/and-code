@@ -257,6 +257,24 @@ class FilesEditScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `replace_all re-indents every match that starts after part of the indentation, in a Windows file`() {
+        File(project, "many.py").writeText("def f(x):\r\n    if x:\r\n        return x\r\n    else:\r\n        return x\r\n")
+
+        val reply =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": "many.py", "old_text": "    return x", """ +
+                    """"new_text": "    y = x\n    return y", "replace_all": true}]}""",
+            )
+
+        assertTrue(reply, reply.contains("re-indented to fit line 3"))
+        assertEquals(
+            "def f(x):\r\n    if x:\r\n        y = x\r\n        return y\r\n    else:\r\n        y = x\r\n        return y\r\n",
+            File(project, "many.py").readText(),
+        )
+    }
+
+    @Test
     fun `a single-line new_text that replaces text partway through a line stays as written`() {
         write("call.py", "def g(first):", "    second = first + 1", "    return h(first,  second)")
         write("check.py", DEF_X, IF_X, RETURN_X)
