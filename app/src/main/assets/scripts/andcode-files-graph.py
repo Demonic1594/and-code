@@ -690,7 +690,7 @@ def _definition_hint(name):
             r"union|impl|extension|actor)\s+(?:\([^)]*\)\s*)?(?:<[^>]*>\s*)?(?:[\w$.<>?,* ]+\.)?" + n + r"\b"
             r"|^\s*(?:@\S+\s+)*(?:(?:public|private|protected|internal|static|final|abstract|synchronized|native|default|"
             r"override|open|virtual|inline|extern|const|unsafe|async|readonly|export|get|set)\s+)*"
-            r"(?:(?!return\b|new\b|else\b|throw\b|await\b|yield\b|case\b|delete\b|typeof\b|echo\b|in\b|assert\b|if\b|elif\b|while\b|for\b|not\b|and\b|or\b|is\b|with\b)[\w$<>\[\],.?*&]+\s+)?" + n + r"\s*(?:<[^>]*>)?\s*\("
+            r"(?:(?!return\b|new\b|else\b|throw\b|await\b|yield\b|case\b|delete\b|typeof\b|echo\b|in\b|assert\b|if\b|elif\b|while\b|for\b|not\b|and\b|or\b|is\b|with\b|raise\b)[\w$<>\[\],.?*&]+\s+)?" + n + r"\s*(?:<[^>]*>)?\s*\("
             r"|\b" + n + r"\s*[:=]\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|[\w$]+\s*=>)"
         )
     return regex
@@ -766,7 +766,7 @@ _HOME_IMPORTS = {}
 
 def _start_home(node, root):
     """
-    What a test file has to import to use [node]: ("python", its top package or module), ("jvm", its
+    What a test file has to import to use [node]: ("python", its module as dotted path), ("jvm", its
     package), or ("other", its language family), which no test file the runner picks one by one can import.
     None when nothing tells (a JVM file with no package line).
     """
@@ -774,7 +774,9 @@ def _start_home(node, root):
         parts = _parts_without_suffix(node.path, root)
         if parts and parts[0] == "src":
             parts = parts[1:]
-        return ("python", parts[0]) if parts else None
+        if parts and parts[-1] == "__init__":
+            parts = parts[:-1]
+        return ("python", ".".join(parts)) if parts else None
     if _family(node.lang) == "jvm":
         match = re.search(r"^\s*package\s+([\w.]+)", S._read_text(node.path) or "", re.M)
         return ("jvm", match.group(1)) if match else None
@@ -783,9 +785,10 @@ def _start_home(node, root):
 
 def _home_imports(path, home, root):
     """
-    The names the file at [path] imports by name from [home] (from _start_home): `from pkg.core import a,
-    b as c` gives a and b; `import com.app.verify` gives verify. Cached until the file changes. A module of
-    the package that re-exports a library's same-named function would be counted too; that is rare.
+    The names the file at [path] imports by name from [home] (from _start_home), under their own names:
+    `from pkg.core import a, b as c` gives a for pkg/core.py, as does `from pkg import a` (a package
+    re-exports its modules' names); `import com.app.verify` gives verify. A sibling module (`pkg.log`) and
+    relative imports are left out. Cached until the file changes.
     """
     try:
         key = (path, home, root, os.stat(path).st_mtime_ns)
@@ -800,15 +803,14 @@ def _home_imports(path, home, root):
         place = re.escape(where)
         names = set()
         if kind == "python":
-            # `from pkg.x import a`, and `from .x import a` in a test inside the package.
-            parts = _parts_without_suffix(path, root)
-            inside = (parts[1:2] if parts[:1] == ["src"] else parts[:1]) == [where]
-            relative = r"|\.[\w.]*" if inside else ""
-            for match in re.finditer(rf"^[ \t]*from[ \t]+(?:{place}(?:\.[\w.]+)?{relative})[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)", text, re.M):
+            # The module itself or a package above it: pkg.core, pkg.
+            parts = where.split(".")
+            places = "|".join(re.escape(".".join(parts[:i])) for i in range(len(parts), 0, -1))
+            for match in re.finditer(rf"^[ \t]*from[ \t]+(?:{places})[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)", text, re.M):
                 for item in re.sub(r"#[^\n]*", "", match.group(1)).strip("()").split(","):
-                    word = item.split()[0] if item.split() else ""
-                    if word.isidentifier():
-                        names.add(word)
+                    words = item.split()
+                    if words and words[0].isidentifier() and (len(words) == 1 or words[1:] == ["as", words[0]]):
+                        names.add(words[0])
         elif kind == "jvm":
             names.update(re.findall(rf"^[ \t]*import[ \t]+(?:static[ \t]+)?{place}\.(\w+)\b(?![.\w])", text, re.M))
         _HOME_IMPORTS[key] = names
@@ -1093,12 +1095,12 @@ def classify(model, path, number, text, name, column):
 class Walk:
     """Callers of a set of nodes, level by level, with the best confidence for each."""
 
-    def __init__(self, root, min_level, expand_level, budget_s=None, max_callers=None, max_tests=None):
+    def __init__(self, root, min_level, expand_level, budget_s=None, max_callers=None, max_tests=None, started=None):
         self.root = root
         self.budget_s = budget_s
         self.max_callers = max_callers
         self.max_tests = max_tests  # stop once more Gradle or pytest test files than this reach the start
-        self.started = time.monotonic()
+        self.started = time.monotonic() if started is None else started  # the tool's start, so the budget covers it all
         self.deadline = self.started + budget_s if budget_s is not None else None
         self.stop = None  # {"depth", "why": time, callers or tests, "partial": a level was cut short, "estimate"}
         self.unread = 0  # files that use a name, left unread when the time ran out
@@ -1274,11 +1276,12 @@ class Walk:
                             self.start_uses.append((key, target.key, site))
                         continue
                     if key not in self.nodes:
+                        if level_cap is not None and len(found_new) >= level_cap:
+                            self.stop = {"depth": depth, "why": "callers", "partial": True}
+                            continue
                         self.nodes[key] = caller
                         self.depth[key] = depth
                         found_new.append(key)
-                        if level_cap is not None and len(found_new) > level_cap:
-                            self.stop = {"depth": depth, "why": "callers", "partial": True}
                         if self.max_tests is not None and _picked_test(path, self.root):
                             self.tests.add(path)
                             if len(self.tests) > self.max_tests:
@@ -1344,10 +1347,8 @@ class Walk:
             why = f"Stopped at depth {depth}: more than {self.max_tests} test files reach it ({took})."
         elif self.stop.get("partial"):
             unread = f"; {self.unread} file(s) that use the name were not read" if self.unread else ""
-            why = (
-                f"Stopped early at depth {depth} of {max_depth}: the {self.budget_s} s time budget ran out{unread} ({took}). "
-                "The list is incomplete. Files read so far are cached, so calling again gets further."
-            )
+            again = " Files read so far are cached, so calling again gets further." if self.unread else ""
+            why = f"Stopped early at depth {depth} of {max_depth}: the {self.budget_s} s time budget ran out{unread} ({took}). The list is incomplete.{again}"
         else:
             why = f"Stopped after depth {depth} of {max_depth}: the {self.budget_s} s time budget ran out ({took}). Files read so far are cached, so calling again gets further."
         return f"{why} {narrow}"
@@ -1628,7 +1629,7 @@ def tool_impact(args):
     max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=200, high=100000)
     started = time.monotonic()
     starts, hits = resolve_targets(root, args.get("symbol"), args.get("file"), args.get("line"))
-    walk = Walk(root, min_level, max(min_level, 2), IMPACT_BUDGET_S, MAX_CALLERS).run(starts, max_depth, hits)
+    walk = Walk(root, min_level, max(min_level, 2), IMPACT_BUDGET_S, MAX_CALLERS, started=started).run(starts, max_depth, hits)
     sections, footer, tests = _walk_report(walk, root, max_depth, starts)
     affected = [k for k, d in walk.depth.items() if d > 0]
     files = {walk.nodes[k].path for k in affected}
@@ -2054,7 +2055,7 @@ def tool_change_impact(args):
         else:
             header.append("No changed functions or classes found (changes are outside any definition).")
         return S._clip("\n".join(header), max_chars)
-    walk = Walk(root, min_level, max(min_level, 2), IMPACT_BUDGET_S, MAX_CALLERS)
+    walk = Walk(root, min_level, max(min_level, 2), IMPACT_BUDGET_S, MAX_CALLERS, started=started)
     walk.watch = removed_keys
     walk.run(starts, max_depth)
     breaking = [k for k, d in walk.depth.items() if d == 1 and walk.via.get(k, (None,))[0] in removed_keys]

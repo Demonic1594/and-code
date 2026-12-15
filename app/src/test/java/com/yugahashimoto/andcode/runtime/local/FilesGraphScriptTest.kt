@@ -462,7 +462,7 @@ class FilesGraphScriptTest {
         // Far more callers at one depth than the limit: matching stops inside that depth too.
         val fewer = listOf("$graph.MAX_CALLERS = 2", "$graph.CALLERS_IN_LEVEL_FACTOR = 5")
         val crowded = tool("files_impact", """{"symbol": "popular"}""", setup = fewer)
-        assertTrue(crowded, crowded.contains("11 caller(s) in 11 file(s)"))
+        assertTrue(crowded, crowded.contains("10 caller(s) in 10 file(s)"))
         assertTrue(crowded, crowded.contains("Stopped at depth 1 of 2: more than 10 callers were found there,"))
         assertTrue(crowded, crowded.contains("so the rest of that depth and deeper callers were not traced"))
         assertTrue(crowded, crowded.contains("The list is incomplete."))
