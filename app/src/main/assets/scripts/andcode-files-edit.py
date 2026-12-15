@@ -429,7 +429,8 @@ def _reindent(new, old, matched, before=""):
     indentation. Then [new]'s first line, which goes on after [before], only drops the leading
     whitespace that [matched] left out, and [old]'s later lines say how to indent [new]'s later lines.
     When [old] is one line, starts with whitespace and has only whitespace in front of it, its
-    whitespace stands for the line's indentation and maps to the whole of it.
+    whitespace stands for the line's indentation and maps to the whole of it, unless a later line of
+    [new] is indented less than [old].
     """
     old_lines = [line for line in old.splitlines() if line.strip()]
     have_lines = [line for line in matched.splitlines() if line.strip()]
@@ -446,7 +447,12 @@ def _reindent(new, old, matched, before=""):
     if len(pairs) > 1:
         rest = _shift_indents(rest, pairs[1:])
     elif first_old and not before.strip():
-        rest = _shift_indents(rest, [(first_old, before + first_have)])
+        later = [line for line in rest.splitlines(keepends=True) if line.strip()]
+        # A later line less indented than old_text (a new top-level definition, a closing brace) shows that new_text
+        # was written with the file's own indentation: it is left as written.
+        if all(line.startswith(first_old) for line in later):
+            whole = before + first_have
+            rest = "".join(whole + line[len(first_old) :] if line.strip() else line for line in rest.splitlines(keepends=True))
     return head + newline + rest
 
 
@@ -504,7 +510,7 @@ def apply_edit(change, old, new, replace_all):
                 kept.append((start, end))
         out = []
         last = 0
-        shifted = False
+        shifted = None
         for start, end in kept:
             matched = text[start:end]
             # The file's text in front of the match on its line: not empty when the match starts partway through it.
@@ -517,7 +523,8 @@ def apply_edit(change, old, new, replace_all):
             elif before:
                 # An exact match after part of a line's indentation: old_text took the rest of it for the whole.
                 replacement = _reindent(replacement, old, matched, before)
-                shifted = shifted or replacement != new
+                if shifted is None and replacement != new:
+                    shifted = _line_no(text, start)
             # The lines of the replacement end as the line it replaces ends in the file: one written with
             # plain newlines in a CRLF file leaves no LF lines inside it.
             replacement = _as_file_ends(replacement, text, start)
@@ -531,7 +538,7 @@ def apply_edit(change, old, new, replace_all):
             change.notes.append(f"old_text matched by {name} at line {first_line}; check the diff")
         elif shifted:
             change.notes.append(
-                f"new_text re-indented to fit line {first_line}, where old_text starts after part of the indentation; check the diff"
+                f"new_text re-indented to fit line {shifted}, where old_text starts after part of the indentation; check the diff"
             )
         return name, len(kept), first_line
     raise S.ToolError(f"{where}: old_text not found, even ignoring whitespace and indentation.{_closest(text, old)}")

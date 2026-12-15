@@ -231,6 +231,7 @@ class FilesEditScriptTest : FilesScriptProject() {
         write("check.py", "def f(x):", "    if x:", "        return x")
         write("tabs.py", "def f(x):", "\tif x:", "\t\treturn x")
         write("plain.py", "def f(x):", "    if x:", "        return x")
+        write("outer.py", "def f(x):", "    if x:", "        return x")
 
         // old_text holds only the last four of the line's eight spaces (the last of its two tabs), as if the line had no more.
         val reply =
@@ -239,7 +240,8 @@ class FilesEditScriptTest : FilesScriptProject() {
                 """{"edits": [
                     {"path": "check.py", "old_text": "    return x", "new_text": "    if x > 1:\n        return x"},
                     {"path": "tabs.py", "old_text": "\treturn x", "new_text": "\tif x > 1:\n\t\treturn x"},
-                    {"path": "plain.py", "old_text": "return x", "new_text": "return x\n        log(x)"}
+                    {"path": "plain.py", "old_text": "return x", "new_text": "return x\n        log(x)"},
+                    {"path": "outer.py", "old_text": "    return x", "new_text": "    return x\n\ndef g():\n    pass"}
                 ]}""",
             )
 
@@ -249,6 +251,9 @@ class FilesEditScriptTest : FilesScriptProject() {
         // old_text with no whitespace of its own says nothing about the line's indentation: new_text is written as given.
         assertEquals(listOf("def f(x):", "    if x:", "        return x", "        log(x)", ""), read("plain.py").lines())
         assertFalse(reply, reply.contains("plain.py: new_text re-indented"))
+        // A later line less indented than old_text shows new_text uses the file's own indentation: it is written as given.
+        assertEquals(listOf("def f(x):", "    if x:", "        return x", "", "def g():", "    pass", ""), read("outer.py").lines())
+        assertFalse(reply, reply.contains("outer.py: new_text re-indented"))
     }
 
     @Test
