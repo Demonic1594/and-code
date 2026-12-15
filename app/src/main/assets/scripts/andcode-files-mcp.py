@@ -294,19 +294,63 @@ def _is_result_line(line):
     return re.match(r"\s+\d+:", line) is not None
 
 
-def _is_binary(path):
+_OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
+
+
+def _read_bytes(path, limit, sniff=None):
+    """The bytes of [path] with one open, one fstat and plain reads, or None when it is over [limit] bytes or
+    can't be read. Python's open() adds an fstat, an lseek and an ioctl per file. Under PRoot each system
+    call stops the process for the tracer, and the per-file calls were most of a symbol search there. With
+    [sniff], only that many bytes are read."""
     try:
-        with open(path, "rb") as handle:
-            return b"\0" in handle.read(BINARY_SNIFF_BYTES)
+        fd = os.open(path, _OPEN_FLAGS)
     except OSError:
-        return True
+        return None
+    try:
+        size = os.fstat(fd).st_size
+        if size > limit:
+            return None
+        chunks = []
+        total = 0
+        if sniff:
+            left = min(size, sniff)
+            while left > 0:
+                chunk = os.read(fd, left)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                left -= len(chunk)
+            return b"".join(chunks)
+        # To the end, as fstat's size is a hint: one read past it shows the end, and a file that grew since
+        # is read on, unless it grew past [limit].
+        while True:
+            chunk = os.read(fd, size - total + 1 if total < size else 65536)
+            if not chunk:
+                return b"".join(chunks)
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > limit:
+                return None
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _is_binary(path):
+    head = _read_bytes(path, float("inf"), sniff=BINARY_SNIFF_BYTES)
+    return head is None or b"\0" in head
 
 
 def _read_text(path):
-    if os.path.getsize(path) > MAX_PARSE_BYTES or _is_binary(path):
+    """The file as text, like open(encoding="utf-8", errors="replace").read(), or None when it is too big or binary."""
+    if os.path.getsize(path) > MAX_PARSE_BYTES:
         return None
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        return handle.read()
+    data = _read_bytes(path, MAX_PARSE_BYTES)
+    if data is None or b"\0" in data[:BINARY_SNIFF_BYTES]:
+        return None
+    text = data.decode("utf-8", errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
 
 
 def _git_root(path):
@@ -606,6 +650,8 @@ def tool_outline(args):
         if path.suffix.lower() not in SOURCE_EXTENSIONS:
             return f"{path.name}: not a source file this tool knows ({', '.join(sorted(SOURCE_EXTENSIONS))})."
         return f"{path.name}: no classes or functions found."
+    if any(not symbol["end"] for symbol in symbols):
+        symbols = _with_ends(path, symbols)
     cache = {}
     out = [f"{_show(path)} ({len(symbols)} symbols)"]
     for symbol in symbols:
@@ -614,6 +660,21 @@ def tool_outline(args):
         source = _shorten(_line_of(path, symbol["line"], cache))
         out.append(f"{'  ' * depth}{symbol['kind']} {symbol['name']}  [{span}]  {source}")
     return "\n".join(out)
+
+
+def _with_ends(path, symbols):
+    """[symbols] with the last lines ctags left out. Universal-ctags gives none for Kotlin, TypeScript and
+    Rust (and for Go before 6.x), so an outline showed only where each one starts and an agent read the
+    whole file to find where it ends. The extents files_read_symbol uses fill them in."""
+    read = globals().get("MODULES", {}).get("andcode_files_read")
+    if read is None:
+        return symbols
+    try:
+        model = read._models([str(path)]).get(str(path)) or {}
+    except Exception:  # noqa: BLE001 - the outline still lists what ctags found
+        return symbols
+    ends = {(sym["n"], sym["s"]): sym.get("e") for sym in model.get("syms", [])}
+    return [dict(symbol, end=symbol["end"] or ends.get((symbol["name"], symbol["line"]))) for symbol in symbols]
 
 
 def _parse_at(value, project=None):
@@ -670,9 +731,8 @@ def tool_find_symbol(args):
     # files_impact, files_callees and files_rename_symbol.
     parts = [part for part in re.split(r"\.|::", name) if part]
     member, qualifier = parts[-1], parts[:-1]
-    files = [f for f in list_files(root) if f.suffix.lower() in SOURCE_EXTENSIONS]
     # Only parse files that mention the name at all: on a large project this is most of the speed-up.
-    candidates = [f for f in files if _mentions(f, member, exact)]
+    candidates = files_mentioning(root, [member], exact)[member]
     cache = {}
     hits = []
     for key, symbols in symbols_for(candidates).items():
@@ -696,14 +756,121 @@ def tool_find_symbol(args):
     return "\n".join(out)
 
 
+def _git_dot(root):
+    """The .git (folder, or file in a worktree) above [root], found without a git process, or None."""
+    for folder in (root, *root.parents):
+        dot = folder / ".git"
+        if dot.exists():
+            return dot
+    return None
+
+
+def _in_git_tree(root):
+    return _git_dot(root) is not None
+
+
+_TRACKED_IGNORED = {}  # root -> (git index stamp, [tracked files .gitignore would hide])
+MAX_TRACKED_IGNORED = 2000
+
+
+def _index_stamp(dot):
+    """Changes whenever git's index does, so the list below is asked for again only then."""
+    gitdir = dot
+    if dot.is_file():
+        try:
+            line = dot.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return None
+        if not line.startswith("gitdir:"):
+            return None
+        gitdir = (dot.parent / line[len("gitdir:"):].strip()).resolve()
+    try:
+        stat = os.stat(gitdir / "index")
+    except OSError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+
+
+def _tracked_ignored(root, dot):
+    """Tracked files under [root] that a .gitignore matches. list_files has them, as git does, and ripgrep's
+    walk skips them, so they go to ripgrep by name. None when there are too many to name."""
+    stamp = _index_stamp(dot)
+    cached = _TRACKED_IGNORED.get(root)
+    if stamp is not None and cached and cached[0] == stamp:
+        return cached[1]
+    result = _run(["git", "ls-files", "-z", "--cached", "--ignored", "--exclude-standard"], cwd=str(root), timeout=15)
+    if result is None or result[0] != 0:
+        return None
+    names = [name for name in result[1].split("\0") if name]
+    if len(names) > MAX_TRACKED_IGNORED:
+        names = None
+    if stamp is not None:
+        _TRACKED_IGNORED[root] = (stamp, names)
+    return names
+
+
+def _rg_candidates(root, needles, case_sensitive):
+    """The files under [root] ripgrep finds holding any of [needles], or None when it can't say. Under
+    PRoot one ripgrep, which reads files on several threads, took 250 ms on this app's repository where
+    listing the files and reading each in Python took 590 ms."""
+    rg = _rg()
+    if rg is None or not root.is_dir():
+        return None
+    # ripgrep's own .ignore and .rgignore files are not git's, and list_files does not read them.
+    cmd = [rg, "--files-with-matches", "--fixed-strings", "--null", "--no-messages", "--no-ignore-dot"]
+    cmd += ["--max-filesize", str(MAX_PARSE_BYTES)]
+    named = []
+    dot = _git_dot(root)
+    if dot is not None:
+        # As list_files: tracked and untracked files git does not ignore, hidden ones included, and tracked
+        # files a .gitignore matches, which ripgrep searches when it is given their names.
+        cmd += ["--hidden", "--glob", "!.git"]
+        named = _tracked_ignored(root, dot)
+        if named is None:
+            return None
+    else:
+        # As list_files' own walk: no hidden files or folders, none of SKIP_DIRS.
+        cmd += [arg for folder in sorted(SKIP_DIRS) for arg in ("--glob", f"!{folder}/")]
+    if not case_sensitive:
+        cmd.append("--ignore-case")
+    for needle in needles:
+        cmd += ["-e", needle]
+    result = _run(cmd + ["--", ".", *named], cwd=str(root))
+    if result is None or result[0] not in (0, 1):
+        return None
+    return sorted({root / name for name in result[1].split("\0") if name})
+
+
+def files_mentioning(root, needles, case_sensitive=True):
+    """{needle: [source files under [root] that hold it]}, each file read once whatever the number of
+    needles. Ripgrep narrows the files first when it is there; the check itself stays the plain one below."""
+    root = Path(root)
+    needles = [needle for needle in dict.fromkeys(needles) if needle]
+    found = {needle: [] for needle in needles}
+    if not needles:
+        return found
+    candidates = _rg_candidates(root, needles, case_sensitive)
+    if candidates is None:
+        candidates = list_files(root)
+    keys = [(needle, needle.encode() if case_sensitive else needle.lower().encode()) for needle in needles]
+    for path in candidates:
+        if path.suffix.lower() not in SOURCE_EXTENSIONS:
+            continue
+        data = _read_bytes(path, MAX_PARSE_BYTES)
+        if data is None:
+            continue
+        if not case_sensitive:
+            data = data.lower()
+        for needle, key in keys:
+            if key in data:
+                found[needle].append(path)
+    return found
+
+
 def _mentions(path, needle, case_sensitive=True):
     """Whether the file holds [needle] at all: a plain search for an exact name, one that ignores case otherwise."""
-    try:
-        if os.path.getsize(path) > MAX_PARSE_BYTES:
-            return False
-        with open(path, "rb") as handle:
-            data = handle.read()
-    except OSError:
+    data = _read_bytes(path, MAX_PARSE_BYTES)
+    if data is None:
         return False
     if case_sensitive:
         return needle.encode() in data
@@ -2392,6 +2559,20 @@ def main():
         try:
             msg = json.loads(line)
         except json.JSONDecodeError:
+            print("and-code-files: skipped a line that is not JSON", file=sys.stderr, flush=True)
+            continue
+        if not isinstance(msg, dict):
+            # A batch or a bare value. MCP sends one object per line, and an answer to these has no id
+            # a client could match, so it is logged and the server keeps serving.
+            print("and-code-files: skipped a line that is not one JSON-RPC object", file=sys.stderr, flush=True)
+            continue
+        if msg.get("params") is None:
+            msg["params"] = {}
+        params = msg["params"]
+        if not isinstance(params, dict) or not isinstance(params.get("arguments") or {}, dict):
+            # Positional params, or arguments that are not an object: refused, not a crash that ends the server.
+            if msg.get("id") is not None:
+                respond({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32602, "message": "invalid params: params and arguments must be JSON objects"}})
             continue
         reply = handle(msg)
         if reply is not None:

@@ -800,6 +800,24 @@ def _jvm_visibility(model, package, top_name):
     return seen
 
 
+def _is_subtype(name, cls, model, target):
+    """Whether class [name] extends or implements [cls], directly or through other known classes."""
+    tables = [model.get("sup", {}), _TARGET_MODELS.get(target.path, {}).get("sup", {})]
+    tables += [m.get("sup", {}) for m in _TARGET_MODELS.values()]
+    seen, todo = set(), [name]
+    while todo:
+        current = todo.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        for table in tables:
+            parents = table.get(current, ())
+            if cls in parents:
+                return True
+            todo.extend(parents)
+    return False
+
+
 def assess(site, target, model, caller, root, unique):
     """
     The confidence (1 possible, 2 likely, 3 exact) that [site] in a file described by [model] uses
@@ -836,6 +854,11 @@ def assess(site, target, model, caller, root, unique):
                 level = 3
             elif declared and declared in _TARGET_MODELS.get(target.path, {}).get("sup", {}).get(cls, ()):
                 # Called through an interface or base class the target's class implements.
+                level = 2
+            elif declared and _is_subtype(declared, cls, model, target):
+                # Called on a class that extends or implements the target's class: `c.area()` with
+                # `val c = Circle(2.0)` reaches Shape.area's override, which a rename changes too, so
+                # leaving the call behind broke the build.
                 level = 2
             elif declared:
                 level = 1
