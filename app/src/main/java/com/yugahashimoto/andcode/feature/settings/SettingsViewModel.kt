@@ -146,6 +146,9 @@ class SettingsViewModel(
     private val providerCatalog = MutableStateFlow<ProviderCatalog?>(null)
     private val githubState = MutableStateFlow(GitHubState())
     private var providerAuthJob: Job? = null
+
+    /** The provider list fetch in flight, so a caller that polls can wait for it instead of stacking more. */
+    private var providerListJob: Job? = null
     private val githubAuth =
         githubAuthOverride ?: GitHubAuthRepository(
             settings = settings,
@@ -1045,41 +1048,53 @@ class SettingsViewModel(
                 oauthState.value = OAuthState()
                 return
             }
-        viewModelScope.launch {
-            // A runtime whose chat catalogue holds only connected providers has a separate directory
-            // of everything that can be connected; that is what this screen lists, whichever agent
-            // the chat is on. On-device OpenCode over ACP is such a runtime, and without this the
-            // screen showed nothing to connect.
-            val directory = runCatching { target.providerDirectory() }.getOrNull()?.takeIf { it.all.isNotEmpty() }
-            providerCatalog.value =
-                when {
-                    directory != null -> directory
-                    // Otherwise, with this runtime selected, the shared catalogue already holds its
-                    // providers and a second fetch would be pure duplication.
-                    target.id == registry.selected.value?.id -> null
-                    // A failure keeps whatever was fetched before: the runtime may simply not be
-                    // running yet, and falling back would put the other agent's models on screen,
-                    // which is the very thing this exists to prevent.
-                    else ->
-                        runCatching { target.listProviders() }.getOrNull()
-                            ?: providerCatalog.value
-                            // The runtime may simply be stopped. Its stored catalogue is still the
-                            // truth about which providers exist and which are connected.
-                            ?: catalog.cachedProviders(target.id)
-                }
-            runCatching { target.providerAuthMethods() }
-                .onSuccess { methods ->
-                    oauthState.update { current -> current.copy(methods = methods, message = null) }
-                }
-                .onFailure { error ->
-                    oauthState.update { current ->
-                        current.copy(
-                            methods = emptyMap(),
-                            message = error.message?.takeIf(String::isNotBlank),
-                        )
+        providerListJob =
+            viewModelScope.launch {
+                // A runtime whose chat catalogue holds only connected providers has a separate directory
+                // of everything that can be connected; that is what this screen lists, whichever agent
+                // the chat is on. On-device OpenCode over ACP is such a runtime, and without this the
+                // screen showed nothing to connect.
+                val directory = runCatching { target.providerDirectory() }.getOrNull()?.takeIf { it.all.isNotEmpty() }
+                providerCatalog.value =
+                    when {
+                        directory != null -> directory
+                        // Otherwise, with this runtime selected, the shared catalogue already holds its
+                        // providers and a second fetch would be pure duplication.
+                        target.id == registry.selected.value?.id -> null
+                        // A failure keeps whatever was fetched before: the runtime may simply not be
+                        // running yet, and falling back would put the other agent's models on screen,
+                        // which is the very thing this exists to prevent.
+                        else ->
+                            runCatching { target.listProviders() }.getOrNull()
+                                ?: providerCatalog.value
+                                // The runtime may simply be stopped. Its stored catalogue is still the
+                                // truth about which providers exist and which are connected.
+                                ?: catalog.cachedProviders(target.id)
                     }
-                }
-        }
+                runCatching { target.providerAuthMethods() }
+                    .onSuccess { methods ->
+                        oauthState.update { current -> current.copy(methods = methods, message = null) }
+                    }
+                    .onFailure { error ->
+                        oauthState.update { current ->
+                            current.copy(
+                                methods = emptyMap(),
+                                message = error.message?.takeIf(String::isNotBlank),
+                            )
+                        }
+                    }
+            }
+    }
+
+    /**
+     * [refreshProviderAuth] for a caller that polls, such as setup waiting for providers to show.
+     *
+     * One fetch can start `opencode serve` and run `opencode models` for most of a minute; a poll
+     * that fired again in the meantime would start another of each on a phone still setting up.
+     */
+    fun refreshProviderAuthIfIdle() {
+        if (providerListJob?.isActive == true) return
+        refreshProviderAuth()
     }
 
     fun setAssistantRuntimeId(runtimeId: String?) {

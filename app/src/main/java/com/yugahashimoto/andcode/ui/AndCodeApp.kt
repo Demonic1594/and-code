@@ -1472,7 +1472,7 @@ fun AndCodeApp(
                                 onCompleteProviderOAuth = settingsViewModel::completeProviderOAuth,
                                 onDisconnectProvider = settingsViewModel::disconnectProvider,
                                 onDismissProviderAuth = settingsViewModel::dismissProviderAuth,
-                                onRefreshProviderAuth = settingsViewModel::refreshProviderAuth,
+                                onRefreshProviderAuth = settingsViewModel::refreshProviderAuthIfIdle,
                                 onRefreshCatalog = app.catalogRepository::refreshProvidersOnly,
                                 onRefreshClaudeState = workspaceViewModel::refreshClaudeCode,
                                 onRefreshAntigravityState = app.antigravityController::refresh,

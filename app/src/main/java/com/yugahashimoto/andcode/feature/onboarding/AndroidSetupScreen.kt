@@ -286,7 +286,10 @@ fun AndroidSetupScreen(
             val current = latestSettingsState
             val listsProvidersToConnect = current.availableProviders.any { it.id !in current.connectedProviderIds }
             if (listsProvidersToConnect && current.providerAuthMethods.isNotEmpty()) return@LaunchedEffect
-            onRefreshCatalog()
+            // The chat catalogue holds no providers to connect, so retrying it would only start
+            // another `opencode models`; the provider refresh is the one that brings the directory,
+            // and it skips while an earlier one is still running.
+            if (attempt == 0) onRefreshCatalog()
             onRefreshProviderAuth()
         }
     }
