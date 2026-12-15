@@ -1148,6 +1148,7 @@ class Walk:
         self.server_note = None  # why a language server was not used, when it was asked
         self.server_time = 0.0
         self.server_dropped = 0  # same-named uses the language server did not list
+        self.server_off = False  # the language server was still loading: name matches from then on
 
     def server_references(self, target, uses=()):
         """
@@ -1159,6 +1160,8 @@ class Walk:
             return None
         # A removed definition has no place in the working tree to ask about: its old line may now hold other code.
         if target.key in self.watch:
+            return None
+        if self.server_off:
             return None
         if self.server_time > LSP_BUDGET_S:
             self.server_note = f"Language server time budget ({LSP_BUDGET_S} s) used up; later levels matched by name."
@@ -1173,6 +1176,9 @@ class Walk:
                 refs, server = lsp.references_at(target.path, target.line, column, str(self.root), include_declaration=False, uses=uses)
         except lsp.LspError as exc:
             self.server_note = f"Language server not used: {exc}. Callers matched by name."
+            if isinstance(exc, lsp.LspLoading):
+                # It will not have loaded by the next target either: the rest of this call matches by name.
+                self.server_off = True
             return None
         finally:
             spent = time.monotonic() - started

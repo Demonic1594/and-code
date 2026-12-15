@@ -1393,7 +1393,9 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
     if wanted:
         paths.update(Path(p) for p in wanted)
     definitions = []
-    for key, symbols in symbols_for(sorted(paths)).items():
+    # With file given, only its definitions are asked about: reading the symbols of every file that
+    # mentions the name (thousands, for a popular one) cost seconds for nothing.
+    for key, symbols in symbols_for(sorted(Path(p) for p in wanted) if wanted else sorted(paths)).items():
         if wanted and key not in wanted:
             continue
         for symbol in symbols:
@@ -1436,7 +1438,11 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
     servers = set()
     reasons = []
     budget = LSP.within(LSP_CALL_BUDGET_S)
+    loading = set()  # language families whose server is still loading the project
     for key, number, title, is_definition in asks:
+        family = (LSP.spec_for(key) or {}).get("family")
+        if family in loading:
+            continue
         column = LSP.column_of(key, number, simple)
         if column is None:
             reasons.append(f"could not find {simple!r} on line {number} of {_show(key)}")
@@ -1446,6 +1452,8 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
                 refs, server = LSP.references_at(key, number, column, str(base), uses=sorted(str(p) for p in paths))
         except LSP.LspError as exc:
             reasons.append(str(exc))
+            if isinstance(exc, LSP.LspLoading):
+                loading.add(family)  # still loading for its next definition too; others may answer
             continue
         servers.add(server)
         # A server may name a file removed since it indexed; reading it would end the whole reply.

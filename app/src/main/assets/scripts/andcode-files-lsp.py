@@ -54,6 +54,15 @@ START_GRACE_S = 2.0
 SETTLE_S = 0.6
 # For this long after start, an empty answer is asked again (see Client.ask).
 FRESH_S = 30
+# Some servers (typescript-language-server) answer the first request from the one file it names and only
+# then start loading the project, reporting that a moment after the answer. Until a server's answer has
+# been a whole one, Client.ask waits this long after an answer for such a report.
+PROGRESS_AFTER_S = 1.0
+# How long one call waits for a server that is loading its project before giving up on it; the server
+# goes on loading, so a later call gets the whole answer, and this one falls back to matching by name.
+LOAD_WAIT_S = 10
+# A later call, while the load an earlier one saw goes on, waits only this long before falling back.
+LOAD_RECHECK_S = 3
 MAX_SERVERS = 2
 MAX_OPEN_DOCS = 64
 MAX_DOC_BYTES = 1_000_000
@@ -136,6 +145,10 @@ HOME_BIN_DIRS = [".local/bin", "go/bin", ".cargo/bin", ".npm-global/bin", ".bun/
 
 class LspError(RuntimeError):
     pass
+
+
+class LspLoading(LspError):
+    """The server is still loading the project, so its answer would leave out what it has not read yet."""
 
 
 # A deadline for the current thread's waits on servers (see within), so one tool call stays inside the
@@ -337,10 +350,19 @@ def from_lsp(path, position):
     return number + 1, len(text)
 
 
+# The last answer _locations read on this thread, with what it found: one answer is read several times
+# (checked, then its files noted), and with thousands of references each read costs seconds.
+_LAST_LOCATIONS = threading.local()
+
+
 def _locations(result):
     """[(path, line, column)] from a Location, Location[], LocationLink[] or null."""
     if result is None:
         return []
+    last = getattr(_LAST_LOCATIONS, "pair", None)
+    if last is not None and last[0] is result:
+        return list(last[1])
+    answer = result
     if isinstance(result, dict):
         result = [result]
     found = []
@@ -360,7 +382,8 @@ def _locations(result):
         if entry not in seen:
             seen.add(entry)
             unique.append(entry)
-    return unique
+    _LAST_LOCATIONS.pair = (answer, unique)
+    return list(unique)
 
 
 # ----------------------------------------------------------------------------- client
@@ -424,6 +447,7 @@ class Client:
         self.progress = set()
         self.progress_seen = False
         self.progress_changed = time.monotonic()
+        self.progress_began = 0.0  # when work-done progress last began
         self.quiescent = None  # rust-analyzer's experimental/serverStatus, when it sends one
         self.started = time.monotonic()
         # Files changed on disk after this may hold text the server read before the change (see fresh_paths).
@@ -519,6 +543,7 @@ class Client:
                 if kind == "begin":
                     self.progress.add(token)
                     self.progress_seen = True
+                    self.progress_began = time.monotonic()
                 elif kind == "end":
                     self.progress.discard(token)
                 self.progress_changed = time.monotonic()
@@ -545,7 +570,11 @@ class Client:
     def notify(self, method, params):
         self._send({"jsonrpc": "2.0", "method": method, "params": params})
 
-    def request(self, method, params, timeout):
+    def request(self, method, params, timeout, loading_until=None):
+        """
+        The answer to one request. With [loading_until] (a monotonic time), a server that reports that it
+        is loading its project while the answer is awaited is given only until then (LspLoading after).
+        """
         with self.state_lock:
             self.next_id += 1
             mid = self.next_id
@@ -556,12 +585,17 @@ class Client:
             timeout = _capped(timeout)
             self._send({"jsonrpc": "2.0", "id": mid, "method": method, "params": params})
             deadline = time.monotonic() + timeout
+            loading = False
             with self.state_lock:
                 while not slot["done"]:
-                    left = deadline - time.monotonic()
+                    now = time.monotonic()
+                    if loading_until is not None and self.progress and now >= loading_until:
+                        loading = True
+                        break
+                    left = deadline - now
                     if left <= 0:
                         break
-                    self.state_lock.wait(left)
+                    self.state_lock.wait(min(left, 0.25) if loading_until is not None else left)
         finally:
             with self.state_lock:
                 self.pending.pop(mid, None)
@@ -570,6 +604,8 @@ class Client:
                 self.notify("$/cancelRequest", {"id": mid})
             except LspError:
                 pass
+            if loading:
+                raise self._still_loading()
             raise LspError(f"{self.name} did not answer {method} within {timeout} s (still indexing?)")
         if self.dead and "result" not in slot:
             raise LspError(self.dead)
@@ -749,18 +785,47 @@ class Client:
             return True
         return now - self.progress_changed < SETTLE_S
 
-    def wait_ready(self, limit):
-        """Waits (up to [limit] s) until the server reports no work in progress; False if it is still busy."""
+    def wait_ready(self, limit, loading_until=None):
+        """
+        Waits (up to [limit] s) until the server reports no work in progress; False if it is still busy.
+        Once it reports progress, the wait ends at [loading_until] (a monotonic time) if that is sooner.
+        """
         left = _time_left()
         if left is not None:
             limit = min(limit, max(0.0, left - 5))
         deadline = time.monotonic() + limit
         with self.state_lock:
             while self.busy():
+                if loading_until is not None and self.progress_seen:
+                    deadline = min(deadline, loading_until)
                 left = deadline - time.monotonic()
                 if left <= 0:
                     return False
                 self.state_lock.wait(min(left, 0.25))
+        return True
+
+    def _still_loading(self):
+        return LspLoading(
+            f"{self.name} is still loading the project ({round(time.monotonic() - self.started)} s since it started),"
+            " so its answer would be partial; ask again in a little while for its whole answer"
+        )
+
+    def _loading_since(self, sent, wait=True):
+        """
+        Whether the server is loading its project, or began to after [sent]: then an answer it gave to a
+        request sent at [sent] is partial. With [wait], it is given PROGRESS_AFTER_S to say so.
+        """
+        limit = PROGRESS_AFTER_S if wait else 0.0
+        left = _time_left()
+        if left is not None:
+            limit = min(limit, max(0.0, left - 1))
+        deadline = time.monotonic() + limit
+        with self.state_lock:
+            while not self.progress and self.progress_began < sent and self.quiescent is not False:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return False
+                self.state_lock.wait(min(left, 0.1))
         return True
 
     def ask(self, method, params, thin=None):
@@ -770,8 +835,38 @@ class Client:
         their project has loaded without saying that they are loading.
         """
         timeout = REQUEST_TIMEOUT_S if self.answered else FIRST_REQUEST_TIMEOUT_S
-        self.wait_ready(QUIET_WAIT_S if not self.answered else 5)
-        result = self.request(method, params, timeout)
+        # All this call waits for a server that says it is loading its project, before and after asking.
+        # This also shortens the first call's wait for a server's start-up indexing (gopls, rust-analyzer,
+        # clangd) from QUIET_WAIT_S to LOAD_WAIT_S once it reports progress: the caller then gets name
+        # matches and a note to ask again, rather than an agent's whole tool timeout spent waiting.
+        load_until = time.monotonic() + (LOAD_WAIT_S if not self.answered else LOAD_RECHECK_S)
+        if self.loaded:
+            self.wait_ready(5)
+        elif not self.wait_ready(QUIET_WAIT_S if not self.answered else 5, loading_until=load_until):
+            if self._loading_since(self.started, wait=False):
+                # It says it is still loading the project: no answer before the load ends is whole.
+                self.answered = True
+                raise self._still_loading()
+        sent = time.monotonic()
+        # A server that starts loading the project before it answers may not answer until the load ends.
+        try:
+            result = self.request(method, params, timeout, loading_until=None if self.loaded else load_until)
+        except LspLoading:
+            self.answered = True  # it has been seen loading: a later call waits LOAD_RECHECK_S
+            raise
+        if not self.loaded and self._loading_since(sent):
+            # The answer came from what the server had read before it started loading the project: a few
+            # references in one file where there are thousands. Wait for the load, within this call's time,
+            # and ask again; past that, the caller falls back to name matches while the server loads on.
+            self.answered = True
+            if not self.wait_ready(load_until - time.monotonic()):
+                raise self._still_loading()
+            sent = time.monotonic()
+            result = self.request(method, params, timeout, loading_until=load_until)
+            if self._loading_since(sent, wait=False):
+                raise self._still_loading()
+            self.loaded = True
+            return result
         tries = 0
         while thin is not None and not self.loaded and thin(result) and tries < 4 and time.monotonic() - self.started < FRESH_S:
             tries += 1
@@ -972,7 +1067,9 @@ def references_at(path, line, column, project_root, include_declaration=True, us
     )
     if name is None:
         return None, None
-    return _locations(result), name
+    found = _locations(result)
+    _LAST_LOCATIONS.pair = None  # a large answer is not kept on the worker thread after the call
+    return found, name
 
 
 def definition_at(path, line, column, project_root):
