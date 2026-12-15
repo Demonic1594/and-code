@@ -1387,7 +1387,7 @@ TEXT_JS = r"""(() => {
   const fold = (raw) => String(raw || '')
     .replace(/[ \t ]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   const shown = fold(root.innerText || root.textContent || '');
-  const skip = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/;
+  const skip = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA|SELECT)$/;
   const block = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BR|DD|DETAILS|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|TR|UL)$/;
   const parts = [];
   const walk = (node) => {
@@ -2843,7 +2843,8 @@ TOOLS = [
         "name": "browser_close",
         "description": (
             "Close the hidden browser this agent opened when you are done with it. It also closes after five minutes "
-            "unused (your next browser call then reopens it at its last address and says so), when the chat ends, or "
+            "unused (your next call that acts on the page then reopens it at its last address and says so), when the "
+            "chat ends, or "
             "when the user closes it. Never closes the Guest Browser on the user's screen, not even a page you opened "
             "or one they took over with View: they may be using it, so it is theirs to close."
         ),
@@ -3232,6 +3233,10 @@ REOPENED = (
 )
 
 
+# The idle closes (by the request their page answered) this agent has already tried to reopen.
+_reopen_tried: set[str] = set()
+
+
 def _reopen_after_idle() -> tuple[bool, str] | None:
     """Opens this agent's hidden page again at its last address when the app closed it for being unused.
 
@@ -3241,9 +3246,12 @@ def _reopen_after_idle() -> tuple[bool, str] | None:
     state = read_state()
     if chosen_mode(state) != "hidden" or not state or state.get("ended") != "idle" or state.get("hidden") is not None:
         return None
-    # The status is the app's, shared by every agent: only the agent whose page closed opens it again.
-    if not _mine(state.get("lastRequestId")):
+    # The status is the app's, shared by every agent: only the agent whose page closed opens it again,
+    # and only once per close, so an app that does not answer is not asked again on every call.
+    closed = state.get("lastRequestId")
+    if not _mine(closed) or closed in _reopen_tried:
         return None
+    _reopen_tried.add(closed)
     url = _last_hidden_url
     if not url:
         return None

@@ -418,9 +418,12 @@ class BrowserMcpModeScriptTest {
                 "state['lastRequestId'] = 'theirs'",
             )
         assertEquals("ran browser_text\n[]", run(prelude + "\nprint(m.run_tool('browser_text', {'target': 'preview'}))\nprint(calls)"))
-        for (kept in kept) {
-            assertEquals(kept, "ran browser_text\n[]", run(prelude + "\n$kept\nprint(m.run_tool('browser_text', {}))\nprint(calls)"))
+        for (change in kept) {
+            assertEquals(change, "ran browser_text\n[]", run(prelude + "\n$change\nprint(m.run_tool('browser_text', {}))\nprint(calls)"))
         }
+        // One try per close: an app that does not answer is not asked again on every call.
+        val twice = "\nm.tool_show = lambda args: calls.append(args) or 'no answer'\nm.run_tool('browser_text', {})\n"
+        assertEquals("ran browser_text\n1", run(prelude + twice + "print(m.run_tool('browser_text', {}))\nprint(len(calls))"))
     }
 
     @Test
