@@ -351,14 +351,9 @@ def repository_between(parent: str, folder: str) -> str:
     return ""
 
 
-def find_workspace(requested: str, root: str = "") -> tuple:
-    """The folder whose history holds [requested] (the app's, when it already snapshots a parent of
-    it), [requested] itself, normalized, and the parent whose history was passed over because
-    [requested] is inside a git repository that history leaves out ("" when none was)."""
-    root = root or ROOT
-    folder = os.path.normpath(requested or os.getcwd())
-    if not os.path.isabs(folder):
-        folder = os.path.abspath(folder)
+def _recorded_histories(root: str, folder: str) -> tuple:
+    """Every workspace with a history under [root], and those whose history holds [folder], as
+    (folder without a trailing slash, workspace as recorded) pairs."""
     recorded, holders = [], []
     try:
         histories = [h for h in os.listdir(root) if os.path.isfile(os.path.join(root, h, WORKSPACE_FILE))]
@@ -374,23 +369,38 @@ def find_workspace(requested: str, root: str = "") -> tuple:
         recorded.append(candidate)
         if (folder == candidate or folder.startswith(candidate + "/")) and git_dir(root, ws) == os.path.join(root, history):
             holders.append((candidate, ws))
+    return recorded, holders
+
+
+def _apart_from(holders: list, closest: tuple, folder: str) -> tuple:
+    """The workspace to use for [folder] given the closest history that holds it, and the parent
+    whose history leaves it out ("" when none does)."""
+    # A repository nested in the closest (a clone inside the chat's folder) gets a history of its
+    # own, named as the app names the history of that folder.
+    repository = repository_between(closest[1], folder)
+    if repository:
+        return repository, closest[1]
+    # Once made, that history is the closest match: still name the parent it is apart from.
+    parents = [ws for c, ws in holders if c != closest[0] and repository_between(c, folder) == closest[0]]
+    return closest[1], max(parents, key=len, default="")
+
+
+def find_workspace(requested: str, root: str = "") -> tuple:
+    """The folder whose history holds [requested] (the app's, when it already snapshots a parent of
+    it), [requested] itself, normalized, and the parent whose history was passed over because
+    [requested] is inside a git repository that history leaves out ("" when none was)."""
+    root = root or ROOT
+    folder = os.path.normpath(requested or os.getcwd())
+    if not os.path.isabs(folder):
+        folder = os.path.abspath(folder)
+    recorded, holders = _recorded_histories(root, folder)
     closest = max(holders, key=lambda h: len(h[0]), default=("", ""))
-    best = closest[1]
-    if not best and not requested:
-        holds = [h for h in recorded if h.startswith(folder.rstrip("/") + "/")]
-        if holds:
+    if closest[1]:
+        workspace, passed_over = _apart_from(holders, closest, folder)
+    else:
+        if not requested and any(h.startswith(folder.rstrip("/") + "/") for h in recorded):
             raise CheckpointError(f"{folder} holds other projects' checkpoints; pass dir: the project folder")
-    workspace, passed_over = best or folder, ""
-    if best:
-        # A repository nested in [best] (a clone inside the chat's folder) gets a history of its
-        # own, named as the app names the history of that folder.
-        repository = repository_between(best, folder)
-        if repository:
-            workspace, passed_over = repository, best
-        else:
-            # Once made, that history is the closest match: still name the parent it is apart from.
-            parents = [ws for c, ws in holders if c != closest[0] and repository_between(c, folder) == closest[0]]
-            passed_over = max(parents, key=len, default="")
+        workspace, passed_over = folder, ""
     if contains_histories(root, workspace):
         raise CheckpointError(f"{workspace} holds the checkpoint store itself; pass dir: the project folder")
     if not os.path.isdir(workspace):

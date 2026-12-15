@@ -238,8 +238,8 @@ class CheckpointMcpScriptTest {
             val dir = "'dir': r'''${sub.path}'''"
 
             val saved = call("checkpoint_save", "{$dir}")
-            assertEquals(workspace.path, saved.getString("folder"))
-            assertFalse("a plain subfolder is not kept apart", saved.has("folder_note"))
+            assertEquals(workspace.path, saved.getString(FOLDER))
+            assertFalse("a plain subfolder is not kept apart", saved.has(FOLDER_NOTE))
             val id = saved.getString("id")
             File(workspace, "src/a.txt").writeText("top changed\n")
             File(sub, "src/a.txt").writeText("sub changed\n")
@@ -250,7 +250,7 @@ class CheckpointMcpScriptTest {
             assertTrue(diff, diff.contains("sub/src/a.txt") && !diff.contains(" src/a.txt"))
 
             val restored = call("checkpoint_restore", "{'id': '$id', 'paths': ['src'], $dir}")
-            assertEquals(workspace.path, restored.getString("folder"))
+            assertEquals(workspace.path, restored.getString(FOLDER))
             assertEquals("sub\n", File(sub, "src/a.txt").readText())
             assertFalse("files added since go", File(sub, "src/added.txt").exists())
             assertEquals("top changed\n", File(workspace, "src/a.txt").readText())
@@ -271,11 +271,11 @@ class CheckpointMcpScriptTest {
 
     /** A clone inside the chat's folder, which the app already snapshots: the device test that found the bug. */
     private fun nestedClone(): File {
-        File(workspace, "top.txt").writeText("top\n")
+        File(workspace, TOP).writeText("top\n")
         val clone = File(workspace, "networkx").apply { mkdirs() }
         gitInit(clone)
         File(clone, "pkg").mkdirs()
-        listOf("a.py", "b.py", "pkg/c.py").forEach { File(clone, it).writeText("$it old\n") }
+        CLONE_FILES.forEach { File(clone, it).writeText("$it old\n") }
         runBlocking { requireNotNull(appSnapshots().snapshot(workspace.path)) }
         return clone
     }
@@ -286,32 +286,32 @@ class CheckpointMcpScriptTest {
         val dir = "'dir': r'''${clone.path}'''"
 
         val saved = call("checkpoint_save", "{'label': 'before the edits', $dir}")
-        assertEquals(clone.path, saved.getString("folder"))
-        assertTrue(saved.toString(), saved.getString("folder_note").contains(workspace.path))
+        assertEquals(clone.path, saved.getString(FOLDER))
+        assertTrue(saved.toString(), saved.getString(FOLDER_NOTE).contains(workspace.path))
         // Named as the app names a history for that folder, so the two share it.
         assertTrue(File(ShadowSnapshots.gitDir(root.path, clone.path)).isDirectory)
         val id = saved.getString("id")
-        listOf("a.py", "b.py", "pkg/c.py").forEach { File(clone, it).writeText("$it new\n") }
-        File(workspace, "top.txt").writeText("top changed\n")
+        CLONE_FILES.forEach { File(clone, it).writeText("$it new\n") }
+        File(workspace, TOP).writeText("top changed\n")
 
         val diff = call("checkpoint_diff", "{'id': '$id', 'stat_only': True, $dir}").getString("summary")
-        assertTrue(diff, listOf("a.py", "b.py", "pkg/c.py").all { diff.contains(it) } && diff.contains("3 files changed"))
+        assertTrue(diff, CLONE_FILES.all { diff.contains(it) } && diff.contains("3 files changed"))
 
         val restored = call("checkpoint_restore", "{'id': '$id', $dir}")
-        assertEquals(clone.path, restored.getString("folder"))
-        listOf("a.py", "b.py", "pkg/c.py").forEach { assertEquals("$it old\n", File(clone, it).readText()) }
-        assertEquals("the parent folder is left as it is", "top changed\n", File(workspace, "top.txt").readText())
+        assertEquals(clone.path, restored.getString(FOLDER))
+        CLONE_FILES.forEach { assertEquals("$it old\n", File(clone, it).readText()) }
+        assertEquals("the parent folder is left as it is", "top changed\n", File(workspace, TOP).readText())
         assertTrue("the clone's own git stays", File(clone, ".git/HEAD").isFile)
 
         // The undo, and a restore of one path inside the clone, work on the same history.
         call("checkpoint_restore", "{'id': '${restored.getString("undo")}', $dir}")
-        assertEquals("pkg/c.py new\n", File(clone, "pkg/c.py").readText())
+        assertEquals("pkg/c.py new\n", File(clone, C_PY).readText())
         call("checkpoint_restore", "{'id': '$id', 'paths': ['pkg/c.py'], $dir}")
-        assertEquals("pkg/c.py old\n", File(clone, "pkg/c.py").readText())
-        assertEquals("a.py new\n", File(clone, "a.py").readText())
+        assertEquals("pkg/c.py old\n", File(clone, C_PY).readText())
+        assertEquals("a.py new\n", File(clone, A_PY).readText())
         val listed = call("checkpoint_list", "{$dir}")
-        assertEquals(clone.path, listed.getString("folder"))
-        assertTrue(listed.has("folder_note"))
+        assertEquals(clone.path, listed.getString(FOLDER))
+        assertTrue(listed.has(FOLDER_NOTE))
     }
 
     @Test
@@ -321,20 +321,20 @@ class CheckpointMcpScriptTest {
         val cwd = "import os; os.chdir(r'''${inside.path}''')"
 
         val saved = call("checkpoint_save", "{'dir': ''}", setup = cwd)
-        assertEquals(clone.path, saved.getString("folder"))
+        assertEquals(clone.path, saved.getString(FOLDER))
         val id = saved.getString("id")
         File(inside, "c.py").writeText("pkg/c.py new\n")
         File(inside, "added.py").writeText("added\n")
-        File(clone, "a.py").writeText("a.py new\n")
+        File(clone, A_PY).writeText("a.py new\n")
 
         val diff = call("checkpoint_diff", "{'id': '$id', 'stat_only': True, 'dir': ''}", setup = cwd).getString("summary")
-        assertTrue(diff, diff.contains("pkg/c.py") && diff.contains("pkg/added.py") && !diff.contains(" a.py"))
+        assertTrue(diff, diff.contains(C_PY) && diff.contains("pkg/added.py") && !diff.contains(" a.py"))
 
         // As for any subfolder, only the working folder goes back.
         call("checkpoint_restore", "{'id': '$id', 'dir': ''}", setup = cwd)
         assertEquals("pkg/c.py old\n", File(inside, "c.py").readText())
         assertFalse(File(inside, "added.py").exists())
-        assertEquals("a.py new\n", File(clone, "a.py").readText())
+        assertEquals("a.py new\n", File(clone, A_PY).readText())
     }
 
     @Test
@@ -391,5 +391,14 @@ class CheckpointMcpScriptTest {
         val text = script.readText()
         ShadowSnapshots.EXCLUDED.forEach { assertTrue("$it is missing", text.contains("\"$it\",")) }
         assertTrue(text.contains("ROOT = \"${ShadowSnapshots.ROOT}\""))
+    }
+
+    private companion object {
+        const val FOLDER = "folder"
+        const val FOLDER_NOTE = "folder_note"
+        const val TOP = "top.txt"
+        const val A_PY = "a.py"
+        const val C_PY = "pkg/c.py"
+        val CLONE_FILES = listOf(A_PY, "b.py", C_PY)
     }
 }
