@@ -432,7 +432,7 @@ ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x
 # The words count only on their own: not as part of a path, a file name or a flag (src/errors.ts,
 # error.log, --fail-fast), which a listing or a grep prints on lines that report no error.
 ERROR_LINE = re.compile(
-    r"(?<![/.\-])\b(error|errors|fail|failed|failure|failing|fatal|exception|traceback|panic|panicked"
+    r"(?<![/\-])(?<!\w\.)\b(error|errors|fail|failed|failure|failing|fatal|exception|traceback|panic|panicked"
     r"|segmentation fault|cannot|could not|not found|no such file|denied|undefined|unresolved|aborted|killed)\b"
     r"(?![/\-]|\.\w)|^E\s|^\s*FAIL",
     re.IGNORECASE,
@@ -838,7 +838,6 @@ class Shell:
     def run(self, command, timeout, cwd=None, background=True, limit_s=DEFAULT_JOB_MINUTES * 60):
         notes = []
         self.cancelled = False
-        ran_in = None
         if not self.alive():
             if self.proc is not None or self.count:
                 self.stop()
@@ -854,8 +853,10 @@ class Shell:
         if cwd:
             # cwd is for this command only: the shell goes back afterwards, unless the command cd'd on.
             prefix = f"cd -- {_quote(cwd)} || return 1\n__andcode_back=$OLDPWD; __andcode_into=$PWD\n"
+        ran_file = self.state / f"{name}.ran"
         if cwd:
-            ran_in = os.path.normpath(os.path.join(self.cwd or os.getcwd(), os.path.expanduser(cwd)))
+            # Where the cd landed, written only when it worked: the shell's own answer, symlinks and all.
+            prefix += f"printf '%s' \"$PWD\" >{_quote(ran_file)}\n"
         _write_private(script, prefix + command + "\n")
         token = uuid.uuid4().hex
         self._send(
@@ -920,12 +921,17 @@ class Shell:
             output, unread = "", 0
         if unread:
             result["unreadBytes"] = unread
+        try:
+            ran_in = ran_file.read_text() if cwd else ""
+        except OSError:
+            ran_in = ""  # The cd failed, so the command never ran: its output says why.
+        ran_file.unlink(missing_ok=True)
         if ran_in and ran_in != result.get("cwd"):
             # cwd covers this one command, so the shell's folder in "cwd" is not where it ran: say both.
             result["ranIn"] = ran_in
             notes.append(
-                f"Ran in {ran_in}; the shell is back in {result.get('cwd')}. cwd is for one command: pass it again,"
-                " or cd inside a command to move the shell."
+                f"Started in {ran_in}; the shell is now in {result.get('cwd')}. cwd is for one command: pass it"
+                " again, or cd inside a command to move the shell."
             )
         self._prune()
         return result, output, log, notes

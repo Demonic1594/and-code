@@ -85,7 +85,14 @@ class FilesToolQuirksScriptTest {
                 "+\t\t\treturn \"hello \" + name;",
             ).joinToString("\n", postfix = "\n")
         val text = reply("files_apply_patch", JSONObject().put("patch", patch))
-        assertTrue(text, text.contains("hunk 1 has no line numbers; placed by its text at line 10"))
+        assertTrue(
+            text,
+            text.contains("hunk 1 has no line numbers; placed by its text at line 10, the first match after the hunk before it;"),
+        )
+        assertTrue(
+            text,
+            text.contains("hunk 2 has no line numbers; placed by its text at line 3, the first match before the hunk before it"),
+        )
         val lines = File(project, "src/a.ts").readLines()
         assertEquals("\t\t\treturn \"hello \" + name;", lines[3])
         assertEquals("\treturn 2;", lines[10])

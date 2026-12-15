@@ -30,16 +30,21 @@ class RunMcpShellNotesScriptTest {
             run(
                 SHELL_SETUP,
                 """
+                import os
                 home = tempfile.mkdtemp()
                 other = tempfile.mkdtemp()
                 m.tool_shell({'command': 'cd ' + home})
                 head = json.loads(m.tool_shell({'command': 'pwd', 'cwd': other}).split('\n')[0])
-                print(head['ranIn'] == other, head['cwd'] == home, 'the shell is back in' in head['note'])
+                print(head['ranIn'] == os.path.realpath(other), head['cwd'] == home, 'the shell is now in' in head['note'])
                 plain = json.loads(m.tool_shell({'command': 'pwd'}).split('\n')[0])
                 print('ranIn' in plain, 'note' in plain)
+                missing = json.loads(m.tool_shell({'command': 'pwd', 'cwd': other + '/missing'}).split('\n')[0])
+                print(missing['exitCode'], 'ranIn' in missing, missing['cwd'] == home)
+                moved = json.loads(m.tool_shell({'command': 'cd /', 'cwd': other}).split('\n')[0])
+                print(moved['ranIn'] == os.path.realpath(other), moved['cwd'], 'the shell is now in /.' in moved['note'])
                 """,
             )
-        assertEquals("True True True\nFalse False", result)
+        assertEquals("True True True\nFalse False\n1 False True\nTrue / True", result)
     }
 
     @Test
@@ -51,10 +56,11 @@ class RunMcpShellNotesScriptTest {
                 lines = [
                     'src/vs/base/common/errors.ts', 'errors.ts: 3 matches', 'wrote error.log', 'npm test -- --fail-fast',
                     'error TS2304: Cannot find name', 'make: *** [all] Error 2', 'Build failed.', 'FAIL src/a.test.ts',
+                    'Compiling...failed',
                 ]
                 print([bool(m.ERROR_LINE.search(line)) for line in lines])
                 """,
             )
-        assertEquals("[False, False, False, False, True, True, True, True]", result)
+        assertEquals("[False, False, False, False, True, True, True, True, True]", result)
     }
 }
