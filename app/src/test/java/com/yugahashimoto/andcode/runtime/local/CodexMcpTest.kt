@@ -91,38 +91,11 @@ class CodexMcpTest {
     }
 
     @Test
-    fun `the shared file, chat, run and watch tools are registered as command-line overrides`() {
-        assertEquals(
-            listOf(
-                "mcp_servers.and-code-files.command=\"/usr/local/bin/andcode-mcp-lazy\"",
-                "mcp_servers.and-code-files.args=[\"/usr/local/bin/andcode-files-mcp.py\"]",
-                "mcp_servers.and-code-files.startup_timeout_sec=30",
-                "mcp_servers.and-code-files.tool_timeout_sec=120",
-                "mcp_servers.and-code-chat.command=\"/usr/local/bin/andcode-mcp-lazy\"",
-                "mcp_servers.and-code-chat.args=[\"/usr/local/bin/andcode-chat-mcp.py\"]",
-                "mcp_servers.and-code-chat.startup_timeout_sec=30",
-                "mcp_servers.and-code-chat.tool_timeout_sec=30",
-                "mcp_servers.and-code-run.command=\"/usr/local/bin/andcode-mcp-lazy\"",
-                "mcp_servers.and-code-run.args=[\"/usr/local/bin/andcode-run-mcp.py\"]",
-                "mcp_servers.and-code-run.startup_timeout_sec=30",
-                "mcp_servers.and-code-run.tool_timeout_sec=120",
-                "mcp_servers.and-code-sessions.command=\"/usr/local/bin/andcode-mcp-lazy\"",
-                "mcp_servers.and-code-sessions.args=[\"/usr/local/bin/andcode-sessions-mcp.py\"]",
-                "mcp_servers.and-code-sessions.startup_timeout_sec=30",
-                "mcp_servers.and-code-sessions.tool_timeout_sec=120",
-                "mcp_servers.and-code-watch.command=\"/usr/local/bin/andcode-mcp-lazy\"",
-                "mcp_servers.and-code-watch.args=[\"/usr/local/bin/andcode-watch-mcp.py\"]",
-                "mcp_servers.and-code-watch.startup_timeout_sec=30",
-                "mcp_servers.and-code-watch.tool_timeout_sec=120",
-            ),
-            CodexMcp.BUILT_IN_OVERRIDES,
-        )
-        assertEquals(
-            setOf("and-code-files", "and-code-chat", "and-code-run", "and-code-sessions", "and-code-watch"),
-            CodexMcp.BUILT_IN,
-        )
+    fun `every built-in server is registered as command-line overrides`() {
+        assertEquals(EXPECTED_OVERRIDES, CodexMcp.BUILT_IN_OVERRIDES)
+        assertEquals(BUILT_IN_SERVERS.map { it.first }.toSet(), CodexMcp.BUILT_IN)
         // The same servers, scripts and timeouts every other agent gets from the installer.
-        assertTrue(AgentMcpConfig.BUILT_IN.containsAll(CodexMcp.BUILT_IN))
+        assertEquals(AgentMcpConfig.BUILT_IN, CodexMcp.BUILT_IN)
     }
 
     @Test
@@ -140,29 +113,11 @@ class CodexMcpTest {
     fun `listing passes the built-in overrides so the screen shows the built-in tools`() {
         assertEquals(
             "/usr/local/bin/codex " +
-                "'-c' 'mcp_servers.and-code-files.command=\"/usr/local/bin/andcode-mcp-lazy\"' " +
-                "'-c' 'mcp_servers.and-code-files.args=[\"/usr/local/bin/andcode-files-mcp.py\"]' " +
-                "'-c' 'mcp_servers.and-code-files.startup_timeout_sec=30' " +
-                "'-c' 'mcp_servers.and-code-files.tool_timeout_sec=120' " +
-                "'-c' 'mcp_servers.and-code-chat.command=\"/usr/local/bin/andcode-mcp-lazy\"' " +
-                "'-c' 'mcp_servers.and-code-chat.args=[\"/usr/local/bin/andcode-chat-mcp.py\"]' " +
-                "'-c' 'mcp_servers.and-code-chat.startup_timeout_sec=30' " +
-                "'-c' 'mcp_servers.and-code-chat.tool_timeout_sec=30' " +
-                "'-c' 'mcp_servers.and-code-run.command=\"/usr/local/bin/andcode-mcp-lazy\"' " +
-                "'-c' 'mcp_servers.and-code-run.args=[\"/usr/local/bin/andcode-run-mcp.py\"]' " +
-                "'-c' 'mcp_servers.and-code-run.startup_timeout_sec=30' " +
-                "'-c' 'mcp_servers.and-code-run.tool_timeout_sec=120' " +
-                "'-c' 'mcp_servers.and-code-sessions.command=\"/usr/local/bin/andcode-mcp-lazy\"' " +
-                "'-c' 'mcp_servers.and-code-sessions.args=[\"/usr/local/bin/andcode-sessions-mcp.py\"]' " +
-                "'-c' 'mcp_servers.and-code-sessions.startup_timeout_sec=30' " +
-                "'-c' 'mcp_servers.and-code-sessions.tool_timeout_sec=120' " +
-                "'-c' 'mcp_servers.and-code-watch.command=\"/usr/local/bin/andcode-mcp-lazy\"' " +
-                "'-c' 'mcp_servers.and-code-watch.args=[\"/usr/local/bin/andcode-watch-mcp.py\"]' " +
-                "'-c' 'mcp_servers.and-code-watch.startup_timeout_sec=30' " +
-                "'-c' 'mcp_servers.and-code-watch.tool_timeout_sec=120' " +
+                EXPECTED_OVERRIDES.joinToString("") { "'-c' '$it' " } +
                 "mcp list --json 2>/dev/null",
             CodexMcp.LIST_SCRIPT,
         )
+        assertTrue(CodexMcp.LIST_SCRIPT.contains("'-c' 'mcp_servers.and-code-files.tool_timeout_sec=120' "))
     }
 
     @Test
@@ -187,5 +142,33 @@ class CodexMcpTest {
         assertEquals("and-code-files is a built-in AndCode server and cannot be removed", removal.message)
         assertThrows(IllegalArgumentException::class.java) { CodexMcp.addScript(" and-code-files ", null, "npx x") }
         assertThrows(IllegalArgumentException::class.java) { CodexMcp.addScript("and-code-files", "https://example.com/mcp", null) }
+    }
+
+    private companion object {
+        /** Every built-in server with its script and tool timeout in seconds, as the installer registers them. */
+        val BUILT_IN_SERVERS =
+            listOf(
+                Triple("and-code-browser", "andcode-browser-mcp.py", 120),
+                Triple("and-code-schedule", "andcode-schedule-mcp.py", 120),
+                Triple("and-code-settings", "andcode-settings-mcp.py", 120),
+                Triple("and-code-android", "andcode-android-mcp.py", 1020),
+                Triple("and-code-files", "andcode-files-mcp.py", 120),
+                Triple("and-code-chat", "andcode-chat-mcp.py", 30),
+                Triple("and-code-sessions", "andcode-sessions-mcp.py", 120),
+                Triple("and-code-checkpoints", "andcode-checkpoint-mcp.py", 360),
+                Triple("and-code-deps", "andcode-deps-mcp.py", 120),
+                Triple("and-code-run", "andcode-run-mcp.py", 120),
+                Triple("and-code-watch", "andcode-watch-mcp.py", 120),
+            )
+
+        val EXPECTED_OVERRIDES =
+            BUILT_IN_SERVERS.flatMap { (name, script, timeoutSeconds) ->
+                listOf(
+                    "mcp_servers.$name.command=\"/usr/local/bin/andcode-mcp-lazy\"",
+                    "mcp_servers.$name.args=[\"/usr/local/bin/$script\"]",
+                    "mcp_servers.$name.startup_timeout_sec=30",
+                    "mcp_servers.$name.tool_timeout_sec=$timeoutSeconds",
+                )
+            }
     }
 }

@@ -78,6 +78,8 @@ class RunMcpScriptTest {
                 "print(','.join(sorted(t['name'] for t in m.TOOLS if t['annotations']['readOnlyHint'])))",
             )
         assertEquals("run_environment,run_list,run_logs", readOnly)
+        // The ones Claude Code runs without asking where Bash already does (AndCodeReadTools).
+        assertEquals(readOnly.split(","), AndCodeReadTools.RUN)
     }
 
     @Test

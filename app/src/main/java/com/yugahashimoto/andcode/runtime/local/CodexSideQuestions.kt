@@ -34,10 +34,11 @@ internal const val CODEX_SIDE_QUESTION_INSTRUCTIONS =
  * approval policy keep it from changing anything or asking the user, and the fork's past turns are
  * left out of the response, which would otherwise carry the whole chat back over the pipe. This is
  * the same fork Codex's own `/side` makes. MCP tools run outside the sandbox, so the fork gets only
- * the read-only tools of the built-in files server ([CodexMcp.SIDE_QUESTION_FILES_TOOLS]), none of
- * the run server's (they start, stop and run commands, and the fork is not meant to run anything),
- * and none of the chat or watch servers': the fork's events never reach the chat, so a message it sent
- * the user would be acknowledged but never shown, and a watch it created could wake the parent chat.
+ * the read-only tools of the built-in files server ([CodexMcp.SIDE_QUESTION_FILES_TOOLS]) and every
+ * other built-in server is off: the run server's tools start, stop and run commands, and the fork is
+ * not meant to run anything; the fork's events never reach the chat, so a message it sent the user
+ * would be acknowledged but never shown; a watch it created could wake the parent chat; and the rest
+ * act on the device, the browser, the app's settings, schedules, checkpoints or other chats.
  */
 internal fun codexSideForkParams(threadId: String): JsonObject =
     buildJsonObject {
@@ -57,11 +58,9 @@ internal fun codexSideForkParams(threadId: String): JsonObject =
                 // Language servers can run the project's own programs (node_modules/.bin, build
                 // scripts), so the read-only fork keeps to the name-based answers even when they are on.
                 put("mcp_servers.${LocalRuntimeInstaller.FILES_MCP_NAME}.env.ANDCODE_LSP", JsonPrimitive("0"))
-                put("mcp_servers.${LocalRuntimeInstaller.CHAT_MCP_NAME}.enabled", JsonPrimitive(false))
-                put("mcp_servers.${LocalRuntimeInstaller.RUN_MCP_NAME}.enabled", JsonPrimitive(false))
-                // Nor one to another chat: the fork must not message anything on the chat's behalf.
-                put("mcp_servers.${LocalRuntimeInstaller.SESSIONS_MCP_NAME}.enabled", JsonPrimitive(false))
-                put("mcp_servers.${LocalRuntimeInstaller.WATCH_MCP_NAME}.enabled", JsonPrimitive(false))
+                LocalRuntimeInstaller.BUILT_IN_MCPS
+                    .filter { it.name != LocalRuntimeInstaller.FILES_MCP_NAME }
+                    .forEach { put("mcp_servers.${it.name}.enabled", JsonPrimitive(false)) }
             },
         )
     }

@@ -51,11 +51,17 @@ class ToolClassRulesTest {
 
     @Test
     fun `the hook knows the same tools for each kind as the app`() {
-        val hook = File("src/main/assets/scripts/and-code-claude-permission-hook.sh").readText()
+        // A long pattern list goes on over lines ending in a backslash; joined, each case is one line.
+        val hook = File("src/main/assets/scripts/and-code-claude-permission-hook.sh").readText().replace(Regex("""\\\n\s*"""), "")
         ToolClassRules.Kind.entries.forEach { kind ->
-            val line = Regex("""^\s*([A-Za-z|]+)\) TOOL_KIND="${kind.key}" ;;""", RegexOption.MULTILINE).find(hook)
-            assertEquals(kind.name, kind.tools, line?.groupValues?.get(1)?.split('|')?.toSet())
+            val tools =
+                Regex("""^\s*([A-Za-z0-9_|-]+)\) TOOL_KIND="${kind.key}" ;;""", RegexOption.MULTILINE)
+                    .findAll(hook)
+                    .flatMap { it.groupValues[1].split('|') }
+                    .toSet()
+            assertEquals(kind.name, kind.tools, tools)
         }
+        assertTrue(ToolClassRules.Kind.READING.tools.containsAll(AndCodeReadTools.CLAUDE_TOOL_NAMES))
     }
 
     @Test

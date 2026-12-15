@@ -2691,6 +2691,16 @@ def _load_profile_tools():
 PROFILE_TOOLS = _load_profile_tools()
 
 
+# Claude Code defers MCP tools behind its tool search by default while its own Read, Edit and Bash stay
+# loaded, so a deferred tool is one the model has to go looking for. These few load upfront there too
+# (about 4k tokens across the built-in servers); every other tool stays findable through the search.
+ALWAYS_LOAD = {"files_check", "files_edit", "files_find_references", "files_find_symbol", "files_impact", "files_project_map", "files_read_slices", "files_read_symbol", "files_repo_profile", "files_search"}
+# Marked once every tool module has added its tools.
+for _tool in TOOLS:
+    if _tool["name"] in ALWAYS_LOAD:
+        _tool["_meta"] = {"anthropic/alwaysLoad": True}
+
+
 if __name__ == "__main__":
     if PROFILE_TOOLS is not None:
         PROFILE_TOOLS.warm_on_start()

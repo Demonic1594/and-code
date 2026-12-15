@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-15_
 
 This document describes what AndCode stores, what it sends off-device, and to whom. It describes
 the app as implemented in this repository, not aspirational behavior — where something is handled
@@ -93,9 +93,10 @@ any page you open would; AndCode does not relay them.
   servers of its own — `and-code-android`, `and-code-browser`, `and-code-chat`, `and-code-checkpoints`,
   `and-code-deps`, `and-code-files`, `and-code-run`, `and-code-schedule`, `and-code-sessions`,
   `and-code-settings`, and `and-code-watch` — in the
-  OpenCode, Claude Code, and Antigravity configurations inside the on-device runtime (not Codex's),
+  OpenCode, Claude Code, and Antigravity configurations inside the on-device runtime,
   when it sets up the runtime and when the local runtime starts (Antigravity gets `and-code-settings`
-  only at such a start, which a setup without OpenCode may never perform). They are programs that run
+  only at such a start, which a setup without OpenCode may never perform). Codex gets the same eleven
+  on its command line each time AndCode starts it, never in its own configuration file. They are programs that run
   inside the sandbox and talk to the AndCode app on your device: through them an agent can open web
   pages in the in-app browser, manage schedules, change app settings, register or remove MCP
   servers, start and stop the processes it keeps running, run shell commands, and ask to be told

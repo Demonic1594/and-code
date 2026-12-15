@@ -18,13 +18,21 @@ enum class ClaudePermissionMode(
      * Tools pre-approved for the session, passed as `--allowedTools`.
      *
      * Used when the mode auto-approves a subset and still needs a prompt channel for the rest.
-     * [ASK] leaves this empty so every unmatched call reaches the PermissionRequest hook.
+     * [ASK] leaves this empty so every unmatched call reaches the PermissionRequest hook, where the
+     * user can allow reading, AndCode's reading tools included, as a kind ([ToolClassRules]).
      */
     val allowedTools: List<String> = emptyList(),
     /** True when this mode expects the AndCode permission bridge to answer prompts. */
     val requiresBridge: Boolean = false,
 ) {
-    PLAN("plan", R.string.claude_permission_plan, R.string.claude_permission_plan_desc),
+    PLAN(
+        "plan",
+        R.string.claude_permission_plan,
+        R.string.claude_permission_plan_desc,
+        // AndCode's reading tools, as Claude Code's own Read and Grep need no approval here; not the
+        // ones that can start a language server from the project, which would run its code.
+        allowedTools = AndCodeReadTools.CLAUDE_TOOL_NAMES_WITHOUT_LANGUAGE_SERVERS,
+    ),
     ASK(
         "default",
         R.string.claude_permission_ask,
@@ -37,7 +45,8 @@ enum class ClaudePermissionMode(
         R.string.claude_permission_accept_edits_desc,
         // Commands stay auto-approved so Accept edits remains useful without prompting every Bash.
         // File edits are covered by acceptEdits itself; other tools may still hit the bridge.
-        allowedTools = listOf("Bash"),
+        // AndCode's reading tools run nothing Bash could not, so they need no prompt either.
+        allowedTools = listOf("Bash") + AndCodeReadTools.CLAUDE_TOOL_NAMES,
     ),
     FULL_ACCESS("bypassPermissions", R.string.claude_permission_full_access, R.string.claude_permission_full_access_desc),
     ;

@@ -1356,6 +1356,14 @@ TOOLS = [
     },
 ]
 
+# Claude Code defers MCP tools behind its tool search by default while its own Read, Edit and Bash stay
+# loaded, so a deferred tool is one the model has to go looking for. These few load upfront there too
+# (about 4k tokens across the built-in servers); every other tool stays findable through the search.
+ALWAYS_LOAD = {"run_shell"}
+for _tool in TOOLS:
+    if _tool["name"] in ALWAYS_LOAD:
+        _tool["_meta"] = {"anthropic/alwaysLoad": True}
+
 HANDLERS = {
     "run_shell": tool_shell,
     "run_shell_job": tool_shell_job,
