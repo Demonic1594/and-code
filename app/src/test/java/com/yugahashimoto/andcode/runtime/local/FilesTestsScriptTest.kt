@@ -342,6 +342,42 @@ class FilesTestsScriptTest {
     @Test
     fun `pytest runs the tests named after a changed module and those the call graph reaches`() {
         assumeTrue("needs pytest", starts("python3", "-c", "import pytest"))
+        breakCalcProject()
+
+        val result = tool("files_run_tests", """{"runner": "pytest"}""")
+
+        assertTrue(result, result.startsWith("FAILED: 2 failed, 0 passed"))
+        assertTrue(result, result.contains("Picked test files: 0 changed, 1 by name, 1 by call graph."))
+        assertTrue(result, result.contains("test_calc.test_add — tests/test_calc.py:5"))
+        assertTrue(result, result.contains("test_sums.test_total — tests/test_sums.py:5"))
+        assertFalse(result, result.contains("test_unrelated"))
+    }
+
+    @Test
+    fun `a call graph that ran out of time is noted once, right after the test files it picked`() {
+        assumeTrue("needs pytest", starts("python3", "-c", "import pytest"))
+        breakCalcProject()
+        val request = JSONObject().put("name", "files_run_tests").put("arguments", JSONObject("""{"runner": "pytest"}"""))
+
+        val text =
+            python(
+                "import json",
+                "m.MODULES['andcode_files_tests'].GRAPH_BUDGET_S = 0",
+                "request = json.loads(r'''$request''')",
+                "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
+                "print(reply['result']['content'][0]['text'])",
+            )
+
+        val lines = text.lines()
+        val picked = lines.indexOfFirst { it.startsWith("Picked test files:") }
+        assertTrue(text, picked >= 0)
+        // Beside the files it explains, not after the results and failures where it used to sit.
+        assertTrue(text, lines[picked + 1].startsWith("The call graph stopped after"))
+        assertEquals(text, 1, lines.count { it.startsWith("The call graph stopped after") })
+    }
+
+    /** A Python project whose committed `add` is then broken: test_calc reaches it by name, test_sums by call graph. */
+    private fun breakCalcProject() {
         write("pyproject.toml", "[project]", "name = \"demo\"", "version = \"0\"")
         write("pkg/__init__.py")
         write("pkg/calc.py", "def add(a, b):", "    return a + b")
@@ -352,14 +388,6 @@ class FilesTestsScriptTest {
         git("add", "-A")
         git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "python")
         write("pkg/calc.py", "def add(a, b):", "    return a - b")
-
-        val result = tool("files_run_tests", """{"runner": "pytest"}""")
-
-        assertTrue(result, result.startsWith("FAILED: 2 failed, 0 passed"))
-        assertTrue(result, result.contains("Picked test files: 0 changed, 1 by name, 1 by call graph."))
-        assertTrue(result, result.contains("test_calc.test_add — tests/test_calc.py:5"))
-        assertTrue(result, result.contains("test_sums.test_total — tests/test_sums.py:5"))
-        assertFalse(result, result.contains("test_unrelated"))
     }
 
     /** Whether [pid] is a live process (not a zombie); unit tests compile against android.jar, which has no ProcessHandle. */

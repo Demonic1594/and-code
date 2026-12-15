@@ -790,6 +790,9 @@ class Client:
 _CLIENTS = OrderedDict()  # (family, root) -> Client
 _FAILED = {}  # (family, root) -> (time, reason): not retried for a minute
 _LOCK = threading.RLock()
+# Guards each Client.users count alone: a call that has its answer gives its server back without
+# waiting while _LOCK is held to start or stop a server.
+_USERS_LOCK = threading.Lock()
 _REAPER = {"thread": None}
 
 
@@ -843,7 +846,8 @@ def client_for(path, project_root):
         if client is not None and client.alive():
             _CLIENTS.move_to_end(key)
             client.last_used = time.monotonic()
-            client.users += 1
+            with _USERS_LOCK:
+                client.users += 1
             return client, None
         _CLIENTS.pop(key, None)
         failed = _FAILED.get(key)
@@ -871,7 +875,8 @@ def client_for(path, project_root):
             if left is None or left >= FIRST_REQUEST_TIMEOUT_S + 5:
                 _FAILED[key] = (time.monotonic(), reason)
             return None, reason
-        client.users += 1
+        with _USERS_LOCK:
+            client.users += 1
         _CLIENTS[key] = client
         if _REAPER["thread"] is None:
             _REAPER["thread"] = threading.Thread(target=_reap_idle, name="lsp-reaper", daemon=True)
@@ -881,7 +886,7 @@ def client_for(path, project_root):
 
 def release(client):
     """Ends one call's use of [client], from client_for."""
-    with _LOCK:
+    with _USERS_LOCK:
         client.users = max(0, client.users - 1)
 
 

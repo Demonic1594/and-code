@@ -504,26 +504,31 @@ class BrowserMcpModeScriptTest {
                         m._last_hidden_request = "r2"
                         return m.HIDDEN_NOT_OPENED_YET
                     m.tool_show = show
-                    for name in ("browser_text", "browser_click"):
+                    for name in ("browser_text", "browser_click", "browser_inspect", "browser_status"):
                         m.HANDLERS[name] = lambda args, name=name: "ran " + name
                     print(m.run_tool("browser_text", {}))
                     state.update({"hidden": {"state": "ready", "targetId": "HID", "requestId": "r2", "url": "$url"}, "ended": None})
+                    print(m.run_tool("browser_inspect", {"target": "preview", "ref": 3}))
+                    print(m.run_tool("browser_status", {}))
                     print(m.run_tool("browser_click", {"ref": "e3"}))
                     print(m.run_tool("browser_click", {"ref": "e3"}))
                     """.trimIndent(),
             ).lines()
 
-        assertEquals(3, answer.size)
+        assertEquals(5, answer.size)
         assertTrue(
             answer[0],
             answer[0].startsWith("The hidden browser had closed after five minutes without use, and opening it again at $url did not work"),
         )
+        // Calls that do not use the hidden page run as usual and leave the news for the next one that does.
+        assertEquals("ran browser_inspect", answer[1])
+        assertEquals("ran browser_status", answer[2])
         assertTrue(
-            answer[1],
-            answer[1].startsWith("The hidden browser had closed after five minutes without use, so it was opened again at $url.") &&
-                answer[1].endsWith("This call was not made: call browser_read, then repeat it if it still makes sense."),
+            answer[3],
+            answer[3].startsWith("The hidden browser had closed after five minutes without use, so it was opened again at $url.") &&
+                answer[3].endsWith("This call was not made: call browser_read, then repeat it if it still makes sense."),
         )
-        assertEquals("ran browser_click", answer[2])
+        assertEquals("ran browser_click", answer[4])
     }
 
     /** The visible open waits for the app's answer: on screen, off screen with the user away, or not yet. */

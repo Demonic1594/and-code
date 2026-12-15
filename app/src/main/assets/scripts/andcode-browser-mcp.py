@@ -3291,8 +3291,11 @@ def _reopen_after_idle() -> tuple[bool, str] | None:
 def run_tool(name: str, args: dict) -> str:
     """Runs the tool [name], first opening this agent's hidden page again if it closed for being unused."""
     handler = HANDLERS[name]
-    # A tool reading the chat's preview does not need the hidden page.
-    reopened = None if name in _NO_REOPEN or args.get("target") == "preview" else _reopen_after_idle()
+    # A tool reading the chat's preview does not need the hidden page, nor news of it: a reopen that lands
+    # meanwhile is told with the next call that does.
+    if name in _NO_REOPEN or args.get("target") == "preview":
+        return _noting_url(handler, args)
+    reopened = _reopen_after_idle()
     if reopened is None:
         late = _late_reopen_landed()
         if late is None:

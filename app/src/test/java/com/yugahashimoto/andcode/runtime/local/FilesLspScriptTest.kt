@@ -235,6 +235,32 @@ class FilesLspScriptTest {
     }
 
     @Test
+    fun `a call gives its server back without waiting while another server starts`() {
+        val reply =
+            tool(
+                "files_find_references",
+                """{"name": "render", "file": "pkg/a.py"}""",
+                after =
+                    listOf(
+                        "import threading, time",
+                        "L = m.LSP",
+                        "first, _ = L.client_for(os.path.abspath('pkg/a.py'), os.getcwd())",
+                        "held = threading.Event()",
+                        // Holds the servers' lock for 2 s, as starting a server does.
+                        "starting = threading.Thread(target=lambda: (L._LOCK.acquire(), held.set(), time.sleep(2), L._LOCK.release()))",
+                        "starting.start()",
+                        "held.wait()",
+                        "began = time.monotonic()",
+                        "L.release(first)",
+                        "print('WAITED=' + str(time.monotonic() - began > 1) + ' USERS=' + str(first.users))",
+                        "starting.join()",
+                    ),
+            )
+
+        assertTrue(reply, reply.contains("WAITED=False USERS=0"))
+    }
+
+    @Test
     fun `a name that ends its line is still found on it, so the server is asked or its absence named`() {
         write("pkg/lone.rb", "def render", "end", "", "render")
         val config = File(folder.root, "lsp.json")
