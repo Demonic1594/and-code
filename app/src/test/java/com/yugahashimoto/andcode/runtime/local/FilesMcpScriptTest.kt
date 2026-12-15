@@ -92,16 +92,16 @@ class FilesMcpScriptTest {
     }
 
     @Test
-    fun `the map of one file nests members under their class and gives Python's line ranges`() {
+    fun `the map of one file nests members under their class and gives line ranges`() {
         assertEquals(
             listOf(
                 "app/Greeter.kt (6 symbols)",
-                "interface Greeting  [3]  interface Greeting {",
-                "  method text  [4]  fun text(): String",
-                "class Greeter  [7]  class Greeter(private val name: String) : Greeting {",
-                "  method text  [8]  override fun text(): String = \"Hello, \$name\"",
-                "  method shout  [10]  private fun shout() = text().uppercase()",
-                "function main  [13]  fun main() {",
+                "interface Greeting  [3-5]  interface Greeting {",
+                "  method text  [4-4]  fun text(): String",
+                "class Greeter  [7-11]  class Greeter(private val name: String) : Greeting {",
+                "  method text  [8-8]  override fun text(): String = \"Hello, \$name\"",
+                "  method shout  [10-10]  private fun shout() = text().uppercase()",
+                "function main  [13-15]  fun main() {",
             ).joinToString("\n"),
             tool("files_project_map", """{"path": "app/Greeter.kt"}"""),
         )

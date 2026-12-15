@@ -45,7 +45,7 @@ class McpProtocolScriptTest {
         val process =
             ProcessBuilder("python3", "-I", server.absolutePath)
                 .redirectInput(input)
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(File("/dev/null"))
                 .apply {
                     environment()["HOME"] = home.absolutePath
                     environment()["ANDCODE_WORKSPACE"] = home.absolutePath
