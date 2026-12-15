@@ -59,22 +59,23 @@ private fun continuedPart(
 
 /**
  * The text [snapshot] holds the start of and [live] the end of. The two overlap where the snapshot was
- * read after the first of the live deltas arrived, and the snapshot holds all of [live] where it was
- * read after the last of them (a few characters could be anywhere in it, so only a longer [live] is
- * looked for); where it was read before them, the text between is missing until the next read.
+ * read after the first of the live deltas arrived. Where it was read after the last of them, the
+ * snapshot holds all of [live] and more: that is taken when they barely overlap and [live] is long
+ * enough not to be found by chance (repeated lines overlap, and go on from there). Where the snapshot
+ * was read before them, the text between is missing until the next read.
  */
 internal fun continuedText(
     snapshot: String,
     live: String,
-): String =
-    when {
-        snapshot.startsWith(live) -> snapshot
-        live.startsWith(snapshot) -> live
-        live.length >= MIN_LIVE_TEXT_FOUND && live in snapshot -> snapshot
-        else -> snapshot + live.substring(overlap(snapshot, live))
-    }
+): String {
+    if (snapshot.startsWith(live)) return snapshot
+    if (live.startsWith(snapshot)) return live
+    val overlap = overlap(snapshot, live)
+    val heldWhole = overlap < MIN_LIVE_TEXT_FOUND && live.length >= MIN_LIVE_TEXT_FOUND && live in snapshot
+    return if (heldWhole) snapshot else snapshot + live.substring(overlap)
+}
 
-/** The shortest live text [continuedText] looks for inside the snapshot: a word or two could be a coincidence. */
+/** The shortest live text [continuedText] looks for inside the snapshot, and the overlap it trusts over that. */
 private const val MIN_LIVE_TEXT_FOUND = 12
 
 /** The length of the longest start of [live] that [snapshot] ends with (a prefix function, so linear). */

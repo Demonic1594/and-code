@@ -87,17 +87,19 @@ class ChatStreamCacheTest {
     }
 
     @Test
-    fun `a new chat, or an opened one whose transcript failed to load, holds no part begun midway`() {
+    fun `a new chat, or an opened one after its transcript failed to load, starts no part midway`() {
         cache.forgetChat(awaitTranscript = false)
         cache.showDelta(delta("whole"))
 
         assertEquals(emptySet<String>(), cache.partsBegunMidway("a1"))
 
         cache.forgetChat()
+        cache.showDelta(delta("end"))
         cache.transcriptUnavailable()
-        cache.showDelta(delta("whole"))
+        cache.showDelta(OpenCodeEvent.MessagePartDelta("s1", "a1", "p2", "text", "whole"))
 
-        assertEquals(emptySet<String>(), cache.partsBegunMidway("a1"))
+        // The part begun before the failure still holds only its end; the one after it is whole.
+        assertEquals(setOf("p1"), cache.partsBegunMidway("a1"))
     }
 
     @Test
@@ -121,6 +123,9 @@ class ChatStreamCacheTest {
         assertEquals("abcabcabd", continuedText("abcabc", "abcabd"))
         // Read after the live text came: the snapshot already holds it, and more.
         assertEquals("$whole and then", continuedText("$whole and then", "it, in parse()"))
+        // Repeated rows: the live text is found earlier on too, but it overlaps the end and goes on.
+        val rows = "x\nrow a\nrow b\nrow a\nrow b\n"
+        assertEquals(rows + "row a\n", continuedText(rows, "row a\nrow b\nrow a\n"))
     }
 
     @Test

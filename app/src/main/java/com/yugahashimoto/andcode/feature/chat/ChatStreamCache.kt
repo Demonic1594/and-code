@@ -142,10 +142,12 @@ internal class ChatStreamCache(
         begunMidway.clear()
     }
 
-    /** The opened chat's transcript did not load: nothing on screen holds a part's start to continue. */
+    /**
+     * The opened chat's transcript did not load. Parts begun so far keep their mark, for a later read
+     * to join to their start; parts that begin from here on are whole.
+     */
     fun transcriptUnavailable() {
         awaitingTranscript = false
-        begunMidway.clear()
     }
 
     /** [message] as the chat shows it, learning its role; null for one a rewind dropped. */
