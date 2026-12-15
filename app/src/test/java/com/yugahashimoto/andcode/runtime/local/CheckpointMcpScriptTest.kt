@@ -208,6 +208,7 @@ class CheckpointMcpScriptTest {
 
             val saved = call("checkpoint_save", "{$dir}")
             assertEquals(workspace.path, saved.getString("folder"))
+            assertFalse("a plain subfolder is not kept apart", saved.has("folder_note"))
             val id = saved.getString("id")
             File(workspace, "src/a.txt").writeText("top changed\n")
             File(sub, "src/a.txt").writeText("sub changed\n")
@@ -229,6 +230,81 @@ class CheckpointMcpScriptTest {
             assertEquals("sub other\n", File(sub, "other.txt").readText())
             assertEquals("top changed\n", File(workspace, "src/a.txt").readText())
         }
+
+    /** `git init` in [folder], as an agent's clone would leave it: a nested repository the app leaves out. */
+    private fun gitInit(folder: File) {
+        val process = ProcessBuilder("git", "init", "-q", folder.path).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
+    }
+
+    /** A clone inside the chat's folder, which the app already snapshots: the device test that found the bug. */
+    private fun nestedClone(): File {
+        File(workspace, "top.txt").writeText("top\n")
+        val clone = File(workspace, "networkx").apply { mkdirs() }
+        gitInit(clone)
+        File(clone, "pkg").mkdirs()
+        listOf("a.py", "b.py", "pkg/c.py").forEach { File(clone, it).writeText("$it old\n") }
+        runBlocking { requireNotNull(appSnapshots().snapshot(workspace.path)) }
+        return clone
+    }
+
+    @Test
+    fun `a folder inside a git repository nested in the app's workspace saves, diffs and restores its files`() {
+        val clone = nestedClone()
+        val dir = "'dir': r'''${clone.path}'''"
+
+        val saved = call("checkpoint_save", "{'label': 'before the edits', $dir}")
+        assertEquals(clone.path, saved.getString("folder"))
+        assertTrue(saved.toString(), saved.getString("folder_note").contains(workspace.path))
+        // Named as the app names a history for that folder, so the two share it.
+        assertTrue(File(ShadowSnapshots.gitDir(root.path, clone.path)).isDirectory)
+        val id = saved.getString("id")
+        listOf("a.py", "b.py", "pkg/c.py").forEach { File(clone, it).writeText("$it new\n") }
+        File(workspace, "top.txt").writeText("top changed\n")
+
+        val diff = call("checkpoint_diff", "{'id': '$id', 'stat_only': True, $dir}").getString("summary")
+        assertTrue(diff, listOf("a.py", "b.py", "pkg/c.py").all { diff.contains(it) } && diff.contains("3 files changed"))
+
+        val restored = call("checkpoint_restore", "{'id': '$id', $dir}")
+        assertEquals(clone.path, restored.getString("folder"))
+        listOf("a.py", "b.py", "pkg/c.py").forEach { assertEquals("$it old\n", File(clone, it).readText()) }
+        assertEquals("the parent folder is left as it is", "top changed\n", File(workspace, "top.txt").readText())
+        assertTrue("the clone's own git stays", File(clone, ".git/HEAD").isFile)
+
+        // The undo, and a restore of one path inside the clone, work on the same history.
+        call("checkpoint_restore", "{'id': '${restored.getString("undo")}', $dir}")
+        assertEquals("pkg/c.py new\n", File(clone, "pkg/c.py").readText())
+        call("checkpoint_restore", "{'id': '$id', 'paths': ['pkg/c.py'], $dir}")
+        assertEquals("pkg/c.py old\n", File(clone, "pkg/c.py").readText())
+        assertEquals("a.py new\n", File(clone, "a.py").readText())
+        val listed = call("checkpoint_list", "{$dir}")
+        assertEquals(clone.path, listed.getString("folder"))
+        assertTrue(listed.has("folder_note"))
+    }
+
+    @Test
+    fun `with no folder given, a working folder inside a nested git repository gets the same`() {
+        val clone = nestedClone()
+        val inside = File(clone, "pkg")
+        val cwd = "import os; os.chdir(r'''${inside.path}''')"
+
+        val saved = call("checkpoint_save", "{'dir': ''}", setup = cwd)
+        assertEquals(clone.path, saved.getString("folder"))
+        val id = saved.getString("id")
+        File(inside, "c.py").writeText("pkg/c.py new\n")
+        File(inside, "added.py").writeText("added\n")
+        File(clone, "a.py").writeText("a.py new\n")
+
+        val diff = call("checkpoint_diff", "{'id': '$id', 'stat_only': True, 'dir': ''}", setup = cwd).getString("summary")
+        assertTrue(diff, diff.contains("pkg/c.py") && diff.contains("pkg/added.py") && !diff.contains(" a.py"))
+
+        // As for any subfolder, only the working folder goes back.
+        call("checkpoint_restore", "{'id': '$id', 'dir': ''}", setup = cwd)
+        assertEquals("pkg/c.py old\n", File(inside, "c.py").readText())
+        assertFalse(File(inside, "added.py").exists())
+        assertEquals("a.py new\n", File(clone, "a.py").readText())
+    }
 
     @Test
     fun `a restore that runs out of time puts the files back and names the undo id`() {
