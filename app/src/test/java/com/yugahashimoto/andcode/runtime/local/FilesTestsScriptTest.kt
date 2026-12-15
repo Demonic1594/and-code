@@ -482,6 +482,29 @@ class FilesTestsScriptTest {
     }
 
     @Test
+    fun `a change in another language does not count tests that import a same-named function`() {
+        write("pyproject.toml", "[project]", "name = \"demo\"", "version = \"0\"")
+        write("app/__init__.py")
+        write("app/other.py", "def other(x):", "    return x")
+        write("app/utils.py", "def validate(x):", "    return bool(x)")
+        write("web/utils.ts", "export function validate(x: string): boolean {", "  return x.length > 0", "}")
+        write("tests/test_other.py", "from app.other import other", "", "", "def test_other():", "    assert other(1) == 1")
+        for (i in 1..205) {
+            write("tests/test_v_$i.py", "from app.utils import validate", "", "", "def test_v_$i():", "    assert validate(\"a\")")
+        }
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "mixed")
+
+        write("app/other.py", "def other(x):", "    return x + 0")
+        write("web/utils.ts", "export function validate(x: string): boolean {", "  return x.length >= 1", "}")
+        val result = JSONObject(callTool("files_run_tests", """{"dry_run": true}"""))
+        val text = result.getJSONArray("content").getJSONObject(0).getString("text")
+        assertFalse(result.toString(), result.optBoolean("isError"))
+        assertFalse(text, text.contains("test_v_"))
+        if (starts("python3", "-c", "import pytest")) assertTrue(text, text.contains("tests/test_other.py"))
+    }
+
+    @Test
     fun `a same-named function imported from elsewhere does not count against the limit`() {
         write("pyproject.toml", "[project]", "name = \"demo\"", "version = \"0\"")
         write("pkg/__init__.py")

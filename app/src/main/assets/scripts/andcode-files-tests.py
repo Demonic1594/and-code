@@ -619,16 +619,6 @@ def make_plan(root, args, job_dir):
 
         names = info.get("search_names") if info["stop"].get("estimate") else info.get("names")
         raise S.ToolError(_too_many(root, files, info["tests"], how, names or [], [Path(p) for p in info.get("sample", [])]))
-    stop = info.get("stop") or {}
-    if stop.get("why") == "time" and stop["depth"] == 1 and stop.get("partial") and info.get("mentioned", 0) > MAX_SELECTED_FILES:
-        # The graph could not read the direct callers in time, and their imports could not be checked either.
-        def ran_out(count, what):
-            return (
-                f"The call graph ran out of time after {info['seconds']:.1f} s (files read so far are cached, so calling "
-                f"again gets further), and about {count} test files mention {what}, over the limit of {MAX_SELECTED_FILES}"
-            )
-
-        raise S.ToolError(_too_many(root, files, info["mentioned"], ran_out, info.get("search_names") or [], []))
     picked = _select(root, files, kinds & {"gradle", "python"}, graph, plan)
     gradle = {home: tests for (kind, home), tests in picked.items() if kind == "gradle"}
     python = {home: tests for (kind, home), tests in picked.items() if kind == "python"}

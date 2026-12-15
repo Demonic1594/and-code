@@ -764,7 +764,8 @@ _HOME_IMPORTS = {}
 def _start_home(node, root):
     """
     What a test file has to import to use [node]: ("python", its top package or module), ("jvm", its
-    package), ("file", its file name without the extension), or None when nothing tells.
+    package), or ("other", its language family), which no test file the runner picks one by one can import.
+    None when nothing tells (a JVM file with no package line).
     """
     if node.lang == "python":
         parts = _parts_without_suffix(node.path, root)
@@ -774,13 +775,14 @@ def _start_home(node, root):
     if _family(node.lang) == "jvm":
         match = re.search(r"^\s*package\s+([\w.]+)", S._read_text(node.path) or "", re.M)
         return ("jvm", match.group(1)) if match else None
-    return ("file", Path(node.path).stem)
+    return ("other", _family(node.lang))
 
 
 def _home_imports(path, home, root):
     """
     The names the file at [path] imports by name from [home] (from _start_home): `from pkg.core import a,
-    b as c` gives a and b; `import com.app.verify` gives verify. Cached until the file changes.
+    b as c` gives a and b; `import com.app.verify` gives verify. Cached until the file changes. A module of
+    the package that re-exports a library's same-named function would be counted too; that is rare.
     """
     try:
         key = (path, home, root, os.stat(path).st_mtime_ns)
@@ -806,10 +808,6 @@ def _home_imports(path, home, root):
                         names.add(word)
         elif kind == "jvm":
             names.update(re.findall(rf"^[ \t]*import[ \t]+(?:static[ \t]+)?{place}\.(\w+)\b(?![.\w])", text, re.M))
-        else:
-            # `import { a, b } from "./core"`, `use crate::core::{a, b}`: the import line names the file.
-            for line in re.findall(rf"^[ \t]*(?:import|from|use|using)\b[^\n]*\b{place}\b[^\n]*", text, re.M):
-                names.update(re.findall(r"[A-Za-z_]\w*", line))
         _HOME_IMPORTS[key] = names
     return names
 
@@ -819,8 +817,10 @@ def _test_uses_start(path, name, homes, root):
     Whether a test file imports [name] by name from where the start is defined. Only such an import counts:
     a call to a same-named function from elsewhere (`mock.patch(`, `Order.objects.first()`, a static
     `verify`), an attribute or a word in prose can't be told apart by name alone, so it is left to the walk.
+    A test in another language than the start never counts, even if it imports a same-named function.
     """
-    return any(name in _home_imports(path, home, root) for home in homes)
+    family = _family(_language(path))
+    return any(home[0] == family and name in _home_imports(path, home, root) for home in homes)
 
 
 def _is_test(path, root):
@@ -1101,7 +1101,6 @@ class Walk:
         self.unread = 0  # files that use a name, left unread when the time ran out
         self.unread_tests = 0
         self.tests = set()  # test files among the callers
-        self.mentioned = 0  # test files naming a start whose home is unknown, so their imports can't be checked
         self.min_level = min_level
         self.expand_level = expand_level
         self.nodes = {}  # key -> Node
@@ -1306,17 +1305,12 @@ class Walk:
             return False
         using = set(self.tests)
         own = {n.path for nodes in names.values() for n in nodes}  # where the starts are defined
-        blind = {name for name, found in homes.items() if not found}
-        mentioned = 0
         for path, lines in hits.items():
-            if path in own or not _picked_test(path, self.root):
+            if path in own or path in using or not _picked_test(path, self.root):
                 continue
             named = {name for _, _, found in lines for name, _ in found}
-            if named & blind:
-                mentioned += 1
-            if path not in using and any(_test_uses_start(path, name, homes[name], self.root) for name in named if homes.get(name)):
+            if any(_test_uses_start(path, name, homes[name], self.root) for name in named if homes.get(name)):
                 using.add(path)
-        self.mentioned = max(self.mentioned, mentioned)
         if len(using) <= self.max_tests:
             return False
         self.tests = using
@@ -1986,7 +1980,7 @@ def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]
     With [budget_s] or [max_tests] the walk stops early; then [info] (a dict) gets "stop" (as Walk.stop),
     "seconds", "tests" (how many test files were found, or use the names, past max_tests), "unread_tests",
     "over" (True when more than max_tests test files reach the change), "names" (the changed definitions),
-    "search_names" (the names their callers use) and "mentioned" (test files naming a start whose imports can't be checked)."""
+    and "search_names" (the names their callers use)."""
     _, changed_nodes, removed_nodes, _, _, _, _, _ = _changed_definitions(root, base)
     starts = changed_nodes + removed_nodes
     tests = {}
@@ -2008,7 +2002,6 @@ def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]
             over=walk.stop["why"] == "tests",
             names=sorted({node.label for node in starts}),
             search_names=sorted({node.search_name for node in starts}),
-            mentioned=walk.mentioned,
         )
     for key, depth in walk.depth.items():
         node = walk.nodes[key]
