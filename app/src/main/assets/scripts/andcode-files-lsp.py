@@ -375,16 +375,17 @@ def _load_libc():
         return None
 
 
-# Loaded here, before any thread starts: a forked child must not import or dlopen (see _die_with_parent).
-_LIBC = _load_libc()
+# Looked up here, before any thread starts: a forked child must not import, dlopen or look a symbol up
+# (see _die_with_parent).
+_PRCTL = getattr(_load_libc(), "prctl", None)
 
 
 def _die_with_parent():
     # Runs in the child before exec: the kernel stops the server if the files server dies without
     # cleaning up (PR_SET_PDEATHSIG = 1), so it never outlives the agent. Only a plain call here.
-    if _LIBC is not None:
+    if _PRCTL is not None:
         try:
-            _LIBC.prctl(1, signal.SIGTERM)
+            _PRCTL(1, signal.SIGTERM)
         except Exception:  # noqa: BLE001 - best effort
             pass
 

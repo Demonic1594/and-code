@@ -2770,7 +2770,10 @@ class _Calls:
                 if reply is not None and not dropped:
                     respond(reply)
             except BaseException as exc:  # noqa: BLE001 - keeps the id answered and this thread alive (see above)
-                respond(_tool_reply(msg.get("id"), f"{type(exc).__name__}: {exc}", True))
+                with self.cond:
+                    dropped = key in self.cancelled
+                if not dropped:
+                    respond(_tool_reply(msg.get("id"), f"{type(exc).__name__}: {exc}", True))
             finally:
                 with self.cond:
                     if shared:
