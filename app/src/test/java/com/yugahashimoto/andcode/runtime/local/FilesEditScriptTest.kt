@@ -178,6 +178,137 @@ class FilesEditScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `a loose match that starts partway through a line keeps the added lines at the code's indentation`() {
+        write("graph.py", DEF_G, "    for u, v in G.edges():    # each edge", "        if u == v:", "            continue")
+        write("tabs.py", DEF_G, "\tfor u, v in G.edges():\t# each edge", "\t\tif u == v:", "\t\t\tcontinue")
+
+        // old_text starts at the comment, after the code on its line, with more whitespace in front of it than the file has.
+        val spaces =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": "graph.py",
+                    "old_text": "        # each edge\n        if u == v:\n            continue",
+                    "new_text": "        # each edge\n        if u == v:\n            continue\n        seen.add(u)\n    count += 1"}]}""",
+            )
+        val tabs =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": "tabs.py",
+                    "old_text": "\t\t# each edge\n\t\tif u == v:\n\t\t\tcontinue",
+                    "new_text": "\t\t# each edge\n\t\tif u == v:\n\t\t\tcontinue\n\t\tseen.add(u)\n\tcount += 1"}]}""",
+            )
+
+        assertTrue(spaces, spaces.contains("old_text matched by trimmed text at line 2"))
+        assertEquals(
+            listOf(
+                DEF_G,
+                "    for u, v in G.edges():    # each edge",
+                "        if u == v:",
+                "            continue",
+                "        seen.add(u)",
+                "    count += 1",
+                "",
+            ),
+            read("graph.py").lines(),
+        )
+        assertTrue(tabs, tabs.contains("old_text matched by trimmed text at line 2"))
+        assertEquals(
+            listOf(
+                DEF_G,
+                "\tfor u, v in G.edges():\t# each edge",
+                "\t\tif u == v:",
+                "\t\t\tcontinue",
+                "\t\tseen.add(u)",
+                "\tcount += 1",
+                "",
+            ),
+            read("tabs.py").lines(),
+        )
+    }
+
+    @Test
+    fun `an exact match that starts after part of a line's indentation shifts the added lines to the line's indentation`() {
+        write("check.py", DEF_X, IF_X, RETURN_X)
+        write("tabs.py", DEF_X, "\tif x:", "\t\treturn x")
+        write("plain.py", DEF_X, IF_X, RETURN_X)
+        write("outer.py", DEF_X, IF_X, RETURN_X)
+
+        // old_text holds only the last four of the line's eight spaces (the last of its two tabs), as if the line had no more.
+        val reply =
+            tool(
+                "files_edit",
+                """{"edits": [
+                    {"path": "check.py", "old_text": "    return x", "new_text": "    if x > 1:\n        return x"},
+                    {"path": "tabs.py", "old_text": "\treturn x", "new_text": "\tif x > 1:\n\t\treturn x"},
+                    {"path": "plain.py", "old_text": "return x", "new_text": "return x\n        log(x)"},
+                    {"path": "outer.py", "old_text": "    return x", "new_text": "    return x\n\ndef g():\n    pass"}
+                ]}""",
+            )
+
+        assertTrue(reply, reply.contains("check.py: new_text re-indented to fit line 3"))
+        assertEquals(listOf(DEF_X, IF_X, "        if x > 1:", "            return x", ""), read("check.py").lines())
+        assertEquals(listOf(DEF_X, "\tif x:", "\t\tif x > 1:", "\t\t\treturn x", ""), read("tabs.py").lines())
+        // old_text with no whitespace of its own says nothing about the line's indentation: new_text is written as given.
+        assertEquals(listOf(DEF_X, IF_X, RETURN_X, "        log(x)", ""), read("plain.py").lines())
+        assertFalse(reply, reply.contains("plain.py: new_text re-indented"))
+        // A later line less indented than old_text shows new_text uses the file's own indentation: it is written as given.
+        assertEquals(listOf(DEF_X, IF_X, RETURN_X, "", "def g():", "    pass", ""), read("outer.py").lines())
+        assertFalse(reply, reply.contains("outer.py: new_text re-indented"))
+    }
+
+    @Test
+    fun `text after a form feed or a no-break space is not indentation, so new_text is written as given`() {
+        File(project, "feed.py").writeText("\u000cx = 1  # c\n")
+        File(project, "total.txt").writeText("\u00a0Total:    42\n")
+
+        val reply =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": "feed.py", "old_text": "  # c", "new_text": "  # c\n  y = 2"}, """ +
+                    """{"path": "total.txt", "old_text": "    42", "new_text": "    42\n    43"}]}""",
+            )
+
+        assertEquals("\u000cx = 1  # c\n  y = 2\n", File(project, "feed.py").readText())
+        assertEquals("\u00a0Total:    42\n    43\n", File(project, "total.txt").readText())
+        assertFalse(reply, reply.contains("re-indented"))
+    }
+
+    @Test
+    fun `replace_all re-indents every match that starts after part of the indentation, in a Windows file`() {
+        File(project, "many.py").writeText("def f(x):\r\n    if x:\r\n        return x\r\n    else:\r\n        return x\r\n")
+
+        val reply =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": "many.py", "old_text": "    return x", """ +
+                    """"new_text": "    y = x\n    return y", "replace_all": true}]}""",
+            )
+
+        assertTrue(reply, reply.contains("re-indented to fit line 3"))
+        assertEquals(
+            "def f(x):\r\n    if x:\r\n        y = x\r\n        return y\r\n    else:\r\n        y = x\r\n        return y\r\n",
+            File(project, "many.py").readText(),
+        )
+    }
+
+    @Test
+    fun `a single-line new_text that replaces text partway through a line stays as written`() {
+        write("call.py", "def g(first):", "    second = first + 1", "    return h(first,  second)")
+        write("check.py", DEF_X, IF_X, RETURN_X)
+
+        tool(
+            "files_edit",
+            """{"edits": [
+                {"path": "call.py", "old_text": "   second)", "new_text": "   second, third)"},
+                {"path": "check.py", "old_text": "    return x", "new_text": "    return -x"}
+            ]}""",
+        )
+
+        assertEquals("    return h(first,  second, third)", read("call.py").lines()[2])
+        assertEquals("        return -x", read("check.py").lines()[2])
+    }
+
+    @Test
     fun `an edit through a symlink changes the file it names, and nothing outside the project is written`() {
         write("AGENTS.md", "rules")
         java.nio.file.Files.createSymbolicLink(File(project, "CLAUDE.md").toPath(), File(project, "AGENTS.md").toPath())
@@ -296,3 +427,8 @@ class FilesEditScriptTest : FilesScriptProject() {
         assertFalse(text, text.contains("area()"))
     }
 }
+
+private const val DEF_G = "def f(G):"
+private const val DEF_X = "def f(x):"
+private const val IF_X = "    if x:"
+private const val RETURN_X = "        return x"
