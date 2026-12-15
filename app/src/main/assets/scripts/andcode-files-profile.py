@@ -486,13 +486,13 @@ SHELL_NOISE = re.compile(
 )
 
 
-def _quotes(command):
+def _quotes(command, quote=None):
     """
     The spans of the quoted strings in a shell command, as (start, end) with end just past the closing
-    quote, and the quote still open at the end, if any: single quotes take everything literally,
+    quote, and the quote still open at the end, if any (`quote` is the one open before it): single quotes take everything literally,
     double quotes and bare text honour a backslash, and a # that starts a word outside quotes ends the line.
     """
-    spans, index, start, quote = [], 0, 0, None
+    spans, index, start = [], 0, 0
     while index < len(command):
         char = command[index]
         if quote == "'":
@@ -533,13 +533,15 @@ def _step_commands(block):
     even over several lines (an inline `node -e "..."` or `python -c '...'` script), heredoc bodies
     and shell plumbing left out.
     """
-    joined, heredoc = [], None
+    joined, heredoc, quote = [], None, None
     for line in block:
         if heredoc is not None:
             heredoc = None if line.strip().strip("'\"") == heredoc else heredoc
             continue
-        if joined and _quotes(joined[-1])[1]:
+        if quote:
+            # Only the new line is read, from the quote left open, so a long script costs no more than its length.
             joined[-1] += "\n" + line
+            quote = _quotes("\n" + line, quote)[1]
             continue
         opened = re.search(r"<<-?\s*['\"]?([A-Za-z_]+)['\"]?", line)
         if opened:
@@ -548,7 +550,8 @@ def _step_commands(block):
             joined[-1] = joined[-1][:-1].rstrip() + " " + line
         else:
             joined.append(line)
-    if joined and _quotes(joined[-1])[1]:
+        quote = _quotes(joined[-1])[1]
+    if quote:
         # A quote that never closes (a stray apostrophe): its lines are read one by one, as before.
         joined[-1:] = joined[-1].split("\n")
     found = []
