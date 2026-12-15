@@ -55,47 +55,30 @@ object CodexMcp {
         )
 
     /** The built-in servers Codex gets; adding or removing one of these through `codex mcp` is refused. */
-    val BUILT_IN: Set<String> =
-        setOf(
-            LocalRuntimeInstaller.FILES_MCP_NAME,
-            LocalRuntimeInstaller.CHAT_MCP_NAME,
-            LocalRuntimeInstaller.RUN_MCP_NAME,
-            LocalRuntimeInstaller.SESSIONS_MCP_NAME,
-            LocalRuntimeInstaller.WATCH_MCP_NAME,
-        )
+    val BUILT_IN: Set<String> = LocalRuntimeInstaller.BUILT_IN_MCPS.map { it.name }.toSet()
 
     /**
-     * `mcp_servers.<name>.<key>=<TOML value>` overrides that register [BUILT_IN] with Codex: the same
-     * `and-code-files` script the other agents run (its tools that write or run the project's code are
-     * not marked read-only, so Codex asks before them, and a side question cannot call them:
-     * [SIDE_QUESTION_FILES_TOOLS]), `and-code-chat`, whose one tool lets the agent message the user
-     * mid-turn, `and-code-run`, which reaches the app's kept processes through the run bridge under
-     * /root/.local/share/and-code (Codex runs with full access inside PRoot, so it can write there; only
-     * run_environment, run_list and run_logs are marked read-only, and a side question gets none of its tools),
-     * `and-code-sessions`, through which an agent reaches the user's other chats behind the app's
-     * approvals, and
-     * `and-code-watch`, which reaches the app through the shared `/workspace` bridge. Codex starts each
-     * per thread in the thread's own directory, so relative paths resolve against the chat's project.
-     * Each goes through the same lazy starter as for the other agents, so Python starts only on the
-     * first tool call. The startup allowance is above Codex's 10 s default because the first start
-     * after an update asks Python for the tool list, and Python starts slowly under PRoot; the tool
-     * timeouts match the other agents'.
+     * `mcp_servers.<name>.<key>=<TOML value>` overrides that register every built-in server with Codex
+     * ([LocalRuntimeInstaller.BUILT_IN_MCPS]), so it has the same tools as the other agents: the files,
+     * run, chat, sessions, watch, checkpoint, dependency, schedule, settings, browser and Android
+     * servers. Tools that change something are not marked read-only, so Codex asks before them, and a
+     * side question's fork keeps only the files server's read-only tools ([SIDE_QUESTION_FILES_TOOLS],
+     * [codexSideForkParams]). The servers that reach the app (run, sessions, watch, schedule,
+     * settings, browser, Android) do it through their bridges under /root/.local/share/and-code, which
+     * Codex can write to: it runs with full access inside PRoot. Codex starts each server per thread in
+     * the thread's own directory, so relative paths and the checkpoint server's default folder are the
+     * chat's project. Each goes through the same lazy starter as for the other agents, so Python
+     * starts only on the first tool call. The startup allowance is above Codex's 10 s default because
+     * the first start after an update asks Python for the tool list, and Python starts slowly under
+     * PRoot; the tool timeouts match the other agents'.
      */
     val BUILT_IN_OVERRIDES: List<String> =
-        with(LocalRuntimeInstaller) {
+        LocalRuntimeInstaller.BUILT_IN_MCPS.flatMap { server ->
             listOf(
-                Triple(FILES_MCP_NAME, FILES_MCP_BIN, FILES_MCP_TIMEOUT_MILLIS),
-                Triple(CHAT_MCP_NAME, CHAT_MCP_BIN, CHAT_MCP_TIMEOUT_MILLIS),
-                Triple(RUN_MCP_NAME, RUN_MCP_BIN, RUN_MCP_TIMEOUT_MILLIS),
-                Triple(SESSIONS_MCP_NAME, SESSIONS_MCP_BIN, SESSIONS_MCP_TIMEOUT_MILLIS),
-                Triple(WATCH_MCP_NAME, WATCH_MCP_BIN, WATCH_MCP_TIMEOUT_MILLIS),
-            )
-        }.flatMap { (name, bin, timeoutMillis) ->
-            listOf(
-                "mcp_servers.$name.command=${tomlString(LocalRuntimeInstaller.LAZY_MCP_BIN)}",
-                "mcp_servers.$name.args=[${tomlString(bin)}]",
-                "mcp_servers.$name.startup_timeout_sec=$BUILT_IN_STARTUP_TIMEOUT_SECONDS",
-                "mcp_servers.$name.tool_timeout_sec=${timeoutMillis / 1000}",
+                "mcp_servers.${server.name}.command=${tomlString(LocalRuntimeInstaller.LAZY_MCP_BIN)}",
+                "mcp_servers.${server.name}.args=[${tomlString(server.bin)}]",
+                "mcp_servers.${server.name}.startup_timeout_sec=$BUILT_IN_STARTUP_TIMEOUT_SECONDS",
+                "mcp_servers.${server.name}.tool_timeout_sec=${server.timeoutMillis / 1000}",
             )
         }
 

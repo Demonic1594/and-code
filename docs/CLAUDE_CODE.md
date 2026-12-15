@@ -109,10 +109,33 @@ allow/deny JSON the hook is polling for.
 
 | Mode | CLI value | Effect |
 | --- | --- | --- |
-| Plan only | `plan` | Reads and plans; never edits or runs commands |
+| Plan only | `plan` | Reads and plans; never edits or runs commands. AndCode's reading tools are pre-approved, except the four that can start a language server |
 | Ask each time | `default` | Unmatched tools prompt in AndCode (requires the hook bridge) |
-| Accept edits (default) | `acceptEdits` | Auto file ops; Bash pre-approved via `--allowedTools` |
+| Accept edits (default) | `acceptEdits` | Auto file ops; Bash and AndCode's reading tools pre-approved via `--allowedTools` |
 | Full access | `bypassPermissions` | Runs any command without asking |
+
+AndCode's reading tools (`AndCodeReadTools`) are the `and-code-files` tools its script marks read-only and
+`run_environment`, `run_list` and `run_logs`. Claude Code never asks before its own Read, Grep and Glob, so
+without this an agent that used `files_search` or `files_read_symbol` instead would wait on a prompt. In Ask
+mode they belong to the **Reading files** kind (Command rules), allowed or asked with Claude Code's own.
+`files_find_symbol`, `files_find_references`, `files_impact` and `files_call_path` can start a language
+server installed in the project, which runs the project's code, once **Use installed language servers** is
+on: Plan does not pre-approve them, and the hook leaves them out of the reading kind while language servers
+are on (`ANDCODE_LSP`, else the app's `language-servers.json`, as the files server decides).
+Unlike Read, which asks before a file outside the project, these tools take any path, so in Plan they can
+read such a file without asking; it reaches only the model, as anything Accept edits' pre-approved Bash reads
+does. `files_structural_search` runs ast-grep with an empty config of the server's own
+(`~/.cache/andcode/ast-grep/sgconfig.yml`), never the project's `sgconfig.yml`, whose custom languages
+make older ast-grep releases load a native library from the project. Symbol reads start ctags with
+`--options=NONE`, so no `.ctags.d` or `ctags.d` of the project's applies, and `run_environment` asks each
+program its version in AndCode's own folder, never in the project.
+
+Claude Code defers MCP tools behind its tool search, while its own Read, Edit and Bash stay loaded. The
+built-in servers mark their core tools `_meta["anthropic/alwaysLoad"]`, so these load upfront too (about
+4k tokens): `files_project_map`, `files_search`, `files_find_symbol`, `files_find_references`,
+`files_impact`, `files_read_symbol`, `files_read_slices`, `files_edit`, `files_check`, `files_repo_profile`,
+`run_shell` and `andcode_message_user`. Every other tool stays findable through the search. Other agents
+ignore the mark.
 
 If the hook is missing (older install not yet re-provisioned), Ask mode falls back to Accept edits
 for that process so the CLI cannot hang. `ClaudeCodeTarget.capabilities.permissions` / `questions`

@@ -191,9 +191,36 @@ fi
 if [ -f "$CLASSES" ] && [ ! -L "$CLASSES" ]; then
   case "$TOOL_NAME" in
     Read|Grep|Glob|LS|NotebookRead) TOOL_KIND="read" ;;
+    # AndCode's own reading tools (AndCodeReadTools), allowed along with Claude Code's.
+    mcp__and-code-files__files_project_map|mcp__and-code-files__files_find_symbol|\
+      mcp__and-code-files__files_find_references|mcp__and-code-files__files_search|mcp__and-code-files__files_find|\
+      mcp__and-code-files__files_check|mcp__and-code-files__files_structural_search|mcp__and-code-files__files_impact|\
+      mcp__and-code-files__files_callees|mcp__and-code-files__files_call_path|\
+      mcp__and-code-files__files_find_implementations|mcp__and-code-files__files_read_symbol|\
+      mcp__and-code-files__files_read_slices|mcp__and-code-files__files_git_diff|\
+      mcp__and-code-files__files_git_history|mcp__and-code-files__files_git_blame|\
+      mcp__and-code-files__files_repo_profile|mcp__and-code-run__run_environment|mcp__and-code-run__run_list|\
+      mcp__and-code-run__run_logs) TOOL_KIND="read" ;;
     WebFetch|WebSearch) TOOL_KIND="web" ;;
     Write|Edit|MultiEdit|NotebookEdit) TOOL_KIND="edit" ;;
     *) TOOL_KIND="" ;;
+  esac
+  # These can start a language server installed in the project, which runs the project's code, once
+  # the user has turned language servers on: as the files server decides (ANDCODE_LSP, else the app's
+  # file), they are then never allowed as plain reading.
+  case "$TOOL_NAME" in
+    mcp__and-code-files__files_find_symbol|mcp__and-code-files__files_find_references|\
+      mcp__and-code-files__files_impact|mcp__and-code-files__files_call_path)
+      case "$(printf '%s' "${ANDCODE_LSP:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
+        0 | false | off | no) ;;
+        1 | true | on | yes) TOOL_KIND="" ;;
+        *)
+          if jq -e '.enabled == true' "${ANDCODE_LSP_CONFIG:-/root/.config/and-code/language-servers.json}" >/dev/null 2>&1; then
+            TOOL_KIND=""
+          fi
+          ;;
+      esac
+      ;;
   esac
   if [ "$TOOL_KIND" = "edit" ]; then
     # Editing by kind covers the project's own files only: never this hook's rules, Claude Code's
