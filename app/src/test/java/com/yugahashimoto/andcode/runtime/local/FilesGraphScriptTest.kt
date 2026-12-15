@@ -436,6 +436,37 @@ class FilesGraphScriptTest {
     }
 
     @Test
+    fun `code between two same-named definitions is traced even when the same hunk changes a comment in one`() {
+        assumeTrue("needs git", starts("git", "--version"))
+        val shape = listOf("class C:", "    @property", "    def x(self):", "        return self._x  # c", "    y = 1", "")
+        val setter = listOf("    @x.setter", "    def x(self, value):", "        self._x = value")
+        write("lib/shape.py", *(shape + setter).toTypedArray())
+        commitAll()
+        // One hunk runs from the getter's comment into the class attribute after it: that attribute is code.
+        val changed = shape.map { it.replace("# c", "# c2").replace("y = 1", "y = 2") }
+        write("lib/shape.py", *(changed + setter).toTypedArray())
+
+        val reply = tool("files_impact", "{}")
+        assertTrue(reply, reply.contains("lib/shape.py: changed C.x"))
+        assertFalse(reply, reply.contains("only docstrings, comments or blank lines"))
+        assertFalse(reply, reply.contains("No callers affected"))
+    }
+
+    @Test
+    fun `a changed Python file holding an if-elif chain too deep to compare is still traced`() {
+        assumeTrue("needs git", starts("git", "--version"))
+        val branches = (1..400).flatMap { listOf("    ${if (it == 1) "if" else "elif"} x == $it:", "        return $it") }
+        val dispatch = listOf("def dispatch(x):") + branches + listOf("", "")
+        write("lib/core.py", *(dispatch + listOf("def f():", "    return \"one\"")).toTypedArray())
+        commitAll()
+        write("lib/core.py", *(dispatch + listOf("def f():", "    return \"two\"")).toTypedArray())
+
+        val reply = tool("files_impact", "{}")
+        assertTrue(reply, reply.contains("lib/core.py: changed f"))
+        assertFalse(reply, reply.contains("RecursionError"))
+    }
+
+    @Test
     fun `impact on a very popular function stops at the time budget or the caller limit and says so`() {
         assumeTrue("needs git", starts("git", "--version"))
         writePopular()
