@@ -423,6 +423,65 @@ class FilesTestsScriptTest {
     }
 
     @Test
+    fun `a same-named method called on a class imported from where the name lives does not count against the limit`() {
+        write("pyproject.toml", "[project]", "name = \"shop\"", "version = \"0\"")
+        write("shop/__init__.py")
+        write("shop/models.py", "class Order:", "    objects = None")
+        write("shop/utils.py", "def first(items):", "    return items[0]")
+        write("tests/test_utils.py", "from shop.utils import first", "", "", "def test_first():", "    assert first([1]) == 1")
+        for (i in 1..211) {
+            write(
+                "tests/test_order_$i.py",
+                "from shop.models import Order",
+                "",
+                "",
+                "def test_order_$i():",
+                "    assert Order.objects is None or Order.objects.first()",
+            )
+        }
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "python")
+
+        write("shop/utils.py", "def first(items):", "    return items[0] if items else None")
+        val result = JSONObject(callTool("files_run_tests", """{"dry_run": true}"""))
+        val text = result.getJSONArray("content").getJSONObject(0).getString("text")
+        assertFalse(result.toString(), result.optBoolean("isError"))
+        assertFalse(text, text.contains("test_order_"))
+        if (starts("python3", "-c", "import pytest")) assertTrue(text, text.contains("tests/test_utils.py"))
+    }
+
+    @Test
+    fun `a same-named static import from a library does not count against the limit`() {
+        write("settings.gradle.kts", "rootProject.name = \"demo\"")
+        write("build.gradle.kts", "plugins { kotlin(\"jvm\") }")
+        write("gradlew", "#!/bin/sh", "echo \"ran \$*\"")
+        File(project, "gradlew").setExecutable(true)
+        write("src/main/kotlin/com/app/Check.kt", "package com.app", "", "fun verify(x: Int): Boolean = x > 0")
+        write("src/test/kotlin/com/app/CheckTest.kt", "package com.app", "", "class CheckTest {", "    fun ok() = verify(1)", "}")
+        for (i in 1..210) {
+            write(
+                "src/test/kotlin/com/app/Mock${i}Test.kt",
+                "package com.app",
+                "",
+                "import org.mockito.Mockito.verify",
+                "",
+                "class Mock${i}Test {",
+                "    fun m() = verify(Any())",
+                "}",
+            )
+        }
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "kotlin")
+
+        write("src/main/kotlin/com/app/Check.kt", "package com.app", "", "fun verify(x: Int): Boolean = x >= 1")
+        val result = JSONObject(callTool("files_run_tests", """{"dry_run": true}"""))
+        val text = result.getJSONArray("content").getJSONObject(0).getString("text")
+        assertFalse(result.toString(), result.optBoolean("isError"))
+        assertFalse(text, text.contains("over the limit"))
+        assertTrue(text, text.contains("com.app.CheckTest"))
+    }
+
+    @Test
     fun `a same-named function imported from elsewhere does not count against the limit`() {
         write("pyproject.toml", "[project]", "name = \"demo\"", "version = \"0\"")
         write("pkg/__init__.py")

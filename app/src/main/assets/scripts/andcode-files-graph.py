@@ -758,7 +758,7 @@ class Node:
         return self.kind != "file" and min(self.lines) <= line <= self.end
 
 
-_HOME_FACTS = {}
+_HOME_IMPORTS = {}
 
 
 def _start_home(node, root):
@@ -777,76 +777,50 @@ def _start_home(node, root):
     return ("file", Path(node.path).stem)
 
 
-def _home_facts(path, home, root):
+def _home_imports(path, home, root):
     """
-    For the file at [path] and a [home] from _start_home: (whether it imports from that home or lives in
-    it, the names it imports from there by name, with "*" for a star import, and the names that stand for
-    the home or a module in it, as `nx` after `import networkx as nx`). Cached until the file changes.
+    The names the file at [path] imports by name from [home] (from _start_home): `from pkg.core import a,
+    b as c` gives a and b; `import com.app.verify` gives verify. Cached until the file changes.
     """
     try:
         key = (path, home, root, os.stat(path).st_mtime_ns)
     except OSError:
-        return False, set(), set()
-    facts = _HOME_FACTS.get(key)
-    if facts is None:
-        if len(_HOME_FACTS) > 20000:
-            _HOME_FACTS.clear()
+        return set()
+    names = _HOME_IMPORTS.get(key)
+    if names is None:
+        if len(_HOME_IMPORTS) > 20000:
+            _HOME_IMPORTS.clear()
         text = S._read_text(path) or ""
         kind, where = home
         place = re.escape(where)
+        names = set()
         if kind == "python":
-            # `import pkg`, `from pkg.x import a, b`, and `from . import a` in a test inside the package.
+            # `from pkg.x import a`, and `from .x import a` in a test inside the package.
             parts = _parts_without_suffix(path, root)
             inside = (parts[1:2] if parts[:1] == ["src"] else parts[:1]) == [where]
             relative = r"|\.[\w.]*" if inside else ""
-            imports = bool(re.search(rf"^\s*(?:import\s+{place}\b|from\s+(?:{place}\b{relative}))", text, re.M))
-            names = set()
-            for match in re.finditer(rf"^\s*from\s+(?:{place}(?:\.[\w.]+)?{relative})\s+import\s+(\([^)]*\)|[^\n]*)", text, re.M):
-                names.update(re.findall(r"\*|\w+", match.group(1)))
-            bound = set(names)
-            for match in re.finditer(rf"^\s*import\s+{place}(?:\.[\w.]+)?(?:\s+as\s+(\w+))?", text, re.M):
-                bound.add(match.group(1) or where)
+            for match in re.finditer(rf"^[ \t]*from[ \t]+(?:{place}(?:\.[\w.]+)?{relative})[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)", text, re.M):
+                for item in re.sub(r"#[^\n]*", "", match.group(1)).strip("()").split(","):
+                    word = item.split()[0] if item.split() else ""
+                    if word.isidentifier():
+                        names.add(word)
         elif kind == "jvm":
-            same = re.search(rf"^\s*package\s+{place}\s*;?\s*$", text, re.M)
-            names = set(re.findall(rf"^\s*import\s+(?:static\s+)?{place}\.(\w+|\*)", text, re.M))
-            imports = bool(same) or bool(names)
-            if same:
-                names.add("*")
-            bound = set()
+            names.update(re.findall(rf"^[ \t]*import[ \t]+(?:static[ \t]+)?{place}\.(\w+)\b(?![.\w])", text, re.M))
         else:
-            imports = bool(re.search(rf"^\s*(?:import|from|use|using|#\s*include)\b.*\b{place}\b|\brequire\s*\(.*\b{place}\b", text, re.M))
-            names = {"*"} if imports else set()
-            bound = set()
-        facts = _HOME_FACTS[key] = (imports, names, bound)
-    return facts
+            # `import { a, b } from "./core"`, `use crate::core::{a, b}`: the import line names the file.
+            for line in re.findall(rf"^[ \t]*(?:import|from|use|using)\b[^\n]*\b{place}\b[^\n]*", text, re.M):
+                names.update(re.findall(r"[A-Za-z_]\w*", line))
+        _HOME_IMPORTS[key] = names
+    return names
 
 
-def _test_uses_start(path, name, homes, lines, root):
+def _test_uses_start(path, name, homes, root):
     """
-    Whether a test file calls or imports [name] from one of the start's [homes], judged from its matching
-    [lines] and its imports. A same-named function from elsewhere (`from unittest.mock import patch`),
-    an attribute (`box.size`) or a word in prose doesn't count.
+    Whether a test file imports [name] by name from where the start is defined. Only such an import counts:
+    a call to a same-named function from elsewhere (`mock.patch(`, `Order.objects.first()`, a static
+    `verify`), an attribute or a word in prose can't be told apart by name alone, so it is left to the walk.
     """
-    for home in homes:
-        imports, names, bound = _home_facts(path, home, root)
-        if not imports:
-            continue
-        if name in names and home[0] != "file":
-            return True  # imported by name from where it is defined
-        for _, text, found in lines:
-            for word, col in found:
-                if word != name or not text[col + len(name) :].lstrip().startswith("("):
-                    continue
-                before = text[:col].rstrip()
-                if not before.endswith((".", "->", "::")):
-                    if "*" in names:  # a bare `size(` only where size came from the home
-                        return True
-                    continue
-                # `nx.Graph()` only where `nx` stands for the home: `mock.patch(` or `subprocess.run(` don't count.
-                head = re.search(r"([A-Za-z_][\w.]*)\.$", before)
-                if head and head.group(1).split(".")[0] in bound:
-                    return True
-    return False
+    return any(name in _home_imports(path, home, root) for home in homes)
 
 
 def _is_test(path, root):
@@ -1316,9 +1290,9 @@ class Walk:
 
     def _too_many_tests_by_name(self, hits, names, families, depth):
         """
-        Before reading any file: True (and stops) when more test files than max_tests call or import a
-        start that is not a member, whose name is defined only once in its language. Such a line is
-        almost always a real use, so the count is a fair estimate without parsing anything.
+        Before reading any file: True (and stops) when more test files than max_tests import by name, from
+        where it is defined, a start that is not a member and whose name is defined only once in its
+        language. Such an import is a real use, so the count is a safe lower bound found without parsing.
         """
         unique = {
             name: nodes
@@ -1340,7 +1314,7 @@ class Walk:
             named = {name for _, _, found in lines for name, _ in found}
             if named & blind:
                 mentioned += 1
-            if path not in using and any(_test_uses_start(path, name, homes[name], lines, self.root) for name in named if homes.get(name)):
+            if path not in using and any(_test_uses_start(path, name, homes[name], self.root) for name in named if homes.get(name)):
                 using.add(path)
         self.mentioned = max(self.mentioned, mentioned)
         if len(using) <= self.max_tests:
