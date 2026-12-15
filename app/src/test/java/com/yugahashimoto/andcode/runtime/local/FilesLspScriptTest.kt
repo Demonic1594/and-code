@@ -201,6 +201,65 @@ class FilesLspScriptTest {
         assertTrue(reply, reply.contains("RUNNING=[]"))
     }
 
+    /**
+     * Calls run side by side: a server one call is using is not stopped to start another one past the
+     * limit. With every server busy the new call is refused (it answers by name); once one is free it goes.
+     */
+    @Test
+    fun `a server another call is using is not stopped to make room for another`() {
+        val other = folder.newFolder("other")
+        File(other, "pyproject.toml").writeText("[project]\nname = \"other\"\n")
+        File(other, "x.py").writeText("def render(z):\n    return z\n")
+        val x = File(other, "x.py").canonicalPath
+        val root = other.canonicalPath
+        val reply =
+            tool(
+                "files_find_references",
+                """{"name": "render", "file": "pkg/a.py"}""",
+                after =
+                    listOf(
+                        "L = m.LSP",
+                        "L.MAX_SERVERS = 1",
+                        "first, _ = L.client_for(os.path.abspath('pkg/a.py'), os.getcwd())",
+                        "second, why = L.client_for(r'$x', r'$root')",
+                        "print('BUSY=' + str(second is None) + ' ALIVE=' + str(first.alive()) + ' WHY=' + str(why))",
+                        "L.release(first)",
+                        "second, why = L.client_for(r'$x', r'$root')",
+                        "print('FREED=' + str(second is not None) + ' ALIVE=' + str(first.alive()))",
+                        "L.release(second)",
+                    ),
+            )
+
+        assertTrue(reply, reply.contains("BUSY=True ALIVE=True WHY=the 1 language servers that can run at once are busy with other calls"))
+        assertTrue(reply, reply.contains("FREED=True ALIVE=False"))
+    }
+
+    @Test
+    fun `a call gives its server back without waiting while another server starts`() {
+        val reply =
+            tool(
+                "files_find_references",
+                """{"name": "render", "file": "pkg/a.py"}""",
+                after =
+                    listOf(
+                        "import threading, time",
+                        "L = m.LSP",
+                        "first, _ = L.client_for(os.path.abspath('pkg/a.py'), os.getcwd())",
+                        "held = threading.Event()",
+                        // Holds the servers' lock for 2 s, as starting a server does.
+                        "starting = threading.Thread(target=lambda: (L._LOCK.acquire(), held.set(), time.sleep(2), L._LOCK.release()))",
+                        "starting.start()",
+                        "held.wait()",
+                        "began = time.monotonic()",
+                        "L.release(first)",
+                        "print('WAITED=' + str(time.monotonic() - began > 1) + ' USERS=' + str(first.users))",
+                        "starting.join()",
+                    ),
+            )
+
+        assertTrue(reply, reply.contains("WAITED=False USERS=0"))
+    }
+
     @Test
     fun `a name that ends its line is still found on it, so the server is asked or its absence named`() {
         write("pkg/lone.rb", "def render", "end", "", "render")

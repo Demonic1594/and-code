@@ -237,6 +237,41 @@ class FilesGraphScriptTest : FilesGraphProject() {
         assertFalse("nothing is written into the project", File(project, ".andcode").exists())
     }
 
+    /**
+     * Ruby names a method `empty?`: a definition hint that ended the name at a word boundary found none
+     * there (`?(` has no boundary), so a second class's `empty?` went unseen and its call read as likely.
+     */
+    @Test
+    fun `a Ruby method named with a question mark counts as a definition`() {
+        val ruby = folder.newFolder("ruby")
+        writeIn(ruby, "lib/box.rb", "class Box", "  def empty?(x)", "    x.nil?", "  end", "end")
+        writeIn(ruby, "lib/bag.rb", "class Bag", "  def empty?(x)", "    true", "  end", "end")
+        writeIn(ruby, "lib/use.rb", "def check(b)", "  b.empty?(1)", "end")
+
+        val path = tool("files_call_path", """{"path": "${ruby.canonicalPath}", "from": "check", "to": "Box.empty?"}""", cwd = ruby)
+
+        // Both classes define empty?, so b.empty?(1) may call either.
+        assertTrue(path, path.startsWith("check reaches Box.empty? in 1 call(s), confidence possible:"))
+    }
+
+    @Test
+    fun `a line that is not a number is an error that names the argument`() {
+        val cases =
+            listOf(
+                Triple("files_impact", """{"symbol": "greetAll", "line": "x"}""", "line must be a line number, not 'x'"),
+                Triple(
+                    "files_call_path",
+                    """{"from": "Greeter.loud", "to": "greetAll", "to_line": "two"}""",
+                    "to_line must be a line number, not 'two'",
+                ),
+            )
+        for ((name, arguments, wanted) in cases) {
+            val reply = JSONObject(callTool(name, arguments))
+            assertTrue(reply.toString(), reply.getBoolean("isError"))
+            assertEquals(wanted, reply.getJSONArray("content").getJSONObject(0).getString("text"))
+        }
+    }
+
     @Test
     fun `a reply stays within max_chars`() {
         val clipped = tool("files_impact", """{"symbol": "Greeter.loud", "depth": 3, "max_chars": 500}""")

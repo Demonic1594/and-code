@@ -432,6 +432,8 @@ class Client:
         self.seen = {}  # path -> (mtime_ns, size) of files in answers that are not open, to report later edits
         self.capabilities = {}
         self.last_used = time.monotonic()
+        # Calls handed this client by client_for and not yet done with it; only an unused one is stopped.
+        self.users = 0
         self.answered = False
         self.loaded = False  # a non-empty answer came back, so the project has loaded
         self.dead = None
@@ -788,6 +790,9 @@ class Client:
 _CLIENTS = OrderedDict()  # (family, root) -> Client
 _FAILED = {}  # (family, root) -> (time, reason): not retried for a minute
 _LOCK = threading.RLock()
+# Guards each Client.users count alone: a call that has its answer gives its server back without
+# waiting while _LOCK is held to start or stop a server.
+_USERS_LOCK = threading.Lock()
 _REAPER = {"thread": None}
 
 
@@ -799,7 +804,10 @@ def _reap_idle():
         off = not enabled()
         with _LOCK:
             stale = [
-                key for key, client in _CLIENTS.items() if off or time.monotonic() - client.last_used > idle or not client.alive()
+                key
+                for key, client in _CLIENTS.items()
+                if not client.alive()
+                or (client.users == 0 and (off or time.monotonic() - client.last_used > idle))
             ]
             for key in stale:
                 _CLIENTS.pop(key).stop()
@@ -822,7 +830,10 @@ def running():
 
 
 def client_for(path, project_root):
-    """(Client, None) for [path]'s language, or (None, why not) when there is none to ask."""
+    """
+    (Client, None) for [path]'s language, or (None, why not) when there is none to ask. A client handed out
+    counts as in use until [release]: it is not stopped to make room for another server meanwhile.
+    """
     if not enabled():
         return None, None
     spec = spec_for(path)
@@ -835,6 +846,8 @@ def client_for(path, project_root):
         if client is not None and client.alive():
             _CLIENTS.move_to_end(key)
             client.last_used = time.monotonic()
+            with _USERS_LOCK:
+                client.users += 1
             return client, None
         _CLIENTS.pop(key, None)
         failed = _FAILED.get(key)
@@ -848,8 +861,12 @@ def client_for(path, project_root):
         if left is not None and left < MIN_START_S:
             return None, f"not enough time left in this call to start {Path(argv[0]).name}"
         while len(_CLIENTS) >= MAX_SERVERS:
-            _, oldest = _CLIENTS.popitem(last=False)
-            oldest.stop()
+            # The least recently used server that no call is using; stopping one in use would cut that
+            # call's answer short. With every one busy, this call answers by name like any other refusal.
+            idle_key = next((k for k, c in _CLIENTS.items() if c.users == 0), None)
+            if idle_key is None:
+                return None, f"the {MAX_SERVERS} language servers that can run at once are busy with other calls"
+            _CLIENTS.pop(idle_key).stop()
         try:
             client = Client(spec["family"], root, argv)
         except (OSError, LspError) as exc:
@@ -858,11 +875,19 @@ def client_for(path, project_root):
             if left is None or left >= FIRST_REQUEST_TIMEOUT_S + 5:
                 _FAILED[key] = (time.monotonic(), reason)
             return None, reason
+        with _USERS_LOCK:
+            client.users += 1
         _CLIENTS[key] = client
         if _REAPER["thread"] is None:
             _REAPER["thread"] = threading.Thread(target=_reap_idle, name="lsp-reaper", daemon=True)
             _REAPER["thread"].start()
         return client, None
+
+
+def release(client):
+    """Ends one call's use of [client], from client_for."""
+    with _USERS_LOCK:
+        client.users = max(0, client.users - 1)
 
 
 # Of the files that may hold a use, at most this many are opened before a request (the rest are read from disk).
@@ -880,6 +905,13 @@ def _position_request(method, path, line, column, project_root, extra=None, thin
         if why:
             raise LspError(why)
         return None, None
+    try:
+        return _ask_position(client, method, path, line, column, extra, thin, uses)
+    finally:
+        release(client)
+
+
+def _ask_position(client, method, path, line, column, extra, thin, uses):
     # Another call on another thread may be using this server; wait for it only as long as this call's
     # budget allows, then fall back to the name-based answer like any other server failure.
     left = _time_left()
