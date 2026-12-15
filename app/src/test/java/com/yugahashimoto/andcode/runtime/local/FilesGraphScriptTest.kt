@@ -378,6 +378,89 @@ class FilesGraphScriptTest {
     }
 
     @Test
+    fun `a change only to docstrings, comments or blank lines traces no callers`() {
+        assumeTrue("needs git", starts("git", "--version"))
+        commitAll()
+        write(
+            "tools/report.py",
+            "import json",
+            "",
+            "",
+            "class Report:",
+            "    def render(self, rows):",
+            "        \"\"\"Turns rows into JSON text.\"\"\"",
+            "",
+            "        # One line per call.",
+            "        return json.dumps(rows)",
+            "",
+            "",
+            "def build_report(rows):",
+            "    return Report().render(rows)",
+        )
+        val greeter = File(project, "app/src/main/kotlin/demo/Greeter.kt")
+        val comment = "/* loud() named in a comment\n       is still not a call */"
+        greeter.writeText(greeter.readText().replace("// loud() in a comment is not a call", comment))
+
+        val quiet = tool("files_impact", "{}")
+        assertTrue(quiet, quiet.contains("tools/report.py: only docstrings, comments or blank lines in Report.render"))
+        assertTrue(quiet, quiet.contains("app/src/main/kotlin/demo/Greeter.kt: only docstrings, comments or blank lines in Greeter.loud"))
+        assertTrue(quiet, quiet.contains("No callers affected: the changes touch only docstrings, comments or blank lines."))
+        assertFalse(quiet, quiet.contains("Depth 1"))
+
+        // A string is code: changing one is traced.
+        greeter.writeText(greeter.readText().replace("\"shout() in a string\"", "\"shout() in a string!\""))
+        val loud = tool("files_impact", "{}")
+        assertTrue(loud, loud.contains("app/src/main/kotlin/demo/Greeter.kt: changed Greeter.loud"))
+        assertTrue(loud, loud.contains("Depth 1, direct callers"))
+    }
+
+    @Test
+    fun `impact on a very popular function stops at the time budget or the caller limit and says so`() {
+        assumeTrue("needs git", starts("git", "--version"))
+        writePopular()
+        commitAll()
+        val graph = "m.MODULES['andcode_files_graph']"
+
+        // First, while no file that calls it has been read (and cached) yet.
+        write("lib/core.py", "def popular():", "    return 2")
+        val timed = tool("files_impact", "{}", setup = listOf("$graph.IMPACT_BUDGET_S = 0"))
+        assertTrue(timed, timed.contains("lib/core.py: changed popular"))
+        assertTrue(timed, timed.contains("Stopped early at depth 1 of 2: the 0 s time budget ran out;"))
+        assertTrue(timed, timed.contains("30 file(s) that use the name were not read"))
+        assertTrue(timed, timed.contains("The list is incomplete. Files read so far are cached, so calling again gets further."))
+        assertTrue(timed, timed.contains("To narrow it, pass depth: 1, symbol (with file) to trace one definition,"))
+
+        val full = tool("files_impact", """{"symbol": "popular"}""")
+        assertTrue(full, full.contains("31 caller(s) in 31 file(s)"))
+        assertTrue(full, full.contains("Depth 2, indirect"))
+        assertFalse(full, full.contains("Stopped"))
+
+        val capped = tool("files_impact", """{"symbol": "popular"}""", setup = listOf("$graph.MAX_CALLERS = 10"))
+        assertTrue(capped, capped.contains("30 caller(s) in 30 file(s)"))
+        assertTrue(capped, capped.contains("Stopped after depth 1 of 2: 30 callers passed the limit of 10,"))
+        assertTrue(capped, capped.contains("so deeper callers were not traced"))
+        assertTrue(capped, capped.contains("To narrow it, pass depth: 1, file and line to pick one definition,"))
+        assertFalse(capped, capped.contains("Depth 2"))
+    }
+
+    /** lib.core.popular, called from 30 files, one of whose callers is called in turn. */
+    private fun writePopular() {
+        write("lib/__init__.py")
+        write("lib/core.py", "def popular():", "    return 1")
+        write("app/__init__.py")
+        for (i in 0 until 30) {
+            write("app/use_$i.py", "from lib.core import popular", "", "", "def use_$i():", "    return popular()")
+        }
+        write("app/top.py", "from app.use_0 import use_0", "", "", "def top():", "    return use_0()")
+    }
+
+    private fun commitAll() {
+        git("init", "-q")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "base")
+    }
+
+    @Test
     fun `per-file models are cached on disk and give the same answer`() {
         val first = tool("files_impact", """{"symbol": "Greeter.loud"}""")
         assertTrue(cache.listFiles().orEmpty().any { it.name.startsWith("models-v") && it.name.endsWith(".sqlite") })
@@ -415,16 +498,19 @@ class FilesGraphScriptTest {
         name: String,
         arguments: String,
         withoutPrograms: Boolean = false,
+        setup: List<String> = emptyList(),
     ): String {
-        val reply = JSONObject(callTool(name, arguments, withoutPrograms))
+        val reply = JSONObject(callTool(name, arguments, withoutPrograms, setup))
         check(!reply.optBoolean("isError")) { reply.toString() }
         return reply.getJSONArray("content").getJSONObject(0).getString("text")
     }
 
+    /** [setup] runs after the server is loaded, before the call: lines like `m.MODULES['andcode_files_graph'].MAX_CALLERS = 10`. */
     private fun callTool(
         name: String,
         arguments: String,
         withoutPrograms: Boolean = false,
+        setup: List<String> = emptyList(),
     ): String {
         val request = JSONObject().put("name", name).put("arguments", JSONObject(arguments))
         return python(
@@ -433,6 +519,7 @@ class FilesGraphScriptTest {
             "os.chdir(r'''${project.canonicalPath}''')",
             // Hides ripgrep and ctags, as on a guest that lacks them.
             if (withoutPrograms) "m._which = lambda *names: None" else "",
+            *setup.toTypedArray(),
             "request = json.loads(r'''$request''')",
             "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
             "print(json.dumps(reply['result']))",

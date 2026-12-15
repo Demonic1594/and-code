@@ -362,6 +362,46 @@ class FilesTestsScriptTest {
         assertFalse(result, result.contains("test_unrelated"))
     }
 
+    @Test
+    fun `the default scope refuses at once when more test files than its limit use what changed`() {
+        write("pyproject.toml", "[project]", "name = \"demo\"", "version = \"0\"")
+        write("pkg/__init__.py")
+        write("pkg/core.py", "def size(x):", "    \"\"\"How big x is.\"\"\"", "    return len(x)")
+        write("tests/test_core.py", "from pkg.core import size", "", "", "def test_size():", "    assert size(\"ab\") == 2")
+        for (i in 1..205) {
+            write("tests/test_use_$i.py", "from pkg.core import size", "", "", "def test_use_$i():", "    assert size(\"a\" * $i) == $i")
+        }
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "python")
+
+        // A docstring edit reaches no caller: only the test named after the module is near it.
+        write("pkg/core.py", "def size(x):", "    \"\"\"How long x is.\"\"\"", "    return len(x)")
+        val quiet = JSONObject(callTool("files_run_tests", """{"dry_run": true}"""))
+        val quietText = quiet.getJSONArray("content").getJSONObject(0).getString("text")
+        assertFalse(quiet.toString(), quiet.optBoolean("isError"))
+        assertFalse(quietText, quietText.contains("test_use_"))
+        if (starts("python3", "-c", "import pytest")) assertTrue(quietText, quietText.contains("tests/test_core.py"))
+
+        // A real change: 206 test files use the name, known from one search, before any of them is read.
+        write("pkg/core.py", "def size(x):", "    \"\"\"How long x is.\"\"\"", "    return len(x) + 0")
+        val refused = JSONObject(callTool("files_run_tests", """{"dry_run": true}"""))
+        val text = refused.getJSONArray("content").getJSONObject(0).getString("text")
+        assertTrue(refused.toString(), refused.getBoolean("isError"))
+        assertTrue(text, text.startsWith("About 206 test files use the name size, over the limit of 200, so nothing ran."))
+        assertTrue(text, text.contains("The tests in the changed files' own folders are tests/test_core.py."))
+        assertTrue(text, text.endsWith("Or pass scope: \"all\" to run every test."))
+
+        // Changed test files over the limit are refused the same way, with a few of them named.
+        git("checkout", "--", "pkg/core.py")
+        for (i in 1..205) {
+            write("tests/test_use_$i.py", "from pkg.core import size", "", "", "def test_use_$i():", "    assert size(\"b\" * $i) == $i")
+        }
+        val changed = JSONObject(callTool("files_run_tests", """{"dry_run": true}"""))
+        val changedText = changed.getJSONArray("content").getJSONObject(0).getString("text")
+        assertTrue(changed.toString(), changed.getBoolean("isError"))
+        assertTrue(changedText, changedText.startsWith("205 test files are near the changes, over the limit of 200, so nothing ran."))
+    }
+
     /** Whether [pid] is a live process (not a zombie); unit tests compile against android.jar, which has no ProcessHandle. */
     private fun alive(pid: Long): Boolean {
         val stat = File("/proc/$pid/stat")
