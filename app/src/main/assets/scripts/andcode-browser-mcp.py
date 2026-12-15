@@ -262,6 +262,8 @@ _last_chosen_mode: str | None = None
 _hidden_requests: set[str] = set()
 # The last of them: only the page it opened, once the user takes it with View, is this agent's visible one.
 _last_hidden_request: str | None = None
+# The address this agent's hidden page was last seen at, so a page closed for being unused reopens there.
+_last_hidden_url: str | None = None
 
 
 def _mine(request_id: object) -> bool:
@@ -306,7 +308,14 @@ def own_hidden_page(state: dict | None) -> dict:
         raise CdpError(HIDDEN_TAKEN)
     if not hidden.get("targetId"):
         raise CdpError(HIDDEN_STARTING)
+    _remember_hidden_url(hidden.get("url"))
     return hidden
+
+
+def _remember_hidden_url(url: object) -> None:
+    global _last_hidden_url
+    if is_web_url(url):
+        _last_hidden_url = str(url).strip()
 
 
 def ended_message(state: dict | None) -> str:
@@ -949,6 +958,7 @@ def tool_show(args: dict) -> str:
     hidden = state.get("hidden")
     if not isinstance(hidden, dict) or hidden.get("requestId") != request_id or not hidden.get("targetId"):
         return ended_message(state)
+    _remember_hidden_url(url)
     _await_load(hidden["targetId"])
     return (
         f"opened {url} in the hidden browser; the user's screen did not change. They see \"Agent is browsing "
@@ -983,15 +993,40 @@ def _visible_opened(state: dict | None, request_id: str, url: str) -> str:
     return f"opened {url} in the Guest Browser on the user's screen"
 
 
+NO_OWN_HIDDEN = "no hidden browser of this agent's is open"
+# browser_close never closes the Guest Browser: the app cannot tell whether the user is reading, typing or
+# signed in there, even on a page the agent opened, so closing it could take away what they are doing.
+VISIBLE_IS_USERS = (
+    "The Guest Browser on the user's screen is theirs to close: browser_close never closes it, even a page you "
+    "opened, since they may be reading, typing or signed in there. Leave it as it is; to go on out of sight, "
+    'call browser_show with mode "hidden" and a URL.'
+)
+
+
 def tool_close(args: dict) -> str:
     state = read_state()
     # Another agent's page is that agent's to close.
     if _own_hidden_request(state) is None:
-        return "no hidden browser of this agent's is open"
+        return _nothing_to_close(state or {})
     request_id = _write_command({"action": "close"})
     if _await_answer(request_id, CLOSE_TIMEOUT) is None:
         return "asked the app to close the hidden browser"
     return "closed the hidden browser"
+
+
+def _nothing_to_close(state: dict) -> str:
+    """What browser_close says with no hidden page of this agent's open: the visible browser is the user's."""
+    viewed = state.get("viewedRequestId")
+    if viewed is not None and viewed == _last_hidden_request and (state.get("guestBrowserOpen") or state.get("visibleTargetId")):
+        return f"{NO_OWN_HIDDEN}: the user took its page onto their screen with View. {VISIBLE_IS_USERS}"
+    if isinstance(state.get("offScreen"), dict):
+        return (
+            f"{NO_OWN_HIDDEN}. The visible browser's page waits off screen and moves onto the user's screen when "
+            f"they come back to the app. {VISIBLE_IS_USERS}"
+        )
+    if state.get("guestBrowserOpen"):
+        return f"{NO_OWN_HIDDEN}. {VISIBLE_IS_USERS}"
+    return f"{NO_OWN_HIDDEN}, and the Guest Browser is not open: there is nothing to close"
 
 
 def _describe_page(target: dict) -> str:
@@ -1196,13 +1231,28 @@ def tool_read(args: dict) -> str:
         page.close()
 
 
+# The visible part of the page in CSS px, as [width, height]. Not innerWidth/innerHeight: Chrome and
+# Android WebView size those to the page zoomed all the way out, so on a page wider than the screen
+# they come out up to 4 times too big (1536 for a 384 px screen). The layout viewport (the root's
+# clientWidth/clientHeight; the body's in quirks mode) holds the screen's size whatever the content,
+# and visualViewport shrinks it while the user has zoomed in.
+_SCREEN_SIZE_JS = (
+    "(() => { const root = document.compatMode === 'BackCompat' && document.body ? document.body "
+    ": document.documentElement; "
+    "let w = (root && root.clientWidth) || innerWidth || 0, h = (root && root.clientHeight) || innerHeight || 0; "
+    "const vv = window.visualViewport; "
+    "if (vv && vv.width > 0 && vv.height > 0) { w = Math.min(w, vv.width); h = Math.min(h, vv.height); } "
+    "return [Math.round(w), Math.round(h)]; })()"
+)
+
 # Reads the CSS viewport and device pixel ratio, so screenshot pixels can be mapped to the CSS
 # coordinates browser_click takes (screenshot pixels / devicePixelRatio = CSS pixels).
 _VIEWPORT_EXPR = (
-    "JSON.stringify({width: window.innerWidth, height: window.innerHeight, "
+    "(() => { const [width, height] = " + _SCREEN_SIZE_JS + "; "
+    "return JSON.stringify({width: width, height: height, "
     "devicePixelRatio: window.devicePixelRatio || 1, scrollX: Math.round(window.scrollX), "
     "scrollY: Math.round(window.scrollY), "
-    "scrollHeight: document.documentElement ? document.documentElement.scrollHeight : 0})"
+    "scrollHeight: document.documentElement ? document.documentElement.scrollHeight : 0}); })()"
 )
 
 
@@ -1322,14 +1372,35 @@ def tool_type(args: dict) -> str:
         page.close()
 
 
-# The page's visible text, or one element's, with runs of blanks and blank lines folded.
+# The page's visible text, or one element's, with runs of blanks and blank lines folded. Also the text that
+# is in the page but not shown (collapsed sections, closed <details>, display: none), read from its text
+# nodes, leaving out scripts and styles: given back instead when asked, otherwise only counted, so the
+# agent learns how much it is not seeing.
 TEXT_JS = r"""(() => {
-  const ref = %s;
+  const ref = %s, includeHidden = %s;
   const root = ref === null ? document.body : document.querySelector('[data-andcode-ref="' + ref + '"]');
   if (!root) return null;
-  const text = String(root.innerText || root.textContent || '')
+  const fold = (raw) => String(raw || '')
     .replace(/[ \t ]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  return JSON.stringify({ url: location.href, title: document.title, text: text });
+  const shown = fold(root.innerText || root.textContent || '');
+  const skip = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/;
+  const block = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BR|DD|DETAILS|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|TR|UL)$/;
+  const parts = [];
+  const walk = (node) => {
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === 3) parts.push(child.nodeValue);
+      else if (child.nodeType === 1 && !skip.test(child.tagName)) {
+        const isBlock = block.test(child.tagName);
+        if (isBlock) parts.push('\n');
+        walk(child);
+        if (isBlock) parts.push('\n');
+      }
+    }
+  };
+  if (root.nodeType === 1) walk(root);
+  const all = fold(parts.join(''));
+  return JSON.stringify({ url: location.href, title: document.title, text: includeHidden ? all : shown,
+                          hidden: Math.max(0, all.length - shown.length), total: all.length });
 })()"""
 TEXT_LIMIT = 6000
 TEXT_MAX = 20000
@@ -1345,16 +1416,22 @@ def _whole_number(raw: object, default: int, message: str) -> int:
     return int(raw)
 
 
+# Text not shown is mentioned once it is a fair share of the page, so a page with a few hidden menus says nothing.
+HIDDEN_TEXT_MIN = 200
+HIDDEN_TEXT_SHARE = 0.2
+
+
 def tool_text(args: dict) -> str:
     ref = args.get("ref")
     ref_js = "null" if ref is None else str(_handle(ref))
+    include_hidden = args.get("include_hidden") is True
     offset = _whole_number(args.get("offset"), 0, BAD_OFFSET)
     if offset < 0:
         return BAD_OFFSET
     limit = min(max(_whole_number(args.get("max_chars"), TEXT_LIMIT, BAD_MAX_CHARS), 200), TEXT_MAX)
     page = _session().open_page_session()
     try:
-        raw = _evaluate(page, TEXT_JS % ref_js)
+        raw = _evaluate(page, TEXT_JS % (ref_js, "true" if include_hidden else "false"))
     finally:
         page.close()
     if raw is None:
@@ -1362,10 +1439,20 @@ def tool_text(args: dict) -> str:
     data = json.loads(str(raw))
     text = data.get("text", "")
     part = text[offset : offset + limit]
-    lines = [f"{data.get('title', '')} - {data.get('url', '')}", part if text else "(no visible text)"]
+    head = f"{data.get('title', '')} - {data.get('url', '')}" + (" (hidden text included)" if include_hidden else "")
+    lines = [head, part if text else ("(no text)" if include_hidden else "(no visible text)")]
     rest = len(text) - offset - len(part)
     if rest > 0:
-        lines.append(f"... {rest} more characters; call browser_text with offset={offset + len(part)} for the next part")
+        more = ", include_hidden: true" if include_hidden else ""
+        lines.append(f"... {rest} more characters; call browser_text with offset={offset + len(part)}{more} for the next part")
+    hidden = data.get("hidden") or 0
+    total = data.get("total") or 0
+    if not include_hidden and hidden >= HIDDEN_TEXT_MIN and hidden >= HIDDEN_TEXT_SHARE * total:
+        lines.append(
+            f"... {hidden} of the {total} characters of text here are not shown (collapsed sections, closed "
+            "<details>, display: none), so they are not above; call browser_text with include_hidden: true to read "
+            "them too, or tap what expands them"
+        )
     return "\n".join(lines)
 
 
@@ -2324,11 +2411,12 @@ def tool_press_key(args: dict) -> str:
 # position is read back.
 SCROLL_JS = r"""(() => {
   const dx = %f, dy = %f;
+  const screen = """ + _SCREEN_SIZE_JS + r""";
   const before = [scrollX, scrollY];
   window.scrollBy({ left: dx, top: dy, behavior: 'instant' });
   let box = null;
   if (scrollX === before[0] && scrollY === before[1]) {
-    let el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    let el = document.elementFromPoint(screen[0] / 2, screen[1] / 2);
     while (el && el !== document.documentElement) {
       const style = getComputedStyle(el);
       const canY = dy !== 0 && /(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight;
@@ -2347,7 +2435,7 @@ SCROLL_JS = r"""(() => {
     inner: box !== null,
     x: Math.round(box ? box.scrollLeft : scrollX), y: Math.round(box ? box.scrollTop : scrollY),
     width: at.scrollWidth, height: at.scrollHeight,
-    viewWidth: box ? box.clientWidth : innerWidth, viewHeight: box ? box.clientHeight : innerHeight
+    viewWidth: box ? box.clientWidth : screen[0], viewHeight: box ? box.clientHeight : screen[1]
   });
 })()"""
 SCROLL_DIRECTIONS = {"down": (0, 1), "up": (0, -1), "right": (1, 0), "left": (-1, 0)}
@@ -2392,7 +2480,7 @@ def tool_scroll(args: dict) -> str:
         direction, amount = request
         if amount is None:
             # Most of a screen, so a line or two stays in view across the jump.
-            width, height = json.loads(str(_evaluate(page, "JSON.stringify([innerWidth, innerHeight])")))
+            width, height = json.loads(str(_evaluate(page, "JSON.stringify(" + _SCREEN_SIZE_JS + ")")))
             amount = (width if direction[0] else height) * 0.8
         dx, dy = direction[0] * amount, direction[1] * amount
         return describe_scroll(json.loads(str(_evaluate(page, SCROLL_JS % (dx, dy)))))
@@ -2439,19 +2527,45 @@ def _is_private_dir(directory: Path) -> bool:
     return stat.S_ISDIR(info.st_mode) and owned and stat.S_IMODE(info.st_mode) & 0o077 == 0
 
 
-# A capture waits for the page's next drawn frame. The hidden browser's page is laid out but never on
-# screen, and Android WebView may draw no frame for it at all: without a limit the call would wait out
-# the socket's timeout, and the agent would learn nothing about why.
+# A capture waits for the page's next drawn frame, which Android WebView draws only for a page in a
+# window on a screen. Pages known to be in none are not tried (_not_drawn); for any other that draws no
+# frame, the limit keeps the call from waiting out the socket's timeout with no word on why.
 SCREENSHOT_TIMEOUT = 6.0
 NO_FRAME = (
-    "the page drew no frame to capture within {timeout:g} s. The hidden browser lays its page out off screen, "
-    "and Android may not draw it there. Show it with browser_show (mode \"visible\") to take a screenshot, "
-    "or check the page with browser_read, browser_inspect and browser_check (screenshot: false)"
+    "the page drew no frame to capture within {timeout:g} s; Android draws a page only while it is on a "
+    "screen. Check the page with browser_read, browser_inspect and browser_check (screenshot: false)"
 )
 
 
 class NoFrame(CdpError):
     pass
+
+
+# The hidden browser's page, and the visible browser's page opened while the user was away from the
+# app, are laid out in no window, and a device test found that Android WebView then draws no frame at
+# all. A capture there is not tried: it would only wait out SCREENSHOT_TIMEOUT for nothing.
+HIDDEN_NOT_DRAWN = (
+    "the hidden browser's page is not drawn anywhere, so there is no picture of it to take. Read it with "
+    "browser_read, browser_text and browser_inspect, or call browser_show with mode \"visible\" to move it "
+    "onto the user's screen, where browser_screenshot works"
+)
+OFF_SCREEN_NOT_DRAWN = (
+    "the visible browser's page waits off screen until the user comes back to the app, and it is not drawn "
+    "until then, so there is no picture of it to take. Read it with browser_read, browser_text and browser_inspect"
+)
+
+
+def _not_drawn(state: dict | None) -> str | None:
+    """Why the active browser's page has no picture to capture, or None when it is on a screen.
+
+    Raises CdpError when this agent's hidden page has gone, as every other tool does.
+    """
+    if chosen_mode(state) == "hidden":
+        own_hidden_page(state)
+        return HIDDEN_NOT_DRAWN
+    if isinstance((state or {}).get("offScreen"), dict):
+        return OFF_SCREEN_NOT_DRAWN
+    return None
 
 
 def _capture(page: "_PageSession", target: Path) -> None:
@@ -2474,6 +2588,9 @@ def _capture(page: "_PageSession", target: Path) -> None:
 
 def tool_screenshot(args: dict) -> str:
     target = _screenshot_target(args.get("save_path"))
+    not_drawn = _not_drawn(read_state())
+    if not_drawn:
+        return "No screenshot: " + not_drawn + "."
     page = _session().open_page_session()
     try:
         # The viewport first: after a capture that timed out, the session cannot be asked anything else.
@@ -2611,7 +2728,12 @@ def tool_check(args: dict) -> str:
         if value is None:
             return NO_CHECK
         shot = None
-        if args.get("screenshot", True) is not False:
+        wants_shot = args.get("screenshot", True) is not False
+        not_drawn = _not_drawn(read_state()) if wants_shot and args.get("target") != "preview" else None
+        if not_drawn:
+            # Said at once, so the check is reported whole without a wait for a picture that cannot come.
+            shot = "not taken: " + not_drawn
+        elif wants_shot:
             target = _screenshot_target(args.get("save_path"))
             try:
                 _capture(page, target)
@@ -2716,8 +2838,10 @@ TOOLS = [
     {
         "name": "browser_close",
         "description": (
-            "Close the hidden browser when you are done with it. It also closes after a few minutes unused, "
-            "when the chat ends, or when the user closes it."
+            "Close the hidden browser this agent opened when you are done with it. It also closes after five minutes "
+            "unused (your next browser call then reopens it at its last address and says so), when the chat ends, or "
+            "when the user closes it. Never closes the Guest Browser on the user's screen, not even a page you opened "
+            "or one they took over with View: they may be using it, so it is theirs to close."
         ),
         "inputSchema": {"type": "object", "properties": {}},
     },
@@ -2754,7 +2878,8 @@ TOOLS = [
             "Read the visible text of the active browser's page, or of one element (a handle from browser_read): "
             "headings, paragraphs, prices, messages, tables as text. Use it to read content; browser_read lists "
             "what can be acted on. Long text comes in parts: call again with the offset it gives. Field values "
-            "are not part of it."
+            "are not part of it. Text the page does not show (collapsed sections, closed <details>, display: none) "
+            "is left out, and the reply says how much when it is a fair share; include_hidden: true reads it too."
         ),
         "inputSchema": {
             "type": "object",
@@ -2762,6 +2887,10 @@ TOOLS = [
                 "ref": {"type": "integer", "description": "Handle from browser_read; otherwise the whole page."},
                 "offset": {"type": "integer", "description": "Where to start, from the previous part (default 0)."},
                 "max_chars": {"type": "integer", "description": "How much to return (default 6000, at most 20000)."},
+                "include_hidden": {
+                    "type": "boolean",
+                    "description": "Also read the text the page does not show, from its markup (default false).",
+                },
             },
         },
     },
@@ -2965,7 +3094,8 @@ TOOLS = [
         "name": "browser_screenshot",
         "description": (
             "Capture the active browser's page as PNG. Returns the saved path, then the CSS viewport "
-            "size and devicePixelRatio for mapping screenshot pixels to browser_click."
+            "size and devicePixelRatio for mapping screenshot pixels to browser_click. The hidden browser's "
+            "page is not drawn anywhere, so it has no picture: the reply says so at once and how to get one."
         ),
         "inputSchema": {
             "type": "object",
@@ -3032,8 +3162,9 @@ TOOLS = [
             "After editing a web app, check it in one call: reloads the page, waits for it to settle, then "
             "reports console errors and warnings, failed or unanswered requests, layout problems on this phone "
             "screen (sideways scrolling and the elements causing it, broken images, no viewport tag, tap "
-            "targets under 24 px) and saves a screenshot. Use this instead of separate browser_console, "
-            "browser_network and browser_screenshot calls; follow up with those or browser_inspect."
+            "targets under 24 px) and saves a screenshot (none in the hidden browser, whose page is not drawn; "
+            "the report says so). Use this instead of separate browser_console, browser_network and "
+            "browser_screenshot calls; follow up with those or browser_inspect."
         ),
         "inputSchema": {
             "type": "object",
@@ -3076,6 +3207,61 @@ HANDLERS = {
 }
 # Earlier names that are answered but no longer listed (BrowserMcpModeScriptTest leaves them out of its check).
 LEGACY_NAMES = {"browser_info"}
+
+# Tools that open, close or describe a browser themselves: they never reopen a hidden page closed for being unused.
+_NO_REOPEN = {"browser_show", "browser_preview", "browser_handoff", "browser_close", "browser_status", "browser_info"}
+# Tools that act on what the old page held (a handle, a spot on screen, a field, its history), which a freshly
+# loaded page has not: after a reopen they are not run, so nothing is clicked or typed where the agent did not look.
+_NEEDS_OLD_PAGE = {
+    "browser_click",
+    "browser_type",
+    "browser_press_key",
+    "browser_select",
+    "browser_fill_form",
+    "browser_upload",
+    "browser_history",
+}
+REOPENED = (
+    "The hidden browser had closed after five minutes without use, so it was opened again at {url}. It loaded "
+    "afresh: handles from browser_read, the scroll position and anything typed on the old page are gone."
+)
+
+
+def _reopen_after_idle() -> tuple[bool, str] | None:
+    """Opens this agent's hidden page again at its last address when the app closed it for being unused.
+
+    Only after an idle close: a page the user closed, that Android ended or that the chat took with it
+    stays closed. Returns whether it opened and what to tell the agent, or None when there is nothing to reopen.
+    """
+    state = read_state()
+    if chosen_mode(state) != "hidden" or not state or state.get("ended") != "idle" or state.get("hidden") is not None:
+        return None
+    url = _last_hidden_url
+    if not url:
+        return None
+    answer = tool_show({"mode": "hidden", "url": url})
+    if answer.startswith(f"opened {url} in the hidden browser"):
+        return True, REOPENED.format(url=url)
+    return False, (
+        f"The hidden browser had closed after five minutes without use, and opening it again at {url} did not work: {answer}"
+    )
+
+
+def run_tool(name: str, args: dict) -> str:
+    """Runs the tool [name], first opening this agent's hidden page again if it closed for being unused."""
+    handler = HANDLERS[name]
+    if name in _NO_REOPEN:
+        return handler(args)
+    reopened = _reopen_after_idle()
+    if reopened is None:
+        return handler(args)
+    opened, note = reopened
+    if not opened:
+        return note
+    goes_back = name == "browser_navigate" and args.get("action") in ("back", "forward")
+    if name in _NEEDS_OLD_PAGE or args.get("ref") is not None or goes_back:
+        return note + " This call was not made: call browser_read, then repeat it if it still makes sense."
+    return note + "\n" + handler(args)
 
 
 def respond(obj: dict) -> None:
@@ -3144,7 +3330,7 @@ def main() -> None:
                 )
             else:
                 try:
-                    text = handler(args)
+                    text = run_tool(name, args)
                     respond(
                         {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": text}]}}
                     )

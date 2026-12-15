@@ -319,12 +319,112 @@ class BrowserMcpModeScriptTest {
         run(prelude + "\nopen_state['hidden']['requestId'] = 'theirs'\nm.tool_show({'url': '$url'})")
         assertEquals(BrowserCommand.Open(url, BrowserMode.VISIBLE, "r2"), consumeBrowserCommand(LocalAgent.CLAUDE_CODE, runtime))
 
-        val none = "no hidden browser of this agent's is open"
+        val none = "no hidden browser of this agent's is open, and the Guest Browser is not open: there is nothing to close"
         assertEquals(none, run(prelude + "\nopen_state['hidden'] = None\nprint(m.tool_close({}))"))
         // Another agent's hidden page is not this one's to close or hand over.
         val theirs = prelude + "\nopen_state['hidden']['requestId'] = 'theirs'\n"
         assertEquals(none, run(theirs + "print(m.tool_close({}))"))
         assertEquals("True", run(theirs + "print(m.tool_show({'mode': 'visible'}) == m.NOTHING_TO_HAND_OVER)"))
+    }
+
+    /**
+     * The Guest Browser on the user's screen is theirs: browser_close never closes it, not even a page the
+     * agent opened there or one the user took over with View, and says why instead of leaving a command.
+     */
+    @Test
+    fun `browser_close never closes the Guest Browser on the user's screen`() {
+        val answers =
+            run(
+                choseHidden + "\n" +
+                    """
+                    def no_command(command):
+                        raise AssertionError("browser_close left a command: " + str(command))
+                    m._write_command = no_command
+                    for state in (
+                        {"mode": "visible", "ended": "viewed", "guestBrowserOpen": True, "visibleTargetId": "HID", "viewedRequestId": "r1"},
+                        {"mode": "visible", "appOnScreen": False, "offScreen": {"url": "https://a.example/", "targetId": "G", "requestId": "r2"}},
+                        {"mode": "visible", "guestBrowserOpen": True, "visibleTargetId": "G"},
+                        {"mode": "hidden", "hidden": {"state": "ready", "targetId": "HID", "requestId": "theirs"}, "guestBrowserOpen": True},
+                    ):
+                        m.read_state = lambda: state
+                        print(m.tool_close({}))
+                    """.trimIndent(),
+            )
+
+        val lines = answers.lines()
+        assertEquals(4, lines.size)
+        assertTrue(
+            lines[0],
+            lines[0].startsWith("no hidden browser of this agent's is open: the user took its page onto their screen with View."),
+        )
+        assertTrue(lines[1], lines[1].contains("waits off screen and moves onto the user's screen when they come back"))
+        lines.forEach { assertTrue(it, it.endsWith(VISIBLE_IS_USERS)) }
+    }
+
+    /**
+     * The app closes a hidden page left unused for five minutes, often between two batches of one task.
+     * The agent's next call opens it again at its last address and says the old page's handles are gone;
+     * a call that acted on the old page is not made. A page closed any other way stays closed.
+     */
+    @Test
+    fun `after the idle close the next call reopens the hidden page at its last address`() {
+        val url = "https://example.com/a"
+        val prelude =
+            choseHidden + "\n" +
+                """
+                calls = []
+                state = {"mode": "hidden", "hidden": None, "ended": "idle"}
+                m.read_state = lambda: state
+                m._last_hidden_url = "$url"
+                def show(args):
+                    calls.append(args)
+                    state.update({"hidden": {"state": "ready", "targetId": "HID", "requestId": "r1", "url": args["url"]}, "ended": None})
+                    return "opened " + args["url"] + " in the hidden browser; the user's screen did not change."
+                m.tool_show = show
+                for name in ("browser_text", "browser_click", "browser_status"):
+                    m.HANDLERS[name] = lambda args, name=name: "ran " + name
+                """.trimIndent()
+        val reopened = "The hidden browser had closed after five minutes without use, so it was opened again at $url."
+
+        val text = run(prelude + "\nprint(m.run_tool('browser_text', {}))\nprint(calls)")
+        assertEquals(listOf("ran browser_text", "[{'mode': 'hidden', 'url': '$url'}]"), text.lines().drop(1))
+        assertTrue(text, text.lines().first().startsWith(reopened) && "handles from browser_read" in text)
+
+        val click = run(prelude + "\nprint(m.run_tool('browser_click', {'ref': 'e3'}))")
+        assertTrue(
+            click,
+            click.startsWith(
+                reopened,
+            ) && click.endsWith("This call was not made: call browser_read, then repeat it if it still makes sense."),
+        )
+        // Once open again, the next call runs as usual.
+        assertEquals("ran browser_text", run(prelude + "\nm.run_tool('browser_text', {})\nprint(m.run_tool('browser_text', {}))"))
+
+        val failed = run(prelude + "\nm.tool_show = lambda args: 'Could not open the page'\nprint(m.run_tool('browser_text', {}))")
+        assertEquals(
+            "The hidden browser had closed after five minutes without use, and opening it again at $url did not work: Could not open the page",
+            failed,
+        )
+        // browser_status describes the closed browser, it does not reopen it.
+        assertEquals("ran browser_status\n[]", run(prelude + "\nprint(m.run_tool('browser_status', {}))\nprint(calls)"))
+        for (kept in listOf("state['ended'] = 'closed_by_user'", "state['ended'] = 'renderer_gone'", "m._last_hidden_url = None")) {
+            assertEquals(kept, "ran browser_text\n[]", run(prelude + "\n$kept\nprint(m.run_tool('browser_text', {}))\nprint(calls)"))
+        }
+    }
+
+    @Test
+    fun `the last address remembered is the hidden page's own web address`() {
+        val answer =
+            run(
+                """
+                m._remember_hidden_url("https://example.com/a")
+                m._remember_hidden_url("about:blank")
+                m._remember_hidden_url(None)
+                print(m._last_hidden_url)
+                """.trimIndent(),
+            )
+
+        assertEquals("https://example.com/a", answer)
     }
 
     /** The visible open waits for the app's answer: on screen, off screen with the user away, or not yet. */
@@ -466,4 +566,9 @@ class BrowserMcpModeScriptTest {
     }
 
     private fun run(code: String): String = runner.run(code)
+
+    private companion object {
+        const val VISIBLE_IS_USERS =
+            "Leave it as it is; to go on out of sight, call browser_show with mode \"hidden\" and a URL."
+    }
 }
