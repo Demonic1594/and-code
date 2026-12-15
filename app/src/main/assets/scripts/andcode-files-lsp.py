@@ -355,6 +355,19 @@ def from_lsp(path, position):
 _LAST_LOCATIONS = threading.local()
 
 
+def _location_of(item):
+    """(path, line, column) of one Location or LocationLink, or None when it names no file or range."""
+    if not isinstance(item, dict):
+        return None
+    uri = item.get("uri") or item.get("targetUri")
+    span = item.get("range") or item.get("targetSelectionRange") or item.get("targetRange")
+    path = _path(uri) if isinstance(uri, str) else None
+    if path is None or not isinstance(span, dict):
+        return None
+    line, column = from_lsp(path, span.get("start") or {})
+    return (path, line, column)
+
+
 def _locations(result):
     """[(path, line, column)] from a Location, Location[], LocationLink[] or null."""
     if result is None:
@@ -362,27 +375,10 @@ def _locations(result):
     last = getattr(_LAST_LOCATIONS, "pair", None)
     if last is not None and last[0] is result:
         return list(last[1])
-    answer = result
-    if isinstance(result, dict):
-        result = [result]
-    found = []
-    for item in result:
-        if not isinstance(item, dict):
-            continue
-        uri = item.get("uri") or item.get("targetUri")
-        span = item.get("range") or item.get("targetSelectionRange") or item.get("targetRange")
-        path = _path(uri) if isinstance(uri, str) else None
-        if path is None or not isinstance(span, dict):
-            continue
-        line, column = from_lsp(path, span.get("start") or {})
-        found.append((path, line, column))
-    seen = set()
-    unique = []
-    for entry in found:
-        if entry not in seen:
-            seen.add(entry)
-            unique.append(entry)
-    _LAST_LOCATIONS.pair = (answer, unique)
+    items = [result] if isinstance(result, dict) else result
+    found = (_location_of(item) for item in items)
+    unique = list(dict.fromkeys(entry for entry in found if entry is not None))
+    _LAST_LOCATIONS.pair = (result, unique)
     return list(unique)
 
 
@@ -840,13 +836,7 @@ class Client:
         # clangd) from QUIET_WAIT_S to LOAD_WAIT_S once it reports progress: the caller then gets name
         # matches and a note to ask again, rather than an agent's whole tool timeout spent waiting.
         load_until = time.monotonic() + (LOAD_WAIT_S if not self.answered else LOAD_RECHECK_S)
-        if self.loaded:
-            self.wait_ready(5)
-        elif not self.wait_ready(QUIET_WAIT_S if not self.answered else 5, loading_until=load_until):
-            if self._loading_since(self.started, wait=False):
-                # It says it is still loading the project: no answer before the load ends is whole.
-                self.answered = True
-                raise self._still_loading()
+        self._wait_to_ask(load_until)
         sent = time.monotonic()
         # A server that starts loading the project before it answers may not answer until the load ends.
         try:
@@ -855,27 +845,49 @@ class Client:
             self.answered = True  # it has been seen loading: a later call waits LOAD_RECHECK_S
             raise
         if not self.loaded and self._loading_since(sent):
-            # The answer came from what the server had read before it started loading the project: a few
-            # references in one file where there are thousands. Wait for the load, within this call's time,
-            # and ask again; past that, the caller falls back to name matches while the server loads on.
-            self.answered = True
-            if not self.wait_ready(load_until - time.monotonic()):
-                raise self._still_loading()
-            sent = time.monotonic()
-            result = self.request(method, params, timeout, loading_until=load_until)
-            if self._loading_since(sent, wait=False):
-                raise self._still_loading()
+            return self._ask_after_load(method, params, timeout, load_until)
+        result = self._ask_while_thin(method, params, timeout, thin, result)
+        self.answered = True
+        if thin is not None and not thin(result):
             self.loaded = True
+        return result
+
+    def _wait_to_ask(self, load_until):
+        """Waits for the server to be ready; raises LspLoading when it says it is still loading the project."""
+        if self.loaded:
+            self.wait_ready(5)
+        elif not self.wait_ready(QUIET_WAIT_S if not self.answered else 5, loading_until=load_until):
+            if self._loading_since(self.started, wait=False):
+                # It says it is still loading the project: no answer before the load ends is whole.
+                self.answered = True
+                raise self._still_loading()
+
+    def _ask_after_load(self, method, params, timeout, load_until):
+        """
+        The answer came from what the server had read before it started loading the project: a few
+        references in one file where there are thousands. Wait for the load, within this call's time,
+        and ask again; past that, the caller falls back to name matches while the server loads on.
+        """
+        self.answered = True
+        if not self.wait_ready(load_until - time.monotonic()):
+            raise self._still_loading()
+        sent = time.monotonic()
+        result = self.request(method, params, timeout, loading_until=load_until)
+        if self._loading_since(sent, wait=False):
+            raise self._still_loading()
+        self.loaded = True
+        return result
+
+    def _ask_while_thin(self, method, params, timeout, thin, result):
+        """Asks again, a few times while the server is fresh, while [thin] says the answer is still empty."""
+        if thin is None:
             return result
         tries = 0
-        while thin is not None and not self.loaded and thin(result) and tries < 4 and time.monotonic() - self.started < FRESH_S:
+        while not self.loaded and thin(result) and tries < 4 and time.monotonic() - self.started < FRESH_S:
             tries += 1
             time.sleep(1.0 * tries)
             self.wait_ready(5)
             result = self.request(method, params, timeout)
-        self.answered = True
-        if thin is not None and not thin(result):
-            self.loaded = True
         return result
 
 
