@@ -73,6 +73,39 @@ class ChatStreamCacheTest {
     }
 
     @Test
+    fun `a part a delta starts while the opened chat's transcript is loading is known to hold only its end`() {
+        cache.forgetChat()
+        cache.showDelta(delta("end"))
+        cache.showPart("a1", "p2", ChatPart.Text("p2", "whole text"))
+
+        assertEquals(setOf("p1"), cache.partsBegunMidway("a1"))
+
+        cache.adoptTranscript(uiState.value.messages, running = true)
+        cache.showDelta(OpenCodeEvent.MessagePartDelta("s1", "a1", "p3", "text", "new part"))
+
+        assertEquals(emptySet<String>(), cache.partsBegunMidway("a1"))
+    }
+
+    @Test
+    fun `a part event brings a part begun midway its whole text`() {
+        cache.forgetChat()
+        cache.showDelta(delta("end"))
+        cache.showPart("a1", "p1", ChatPart.Text("p1", "the start and the end"))
+
+        assertEquals(emptySet<String>(), cache.partsBegunMidway("a1"))
+    }
+
+    @Test
+    fun `text holding a part's end continues the text holding its start`() {
+        assertEquals("Found it, in parse()", continuedText("Found it", "it, in parse()"))
+        // Read before the end began: what came between is missing until the next read.
+        assertEquals("Found it, in parse()", continuedText("Found it", ", in parse()"))
+        assertEquals("Found it", continuedText("Found it", "Found"))
+        assertEquals("Found it now", continuedText("Found it", "Found it now"))
+        assertEquals("abcabcabd", continuedText("abcabc", "abcabd"))
+    }
+
+    @Test
     fun `a transcript message teaches its role, and a dropped one is left out`() {
         val prompt = cache.toUiMessage(message("u1", role = "user"))
         discarded += "u2"

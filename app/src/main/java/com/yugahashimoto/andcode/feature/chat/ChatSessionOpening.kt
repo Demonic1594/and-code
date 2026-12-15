@@ -149,6 +149,9 @@ internal class ChatHistory(
                     // Restored bubbles of prompts recorded meanwhile are left out of the merge.
                     undelivered?.pruneRecordedIn(sessionId, reloaded)
                     val stillWaitingIds = undelivered?.bubbles(sessionId).orEmpty().mapTo(mutableSetOf()) { it.id }
+                    // Replies streamed since the chat was opened, while this read was out: a reply the
+                    // transcript has not caught up with stays, and one it has keeps the newer of each part.
+                    val live = streamCache.streamedIds
                     uiState.update { state ->
                         if (state.chatGeneration != generation) {
                             state
@@ -158,10 +161,20 @@ internal class ChatHistory(
                             // with the same text (or an earlier image), and go after it: they were
                             // sent last.
                             val (stillWaiting, restored) = state.messages.partition { it.id in stillWaitingIds }
+                            val onScreen = restored.associateBy { it.id }
+                            val merged =
+                                mergeReloadedMessages(reloaded, restored, retainIds = live).map { message ->
+                                    val streamed = onScreen[message.id]?.takeIf { message.id in live }
+                                    if (streamed == null) {
+                                        message
+                                    } else {
+                                        fresherReply(streamed, message, streamCache.partsBegunMidway(message.id))
+                                    }
+                                }
                             state.copy(
                                 isLoadingHistory = false,
                                 historyLoadFailed = false,
-                                messages = mergeReloadedMessages(reloaded, restored) + stillWaiting,
+                                messages = merged + stillWaiting,
                                 selectedProviderId = selectedModel?.providerId ?: state.selectedProviderId,
                                 selectedModelId = selectedModel?.modelId ?: state.selectedModelId,
                                 // The previous model's level does not carry over to the transcript's
@@ -171,7 +184,10 @@ internal class ChatHistory(
                             )
                         }
                     }
-                    if (uiState.value.chatGeneration == generation) onLoaded(sessionId)
+                    if (uiState.value.chatGeneration != generation) return@onSuccess
+                    // A turn still running streams on from here: its next part extends what is shown.
+                    streamCache.adoptTranscript(uiState.value.messages, uiState.value.isRunning)
+                    onLoaded(sessionId)
                 }
                 .onFailure { error ->
                     if (error is CancellationException) throw error

@@ -23,6 +23,16 @@ internal class ChatStreamCache(
     private val messageRoles = mutableMapOf<String, String>()
 
     /**
+     * Whether the chat was opened and its transcript is not on screen yet ([adoptTranscript]). A delta
+     * then can belong to a part that began before this chat was being followed: it holds the part's
+     * end, not its whole text.
+     */
+    private var awaitingTranscript = false
+
+    /** Message id to the parts a delta started while [awaitingTranscript], whose start only the transcript has. */
+    private val begunMidway = mutableMapOf<String, MutableSet<String>>()
+
+    /**
      * Bumped by every read that replaces the transcript, so a re-read that comes back after a
      * newer one (or after the turn's own end-of-run reload) is dropped instead of rolling the chat
      * back to an older snapshot.
@@ -37,7 +47,13 @@ internal class ChatStreamCache(
     val streamedIds: Set<String> get() = streamedParts.keys.toSet()
 
     /** Drops the streamed parts, once a transcript read carries them. */
-    fun clearStreamed() = streamedParts.clear()
+    fun clearStreamed() {
+        streamedParts.clear()
+        begunMidway.clear()
+    }
+
+    /** The ids of [messageId]'s streamed parts whose start came before the chat was opened. */
+    fun partsBegunMidway(messageId: String): Set<String> = begunMidway[messageId].orEmpty().toSet()
 
     /** Starts a transcript read and returns its generation, which makes any read still out stale. */
     fun nextTranscript(): Long = ++transcriptGeneration
@@ -45,6 +61,8 @@ internal class ChatStreamCache(
     /** Forgets everything about the chat being left, and makes its reads still out stale. */
     fun forgetChat() {
         streamedParts.clear()
+        begunMidway.clear()
+        awaitingTranscript = true
         transcriptGeneration++
         messageRoles.clear()
     }
@@ -52,6 +70,7 @@ internal class ChatStreamCache(
     /** Lets go of what is held, for a view model the user has moved away from. */
     fun release() {
         streamedParts.clear()
+        begunMidway.clear()
         messageRoles.clear()
     }
 
@@ -75,13 +94,17 @@ internal class ChatStreamCache(
         val messageParts = streamedParts.getOrPut(messageId) { linkedMapOf() }
         val mergedPart = mergeStreamedPart(messageParts[partId], chatPart)
         messageParts[partId] = mergedPart
+        // The part event carries the whole text so far.
+        if (mergedPart == chatPart) begunMidway[messageId]?.remove(partId)
         updateStreamingMessage(messageId, messageParts.values.toList())
     }
 
     /** Appends a text or reasoning delta to its part, starting the part if it has not come yet. */
     fun showDelta(event: OpenCodeEvent.MessagePartDelta) {
         val messageParts = streamedParts.getOrPut(event.messageId) { linkedMapOf() }
-        val updatedPart = appendStreamedDelta(messageParts[event.partId], event) ?: return
+        val existing = messageParts[event.partId]
+        val updatedPart = appendStreamedDelta(existing, event) ?: return
+        if (existing == null && awaitingTranscript) begunMidway.getOrPut(event.messageId) { mutableSetOf() } += event.partId
         messageParts[event.partId] = updatedPart
         updateStreamingMessage(event.messageId, messageParts.values.toList())
     }
@@ -90,7 +113,27 @@ internal class ChatStreamCache(
     fun adopt(replies: List<ChatMessage>) {
         replies.forEach { message ->
             streamedParts[message.id] = LinkedHashMap(message.parts.associateBy { it.id })
+            begunMidway.remove(message.id)
         }
+    }
+
+    /**
+     * A transcript merged with the stream is on screen as [messages]. While the turn runs ([running]),
+     * the replies after the last prompt become the streamed copy: the cache held only what streamed
+     * since the chat was opened, so the next part or delta would otherwise show those few parts in
+     * place of every part already on screen, text and tool cards alike, until the turn's end reloads it.
+     */
+    fun adoptTranscript(
+        messages: List<ChatMessage>,
+        running: Boolean,
+    ) {
+        awaitingTranscript = false
+        if (running) {
+            val lastUser = messages.indexOfLast { it.isUser }
+            adopt(messages.drop(lastUser + 1).filter { !it.isUser && it.parts.isNotEmpty() })
+        }
+        // The merge that put [messages] on screen joined those parts to their start.
+        begunMidway.clear()
     }
 
     /** [message] as the chat shows it, learning its role; null for one a rewind dropped. */

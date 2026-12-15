@@ -18,16 +18,74 @@ import kotlinx.serialization.json.contentOrNull
  * A finished snapshot is the whole reply. Otherwise each part keeps whichever copy is further on -
  * streamed text only ever grows, so a longer snapshot that starts with the live text is newer, and
  * a tool the snapshot shows finished is done - and parts only one side has are kept.
+ *
+ * [begunMidway] names live parts whose streaming here began partway through, after the chat was
+ * opened ([ChatStreamCache.partsBegunMidway]): their text is the part's end, which continues the
+ * snapshot's rather than replacing it.
  */
 internal fun fresherReply(
     live: ChatMessage,
     snapshot: ChatMessage,
+    begunMidway: Set<String> = emptySet(),
 ): ChatMessage {
     if (snapshot.completedAt != null) return snapshot
     val livePartsById = live.parts.associateBy { it.id }
-    val merged = snapshot.parts.map { part -> livePartsById[part.id]?.let { fresherPart(it, part) } ?: part }
+    val merged =
+        snapshot.parts.map { part ->
+            val livePart = livePartsById[part.id]
+            when {
+                livePart == null -> part
+                livePart.id in begunMidway -> continuedPart(livePart, part)
+                else -> fresherPart(livePart, part)
+            }
+        }
     val snapshotIds = snapshot.parts.map { it.id }.toSet()
     return live.copy(parts = merged + live.parts.filter { it.id !in snapshotIds })
+}
+
+/** [snapshot] continued by [live], a text or reasoning part that holds only the part's end. */
+private fun continuedPart(
+    live: ChatPart,
+    snapshot: ChatPart,
+): ChatPart {
+    val liveText = (live as? ChatPart.Text)?.text ?: (live as? ChatPart.Reasoning)?.text ?: return fresherPart(live, snapshot)
+    return when (snapshot) {
+        is ChatPart.Text -> snapshot.copy(text = continuedText(snapshot.text, liveText))
+        // An early delta is kept as text until its part says it was reasoning.
+        is ChatPart.Reasoning -> snapshot.copy(text = continuedText(snapshot.text, liveText))
+        else -> fresherPart(live, snapshot)
+    }
+}
+
+/**
+ * The text [snapshot] holds the start of and [live] the end of. The two overlap where the snapshot was
+ * read after the first of the live deltas arrived; where it was read before them, the text between is
+ * missing until the next read.
+ */
+internal fun continuedText(
+    snapshot: String,
+    live: String,
+): String =
+    when {
+        snapshot.startsWith(live) -> snapshot
+        live.startsWith(snapshot) -> live
+        else -> snapshot + live.substring(overlap(snapshot, live))
+    }
+
+/** The length of the longest start of [live] that [snapshot] ends with (a prefix function, so linear). */
+private fun overlap(
+    snapshot: String,
+    live: String,
+): Int {
+    val joined = live + '\u0000' + snapshot.takeLast(live.length)
+    val border = IntArray(joined.length)
+    for (index in 1 until joined.length) {
+        var length = border[index - 1]
+        while (length > 0 && joined[index] != joined[length]) length = border[length - 1]
+        if (joined[index] == joined[length]) length++
+        border[index] = length
+    }
+    return minOf(border.last(), live.length)
 }
 
 private fun fresherPart(

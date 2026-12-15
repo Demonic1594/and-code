@@ -165,15 +165,13 @@ internal class ChatRunWatch(
                 )
                     .map { message ->
                         val streamed = onScreen[message.id]?.takeIf { message.id in live }
-                        if (streamed == null) message else fresherReply(streamed, message)
+                        if (streamed == null) message else fresherReply(streamed, message, streamCache.partsBegunMidway(message.id))
                     }
             state.copy(messages = merged)
         }
         if (!uiState.value.isRunning) return
         // The stream cache now matches the screen, so the next delta extends what is shown.
-        val messagesNow = uiState.value.messages
-        val lastUser = messagesNow.indexOfLast { it.isUser }
-        streamCache.adopt(messagesNow.drop(lastUser + 1).filter { !it.isUser && it.parts.isNotEmpty() })
+        streamCache.adoptTranscript(uiState.value.messages, running = true)
         // A turn that ended while the stream was silent sent its idle into the void. Only trusted
         // once the stream has been quiet a while: between two steps of a live turn the newest
         // message is briefly complete too.
