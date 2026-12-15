@@ -122,6 +122,32 @@ class CheckpointMcpScriptTest {
     }
 
     @Test
+    fun `a same-size rewrite in the second of a checkpoint is seen by diff and restore`() {
+        val file = File(workspace, "a.txt")
+        // In one second: write, save, rewrite at the same size with the saved file's mtime. The diff
+        // then runs in the next second, when git trusts a stat match unless it re-reads that second.
+        val setup =
+            """
+            import os, time
+            time.sleep(1 - time.time() % 1 + 0.01)
+            p = r'''${file.path}'''
+            open(p, 'w').write('one\n')
+            r = m.handle({'method': 'tools/call', 'id': 1, 'params': {'name': 'checkpoint_save', 'arguments': {'dir': r'''${workspace.path}'''}}})
+            saved = json.loads(r['content'][0]['text'])['id']
+            st = os.stat(p)
+            open(p, 'w').write('two\n')
+            os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+            time.sleep(1 - time.time() % 1 + 0.01)
+            """.trimIndent()
+
+        val diff = call("checkpoint_diff", "{'id': saved}", setup = setup)
+        assertTrue(diff.toString(), diff.getString("summary").contains("a.txt") && diff.getString("diff").contains("+two"))
+
+        call("checkpoint_restore", "{'id': '${diff.getString("id")}'}")
+        assertEquals("one\n", file.readText())
+    }
+
+    @Test
     fun `a restore limited to paths leaves the other files as they are`() {
         File(workspace, "keep.txt").writeText("old\n")
         File(workspace, "fix.txt").writeText("old\n")

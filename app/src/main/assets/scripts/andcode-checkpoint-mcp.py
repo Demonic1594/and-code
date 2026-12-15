@@ -247,6 +247,12 @@ class History:
             if os.path.exists(source):
                 with open(source, "rb") as src, open(index, "wb") as dst:
                     dst.write(src.read())
+                    written = os.fstat(src.fileno())
+                # The copy keeps the index's own time. Git trusts an entry whose size, times and inode
+                # match the file, and comparing in whole seconds, it re-reads only those changed in the
+                # second the index was written in (its racy-git check). A copy dated now would turn that
+                # check off, so a same-size rewrite in that second went unseen by checkpoint_diff.
+                os.utime(index, ns=(written.st_atime_ns, written.st_mtime_ns))
             return self.stage_all(env={"GIT_INDEX_FILE": index})
 
     def ignored_in_way(self, target: str, paths: list) -> str:
