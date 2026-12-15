@@ -189,6 +189,8 @@ class LocalRuntimeTarget(
 
     override suspend fun listProviders(): ProviderCatalog = backend.listProviders()
 
+    override suspend fun providerDirectory(): ProviderCatalog? = backend.providerDirectory()
+
     override suspend fun listAgents(): List<OpenCodeAgent> = backend.listAgents()
 
     override suspend fun providerAuthMethods(): Map<String, List<ProviderAuthMethod>> = backend.providerAuthMethods()

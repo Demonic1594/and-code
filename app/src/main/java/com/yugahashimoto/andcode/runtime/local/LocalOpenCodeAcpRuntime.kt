@@ -144,6 +144,26 @@ class LocalOpenCodeAcpRuntime(
 
     @Volatile private var latestConfigOptions: List<AcpConfigOption> = emptyList()
 
+    /**
+     * The last model catalog the CLI returned. A new chat has no ACP session yet, so there are no
+     * `configOptions` to fall back on; keeping the last good listing lets the picker still show
+     * models when a later CLI call fails or times out.
+     */
+    @Volatile private var lastCliModels: Map<String, Map<String, OpenCodeModel>> = emptyMap()
+
+    /**
+     * The last full catalogue `opencode serve` returned, models kept only for connected providers.
+     * Lets the provider settings screen keep its list when a later fetch cannot start the server.
+     */
+    @Volatile private var lastProviderDirectory: ProviderCatalog? = null
+
+    /**
+     * Auth methods read in the same server start as [lastProviderDirectory], with when they were
+     * read, so the settings screen's follow-up [providerAuthMethods] call need not start a second
+     * `opencode serve` seconds after the first.
+     */
+    @Volatile private var directoryAuthMethods: Pair<Long, Map<String, List<ProviderAuthMethod>>>? = null
+
     @Volatile private var latestCommands: List<AcpAvailableCommand> = emptyList()
 
     @Volatile private var activeProcess: ActiveAcpProcess? = null
@@ -1017,13 +1037,23 @@ class LocalOpenCodeAcpRuntime(
             val customDefs = customProviders?.definitions().orEmpty()
 
             // Prefer official CLI `opencode models --verbose` for rich model metadata (context limits,
-            // names, providers). Fall back to ACP configOptions if the CLI command is unavailable.
-            val cliResult = runCatching { commandRunner("/usr/local/bin/opencode models --verbose", 30L, null) }.getOrNull()
-            val fromCli =
+            // names, providers). Fall back to the last good CLI listing, then to ACP configOptions.
+            // A brand-new chat has no ACP session yet, so the CLI is the only source there.
+            val cliResult =
+                runCatching { commandRunner("/usr/local/bin/opencode models --verbose", MODELS_CLI_TIMEOUT_SECONDS, null) }
+                    .getOrNull()
+            val parsedCli =
                 if (cliResult != null && cliResult.exitCode == 0) {
                     parseModelsVerboseOutput(cliResult.output)
                 } else {
                     emptyMap()
+                }
+            val fromCli =
+                if (parsedCli.isNotEmpty()) {
+                    lastCliModels = parsedCli
+                    parsedCli
+                } else {
+                    lastCliModels
                 }
 
             val fromAcp = parseModelsFromConfigOptions(latestConfigOptions)
@@ -1077,6 +1107,34 @@ class LocalOpenCodeAcpRuntime(
             ProviderCatalog(all = allProviders, default = defaults, connected = connected)
         }
 
+    /**
+     * Every provider OpenCode knows, connected or not, for the provider settings screen.
+     *
+     * [listProviders] reads `opencode models` and the ACP session's config options, and both name
+     * only providers that are already connected: right for the model picker, but it leaves the
+     * settings screen nothing to connect. Only `opencode serve`'s `/provider` returns the whole
+     * catalogue (models.dev plus config), so this asks the ephemeral HTTP bridge, as
+     * [providerAuthMethods] does, and lays [listProviders] over it so custom providers and the
+     * credentials the app keeps still count. When the server cannot start, the last catalogue it
+     * returned is used, and with none yet, [listProviders] alone.
+     */
+    suspend fun providerDirectory(): ProviderCatalog =
+        withContext(Dispatchers.IO) {
+            val fetched =
+                runCatching {
+                    ephemeralHttp.withClient { api ->
+                        val catalog = api.providers()
+                        val methods = runCatching { api.providerAuthMethods() }.getOrNull()
+                        catalog to methods
+                    }
+                }.getOrNull()
+            fetched?.second?.takeIf { it.isNotEmpty() }?.let { methods -> directoryAuthMethods = nowMillis() to methods }
+            fetched?.first?.takeIf { it.all.isNotEmpty() }?.let { catalog -> lastProviderDirectory = trimDirectory(catalog) }
+            val local = runCatching { listProviders() }.getOrDefault(ProviderCatalog())
+            val directory = lastProviderDirectory ?: return@withContext local
+            mergeProviderDirectory(directory, local)
+        }
+
     suspend fun listAgents(): List<OpenCodeAgent> =
         withContext(Dispatchers.IO) {
             val fromAcp =
@@ -1108,6 +1166,9 @@ class LocalOpenCodeAcpRuntime(
      */
     suspend fun providerAuthMethods(): Map<String, List<ProviderAuthMethod>> =
         withContext(Dispatchers.IO) {
+            directoryAuthMethods
+                ?.takeIf { (readAt, _) -> nowMillis() - readAt in 0L..DIRECTORY_AUTH_METHODS_FRESH_MS }
+                ?.let { (_, methods) -> return@withContext methods }
             val fromHttp =
                 runCatching { ephemeralHttp.withClient { it.providerAuthMethods() } }
                     .getOrNull()
@@ -1724,6 +1785,62 @@ class LocalOpenCodeAcpRuntime(
         private const val KEY_TYPE = "type"
         private const val KEY_TEXT = "text"
         private const val KEY_MODEL = "model"
+        private const val MODELS_CLI_TIMEOUT_SECONDS = 45L
+
+        /** How long auth methods read alongside the provider directory are reused. */
+        private const val DIRECTORY_AUTH_METHODS_FRESH_MS = 60_000L
+
+        /**
+         * Drops the models of providers that are not connected. `/provider` runs to about 4 MB,
+         * nearly all of it models of providers nobody here can use yet; the settings screen only
+         * needs their names, as [com.yugahashimoto.andcode.data.repository.ProviderCatalogCache]
+         * also assumes.
+         */
+        internal fun trimDirectory(catalog: ProviderCatalog): ProviderCatalog {
+            val connected = catalog.connected.toSet()
+            return catalog.copy(
+                all = catalog.all.map { provider -> if (provider.id in connected) provider else provider.copy(models = emptyMap()) },
+            )
+        }
+
+        /**
+         * [directory] with [local] laid over it. A provider [local] lists keeps its own models (what
+         * the chat can actually use) under the directory's name for it; every other provider comes
+         * from [directory]. Connected is either side's word, since the server sees providers set by
+         * environment and the app sees credentials it stored itself.
+         */
+        internal fun mergeProviderDirectory(
+            directory: ProviderCatalog,
+            local: ProviderCatalog,
+        ): ProviderCatalog {
+            val byId = linkedMapOf<String, OpenCodeProvider>()
+            directory.all.forEach { provider -> byId[provider.id] = provider }
+            local.all.forEach { provider ->
+                val known = byId[provider.id]
+                byId[provider.id] =
+                    if (known == null) {
+                        provider
+                    } else {
+                        provider.copy(
+                            name = known.name.takeIf(String::isNotBlank) ?: provider.name,
+                            models = provider.models.ifEmpty { known.models },
+                        )
+                    }
+            }
+            return ProviderCatalog(
+                all = byId.values.toList(),
+                default = local.default.ifEmpty { directory.default },
+                connected = (local.connected + directory.connected).distinct(),
+            )
+        }
+
+        /**
+         * Output cap for the OpenCode CLI calls this runtime makes. `opencode models --verbose`
+         * prints a JSON block per model, so a few connected providers easily run to hundreds of KB;
+         * the command runner's default 4,000-character tail kept only the last model or two (and a
+         * cut-off JSON block), which left a new chat's model picker empty.
+         */
+        const val CLI_OUTPUT_LIMIT_CHARS = 4_000_000
         private const val KEY_MCP = "mcp"
         private const val KEY_MIME_TYPE = "mimeType"
         private const val ROLE_ASSISTANT = "assistant"

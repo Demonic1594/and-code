@@ -7,6 +7,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeAgent
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeHealth
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
+import com.yugahashimoto.andcode.core.api.OpenCodeProvider
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.core.api.ProviderAuthMethod
@@ -29,6 +30,7 @@ import com.yugahashimoto.andcode.runtime.WorkspaceRef
 import com.yugahashimoto.andcode.runtime.local.CustomProviderDefinition
 import com.yugahashimoto.andcode.runtime.local.CustomProviderStore
 import com.yugahashimoto.andcode.runtime.local.LocalProviderCredentialStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -84,6 +86,55 @@ class SettingsViewModelCustomProviderTest {
             advanceUntilIdle()
 
             assertNotNull(f.viewModel.state.value.customProviderDialog)
+        }
+
+    @Test
+    fun `provider settings list every provider in the runtime's directory, not only the connected ones`() =
+        runTest(dispatcher) {
+            // On-device OpenCode's chat catalogue holds only connected providers; the screen has to
+            // offer the rest to connect, also while OpenCode is the selected runtime.
+            val target = FakeProviderTarget.localV2()
+            target.providers =
+                ProviderCatalog(all = listOf(OpenCodeProvider(id = OPENCODE_ID, name = "OpenCode Zen")), connected = listOf(OPENCODE_ID))
+            target.directory =
+                ProviderCatalog(
+                    all =
+                        listOf(
+                            OpenCodeProvider(id = OPENCODE_ID, name = "OpenCode Zen"),
+                            OpenCodeProvider(id = PROVIDER_ID, name = PROVIDER_NAME),
+                        ),
+                    connected = listOf(OPENCODE_ID),
+                )
+            val f = fixture(target = target)
+            f.viewModel.refreshProviderAuth()
+            advanceUntilIdle()
+
+            val state = f.viewModel.state.value
+            assertEquals(setOf(OPENCODE_ID, PROVIDER_ID), state.availableProviders.map { it.id }.toSet())
+            assertEquals(setOf(OPENCODE_ID), state.connectedProviderIds)
+        }
+
+    @Test
+    fun `setup's polling refresh waits for the provider fetch in flight instead of starting another`() =
+        runTest(dispatcher) {
+            val target = FakeProviderTarget.localV2()
+            val f = fixture(target = target)
+            advanceUntilIdle()
+            val callsBefore = target.directoryCalls
+            val gate = CompletableDeferred<Unit>()
+            target.directoryGate = gate
+
+            f.viewModel.refreshProviderAuthIfIdle()
+            advanceUntilIdle()
+            f.viewModel.refreshProviderAuthIfIdle()
+            advanceUntilIdle()
+            assertEquals(callsBefore + 1, target.directoryCalls)
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+            f.viewModel.refreshProviderAuthIfIdle()
+            advanceUntilIdle()
+            assertEquals(callsBefore + 2, target.directoryCalls)
         }
 
     @Test
@@ -451,6 +502,18 @@ class SettingsViewModelCustomProviderTest {
         var providers = ProviderCatalog()
 
         override suspend fun listProviders(): ProviderCatalog = providers
+
+        var directory: ProviderCatalog? = null
+        var directoryCalls = 0
+
+        /** When set, a directory fetch waits for it, as a real one waits for `opencode serve`. */
+        var directoryGate: CompletableDeferred<Unit>? = null
+
+        override suspend fun providerDirectory(): ProviderCatalog? {
+            directoryCalls++
+            directoryGate?.await()
+            return directory
+        }
 
         override suspend fun listAgents(): List<OpenCodeAgent> = emptyList()
 
