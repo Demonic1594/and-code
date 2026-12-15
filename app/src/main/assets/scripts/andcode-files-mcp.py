@@ -591,6 +591,46 @@ REGEX_SYMBOLS["typescript"] = REGEX_SYMBOLS["javascript"] + [
     (re.compile(r"^\s*(?:export\s+)?(?:declare\s+)?(?:const\s+)?enum\s+" + _IDENT), "enum"),
 ]
 JAVA_NOT_METHODS = {"if", "for", "while", "switch", "return", "new", "catch", "synchronized", "throw"}
+# A word each language's patterns above need on a line before any of them can match it, tried first:
+# most lines define nothing, and one search for these words costs a fraction of trying every pattern on
+# them (seconds over the thousands of files that mention a common name). Keep these in step with the
+# patterns: a language missing here has every pattern tried on every line.
+_SYMBOL_WORDS = {
+    "kotlin": ("class", "interface", "object", "fun", "typealias"),
+    "java": (
+        "class", "interface", "enum", "record",
+        "public", "private", "protected", "static", "final", "abstract", "synchronized", "native", "default",
+    ),
+    "javascript": ("function", "class", "const", "let", "var"),
+    "typescript": ("function", "class", "const", "let", "var", "interface", "type", "enum"),
+    "go": ("func", "type"),
+    "rust": ("fn", "struct", "enum", "trait", "union", "mod", "type", "impl"),
+    "swift": ("class", "struct", "enum", "protocol", "extension", "actor", "func"),
+    "ruby": ("class", "module", "def"),
+    "php": ("class", "interface", "trait", "enum", "function"),
+}
+_SYMBOL_GATES = {language: re.compile(r"\b(?:" + "|".join(words) + r")\b").search for language, words in _SYMBOL_WORDS.items()}
+
+
+def _may_define(text, language, name):
+    """
+    False when no line of [text] can hold a definition of [name]: one needs the name after one of the
+    words above on its line. True for a language with no such words.
+    """
+    gate = _SYMBOL_GATES.get(language)
+    if gate is None or not name:
+        return True
+    # str.find, not a regular expression: one with a look-behind first scans the text slowly.
+    at = text.find(name)
+    while at >= 0:
+        end = at + len(name)
+        before = text[at - 1] if at else " "
+        after = text[end] if end < len(text) else " "
+        if not (before.isalnum() or before in "_$") and not (after.isalnum() or after in "_$"):
+            if gate(text, text.rfind("\n", 0, at) + 1, at):
+                return True
+        at = text.find(name, end)
+    return False
 
 
 def _regex_symbols(text, language):
@@ -598,9 +638,12 @@ def _regex_symbols(text, language):
     patterns = REGEX_SYMBOLS.get(language)
     if not patterns:
         return []
+    gate = _SYMBOL_GATES.get(language)
     found = []
     stack = []  # (indent, name) of the enclosing definitions
     for number, line in enumerate(text.splitlines(), start=1):
+        if gate is not None and not gate(line):
+            continue
         for pattern, kind in patterns:
             match = pattern.match(line)
             if not match or match.group(1) in JAVA_NOT_METHODS:
@@ -640,6 +683,14 @@ def symbols_for(files):
     for key, symbols in (_ctags_symbols(for_ctags) or {}).items():
         result[key] = _relative_scopes(symbols)
     return {key: sorted(symbols, key=lambda s: s["line"]) for key, symbols in result.items()}
+
+
+def _may_define_file(path, name):
+    language = SOURCE_EXTENSIONS.get(path.suffix.lower())
+    if language not in _SYMBOL_GATES:
+        return True
+    text = _read_text(path)
+    return text is None or _may_define(text, language, name)
 
 
 def _relative_scopes(symbols):
@@ -812,6 +863,10 @@ def tool_find_symbol(args):
     folder = root if root.is_dir() else root.parent
     # Only parse files that mention the name at all: on a large project this is most of the speed-up.
     candidates = files_mentioning(root, [member], exact)[member]
+    if exact:
+        # Most files that mention a common name only use it; a file is parsed only if one of its lines
+        # could define it (seconds saved on a large project, where thousands of files mention the name).
+        candidates = [path for path in candidates if _may_define_file(path, member)]
     cache = {}
     hits = []
     for key, symbols in symbols_for(candidates).items():
