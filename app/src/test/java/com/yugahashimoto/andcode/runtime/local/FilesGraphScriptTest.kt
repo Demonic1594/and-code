@@ -296,7 +296,7 @@ class FilesGraphScriptTest {
         }
         listOf(listed.first { it.endsWith(LAYOUT) }, LAYOUT, "${graphs.link}/$LAYOUT").forEach { form ->
             assertTrue(form, text(graphs.callPath(form)).startsWith("No call path from sketch to draw"))
-            assertTrue(form, text(graphs.callPath(form, from = "arrange")).contains("arrange calls draw at ${graphs.root}/$LAYOUT:5"))
+            assertTrue(form, text(graphs.callPath(form, from = ARRANGE)).contains("arrange calls draw at ${graphs.root}/$LAYOUT:5"))
         }
     }
 
@@ -319,11 +319,11 @@ class FilesGraphScriptTest {
         val inSub = "${graphs.root}/sub/utils.py"
 
         // The list prints the one in the subfolder in full, since utils.py would also name the top one.
-        val listing = text(graphs.callPath(null, to = "helper", from = "inner", cwd = sub))
+        val listing = text(graphs.callPath(null, to = HELPER, from = INNER, cwd = sub))
         assertTrue(listing, listing.contains("  $inSub:1 function helper"))
-        assertTrue(text(graphs.callPath(inSub, to = "helper", from = "inner", cwd = sub)).startsWith("inner reaches helper in 1 call(s)"))
+        assertTrue(text(graphs.callPath(inSub, to = HELPER, from = INNER, cwd = sub)).startsWith("inner reaches helper in 1 call(s)"))
 
-        val both = graphs.callPath("utils.py", to = "helper", from = "inner", cwd = sub)
+        val both = graphs.callPath("utils.py", to = HELPER, from = INNER, cwd = sub)
         assertTrue(both.getBoolean("isError"))
         assertTrue(text(both), text(both).startsWith("utils.py names two files that both fit"))
         assertTrue(text(both), text(both).contains(inSub))
@@ -332,24 +332,24 @@ class FilesGraphScriptTest {
     @Test
     fun `within one file a line picks the definition, and from_file and from_line pick the calling end`() {
         val graphs = SameNames()
-        val sameFile = graphs.callPath(PAINT, to = "paint", from = "fill")
+        val sameFile = graphs.callPath(PAINT, to = PAINT_FN, from = "fill")
         assertTrue(sameFile.getBoolean("isError"))
         assertTrue(text(sameFile), text(sameFile).contains("'paint' has 2 definitions; pass to_line or a qualified name"))
-        val byLine = text(graphs.callPath(PAINT, to = "paint", from = "fill", extra = mapOf("to_line" to 5)))
+        val byLine = text(graphs.callPath(PAINT, to = PAINT_FN, from = "fill", extra = mapOf("to_line" to 5)))
         assertTrue(byLine, byLine.startsWith("fill reaches paint in 1 call(s), confidence exact:"))
 
-        val fromAmbiguous = text(graphs.callPath(PLOT, from = "draw"))
+        val fromAmbiguous = text(graphs.callPath(PLOT, from = DRAW))
         assertTrue(fromAmbiguous, fromAmbiguous.contains("'draw' has 2 definitions; pass from_file (and from_line) or a qualified name"))
-        val fromEnd = text(graphs.callPath(PLOT, from = "draw", extra = mapOf("from_file" to LAYOUT)))
+        val fromEnd = text(graphs.callPath(PLOT, from = DRAW, extra = mapOf("from_file" to LAYOUT)))
         assertTrue(fromEnd, fromEnd.startsWith("No call path from draw to draw"))
-        val fromLine = text(graphs.callPath(null, to = "paint", from = "paint", extra = mapOf("from_line" to 6, "to_line" to 2)))
+        val fromLine = text(graphs.callPath(null, to = PAINT_FN, from = PAINT_FN, extra = mapOf("from_line" to 6, "to_line" to 2)))
         assertTrue(fromLine, fromLine.startsWith("No call path from paint to Brush.paint"))
     }
 
     @Test
     fun `a file without the definition, or one that does not exist, is named as given`() {
         val graphs = SameNames()
-        val missing = graphs.callPath(LAYOUT, to = "sketch", from = "arrange")
+        val missing = graphs.callPath(LAYOUT, to = SKETCH, from = ARRANGE)
         assertTrue(missing.getBoolean("isError"))
         assertTrue(text(missing), text(missing).contains("No definition of 'sketch' found in $LAYOUT."))
         val nowhere = graphs.callPath("pkg/nope.py")
@@ -361,10 +361,10 @@ class FilesGraphScriptTest {
     fun `impact and callees read file the same way`() {
         val graphs = SameNames()
         val args = JSONObject().put("path", graphs.root).put("file", PLOT)
-        val impact = tool("files_impact", JSONObject(args.toString()).put("symbol", "draw").toString(), cwd = graphs.session)
+        val impact = tool("files_impact", JSONObject(args.toString()).put("symbol", DRAW).toString(), cwd = graphs.session)
         assertTrue(impact, impact.contains("5 exact: sketch — return draw(g)"))
-        assertFalse(impact, impact.contains("arrange"))
-        val callees = tool("files_callees", JSONObject(args.toString()).put("symbol", "sketch").toString(), cwd = graphs.session)
+        assertFalse(impact, impact.contains(ARRANGE))
+        val callees = tool("files_callees", JSONObject(args.toString()).put("symbol", SKETCH).toString(), cwd = graphs.session)
         assertTrue(callees, callees.contains("${graphs.root}/$PLOT:1 function draw"))
     }
 
@@ -524,8 +524,8 @@ class FilesGraphScriptTest {
         /** files_call_path from [from] to [to], with [toFile] as to_file when given. */
         fun callPath(
             toFile: String?,
-            to: String = "draw",
-            from: String = "sketch",
+            to: String = DRAW,
+            from: String = SKETCH,
             cwd: File = session,
             extra: Map<String, Any> = emptyMap(),
         ): JSONObject {
@@ -624,6 +624,12 @@ class FilesGraphScriptTest {
         const val PLOT = "pkg/plot/draw.py"
         const val LAYOUT = "pkg/layout/draw.py"
         const val PAINT = "pkg/paint.py"
+        const val ARRANGE = "arrange"
+        const val DRAW = "draw"
+        const val SKETCH = "sketch"
+        const val HELPER = "helper"
+        const val INNER = "inner"
+        const val PAINT_FN = "paint"
 
         val script: File =
             listOf("src/main/assets/scripts/andcode-files-mcp.py", "app/src/main/assets/scripts/andcode-files-mcp.py")
