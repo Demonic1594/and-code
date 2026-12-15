@@ -390,24 +390,21 @@ def _indent_of(line):
     return line[: len(line) - len(line.lstrip())]
 
 
-def _reindent(new, old, matched):
+def _shift_indents(text, pairs):
     """
-    [new] re-indented to fit [matched], the file's text that loosely matched [old]: each indentation
-    [old] used maps to the one the file has on the same line, and any other indentation is shifted
-    as much as the first line was.
+    [text] with each indentation the first of [pairs] holds mapped to the second (the first pair to
+    hold it wins), and any other indentation shifted as much as the first pair's was.
     """
-    old_lines = [line for line in old.splitlines() if line.strip()]
-    have_lines = [line for line in matched.splitlines() if line.strip()]
-    if not old_lines or not have_lines:
-        return new
+    if not pairs:
+        return text
     mapping = {}
-    for want, have in zip(old_lines, have_lines):
-        mapping.setdefault(_indent_of(want), _indent_of(have))
-    first_old, first_have = _indent_of(old_lines[0]), _indent_of(have_lines[0])
+    for want, have in pairs:
+        mapping.setdefault(want, have)
+    first_old, first_have = pairs[0]
     if all(k == v for k, v in mapping.items()):
-        return new
+        return text
     out = []
-    for line in new.splitlines(keepends=True):
+    for line in text.splitlines(keepends=True):
         if not line.strip():
             out.append(line)
             continue
@@ -419,6 +416,38 @@ def _reindent(new, old, matched):
         else:
             out.append(first_have + line.lstrip(" \t"))
     return "".join(out)
+
+
+def _reindent(new, old, matched, before=""):
+    """
+    [new] re-indented to fit [matched], the file's text that matched [old]: each indentation [old]
+    used maps to the one the file has on the same line, and any other indentation is shifted as much
+    as the first line was.
+
+    [before] is the file's text in front of [matched] on its line. When it is not empty, the match
+    starts partway through a line, and the whitespace at the start of [old] is not that line's
+    indentation. Then [new]'s first line, which goes on after [before], only drops the leading
+    whitespace that [matched] left out, and [old]'s later lines say how to indent [new]'s later lines.
+    When [old] is one line, starts with whitespace and has only whitespace in front of it, its
+    whitespace stands for the line's indentation and maps to the whole of it.
+    """
+    old_lines = [line for line in old.splitlines() if line.strip()]
+    have_lines = [line for line in matched.splitlines() if line.strip()]
+    if not old_lines or not have_lines:
+        return new
+    pairs = [(_indent_of(want), _indent_of(have)) for want, have in zip(old_lines, have_lines)]
+    if not before or not matched.split("\n", 1)[0].strip():
+        return _shift_indents(new, pairs)
+    first_old, first_have = pairs[0]
+    head, newline, rest = new.partition("\n")
+    if first_old != first_have and head.strip():
+        indent = _indent_of(head)
+        head = first_have + (head[len(first_old) :] if indent.startswith(first_old) else head.lstrip(" \t"))
+    if len(pairs) > 1:
+        rest = _shift_indents(rest, pairs[1:])
+    elif first_old and not before.strip():
+        rest = _shift_indents(rest, [(first_old, before + first_have)])
+    return head + newline + rest
 
 
 def _line_no(text, pos):
@@ -475,13 +504,20 @@ def apply_edit(change, old, new, replace_all):
                 kept.append((start, end))
         out = []
         last = 0
+        shifted = False
         for start, end in kept:
             matched = text[start:end]
+            # The file's text in front of the match on its line: not empty when the match starts partway through it.
+            before = text[text.rfind("\n", 0, start) + 1 : start]
             replacement = new
             if name != "exact":
                 if old.endswith("\n") and replacement.endswith("\n") and not matched.endswith("\n"):
                     replacement = replacement[:-2] if replacement.endswith("\r\n") else replacement[:-1]
-                replacement = _reindent(replacement, old, matched)
+                replacement = _reindent(replacement, old, matched, before)
+            elif before:
+                # An exact match after part of a line's indentation: old_text took the rest of it for the whole.
+                replacement = _reindent(replacement, old, matched, before)
+                shifted = shifted or replacement != new
             # The lines of the replacement end as the line it replaces ends in the file: one written with
             # plain newlines in a CRLF file leaves no LF lines inside it.
             replacement = _as_file_ends(replacement, text, start)
@@ -493,6 +529,10 @@ def apply_edit(change, old, new, replace_all):
         first_line = _line_no(text, kept[0][0])
         if name != "exact":
             change.notes.append(f"old_text matched by {name} at line {first_line}; check the diff")
+        elif shifted:
+            change.notes.append(
+                f"new_text re-indented to fit line {first_line}, where old_text starts after part of the indentation; check the diff"
+            )
         return name, len(kept), first_line
     raise S.ToolError(f"{where}: old_text not found, even ignoring whitespace and indentation.{_closest(text, old)}")
 
@@ -1274,7 +1314,8 @@ def _tools():
             "description": (
                 "Use instead of several edit calls: many old_text -> new_text edits across files in one call, all written or none. "
                 "Edits to one file apply in order. old_text that misses by whitespace or indentation still matches (new_text is "
-                "re-indented; the reply says so). Empty old_text creates a file. Returns the diff."
+                "re-indented; the reply says so). new_text's later lines keep the file's indentation, also when old_text starts "
+                "partway through a line. Empty old_text creates a file. Returns the diff."
             ),
             "inputSchema": {
                 "type": "object",

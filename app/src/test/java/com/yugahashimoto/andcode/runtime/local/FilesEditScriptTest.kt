@@ -213,7 +213,15 @@ class FilesEditScriptTest : FilesScriptProject() {
         )
         assertTrue(tabs, tabs.contains("old_text matched by trimmed text at line 2"))
         assertEquals(
-            listOf("def f(G):", "\tfor u, v in G.edges():\t# each edge", "\t\tif u == v:", "\t\t\tcontinue", "\t\tseen.add(u)", "\tcount += 1", ""),
+            listOf(
+                "def f(G):",
+                "\tfor u, v in G.edges():\t# each edge",
+                "\t\tif u == v:",
+                "\t\t\tcontinue",
+                "\t\tseen.add(u)",
+                "\tcount += 1",
+                "",
+            ),
             read("tabs.py").lines(),
         )
     }
