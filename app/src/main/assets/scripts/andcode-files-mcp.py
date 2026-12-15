@@ -1057,6 +1057,7 @@ def _tgrep_status(index):
 
 
 def _load_libc():
+    """The C library, for prctl; None where ctypes cannot load it."""
     try:
         import ctypes
 
@@ -2673,6 +2674,7 @@ _ALIASES = {"files_outline": "files_project_map", "files_change_impact": "files_
 
 
 def _worker_count():
+    """How many threads run tool calls: ANDCODE_FILES_WORKERS, kept between 1 and MAX_WORKERS."""
     try:
         return max(1, min(MAX_WORKERS, int(os.environ.get(WORKERS_ENV, DEFAULT_WORKERS))))
     except ValueError:
@@ -2721,6 +2723,7 @@ class _Calls:
         self.cancelled = set()
 
     def submit(self, msg):
+        """Queues a tools/call request, starting a thread when more calls wait than threads are idle."""
         name = (msg.get("params") or {}).get("name")
         with self.cond:
             self.queue.append((_id_key(msg.get("id")), msg, name in self.shared))
@@ -2744,11 +2747,13 @@ class _Calls:
                 self.cancelled.add(key)
 
     def _startable(self):
+        """Whether the call at the head of the queue may start now. Called with the condition held."""
         if not self.queue or self.writing:
             return False
         return self.queue[0][2] or self.readers == 0
 
     def _work(self):
+        """One worker thread: takes calls in order as the gate lets them start, runs and answers each."""
         while True:
             with self.cond:
                 self.idle += 1

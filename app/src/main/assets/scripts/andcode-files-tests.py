@@ -761,6 +761,7 @@ def _prune(base):
 
 
 def _load_libc():
+    """The C library, for prctl; None where ctypes cannot load it."""
     try:
         import ctypes
 
