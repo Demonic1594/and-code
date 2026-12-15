@@ -86,7 +86,8 @@ class RunMcpScriptTest {
                 os.environ['PATH'] = bin_dir + os.pathsep + os.environ.get('PATH', '')
                 m.TOOLCHAIN = (('good', '--version'), ('bad', '--version'), ('missing', '--version'))
                 plain = m.tool_environment({})
-                print(sorted(k for k in ('arch', 'cpus', 'memoryMb', 'underProot', 'disk', 'suggestedJobs') if k in plain), 'toolchain' in plain)
+                keys = ('arch', 'cpus', 'memoryMb', 'underProot', 'disk', 'suggestedJobs')
+                print(sorted(k for k in keys if k in plain), 'toolchain' in plain)
                 print(plain['suggestedJobs'] >= 1, plain['underProot'])
                 full = m.tool_environment({'tools': True})
                 print(full['toolchain'])
@@ -600,7 +601,8 @@ class RunMcpScriptTest {
                     return m.handle(name, args)
                 as_chat('chat-a', 'run_shell', {'command': 'cd / && export SECRET=a'})
                 job = json.loads(as_chat('chat-a', 'run_shell', {'command': 'sleep 5', 'timeout_s': 1})[0].split('\n')[0])['job']
-                seen = as_chat('chat-b', 'run_shell', {'command': 'echo ${'$'}{SECRET:-none} ${'$'}PWD'})[0].split('--- output ---')[1].split()
+                answer = as_chat('chat-b', 'run_shell', {'command': 'echo ${'$'}{SECRET:-none} ${'$'}PWD'})[0]
+                seen = answer.split('--- output ---')[1].split()
                 print(seen[0], seen[1] != '/')
                 print(as_chat('chat-b', 'run_shell_job', {})[0])
                 print(as_chat('chat-b', 'run_shell_job', {'job': job, 'cancel': True})[1])
@@ -610,6 +612,42 @@ class RunMcpScriptTest {
                 """,
             )
         assertEquals("none True\nNo background commands in this session.\nTrue\n['a', '/']", result)
+    }
+
+    @Test
+    fun `past four live shells the one used longest ago ends, and its chat comes back where it was`() {
+        val result =
+            run(
+                SHELL_SETUP,
+                """
+                def as_chat(chat, name, args):
+                    m.andcode_bridge.note_call({'_meta': {'ai.opencode/sessionID': chat}})
+                    return m.handle(name, args)
+                for i in range(6):
+                    as_chat('chat-%d' % i, 'run_shell', {'command': 'cd / && export MARK=%d' % i})
+                print(sum(1 for shell in m.all_shells() if shell.alive()))
+                again = as_chat('chat-0', 'run_shell', {'command': 'echo ${'$'}MARK ${'$'}PWD'})[0]
+                print(again.split('--- output ---')[1].split(), 'Started a new shell' in again)
+                for shell in m.all_shells():
+                    shell.close()
+                """,
+            )
+        assertEquals("4\n['0', '/'] True", result)
+    }
+
+    @Test
+    fun `run_environment knows the app's PRoot by its file name, which the kernel's short name cuts`() {
+        val result =
+            run(
+                "def bridge(op, args): raise AssertionError(op)",
+                """
+                for name in ('libopencode_android_proot.so', 'proot', 'gdb', None):
+                    m._tracer = lambda name=name: name
+                    r = m.tool_environment({})
+                    print(r['underProot'], r.get('tracedBy'))
+                """,
+            )
+        assertEquals("True None\nTrue None\nFalse gdb\nFalse None", result)
     }
 
     @Test
@@ -633,7 +671,8 @@ class RunMcpScriptTest {
                     requests.write(json.dumps(message) + '\n')
                     requests.flush()
                 def call(i, chat, name, args):
-                    send({'jsonrpc': '2.0', 'id': i, 'method': 'tools/call', 'params': {'name': name, 'arguments': args, '_meta': {'ai.opencode/sessionID': chat}}})
+                    params = {'name': name, 'arguments': args, '_meta': {'ai.opencode/sessionID': chat}}
+                    send({'jsonrpc': '2.0', 'id': i, 'method': 'tools/call', 'params': params})
                 call(2, 'chat-a', 'run_shell', {'command': 'sleep 2'})
                 call(3, 'chat-b', 'run_shell', {'command': 'echo quick'})
                 call(4, 'chat-a', 'run_shell', {'command': 'sleep 60', 'timeout_s': 100})

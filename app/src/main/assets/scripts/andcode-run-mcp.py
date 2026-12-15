@@ -733,6 +733,7 @@ class Shell:
         # One command at a time per shell; another chat's shell runs at the same time.
         self.lock = threading.Lock()
         self.cancelled = False
+        self.used = time.monotonic()
 
     def _spawn(self):
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -817,7 +818,8 @@ class Shell:
                 logs.append((path.stat().st_mtime, path))
             except OSError:
                 continue
-        running = {job.log for job in self.jobs.values() if job.running()}
+        # Every chat's shell writes to this folder, so a log is kept while any of them still runs its job.
+        running = {job.log for shell in all_shells() for job in list(shell.jobs.values()) if job.running()}
         for _, old in sorted(logs)[:-KEEP_SHELL_LOGS]:
             if old not in running:
                 old.unlink(missing_ok=True)
@@ -929,16 +931,38 @@ _CALL = threading.local()
 _RUNNING = {}
 
 
+# Bash processes kept running for chats at once. Each is a real process under PRoot, and Android 12 and
+# later stop child processes of all apps past 32 together, so a server that serves many chats ends the
+# shells used longest ago. Their folder and exported variables are saved, so the chat's next command
+# starts a new shell where the last one was; background jobs are processes of their own and go on.
+MAX_LIVE_SHELLS = 4
+
+
 def chat_shell():
     """The shell of the chat the current call comes from."""
     chat = andcode_bridge.current_chat()
     if not chat or chat == andcode_bridge._clean_chat(os.environ.get(andcode_bridge.SESSION_ENV)):
-        return SHELL
-    with _SHELLS_LOCK:
-        shell = _SHELLS.get(chat)
-        if shell is None:
-            shell = _SHELLS[chat] = Shell(SHELL.dir, SHELL.state)
-        return shell
+        shell = SHELL
+    else:
+        with _SHELLS_LOCK:
+            shell = _SHELLS.get(chat)
+            if shell is None:
+                shell = _SHELLS[chat] = Shell(SHELL.dir, SHELL.state)
+    shell.used = time.monotonic()
+    _end_idle_shells(shell)
+    return shell
+
+
+def _end_idle_shells(keep):
+    """Stops the bash of the shells used longest ago, past MAX_LIVE_SHELLS, but never one running a command."""
+    live = [shell for shell in all_shells() if shell is not keep and shell.alive()]
+    live.sort(key=lambda shell: shell.used, reverse=True)
+    for shell in live[MAX_LIVE_SHELLS - 1 :]:
+        if shell.lock.acquire(blocking=False):
+            try:
+                shell.stop()
+            finally:
+                shell.lock.release()
 
 
 def all_shells():
@@ -960,6 +984,9 @@ def tool_shell(args):
     shell = chat_shell()
     request_id = getattr(_CALL, "id", None)
     with shell.lock:
+        if _was_cancelled(request_id):
+            # Cancelled while it waited for this chat's earlier command: it never runs.
+            raise ToolError("cancelled before it started")
         if request_id is not None:
             _RUNNING[request_id] = shell
         try:
@@ -983,9 +1010,10 @@ def tool_shell_job(args):
     job_id = str(args.get("job") or "").strip()
     shell = chat_shell()
     if not job_id:
-        if not shell.jobs:
+        jobs = list(shell.jobs.values())
+        if not jobs:
             return "No background commands in this session."
-        rows = [_dump(dict(job.summary(), command=job.command[:200])) for job in shell.jobs.values()]
+        rows = [_dump(dict(job.summary(), command=job.command[:200])) for job in jobs]
         return "\n".join(rows)
     job = shell.jobs.get(job_id)
     if job is None:
@@ -1064,11 +1092,24 @@ def _tracer():
         return None
     if pid == "0":
         return None
+    # The program's own file name: the kernel cuts comm to 15 characters, and the app starts PRoot as
+    # libopencode_android_proot.so, which comm shows as "libopencode_and".
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as handle:
+            argv0 = handle.read().split(b"\0", 1)[0].decode("utf-8", "replace")
+        if argv0:
+            return os.path.basename(argv0)
+    except OSError:
+        pass
     try:
         with open(f"/proc/{pid}/comm", encoding="utf-8", errors="replace") as handle:
             return handle.read().strip() or "unknown"
     except OSError:
         return "unknown"
+
+
+def _is_proot(tracer):
+    return bool(tracer) and "proot" in tracer.lower()
 
 
 def _free_mb(path):
@@ -1123,9 +1164,9 @@ def tool_environment(args):
         "kernel": os.uname().release,
         "cpus": cpus,
         "memoryMb": {"total": memory.get("MemTotal"), "available": available, "swapFree": memory.get("SwapFree")},
-        "underProot": tracer == "proot",
+        "underProot": _is_proot(tracer),
     }
-    if tracer and tracer != "proot":
+    if tracer and not _is_proot(tracer):
         result["tracedBy"] = tracer
     try:
         result["load1m"] = round(os.getloadavg()[0], 2)
@@ -1430,6 +1471,11 @@ def _answer_call(stdout, mid, params):
     finally:
         with _CALLS_LOCK:
             _CALLS.pop(threading.current_thread(), None)
+
+
+def _was_cancelled(request_id):
+    with _CALLS_LOCK:
+        return request_id is not None and request_id in _CANCELLED
 
 
 def cancel(request_id):
