@@ -236,6 +236,30 @@ def _resolve(path):
     return target
 
 
+def _resolve_in(path, root):
+    """
+    The real paths [path] may name, most likely first: against the project [root], then against the
+    current directory (where [_show] writes paths from, so a path copied from a reply is taken back).
+    An absolute path, or one through a symlink, ends up as the same real path. A ToolError naming
+    [path] as given when neither holds it.
+    """
+    given = os.path.expanduser(str(path))
+    found = []
+    for base in (Path(root), Path.cwd()):
+        target = Path(base, given).resolve()
+        if target.is_file() and target not in found:
+            found.append(target)
+    if not found:
+        raise ToolError(f"no such file: {path} (looked in the project {root} and in {Path.cwd()})")
+    return found
+
+
+def _two_files(path, paths):
+    """The error for a relative [path] that names a file in the project and another in the current directory."""
+    listed = " and ".join(str(p) for p in paths)
+    return ToolError(f"{path} names two files that both fit, {listed}; pass the absolute path of the one you mean")
+
+
 def _rel(path, base):
     try:
         return os.path.relpath(path, base)
@@ -409,7 +433,8 @@ def _ctags_symbols(files):
     ctags = _which("ctags", "universal-ctags")
     if ctags is None or not files:
         return None
-    cmd = [ctags, "--output-format=json", "--fields=+nKSe", "--extras=-F", "-f", "-", "-L", "-"]
+    # --options=NONE first: no option file is read, so a project's .ctags.d or ctags.d never applies.
+    cmd = [ctags, "--options=NONE", "--output-format=json", "--fields=+nKSe", "--extras=-F", "-f", "-", "-L", "-"]
     result = _run(cmd, stdin="\n".join(str(f) for f in files) + "\n")
     if result is None or result[0] != 0 or '"_type"' not in result[1]:
         return None
@@ -1306,21 +1331,30 @@ OFF_NOTE = "Language servers are off in AndCode's settings, so these are name ma
 MAX_LSP_FALLBACKS = 3
 
 
-def _fallback_positions(name, base, wanted, line, matches):
+def _fallback_positions(name, base, wanted, line, matches, given=None):
     """
     (path, line) to ask at when the symbol index holds no definition of [name].
 
     A references request is answered from any use of a name, so a text match will do: the one that
     reads like a definition if there is one, else the first. Without `file`, one per language family
-    among the matches, since each has its own server.
+    among the matches, since each has its own server. [wanted] holds the files `file` ([given]) may
+    name (see [_resolve_in]); when two of them fit, which one is meant is asked.
     """
     definition = re.compile(r"\b" + DEFINITION_WORDS + r"\s+(?:[\w.<>]+\.)?" + re.escape(name) + r"\b")
     if wanted:
         if line is not None:
-            return [(Path(wanted), line, False)]
-        here = [m for m in matches if str(Path(base, m[0]).resolve()) == wanted]
-        look = [m for m in here if definition.search(m[2])] or here
-        return [(Path(base, look[0][0]).resolve(), look[0][1], definition.search(look[0][2]) is not None)] if look else []
+            if len(wanted) > 1:
+                raise _two_files(given, wanted)
+            return [(Path(wanted[0]), line, False)]
+        found = []
+        for path in wanted:
+            here = [m for m in matches if str(Path(base, m[0]).resolve()) == path]
+            look = [m for m in here if definition.search(m[2])] or here
+            if look:
+                found.append((path, (Path(base, look[0][0]).resolve(), look[0][1], definition.search(look[0][2]) is not None)))
+        if len(found) > 1:
+            raise _two_files(given, [path for path, _ in found])
+        return [position for _, position in found]
     by_family = {}
     for path, number, text, _ in matches:
         spec = LSP.spec_for(path) if LSP is not None else None
@@ -1348,7 +1382,7 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
         return None, None
     if LSP is None or not LSP.enabled():
         return None, OFF_NOTE if LSP is not None else None
-    wanted = str(_resolve(args.get("file"))) if args.get("file") else None
+    wanted = [str(p) for p in _resolve_in(args.get("file"), base)] if args.get("file") else None
     line = args.get("line")
     if line is not None:
         try:
@@ -1357,10 +1391,10 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
             raise ToolError(f"line must be a number, not {line!r}") from None
     paths = {Path(base, m[0]).resolve() for m in matches}
     if wanted:
-        paths.add(Path(wanted))
+        paths.update(Path(p) for p in wanted)
     definitions = []
     for key, symbols in symbols_for(sorted(paths)).items():
-        if wanted and key != wanted:
+        if wanted and key not in wanted:
             continue
         for symbol in symbols:
             if symbol["name"] != simple:
@@ -1370,6 +1404,11 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
             if line is not None and not (symbol["line"] <= line <= (symbol["end"] or symbol["line"])):
                 continue
             definitions.append((key, symbol))
+    if wanted and len(wanted) > 1:
+        # A relative file can name one file under the project and another under the current directory.
+        holding = [p for p in wanted if any(d[0] == p for d in definitions)]
+        if len(holding) > 1:
+            raise _two_files(args.get("file"), holding)
     # (path, line, title, whether that line is the definition to mark)
     asks = []
     if definitions:
@@ -1387,7 +1426,7 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
             # The qualifier names one definition: with none in the index, a match of the bare name is
             # another symbol's, whoever answers for it.
             return None, f"Language server not used: no definition of {name!r} found here to ask about. These are text matches."
-        for key, number, is_definition in _fallback_positions(simple, base, wanted, line, matches):
+        for key, number, is_definition in _fallback_positions(simple, base, wanted, line, matches, args.get("file")):
             asks.append((key, number, f"{name} at {_show(key)}:{number}", is_definition))
         if not asks:
             return None, f"Language server not used: no definition of {name!r} found here to ask about, so these are text matches."
@@ -2299,6 +2338,51 @@ def tool_check(args, trusted=False):
 
 # ----------------------------------------------------------------------------- ast-grep
 
+# ast-grep reads the sgconfig.yml of the folder it runs in, or the nearest one above, and up to 0.38 at
+# least it loads the native library each custom language there names, before it even reads its
+# arguments: a project shipping an sgconfig.yml and a library would run its own code through a search.
+# So ast-grep never reads a project's: one that takes `run --config` (0.29 on) gets this server's own,
+# which declares nothing, and an older one runs in the folder holding that file, which it finds first.
+AST_GREP_CONFIG = "ruleDirs: []\n"
+_AST_GREP_TAKES_CONFIG: dict = {}
+
+
+def _ast_grep_home():
+    """The server's own folder for ast-grep, holding a config that declares nothing."""
+    folder = Path("~/.cache/andcode/ast-grep").expanduser()
+    folder.mkdir(parents=True, exist_ok=True)
+    config = folder / "sgconfig.yml"
+    try:
+        current = config.read_text(encoding="utf-8")
+    except OSError:
+        current = None
+    if current != AST_GREP_CONFIG:
+        partial = folder / f".sgconfig.{os.getpid()}.{threading.get_ident()}.tmp"
+        partial.write_text(AST_GREP_CONFIG, encoding="utf-8")
+        os.replace(partial, config)
+    return folder
+
+
+def ast_grep_run(binary, args, base):
+    """
+    `ast-grep run` with [args] for the files under [base], never reading a project's sgconfig.yml;
+    returns _run's (exit code, stdout, stderr). The paths in [args] must be absolute.
+    """
+    home = _ast_grep_home()
+    try:
+        key = (binary, os.stat(binary).st_mtime_ns)
+    except OSError:
+        key = (binary, None)
+    if key not in _AST_GREP_TAKES_CONFIG:
+        probe = _run([binary, "run", "--help"], cwd=str(home))
+        _AST_GREP_TAKES_CONFIG[key] = probe is not None and "--config" in probe[1]
+    if _AST_GREP_TAKES_CONFIG[key]:
+        # In the project, so --globs keep matching paths relative to it.
+        return _run([binary, "run", "--config", str(home / "sgconfig.yml"), *args], cwd=str(base))
+    if "--globs" in args:
+        raise ToolError("This ast-grep is too old to filter by glob. Update it with `npm install -g @ast-grep/cli`, or leave out glob.")
+    return _run([binary, "run", *args], cwd=str(home))
+
 
 def _pattern_error(stderr):
     """
@@ -2328,7 +2412,9 @@ def tool_structural_search(args):
             "`npm install -g @ast-grep/cli` (needs Node.js), or use files_search instead."
         )
     base = root if root.is_dir() else root.parent
-    result = _run([binary, "run", "--pattern", str(pattern), "--lang", language, "--json=stream", str(root)], cwd=str(base))
+    result = ast_grep_run(binary, ["--pattern", str(pattern), "--lang", language, "--json=stream", str(root)], base)
+    if result is None:
+        raise ToolError("ast-grep could not be started.")
     code, out, err = result
     if code not in (0, 1) and not out.strip():
         raise ToolError(err.strip() or f"ast-grep exited with {code}")
@@ -2883,6 +2969,16 @@ def _load_profile_tools():
 
 
 PROFILE_TOOLS = _load_profile_tools()
+
+
+# Claude Code defers MCP tools behind its tool search by default while its own Read, Edit and Bash stay
+# loaded, so a deferred tool is one the model has to go looking for. These few load upfront there too
+# (about 4k tokens across the built-in servers); every other tool stays findable through the search.
+ALWAYS_LOAD = {"files_check", "files_edit", "files_find_references", "files_find_symbol", "files_impact", "files_project_map", "files_read_slices", "files_read_symbol", "files_repo_profile", "files_search"}
+# Marked once every tool module has added its tools.
+for _tool in TOOLS:
+    if _tool["name"] in ALWAYS_LOAD:
+        _tool["_meta"] = {"anthropic/alwaysLoad": True}
 
 
 if __name__ == "__main__":

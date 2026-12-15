@@ -29,7 +29,11 @@ class ToolClassRules(
         /** Claude Code's tools of this kind; the hook carries the same lists. */
         val tools: Set<String>,
     ) {
-        READING("read", setOf("Read", "Grep", "Glob", "LS", "NotebookRead")),
+        /**
+         * With AndCode's reading tools ([AndCodeReadTools]); the hook leaves out the ones that can
+         * start a language server while those are turned on, as that runs the project's code.
+         */
+        READING("read", setOf("Read", "Grep", "Glob", "LS", "NotebookRead") + AndCodeReadTools.CLAUDE_TOOL_NAMES),
 
         /** Apart from reading: a URL or a query can carry what was read out of the device. */
         WEB("web", setOf("WebFetch", "WebSearch")),

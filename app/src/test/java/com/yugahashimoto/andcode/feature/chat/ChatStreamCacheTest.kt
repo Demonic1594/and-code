@@ -73,6 +73,62 @@ class ChatStreamCacheTest {
     }
 
     @Test
+    fun `a part a delta starts while the opened chat's transcript is loading is known to hold only its end`() {
+        cache.forgetChat()
+        cache.showDelta(delta("end"))
+        cache.showPart("a1", "p2", ChatPart.Text("p2", "whole text"))
+
+        assertEquals(setOf("p1"), cache.partsBegunMidway("a1"))
+
+        cache.adoptTranscript(uiState.value.messages, running = true)
+        cache.showDelta(OpenCodeEvent.MessagePartDelta("s1", "a1", "p3", "text", "new part"))
+
+        assertEquals(emptySet<String>(), cache.partsBegunMidway("a1"))
+    }
+
+    @Test
+    fun `a new chat, or an opened one after its transcript failed to load, starts no part midway`() {
+        cache.forgetChat(awaitTranscript = false)
+        cache.showDelta(delta("whole"))
+
+        assertEquals(emptySet<String>(), cache.partsBegunMidway("a1"))
+
+        cache.forgetChat()
+        cache.showDelta(delta("end"))
+        cache.transcriptUnavailable()
+        cache.showDelta(OpenCodeEvent.MessagePartDelta("s1", "a1", "p2", "text", "whole"))
+
+        // The part begun before the failure still holds only its end; the one after it is whole.
+        assertEquals(setOf("p1"), cache.partsBegunMidway("a1"))
+    }
+
+    @Test
+    fun `a part event brings a part begun midway its whole text`() {
+        cache.forgetChat()
+        cache.showDelta(delta("end"))
+        cache.showPart("a1", "p1", ChatPart.Text("p1", "the start and the end"))
+
+        assertEquals(emptySet<String>(), cache.partsBegunMidway("a1"))
+    }
+
+    @Test
+    fun `text holding a part's end continues the text holding its start`() {
+        val start = "Found it"
+        val whole = "$start, in parse()"
+        assertEquals(whole, continuedText(start, "it, in parse()"))
+        // Read before the end began: what came between is missing until the next read.
+        assertEquals(whole, continuedText(start, ", in parse()"))
+        assertEquals(start, continuedText(start, "Found"))
+        assertEquals("$start now", continuedText(start, "Found it now"))
+        assertEquals("abcabcabd", continuedText("abcabc", "abcabd"))
+        // Read after the live text came: the snapshot already holds it, and more.
+        assertEquals("$whole and then", continuedText("$whole and then", "it, in parse()"))
+        // Repeated rows: the live text is found earlier on too, but it overlaps the end and goes on.
+        val rows = "x\nrow a\nrow b\nrow a\nrow b\n"
+        assertEquals(rows + "row a\n", continuedText(rows, "row a\nrow b\nrow a\n"))
+    }
+
+    @Test
     fun `a transcript message teaches its role, and a dropped one is left out`() {
         val prompt = cache.toUiMessage(message("u1", role = "user"))
         discarded += "u2"

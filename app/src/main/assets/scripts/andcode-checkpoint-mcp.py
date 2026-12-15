@@ -12,6 +12,9 @@ call each, without touching the project's own git history:
 - What is saved matches the app's snapshots: dependency and build folders, gitignored files and
   nested git repositories are left out, and a restore refuses (changing nothing) rather than
   overwrite an ignored file in its way.
+- A folder inside such a nested repository (a clone in the chat's folder) gets a history of its
+  own, rooted at that repository and named as the app would name one for it, since its parent's
+  history has none of its files.
 - Every restore first saves the files as they are, and returns that checkpoint's id, so a restore
   can itself be undone.
 - A restore can be limited to some paths, so one bad file goes back without losing the rest.
@@ -108,10 +111,12 @@ def _git_base(root: str, workspace: str) -> list:
 class History:
     """The shadow history of one workspace."""
 
-    def __init__(self, root: str, workspace: str):
+    def __init__(self, root: str, workspace: str, passed_over: str = ""):
         self.root = root
         self.workspace = workspace
         self.dir = git_dir(root, workspace)
+        # The parent folder whose history leaves this one out, as a nested git repository.
+        self.passed_over = passed_over
 
     def git(self, *args, check=True, input_bytes=None, env=None, timeout=None) -> str:
         full_env = dict(os.environ)
@@ -242,6 +247,12 @@ class History:
             if os.path.exists(source):
                 with open(source, "rb") as src, open(index, "wb") as dst:
                     dst.write(src.read())
+                    written = os.fstat(src.fileno())
+                # The copy keeps the index's own time. Git trusts an entry whose size, times and inode
+                # match the file, and comparing in whole seconds, it re-reads only those changed in the
+                # second the index was written in (its racy-git check). A copy dated now would turn that
+                # check off, so a same-size rewrite in that second went unseen by checkpoint_diff.
+                os.utime(index, ns=(written.st_atime_ns, written.st_mtime_ns))
             return self.stage_all(env={"GIT_INDEX_FILE": index})
 
     def ignored_in_way(self, target: str, paths: list) -> str:
@@ -324,14 +335,26 @@ def nested_repositories(workspace: str) -> list:
     return found
 
 
-def find_workspace(requested: str, root: str = "") -> tuple:
-    """The folder whose history holds [requested] (the app's, when it already snapshots a parent of
-    it), and [requested] itself, normalized."""
-    root = root or ROOT
-    folder = os.path.normpath(requested or os.getcwd())
-    if not os.path.isabs(folder):
-        folder = os.path.abspath(folder)
-    best, recorded = "", []
+def repository_between(parent: str, folder: str) -> str:
+    """The innermost git repository holding [folder] below [parent] ([folder] itself included), or
+    "". [parent]'s history leaves every such repository out (nested_repositories), so it has
+    nothing of [folder] to save, diff or restore."""
+    top = parent.rstrip("/")
+    current = folder
+    while current.startswith(top + "/"):
+        if os.path.lexists(os.path.join(current, ".git")):
+            return current
+        up = os.path.dirname(current)
+        if up == current:
+            break
+        current = up
+    return ""
+
+
+def _recorded_histories(root: str, folder: str) -> tuple:
+    """Every workspace with a history under [root], and those whose history holds [folder], as
+    (folder without a trailing slash, workspace as recorded) pairs."""
+    recorded, holders = [], []
     try:
         histories = [h for h in os.listdir(root) if os.path.isfile(os.path.join(root, h, WORKSPACE_FILE))]
     except OSError:
@@ -344,21 +367,47 @@ def find_workspace(requested: str, root: str = "") -> tuple:
             continue
         candidate = ws.rstrip("/") or "/"
         recorded.append(candidate)
-        if (folder == candidate or folder.startswith(candidate + "/")) and len(candidate) > len(best):
-            if git_dir(root, ws) == os.path.join(root, history):
-                best = ws
-    if not best and not requested:
-        holds = [h for h in recorded if h.startswith(folder.rstrip("/") + "/")]
-        if holds:
+        if (folder == candidate or folder.startswith(candidate + "/")) and git_dir(root, ws) == os.path.join(root, history):
+            holders.append((candidate, ws))
+    return recorded, holders
+
+
+def _apart_from(holders: list, closest: tuple, folder: str) -> tuple:
+    """The workspace to use for [folder] given the closest history that holds it, and the parent
+    whose history leaves it out ("" when none does)."""
+    # A repository nested in the closest (a clone inside the chat's folder) gets a history of its
+    # own, named as the app names the history of that folder.
+    repository = repository_between(closest[1], folder)
+    if repository:
+        return repository, closest[1]
+    # Once made, that history is the closest match: still name the parent it is apart from.
+    parents = [ws for c, ws in holders if c != closest[0] and repository_between(c, folder) == closest[0]]
+    return closest[1], max(parents, key=len, default="")
+
+
+def find_workspace(requested: str, root: str = "") -> tuple:
+    """The folder whose history holds [requested] (the app's, when it already snapshots a parent of
+    it), [requested] itself, normalized, and the parent whose history was passed over because
+    [requested] is inside a git repository that history leaves out ("" when none was)."""
+    root = root or ROOT
+    folder = os.path.normpath(requested or os.getcwd())
+    if not os.path.isabs(folder):
+        folder = os.path.abspath(folder)
+    recorded, holders = _recorded_histories(root, folder)
+    closest = max(holders, key=lambda h: len(h[0]), default=("", ""))
+    if closest[1]:
+        workspace, passed_over = _apart_from(holders, closest, folder)
+    else:
+        if not requested and any(h.startswith(folder.rstrip("/") + "/") for h in recorded):
             raise CheckpointError(f"{folder} holds other projects' checkpoints; pass dir: the project folder")
-    workspace = best or folder
+        workspace, passed_over = folder, ""
     if contains_histories(root, workspace):
         raise CheckpointError(f"{workspace} holds the checkpoint store itself; pass dir: the project folder")
     if not os.path.isdir(workspace):
         raise CheckpointError(f"{workspace} is not a folder")
     if not os.path.isdir(folder):
         raise CheckpointError(f"{folder} is not a folder")
-    return workspace, folder
+    return workspace, folder, passed_over
 
 
 class Locked:
@@ -388,9 +437,19 @@ class Locked:
 
 def _history(args: dict) -> tuple:
     """The history to use and the asked-for folder relative to its workspace ("" for the workspace)."""
-    workspace, folder = find_workspace(str(args.get("dir") or ""))
+    workspace, folder, passed_over = find_workspace(str(args.get("dir") or ""))
     sub = os.path.relpath(folder, workspace)
-    return History(ROOT, workspace), "" if sub == "." else sub
+    return History(ROOT, workspace, passed_over), "" if sub == "." else sub
+
+
+def _folder(history: History) -> dict:
+    """The folder a reply names, and why when it is a nested repository's and not its parent's."""
+    named = {"folder": history.workspace}
+    if history.passed_over:
+        named["folder_note"] = (
+            f"a git repository inside {history.passed_over}, whose checkpoints leave it out, so it has checkpoints of its own"
+        )
+    return named
 
 
 def _paths(args: dict, sub: str = "") -> list:
@@ -428,7 +487,7 @@ def tool_save(args: dict) -> dict:
     label = str(args.get("label") or "").strip()[:120] or "checkpoint"
     with Locked(history):
         commit = history.save(label)
-    return {"id": commit[:12], "label": label, "folder": history.workspace}
+    return {"id": commit[:12], "label": label, **_folder(history)}
 
 
 def tool_list(args: dict) -> dict:
@@ -436,7 +495,7 @@ def tool_list(args: dict) -> dict:
     with Locked(history):
         items = history.entries()
     return {
-        "folder": history.workspace,
+        **_folder(history),
         "checkpoints": [{"id": i["id"][:12], "kind": i["kind"], "label": i["label"], "age": _age(i["time"])} for i in items],
     }
 
@@ -457,7 +516,7 @@ def tool_diff(args: dict) -> dict:
                 # now and then, and holds no lock this server sees): stage them again, once.
                 if attempt:
                     raise
-    result = {"id": target[:12], "folder": history.workspace, "summary": stat.strip() or "no changes since this checkpoint"}
+    result = {"id": target[:12], **_folder(history), "summary": stat.strip() or "no changes since this checkpoint"}
     if patch:
         result["diff"] = patch if len(patch) <= MAX_DIFF_CHARS else patch[:MAX_DIFF_CHARS] + "\n[cut: pass paths or stat_only]"
     return result
@@ -471,7 +530,7 @@ def tool_restore(args: dict) -> dict:
         undo = history.restore(target, paths)
     return {
         "restored": target[:12],
-        "folder": history.workspace,
+        **_folder(history),
         "paths": paths or "all files",
         "undo": undo[:12],
         "note": "checkpoint_restore with the undo id puts back what this replaced",
@@ -486,7 +545,8 @@ TOOLS = [
     {
         "name": "checkpoint_save",
         "description": "Save the project's files before a risky or many-file change, so checkpoint_restore can undo it. "
-        "Use instead of git stash, a commit or copying files: it leaves the repo's git untouched and works outside git.",
+        "Use instead of git stash, a commit or copying files: it leaves the repo's git untouched and works outside git. "
+        "A git repository inside the project (a clone) gets checkpoints of its own: the reply's folder names it.",
         "inputSchema": {
             "type": "object",
             "properties": {"label": {"type": "string", "description": "What you are about to try"}, "dir": DIR_PROP},

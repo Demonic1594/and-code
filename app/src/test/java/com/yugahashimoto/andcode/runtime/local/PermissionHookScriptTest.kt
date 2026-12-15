@@ -102,6 +102,35 @@ class PermissionHookScriptTest {
     }
 
     @Test
+    fun `AndCode's reading tools are reading, but not those that can start a language server while that is on`() {
+        File(bridge, "class-rules.json").writeText("""{"allow":["read"]}""")
+        val servers = File(folder.root, "language-servers.json")
+        val lsp = "ANDCODE_LSP"
+        val env = mapOf("ANDCODE_LSP_CONFIG" to servers.absolutePath, lsp to "")
+
+        fun call(tool: String) = toolCall(tool, """{"query":"x"}""")
+        val search = "mcp__and-code-files__files_search"
+        val references = "mcp__and-code-files__files_find_references"
+        val impact = "mcp__and-code-files__files_impact"
+
+        assertEquals("allow", runHook(call(search), env = env).behavior())
+        assertEquals("allow", runHook(call("mcp__and-code-run__run_logs"), env = env).behavior())
+        assertEquals("allow", runHook(call(references), env = env).behavior())
+        // Tools that change files or run commands are never reading.
+        assertEquals("deny", runHook(call("mcp__and-code-files__files_edit"), response = declined, env = env).behavior())
+        assertEquals("deny", runHook(call("mcp__and-code-run__run_shell"), response = declined, env = env).behavior())
+
+        servers.writeText("""{"enabled": true}""")
+        assertEquals("deny", runHook(call(references), response = declined, env = env).behavior())
+        assertEquals("allow", runHook(call(search), env = env).behavior())
+        // The variable the files server reads first decides, both ways.
+        assertEquals("allow", runHook(call(impact), env = env + (lsp to "0")).behavior())
+        servers.delete()
+        val forced = env + (lsp to " On ")
+        assertEquals("deny", runHook(call(impact), response = declined, env = forced).behavior())
+    }
+
+    @Test
     fun `editing by kind never reaches the hook's rules, settings, git or outside the project`() {
         File(bridge, "class-rules.json").writeText("""{"allow":["edit"]}""")
 
