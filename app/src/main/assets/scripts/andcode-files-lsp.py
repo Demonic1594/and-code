@@ -375,16 +375,17 @@ def _load_libc():
         return None
 
 
-# Loaded here, before any thread starts: a forked child must not import or dlopen (see _die_with_parent).
-_LIBC = _load_libc()
+# Looked up here, before any thread starts: a forked child must not import, dlopen or look a symbol up
+# (see _die_with_parent).
+_PRCTL = getattr(_load_libc(), "prctl", None)
 
 
 def _die_with_parent():
     # Runs in the child before exec: the kernel stops the server if the files server dies without
     # cleaning up (PR_SET_PDEATHSIG = 1), so it never outlives the agent. Only a plain call here.
-    if _LIBC is not None:
+    if _PRCTL is not None:
         try:
-            _LIBC.prctl(1, signal.SIGTERM)
+            _PRCTL(1, signal.SIGTERM)
         except Exception:  # noqa: BLE001 - best effort
             pass
 
@@ -414,6 +415,10 @@ class Client:
         self.name = Path(argv[0]).name
         self.write_lock = threading.Lock()
         self.state_lock = threading.Condition()
+        # Held around one tool call's open-sync-ask-remember steps (see _position_request): the files server
+        # answers calls on several threads, and two of them opening the same document at once would send it
+        # twice or with the wrong version. Requests to one server wait their turn; other work goes on.
+        self.use_lock = threading.RLock()
         self.pending = {}
         self.next_id = 0
         self.progress = set()
@@ -875,6 +880,11 @@ def _position_request(method, path, line, column, project_root, extra=None, thin
         if why:
             raise LspError(why)
         return None, None
+    # Another call on another thread may be using this server; wait for it only as long as this call's
+    # budget allows, then fall back to the name-based answer like any other server failure.
+    left = _time_left()
+    if not client.use_lock.acquire(timeout=-1 if left is None else max(0.0, left - 1)):
+        raise LspError(f"{client.name} is busy with another call")
     try:
         client.refresh()
         family = client.family
@@ -911,6 +921,8 @@ def _position_request(method, path, line, column, project_root, extra=None, thin
                     if value is client:
                         _CLIENTS.pop(key)
         raise
+    finally:
+        client.use_lock.release()
 
 
 def references_at(path, line, column, project_root, include_declaration=True, uses=()):
