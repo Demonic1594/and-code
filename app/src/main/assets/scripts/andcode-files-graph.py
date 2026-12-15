@@ -35,7 +35,9 @@ are exact, same-named code it does not list is dropped, and references name
 matching missed (aliased imports) are added.
 """
 
+import ast
 import bisect
+import functools
 import json
 import os
 import re
@@ -51,11 +53,22 @@ MAX_HITS_TO_EXPAND = 400
 MAX_EXPAND_PER_LEVEL = 40
 # Time one walk may spend asking a language server before the rest is matched by name.
 LSP_BUDGET_S = 60
+# files_impact stops widening once this many seconds of name matching are spent (a language server's
+# time is not counted: it has LSP_BUDGET_S), or once this many callers are found, and says so.
+IMPACT_BUDGET_S = 10
+MAX_CALLERS = 300
+# Within one depth, matching stops once this many times MAX_CALLERS are found: the rest would only make
+# the reply slower to build, and it is cut to its budget anyway.
+CALLERS_IN_LEVEL_FACTOR = 10
 CACHE_ENV = "ANDCODE_GRAPH_CACHE"
 CACHE_PRUNE_DAYS = 30
 
 FAMILY = {"kotlin": "jvm", "java": "jvm", "scala": "jvm", "javascript": "js", "typescript": "js", "c": "c", "cpp": "c"}
 C_LIKE = {"kotlin", "java", "javascript", "typescript", "go", "rust", "swift", "c", "cpp", "csharp", "dart", "scala", "php"}
+# Languages whose comments the token regex tells apart from code with no doubt (no `#` comments, regex
+# literals or raw strings it can't read) and whose old version _old_source can parse. Elsewhere a
+# comment-only change is not trusted to be one.
+COMMENTS_SURE = {"kotlin", "java", "go"}
 CHAR_QUOTE = {"kotlin", "java", "rust", "c", "cpp", "csharp", "go", "scala"}
 TRAILING_LAMBDA = {"kotlin", "swift", "scala", "groovy"}
 CLASS_KINDS = {"class", "interface", "object", "struct", "enum", "trait", "record", "type", "typealias", "protocol", "union"}
@@ -519,8 +532,11 @@ def _language(path):
     return S.SOURCE_EXTENSIONS.get(Path(path).suffix.lower())
 
 
-def models_for(paths):
-    """{path: model} for the source files in [paths], parsing only what changed since last seen."""
+def models_for(paths, deadline=None, skipped=None):
+    """
+    {path: model} for the source files in [paths], parsing only what changed since last seen. Past
+    [deadline] (time.monotonic()), files not parsed yet are left out and added to [skipped].
+    """
     result = {}
     stats = {}
     for path in paths:
@@ -545,6 +561,9 @@ def models_for(paths):
     for key in stats:
         if key in result:
             continue
+        if deadline is not None and time.monotonic() > deadline:
+            skipped.append(key)
+            continue
         lang = _language(key)
         text = S._read_text(key)
         if text is None:
@@ -557,6 +576,9 @@ def models_for(paths):
             for_ctags[key] = text
             continue
         fresh[key] = _build_model(text, lang, symbols)
+    if for_ctags and deadline is not None and time.monotonic() > deadline:
+        skipped.extend(for_ctags)
+        for_ctags = {}
     if for_ctags:
         tagged = S.symbols_for([Path(key) for key in for_ctags])
         for key, text in for_ctags.items():
@@ -658,17 +680,33 @@ def hits_names(hits):
     return {name for lines in hits.values() for _, _, found in lines for name, _ in found}
 
 
-def _definition_hint(name):
-    """A loose test for a line that may define [name]; the file's parsed symbols have the last word."""
+# Languages where every definition the symbol index reads starts with a keyword.
+KEYWORD_DEFINED = {"python", "kotlin", "go", "rust", "swift", "ruby"}
+_DEF_KEYWORDS = (
+    r"\b(?:fun|def|function|func|fn|class|interface|object|struct|enum|trait|type|typealias|protocol|record|module|"
+    r"union|impl|extension|actor)\s+(?:\([^)]*\)\s*)?(?:<[^>]*>\s*)?(?:[\w$.<>?,* ]+\.)?"
+)
+
+
+def _definition_hint(name, lang=None):
+    """
+    A loose test for a line that may define [name]; the file's parsed symbols have the last word. In a
+    language whose definitions all start with a keyword (def, fun, func, fn), only such a line counts, so a
+    plain call statement (`track(1)`) does not make the file worth parsing.
+    """
+    if lang in KEYWORD_DEFINED:
+        regex = _DEF_HINTS.get((name, "keyword"))
+        if regex is None:
+            regex = _DEF_HINTS[(name, "keyword")] = re.compile(_DEF_KEYWORDS + re.escape(name) + r"\b")
+        return regex
     regex = _DEF_HINTS.get(name)
     if regex is None:
         n = re.escape(name)
         regex = _DEF_HINTS[name] = re.compile(
-            r"\b(?:fun|def|function|func|fn|class|interface|object|struct|enum|trait|type|typealias|protocol|record|module|"
-            r"union|impl|extension|actor)\s+(?:\([^)]*\)\s*)?(?:<[^>]*>\s*)?(?:[\w$.<>?,* ]+\.)?" + n + r"\b"
+            _DEF_KEYWORDS + n + r"\b"
             r"|^\s*(?:@\S+\s+)*(?:(?:public|private|protected|internal|static|final|abstract|synchronized|native|default|"
             r"override|open|virtual|inline|extern|const|unsafe|async|readonly|export|get|set)\s+)*"
-            r"(?:(?!return\b|new\b|else\b|throw\b|await\b|yield\b|case\b|delete\b|typeof\b|echo\b|in\b)[\w$<>\[\],.?*&]+\s+)?" + n + r"\s*(?:<[^>]*>)?\s*\("
+            r"(?:(?!return\b|new\b|else\b|throw\b|await\b|yield\b|case\b|delete\b|typeof\b|echo\b|in\b|assert\b|if\b|elif\b|while\b|for\b|not\b|and\b|or\b|is\b|with\b|raise\b)[\w$<>\[\],.?*&]+\s+)?" + n + r"\s*(?:<[^>]*>)?\s*\("
             r"|\b" + n + r"\s*[:=]\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|[\w$]+\s*=>)"
         )
     return regex
@@ -678,8 +716,13 @@ def definitions_in(hits, names):
     """{name: [(path, symbol)]} for the definitions of [names] among the files in [hits]."""
     candidates = set()
     for path, lines in hits.items():
+        lang = _language(path)
         for _, text, found in lines:
-            if any(_definition_hint(name).search(text) for name, _ in found):
+            if text.rstrip().endswith(";") and re.match(r"\s*[\w$]+\s*\(", text):
+                # A call statement, `track(1);`: no declaration the symbol index reads starts with the bare
+                # name and ends in a semicolon. Revisit if a language with such declarations is indexed.
+                continue
+            if any(_definition_hint(name, lang).search(text) for name, _ in found):
                 candidates.add(path)
                 break
     defs = {name: [] for name in names}
@@ -739,8 +782,81 @@ class Node:
         return self.kind != "file" and min(self.lines) <= line <= self.end
 
 
+_HOME_IMPORTS = {}
+
+
+def _start_home(node, root):
+    """
+    What a test file has to import to use [node]: ("python", its module as dotted path), ("jvm", its
+    package), or ("other", its language family), which no test file the runner picks one by one can import.
+    None when nothing tells (a JVM file with no package line).
+    """
+    if node.lang == "python":
+        parts = _parts_without_suffix(node.path, root)
+        if parts and parts[0] == "src":
+            parts = parts[1:]
+        if parts and parts[-1] == "__init__":
+            parts = parts[:-1]
+        return ("python", ".".join(parts)) if parts else None
+    if _family(node.lang) == "jvm":
+        match = re.search(r"^\s*package\s+([\w.]+)", S._read_text(node.path) or "", re.M)
+        return ("jvm", match.group(1)) if match else None
+    return ("other", _family(node.lang))
+
+
+def _home_imports(path, home, root):
+    """
+    The names the file at [path] imports by name from [home] (from _start_home), under their own names:
+    `from pkg.core import a, b as c` gives a for pkg/core.py; `import com.app.verify` gives verify. Imports
+    from a package above the module (which may or may not re-export the name), from a sibling module and
+    relative imports are left out, so the count stays a lower bound. Cached until the file changes.
+    """
+    try:
+        key = (path, home, root, os.stat(path).st_mtime_ns)
+    except OSError:
+        return set()
+    names = _HOME_IMPORTS.get(key)
+    if names is None:
+        if len(_HOME_IMPORTS) > 20000:
+            _HOME_IMPORTS.clear()
+        text = S._read_text(path) or ""
+        kind, where = home
+        place = re.escape(where)
+        names = set()
+        if kind == "python":
+            for match in re.finditer(rf"^[ \t]*from[ \t]+{place}[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)", text, re.M):
+                for item in re.sub(r"#[^\n]*", "", match.group(1)).strip("()").split(","):
+                    words = item.split()
+                    if words and words[0].isidentifier() and (len(words) == 1 or words[1:] == ["as", words[0]]):
+                        names.add(words[0])
+        elif kind == "jvm":
+            names.update(re.findall(rf"^[ \t]*import[ \t]+(?:static[ \t]+)?{place}\.(\w+)\b(?![.\w])", text, re.M))
+        _HOME_IMPORTS[key] = names
+    return names
+
+
+def _test_uses_start(path, name, homes, root):
+    """
+    Whether a test file imports [name] by name from where the start is defined. Only such an import counts:
+    a call to a same-named function from elsewhere (`mock.patch(`, `Order.objects.first()`, a static
+    `verify`), an attribute or a word in prose can't be told apart by name alone, so it is left to the walk.
+    A test in another language than the start never counts, even if it imports a same-named function.
+    """
+    family = _family(_language(path))
+    return any(home[0] == family and name in _home_imports(path, home, root) for home in homes)
+
+
 def _is_test(path, root):
     return bool(TEST_PATH.search(S._rel(path, root).replace(os.sep, "/")))
+
+
+# The test files the runner picks one by one (Gradle, pytest), so its limit on files counts only these;
+# Go tests run by package.
+_PICKED_TEST_SUFFIXES = (".py", ".kt", ".java", ".scala", ".groovy")
+
+
+def _picked_test(path, root):
+    return str(path).endswith(_PICKED_TEST_SUFFIXES) and _is_test(path, root)
 
 
 def _family(lang):
@@ -997,8 +1113,16 @@ def classify(model, path, number, text, name, column):
 class Walk:
     """Callers of a set of nodes, level by level, with the best confidence for each."""
 
-    def __init__(self, root, min_level, expand_level):
+    def __init__(self, root, min_level, expand_level, budget_s=None, max_callers=None, max_tests=None, started=None):
         self.root = root
+        self.budget_s = budget_s
+        self.max_callers = max_callers
+        self.max_tests = max_tests  # stop once more Gradle or pytest test files than this reach the start
+        self.started = time.monotonic() if started is None else started  # the tool's start, so the budget covers it all
+        self.deadline = self.started + budget_s if budget_s is not None else None
+        self.stop = None  # {"depth", "why": time, callers or tests, "partial": a level was cut short, "estimate"}
+        self.unread = 0  # files that use a name, left unread when the time ran out
+        self.tests = set()  # test files among the callers
         self.min_level = min_level
         self.expand_level = expand_level
         self.nodes = {}  # key -> Node
@@ -1041,7 +1165,10 @@ class Walk:
             self.server_note = f"Language server not used: {exc}. Callers matched by name."
             return None
         finally:
-            self.server_time += time.monotonic() - started
+            spent = time.monotonic() - started
+            self.server_time += spent
+            if self.deadline is not None:
+                self.deadline += spent  # the language server has a budget of its own
         self.servers.add(server)
         root = Path(self.root)
         return {(path, line): col for path, line, col in refs if root in Path(path).parents}
@@ -1072,6 +1199,8 @@ class Walk:
             for path, _ in found_defs:
                 family = _family(langs.get(path, {}).get("lang"))
                 families[(name, family)] = families.get((name, family), 0) + 1
+        if self.max_tests is not None and self._too_many_tests_by_name(hits, names, families, depth):
+            return []
         counts = {}
         for lines in hits.values():
             for _, _, found in lines:
@@ -1095,7 +1224,11 @@ class Walk:
             for (path, number), column in refs.items():
                 if (path, number) not in seen:
                     extra.setdefault(path, {}).setdefault(number, []).append((target_key, column))
-        models = models_for(sorted(set(hits) | set(extra)))
+        skipped = []
+        models = models_for(sorted(set(hits) | set(extra)), self.deadline, skipped)
+        if skipped:
+            self.unread += len(skipped)
+            self.stop = {"depth": depth, "why": "time", "partial": True}
         rows = [(path, number, text, found, None) for path, lines in hits.items() for number, text, found in lines]
         for path, numbers in extra.items():
             model = models.get(path)
@@ -1109,7 +1242,15 @@ class Walk:
                     if word:
                         rows.append((path, number, text, [(word.group(0), column)], target_key))
         found_new = []
-        for path, number, text, found, only in rows:
+        # Matching the files already read is cheap next to reading them: it gets half the budget again.
+        hard_stop = self.deadline + self.budget_s / 2 if self.deadline is not None else None
+        level_cap = self.max_callers * CALLERS_IN_LEVEL_FACTOR if self.max_callers is not None else None
+        for count, (path, number, text, found, only) in enumerate(rows):
+            if self.stop and self.stop["why"] in ("tests", "callers"):
+                break
+            if hard_stop is not None and count % 256 == 255 and time.monotonic() > hard_stop:
+                self.stop = {"depth": depth, "why": "time", "partial": True}
+                break
             model = models.get(path)
             if model is None:
                 continue
@@ -1153,9 +1294,16 @@ class Walk:
                             self.start_uses.append((key, target.key, site))
                         continue
                     if key not in self.nodes:
+                        if level_cap is not None and len(found_new) >= level_cap:
+                            self.stop = {"depth": depth, "why": "callers", "partial": True}
+                            continue
                         self.nodes[key] = caller
                         self.depth[key] = depth
                         found_new.append(key)
+                        if self.max_tests is not None and _picked_test(path, self.root):
+                            self.tests.add(path)
+                            if len(self.tests) > self.max_tests:
+                                self.stop = {"depth": depth, "why": "tests", "partial": True}
                     if level > self.level.get(key, 0):
                         self.level[key] = level
                         self.via[key] = (target.key, site, edge)
@@ -1163,6 +1311,66 @@ class Walk:
             if count > MAX_HITS_TO_EXPAND:
                 self.too_common.append((name, count))
         return found_new
+
+    def _too_many_tests_by_name(self, hits, names, families, depth):
+        """
+        Before reading any file: True (and stops) when more test files than max_tests import by name, from
+        where it is defined, a start that is neither a member nor a constructor and whose name is defined once in its
+        language. Such an import is a real use, so the count is a safe lower bound found without parsing.
+        """
+        unique = {
+            name: nodes
+            for name, nodes in names.items()
+            if name not in KEYWORDS
+            and not any(n.member or n.name in ("__init__", "constructor") for n in nodes)
+            and all(families.get((name, _family(n.lang)), 0) <= 1 for n in nodes)
+        }
+        homes = {name: {_start_home(n, self.root) for n in nodes} - {None} for name, nodes in unique.items()}
+        if not unique:
+            return False
+        using = set(self.tests)
+        own = {n.path for nodes in names.values() for n in nodes}  # where the starts are defined
+        for path, lines in hits.items():
+            if path in own or path in using or not _picked_test(path, self.root):
+                continue
+            named = {name for _, _, found in lines for name, _ in found}
+            if any(_test_uses_start(path, name, homes[name], self.root) for name in named if homes.get(name)):
+                using.add(path)
+        if len(using) <= self.max_tests:
+            return False
+        self.tests = using
+        counted = sorted(name for name in unique if homes.get(name))
+        self.stop = {"depth": depth, "why": "tests", "partial": True, "estimate": True, "names": counted}
+        return True
+
+    def out_of_time(self):
+        return self.deadline is not None and time.monotonic() > self.deadline
+
+    def callers_found(self):
+        return sum(1 for depth in self.depth.values() if depth > 0)
+
+    def stop_note(self, max_depth, narrow):
+        """A plain sentence on where and why the walk stopped early, or None when it did not."""
+        if not self.stop:
+            return None
+        depth = self.stop["depth"]
+        took = f"{time.monotonic() - self.started:.1f} s"
+        if self.stop["why"] == "callers" and self.stop.get("partial"):
+            why = (
+                f"Stopped at depth {depth} of {max_depth}: more than {self.max_callers * CALLERS_IN_LEVEL_FACTOR} callers "
+                f"were found there, so the rest of that depth and deeper callers were not traced ({took}). The list is incomplete."
+            )
+        elif self.stop["why"] == "callers":
+            why = f"Stopped after depth {depth} of {max_depth}: {self.callers_found()} callers passed the limit of {self.max_callers}, so deeper callers were not traced ({took})."
+        elif self.stop["why"] == "tests":
+            why = f"Stopped at depth {depth}: more than {self.max_tests} test files reach it ({took})."
+        elif self.stop.get("partial"):
+            unread = f"; {self.unread} file(s) that use the name were not read" if self.unread else ""
+            again = " Files read so far are cached, so calling again gets further." if self.unread else ""
+            why = f"Stopped early at depth {depth} of {max_depth}: the {self.budget_s} s time budget ran out{unread} ({took}). The list is incomplete.{again}"
+        else:
+            why = f"Stopped after depth {depth} of {max_depth}: the {self.budget_s} s time budget ran out ({took}). Files read so far are cached, so calling again gets further."
+        return f"{why} {narrow}"
 
     def next_frontier(self, keys):
         common = {name for name, _ in self.too_common}
@@ -1188,7 +1396,18 @@ class Walk:
             if not frontier:
                 break
             new = self.callers(frontier, depth, first_hits if depth == 1 else None)
+            if self.stop:
+                break
             frontier = self.next_frontier(new) if depth < max_depth else []
+            if not frontier:
+                break
+            # Widen only while there is time left and the callers found so far are few enough to read.
+            if self.out_of_time():
+                self.stop = {"depth": depth, "why": "time"}
+            elif self.max_callers is not None and self.callers_found() > self.max_callers:
+                self.stop = {"depth": depth, "why": "callers"}
+            if self.stop:
+                break
         return self
 
 
@@ -1457,16 +1676,20 @@ def tool_impact(args):
     max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=200, high=100000)
     started = time.monotonic()
     starts, hits = resolve_targets(root, args.get("symbol"), args.get("file"), args.get("line"))
-    walk = Walk(root, min_level, max(min_level, 2)).run(starts, max_depth, hits)
+    walk = Walk(root, min_level, max(min_level, 2), IMPACT_BUDGET_S, MAX_CALLERS, started=started).run(starts, max_depth, hits)
     sections, footer, tests = _walk_report(walk, root, max_depth, starts)
     affected = [k for k, d in walk.depth.items() if d > 0]
     files = {walk.nodes[k].path for k in affected}
+    reached = walk.stop["depth"] if walk.stop else max_depth
     header = [
-        f"Impact of {_describe(starts[0])}, callers to depth {max_depth}:",
+        f"Impact of {_describe(starts[0])}, callers to depth {reached}:",
         f"{len(affected)} caller(s) in {len(files)} file(s), {sum(len(v) for v in tests.values())} in tests ({time.monotonic() - started:.1f} s)."
         if affected
         else "No callers found.",
     ]
+    note = walk.stop_note(max_depth, "To narrow it, pass depth: 1, file and line to pick one definition, or path to a smaller folder.")
+    if note:
+        header.append(note)
     return _fit(sections, max_chars, header, footer)
 
 
@@ -1574,7 +1797,7 @@ def _diff_files(root, base):
     current = None
     for line in out.splitlines():
         if line.startswith("diff --git "):
-            current = {"new": None, "old": None, "new_ranges": [], "old_ranges": []}
+            current = {"new": None, "old": None, "new_ranges": [], "old_ranges": [], "hunks": []}
             files.append(current)
         elif current is None:
             continue
@@ -1587,32 +1810,147 @@ def _diff_files(root, base):
             if match:
                 old_start, old_len = int(match.group(1)), int(match.group(2) if match.group(2) is not None else 1)
                 new_start, new_len = int(match.group(3)), int(match.group(4) if match.group(4) is not None else 1)
-                if old_len:
-                    current["old_ranges"].append((old_start, old_start + old_len - 1))
-                current["new_ranges"].append((new_start, new_start + new_len - 1) if new_len else (new_start, new_start + 1))
+                old_range = (old_start, old_start + old_len - 1) if old_len else None
+                new_range = (new_start, new_start + new_len - 1) if new_len else (new_start, new_start + 1)
+                if old_range:
+                    current["old_ranges"].append(old_range)
+                current["new_ranges"].append(new_range)
+                current["hunks"].append((old_range, new_range))
     untracked = S._run(["git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "--", "."])
     if untracked and untracked[0] == 0:
         for name in untracked[1].splitlines():
             path = str(Path(root, name))
-            files.append({"new": path, "old": None, "new_ranges": [(1, 10**9)], "old_ranges": [], "untracked": True})
+            files.append({"new": path, "old": None, "new_ranges": [(1, 10**9)], "old_ranges": [], "hunks": [], "untracked": True})
     return [f for f in files if _language(f["new"] or f["old"] or "")]
 
 
-def _old_model(root, base, old_path):
+def _old_source(root, base, old_path):
+    """(text, model) of [old_path] as it was at [base], or (None, None)."""
     top = S._git_root(root)
     rel = S._rel(old_path, top)
     result = S._run(["git", "-C", str(top), "show", f"{base}:{rel}"])
     if result is None or result[0] != 0:
-        return None
+        return None, None
     text = result[1]
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
     lang = _language(old_path)
     if lang == "python":
         symbols = S._python_symbols(text)
     elif lang in S.REGEX_SYMBOLS:
         symbols = S._regex_symbols(text, lang)
     else:
+        return None, None
+    return text, _build_model(text, lang, symbols)
+
+
+# A change that touches only a definition's docstring, comments or blank lines can't change what its
+# callers see, so its callers are not traced.
+
+
+@functools.lru_cache(maxsize=4)
+def _python_defs_index(text):
+    """
+    {(scope, name): [ast.dump of each def or class there, docstrings left out]}, found as _python_symbols
+    finds them, or None if [text] doesn't parse. One parse per file version, however many symbols changed.
+    """
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
         return None
-    return _build_model(text, lang, symbols)
+    found = {}
+
+    def visit(node, at):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                found.setdefault((at, child.name), []).append(child)
+                visit(child, f"{at}.{child.name}" if at else child.name)
+
+    visit(tree, "")
+    _drop_docstrings(tree)
+    try:
+        return {key: [ast.dump(node) for node in nodes] for key, nodes in found.items()}
+    except RecursionError:
+        return None  # ast.dump recurses: a very long if/elif chain or sum is too deep for it
+
+
+def _drop_docstrings(tree):
+    """Removes the docstring of every def and class in [tree]: comments and layout are not in the tree anyway."""
+    for inner in ast.walk(tree):
+        body = getattr(inner, "body", None)
+        if (
+            isinstance(inner, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            inner.body = body[1:]
+
+
+@functools.lru_cache(maxsize=4)
+def _text_lines(text):
+    """[text]'s lines, split only at newlines, as git and the models count them."""
+    return tuple(text.split("\n"))
+
+
+def _code_only(lines, lang):
+    """[lines] without comments and blank lines, each line stripped; strings are kept as they are."""
+    text = "\n".join(lines)
+    out = []
+    last = 0
+    for match in _token_regex(lang).finditer(text):
+        token = match.group(0)
+        if token in ("{", "}"):
+            continue
+        out.append(text[last : match.start()])
+        # A string is code: keep it whole, on one line, so stripping lines can't touch its insides.
+        out.append(" " if token.startswith(("/", "#")) else token.replace("\n", "\0"))
+        last = match.end()
+    out.append(text[last:])
+    return [line.strip() for line in "".join(out).split("\n") if line.strip()]
+
+
+def _same_for_callers(old_text, new_text, old_model, new_model, symbol, hunks):
+    """
+    True when every hunk that touches [symbol] lies inside it, in the old file and the new, and the
+    two versions differ only in docstrings, comments or blank lines.
+    """
+    if old_text is None or new_text is None:
+        return False
+    key = (symbol["sc"], symbol["n"])
+    olds = [s for s in old_model["syms"] if (s["sc"], s["n"]) == key]
+    news = [s for s in new_model["syms"] if (s["sc"], s["n"]) == key]
+    if not olds or len(olds) != len(news):
+        return False
+    for old_range, new_range in hunks:
+        if new_range[0] > symbol["e"] or new_range[1] < symbol["s"]:
+            continue
+        # Each hunk must lie inside one of the same-named definitions (a getter and its setter, two
+        # overloads), not merely between the first and the last: code between two of them is no part of either.
+        if not any(s["s"] <= new_range[0] and new_range[1] <= s["e"] for s in news):
+            return False
+        if old_range and not any(s["s"] <= old_range[0] and old_range[1] <= s["e"] for s in olds):
+            return False
+    lang = new_model["lang"]
+    if lang == "python":
+        old_index, new_index = _python_defs_index(old_text), _python_defs_index(new_text)
+        if old_index is None or new_index is None:
+            return False  # one side doesn't parse: indentation may matter, so no text comparison
+        old_defs, new_defs = old_index.get(key), new_index.get(key)
+        return bool(old_defs) and old_defs == new_defs
+    if lang not in COMMENTS_SURE:
+        return False
+    old_lines, new_lines = _text_lines(old_text), _text_lines(new_text)
+    # A string inside a Kotlin template (`"${if (a) "x" else "y"}"`) or a Go raw string ending in `\`
+    # can't be told from code by the token regex, so a definition holding either is never comment-only.
+    doubt = {"kotlin": "${", "go": "`"}.get(lang)
+    if doubt and any(doubt in "\n".join(lines[sym["s"] - 1 : sym["e"]]) for lines, syms in ((old_lines, olds), (new_lines, news)) for sym in syms):
+        return False
+    return all(
+        _code_only(old_lines[a["s"] - 1 : a["e"]], lang) == _code_only(new_lines[b["s"] - 1 : b["e"]], lang)
+        for a, b in zip(olds, news, strict=True)
+    )
 
 
 def _innermost_changed(model, ranges):
@@ -1629,27 +1967,44 @@ def _innermost_changed(model, ranges):
 def _changed_definitions(root, base):
     """
     The source files changed against [base], with the definitions changed in them, those the change
-    defines (the keys of those nodes in `changed_nodes`), those removed, and new files.
+    defines (the keys of those nodes in `changed_nodes`), those removed, new files, and the definitions
+    whose only changes are to docstrings, comments or blank lines (`unseen`, not in `changed_nodes`), and
+    whether any change lies outside every definition (`outside`).
     """
     files = _diff_files(root, base)
-    changed_nodes, removed_nodes, added = [], [], []
+    changed_nodes, removed_nodes, added, unseen = [], [], [], []
+    outside = False
     added_keys = set()
     summary = []
     for entry in files:
         new_model = models_for([entry["new"]]).get(entry["new"]) if entry["new"] else None
-        old_model = _old_model(root, base, entry["old"]) if entry["old"] else None
+        old_text, old_model = _old_source(root, base, entry["old"]) if entry["old"] else (None, None)
         new_keys = {(s["sc"], s["n"]) for s in new_model["syms"]} if new_model else set()
         old_keys = {(s["sc"], s["n"]) for s in old_model["syms"]} if old_model else set()
-        names, new_names = [], []
+        new_text = None
+        names, new_names, quiet_names = [], [], []
+        if not new_model:
+            outside = outside or not old_model or not old_model["syms"]
+        elif entry.get("untracked"):
+            outside = True  # a new file: not traced, and not comment-only either
+        else:
+            outside = outside or any(not any(sym["s"] <= low and high <= sym["e"] for sym in new_model["syms"]) for low, high in entry["new_ranges"])
         if new_model and not entry.get("untracked"):
             for symbol in _innermost_changed(new_model, entry["new_ranges"]).values():
                 node = Node(entry["new"], symbol, new_model["lang"])
-                changed_nodes.append(node)
                 if (symbol["sc"], symbol["n"]) not in old_keys:
                     # Defined by this change, not changed by it: nothing called it before it existed.
+                    changed_nodes.append(node)
                     added_keys.add(node.key)
                     new_names.append(node.label)
+                    continue
+                if new_text is None:
+                    new_text = S._read_text(entry["new"])
+                if _same_for_callers(old_text, new_text, old_model, new_model, symbol, entry["hunks"]):
+                    unseen.append(node)
+                    quiet_names.append(node.label)
                 else:
+                    changed_nodes.append(node)
                     names.append(node.label)
         if entry.get("untracked") and new_model:
             added.append(S._show(entry["new"]))
@@ -1663,23 +2018,30 @@ def _changed_definitions(root, base):
                     removed.append(node.label)
             if entry["new"] is None or not new_model:
                 _TARGET_MODELS[entry["old"]] = old_model
-        if names or new_names or removed:
+        if names or new_names or removed or quiet_names:
             bits = []
             if names:
                 bits.append("changed " + ", ".join(names[:8]) + (f" (+{len(names) - 8})" if len(names) > 8 else ""))
+            if quiet_names:
+                more = f" (+{len(quiet_names) - 8})" if len(quiet_names) > 8 else ""
+                bits.append("only docstrings, comments or blank lines in " + ", ".join(quiet_names[:8]) + more)
             if new_names:
                 bits.append("added " + ", ".join(new_names[:8]) + (f" (+{len(new_names) - 8})" if len(new_names) > 8 else ""))
             if removed:
                 bits.append("removed " + ", ".join(removed[:8]))
             summary.append(f"  {S._show(entry['new'] or entry['old'])}: " + "; ".join(bits))
-    return files, changed_nodes, removed_nodes, added, added_keys, summary
+    return files, changed_nodes, removed_nodes, added, added_keys, summary, unseen, outside
 
 
-def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]):
+def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"], budget_s=None, max_tests=None, info=None):
     """{test file: [test functions]} that reach what changed against [base], for the test runner.
 
-    Changed definitions inside test files count too. Raises S.ToolError as files_change_impact does."""
-    _, changed_nodes, removed_nodes, _, _, _ = _changed_definitions(root, base)
+    Changed definitions inside test files count too. Raises S.ToolError as files_change_impact does.
+    With [budget_s] or [max_tests] the walk stops early; then [info] (a dict) gets "stop" (as Walk.stop),
+    "seconds", "tests" (how many test files were found, or use the names, past max_tests),
+    "over" (True when more than max_tests test files reach the change), "names" (the changed definitions),
+    and "search_names" (the names their callers use)."""
+    _, changed_nodes, removed_nodes, _, _, _, _, _ = _changed_definitions(root, base)
     starts = changed_nodes + removed_nodes
     tests = {}
     for node in starts:
@@ -1687,8 +2049,19 @@ def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]
             tests.setdefault(str(node.path), []).append(node.label)
     if not starts:
         return tests
-    walk = Walk(root, min_level, max(min_level, 2))
+    walk = Walk(root, min_level, max(min_level, 2), budget_s, None, max_tests)
     walk.run(starts, max_depth)
+    if info is not None and walk.stop:
+        found = walk.tests | {path for path in tests if _picked_test(path, root)}
+        info.update(
+            stop=walk.stop,
+            seconds=time.monotonic() - walk.started,
+            tests=len(found),
+            sample=sorted(found)[:5],
+            over=walk.stop["why"] == "tests",
+            names=sorted({node.label for node in starts}),
+            search_names=sorted({node.search_name for node in starts}),
+        )
     for key, depth in walk.depth.items():
         node = walk.nodes[key]
         if depth > 0 and _is_test(node.path, root):
@@ -1707,7 +2080,7 @@ def tool_change_impact(args):
     if S._git_root(root) is None:
         raise S.ToolError(f"{S._show(root)} is not inside a git work tree")
     started = time.monotonic()
-    files, changed_nodes, removed_nodes, added, added_keys, summary = _changed_definitions(root, base)
+    files, changed_nodes, removed_nodes, added, added_keys, summary, unseen, outside = _changed_definitions(root, base)
     if not files:
         return f"No changes to source files against {base}."
     starts = changed_nodes + removed_nodes
@@ -1722,9 +2095,17 @@ def tool_change_impact(args):
     if added:
         header.append("New files (not traced): " + ", ".join(added[:10]))
     if not starts:
-        header.append("No changed functions or classes found (changes are outside any definition).")
+        if unseen and not outside:
+            header.append("No callers affected: the changes touch only docstrings, comments or blank lines.")
+        elif unseen:
+            header.append(
+                "No callers traced: the changes in definitions touch only docstrings, comments or blank lines, "
+                "and the rest are outside any definition."
+            )
+        else:
+            header.append("No changed functions or classes found (changes are outside any definition).")
         return S._clip("\n".join(header), max_chars)
-    walk = Walk(root, min_level, max(min_level, 2))
+    walk = Walk(root, min_level, max(min_level, 2), IMPACT_BUDGET_S, MAX_CALLERS, started=started)
     walk.watch = removed_keys
     walk.run(starts, max_depth)
     breaking = [k for k, d in walk.depth.items() if d == 1 and walk.via.get(k, (None,))[0] in removed_keys]
@@ -1740,7 +2121,11 @@ def tool_change_impact(args):
                 rows.append(row)
         sections.insert(0, ("Will break (uses a removed definition):", rows))
     affected = [k for k, d in walk.depth.items() if d > 0]
-    header.append(f"{len(affected)} caller(s) affected to depth {max_depth} ({time.monotonic() - started:.1f} s).")
+    reached = walk.stop["depth"] if walk.stop else max_depth
+    header.append(f"{len(affected)} caller(s) affected to depth {reached} ({time.monotonic() - started:.1f} s).")
+    note = walk.stop_note(max_depth, "To narrow it, pass depth: 1, symbol (with file) to trace one definition, or path to a smaller folder.")
+    if note:
+        header.append(note)
     if tests:
         footer.insert(0, "Tests to run: " + ", ".join(sorted(tests)))
     return _fit(sections, max_chars, header, footer)
@@ -2057,7 +2442,9 @@ def _tools():
             "name": "files_impact",
             "description": "What breaks if code changes: callers level by level, each with file:line, the calling function, a confidence label "
             "and the call line, plus the tests that reach them. Give symbol for one function, method or class, or leave it out for everything "
-            "changed in git against base (callers of removed code marked will-break). Use instead of grep before changing a signature or "
+            "changed in git against base (callers of removed code marked will-break; a definition whose only changes are to docstrings, "
+            "comments or blank lines is not traced; pass symbol to trace it anyway). It stops widening after about "
+            f"{IMPACT_BUDGET_S} s or {MAX_CALLERS} callers and says where. Use instead of grep before changing a signature or "
             "finishing a change.",
             "inputSchema": {
                 "type": "object",
