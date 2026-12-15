@@ -1210,40 +1210,55 @@ def _qualified_like(node, qualifier, root, model):
     return any(chain[-len(qualifier) :] == qualifier for chain in chains)
 
 
-def resolve_targets(root, symbol, file=None, line=None):
-    """(nodes for the definition of [symbol], the grep hits for its name) or a ToolError."""
+def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_arg="line"):
+    """
+    (nodes for the definition of [symbol], the grep hits for its name) or a ToolError.
+
+    [file] picks one definition when the name has several. It is taken as the ambiguity list prints it,
+    relative to the project [root], relative to the current directory, or absolute, symlinks followed.
+    [file_arg] and [line_arg] are the arguments the caller reads them from, named in the list of definitions.
+    """
     symbol = str(symbol or "").strip()
     if not symbol:
         raise S.ToolError("symbol is required, like 'render', 'Report.render' or 'tools.report.render'")
     parts = [p for p in re.split(r"\.|::|#", symbol) if p]
     name, qualifier = parts[-1], parts[:-1]
     hits = grep_names(root, [name])
-    paths = set(hits)
-    wanted_file = None
+
+    def definitions(paths):
+        found = []
+        for path, model in models_for(sorted(paths)).items():
+            for sym in model["syms"]:
+                if sym["n"] != name:
+                    continue
+                node = Node(path, sym, model["lang"])
+                if qualifier and not _qualified_like(node, qualifier, root, model):
+                    continue
+                if line and not (sym["s"] <= int(line) <= sym["e"]):
+                    continue
+                found.append(node)
+        return found
+
     if file:
-        wanted_file = str(S._resolve(file))
-        paths.add(wanted_file)
-    found = []
-    for path, model in models_for(sorted(paths)).items():
-        if wanted_file and path != wanted_file:
-            continue
-        for sym in model["syms"]:
-            if sym["n"] != name:
-                continue
-            node = Node(path, sym, model["lang"])
-            if qualifier and not _qualified_like(node, qualifier, root, model):
-                continue
-            if line and not (sym["s"] <= int(line) <= sym["e"]):
-                continue
-            found.append(node)
-    if not found:
-        where = f" in {S._show(wanted_file)}" if wanted_file else ""
-        raise S.ToolError(f"No definition of {symbol!r} found{where}. files_find_symbol lists close matches.")
+        # Only the named file is parsed: the definition must be in it.
+        found = []
+        for candidate in S._resolve_in(file, root):
+            found = definitions([str(candidate)])
+            if found:
+                break
+        if not found:
+            raise S.ToolError(f"No definition of {symbol!r} found in {file}. files_find_symbol lists close matches.")
+    else:
+        found = definitions(hits)
+        if not found:
+            raise S.ToolError(f"No definition of {symbol!r} found. files_find_symbol lists close matches.")
     groups = {}
     for node in found:
         groups.setdefault((node.path, node.scope, node.name), []).append(node)
     if len(groups) > 1:
-        lines = [f"{symbol!r} has {len(groups)} definitions; pass file (and line) or a qualified name like Class.{name}:"]
+        # With file given, every definition left is in that file: only a line tells them apart.
+        pick = line_arg if file else f"{file_arg} (and {line_arg})"
+        lines = [f"{symbol!r} has {len(groups)} definitions; pass {pick} or a qualified name like Class.{name} or module.{name}:"]
         for (path, scope, _), nodes in sorted(groups.items())[:15]:
             label = f"{scope}.{name}" if scope else name
             lines.append(f"  {S._show(path)}:{nodes[0].line} {nodes[0].kind} {label}")
@@ -1722,8 +1737,8 @@ def tool_call_path(args):
     root = _project_root(args)
     max_depth = S._int(args, "max_depth", 4, high=6)
     min_level = _level_arg(args, "min_confidence", "possible")
-    sources, _ = resolve_targets(root, args.get("from"), args.get("from_file"), None)
-    targets, hits = resolve_targets(root, args.get("to"), args.get("to_file"), None)
+    sources, _ = resolve_targets(root, args.get("from"), args.get("from_file"), args.get("from_line"), "from_file", "from_line")
+    targets, hits = resolve_targets(root, args.get("to"), args.get("to_file"), args.get("to_line"), "to_file", "to_line")
     source = sources[0]
     walk = Walk(root, min_level, min_level)
     walk.start(targets)
@@ -2008,7 +2023,11 @@ def _tools():
         "type": "string",
         "description": "Function, method or class: 'render', 'Report.render' (class-qualified) or 'tools.report.render' (module-qualified).",
     }
-    file = {"type": "string", "description": "File that defines the symbol, when the name has several definitions."}
+    file = {
+        "type": "string",
+        "description": "File that defines the symbol, when the name has several definitions: as the list of them prints it, "
+        "relative to the project, or absolute.",
+    }
     line = {"type": "integer", "description": "A line inside the wanted definition, to pick one overload or same-named function in that file."}
     confidence = {
         "type": "string",
@@ -2073,8 +2092,10 @@ def _tools():
                 "properties": {
                     "from": {"type": "string", "description": "The calling end, e.g. 'main' or 'MainActivity.onCreate'."},
                     "to": {"type": "string", "description": "The function reached, e.g. 'Repository.save'."},
-                    "from_file": {"type": "string", "description": "File that defines `from`, when its name is ambiguous."},
-                    "to_file": {"type": "string", "description": "File that defines `to`, when its name is ambiguous."},
+                    "from_file": {"type": "string", "description": "File that defines `from`, when its name is ambiguous: as listed, relative to the project, or absolute."},
+                    "from_line": {"type": "integer", "description": "A line inside the wanted `from`, when one file defines it twice."},
+                    "to_file": {"type": "string", "description": "File that defines `to`, when its name is ambiguous: as listed, relative to the project, or absolute."},
+                    "to_line": {"type": "integer", "description": "A line inside the wanted `to`, when one file defines it twice."},
                     "max_depth": {"type": "integer", "description": "Longest chain to look for, 1-6 (default 4)."},
                     "min_confidence": {**confidence, "description": "Lowest confidence a hop may have (default possible)."},
                     "path": path,

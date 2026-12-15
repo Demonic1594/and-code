@@ -228,6 +228,24 @@ def _resolve(path):
     return target
 
 
+def _resolve_in(path, root):
+    """
+    The real paths [path] may name, most likely first: against the project [root], then against the
+    current directory (where [_show] writes paths from, so a path copied from a reply is taken back).
+    An absolute path, or one through a symlink, ends up as the same real path. A ToolError naming
+    [path] as given when neither holds it.
+    """
+    given = os.path.expanduser(str(path))
+    found = []
+    for base in (Path(root), Path.cwd()):
+        target = Path(base, given).resolve()
+        if target.is_file() and target not in found:
+            found.append(target)
+    if not found:
+        raise ToolError(f"no such file: {path} (looked in the project {root} and in {Path.cwd()})")
+    return found
+
+
 def _rel(path, base):
     try:
         return os.path.relpath(path, base)
@@ -1323,7 +1341,7 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
         return None, None
     if LSP is None or not LSP.enabled():
         return None, OFF_NOTE if LSP is not None else None
-    wanted = str(_resolve(args.get("file"))) if args.get("file") else None
+    wanted = [str(p) for p in _resolve_in(args.get("file"), base)] if args.get("file") else None
     line = args.get("line")
     if line is not None:
         try:
@@ -1332,10 +1350,10 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
             raise ToolError(f"line must be a number, not {line!r}") from None
     paths = {Path(base, m[0]).resolve() for m in matches}
     if wanted:
-        paths.add(Path(wanted))
+        paths.update(Path(p) for p in wanted)
     definitions = []
     for key, symbols in symbols_for(sorted(paths)).items():
-        if wanted and key != wanted:
+        if wanted and key not in wanted:
             continue
         for symbol in symbols:
             if symbol["name"] != simple:
@@ -1345,6 +1363,10 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
             if line is not None and not (symbol["line"] <= line <= (symbol["end"] or symbol["line"])):
                 continue
             definitions.append((key, symbol))
+    if wanted and len(wanted) > 1:
+        # file named two files (one under the project, one under the current directory): the first that defines it.
+        first = next((p for p in wanted if any(d[0] == p for d in definitions)), None)
+        definitions = [d for d in definitions if d[0] == first]
     # (path, line, title, whether that line is the definition to mark)
     asks = []
     if definitions:
