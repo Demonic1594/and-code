@@ -439,6 +439,11 @@ def _reindent(new, old, matched, before=""):
     pairs = [(_indent_of(want), _indent_of(have)) for want, have in zip(old_lines, have_lines)]
     if not before or not matched.split("\n", 1)[0].strip():
         return _shift_indents(new, pairs)
+    return _reindent_mid_line(new, pairs, before)
+
+
+def _reindent_mid_line(new, pairs, before):
+    """[_reindent] for a match that starts after [before], the file's text in front of it on its line."""
     first_old, first_have = pairs[0]
     head, newline, rest = new.partition("\n")
     if first_old != first_have and head.strip():
@@ -447,13 +452,21 @@ def _reindent(new, old, matched, before=""):
     if len(pairs) > 1:
         rest = _shift_indents(rest, pairs[1:])
     elif first_old and not before.strip():
-        later = [line for line in rest.splitlines(keepends=True) if line.strip()]
-        # A later line less indented than old_text (a new top-level definition, a closing brace) shows that new_text
-        # was written with the file's own indentation: it is left as written.
-        if all(line.startswith(first_old) for line in later):
-            whole = before + first_have
-            rest = "".join(whole + line[len(first_old) :] if line.strip() else line for line in rest.splitlines(keepends=True))
+        rest = _indent_later_lines(rest, first_old, before + first_have)
     return head + newline + rest
+
+
+def _indent_later_lines(rest, first_old, whole):
+    """
+    [rest], new_text's lines after its first, with the leading [first_old] of each line replaced by
+    [whole], the full indentation of the line old_text starts on.
+    """
+    lines = rest.splitlines(keepends=True)
+    # A later line less indented than old_text (a new top-level definition, a closing brace) shows that new_text
+    # was written with the file's own indentation: it is left as written.
+    if not all(line.startswith(first_old) for line in lines if line.strip()):
+        return rest
+    return "".join(whole + line[len(first_old) :] if line.strip() else line for line in lines)
 
 
 def _line_no(text, pos):

@@ -179,8 +179,8 @@ class FilesEditScriptTest : FilesScriptProject() {
 
     @Test
     fun `a loose match that starts partway through a line keeps the added lines at the code's indentation`() {
-        write("graph.py", "def f(G):", "    for u, v in G.edges():    # each edge", "        if u == v:", "            continue")
-        write("tabs.py", "def f(G):", "\tfor u, v in G.edges():\t# each edge", "\t\tif u == v:", "\t\t\tcontinue")
+        write("graph.py", DEF_G, "    for u, v in G.edges():    # each edge", "        if u == v:", "            continue")
+        write("tabs.py", DEF_G, "\tfor u, v in G.edges():\t# each edge", "\t\tif u == v:", "\t\t\tcontinue")
 
         // old_text starts at the comment, after the code on its line, with more whitespace in front of it than the file has.
         val spaces =
@@ -201,7 +201,7 @@ class FilesEditScriptTest : FilesScriptProject() {
         assertTrue(spaces, spaces.contains("old_text matched by trimmed text at line 2"))
         assertEquals(
             listOf(
-                "def f(G):",
+                DEF_G,
                 "    for u, v in G.edges():    # each edge",
                 "        if u == v:",
                 "            continue",
@@ -214,7 +214,7 @@ class FilesEditScriptTest : FilesScriptProject() {
         assertTrue(tabs, tabs.contains("old_text matched by trimmed text at line 2"))
         assertEquals(
             listOf(
-                "def f(G):",
+                DEF_G,
                 "\tfor u, v in G.edges():\t# each edge",
                 "\t\tif u == v:",
                 "\t\t\tcontinue",
@@ -228,10 +228,10 @@ class FilesEditScriptTest : FilesScriptProject() {
 
     @Test
     fun `an exact match that starts after part of a line's indentation shifts the added lines to the line's indentation`() {
-        write("check.py", "def f(x):", "    if x:", "        return x")
-        write("tabs.py", "def f(x):", "\tif x:", "\t\treturn x")
-        write("plain.py", "def f(x):", "    if x:", "        return x")
-        write("outer.py", "def f(x):", "    if x:", "        return x")
+        write("check.py", DEF_X, IF_X, RETURN_X)
+        write("tabs.py", DEF_X, "\tif x:", "\t\treturn x")
+        write("plain.py", DEF_X, IF_X, RETURN_X)
+        write("outer.py", DEF_X, IF_X, RETURN_X)
 
         // old_text holds only the last four of the line's eight spaces (the last of its two tabs), as if the line had no more.
         val reply =
@@ -246,20 +246,20 @@ class FilesEditScriptTest : FilesScriptProject() {
             )
 
         assertTrue(reply, reply.contains("check.py: new_text re-indented to fit line 3"))
-        assertEquals(listOf("def f(x):", "    if x:", "        if x > 1:", "            return x", ""), read("check.py").lines())
-        assertEquals(listOf("def f(x):", "\tif x:", "\t\tif x > 1:", "\t\t\treturn x", ""), read("tabs.py").lines())
+        assertEquals(listOf(DEF_X, IF_X, "        if x > 1:", "            return x", ""), read("check.py").lines())
+        assertEquals(listOf(DEF_X, "\tif x:", "\t\tif x > 1:", "\t\t\treturn x", ""), read("tabs.py").lines())
         // old_text with no whitespace of its own says nothing about the line's indentation: new_text is written as given.
-        assertEquals(listOf("def f(x):", "    if x:", "        return x", "        log(x)", ""), read("plain.py").lines())
+        assertEquals(listOf(DEF_X, IF_X, RETURN_X, "        log(x)", ""), read("plain.py").lines())
         assertFalse(reply, reply.contains("plain.py: new_text re-indented"))
         // A later line less indented than old_text shows new_text uses the file's own indentation: it is written as given.
-        assertEquals(listOf("def f(x):", "    if x:", "        return x", "", "def g():", "    pass", ""), read("outer.py").lines())
+        assertEquals(listOf(DEF_X, IF_X, RETURN_X, "", "def g():", "    pass", ""), read("outer.py").lines())
         assertFalse(reply, reply.contains("outer.py: new_text re-indented"))
     }
 
     @Test
     fun `a single-line new_text that replaces text partway through a line stays as written`() {
         write("call.py", "def g(first):", "    second = first + 1", "    return h(first,  second)")
-        write("check.py", "def f(x):", "    if x:", "        return x")
+        write("check.py", DEF_X, IF_X, RETURN_X)
 
         tool(
             "files_edit",
@@ -392,3 +392,8 @@ class FilesEditScriptTest : FilesScriptProject() {
         assertFalse(text, text.contains("area()"))
     }
 }
+
+private const val DEF_G = "def f(G):"
+private const val DEF_X = "def f(x):"
+private const val IF_X = "    if x:"
+private const val RETURN_X = "        return x"
