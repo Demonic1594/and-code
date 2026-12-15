@@ -97,11 +97,13 @@ class ChatStreamCacheTest {
 
     @Test
     fun `text holding a part's end continues the text holding its start`() {
-        assertEquals("Found it, in parse()", continuedText("Found it", "it, in parse()"))
+        val start = "Found it"
+        val whole = "$start, in parse()"
+        assertEquals(whole, continuedText(start, "it, in parse()"))
         // Read before the end began: what came between is missing until the next read.
-        assertEquals("Found it, in parse()", continuedText("Found it", ", in parse()"))
-        assertEquals("Found it", continuedText("Found it", "Found"))
-        assertEquals("Found it now", continuedText("Found it", "Found it now"))
+        assertEquals(whole, continuedText(start, ", in parse()"))
+        assertEquals(start, continuedText(start, "Found"))
+        assertEquals("$start now", continuedText(start, "Found it now"))
         assertEquals("abcabcabd", continuedText("abcabc", "abcabd"))
     }
 

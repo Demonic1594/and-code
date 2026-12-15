@@ -252,19 +252,19 @@ class ChatSessionOpeningTest {
             info = OpenCodeMessageInfo(id = "a1", sessionId = "s1", role = "assistant"),
             parts =
                 listOf(
-                    OpenCodePart(id = "a1-intro", type = "text", text = "Looking at the parser."),
+                    OpenCodePart(id = INTRO, type = "text", text = "Looking at the parser."),
                     OpenCodePart(
-                        id = "a1-tool",
+                        id = TOOL,
                         type = "tool",
                         tool = "bash",
                         callID = "c1",
                         state = mapOf("status" to JsonPrimitive("completed")),
                     ),
-                    OpenCodePart(id = "a1-answer", type = "text", text = "Found it"),
+                    OpenCodePart(id = ANSWER, type = "text", text = "Found it"),
                 ),
         )
 
-    private fun answerDelta(text: String) = OpenCodeEvent.MessagePartDelta("s1", "a1", "a1-answer", "text", text)
+    private fun answerDelta(text: String) = OpenCodeEvent.MessagePartDelta("s1", "a1", ANSWER, "text", text)
 
     @Test
     fun `a running chat opened again keeps its reply on screen as the turn streams on`() =
@@ -278,8 +278,8 @@ class ChatSessionOpeningTest {
             streamCache.showDelta(answerDelta(", in parse()"))
 
             val reply = uiState.value.messages.single { it.id == "a1" }
-            assertEquals(listOf("a1-intro", "a1-tool", "a1-answer"), reply.parts.map { it.id })
-            assertEquals("Found it, in parse()", (reply.parts.last() as ChatPart.Text).text)
+            assertEquals(listOf(INTRO, TOOL, ANSWER), reply.parts.map { it.id })
+            assertEquals(ANSWER_IN_FULL, (reply.parts.last() as ChatPart.Text).text)
         }
 
     @Test
@@ -297,8 +297,8 @@ class ChatSessionOpeningTest {
 
             val reply = uiState.value.messages.single { it.id == "a1" }
             assertEquals(listOf("u1", "a1"), uiState.value.messages.map { it.id })
-            assertEquals(listOf("a1-intro", "a1-tool", "a1-answer"), reply.parts.map { it.id })
-            assertEquals("Found it, in parse()", (reply.parts.last() as ChatPart.Text).text)
+            assertEquals(listOf(INTRO, TOOL, ANSWER), reply.parts.map { it.id })
+            assertEquals(ANSWER_IN_FULL, (reply.parts.last() as ChatPart.Text).text)
         }
 
     @Test
@@ -366,5 +366,12 @@ class ChatSessionOpeningTest {
         ) = true
 
         override fun events(): Flow<OpenCodeEvent> = emptyFlow()
+    }
+
+    private companion object {
+        const val INTRO = "a1-intro"
+        const val TOOL = "a1-tool"
+        const val ANSWER = "a1-answer"
+        const val ANSWER_IN_FULL = "Found it, in parse()"
     }
 }
