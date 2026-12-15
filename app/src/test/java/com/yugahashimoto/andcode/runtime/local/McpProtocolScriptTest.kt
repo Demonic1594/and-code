@@ -25,7 +25,8 @@ class McpProtocolScriptTest {
         val servers = scripts.listFiles { file -> file.name.matches(Regex("andcode-.+-mcp\\.py")) }!!.sortedBy(File::getName)
         assertTrue("found ${servers.size} servers", servers.size >= 11)
         for (server in servers) {
-            val replies = serve(server, listOf(INITIALIZE, "not json", BATCH, "42", "null", POSITIONAL, LIST_ARGUMENTS, PING)).map(::JSONObject)
+            val lines = listOf(INITIALIZE, "not json", BATCH, "42", "null", POSITIONAL, LIST_ARGUMENTS, PING)
+            val replies = serve(server, lines).map(::JSONObject)
             val byId = replies.associateBy { it.opt("id")?.toString() }
             assertTrue("${server.name} stopped serving: $replies", byId.containsKey("99"))
             for (id in listOf("7", "8")) {
@@ -66,7 +67,7 @@ class McpProtocolScriptTest {
             listOf("src/main/assets/scripts", "app/src/main/assets/scripts").map(::File).first(File::isDirectory)
 
         const val INITIALIZE =
-            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"""
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}"""
         const val BATCH = """[{"jsonrpc":"2.0","id":5,"method":"ping"}]"""
         const val POSITIONAL = """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":[1,2]}"""
         const val LIST_ARGUMENTS = """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"x","arguments":[1]}}"""
