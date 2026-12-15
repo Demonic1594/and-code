@@ -745,11 +745,11 @@ class LocalOpenCodeBackendTest {
                     },
                 )
 
-            val first = runtime.listProviders().all.single { it.id == "anthropic" }
+            val first = runtime.listProviders().all.single { it.id == ANTHROPIC }
             assertEquals(300, first.models.size)
             assertEquals("Model 0", first.models["model-0"]?.name)
 
-            val second = runtime.listProviders().all.single { it.id == "anthropic" }
+            val second = runtime.listProviders().all.single { it.id == ANTHROPIC }
             assertEquals(300, second.models.size)
         }
 
@@ -791,19 +791,19 @@ class LocalOpenCodeBackendTest {
                     )
 
                 // The chat's list stays what the CLI says can be used.
-                assertEquals(listOf("anthropic"), runtime.listProviders().all.map { it.id })
+                assertEquals(listOf(ANTHROPIC), runtime.listProviders().all.map { it.id })
 
                 val directory = runtime.providerDirectory()
-                assertEquals(setOf("anthropic", "openai"), directory.all.map { it.id }.toSet())
-                assertEquals(listOf("anthropic"), directory.connected)
-                val anthropic = directory.all.single { it.id == "anthropic" }
+                assertEquals(setOf(ANTHROPIC, OPENAI), directory.all.map { it.id }.toSet())
+                assertEquals(listOf(ANTHROPIC), directory.connected)
+                val anthropic = directory.all.single { it.id == ANTHROPIC }
                 assertEquals("Anthropic", anthropic.name)
                 assertEquals("Claude X (CLI)", anthropic.models["claude-x"]?.name)
                 // Providers nobody can use yet are listed by name only.
-                assertTrue(directory.all.single { it.id == "openai" }.models.isEmpty())
+                assertTrue(directory.all.single { it.id == OPENAI }.models.isEmpty())
 
                 // The auth methods came back with the same server start; no second one is needed.
-                assertEquals("ChatGPT Plus/Pro", runtime.providerAuthMethods()["openai"]?.single()?.label)
+                assertEquals("ChatGPT Plus/Pro", runtime.providerAuthMethods()[OPENAI]?.single()?.label)
                 assertEquals(2, server.requestCount)
             } finally {
                 server.shutdown()
@@ -843,10 +843,10 @@ class LocalOpenCodeBackendTest {
                 serverUp = true
                 server.enqueue(MockResponse().setBody("""{"all":[{"id":"openai","name":"OpenAI"}],"connected":[]}"""))
                 server.enqueue(MockResponse().setBody("{}"))
-                assertEquals(listOf("openai"), runtime.providerDirectory().all.map { it.id })
+                assertEquals(listOf(OPENAI), runtime.providerDirectory().all.map { it.id })
 
                 serverUp = false
-                assertEquals(listOf("openai"), runtime.providerDirectory().all.map { it.id })
+                assertEquals(listOf(OPENAI), runtime.providerDirectory().all.map { it.id })
                 assertEquals(2, failedStarts)
             } finally {
                 server.shutdown()
@@ -2214,5 +2214,7 @@ class LocalOpenCodeBackendTest {
     private companion object {
         const val REQUEST_TIMEOUT_SECONDS = 5L
         const val NO_DIFF_TIMEOUT_MILLIS = 200L
+        const val ANTHROPIC = "anthropic"
+        const val OPENAI = "openai"
     }
 }
