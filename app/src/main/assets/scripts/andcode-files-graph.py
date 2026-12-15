@@ -780,12 +780,13 @@ def _start_home(node, root):
 def _home_facts(path, home, root):
     """
     For the file at [path] and a [home] from _start_home: (whether it imports from that home or lives in
-    it, the names it imports from there by name, with "*" for a star import). Cached until the file changes.
+    it, the names it imports from there by name, with "*" for a star import, and the names that stand for
+    the home or a module in it, as `nx` after `import networkx as nx`). Cached until the file changes.
     """
     try:
         key = (path, home, root, os.stat(path).st_mtime_ns)
     except OSError:
-        return False, set()
+        return False, set(), set()
     facts = _HOME_FACTS.get(key)
     if facts is None:
         if len(_HOME_FACTS) > 20000:
@@ -802,16 +803,21 @@ def _home_facts(path, home, root):
             names = set()
             for match in re.finditer(rf"^\s*from\s+(?:{place}(?:\.[\w.]+)?{relative})\s+import\s+(\([^)]*\)|[^\n]*)", text, re.M):
                 names.update(re.findall(r"\*|\w+", match.group(1)))
+            bound = set(names)
+            for match in re.finditer(rf"^\s*import\s+{place}(?:\.[\w.]+)?(?:\s+as\s+(\w+))?", text, re.M):
+                bound.add(match.group(1) or where)
         elif kind == "jvm":
             same = re.search(rf"^\s*package\s+{place}\s*;?\s*$", text, re.M)
             names = set(re.findall(rf"^\s*import\s+(?:static\s+)?{place}\.(\w+|\*)", text, re.M))
             imports = bool(same) or bool(names)
             if same:
                 names.add("*")
+            bound = set()
         else:
             imports = bool(re.search(rf"^\s*(?:import|from|use|using|#\s*include)\b.*\b{place}\b|\brequire\s*\(.*\b{place}\b", text, re.M))
             names = {"*"} if imports else set()
-        facts = _HOME_FACTS[key] = (imports, names)
+            bound = set()
+        facts = _HOME_FACTS[key] = (imports, names, bound)
     return facts
 
 
@@ -822,7 +828,7 @@ def _test_uses_start(path, name, homes, lines, root):
     an attribute (`box.size`) or a word in prose doesn't count.
     """
     for home in homes:
-        imports, names = _home_facts(path, home, root)
+        imports, names, bound = _home_facts(path, home, root)
         if not imports:
             continue
         if name in names and home[0] != "file":
@@ -831,15 +837,29 @@ def _test_uses_start(path, name, homes, lines, root):
             for word, col in found:
                 if word != name or not text[col + len(name) :].lstrip().startswith("("):
                     continue
-                qualified = text[:col].rstrip().endswith((".", "->", "::"))
-                # `nx.Graph()` once the file imports the package; a bare `size(` only if size came from there.
-                if (qualified and home[0] != "jvm") or (not qualified and "*" in names):
+                before = text[:col].rstrip()
+                if not before.endswith((".", "->", "::")):
+                    if "*" in names:  # a bare `size(` only where size came from the home
+                        return True
+                    continue
+                # `nx.Graph()` only where `nx` stands for the home: `mock.patch(` or `subprocess.run(` don't count.
+                head = re.search(r"([A-Za-z_][\w.]*)\.$", before)
+                if head and head.group(1).split(".")[0] in bound:
                     return True
     return False
 
 
 def _is_test(path, root):
     return bool(TEST_PATH.search(S._rel(path, root).replace(os.sep, "/")))
+
+
+# The test files the runner picks one by one (Gradle, pytest), so its limit on files counts only these;
+# Go tests run by package.
+_PICKED_TEST_SUFFIXES = (".py", ".kt", ".java", ".scala", ".groovy")
+
+
+def _picked_test(path, root):
+    return str(path).endswith(_PICKED_TEST_SUFFIXES) and _is_test(path, root)
 
 
 def _family(lang):
@@ -1100,7 +1120,7 @@ class Walk:
         self.root = root
         self.budget_s = budget_s
         self.max_callers = max_callers
-        self.max_tests = max_tests  # stop once more test files than this reach the start
+        self.max_tests = max_tests  # stop once more Gradle or pytest test files than this reach the start
         self.started = time.monotonic()
         self.deadline = self.started + budget_s if budget_s is not None else None
         self.stop = None  # {"depth", "why": time, callers or tests, "partial": a level was cut short, "estimate"}
@@ -1213,7 +1233,7 @@ class Walk:
         models = models_for(sorted(set(hits) | set(extra)), self.deadline, skipped)
         if skipped:
             self.unread += len(skipped)
-            self.unread_tests += sum(1 for path in skipped if _is_test(path, self.root))
+            self.unread_tests += sum(1 for path in skipped if _picked_test(path, self.root))
             self.stop = {"depth": depth, "why": "time", "partial": True}
         rows = [(path, number, text, found, None) for path, lines in hits.items() for number, text, found in lines]
         for path, numbers in extra.items():
@@ -1282,7 +1302,7 @@ class Walk:
                         self.nodes[key] = caller
                         self.depth[key] = depth
                         found_new.append(key)
-                        if self.max_tests is not None and _is_test(path, self.root):
+                        if self.max_tests is not None and _picked_test(path, self.root):
                             self.tests.add(path)
                             if len(self.tests) > self.max_tests:
                                 self.stop = {"depth": depth, "why": "tests", "partial": True}
@@ -1315,7 +1335,7 @@ class Walk:
         blind = {name for name, found in homes.items() if not found}
         mentioned = 0
         for path, lines in hits.items():
-            if path in own or not _is_test(path, self.root):
+            if path in own or not _picked_test(path, self.root):
                 continue
             named = {name for _, _, found in lines for name, _ in found}
             if named & blind:
@@ -1894,10 +1914,11 @@ def _same_for_callers(old_text, new_text, old_model, new_model, symbol, hunks):
     if lang not in COMMENTS_SURE:
         return False
     old_lines, new_lines = _text_lines(old_text), _text_lines(new_text)
-    if lang == "kotlin" and any(
-        "${" in "\n".join(lines[sym["s"] - 1 : sym["e"]]) for lines, syms in ((old_lines, olds), (new_lines, news)) for sym in syms
-    ):
-        return False  # a string inside a template (`"${if (a) "x" else "y"}"`) can't be told from code here
+    # A string inside a Kotlin template (`"${if (a) "x" else "y"}"`) or a Go raw string ending in `\`
+    # can't be told from code by the token regex, so a definition holding either is never comment-only.
+    doubt = {"kotlin": "${", "go": "`"}.get(lang)
+    if doubt and any(doubt in "\n".join(lines[sym["s"] - 1 : sym["e"]]) for lines, syms in ((old_lines, olds), (new_lines, news)) for sym in syms):
+        return False
     return all(
         _code_only(old_lines[a["s"] - 1 : a["e"]], lang) == _code_only(new_lines[b["s"] - 1 : b["e"]], lang)
         for a, b in zip(olds, news, strict=True)
@@ -1935,8 +1956,10 @@ def _changed_definitions(root, base):
         new_text = None
         names, new_names, quiet_names = [], [], []
         if not new_model:
-            outside = outside or not old_model
-        elif not entry.get("untracked"):
+            outside = outside or not old_model or not old_model["syms"]
+        elif entry.get("untracked"):
+            outside = True  # a new file: not traced, and not comment-only either
+        else:
             outside = outside or any(not any(sym["s"] <= low and high <= sym["e"] for sym in new_model["syms"]) for low, high in entry["new_ranges"])
         if new_model and not entry.get("untracked"):
             for symbol in _innermost_changed(new_model, entry["new_ranges"]).values():
@@ -2001,7 +2024,7 @@ def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]
     walk = Walk(root, min_level, max(min_level, 2), budget_s, None, max_tests)
     walk.run(starts, max_depth)
     if info is not None and walk.stop:
-        found = walk.tests | set(tests)
+        found = walk.tests | {path for path in tests if _picked_test(path, root)}
         info.update(
             stop=walk.stop,
             seconds=time.monotonic() - walk.started,

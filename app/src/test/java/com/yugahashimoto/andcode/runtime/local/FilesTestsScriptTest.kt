@@ -432,7 +432,7 @@ class FilesTestsScriptTest {
         for (i in 1..250) {
             write(
                 "tests/test_mock_$i.py",
-                "import os",
+                "from unittest import mock",
                 "from unittest.mock import patch",
                 "",
                 "from pkg.client import Client",
@@ -440,6 +440,11 @@ class FilesTestsScriptTest {
                 "",
                 "@patch(\"os.getcwd\")",
                 "def test_mock_$i(cwd):",
+                "    assert Client() is not None",
+                "",
+                "",
+                "@mock.patch(\"os.getpid\")",
+                "def test_pid_$i(pid):",
                 "    assert Client() is not None",
             )
         }
@@ -460,6 +465,43 @@ class FilesTestsScriptTest {
         assertFalse(result.toString(), result.optBoolean("isError"))
         assertFalse(text, text.contains("test_mock_"))
         if (starts("python3", "-c", "import pytest")) assertTrue(text, text.contains("tests/test_http.py"))
+    }
+
+    @Test
+    fun `go tests do not count against the limit on test files`() {
+        write("go.mod", "module example.com/demo", "", "go 1.21")
+        val clamp = listOf("package util", "", "func Clamp(v, lo, hi int) int {", "\tif v < lo {", "\t\treturn lo", "\t}")
+        write("util/util.go", *(clamp + listOf("\treturn v", "}")).toTypedArray())
+        for (p in 1..25) {
+            val run = "func Run(v int) int { return util.Clamp(v, 0, 9) }"
+            write("svc$p/svc.go", "package svc$p", "", "import \"example.com/demo/util\"", "", run)
+            for (t in 1..9) {
+                write(
+                    "svc$p/c${t}_test.go",
+                    "package svc$p",
+                    "",
+                    "import (",
+                    "\t\"testing\"",
+                    "",
+                    "\t\"example.com/demo/util\"",
+                    ")",
+                    "",
+                    "func TestClamp$t(t *testing.T) {",
+                    "\tif util.Clamp($t, 0, 9) != $t {",
+                    "\t\tt.Fatal()",
+                    "\t}",
+                    "}",
+                )
+            }
+        }
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "go")
+
+        write("util/util.go", *(clamp + listOf("\treturn v + 0", "}")).toTypedArray())
+        val result = JSONObject(callTool("files_run_tests", """{"dry_run": true}"""))
+        val text = result.getJSONArray("content").getJSONObject(0).getString("text")
+        assertFalse(result.toString(), result.optBoolean("isError"))
+        if (starts("go", "version")) assertTrue(text, text.contains("./svc25"))
     }
 
     /** Whether [pid] is a live process (not a zombie); unit tests compile against android.jar, which has no ProcessHandle. */
