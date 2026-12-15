@@ -981,10 +981,13 @@ def tool_structural_replace(args):
             "or use files_edit instead."
         )
     base = root if root.is_dir() else root.parent
-    cmd = [binary, "run", "--pattern", str(pattern), "--rewrite", str(rewrite), "--lang", language, "--json=stream"]
+    cmd = ["--pattern", str(pattern), "--rewrite", str(rewrite), "--lang", language, "--json=stream"]
     for glob in S._globs(args.get("glob")):
         cmd += ["--globs", glob]
-    code, out, err = S._run(cmd + [str(root)], cwd=str(base))
+    result = S.ast_grep_run(binary, cmd + [str(root)], base)
+    if result is None:
+        raise S.ToolError("ast-grep could not be started.")
+    code, out, err = result
     if code not in (0, 1) and not out.strip():
         raise S.ToolError(err.strip() or f"ast-grep exited with {code}")
     per_file = {}
