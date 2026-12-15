@@ -45,7 +45,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 4
+MODEL_VERSION = 5
 LEVELS = {"possible": 1, "likely": 2, "exact": 3}
 LEVEL_NAMES = {value: key for key, value in LEVELS.items()}
 DEFAULT_GRAPH_CHARS = 8000
@@ -1363,7 +1363,7 @@ class Walk:
     def stop_note(self, max_depth, narrow):
         """
         A plain sentence on where and why the walk stopped early, or None when it did not. It opens with
-        "Incomplete:", since a reply leads with it: the counts after it are only what was found so far.
+        "Incomplete:" and a reply puts it before its counts, which are only what was found so far.
         """
         if not self.stop:
             return None
@@ -2159,7 +2159,8 @@ def tool_change_impact(args):
     reached = walk.stop["depth"] if walk.stop else max_depth
     note = walk.stop_note(max_depth, "To narrow it, pass depth: 1, symbol (with file) to trace one definition, or path to a smaller folder.")
     if note:
-        header.append(note)
+        # Before the per-file summary, so a long list of changed files cannot push it out of a clipped reply.
+        header.insert(1, note)
     so_far = "Found so far: " if note else ""
     header.append(f"{so_far}{len(affected)} caller(s) affected to depth {reached} ({time.monotonic() - started:.1f} s).")
     if tests:
