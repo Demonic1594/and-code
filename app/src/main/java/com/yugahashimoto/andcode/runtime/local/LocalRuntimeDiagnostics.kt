@@ -255,6 +255,17 @@ class LocalRuntimeDiagnosticsCollector(
 
         internal fun toolDefinitions(fullTools: Boolean) = if (fullTools) REQUIRED_TOOLS + OPTIONAL_TOOLS else REQUIRED_TOOLS
 
+        /**
+         * Runs [command], which starts a JVM, and prints its first telling line with the command's own
+         * exit status. A JVM that cannot start prints "Error occurred during initialization of VM" and
+         * the reason on the next line, so that first line, the JVM's "Picked up ..." notes, blank lines
+         * and Gradle's dashed rules are skipped: the row then shows why Java failed, and fails, where
+         * `| head -n 1` showed only the generic line and took head's exit status as success.
+         */
+        internal fun jvmCheck(command: String): String =
+            "out=\$($command 2>&1); status=\$?; printf '%s\\n' \"\$out\" | " +
+                "grep -v -e '^-*\$' -e '^Picked up ' -e '^Error occurred during initialization of VM\$' | head -n 1; exit \$status"
+
         val REQUIRED_TOOLS =
             listOf(
                 LocalRuntimeToolDefinition("opencode", "OpenCode", "/usr/local/bin/opencode --version"),
@@ -274,8 +285,8 @@ class LocalRuntimeDiagnosticsCollector(
 
         val OPTIONAL_TOOLS =
             listOf(
-                LocalRuntimeToolDefinition("java", "Java", "java -version 2>&1 | head -n 1"),
-                LocalRuntimeToolDefinition("gradle", "Gradle", "gradle --version 2>&1 | head -n 1"),
+                LocalRuntimeToolDefinition("java", "Java", jvmCheck("java -version")),
+                LocalRuntimeToolDefinition("gradle", "Gradle", jvmCheck("gradle --version")),
                 LocalRuntimeToolDefinition("node", "Node.js", "node --version"),
                 LocalRuntimeToolDefinition("npm", "npm", "npm --version"),
                 LocalRuntimeToolDefinition("go", "Go", "go version"),
