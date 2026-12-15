@@ -1868,7 +1868,10 @@ def _python_defs_index(text):
 
     visit(tree, "")
     _drop_docstrings(tree)
-    return {key: [ast.dump(node) for node in nodes] for key, nodes in found.items()}
+    try:
+        return {key: [ast.dump(node) for node in nodes] for key, nodes in found.items()}
+    except RecursionError:
+        return None  # ast.dump recurses: a very long if/elif chain or sum is too deep for it
 
 
 def _drop_docstrings(tree):
@@ -1920,14 +1923,14 @@ def _same_for_callers(old_text, new_text, old_model, new_model, symbol, hunks):
     news = [s for s in new_model["syms"] if (s["sc"], s["n"]) == key]
     if not olds or len(olds) != len(news):
         return False
-    old_span = (min(s["s"] for s in olds), max(s["e"] for s in olds))
-    new_span = (min(s["s"] for s in news), max(s["e"] for s in news))
     for old_range, new_range in hunks:
         if new_range[0] > symbol["e"] or new_range[1] < symbol["s"]:
             continue
-        if not (new_span[0] <= new_range[0] and new_range[1] <= new_span[1]):
+        # Each hunk must lie inside one of the same-named definitions (a getter and its setter, two
+        # overloads), not merely between the first and the last: code between two of them is no part of either.
+        if not any(s["s"] <= new_range[0] and new_range[1] <= s["e"] for s in news):
             return False
-        if old_range and not (old_span[0] <= old_range[0] and old_range[1] <= old_span[1]):
+        if old_range and not any(s["s"] <= old_range[0] and old_range[1] <= s["e"] for s in olds):
             return False
     lang = new_model["lang"]
     if lang == "python":
