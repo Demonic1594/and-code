@@ -1,0 +1,84 @@
+name: CodeQL
+
+# Advanced CodeQL setup. It replaces GitHub's default setup, whose Java/Kotlin scan ran
+# `./gradlew` through autobuild and failed when the Termux package pinned in
+# runtime_tools/termux_assets.lock.json was removed from the Termux mirrors. CodeQL only
+# needs the Kotlin and Java sources compiled, so the build below skips the two tasks that
+# download and unpack the on-device runtime.
+#
+# Keep default setup off in Settings > Code security: GitHub rejects advanced-setup uploads
+# while default setup is on.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '27 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+          - language: javascript-typescript
+            build-mode: none
+          - language: python
+            build-mode: none
+          - language: java-kotlin
+            build-mode: manual
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      # Compile only. The build cache stays off so every Kotlin and Java file is really
+      # compiled while CodeQL watches; a cached task would leave it with nothing to extract.
+      - name: Compile Kotlin and Java sources
+        if: matrix.build-mode == 'manual'
+        run: |
+          ./gradlew --no-daemon --no-build-cache \
+            -x :app:prepareOpenCodeRuntimeAssets \
+            -x :app:prepareOpenCodeRuntimeNativeLibs \
+            :agentdisplay:compileReleaseJavaWithJavac \
+            :app:compileGithubDebugKotlin \
+            :app:compileGithubDebugJavaWithJavac
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
