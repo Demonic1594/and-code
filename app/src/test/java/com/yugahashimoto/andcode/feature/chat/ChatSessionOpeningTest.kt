@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -245,6 +246,98 @@ class ChatSessionOpeningTest {
             assertEquals(emptyList<String>(), loaded)
         }
 
+    /** A reply the transcript has so far: some text, a finished tool, and text still being written. */
+    private val replyInProgress =
+        OpenCodeMessage(
+            info = OpenCodeMessageInfo(id = "a1", sessionId = "s1", role = "assistant"),
+            parts =
+                listOf(
+                    OpenCodePart(id = INTRO, type = "text", text = "Looking at the parser."),
+                    OpenCodePart(
+                        id = TOOL,
+                        type = "tool",
+                        tool = "bash",
+                        callID = "c1",
+                        state = mapOf("status" to JsonPrimitive("completed")),
+                    ),
+                    OpenCodePart(id = ANSWER, type = "text", text = "Found it"),
+                ),
+        )
+
+    private fun answerDelta(text: String) = OpenCodeEvent.MessagePartDelta("s1", "a1", ANSWER, "text", text)
+
+    @Test
+    fun `a running chat opened again keeps its reply on screen as the turn streams on`() =
+        runTest {
+            uiState.update { it.copy(isRunning = true) }
+            streamCache.forgetChat()
+            val backend = TranscriptBackend(listOf(message("u1", "user", "fix it"), replyInProgress))
+
+            history(this).load(backend, "s1", generation = 0)
+            runCurrent()
+            streamCache.showDelta(answerDelta(", in parse()"))
+
+            val reply = uiState.value.messages.single { it.id == "a1" }
+            assertEquals(listOf(INTRO, TOOL, ANSWER), reply.parts.map { it.id })
+            assertEquals(ANSWER_IN_FULL, (reply.parts.last() as ChatPart.Text).text)
+        }
+
+    @Test
+    fun `a running chat reopened with a follow-up still unrecorded keeps the reply it streams on`() =
+        runTest {
+            val followUp = ChatMessage(id = "u2", isUser = true, parts = listOf(ChatPart.Text("u2-p", "and the tests")))
+            val prompts = ChatUndeliveredPrompts(uiState, isOfflinePlaceholder = { false })
+            // Sent into the running turn, after the first prompt was recorded.
+            uiState.update { it.copy(messages = listOf(ChatMessage(id = "u1", isUser = true), followUp)) }
+            prompts.track("s1", "u2")
+            // Reopened: the runtime records the follow-up only once the turn ends, so its bubble is put
+            // back and drawn last, after the reply.
+            uiState.update { it.copy(messages = listOf(followUp), isRunning = true) }
+            streamCache.forgetChat()
+            val backend = TranscriptBackend(listOf(message("u1", "user", "fix it"), replyInProgress))
+
+            ChatHistory(this, uiState, streamCache, onLoaded = { loaded += it }, undelivered = prompts).load(backend, "s1", generation = 0)
+            runCurrent()
+            streamCache.showDelta(answerDelta(", in parse()"))
+
+            assertEquals(listOf("u1", "a1", "u2"), uiState.value.messages.map { it.id })
+            val reply = uiState.value.messages.single { it.id == "a1" }
+            assertEquals(listOf(INTRO, TOOL, ANSWER), reply.parts.map { it.id })
+            assertEquals(ANSWER_IN_FULL, (reply.parts.last() as ChatPart.Text).text)
+        }
+
+    @Test
+    fun `text that streamed in while the transcript was loading continues the part's start`() =
+        runTest {
+            uiState.update { it.copy(isRunning = true) }
+            streamCache.forgetChat()
+            val backend = TranscriptBackend(listOf(message("u1", "user", "fix it"), replyInProgress))
+
+            history(this).load(backend, "s1", generation = 0)
+            // The end of the part, streamed before the read came back; the read already has "it".
+            streamCache.showDelta(answerDelta("it, in"))
+            runCurrent()
+            streamCache.showDelta(answerDelta(" parse()"))
+
+            val reply = uiState.value.messages.single { it.id == "a1" }
+            assertEquals(listOf("u1", "a1"), uiState.value.messages.map { it.id })
+            assertEquals(listOf(INTRO, TOOL, ANSWER), reply.parts.map { it.id })
+            assertEquals(ANSWER_IN_FULL, (reply.parts.last() as ChatPart.Text).text)
+        }
+
+    @Test
+    fun `a chat opened after its turn ended takes its transcript as it is`() =
+        runTest {
+            streamCache.forgetChat()
+            val backend = TranscriptBackend(listOf(message("u1", "user", "fix it"), replyInProgress))
+
+            history(this).load(backend, "s1", generation = 0)
+            runCurrent()
+
+            assertEquals(emptySet<String>(), streamCache.streamedIds)
+            assertEquals("Found it", (uiState.value.messages.last().parts.last() as ChatPart.Text).text)
+        }
+
     private fun message(
         id: String,
         role: String,
@@ -297,5 +390,12 @@ class ChatSessionOpeningTest {
         ) = true
 
         override fun events(): Flow<OpenCodeEvent> = emptyFlow()
+    }
+
+    private companion object {
+        const val INTRO = "a1-intro"
+        const val TOOL = "a1-tool"
+        const val ANSWER = "a1-answer"
+        const val ANSWER_IN_FULL = "Found it, in parse()"
     }
 }
