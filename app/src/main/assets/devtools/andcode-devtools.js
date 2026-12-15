@@ -908,6 +908,25 @@
     return parts.join(' > ');
   }
 
+  // The screen's size in CSS px: the layout viewport (the root's clientWidth and clientHeight; the
+  // body's in quirks mode), in which scrollWidth and element boxes are measured too, also while the
+  // user has zoomed in. Not innerWidth/innerHeight: Chrome and Android WebView size those to the page
+  // zoomed all the way out, so on a page wider than the screen they come out up to 4 times too big
+  // (1536 for a 384 px screen). The same rule as the tools' own viewport line.
+  function screenSize() {
+    var root = layoutRoot() || {};
+    return {
+      width: Math.round(root.clientWidth || window.innerWidth || 0),
+      height: Math.round(root.clientHeight || window.innerHeight || 0)
+    };
+  }
+
+  // The element whose client box is the layout viewport: the body in quirks mode, else the root.
+  function layoutRoot() {
+    if (document.compatMode === 'BackCompat' && document.body) return document.body;
+    return document.documentElement;
+  }
+
   // Why [node] does not show, or '' when it does: its own box, its style, or an ancestor's.
   function hiddenReason(node, style, rect) {
     if (!node.isConnected) return 'it is no longer in the page';
@@ -920,6 +939,8 @@
       if (walk.hidden) return who + ' the hidden attribute';
     }
     if (rect.width === 0 && rect.height === 0) return 'its box is 0x0';
+    // innerWidth on purpose: fixed elements are placed in Chrome's fixed viewport, which is sized to
+    // the page zoomed all the way out, so one beyond the screen can still be shown by zooming out.
     var vw = window.innerWidth || 0;
     var vh = window.innerHeight || 0;
     if (style.position === 'fixed') {
@@ -1085,7 +1106,7 @@
         x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height),
         margin: boxOf(style, 'margin'), padding: boxOf(style, 'padding'), border: boxOf(style, 'border', '-width'),
       },
-      viewport: { width: window.innerWidth || 0, height: window.innerHeight || 0, scrollY: Math.round(window.scrollY || 0) },
+      viewport: Object.assign(screenSize(), { scrollY: Math.round(window.scrollY || 0) }),
       hidden: pseudo ? '' : hiddenReason(node, style, rect),
       inline: clip(node.getAttribute('style') || '', 500),
       styles: styles,
@@ -1114,7 +1135,8 @@
   }
 
   function agentLayout() {
-    var width = window.innerWidth || document.documentElement.clientWidth || 0;
+    var screen = screenSize();
+    var width = screen.width;
     var page = Math.max(document.documentElement.scrollWidth || 0, document.body ? document.body.scrollWidth : 0);
     var nodes = document.body ? document.body.getElementsByTagName('*') : [];
     var total = Math.min(nodes.length, CHECK_MAX_NODES);
@@ -1149,7 +1171,7 @@
     var body = document.body;
     var empty = !body || (!String(body.innerText || '').trim() && !body.querySelector('img,svg,canvas,video,iframe,input,button'));
     return {
-      viewport: { width: width, height: window.innerHeight || 0 },
+      viewport: { width: width, height: screen.height },
       pageWidth: page,
       wide: wide,
       images: images,
@@ -1486,7 +1508,7 @@
         memory: memory,
         nodes: document.getElementsByTagName('*').length,
         resources: resources,
-        viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio },
+        viewport: Object.assign(screenSize(), { dpr: window.devicePixelRatio }),
         userAgent: navigator.userAgent,
         readyState: document.readyState,
       });
