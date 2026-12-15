@@ -117,11 +117,13 @@ check that the fork's build pieces above are still present (the two publishing w
 guards among them) and that `AndroidManifest.xml` declares `largeHeap` exactly once.
 
 One exception, by the owner's choice: the release that includes upstream's v1.2.53 is named v1.2.50
-(`versionName` 1.2.50, with v1.2.53's `versionCode` 84, so it still updates v1.2.29). The next sync
-of a newer upstream release takes upstream's numbers again. Upstream has a v1.2.50 tag of its own
-(versionCode 81). `git fetch upstream main` brings no tags, but a plain `git fetch upstream` does,
-and a clone that holds that tag keeps it when it fetches `origin`; `git fetch origin tag v1.2.50`
-refuses to replace it. So before listing the fork's changes since this release, run:
+(`versionName` 1.2.50, with v1.2.53's `versionCode` 84, so the next release, with upstream's higher
+`versionCode`, still updates it). It is also the first signed release; v1.2.29 and earlier were
+AndCode LH, which it cannot update. The next sync of a newer upstream release takes upstream's
+numbers again. Upstream has a v1.2.50 tag of its own (versionCode 81). `git fetch upstream main`
+brings no tags, but a plain `git fetch upstream` does, and a clone that holds that tag keeps it when
+it fetches `origin`; `git fetch origin tag v1.2.50` refuses to replace it. So before listing the
+fork's changes since this release, run:
 
 ```bash
 git tag -d v1.2.50 && git fetch origin tag v1.2.50
