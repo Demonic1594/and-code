@@ -29,8 +29,9 @@ enum class ClaudePermissionMode(
         "plan",
         R.string.claude_permission_plan,
         R.string.claude_permission_plan_desc,
-        // AndCode's reading tools, as Claude Code's own Read and Grep need no approval here; not the
-        // ones that can start a language server from the project, which would run its code.
+        // AndCode's reading tools, as Claude Code's own Read and Grep need none inside the project
+        // (these take any path; see AndCodeReadTools); not the ones that can start a language server
+        // from the project, which would run its code.
         allowedTools = AndCodeReadTools.CLAUDE_TOOL_NAMES_WITHOUT_LANGUAGE_SERVERS,
     ),
     ASK(

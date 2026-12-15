@@ -148,7 +148,7 @@ any page you open would; AndCode does not relay them.
   dependencies to OSV. No code, prompt, account or token is sent, and answers are cached in the
   runtime for an hour.
 - **Agents messaging other chats.** The `and-code-sessions` server is registered with every
-  agent on the device (Codex's configuration included), but does nothing until you turn on **Let
+  agent on the device (for Codex, on its command line), but does nothing until you turn on **Let
   agents message other chats** (the settings server cannot change it). While it is on, an agent can
   list your chats on this device, read a chat's recent messages (yours and the agent's), send a
   message to a chat (that chat's agent then runs a turn), and start a new chat. Listing your chats

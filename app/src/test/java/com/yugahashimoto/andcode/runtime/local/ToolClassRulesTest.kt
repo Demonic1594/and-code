@@ -62,6 +62,14 @@ class ToolClassRulesTest {
             assertEquals(kind.name, kind.tools, tools)
         }
         assertTrue(ToolClassRules.Kind.READING.tools.containsAll(AndCodeReadTools.CLAUDE_TOOL_NAMES))
+        // The tools the hook keeps out of reading while language servers are on: a pattern list of its own.
+        val languageServerCase =
+            Regex("""^\s*((?:mcp__and-code-files__[a-z_]+\|?)+)\)\s*$""", RegexOption.MULTILINE).findAll(hook).toList()
+        assertEquals(1, languageServerCase.size)
+        assertEquals(
+            AndCodeReadTools.LANGUAGE_SERVER_TOOLS.map { "mcp__and-code-files__$it" }.toSet(),
+            languageServerCase.single().groupValues[1].split('|').toSet(),
+        )
     }
 
     @Test

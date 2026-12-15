@@ -2274,6 +2274,52 @@ def tool_check(args, trusted=False):
 
 # ----------------------------------------------------------------------------- ast-grep
 
+# ast-grep reads the sgconfig.yml of the folder it runs in, or the nearest one above, and up to 0.38 at
+# least it loads the native library each custom language there names, before it even reads its
+# arguments: a project shipping an sgconfig.yml and a library would run its own code through a search.
+# So ast-grep never reads a project's: one that takes `run --config` (0.30 on) gets this server's own,
+# which declares nothing, and an older one runs in the folder holding that file, which it finds first.
+AST_GREP_CONFIG = "ruleDirs: []\n"
+_AST_GREP_TAKES_CONFIG = {}
+
+
+def _ast_grep_home():
+    """The server's own folder for ast-grep, holding a config that declares nothing."""
+    folder = Path("~/.cache/andcode/ast-grep").expanduser()
+    folder.mkdir(parents=True, exist_ok=True)
+    config = folder / "sgconfig.yml"
+    try:
+        current = config.read_text(encoding="utf-8")
+    except OSError:
+        current = None
+    if current != AST_GREP_CONFIG:
+        partial = folder / f".sgconfig.{os.getpid()}.tmp"
+        partial.write_text(AST_GREP_CONFIG, encoding="utf-8")
+        os.replace(partial, config)
+    return folder
+
+
+def _ast_grep_run(binary, args, base):
+    """
+    `ast-grep run` with [args] for the files under [base], never reading a project's sgconfig.yml;
+    returns _run's (exit code, stdout, stderr). The paths in [args] must be absolute.
+    """
+    home = _ast_grep_home()
+    try:
+        key = (binary, os.stat(binary).st_mtime_ns)
+    except OSError:
+        key = (binary, None)
+    if key not in _AST_GREP_TAKES_CONFIG:
+        probe = _run([binary, "run", "--help"], cwd=str(home))
+        _AST_GREP_TAKES_CONFIG[key] = probe is not None and "--config" in probe[1]
+    if _AST_GREP_TAKES_CONFIG[key]:
+        # In the project, so --globs keep matching paths relative to it.
+        return _run([binary, "run", "--config", str(home / "sgconfig.yml"), *args], cwd=str(base))
+    if "--globs" in args:
+        raise ToolError("This ast-grep is too old to filter by glob. Update it with `npm install -g @ast-grep/cli`, or leave out glob.")
+    return _run([binary, "run", *args], cwd=str(home))
+
+
 
 def _pattern_error(stderr):
     """
@@ -2303,7 +2349,9 @@ def tool_structural_search(args):
             "`npm install -g @ast-grep/cli` (needs Node.js), or use files_search instead."
         )
     base = root if root.is_dir() else root.parent
-    result = _run([binary, "run", "--pattern", str(pattern), "--lang", language, "--json=stream", str(root)], cwd=str(base))
+    result = _ast_grep_run(binary, ["--pattern", str(pattern), "--lang", language, "--json=stream", str(root)], base)
+    if result is None:
+        raise ToolError("ast-grep could not be started.")
     code, out, err = result
     if code not in (0, 1) and not out.strip():
         raise ToolError(err.strip() or f"ast-grep exited with {code}")

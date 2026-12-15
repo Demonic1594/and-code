@@ -122,6 +122,11 @@ mode they belong to the **Reading files** kind (Command rules), allowed or asked
 server installed in the project, which runs the project's code, once **Use installed language servers** is
 on: Plan does not pre-approve them, and the hook leaves them out of the reading kind while language servers
 are on (`ANDCODE_LSP`, else the app's `language-servers.json`, as the files server decides).
+Unlike Read, which asks before a file outside the project, these tools take any path, so in Plan they can
+read such a file without asking; it reaches only the model, as anything Accept edits' pre-approved Bash reads
+does. `files_structural_search` runs ast-grep with an empty config of the server's own
+(`~/.cache/andcode/ast-grep/sgconfig.yml`), never the project's `sgconfig.yml`, whose custom languages
+make older ast-grep releases load a native library from the project.
 
 Claude Code defers MCP tools behind its tool search, while its own Read, Edit and Bash stay loaded. The
 built-in servers mark their core tools `_meta["anthropic/alwaysLoad"]`, so these load upfront too (about
