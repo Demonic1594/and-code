@@ -626,9 +626,9 @@ def _may_define(text, language, name):
         end = at + len(name)
         before = text[at - 1] if at else " "
         after = text[end] if end < len(text) else " "
-        if not (before.isalnum() or before in "_$") and not (after.isalnum() or after in "_$"):
-            if gate(text, text.rfind("\n", 0, at) + 1, at):
-                return True
+        whole = not (before.isalnum() or before in "_$") and not (after.isalnum() or after in "_$")
+        if whole and gate(text, text.rfind("\n", 0, at) + 1, at):
+            return True
         at = text.find(name, end)
     return False
 
