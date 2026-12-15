@@ -1340,7 +1340,7 @@ def _fallback_positions(name, base, wanted, line, matches, given=None):
     among the matches, since each has its own server. [wanted] holds the files `file` ([given]) may
     name (see [_resolve_in]); when two of them fit, which one is meant is asked.
     """
-    definition = re.compile(r"\b" + DEFINITION_WORDS + r"\s+(?:[\w.<>]+\.)?" + re.escape(name) + r"\b")
+    definition = re.compile(r"\b" + DEFINITION_WORDS + r"\s+(?:[\w.<>]+\.)?" + re.escape(name) + r"(?![\w$])")
     if wanted:
         if line is not None:
             if len(wanted) > 1:

@@ -375,7 +375,7 @@ class BrowserMcpModeScriptTest {
                 calls = []
                 state = {"mode": "hidden", "hidden": None, "ended": "idle", "lastRequestId": "r1"}
                 m.read_state = lambda: state
-                m._last_hidden_url = "$url"
+                m._hidden_urls["r1"] = "$url"
                 def show(args):
                     calls.append(args)
                     state.update({"hidden": {"state": "ready", "targetId": "HID", "requestId": "r1", "url": args["url"]}, "ended": None})
@@ -415,7 +415,7 @@ class BrowserMcpModeScriptTest {
             listOf(
                 "state['ended'] = 'closed_by_user'",
                 "state['ended'] = 'renderer_gone'",
-                "m._last_hidden_url = None",
+                "m._hidden_urls.clear()",
                 "state['lastRequestId'] = 'theirs'",
                 "state['mode'] = 'visible'",
             )
@@ -434,10 +434,10 @@ class BrowserMcpModeScriptTest {
             run(
                 choseHidden + "\n" +
                     """
-                    m._remember_hidden_url("https://example.com/a")
-                    m._remember_hidden_url("about:blank")
-                    m._remember_hidden_url(None)
-                    print(m._last_hidden_url)
+                    m._remember_hidden_url("r1", "https://example.com/a")
+                    m._remember_hidden_url("r1", "about:blank")
+                    m._remember_hidden_url("r1", None)
+                    print(m._hidden_urls.get("r1"))
                     # A click that follows a link: the address after the call counts, not the one before it.
                     state = {"mode": "hidden", "hidden": {"state": "ready", "targetId": "HID", "requestId": "r1", "url": "https://example.com/a"}}
                     m.read_state = lambda: state
@@ -446,15 +446,84 @@ class BrowserMcpModeScriptTest {
                         return "clicked: A"
                     m.HANDLERS["browser_click"] = click
                     m.run_tool("browser_click", {"ref": 1})
-                    print(m._last_hidden_url)
+                    print(m._hidden_urls.get("r1"))
                     # Another agent's page is not this one's to remember.
                     state["hidden"] = {"state": "ready", "targetId": "HID", "requestId": "theirs", "url": "https://example.com/c"}
                     m.run_tool("browser_click", {"ref": 1})
-                    print(m._last_hidden_url)
+                    print(m._hidden_urls.get("r1"), "theirs" in m._hidden_urls)
                     """.trimIndent(),
             )
 
-        assertEquals("https://example.com/a\nhttps://example.com/b\nhttps://example.com/b", answer)
+        assertEquals("https://example.com/a\nhttps://example.com/b\nhttps://example.com/b False", answer)
+    }
+
+    /**
+     * A server can serve several chats. Chat B's hidden open that the app answers only after the call gave
+     * up still has its address, and an idle close of that page reopens it there, not at chat A's page.
+     */
+    @Test
+    fun `an idle close reopens the page at the address its own request opened`() {
+        val answer =
+            run(
+                """
+                m._last_chosen_mode = "hidden"
+                m._hidden_requests.add("rA")
+                m._remember_hidden_url("rA", "https://a.example/")
+                m._write_command = lambda command: "rB"
+                m._await_answer = lambda request_id, timeout: None
+                print(m.tool_show({"mode": "hidden", "url": "https://b.example/"}) == m.HIDDEN_NOT_OPENED_YET)
+                state = {"mode": "hidden", "hidden": None, "ended": "idle", "lastRequestId": "rB"}
+                m.read_state = lambda: state
+                calls = []
+                m.tool_show = lambda args: calls.append(args) or "no answer"
+                m.HANDLERS["browser_text"] = lambda args: "ran browser_text"
+                m.run_tool("browser_text", {})
+                print(calls)
+                """.trimIndent(),
+            )
+
+        assertEquals("True\n[{'mode': 'hidden', 'url': 'https://b.example/'}]", answer)
+    }
+
+    /**
+     * A reopen the app answers only after the call gave up: once the page opens, the next call that acts
+     * on the old page is not made and says the page loaded afresh, as after a reopen answered in time.
+     */
+    @Test
+    fun `a reopen the app answers late still stops a call made for the old page`() {
+        val url = "https://example.com/a"
+        val answer =
+            run(
+                choseHidden + "\n" +
+                    """
+                    m._hidden_urls["r1"] = "$url"
+                    state = {"mode": "hidden", "hidden": None, "ended": "idle", "lastRequestId": "r1"}
+                    m.read_state = lambda: state
+                    def show(args):
+                        m._hidden_requests.add("r2")
+                        m._last_hidden_request = "r2"
+                        return m.HIDDEN_NOT_OPENED_YET
+                    m.tool_show = show
+                    for name in ("browser_text", "browser_click"):
+                        m.HANDLERS[name] = lambda args, name=name: "ran " + name
+                    print(m.run_tool("browser_text", {}))
+                    state.update({"hidden": {"state": "ready", "targetId": "HID", "requestId": "r2", "url": "$url"}, "ended": None})
+                    print(m.run_tool("browser_click", {"ref": "e3"}))
+                    print(m.run_tool("browser_click", {"ref": "e3"}))
+                    """.trimIndent(),
+            ).lines()
+
+        assertEquals(3, answer.size)
+        assertTrue(
+            answer[0],
+            answer[0].startsWith("The hidden browser had closed after five minutes without use, and opening it again at $url did not work"),
+        )
+        assertTrue(
+            answer[1],
+            answer[1].startsWith("The hidden browser had closed after five minutes without use, so it was opened again at $url.") &&
+                answer[1].endsWith("This call was not made: call browser_read, then repeat it if it still makes sense."),
+        )
+        assertEquals("ran browser_click", answer[2])
     }
 
     /** The visible open waits for the app's answer: on screen, off screen with the user away, or not yet. */

@@ -170,6 +170,9 @@ class Plan:
     def __init__(self):
         self.runs = []
         self.notes = []
+        # Notes on how the call graph picked tests, also in [notes]: a finished run prints them beside the
+        # count of picked files, where they explain it, rather than after the failures, where a clip cuts them.
+        self.graph_notes = []
         self.picked = {"changed": 0, "name": 0, "graph": 0}
         self.tests = set()  # the test files picked, to turn a stack's bare file name into a path
 
@@ -200,20 +203,26 @@ def _graph_tests(root, base, changed, plan, info):
     if graph is None or not hasattr(graph, "tests_for_changes"):
         return {}
     if len(changed) > MAX_GRAPH_FILES:
-        plan.notes.append(f"Call graph skipped: over {MAX_GRAPH_FILES} changed files.")
+        _graph_note(plan, f"Call graph skipped: over {MAX_GRAPH_FILES} changed files.")
         return {}
     try:
         tests = graph.tests_for_changes(root, base, budget_s=GRAPH_BUDGET_S, max_tests=MAX_SELECTED_FILES, info=info)
     except Exception as exc:  # noqa: BLE001 - the graph only adds tests; name matching still works
-        plan.notes.append(f"Call graph not used: {exc}")
+        _graph_note(plan, f"Call graph not used: {exc}")
         return {}
     stop = info.get("stop")
     if stop and stop["why"] == "time":
-        plan.notes.append(
+        _graph_note(
+            plan,
             f"The call graph stopped after {info['seconds']:.1f} s at depth {stop['depth']}, so it may have missed tests; "
-            "it keeps what it read, so the next call finds more. Pass files to name the tests yourself."
+            "it keeps what it read, so the next call finds more. Pass files to name the tests yourself.",
         )
     return tests
+
+
+def _graph_note(plan, note):
+    plan.notes.append(note)
+    plan.graph_notes.append(note)
 
 
 _TEST_NAME = re.compile(r"^(?:test_.*\.py|.*_test\.py|.*(?:Test|Tests|Spec|IT)\.\w+)$")
@@ -1071,6 +1080,7 @@ class Job:
         if any(picked.values()):
             given = "given" if self.plan.scope.endswith("given file(s)") else "changed"
             head.append(f"Picked test files: {picked['changed']} {given}, {picked['name']} by name, {picked['graph']} by call graph.")
+        head.extend(self.plan.graph_notes)
         lines = list(head)
         for run, code, outcome, _ in self.results:
             state = "ok" if code == 0 else f"exit {code}"
@@ -1095,7 +1105,7 @@ class Job:
         for run, code, errors in broken:
             lines.append(f"{run.label} exited {code} without a failing test" + (":" if errors else "; see the log."))
             lines.extend(f"   {line}" for line in errors)
-        lines.extend(self.plan.notes)
+        lines.extend(note for note in self.plan.notes if note not in self.plan.graph_notes)
         lines.append(f"Full output: {self.log}")
         return S._clip("\n".join(lines), self.max_chars)
 

@@ -262,8 +262,14 @@ _last_chosen_mode: str | None = None
 _hidden_requests: set[str] = set()
 # The last of them: only the page it opened, once the user takes it with View, is this agent's visible one.
 _last_hidden_request: str | None = None
-# The address this agent's hidden page was last seen at, so a page closed for being unused reopens there.
-_last_hidden_url: str | None = None
+# The address each of this agent's hidden pages was last seen at, by the request that opened it, so a page
+# closed for being unused reopens where it was. By request, not one for the server: a server shared by several
+# chats must not reopen one chat's page at another's address, and an open the app answers late has its own.
+_hidden_urls: dict[str, str] = {}
+_MAX_HIDDEN_URLS = 64
+# A reopen the app had not answered when it gave up waiting: once that page opens, the next call that acts on
+# the old page is not made, as after a reopen that answered in time.
+_late_reopen: str | None = None
 
 
 def _mine(request_id: object) -> bool:
@@ -308,14 +314,17 @@ def own_hidden_page(state: dict | None) -> dict:
         raise CdpError(HIDDEN_TAKEN)
     if not hidden.get("targetId"):
         raise CdpError(HIDDEN_STARTING)
-    _remember_hidden_url(hidden.get("url"))
+    _remember_hidden_url(hidden.get("requestId"), hidden.get("url"))
     return hidden
 
 
-def _remember_hidden_url(url: object) -> None:
-    global _last_hidden_url
-    if is_web_url(url):
-        _last_hidden_url = str(url).strip()
+def _remember_hidden_url(request_id: object, url: object) -> None:
+    if not isinstance(request_id, str) or not is_web_url(url):
+        return
+    _hidden_urls.pop(request_id, None)
+    _hidden_urls[request_id] = str(url).strip()
+    while len(_hidden_urls) > _MAX_HIDDEN_URLS:
+        del _hidden_urls[next(iter(_hidden_urls))]
 
 
 def ended_message(state: dict | None) -> str:
@@ -947,18 +956,16 @@ def tool_show(args: dict) -> str:
     _last_chosen_mode = mode
     _hidden_requests.add(request_id)
     _last_hidden_request = request_id
+    # Before waiting: the app may open the page after this call has given up on it.
+    _remember_hidden_url(request_id, url)
     state = _await_answer(request_id, HIDDEN_OPEN_TIMEOUT)
     if state is None:
-        return (
-            "the app has not opened the hidden browser yet (it reads requests while it is on screen or an agent "
-            "is working); call browser_status in a moment"
-        )
+        return HIDDEN_NOT_OPENED_YET
     if state.get("viewedRequestId") == request_id:
         return f"the user tapped View as the hidden browser opened, so {url} is on their screen. " + VIEWED
     hidden = state.get("hidden")
     if not isinstance(hidden, dict) or hidden.get("requestId") != request_id or not hidden.get("targetId"):
         return ended_message(state)
-    _remember_hidden_url(url)
     _await_load(hidden["targetId"])
     return (
         f"opened {url} in the hidden browser; the user's screen did not change. They see \"Agent is browsing "
@@ -3234,6 +3241,10 @@ _NEEDS_OLD_PAGE = {
     "browser_upload",
     "browser_history",
 }
+HIDDEN_NOT_OPENED_YET = (
+    "the app has not opened the hidden browser yet (it reads requests while it is on screen or an agent "
+    "is working); call browser_status in a moment"
+)
 REOPENED = (
     "The hidden browser had closed after five minutes without use, so it was opened again at {url}. It loaded "
     "afresh: handles from browser_read, the scroll position and anything typed on the old page are gone."
@@ -3250,6 +3261,7 @@ def _reopen_after_idle() -> tuple[bool, str] | None:
     Only after an idle close: a page the user closed, that Android ended or that the chat took with it
     stays closed. Returns whether it opened and what to tell the agent, or None when there is nothing to reopen.
     """
+    global _late_reopen
     state = read_state()
     if chosen_mode(state) != "hidden" or not state or state.get("ended") != "idle" or state.get("hidden") is not None:
         return None
@@ -3263,12 +3275,14 @@ def _reopen_after_idle() -> tuple[bool, str] | None:
     if not isinstance(closed, str) or not _mine(closed) or closed in _reopen_tried:
         return None
     _reopen_tried.add(closed)
-    url = _last_hidden_url
+    url = _hidden_urls.get(closed)
     if not url:
         return None
     answer = tool_show({"mode": "hidden", "url": url})
     if answer.startswith(f"opened {url} in the hidden browser"):
         return True, REOPENED.format(url=url)
+    if answer.startswith(HIDDEN_NOT_OPENED_YET):
+        _late_reopen = _last_hidden_request
     return False, (
         f"The hidden browser had closed after five minutes without use, and opening it again at {url} did not work: {answer}"
     )
@@ -3280,14 +3294,41 @@ def run_tool(name: str, args: dict) -> str:
     # A tool reading the chat's preview does not need the hidden page.
     reopened = None if name in _NO_REOPEN or args.get("target") == "preview" else _reopen_after_idle()
     if reopened is None:
-        return _noting_url(handler, args)
+        late = _late_reopen_landed()
+        if late is None:
+            return _noting_url(handler, args)
+        if _needs_old_page(name, args):
+            return late + NOT_MADE
+        return late + "\n" + _noting_url(handler, args)
     opened, note = reopened
     if not opened:
         return note
-    goes_back = name == "browser_navigate" and args.get("action") in ("back", "forward")
-    if name in _NEEDS_OLD_PAGE or args.get("ref") is not None or goes_back:
-        return note + " This call was not made: call browser_read, then repeat it if it still makes sense."
+    if _needs_old_page(name, args):
+        return note + NOT_MADE
     return note + "\n" + _noting_url(handler, args)
+
+
+NOT_MADE = " This call was not made: call browser_read, then repeat it if it still makes sense."
+
+
+def _needs_old_page(name: str, args: dict) -> bool:
+    goes_back = name == "browser_navigate" and args.get("action") in ("back", "forward")
+    return name in _NEEDS_OLD_PAGE or args.get("ref") is not None or goes_back
+
+
+def _late_reopen_landed() -> str | None:
+    """What to tell the agent when a reopen that was not answered in time has since opened its page."""
+    global _late_reopen
+    if _late_reopen is None:
+        return None
+    hidden = (read_state() or {}).get("hidden")
+    if not isinstance(hidden, dict) or not hidden.get("targetId"):
+        return None
+    landed = hidden.get("requestId") == _late_reopen
+    _late_reopen = None
+    if not landed:
+        return None
+    return REOPENED.format(url=_hidden_urls.get(hidden["requestId"]) or hidden.get("url") or "its last address")
 
 
 def _noting_url(handler, args: dict) -> str:
@@ -3295,7 +3336,7 @@ def _noting_url(handler, args: dict) -> str:
     answer = handler(args)
     hidden = (read_state() or {}).get("hidden")
     if isinstance(hidden, dict) and _mine(hidden.get("requestId")):
-        _remember_hidden_url(hidden.get("url"))
+        _remember_hidden_url(hidden.get("requestId"), hidden.get("url"))
     return answer
 
 

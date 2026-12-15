@@ -692,6 +692,11 @@ _DEF_KEYWORDS = (
 )
 
 
+# After a name: no further name character. Unlike \b, this also ends a name that ends in ? or ! (Ruby's
+# `def empty?(x)`), where no word boundary follows.
+_NAME_END = r"(?![\w$])"
+
+
 def _definition_hint(name, lang=None):
     """
     A loose test for a line that may define [name]; the file's parsed symbols have the last word. In a
@@ -701,13 +706,13 @@ def _definition_hint(name, lang=None):
     if lang in KEYWORD_DEFINED:
         regex = _DEF_HINTS.get((name, "keyword"))
         if regex is None:
-            regex = _DEF_HINTS[(name, "keyword")] = re.compile(_DEF_KEYWORDS + re.escape(name) + r"\b")
+            regex = _DEF_HINTS[(name, "keyword")] = re.compile(_DEF_KEYWORDS + re.escape(name) + _NAME_END)
         return regex
     regex = _DEF_HINTS.get(name)
     if regex is None:
         n = re.escape(name)
         regex = _DEF_HINTS[name] = re.compile(
-            _DEF_KEYWORDS + n + r"\b"
+            _DEF_KEYWORDS + n + _NAME_END +
             r"|^\s*(?:@\S+\s+)*(?:(?:public|private|protected|internal|static|final|abstract|synchronized|native|default|"
             r"override|open|virtual|inline|extern|const|unsafe|async|readonly|export|get|set)\s+)*"
             r"(?:(?!return\b|new\b|else\b|throw\b|await\b|yield\b|case\b|delete\b|typeof\b|echo\b|in\b|assert\b|if\b|elif\b|while\b|for\b|not\b|and\b|or\b|is\b|with\b|raise\b)[\w$<>\[\],.?*&]+\s+)?" + n + r"\s*(?:<[^>]*>)?\s*\("
@@ -1457,6 +1462,13 @@ def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_ar
     symbol = str(symbol or "").strip()
     if not symbol:
         raise S.ToolError("symbol is required, like 'render', 'Report.render' or 'tools.report.render'")
+    if line in (None, ""):
+        line = None
+    else:
+        try:
+            line = int(line)
+        except (TypeError, ValueError):
+            raise S.ToolError(f"{line_arg} must be a line number, not {line!r}") from None
     parts = [p for p in re.split(r"\.|::|#", symbol) if p]
     name, qualifier = parts[-1], parts[:-1]
     hits = grep_names(root, [name])
@@ -1470,7 +1482,7 @@ def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_ar
                 node = Node(path, sym, model["lang"])
                 if qualifier and not _qualified_like(node, qualifier, root, model):
                     continue
-                if line and not (sym["s"] <= int(line) <= sym["e"]):
+                if line and not (sym["s"] <= line <= sym["e"]):
                     continue
                 found.append(node)
         return found
