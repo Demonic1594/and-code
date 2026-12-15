@@ -373,7 +373,7 @@ class BrowserMcpModeScriptTest {
             choseHidden + "\n" +
                 """
                 calls = []
-                state = {"mode": "hidden", "hidden": None, "ended": "idle"}
+                state = {"mode": "hidden", "hidden": None, "ended": "idle", "lastRequestId": "r1"}
                 m.read_state = lambda: state
                 m._last_hidden_url = "$url"
                 def show(args):
@@ -402,29 +402,54 @@ class BrowserMcpModeScriptTest {
 
         val failed = run(prelude + "\nm.tool_show = lambda args: 'Could not open the page'\nprint(m.run_tool('browser_text', {}))")
         assertEquals(
-            "The hidden browser had closed after five minutes without use, and opening it again at $url did not work: Could not open the page",
+            "The hidden browser had closed after five minutes without use, and opening it again at $url did not work: " +
+                "Could not open the page",
             failed,
         )
         // browser_status describes the closed browser, it does not reopen it.
         assertEquals("ran browser_status\n[]", run(prelude + "\nprint(m.run_tool('browser_status', {}))\nprint(calls)"))
-        for (kept in listOf("state['ended'] = 'closed_by_user'", "state['ended'] = 'renderer_gone'", "m._last_hidden_url = None")) {
+        // Kept closed: a page closed another way, no address, another agent's page that closed (the status is
+        // shared), and a call that reads the chat's preview, which does not need the hidden page.
+        val kept =
+            listOf(
+                "state['ended'] = 'closed_by_user'",
+                "state['ended'] = 'renderer_gone'",
+                "m._last_hidden_url = None",
+                "state['lastRequestId'] = 'theirs'",
+            )
+        assertEquals("ran browser_text\n[]", run(prelude + "\nprint(m.run_tool('browser_text', {'target': 'preview'}))\nprint(calls)"))
+        for (kept in kept) {
             assertEquals(kept, "ran browser_text\n[]", run(prelude + "\n$kept\nprint(m.run_tool('browser_text', {}))\nprint(calls)"))
         }
     }
 
     @Test
-    fun `the last address remembered is the hidden page's own web address`() {
+    fun `the last address remembered is where the agent's last call left its hidden page`() {
         val answer =
             run(
-                """
-                m._remember_hidden_url("https://example.com/a")
-                m._remember_hidden_url("about:blank")
-                m._remember_hidden_url(None)
-                print(m._last_hidden_url)
-                """.trimIndent(),
+                choseHidden + "\n" +
+                    """
+                    m._remember_hidden_url("https://example.com/a")
+                    m._remember_hidden_url("about:blank")
+                    m._remember_hidden_url(None)
+                    print(m._last_hidden_url)
+                    # A click that follows a link: the address after the call counts, not the one before it.
+                    state = {"mode": "hidden", "hidden": {"state": "ready", "targetId": "HID", "requestId": "r1", "url": "https://example.com/a"}}
+                    m.read_state = lambda: state
+                    def click(args):
+                        state["hidden"] = dict(state["hidden"], url="https://example.com/b")
+                        return "clicked: A"
+                    m.HANDLERS["browser_click"] = click
+                    m.run_tool("browser_click", {"ref": 1})
+                    print(m._last_hidden_url)
+                    # Another agent's page is not this one's to remember.
+                    state["hidden"] = {"state": "ready", "targetId": "HID", "requestId": "theirs", "url": "https://example.com/c"}
+                    m.run_tool("browser_click", {"ref": 1})
+                    print(m._last_hidden_url)
+                    """.trimIndent(),
             )
 
-        assertEquals("https://example.com/a", answer)
+        assertEquals("https://example.com/a\nhttps://example.com/b\nhttps://example.com/b", answer)
     }
 
     /** The visible open waits for the app's answer: on screen, off screen with the user away, or not yet. */

@@ -50,6 +50,15 @@ class BrowserTextHiddenTest {
     }
 
     @Test
+    fun `an inline SVG's style sheet is not text`() {
+        // SVG elements keep their tag names in lower case.
+        val answer = text("{'include_hidden': True}", article = "Short.", svgStyle = ".a { fill: red } ".repeat(30))
+
+        assertTrue(answer, "fill" !in answer)
+        assertTrue(answer, "not shown" !in text("{}", article = "Short.", svgStyle = ".a { fill: red } ".repeat(30)))
+    }
+
+    @Test
     fun `a few hidden menus are not worth a line`() {
         val answer = text("{}", article = "Short.")
 
@@ -59,8 +68,9 @@ class BrowserTextHiddenTest {
     private fun text(
         args: String,
         article: String = "Paris is the capital of France. ".repeat(40).trim(),
+        svgStyle: String = "",
     ): String {
-        val page = stub(article)
+        val page = stub(article, svgStyle)
         return runner.run(
             """
             import subprocess
@@ -80,8 +90,14 @@ class BrowserTextHiddenTest {
         )
     }
 
-    /** A body with a heading, a paragraph, a script and a closed <details> holding [article]; innerText has only what shows. */
-    private fun stub(article: String): File =
+    /**
+     * A body with a heading, a paragraph, a script, an inline SVG with [svgStyle] and a closed <details>
+     * holding [article]; innerText has only what shows.
+     */
+    private fun stub(
+        article: String,
+        svgStyle: String,
+    ): File =
         folder.newFile().apply {
             writeText(
                 """
@@ -98,6 +114,7 @@ class BrowserTextHiddenTest {
                   el('H1', [t('Paris')]),
                   el('P', [t('Paris is a city.')]),
                   el('SCRIPT', [t('var secret = 1;')]),
+                  el('svg', [el('style', [t('$svgStyle')])]),
                   el('DETAILS', [el('SUMMARY', [t('History')]), el('SECTION', [t('$article')])]),
                 ], 'Paris\n\nParis is a city.\n\nHistory');
                 const page = { JSON, Math, String, location: { href: 'https://example.org/wiki/Paris' },

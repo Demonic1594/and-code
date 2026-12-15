@@ -908,20 +908,15 @@
     return parts.join(' > ');
   }
 
-  // The visible part of the page in CSS px. Not innerWidth/innerHeight: Chrome and Android WebView
-  // size those to the page zoomed all the way out, so on a page wider than the screen they come out
-  // up to 4 times too big (1536 for a 384 px screen). The layout viewport (the root's clientWidth and
-  // clientHeight; the body's in quirks mode) holds the screen's size whatever the content, and
-  // visualViewport shrinks it while the user has zoomed in. The same rule as the tools' own reads.
+  // The screen's size in CSS px: the layout viewport (the root's clientWidth and clientHeight; the
+  // body's in quirks mode), in which scrollWidth and element boxes are measured too, also while the
+  // user has zoomed in. Not innerWidth/innerHeight: Chrome and Android WebView size those to the page
+  // zoomed all the way out, so on a page wider than the screen they come out up to 4 times too big
+  // (1536 for a 384 px screen). The same rule as the tools' own viewport line.
   function screenSize() {
     var root = document.compatMode === 'BackCompat' && document.body ? document.body : document.documentElement;
     var w = (root && root.clientWidth) || window.innerWidth || 0;
     var h = (root && root.clientHeight) || window.innerHeight || 0;
-    var vv = window.visualViewport;
-    if (vv && vv.width > 0 && vv.height > 0) {
-      w = Math.min(w, vv.width);
-      h = Math.min(h, vv.height);
-    }
     return { width: Math.round(w), height: Math.round(h) };
   }
 

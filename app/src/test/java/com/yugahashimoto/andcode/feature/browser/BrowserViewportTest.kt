@@ -46,12 +46,12 @@ class BrowserViewportTest {
     }
 
     @Test
-    fun `while the user has zoomed in, the default scroll moves most of what is shown`() {
+    fun `while the user has zoomed in, the default scroll moves most of what is shown, in the page's own px`() {
         val answer = runTools("zoomed")
 
         assertEquals(
             listOf(
-                "viewport: 192x332 CSS px, devicePixelRatio 3.75, scroll 0,0 of height 4000 " +
+                "viewport: 384x663 CSS px, devicePixelRatio 3.75, scroll 0,0 of height 4000 " +
                     "(browser_click takes CSS px: screenshot px / devicePixelRatio)",
                 "scrollBy 0,265.6",
             ),
@@ -76,6 +76,8 @@ class BrowserViewportTest {
         val layout = runAgentLayout()
 
         assertEquals("""{"width":384,"height":663} 2738 div#wide""", layout)
+        // Zoomed in, the page and its boxes are still measured in the 384 px layout viewport, so is the screen.
+        assertEquals(layout, runAgentLayout(zoomed = true))
         val report =
             runner.run(
                 """
@@ -161,13 +163,14 @@ class BrowserViewportTest {
     }
 
     /** Runs the page agent's agentLayout on the same overflowing page: its screen, page width and first wide element. */
-    private fun runAgentLayout(): String {
+    private fun runAgentLayout(zoomed: Boolean = false): String {
+        val visual = if (zoomed) "{ width: 192, height: 331.5, scale: 2 }" else "{ width: 384, height: 663, scale: 1 }"
         val agent =
             listOf("src/main/assets/devtools/andcode-devtools.js", "app/src/main/assets/devtools/andcode-devtools.js")
                 .map(::File)
                 .first { it.isFile }
         val probe =
-            folder.newFile("layout.js").apply {
+            folder.newFile().apply {
                 writeText(
                     """
                     const vm = require('vm');
@@ -185,7 +188,7 @@ class BrowserViewportTest {
                       console: quiet, location: { href: 'http://127.0.0.1:8080/' }, performance: { now: () => 1 },
                       setTimeout: () => 0, Date, JSON, Math, String, Number, Array, Object, Error, Promise, Map, Set, RegExp, URL,
                       addEventListener() {}, Request: function () {}, navigator: {}, fetch: () => Promise.reject(new Error('x')),
-                      innerWidth: 1536, innerHeight: 2655, visualViewport: { width: 384, height: 663, scale: 1 },
+                      innerWidth: 1536, innerHeight: 2655, visualViewport: $visual,
                       getComputedStyle: () => ({ position: 'static', overflowX: 'visible', visibility: 'visible' }),
                       document: {
                         title: 'Wide', addEventListener() {}, compatMode: 'CSS1Compat', body,

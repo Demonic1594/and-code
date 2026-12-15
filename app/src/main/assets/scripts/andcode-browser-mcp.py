@@ -1231,16 +1231,20 @@ def tool_read(args: dict) -> str:
         page.close()
 
 
-# The visible part of the page in CSS px, as [width, height]. Not innerWidth/innerHeight: Chrome and
-# Android WebView size those to the page zoomed all the way out, so on a page wider than the screen
-# they come out up to 4 times too big (1536 for a 384 px screen). The layout viewport (the root's
-# clientWidth/clientHeight; the body's in quirks mode) holds the screen's size whatever the content,
-# and visualViewport shrinks it while the user has zoomed in.
-_SCREEN_SIZE_JS = (
-    "(() => { const root = document.compatMode === 'BackCompat' && document.body ? document.body "
-    ": document.documentElement; "
+# The screen's size in CSS px, as [width, height]: the layout viewport (the root's clientWidth and
+# clientHeight; the body's in quirks mode), the space the page lays itself out in and the coordinates
+# getBoundingClientRect and browser_click use. Not innerWidth/innerHeight: Chrome and Android WebView
+# size those to the page zoomed all the way out, so on a page wider than the screen they come out up to
+# 4 times too big (1536 for a 384 px screen).
+_LAYOUT_JS = (
+    "const root = document.compatMode === 'BackCompat' && document.body ? document.body : document.documentElement; "
     "let w = (root && root.clientWidth) || innerWidth || 0, h = (root && root.clientHeight) || innerHeight || 0; "
-    "const vv = window.visualViewport; "
+)
+_LAYOUT_SIZE_JS = "(() => { " + _LAYOUT_JS + "return [Math.round(w), Math.round(h)]; })()"
+# What is shown of it: smaller while the user has zoomed in (visualViewport). browser_scroll's default
+# step uses this, so a scroll moves most of what is on screen and skips nothing.
+_SHOWN_SIZE_JS = (
+    "(() => { " + _LAYOUT_JS + "const vv = window.visualViewport; "
     "if (vv && vv.width > 0 && vv.height > 0) { w = Math.min(w, vv.width); h = Math.min(h, vv.height); } "
     "return [Math.round(w), Math.round(h)]; })()"
 )
@@ -1248,7 +1252,7 @@ _SCREEN_SIZE_JS = (
 # Reads the CSS viewport and device pixel ratio, so screenshot pixels can be mapped to the CSS
 # coordinates browser_click takes (screenshot pixels / devicePixelRatio = CSS pixels).
 _VIEWPORT_EXPR = (
-    "(() => { const [width, height] = " + _SCREEN_SIZE_JS + "; "
+    "(() => { const [width, height] = " + _LAYOUT_SIZE_JS + "; "
     "return JSON.stringify({width: width, height: height, "
     "devicePixelRatio: window.devicePixelRatio || 1, scrollX: Math.round(window.scrollX), "
     "scrollY: Math.round(window.scrollY), "
@@ -1389,8 +1393,8 @@ TEXT_JS = r"""(() => {
   const walk = (node) => {
     for (let child = node.firstChild; child; child = child.nextSibling) {
       if (child.nodeType === 3) parts.push(child.nodeValue);
-      else if (child.nodeType === 1 && !skip.test(child.tagName)) {
-        const isBlock = block.test(child.tagName);
+      else if (child.nodeType === 1 && !skip.test(String(child.tagName).toUpperCase())) {
+        const isBlock = block.test(String(child.tagName).toUpperCase());
         if (isBlock) parts.push('\n');
         walk(child);
         if (isBlock) parts.push('\n');
@@ -2411,7 +2415,7 @@ def tool_press_key(args: dict) -> str:
 # position is read back.
 SCROLL_JS = r"""(() => {
   const dx = %f, dy = %f;
-  const screen = """ + _SCREEN_SIZE_JS + r""";
+  const screen = """ + _LAYOUT_SIZE_JS + r""";
   const before = [scrollX, scrollY];
   window.scrollBy({ left: dx, top: dy, behavior: 'instant' });
   let box = null;
@@ -2480,7 +2484,7 @@ def tool_scroll(args: dict) -> str:
         direction, amount = request
         if amount is None:
             # Most of a screen, so a line or two stays in view across the jump.
-            width, height = json.loads(str(_evaluate(page, "JSON.stringify(" + _SCREEN_SIZE_JS + ")")))
+            width, height = json.loads(str(_evaluate(page, "JSON.stringify(" + _SHOWN_SIZE_JS + ")")))
             amount = (width if direction[0] else height) * 0.8
         dx, dy = direction[0] * amount, direction[1] * amount
         return describe_scroll(json.loads(str(_evaluate(page, SCROLL_JS % (dx, dy)))))
@@ -3095,7 +3099,8 @@ TOOLS = [
         "description": (
             "Capture the active browser's page as PNG. Returns the saved path, then the CSS viewport "
             "size and devicePixelRatio for mapping screenshot pixels to browser_click. The hidden browser's "
-            "page is not drawn anywhere, so it has no picture: the reply says so at once and how to get one."
+            "page is not drawn anywhere, nor is the visible browser's page while it waits off screen for the user, so "
+            "those have no picture: the reply says so at once and how to get one."
         ),
         "inputSchema": {
             "type": "object",
@@ -3162,8 +3167,8 @@ TOOLS = [
             "After editing a web app, check it in one call: reloads the page, waits for it to settle, then "
             "reports console errors and warnings, failed or unanswered requests, layout problems on this phone "
             "screen (sideways scrolling and the elements causing it, broken images, no viewport tag, tap "
-            "targets under 24 px) and saves a screenshot (none in the hidden browser, whose page is not drawn; "
-            "the report says so). Use this instead of separate browser_console, browser_network and "
+            "targets under 24 px) and saves a screenshot (none of a page that is not drawn, such as the hidden "
+            "browser's; the report says so). Use this instead of separate browser_console, browser_network and "
             "browser_screenshot calls; follow up with those or browser_inspect."
         ),
         "inputSchema": {
@@ -3236,6 +3241,9 @@ def _reopen_after_idle() -> tuple[bool, str] | None:
     state = read_state()
     if chosen_mode(state) != "hidden" or not state or state.get("ended") != "idle" or state.get("hidden") is not None:
         return None
+    # The status is the app's, shared by every agent: only the agent whose page closed opens it again.
+    if not _mine(state.get("lastRequestId")):
+        return None
     url = _last_hidden_url
     if not url:
         return None
@@ -3250,18 +3258,26 @@ def _reopen_after_idle() -> tuple[bool, str] | None:
 def run_tool(name: str, args: dict) -> str:
     """Runs the tool [name], first opening this agent's hidden page again if it closed for being unused."""
     handler = HANDLERS[name]
-    if name in _NO_REOPEN:
-        return handler(args)
-    reopened = _reopen_after_idle()
+    # A tool reading the chat's preview does not need the hidden page.
+    reopened = None if name in _NO_REOPEN or args.get("target") == "preview" else _reopen_after_idle()
     if reopened is None:
-        return handler(args)
+        return _noting_url(handler, args)
     opened, note = reopened
     if not opened:
         return note
     goes_back = name == "browser_navigate" and args.get("action") in ("back", "forward")
     if name in _NEEDS_OLD_PAGE or args.get("ref") is not None or goes_back:
         return note + " This call was not made: call browser_read, then repeat it if it still makes sense."
-    return note + "\n" + handler(args)
+    return note + "\n" + _noting_url(handler, args)
+
+
+def _noting_url(handler, args: dict) -> str:
+    """Runs [handler], then keeps the address its call left this agent's hidden page at (a click may move it)."""
+    answer = handler(args)
+    hidden = (read_state() or {}).get("hidden")
+    if isinstance(hidden, dict) and _mine(hidden.get("requestId")):
+        _remember_hidden_url(hidden.get("url"))
+    return answer
 
 
 def respond(obj: dict) -> None:
