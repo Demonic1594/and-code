@@ -164,6 +164,9 @@ class LocalOpenCodeAcpRuntime(
      */
     @Volatile private var directoryAuthMethods: Pair<Long, Map<String, List<ProviderAuthMethod>>>? = null
 
+    /** Providers whose key OpenCode 2.x refused when handed over, so it is not offered on every listing. */
+    private val refusedCarryOver: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     @Volatile private var latestCommands: List<AcpAvailableCommand> = emptyList()
 
     @Volatile private var activeProcess: ActiveAcpProcess? = null
@@ -1037,8 +1040,8 @@ class LocalOpenCodeAcpRuntime(
             val customDefs = customProviders?.definitions().orEmpty()
             val openCodeTwo = isOpenCodeTwo()
 
-            // Prefer official CLI `opencode models --verbose` for rich model metadata (context limits,
-            // names, providers). Fall back to the last good CLI listing, then to ACP configOptions.
+            // Prefer official CLI `opencode models` (1.x `--verbose` adds rich model metadata such as
+            // context limits). Fall back to the last good CLI listing, then to ACP configOptions.
             // A brand-new chat has no ACP session yet, so the CLI is the only source there.
             val cliResult =
                 runCatching { commandRunner(modelsCommand(openCodeTwo), MODELS_CLI_TIMEOUT_SECONDS, null) }
@@ -1091,7 +1094,8 @@ class LocalOpenCodeAcpRuntime(
                     addAll(connectedFromAuth)
                     // OpenCode 2.x lists only the models it can use, so every provider it names is
                     // connected, including ones connected by OAuth, which 2.x keeps out of auth.json.
-                    if (openCodeTwo) addAll(fromCli.keys)
+                    // Only this call's answer counts: an older one may name a provider since disconnected.
+                    if (openCodeTwo) addAll(parsedCli.keys)
                     if ("opencode" in mergedProviders) add("opencode")
                     customDefs.forEach { def -> if (providerCredentials?.hasCredential(def.id) == true) add(def.id) }
                 }.toList()
@@ -1124,13 +1128,14 @@ class LocalOpenCodeAcpRuntime(
      */
     suspend fun providerDirectory(): ProviderCatalog =
         withContext(Dispatchers.IO) {
+            val openCodeTwo = isOpenCodeTwo()
             val fetched =
                 runCatching {
                     ephemeralHttp.withClient { api ->
                         val catalog = api.providers()
                         // Read before keys are handed over: on 2.x it also tells the client each key's form.
                         val methods = runCatching { api.providerAuthMethods() }.getOrNull()
-                        val carried = if (isOpenCodeTwo()) carryKeysOver(api, catalog.connected.toSet()) else 0
+                        val carried = if (openCodeTwo) carryKeysOver(api, catalog.connected.toSet()) else 0
                         (if (carried > 0) api.providers() else catalog) to methods
                     }
                 }.getOrNull()
@@ -1465,6 +1470,10 @@ class LocalOpenCodeAcpRuntime(
      * Hands OpenCode 2.x the API keys the app holds for providers [connected] leaves out. 2.x copied
      * auth.json into its database once, on first start, so a key saved after that (or before an
      * update to 2.x that found nothing to copy) never reached it. Returns how many were handed over.
+     *
+     * A key 2.x refuses (no such integration, or a form with required fields) is not offered again
+     * while the app runs. A key the app still holds is handed over again if it was disconnected in
+     * OpenCode itself rather than here; disconnecting here removes it from both.
      */
     private suspend fun carryKeysOver(
         api: OpenCodeApi,
@@ -1473,8 +1482,12 @@ class LocalOpenCodeAcpRuntime(
         val rootfs = installedRuntimeProvider()?.rootfs
         val keys = readAuthApiKeys(rootfs) + providerCredentials?.credentials().orEmpty()
         return keys
-            .filter { (providerId, key) -> providerId !in connected && key.isNotBlank() }
-            .count { (providerId, key) -> runCatching { api.setProviderApiKey(providerId, key) }.getOrDefault(false) }
+            .filter { (providerId, key) -> providerId !in connected && providerId !in refusedCarryOver && key.isNotBlank() }
+            .count { (providerId, key) ->
+                runCatching { api.setProviderApiKey(providerId, key) }.getOrDefault(false).also { saved ->
+                    if (!saved) refusedCarryOver += providerId
+                }
+            }
     }
 
     /** The API keys auth.json holds, by provider. OAuth entries are left out. */
