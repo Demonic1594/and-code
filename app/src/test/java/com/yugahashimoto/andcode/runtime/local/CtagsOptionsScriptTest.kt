@@ -5,7 +5,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Universal-ctags reads option files from the folder it runs in (.ctags, .ctags.d) before its own
+ * Universal-ctags reads option files from the folder it runs in (.ctags.d, ctags.d) before its own
  * arguments, so a project's would steer the files server's symbol reads, which agents may call
  * without asking. The server passes --options=NONE first, so none is read. A stand-in ctags records
  * its arguments.

@@ -402,7 +402,7 @@ def _ctags_symbols(files):
     ctags = _which("ctags", "universal-ctags")
     if ctags is None or not files:
         return None
-    # --options=NONE first: no option file is read, so a project's .ctags or .ctags.d never applies.
+    # --options=NONE first: no option file is read, so a project's .ctags.d or ctags.d never applies.
     cmd = [ctags, "--options=NONE", "--output-format=json", "--fields=+nKSe", "--extras=-F", "-f", "-", "-L", "-"]
     result = _run(cmd, stdin="\n".join(str(f) for f in files) + "\n")
     if result is None or result[0] != 0 or '"_type"' not in result[1]:
@@ -2320,7 +2320,6 @@ def ast_grep_run(binary, args, base):
     if "--globs" in args:
         raise ToolError("This ast-grep is too old to filter by glob. Update it with `npm install -g @ast-grep/cli`, or leave out glob.")
     return _run([binary, "run", *args], cwd=str(home))
-
 
 
 def _pattern_error(stderr):
