@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -83,6 +84,13 @@ import com.yugahashimoto.andcode.ui.theme.AndCodeTheme
 import kotlinx.coroutines.delay
 
 private const val TOTAL_STEPS = 5
+
+/** Fetches of the provider list during setup, until it holds providers to connect. */
+private const val PROVIDER_LIST_ATTEMPTS = 5
+private const val PROVIDER_LIST_FIRST_DELAY_MS = 2_000L
+
+/** Room for a fetch to finish: it starts a short-lived `opencode serve` and runs `opencode models`. */
+private const val PROVIDER_LIST_RETRY_DELAY_MS = 10_000L
 
 internal fun shouldStartRuntimeInstall(
     installComplete: Boolean,
@@ -267,12 +275,20 @@ fun AndroidSetupScreen(
         if (codexSelected) onRefreshCodexState()
     }
 
-    LaunchedEffect(openCodeReady, openCodeSelected, settingsState.availableProviders, settingsState.providerAuthMethods) {
+    val latestSettingsState by rememberUpdatedState(settingsState)
+    LaunchedEffect(openCodeReady, openCodeSelected) {
         if (!openCodeSelected || !openCodeReady) return@LaunchedEffect
-        if (settingsState.availableProviders.isNotEmpty() && settingsState.providerAuthMethods.isNotEmpty()) return@LaunchedEffect
-        delay(2000)
-        onRefreshCatalog()
-        onRefreshProviderAuth()
+        // A list of connected providers only is the chat's catalogue, read before the runtime could
+        // serve its directory of everything that can be connected. A failed fetch returns that same
+        // list again, so nothing changes to restart this effect: retry a few times on a timer.
+        repeat(PROVIDER_LIST_ATTEMPTS) { attempt ->
+            delay(if (attempt == 0) PROVIDER_LIST_FIRST_DELAY_MS else PROVIDER_LIST_RETRY_DELAY_MS)
+            val current = latestSettingsState
+            val listsProvidersToConnect = current.availableProviders.any { it.id !in current.connectedProviderIds }
+            if (listsProvidersToConnect && current.providerAuthMethods.isNotEmpty()) return@LaunchedEffect
+            onRefreshCatalog()
+            onRefreshProviderAuth()
+        }
     }
 
     val primaryAction: SetupPrimaryAction? =
