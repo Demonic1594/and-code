@@ -608,7 +608,14 @@ def make_plan(root, args, job_dir):
     graph = _graph_tests(root, base, files, plan, info) if needs_graph else {}
     if info.get("over"):
         # Known before reading most of the project: say so now, not after the slow part.
-        if info["stop"].get("estimate"):
+        stop = info["stop"]
+        if stop.get("estimate") and stop["depth"] > 1:
+            # Counted by the name of a caller found on the way, not by what changed.
+            reached = ", ".join(info.get("names", [])[:3]) or "what changed"
+
+            def how(count, what):
+                return f"About {count} test files use the name {what}, which calls {reached}, over the limit of {MAX_SELECTED_FILES}"
+        elif stop.get("estimate"):
 
             def how(count, what):
                 return f"About {count} test files use the name {what}, over the limit of {MAX_SELECTED_FILES}"
@@ -617,7 +624,7 @@ def make_plan(root, args, job_dir):
             def how(count, what):
                 return f"More than {MAX_SELECTED_FILES} test files reach {what}, the limit"
 
-        names = info.get("search_names") if info["stop"].get("estimate") else info.get("names")
+        names = (stop.get("names") or info.get("search_names")) if stop.get("estimate") else info.get("names")
         raise S.ToolError(_too_many(root, files, info["tests"], how, names or [], [Path(p) for p in info.get("sample", [])]))
     picked = _select(root, files, kinds & {"gradle", "python"}, graph, plan)
     gradle = {home: tests for (kind, home), tests in picked.items() if kind == "gradle"}

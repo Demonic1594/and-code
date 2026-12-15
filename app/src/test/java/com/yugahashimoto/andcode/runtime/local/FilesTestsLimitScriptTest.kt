@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.runtime.local
 
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -216,6 +217,60 @@ class FilesTestsLimitScriptTest {
     }
 
     @Test
+    fun `a same-named name imported from the package above does not count against the limit`() {
+        write("pyproject.toml", "[project]", "name = \"demo\"", "version = \"0\"")
+        write("pkg/__init__.py", "import logging", "", "logger = logging.getLogger(\"demo\")")
+        write("pkg/core.py", "def logger(name):", "    return name")
+        write("tests/test_core.py", "from pkg.core import logger", "", "", "def test_logger():", "    assert logger(\"a\") == \"a\"")
+        for (i in 1..210) {
+            write("tests/test_log_$i.py", "from pkg import logger", "", "", "def test_log_$i():", "    logger.info(\"x\")")
+        }
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "python")
+
+        write("pkg/core.py", "def logger(name):", "    return name + \"\"")
+        val result = JSONObject(callTool("files_run_tests", """{"dry_run": true}"""))
+        val text = result.getJSONArray("content").getJSONObject(0).getString("text")
+        assertFalse(result.toString(), result.optBoolean("isError"))
+        assertFalse(text, text.contains("test_log_"))
+    }
+
+    @Test
+    fun `a refusal counted through a caller names that caller`() {
+        write("pyproject.toml", "[project]", "name = \"demo\"", "version = \"0\"")
+        write("pkg/__init__.py")
+        write("pkg/fmt.py", "def fmt_value(v):", "    return str(v)")
+        write("pkg/render.py", "from pkg.fmt import fmt_value", "", "", "def render(v):", "    return \"<\" + fmt_value(v) + \">\"")
+        write("tests/test_fmt.py", "from pkg.fmt import fmt_value", "", "", "def test_fmt():", "    assert fmt_value(1) == \"1\"")
+        for (i in 1..250) {
+            write("tests/test_r_$i.py", "from pkg.render import render", "", "", "def test_r_$i():", "    assert render(1)")
+        }
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "python")
+
+        write("pkg/fmt.py", "def fmt_value(v):", "    return str(v) + \"\"")
+        val result = JSONObject(callTool("files_run_tests", """{"dry_run": true}"""))
+        val text = result.getJSONArray("content").getJSONObject(0).getString("text")
+        assertTrue(result.toString(), result.optBoolean("isError"))
+        assertTrue(text, text.contains("test files use the name render, which calls fmt_value, over the limit of 200, so nothing ran."))
+        assertTrue(text, text.contains("The tests in the changed files' own folders are tests/test_fmt.py."))
+    }
+
+    @Test
+    fun `a plain call statement is not read as a possible definition`() {
+        val graph = "m.MODULES['andcode_files_graph']"
+        val lines =
+            listOf(
+                "print(bool($graph._definition_hint('track', 'python').search('    track(1)')))",
+                "print(bool($graph._definition_hint('track', 'python').search('def track(n):')))",
+                "print(bool($graph._definition_hint('track', 'kotlin').search('    track(1)')))",
+                "print(bool($graph._definition_hint('track', 'java').search('    void track(int n) {')))",
+                "print(bool($graph._definition_hint('track', 'java').search('    assert track(1);')))",
+            )
+        assertEquals("False\nTrue\nFalse\nTrue\nFalse", python(*lines.toTypedArray()))
+    }
+
+    @Test
     fun `a same-named function imported from elsewhere does not count against the limit`() {
         write("pyproject.toml", "[project]", "name = \"demo\"", "version = \"0\"")
         write("pkg/__init__.py")
@@ -297,7 +352,6 @@ class FilesTestsLimitScriptTest {
         if (starts("go", "version")) assertTrue(text, text.contains("./svc25"))
     }
 
-    /** Whether [pid] is a live process (not a zombie); unit tests compile against android.jar, which has no ProcessHandle. */
 
     private fun write(
         path: String,
@@ -319,13 +373,11 @@ class FilesTestsLimitScriptTest {
     private fun callTool(
         name: String,
         arguments: String,
-        environment: Map<String, String> = emptyMap(),
         setup: List<String> = emptyList(),
     ): String {
         val request = JSONObject().put("name", name).put("arguments", JSONObject(arguments))
         return python(
             "import json, os",
-            *environment.map { (key, value) -> "os.environ['$key'] = r'''$value'''" }.toTypedArray(),
             *setup.toTypedArray(),
             "request = json.loads(r'''$request''')",
             "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",

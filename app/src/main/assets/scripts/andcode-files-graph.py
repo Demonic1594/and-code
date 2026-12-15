@@ -680,14 +680,30 @@ def hits_names(hits):
     return {name for lines in hits.values() for _, _, found in lines for name, _ in found}
 
 
-def _definition_hint(name):
-    """A loose test for a line that may define [name]; the file's parsed symbols have the last word."""
+# Languages where every definition the symbol index reads starts with a keyword.
+KEYWORD_DEFINED = {"python", "kotlin", "go", "rust", "swift", "ruby"}
+_DEF_KEYWORDS = (
+    r"\b(?:fun|def|function|func|fn|class|interface|object|struct|enum|trait|type|typealias|protocol|record|module|"
+    r"union|impl|extension|actor)\s+(?:\([^)]*\)\s*)?(?:<[^>]*>\s*)?(?:[\w$.<>?,* ]+\.)?"
+)
+
+
+def _definition_hint(name, lang=None):
+    """
+    A loose test for a line that may define [name]; the file's parsed symbols have the last word. In a
+    language whose definitions all start with a keyword (def, fun, func, fn), only such a line counts, so a
+    plain call statement (`track(1)`) does not make the file worth parsing.
+    """
+    if lang in KEYWORD_DEFINED:
+        regex = _DEF_HINTS.get((name, "keyword"))
+        if regex is None:
+            regex = _DEF_HINTS[(name, "keyword")] = re.compile(_DEF_KEYWORDS + re.escape(name) + r"\b")
+        return regex
     regex = _DEF_HINTS.get(name)
     if regex is None:
         n = re.escape(name)
         regex = _DEF_HINTS[name] = re.compile(
-            r"\b(?:fun|def|function|func|fn|class|interface|object|struct|enum|trait|type|typealias|protocol|record|module|"
-            r"union|impl|extension|actor)\s+(?:\([^)]*\)\s*)?(?:<[^>]*>\s*)?(?:[\w$.<>?,* ]+\.)?" + n + r"\b"
+            _DEF_KEYWORDS + n + r"\b"
             r"|^\s*(?:@\S+\s+)*(?:(?:public|private|protected|internal|static|final|abstract|synchronized|native|default|"
             r"override|open|virtual|inline|extern|const|unsafe|async|readonly|export|get|set)\s+)*"
             r"(?:(?!return\b|new\b|else\b|throw\b|await\b|yield\b|case\b|delete\b|typeof\b|echo\b|in\b|assert\b|if\b|elif\b|while\b|for\b|not\b|and\b|or\b|is\b|with\b|raise\b)[\w$<>\[\],.?*&]+\s+)?" + n + r"\s*(?:<[^>]*>)?\s*\("
@@ -700,8 +716,11 @@ def definitions_in(hits, names):
     """{name: [(path, symbol)]} for the definitions of [names] among the files in [hits]."""
     candidates = set()
     for path, lines in hits.items():
+        lang = _language(path)
         for _, text, found in lines:
-            if any(_definition_hint(name).search(text) for name, _ in found):
+            if text.rstrip().endswith(";") and re.match(r"\s*[\w$]+\s*\(", text):
+                continue  # a call statement, `track(1);`: no declaration starts with the bare name
+            if any(_definition_hint(name, lang).search(text) for name, _ in found):
                 candidates.add(path)
                 break
     defs = {name: [] for name in names}
@@ -786,9 +805,9 @@ def _start_home(node, root):
 def _home_imports(path, home, root):
     """
     The names the file at [path] imports by name from [home] (from _start_home), under their own names:
-    `from pkg.core import a, b as c` gives a for pkg/core.py, as does `from pkg import a` (a package
-    re-exports its modules' names); `import com.app.verify` gives verify. A sibling module (`pkg.log`) and
-    relative imports are left out. Cached until the file changes.
+    `from pkg.core import a, b as c` gives a for pkg/core.py; `import com.app.verify` gives verify. Imports
+    from a package above the module (which may or may not re-export the name), from a sibling module and
+    relative imports are left out, so the count stays a lower bound. Cached until the file changes.
     """
     try:
         key = (path, home, root, os.stat(path).st_mtime_ns)
@@ -803,10 +822,7 @@ def _home_imports(path, home, root):
         place = re.escape(where)
         names = set()
         if kind == "python":
-            # The module itself or a package above it: pkg.core, pkg.
-            parts = where.split(".")
-            places = "|".join(re.escape(".".join(parts[:i])) for i in range(len(parts), 0, -1))
-            for match in re.finditer(rf"^[ \t]*from[ \t]+(?:{places})[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)", text, re.M):
+            for match in re.finditer(rf"^[ \t]*from[ \t]+{place}[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)", text, re.M):
                 for item in re.sub(r"#[^\n]*", "", match.group(1)).strip("()").split(","):
                     words = item.split()
                     if words and words[0].isidentifier() and (len(words) == 1 or words[1:] == ["as", words[0]]):
@@ -1321,7 +1337,8 @@ class Walk:
         if len(using) <= self.max_tests:
             return False
         self.tests = using
-        self.stop = {"depth": depth, "why": "tests", "partial": True, "estimate": True}
+        counted = sorted(name for name in unique if homes.get(name))
+        self.stop = {"depth": depth, "why": "tests", "partial": True, "estimate": True, "names": counted}
         return True
 
     def out_of_time(self):
