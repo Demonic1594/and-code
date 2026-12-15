@@ -42,9 +42,9 @@ def send(message):
 def loaded():
     loading["state"] = "done"
     send({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": "project", "value": {"kind": "end"}}})
-    for mid, include in loading["held"]:
-        entries = ANSWERS["references"] if include else ANSWERS["references"][1:]
-        send({"jsonrpc": "2.0", "id": mid, "result": locations(entries)})
+    for mid, with_declaration in loading["held"]:
+        held = ANSWERS["references"] if with_declaration else ANSWERS["references"][1:]
+        send({"jsonrpc": "2.0", "id": mid, "result": locations(held)})
 
 
 def start_loading():
