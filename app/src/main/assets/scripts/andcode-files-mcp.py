@@ -1305,15 +1305,19 @@ def _fallback_positions(name, base, wanted, line, matches):
 
     A references request is answered from any use of a name, so a text match will do: the one that
     reads like a definition if there is one, else the first. Without `file`, one per language family
-    among the matches, since each has its own server.
+    among the matches, since each has its own server. [wanted] holds the files `file` may name, most
+    likely first (see [_resolve_in]).
     """
     definition = re.compile(r"\b" + DEFINITION_WORDS + r"\s+(?:[\w.<>]+\.)?" + re.escape(name) + r"\b")
     if wanted:
         if line is not None:
-            return [(Path(wanted), line, False)]
-        here = [m for m in matches if str(Path(base, m[0]).resolve()) == wanted]
-        look = [m for m in here if definition.search(m[2])] or here
-        return [(Path(base, look[0][0]).resolve(), look[0][1], definition.search(look[0][2]) is not None)] if look else []
+            return [(Path(wanted[0]), line, False)]
+        for path in wanted:
+            here = [m for m in matches if str(Path(base, m[0]).resolve()) == path]
+            look = [m for m in here if definition.search(m[2])] or here
+            if look:
+                return [(Path(base, look[0][0]).resolve(), look[0][1], definition.search(look[0][2]) is not None)]
+        return []
     by_family = {}
     for path, number, text, _ in matches:
         spec = LSP.spec_for(path) if LSP is not None else None
