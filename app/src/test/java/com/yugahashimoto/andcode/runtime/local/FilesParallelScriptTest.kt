@@ -91,6 +91,60 @@ class FilesParallelScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `a call that reuses a running call's id is answered too before the server ends`() {
+        // Only a client breaking JSON-RPC sends one, but the slower call's reply must not be lost when input ends.
+        val (replies, _) = serve(listOf(call(1, READ, "slow"), call(1, READ, "quick", sleep = 0.05)))
+
+        assertEquals(listOf("quick:", "slow:"), replies.map { text(it) })
+    }
+
+    @Test
+    fun `a tool name that is not a string is an unknown tool and the server keeps serving`() {
+        val odd = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":["$READ"],"arguments":{}}}"""
+
+        val (replies, _) = serve(listOf(odd, call(2, READ, "after", sleep = 0.0)))
+
+        val byId = replies.associateBy { it.get("id").toString() }
+        assertTrue(replies.toString(), text(byId.getValue("1")).startsWith("unknown tool"))
+        assertEquals("after:", text(byId.getValue("2")))
+    }
+
+    @Test
+    fun `SIGTERM stops the server while a client has stopped reading its replies`() {
+        // More replies than a pipe holds leave a worker blocked writing one: exiting must not wait for it.
+        val ended =
+            python(
+                "import json, signal, subprocess, sys, time",
+                "code = r'''",
+                "import importlib.util, sys",
+                "spec = importlib.util.spec_from_file_location('srv', sys.argv[1])",
+                "srv = importlib.util.module_from_spec(spec)",
+                "spec.loader.exec_module(srv)",
+                "srv.TOOLS.append({'name': '$READ', 'annotations': {'readOnlyHint': True}})",
+                "srv.HANDLERS['$READ'] = lambda args: 'x' * 20000",
+                "srv.main()",
+                "'''",
+                "server = subprocess.Popen(",
+                "    [sys.executable, '-I', '-B', '-c', code, m.__file__],",
+                "    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,",
+                ")",
+                "for i in range(20):",
+                "    call = {'jsonrpc': '2.0', 'id': i, 'method': 'tools/call', 'params': {'name': '$READ', 'arguments': {}}}",
+                "    server.stdin.write((json.dumps(call) + '\\n').encode())",
+                "server.stdin.flush()",
+                "time.sleep(2)",
+                "server.send_signal(signal.SIGTERM)",
+                "try:",
+                "    print('exit', server.wait(timeout=10))",
+                "except subprocess.TimeoutExpired:",
+                "    server.kill()",
+                "    print('still running')",
+            )
+
+        assertEquals("exit 0", ended.lines().last())
+    }
+
+    @Test
     fun `reads run together and anything that changes files runs alone`() {
         val shared = python("print(' '.join(sorted(m._shared_tools())))").split(" ").toSet()
 
@@ -150,6 +204,8 @@ class FilesParallelScriptTest : FilesScriptProject() {
         val params = JSONObject().put("name", name).put("arguments", arguments)
         return JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", "tools/call").put("params", params).toString()
     }
+
+    private fun text(reply: JSONObject) = reply.getJSONObject("result").getJSONArray("content").getJSONObject(0).getString("text")
 
     /** A line [serve] does not send: it waits [seconds] before sending the next one. */
     private fun pause(seconds: Double) = "pause $seconds"

@@ -985,6 +985,7 @@ _UNSYNCABLE = {}
 # Where the last content search looked: "index", "ripgrep", "tgrep" (reading files) or "" (plain Python).
 _LAST_SEARCH = ""
 _TGREP_CHILDREN = []
+_TGREP_START_LOCK = threading.Lock()
 # At most this many index servers per files server; an agent rarely works in more projects at once.
 TGREP_MAX_SERVERS = 2
 _NEVER_INDEXED = {Path("/"), Path.home()}
@@ -1140,12 +1141,13 @@ def _tgrep_ready(root):
     index = state / "index"
     status = _tgrep_status(index)
     if status is None:
-        if sum(child.poll() is None for child in _TGREP_CHILDREN) >= TGREP_MAX_SERVERS:
-            return None
-        try:
-            _tgrep_start(binary, top, state, index, flags)
-        except OSError:
-            pass
+        with _TGREP_START_LOCK:  # calls run on several threads: count and start as one step
+            if sum(child.poll() is None for child in _TGREP_CHILDREN) >= TGREP_MAX_SERVERS:
+                return None
+            try:
+                _tgrep_start(binary, top, state, index, flags)
+            except OSError:
+                pass
         return None
     if status.get("indexing") or status.get("index_build_error") or status.get("publication_recovery_required"):
         return None
@@ -2608,17 +2610,34 @@ def _load_tool_modules():
 _load_tool_modules()
 
 
-# Replies come from several threads; each is written and flushed whole under this lock.
+# Replies come from several threads; each is written whole under this lock.
 _OUT_LOCK = threading.Lock()
+
+
+def _stdout_fd():
+    """stdout's file descriptor, or None when stdout is not a file (a test's StringIO)."""
+    try:
+        return sys.stdout.fileno()
+    except (AttributeError, OSError, ValueError):
+        return None
 
 
 def respond(obj):
     line = json.dumps(obj) + "\n"
     with _OUT_LOCK:
         try:
-            sys.stdout.write(line)
-            sys.stdout.flush()
-        except (BrokenPipeError, ValueError):
+            fd = _stdout_fd()
+            if fd is None:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                return
+            # Written to the descriptor, not through sys.stdout's buffer: a worker blocked here on a client
+            # that stopped reading must not hold the buffer's lock, which exit needs to flush stdout, or
+            # SIGTERM could never stop the server.
+            data = memoryview(line.encode("utf-8"))
+            while data:
+                data = data[os.write(fd, data) :]
+        except (OSError, ValueError):
             pass  # the client has gone; main() ends when stdin closes
 
 
@@ -2645,7 +2664,7 @@ def handle(msg):
     if method == "tools/call":
         params = msg.get("params") or {}
         name = params.get("name")
-        handler = HANDLERS.get(name)
+        handler = HANDLERS.get(name) if isinstance(name, str) else None
         if handler is None:
             return _tool_reply(mid, f"unknown tool: {name}", True)
         try:
@@ -2719,14 +2738,14 @@ class _Calls:
         self.writing = False
         self.threads = 0
         self.idle = 0
-        self.running: set = set()
+        self.running: collections.Counter = collections.Counter()  # id key -> calls running with it
         self.cancelled: set = set()
 
     def submit(self, msg):
         """Queues a tools/call request, starting a thread when more calls wait than threads are idle."""
         name = (msg.get("params") or {}).get("name")
         with self.cond:
-            self.queue.append((_id_key(msg.get("id")), msg, name in self.shared))
+            self.queue.append((_id_key(msg.get("id")), msg, isinstance(name, str) and name in self.shared))
             # Count calls, not threads: an idle thread may not have woken yet when more calls arrive.
             if len(self.queue) > self.idle and self.threads < self.workers:
                 self.threads += 1
@@ -2765,7 +2784,7 @@ class _Calls:
                     self.readers += 1
                 else:
                     self.writing = True
-                self.running.add(key)
+                self.running[key] += 1
                 # Another shared call may be able to start beside this one.
                 self.cond.notify_all()
             try:
@@ -2785,8 +2804,10 @@ class _Calls:
                         self.readers -= 1
                     else:
                         self.writing = False
-                    self.running.discard(key)
-                    self.cancelled.discard(key)
+                    self.running[key] -= 1
+                    if not self.running[key]:
+                        del self.running[key]
+                        self.cancelled.discard(key)
                     self.cond.notify_all()
 
     def drain(self):
