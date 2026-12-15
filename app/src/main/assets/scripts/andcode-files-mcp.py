@@ -229,6 +229,30 @@ def _resolve(path):
     return target
 
 
+def _resolve_in(path, root):
+    """
+    The real paths [path] may name, most likely first: against the project [root], then against the
+    current directory (where [_show] writes paths from, so a path copied from a reply is taken back).
+    An absolute path, or one through a symlink, ends up as the same real path. A ToolError naming
+    [path] as given when neither holds it.
+    """
+    given = os.path.expanduser(str(path))
+    found = []
+    for base in (Path(root), Path.cwd()):
+        target = Path(base, given).resolve()
+        if target.is_file() and target not in found:
+            found.append(target)
+    if not found:
+        raise ToolError(f"no such file: {path} (looked in the project {root} and in {Path.cwd()})")
+    return found
+
+
+def _two_files(path, paths):
+    """The error for a relative [path] that names a file in the project and another in the current directory."""
+    listed = " and ".join(str(p) for p in paths)
+    return ToolError(f"{path} names two files that both fit, {listed}; pass the absolute path of the one you mean")
+
+
 def _rel(path, base):
     try:
         return os.path.relpath(path, base)
@@ -1283,21 +1307,30 @@ OFF_NOTE = "Language servers are off in AndCode's settings, so these are name ma
 MAX_LSP_FALLBACKS = 3
 
 
-def _fallback_positions(name, base, wanted, line, matches):
+def _fallback_positions(name, base, wanted, line, matches, given=None):
     """
     (path, line) to ask at when the symbol index holds no definition of [name].
 
     A references request is answered from any use of a name, so a text match will do: the one that
     reads like a definition if there is one, else the first. Without `file`, one per language family
-    among the matches, since each has its own server.
+    among the matches, since each has its own server. [wanted] holds the files `file` ([given]) may
+    name (see [_resolve_in]); when two of them fit, which one is meant is asked.
     """
     definition = re.compile(r"\b" + DEFINITION_WORDS + r"\s+(?:[\w.<>]+\.)?" + re.escape(name) + r"\b")
     if wanted:
         if line is not None:
-            return [(Path(wanted), line, False)]
-        here = [m for m in matches if str(Path(base, m[0]).resolve()) == wanted]
-        look = [m for m in here if definition.search(m[2])] or here
-        return [(Path(base, look[0][0]).resolve(), look[0][1], definition.search(look[0][2]) is not None)] if look else []
+            if len(wanted) > 1:
+                raise _two_files(given, wanted)
+            return [(Path(wanted[0]), line, False)]
+        found = []
+        for path in wanted:
+            here = [m for m in matches if str(Path(base, m[0]).resolve()) == path]
+            look = [m for m in here if definition.search(m[2])] or here
+            if look:
+                found.append((path, (Path(base, look[0][0]).resolve(), look[0][1], definition.search(look[0][2]) is not None)))
+        if len(found) > 1:
+            raise _two_files(given, [path for path, _ in found])
+        return [position for _, position in found]
     by_family = {}
     for path, number, text, _ in matches:
         spec = LSP.spec_for(path) if LSP is not None else None
@@ -1325,7 +1358,7 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
         return None, None
     if LSP is None or not LSP.enabled():
         return None, OFF_NOTE if LSP is not None else None
-    wanted = str(_resolve(args.get("file"))) if args.get("file") else None
+    wanted = [str(p) for p in _resolve_in(args.get("file"), base)] if args.get("file") else None
     line = args.get("line")
     if line is not None:
         try:
@@ -1334,10 +1367,10 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
             raise ToolError(f"line must be a number, not {line!r}") from None
     paths = {Path(base, m[0]).resolve() for m in matches}
     if wanted:
-        paths.add(Path(wanted))
+        paths.update(Path(p) for p in wanted)
     definitions = []
     for key, symbols in symbols_for(sorted(paths)).items():
-        if wanted and key != wanted:
+        if wanted and key not in wanted:
             continue
         for symbol in symbols:
             if symbol["name"] != simple:
@@ -1347,6 +1380,11 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
             if line is not None and not (symbol["line"] <= line <= (symbol["end"] or symbol["line"])):
                 continue
             definitions.append((key, symbol))
+    if wanted and len(wanted) > 1:
+        # A relative file can name one file under the project and another under the current directory.
+        holding = [p for p in wanted if any(d[0] == p for d in definitions)]
+        if len(holding) > 1:
+            raise _two_files(args.get("file"), holding)
     # (path, line, title, whether that line is the definition to mark)
     asks = []
     if definitions:
@@ -1364,7 +1402,7 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
             # The qualifier names one definition: with none in the index, a match of the bare name is
             # another symbol's, whoever answers for it.
             return None, f"Language server not used: no definition of {name!r} found here to ask about. These are text matches."
-        for key, number, is_definition in _fallback_positions(simple, base, wanted, line, matches):
+        for key, number, is_definition in _fallback_positions(simple, base, wanted, line, matches, args.get("file")):
             asks.append((key, number, f"{name} at {_show(key)}:{number}", is_definition))
         if not asks:
             return None, f"Language server not used: no definition of {name!r} found here to ask about, so these are text matches."
