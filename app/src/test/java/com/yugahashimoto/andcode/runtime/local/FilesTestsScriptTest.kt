@@ -505,6 +505,27 @@ class FilesTestsScriptTest {
     }
 
     @Test
+    fun `a changed constructor does not count tests that only import its class`() {
+        write("pyproject.toml", "[project]", "name = \"shop\"", "version = \"0\"")
+        write("shop/__init__.py")
+        write("shop/models.py", "class Order:", "    objects = None", "", "    def __init__(self, n):", "        self.n = n")
+        write("tests/test_models.py", "from shop.models import Order", "", "", "def test_order():", "    assert Order(1).n == 1")
+        for (i in 1..211) {
+            val body = arrayOf("def test_order_$i():", "    assert Order.objects is None")
+            write("tests/test_order_$i.py", "from shop.models import Order", "", "", *body)
+        }
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "python")
+
+        write("shop/models.py", "class Order:", "    objects = None", "", "    def __init__(self, n):", "        self.n = n + 0")
+        val result = JSONObject(callTool("files_run_tests", """{"dry_run": true}"""))
+        val text = result.getJSONArray("content").getJSONObject(0).getString("text")
+        assertFalse(result.toString(), result.optBoolean("isError"))
+        assertFalse(text, text.contains("test_order_"))
+        if (starts("python3", "-c", "import pytest")) assertTrue(text, text.contains("tests/test_models.py"))
+    }
+
+    @Test
     fun `a same-named function imported from elsewhere does not count against the limit`() {
         write("pyproject.toml", "[project]", "name = \"demo\"", "version = \"0\"")
         write("pkg/__init__.py")

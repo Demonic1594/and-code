@@ -57,6 +57,9 @@ LSP_BUDGET_S = 60
 # time is not counted: it has LSP_BUDGET_S), or once this many callers are found, and says so.
 IMPACT_BUDGET_S = 10
 MAX_CALLERS = 300
+# Within one depth, matching stops once this many times MAX_CALLERS are found: the rest would only make
+# the reply slower to build, and it is cut to its budget anyway.
+CALLERS_IN_LEVEL_FACTOR = 10
 CACHE_ENV = "ANDCODE_GRAPH_CACHE"
 CACHE_PRUNE_DAYS = 30
 
@@ -687,7 +690,7 @@ def _definition_hint(name):
             r"union|impl|extension|actor)\s+(?:\([^)]*\)\s*)?(?:<[^>]*>\s*)?(?:[\w$.<>?,* ]+\.)?" + n + r"\b"
             r"|^\s*(?:@\S+\s+)*(?:(?:public|private|protected|internal|static|final|abstract|synchronized|native|default|"
             r"override|open|virtual|inline|extern|const|unsafe|async|readonly|export|get|set)\s+)*"
-            r"(?:(?!return\b|new\b|else\b|throw\b|await\b|yield\b|case\b|delete\b|typeof\b|echo\b|in\b)[\w$<>\[\],.?*&]+\s+)?" + n + r"\s*(?:<[^>]*>)?\s*\("
+            r"(?:(?!return\b|new\b|else\b|throw\b|await\b|yield\b|case\b|delete\b|typeof\b|echo\b|in\b|assert\b|if\b|elif\b|while\b|for\b|not\b|and\b|or\b|is\b|with\b)[\w$<>\[\],.?*&]+\s+)?" + n + r"\s*(?:<[^>]*>)?\s*\("
             r"|\b" + n + r"\s*[:=]\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|[\w$]+\s*=>)"
         )
     return regex
@@ -1099,7 +1102,6 @@ class Walk:
         self.deadline = self.started + budget_s if budget_s is not None else None
         self.stop = None  # {"depth", "why": time, callers or tests, "partial": a level was cut short, "estimate"}
         self.unread = 0  # files that use a name, left unread when the time ran out
-        self.unread_tests = 0
         self.tests = set()  # test files among the callers
         self.min_level = min_level
         self.expand_level = expand_level
@@ -1206,7 +1208,6 @@ class Walk:
         models = models_for(sorted(set(hits) | set(extra)), self.deadline, skipped)
         if skipped:
             self.unread += len(skipped)
-            self.unread_tests += sum(1 for path in skipped if _picked_test(path, self.root))
             self.stop = {"depth": depth, "why": "time", "partial": True}
         rows = [(path, number, text, found, None) for path, lines in hits.items() for number, text, found in lines]
         for path, numbers in extra.items():
@@ -1223,8 +1224,9 @@ class Walk:
         found_new = []
         # Matching the files already read is cheap next to reading them: it gets half the budget again.
         hard_stop = self.deadline + self.budget_s / 2 if self.deadline is not None else None
+        level_cap = self.max_callers * CALLERS_IN_LEVEL_FACTOR if self.max_callers is not None else None
         for count, (path, number, text, found, only) in enumerate(rows):
-            if self.stop and self.stop["why"] == "tests":
+            if self.stop and self.stop["why"] in ("tests", "callers"):
                 break
             if hard_stop is not None and count % 256 == 255 and time.monotonic() > hard_stop:
                 self.stop = {"depth": depth, "why": "time", "partial": True}
@@ -1275,6 +1277,8 @@ class Walk:
                         self.nodes[key] = caller
                         self.depth[key] = depth
                         found_new.append(key)
+                        if level_cap is not None and len(found_new) > level_cap:
+                            self.stop = {"depth": depth, "why": "callers", "partial": True}
                         if self.max_tests is not None and _picked_test(path, self.root):
                             self.tests.add(path)
                             if len(self.tests) > self.max_tests:
@@ -1290,14 +1294,14 @@ class Walk:
     def _too_many_tests_by_name(self, hits, names, families, depth):
         """
         Before reading any file: True (and stops) when more test files than max_tests import by name, from
-        where it is defined, a start that is not a member and whose name is defined only once in its
+        where it is defined, a start that is neither a member nor a constructor and whose name is defined once in its
         language. Such an import is a real use, so the count is a safe lower bound found without parsing.
         """
         unique = {
             name: nodes
             for name, nodes in names.items()
             if name not in KEYWORDS
-            and not any(n.member and n.name not in ("__init__", "constructor") for n in nodes)
+            and not any(n.member or n.name in ("__init__", "constructor") for n in nodes)
             and all(families.get((name, _family(n.lang)), 0) <= 1 for n in nodes)
         }
         homes = {name: {_start_home(n, self.root) for n in nodes} - {None} for name, nodes in unique.items()}
@@ -1329,7 +1333,12 @@ class Walk:
             return None
         depth = self.stop["depth"]
         took = f"{time.monotonic() - self.started:.1f} s"
-        if self.stop["why"] == "callers":
+        if self.stop["why"] == "callers" and self.stop.get("partial"):
+            why = (
+                f"Stopped at depth {depth} of {max_depth}: more than {self.max_callers * CALLERS_IN_LEVEL_FACTOR} callers "
+                f"were found there, so the rest of that depth and deeper callers were not traced ({took}). The list is incomplete."
+            )
+        elif self.stop["why"] == "callers":
             why = f"Stopped after depth {depth} of {max_depth}: {self.callers_found()} callers passed the limit of {self.max_callers}, so deeper callers were not traced ({took})."
         elif self.stop["why"] == "tests":
             why = f"Stopped at depth {depth}: more than {self.max_tests} test files reach it ({took})."
@@ -1978,7 +1987,7 @@ def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]
 
     Changed definitions inside test files count too. Raises S.ToolError as files_change_impact does.
     With [budget_s] or [max_tests] the walk stops early; then [info] (a dict) gets "stop" (as Walk.stop),
-    "seconds", "tests" (how many test files were found, or use the names, past max_tests), "unread_tests",
+    "seconds", "tests" (how many test files were found, or use the names, past max_tests),
     "over" (True when more than max_tests test files reach the change), "names" (the changed definitions),
     and "search_names" (the names their callers use)."""
     _, changed_nodes, removed_nodes, _, _, _, _, _ = _changed_definitions(root, base)
@@ -1998,7 +2007,6 @@ def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]
             seconds=time.monotonic() - walk.started,
             tests=len(found),
             sample=sorted(found)[:5],
-            unread_tests=walk.unread_tests,
             over=walk.stop["why"] == "tests",
             names=sorted({node.label for node in starts}),
             search_names=sorted({node.search_name for node in starts}),

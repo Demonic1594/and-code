@@ -458,6 +458,15 @@ class FilesGraphScriptTest {
         assertTrue(capped, capped.contains("so deeper callers were not traced"))
         assertTrue(capped, capped.contains("To narrow it, pass depth: 1, file and line to pick one definition,"))
         assertFalse(capped, capped.contains("Depth 2"))
+
+        // Far more callers at one depth than the limit: matching stops inside that depth too.
+        val fewer = listOf("$graph.MAX_CALLERS = 2", "$graph.CALLERS_IN_LEVEL_FACTOR = 5")
+        val crowded = tool("files_impact", """{"symbol": "popular"}""", setup = fewer)
+        assertTrue(crowded, crowded.contains("11 caller(s) in 11 file(s)"))
+        assertTrue(crowded, crowded.contains("Stopped at depth 1 of 2: more than 10 callers were found there,"))
+        assertTrue(crowded, crowded.contains("so the rest of that depth and deeper callers were not traced"))
+        assertTrue(crowded, crowded.contains("The list is incomplete."))
+        assertFalse(crowded, crowded.contains("Depth 2"))
     }
 
     /** lib.core.popular, called from 30 files, one of whose callers is called in turn. */
