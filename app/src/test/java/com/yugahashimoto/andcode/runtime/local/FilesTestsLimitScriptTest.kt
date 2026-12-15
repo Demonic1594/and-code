@@ -352,7 +352,6 @@ class FilesTestsLimitScriptTest {
         if (starts("go", "version")) assertTrue(text, text.contains("./svc25"))
     }
 
-
     private fun write(
         path: String,
         vararg lines: String,

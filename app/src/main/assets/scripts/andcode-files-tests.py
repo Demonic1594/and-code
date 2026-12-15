@@ -611,7 +611,8 @@ def make_plan(root, args, job_dir):
         stop = info["stop"]
         if stop.get("estimate") and stop["depth"] > 1:
             # Counted by the name of a caller found on the way, not by what changed.
-            reached = ", ".join(info.get("names", [])[:3]) or "what changed"
+            changed = info.get("names", [])
+            reached = (", ".join(changed[:3]) + (f" and {len(changed) - 3} more" if len(changed) > 3 else "")) or "what changed"
 
             def how(count, what):
                 return f"About {count} test files use the name {what}, which calls {reached}, over the limit of {MAX_SELECTED_FILES}"

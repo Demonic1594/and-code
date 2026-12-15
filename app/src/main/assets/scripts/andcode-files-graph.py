@@ -719,7 +719,9 @@ def definitions_in(hits, names):
         lang = _language(path)
         for _, text, found in lines:
             if text.rstrip().endswith(";") and re.match(r"\s*[\w$]+\s*\(", text):
-                continue  # a call statement, `track(1);`: no declaration starts with the bare name
+                # A call statement, `track(1);`: no declaration the symbol index reads starts with the bare
+                # name and ends in a semicolon. Revisit if a language with such declarations is indexed.
+                continue
             if any(_definition_hint(name, lang).search(text) for name, _ in found):
                 candidates.add(path)
                 break
