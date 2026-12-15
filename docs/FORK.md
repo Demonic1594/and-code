@@ -119,10 +119,13 @@ guards among them) and that `AndroidManifest.xml` declares `largeHeap` exactly o
 One exception, by the owner's choice: the release that includes upstream's v1.2.53 is named v1.2.50
 (`versionName` 1.2.50, with v1.2.53's `versionCode` 84, so it still updates v1.2.29). The next sync
 of a newer upstream release takes upstream's numbers again. Upstream has a v1.2.50 tag of its own
-(versionCode 81), and `git fetch upstream main` brings upstream's tags along. A clone that holds
-that tag keeps it when it fetches `origin`, and `git fetch origin tag v1.2.50` refuses to replace
-it, so before listing the fork's changes since this release, run `git tag -d v1.2.50 && git fetch
-origin tag v1.2.50`.
+(versionCode 81). `git fetch upstream main` brings no tags, but a plain `git fetch upstream` does,
+and a clone that holds that tag keeps it when it fetches `origin`; `git fetch origin tag v1.2.50`
+refuses to replace it. So before listing the fork's changes since this release, run:
+
+```bash
+git tag -d v1.2.50 && git fetch origin tag v1.2.50
+```
 
 The fork maintains only `README.md` and `README.ja.md`. The other translations come from upstream
 and follow it, so the "update every translation" rule in [`docs/TRANSLATION.md`](TRANSLATION.md)
