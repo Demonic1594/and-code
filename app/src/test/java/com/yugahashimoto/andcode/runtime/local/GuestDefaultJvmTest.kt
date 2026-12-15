@@ -8,8 +8,10 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.attribute.BasicFileAttributes
 
 class GuestDefaultJvmTest {
     @get:Rule
@@ -43,7 +45,18 @@ class GuestDefaultJvmTest {
 
         pinDefaultJvm(rootfs)
 
-        assertFalse(Files.exists(jvm(rootfs).resolve(FORCED_JVM), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertFalse(Files.exists(jvm(rootfs).resolve(FORCED_JVM), LinkOption.NOFOLLOW_LINKS))
+        assertEquals(JDK_21, link(rootfs, DEFAULT_JVM))
+    }
+
+    @Test
+    fun `a JDK 17 folder without a java in it is not pinned`() {
+        val rootfs = sandbox(jdks = listOf(JDK_21), default = JDK_21)
+        File(jvm(rootfs).toFile(), "$PINNED_JDK/lib").mkdirs()
+
+        pinDefaultJvm(rootfs)
+
+        assertFalse(Files.exists(jvm(rootfs).resolve(FORCED_JVM), LinkOption.NOFOLLOW_LINKS))
         assertEquals(JDK_21, link(rootfs, DEFAULT_JVM))
     }
 
@@ -63,6 +76,7 @@ class GuestDefaultJvmTest {
 
         pinDefaultJvm(rootfs)
 
+        assertEquals("java-11-openjdk", link(rootfs, FORCED_JVM))
         assertEquals(JDK_21, link(rootfs, DEFAULT_JVM))
     }
 
@@ -90,12 +104,23 @@ class GuestDefaultJvmTest {
     fun `pinning again changes nothing and leaves no staged link behind`() {
         val rootfs = sandbox(jdks = listOf(PINNED_JDK, JDK_21), default = JDK_21)
         pinDefaultJvm(rootfs)
-        val modified = Files.getLastModifiedTime(jvm(rootfs).resolve(DEFAULT_JVM), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        val links = listOf(DEFAULT_JVM, FORCED_JVM).map { name -> identity(rootfs, name) }
 
         pinDefaultJvm(rootfs)
 
         assertEquals(listOf(DEFAULT_JVM, FORCED_JVM, PINNED_JDK, JDK_21).sorted(), jvm(rootfs).toFile().list()!!.sorted())
-        assertEquals(modified, Files.getLastModifiedTime(jvm(rootfs).resolve(DEFAULT_JVM), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertEquals(links, listOf(DEFAULT_JVM, FORCED_JVM).map { name -> identity(rootfs, name) })
+    }
+
+    @Test
+    fun `a staged link a stopped pin left behind is replaced`() {
+        val rootfs = sandbox(jdks = listOf(PINNED_JDK, JDK_21), default = JDK_21)
+        Files.createSymbolicLink(jvm(rootfs).resolve("$DEFAULT_JVM.andcode-new"), Paths.get(JDK_21))
+
+        pinDefaultJvm(rootfs)
+
+        assertEquals(FORCED_JVM, link(rootfs, DEFAULT_JVM))
+        assertEquals(listOf(DEFAULT_JVM, FORCED_JVM, PINNED_JDK, JDK_21).sorted(), jvm(rootfs).toFile().list()!!.sorted())
     }
 
     /**
@@ -120,6 +145,12 @@ class GuestDefaultJvmTest {
         rootfs: File,
         name: String,
     ): String = Files.readSymbolicLink(jvm(rootfs).resolve(name)).toString()
+
+    /** The link's own file, which a replacement would change even when it names the same target. */
+    private fun identity(
+        rootfs: File,
+        name: String,
+    ): Any? = Files.readAttributes(jvm(rootfs).resolve(name), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
 
     private companion object {
         const val JDK_21 = "java-21-openjdk"
