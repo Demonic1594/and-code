@@ -8,17 +8,18 @@ Update this file in the same PR that starts, finishes or drops an item.
 
 ## Next
 
-1. **Device check, then release 1.2.53** (Next).
-   Nothing merged since v1.2.29 (#107 onwards) has run on a phone. Go through
+1. **Release 1.2.50, then the device check** (Next).
+   Little merged since v1.2.29 (#107 onwards) has run on a phone yet. Go through
    `docs/DEVICE_VALIDATION.md` plus the device checks listed in each PR since then, on a fresh
    install of the fork's package ID `com.amatsuhara.andcode` (AndCode LH cannot update to it;
    `docs/FORK.md`). Also try what the upstream syncs up to v1.2.53 brought in: Android device
    control and the agent display, on-device OpenCode over ACP (no background server; rewind and
    steering are not available for it yet), deleting from a message onward, and the wireless
-   debugging screen. Then run **Fork release**: this release is 1.2.53 (versionCode 84, as
-   upstream's v1.2.53; notes in `fastlane/metadata/android/*/changelogs/84.txt`). It needs the
-   signing key and its four secrets (`RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`,
-   `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`).
+   debugging screen. **Fork release** is run before the check this time, by the owner's choice: this
+   release is 1.2.50 (versionCode 84, as upstream's v1.2.53; see `docs/FORK.md`; notes in
+   `fastlane/metadata/android/*/changelogs/84.txt`). It needs the signing key and its four secrets
+   (`RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`,
+   `RELEASE_KEY_PASSWORD`).
 
 2. **Agent context: a short summary always, the details on demand** (steps 1 to 4 done:
    `docs/superpowers/plans/2026-12-11-agent-context-on-demand.md`).
