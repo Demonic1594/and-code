@@ -337,4 +337,60 @@ class LocalRuntimeDiagnosticsTest {
         )
         assertEquals(null, parseResidentSetBytes("Name:\topencode\n"))
     }
+
+    @Test
+    fun `a JVM that cannot start fails its row and shows why, not the generic first line`() {
+        val failing =
+            fakeTool(
+                "java",
+                "echo 'Error occurred during initialization of VM'",
+                "echo 'Failed to mark memory page as executable - check if grsecurity/PaX is enabled'",
+                "exit 1",
+            )
+        assertEquals(1 to "Failed to mark memory page as executable - check if grsecurity/PaX is enabled", runCheck("java", failing))
+
+        val working =
+            fakeTool(
+                "java",
+                "echo 'Picked up JAVA_TOOL_OPTIONS: -Xmx256m' >&2",
+                "echo 'openjdk version \"17.0.15\" 2025-04-15' >&2",
+                "echo 'OpenJDK Runtime Environment (build 17.0.15+6-alpine-r0)' >&2",
+            )
+        assertEquals(0 to "openjdk version \"17.0.15\" 2025-04-15", runCheck("java", working))
+    }
+
+    @Test
+    fun `gradle shows its version line, past the blank line and the rule it starts with`() {
+        val gradle =
+            fakeTool("gradle", "echo", "echo '------------------------------------------------------------'", "echo 'Gradle 8.14.3'")
+        assertEquals(0 to "Gradle 8.14.3", runCheck("gradle", gradle))
+    }
+
+    /** A folder holding an executable [name] made of [lines] of shell. */
+    private fun fakeTool(
+        name: String,
+        vararg lines: String,
+    ): java.io.File {
+        val folder = temporaryFolder.newFolder()
+        java.io.File(folder, name).apply {
+            writeText((listOf("#!/bin/sh") + lines).joinToString("\n", postfix = "\n"))
+            setExecutable(true)
+        }
+        return folder
+    }
+
+    /** Runs the check for [id] under sh with [bin] first on the path: its exit status and output. */
+    private fun runCheck(
+        id: String,
+        bin: java.io.File,
+    ): Pair<Int, String> {
+        val command = LocalRuntimeDiagnosticsCollector.OPTIONAL_TOOLS.single { it.id == id }.command
+        val process =
+            ProcessBuilder("sh", "-c", command)
+                .redirectErrorStream(true)
+                .apply { environment()["PATH"] = bin.absolutePath + ":" + environment()["PATH"] }
+                .start()
+        val output = process.inputStream.bufferedReader().readText().trim()
+        return process.waitFor() to output
+    }
 }
