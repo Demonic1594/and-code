@@ -914,10 +914,17 @@
   // zoomed all the way out, so on a page wider than the screen they come out up to 4 times too big
   // (1536 for a 384 px screen). The same rule as the tools' own viewport line.
   function screenSize() {
-    var root = document.compatMode === 'BackCompat' && document.body ? document.body : document.documentElement;
-    var w = (root && root.clientWidth) || window.innerWidth || 0;
-    var h = (root && root.clientHeight) || window.innerHeight || 0;
-    return { width: Math.round(w), height: Math.round(h) };
+    var root = layoutRoot() || {};
+    return {
+      width: Math.round(root.clientWidth || window.innerWidth || 0),
+      height: Math.round(root.clientHeight || window.innerHeight || 0)
+    };
+  }
+
+  // The element whose client box is the layout viewport: the body in quirks mode, else the root.
+  function layoutRoot() {
+    if (document.compatMode === 'BackCompat' && document.body) return document.body;
+    return document.documentElement;
   }
 
   // Why [node] does not show, or '' when it does: its own box, its style, or an ancestor's.

@@ -52,10 +52,10 @@ class BrowserTextHiddenTest {
     @Test
     fun `an inline SVG's style sheet is not text`() {
         // SVG elements keep their tag names in lower case.
-        val answer = text("{'include_hidden': True}", article = "Short.", svgStyle = ".a { fill: red } ".repeat(30))
+        val answer = text("{'include_hidden': True}", article = "Short.", svgStyle = SVG_STYLE)
 
         assertTrue(answer, "fill" !in answer)
-        assertTrue(answer, "not shown" !in text("{}", article = "Short.", svgStyle = ".a { fill: red } ".repeat(30)))
+        assertTrue(answer, "not shown" !in text("{}", article = "Short.", svgStyle = SVG_STYLE))
     }
 
     @Test
@@ -124,4 +124,9 @@ class BrowserTextHiddenTest {
                 """.trimIndent(),
             )
         }
+
+    private companion object {
+        // An inline SVG's style sheet, long enough to count as hidden text if it were taken for text.
+        val SVG_STYLE = ".a { fill: red } ".repeat(30)
+    }
 }

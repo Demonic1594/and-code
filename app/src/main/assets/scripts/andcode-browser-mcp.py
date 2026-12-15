@@ -1440,7 +1440,11 @@ def tool_text(args: dict) -> str:
         page.close()
     if raw is None:
         return STALE_REF if ref is not None else "the page has nothing to read yet; call browser_wait_for, then try again"
-    data = json.loads(str(raw))
+    return "\n".join(_text_lines(json.loads(str(raw)), offset, limit, include_hidden))
+
+
+def _text_lines(data: dict, offset: int, limit: int, include_hidden: bool) -> list[str]:
+    """browser_text's reply: the title line, the part of the text asked for, and notes on what is left."""
     text = data.get("text", "")
     part = text[offset : offset + limit]
     head = f"{data.get('title', '')} - {data.get('url', '')}" + (" (hidden text included)" if include_hidden else "")
@@ -1449,15 +1453,18 @@ def tool_text(args: dict) -> str:
     if rest > 0:
         more = ", include_hidden: true" if include_hidden else ""
         lines.append(f"... {rest} more characters; call browser_text with offset={offset + len(part)}{more} for the next part")
-    hidden = data.get("hidden") or 0
-    total = data.get("total") or 0
-    if not include_hidden and hidden >= HIDDEN_TEXT_MIN and hidden >= HIDDEN_TEXT_SHARE * total:
+    if not include_hidden and _much_hidden(data.get("hidden") or 0, data.get("total") or 0):
         lines.append(
-            f"... {hidden} of the {total} characters of text here are not shown (collapsed sections, closed "
-            "<details>, display: none), so they are not above; call browser_text with include_hidden: true to read "
-            "them too, or tap what expands them"
+            f"... {data['hidden']} of the {data['total']} characters of text here are not shown (collapsed sections, "
+            "closed <details>, display: none), so they are not above; call browser_text with include_hidden: true to "
+            "read them too, or tap what expands them"
         )
-    return "\n".join(lines)
+    return lines
+
+
+def _much_hidden(hidden: int, total: int) -> bool:
+    """Whether enough of a page's text is not shown to say so: at least 200 characters and a fifth of it."""
+    return hidden >= HIDDEN_TEXT_MIN and hidden >= HIDDEN_TEXT_SHARE * total
 
 
 # Whether each of two texts is on the page now.
@@ -3249,7 +3256,7 @@ def _reopen_after_idle() -> tuple[bool, str] | None:
     # The status is the app's, shared by every agent: only the agent whose page closed opens it again,
     # and only once per close, so an app that does not answer is not asked again on every call.
     closed = state.get("lastRequestId")
-    if not _mine(closed) or closed in _reopen_tried:
+    if not isinstance(closed, str) or not _mine(closed) or closed in _reopen_tried:
         return None
     _reopen_tried.add(closed)
     url = _last_hidden_url

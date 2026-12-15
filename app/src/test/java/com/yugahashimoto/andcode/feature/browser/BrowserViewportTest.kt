@@ -34,8 +34,7 @@ class BrowserViewportTest {
 
         val expected =
             listOf(
-                "viewport: 384x663 CSS px, devicePixelRatio 3.75, scroll 0,0 of height 4000 " +
-                    "(browser_click takes CSS px: screenshot px / devicePixelRatio)",
+                VIEWPORT_LINE,
                 "scrolled the page to x=0, y=530 of 2738x4000 (view 384x663); call browser_read for what is now in view",
                 "scrolled the page to x=307, y=0 of 2738x4000 (view 384x663); call browser_read for what is now in view",
                 "scrollBy 0,530.4",
@@ -51,8 +50,7 @@ class BrowserViewportTest {
 
         assertEquals(
             listOf(
-                "viewport: 384x663 CSS px, devicePixelRatio 3.75, scroll 0,0 of height 4000 " +
-                    "(browser_click takes CSS px: screenshot px / devicePixelRatio)",
+                VIEWPORT_LINE,
                 "scrollBy 0,265.6",
             ),
             answer.lines().filter { it.startsWith("viewport") || it.startsWith("scrollBy 0") },
@@ -182,7 +180,8 @@ class BrowserViewportTest {
                     const wide = { tagName: 'DIV', id: 'wide', nodeType: 1, getAttribute: () => null, hasAttribute: () => false,
                                    getBoundingClientRect: () => box(8, 1800) };
                     const body = { tagName: 'BODY', nodeType: 1, scrollWidth: 2738, innerText: 'x', getAttribute: () => null,
-                                   getElementsByTagName: () => [wide], querySelector: () => null, getBoundingClientRect: () => box(0, 384) };
+                                   getElementsByTagName: () => [wide], querySelector: () => null,
+                                   getBoundingClientRect: () => box(0, 384) };
                     wide.parentElement = body;
                     const page = {
                       console: quiet, location: { href: 'http://127.0.0.1:8080/' }, performance: { now: () => 1 },
@@ -214,4 +213,10 @@ class BrowserViewportTest {
 
     private fun starts(vararg command: String): Boolean =
         runCatching { ProcessBuilder(*command).start().waitFor(30, TimeUnit.SECONDS) }.getOrDefault(false)
+
+    private companion object {
+        const val VIEWPORT_LINE =
+            "viewport: 384x663 CSS px, devicePixelRatio 3.75, scroll 0,0 of height 4000 " +
+                "(browser_click takes CSS px: screenshot px / devicePixelRatio)"
+    }
 }
