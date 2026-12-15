@@ -13,7 +13,6 @@ package ID.
 | Piece | File | Why |
 |-------|------|-----|
 | Package ID `com.amatsuhara.andcode` | `app/build.gradle.kts` (`forkApplicationId`, set in `androidComponents.onVariants` for the debug build and the fork's release) | Lives side by side with an upstream install (`com.yugahashimoto.andcode`) and keeps its own data, runtime and sign-ins. Both are labelled AndCode, in the launcher and in system settings such as accessibility, notification access and the default assistant, so tell them apart by package ID before granting either one a permission: Schedules → **Run from other apps** shows the app's own, and some devices show it in App info. `defaultConfig` keeps upstream's ID, so upstream's release build and its Firebase config are unchanged. Builds up to v1.2.29 were "AndCode LH", `com.yugahashimoto.andcode.heap`: a separate app that cannot update to this one; a Tasker task that sends `TRIGGER_SCHEDULE` to it needs the new package ID. |
-| Runtime port offset | `app/build.gradle.kts` (`LOCAL_RUNTIME_PORT_OFFSET`, `1` in `buildTypes.debug`, and in `release` with `-Pandcode.lhRelease=true`) | Loopback is shared by every app on the device, so two installs both serving OpenCode on `127.0.0.1:4097` collide: the one that starts second reaches the other's server, which rejects its password, and providers and replies never load. The fork's build installs its runtime on `4098` instead. |
 | Emulator check reads the package | `scripts/ci/emulator_check.sh` (`PACKAGE` read from the APK with `aapt2`) | Upstream's script named `com.yugahashimoto.andcode`, which a build under the fork's package ID is not. It falls back to that ID when the APK cannot be read, so the change is harmless upstream. |
 | Placeholder Firebase config | `app/src/debug/google-services.json` | The google-services Gradle plugin needs a client entry for the exact package name. This file carries a placeholder project with no real keys, so debug builds compile and never report to the upstream Firebase project. |
 | Upstream publishing skipped | `.github/workflows/release.yml` and `fdroid-repository.yml` (`github.repository != 'Demonic1594/and-code'` in each job's `if:`) | Both publish `com.yugahashimoto.andcode`: upstream's signed release and its F-Droid repository. On 2026-12-13 an upstream sync that bumped `.release-version` made `release.yml` publish such a release here. The fork releases only through `fork-release.yml`. |
@@ -40,7 +39,7 @@ is on `main`, run **Fork release** from the Actions tab. It creates the release 
 `.release-version` and attaches `andcode-<tag>.apk`, the only APK the fork publishes: the release
 build signed with the fork's own key, so every release installs as an update over the one before.
 It is built with `-Pandcode.lhRelease=true`, which gives the release build type the debug build's
-package ID and runtime port offset, and turns off the Crashlytics mapping upload. The job copies
+package ID, and turns off the Crashlytics mapping upload. The job copies
 the placeholder `app/src/debug/google-services.json` to `app/src/githubRelease/` in its own
 checkout (never committed), so this build never reports to upstream's Firebase project. It checks
 the signature and that the package is `com.amatsuhara.andcode` before publishing, and attaches the

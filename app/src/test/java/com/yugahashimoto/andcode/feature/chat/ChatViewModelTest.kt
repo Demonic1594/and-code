@@ -1147,6 +1147,62 @@ class ChatViewModelTest {
             )
         }
 
+    /**
+     * The reply a runtime persists before its first tool call is an assistant message too. The
+     * bounded post-send poll used to take its mere existence as proof the turn was over, so a
+     * turn two minutes into a long tool call was dropped on screen: the composer came back, the
+     * transcript stopped following the run and the tool card spun on while the agent worked.
+     */
+    @Test
+    fun `a fallback poll that times out keeps a turn whose tool is still running`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.sendMessage("Hello")
+            runCurrent()
+
+            backend.historyMessages =
+                listOf(
+                    OpenCodeMessage(
+                        info =
+                            OpenCodeMessageInfo(
+                                id = "m-assistant",
+                                sessionId = "s1",
+                                role = "assistant",
+                                // No completion stamp: the runtime only writes one when the turn ends.
+                                time = OpenCodeTime(created = 2),
+                            ),
+                        parts =
+                            listOf(
+                                OpenCodePart(
+                                    id = "p1",
+                                    sessionId = "s1",
+                                    messageId = "m-assistant",
+                                    type = "text",
+                                    text = "Running your command, will reply when it finishes.",
+                                ),
+                                OpenCodePart(
+                                    id = "p2",
+                                    sessionId = "s1",
+                                    messageId = "m-assistant",
+                                    type = "tool",
+                                    tool = "bash",
+                                    state = mapOf("status" to JsonPrimitive("running")),
+                                ),
+                            ),
+                    ),
+                )
+
+            advanceTimeBy(RESPONSE_POLL_TIMEOUT_MS + 1L)
+            runCurrent()
+
+            assertTrue(
+                "a turn still running a tool call must not be settled by the poll timeout",
+                viewModel.uiState.value.isRunning,
+            )
+        }
+
     @Test
     fun `multiple streamed text parts are combined into one assistant message`() =
         runTest(dispatcher) {
@@ -2753,6 +2809,33 @@ class ChatViewModelTest {
             assertTrue(viewModel.uiState.value.isRunning)
         }
 
+    @Test
+    fun `Codex ordinary send survives stale polls and adopts the stored id once`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(), agent = LocalAgent.CODEX)
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            val old = recordedUserMessage("old", "earlier")
+            val promptText = "next"
+            val sent = recordedUserMessage("new", promptText)
+            backend.transcript = listOf(old)
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+            viewModel.sendMessage(promptText)
+            runCurrent()
+            val localId = viewModel.uiState.value.messages.last().id
+            backend.events.emit(OpenCodeEvent.MessageUpdated(sent.info))
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS * 2)
+            runCurrent()
+            val pending = viewModel.uiState.value.messages.single { it.text == promptText }
+            assertTrue(pending.isUser)
+            assertEquals(localId, pending.id)
+            backend.transcript = listOf(old, sent)
+            advanceTimeBy(RESPONSE_POLL_INTERVAL_MS * 2)
+            runCurrent()
+            assertEquals(sent.info.id, viewModel.uiState.value.messages.single { it.text == promptText && it.isUser }.id)
+        }
+
     /**
      * OpenCode 2.x holds a prompt that arrives mid-turn in its inbox and writes it into the
      * transcript only once the turn in flight ends, which can be minutes later. Every reload before
@@ -3076,6 +3159,58 @@ class ChatViewModelTest {
 
             assertNull(viewModel.uiState.value.error)
             assertTrue(viewModel.uiState.value.isConnected)
+        }
+
+    @Test
+    fun `overloaded and gateway session errors clear the red card through the reconnect loop`() =
+        runTest(dispatcher) {
+            listOf("Service temporarily overloaded", "HTTP 503").forEach { message ->
+                val backend = FakeBackend()
+                val viewModel = ChatViewModel(backend)
+                advanceUntilIdle()
+                viewModel.sendMessage("Hello")
+                advanceUntilIdle()
+
+                backend.events.tryEmit(OpenCodeEvent.SessionError("s1", message, name = "APIError"))
+                runCurrent()
+                assertEquals(message, viewModel.uiState.value.error)
+
+                advanceUntilIdle()
+
+                assertNull(message, viewModel.uiState.value.error)
+                assertTrue(message, viewModel.uiState.value.isConnected)
+            }
+        }
+
+    @Test
+    fun `rate-limited and content-safety session errors keep their red card`() =
+        runTest(dispatcher) {
+            listOf("HTTP 429 Too Many Requests", "content safety policy violation").forEach { message ->
+                val backend = FakeBackend()
+                val viewModel = ChatViewModel(backend)
+                advanceUntilIdle()
+                viewModel.sendMessage("Hello")
+                advanceUntilIdle()
+
+                backend.events.tryEmit(OpenCodeEvent.SessionError("s1", message, name = "APIError"))
+                advanceUntilIdle()
+
+                assertEquals(message, viewModel.uiState.value.error)
+            }
+        }
+
+    @Test
+    fun `a failed send with a server error keeps its red card`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            backend.sendFailure = OpenCodeApiException(503, "Service temporarily overloaded")
+
+            viewModel.sendMessage("Hello")
+            advanceUntilIdle()
+
+            assertEquals("Service temporarily overloaded", viewModel.uiState.value.error)
         }
 
     /**
@@ -3634,6 +3769,122 @@ class ChatViewModelTest {
             advanceUntilIdle()
 
             assertEquals(listOf("u1"), viewModel.uiState.value.visibleMessages.map { it.id })
+        }
+
+    /**
+     * "Delete from here" (#683): deleting the second user message removes it and its reply —
+     * server-side and from the screen — while the first turn survives both. The deleted prompt's
+     * text is not handed back as an edit draft: deleting is not editing.
+     */
+    @Test
+    fun `deleting from the second user message removes it and its reply but keeps the first turn`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(editMessages = true))
+            val viewModel = ChatViewModel(backend, now = { testScheduler.currentTime })
+            advanceUntilIdle()
+
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+            backend.events.emit(
+                OpenCodeEvent.MessagePartUpdated(
+                    OpenCodePart(id = "p1", sessionId = "s1", messageId = "m-assistant-1", type = "text", text = "reply one"),
+                ),
+            )
+            advanceUntilIdle()
+            backend.events.tryEmit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+            // A second idle within the duplicate-idle window would be taken for an echo of the first.
+            advanceTimeBy(1_000L)
+            viewModel.sendMessage("second")
+            advanceUntilIdle()
+            backend.events.emit(
+                OpenCodeEvent.MessagePartUpdated(
+                    OpenCodePart(id = "p2", sessionId = "s1", messageId = "m-assistant-2", type = "text", text = "reply two"),
+                ),
+            )
+            advanceUntilIdle()
+            backend.events.tryEmit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+
+            val beforeDelete = viewModel.uiState.value.messages
+            assertEquals(4, beforeDelete.size)
+            val secondUser = beforeDelete.filter { it.isUser }[1]
+            val tailNewestFirst = beforeDelete.subList(2, beforeDelete.size).map { it.id }.asReversed()
+
+            viewModel.deleteMessagesFrom(secondUser.id)
+            advanceUntilIdle()
+
+            assertEquals(beforeDelete.take(2).map { it.id }, viewModel.uiState.value.messages.map { it.id })
+            assertNull(viewModel.uiState.value.editDraft)
+            assertEquals(tailNewestFirst, backend.deletedMessageIds)
+        }
+
+    /** A turn still in flight has nothing settled to delete from, as with editing. */
+    @Test
+    fun `deleting from a user message does nothing while a turn is running`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(editMessages = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.isRunning)
+
+            val user = viewModel.uiState.value.messages.first { it.isUser }
+            viewModel.deleteMessagesFrom(user.id)
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.messages.size)
+            assertTrue(backend.deletedMessageIds.isEmpty())
+        }
+
+    /** Only user messages can be deleted from here; an assistant reply is not a deletion point. */
+    @Test
+    fun `deleting from an assistant message does nothing`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(editMessages = true))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+            backend.events.emit(
+                OpenCodeEvent.MessagePartUpdated(
+                    OpenCodePart(id = "p1", sessionId = "s1", messageId = "m-assistant", type = "text", text = "reply"),
+                ),
+            )
+            advanceUntilIdle()
+            backend.events.tryEmit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+
+            val assistant = viewModel.uiState.value.messages.first { !it.isUser }
+            viewModel.deleteMessagesFrom(assistant.id)
+            advanceUntilIdle()
+
+            assertEquals(2, viewModel.uiState.value.messages.size)
+            assertTrue(backend.deletedMessageIds.isEmpty())
+        }
+
+    /** Without server-side delete support, "Delete from here" must be a complete no-op. */
+    @Test
+    fun `deleting from a user message does nothing when the runtime cannot delete messages`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities())
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+            backend.events.tryEmit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+
+            val user = viewModel.uiState.value.messages.first { it.isUser }
+            viewModel.deleteMessagesFrom(user.id)
+            advanceUntilIdle()
+
+            assertEquals(1, viewModel.uiState.value.messages.size)
+            assertTrue(backend.deletedMessageIds.isEmpty())
         }
 
     /**
@@ -4672,6 +4923,38 @@ class ChatViewModelTest {
         }
     }
 
+    @Test
+    fun `ServerConnected preserves non-transient SessionError from runtime restart`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val viewModel = ChatViewModel(backend, eventFlow = backend.events)
+            advanceUntilIdle()
+
+            viewModel.openSession("s1", "Project overview")
+            advanceUntilIdle()
+            backend.events.tryEmit(OpenCodeEvent.SessionStatusChanged("s1", "busy"))
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.isRunning)
+
+            val restartMessage = "The local OpenCode server restarted while this run was in progress"
+            backend.events.tryEmit(
+                OpenCodeEvent.SessionError(
+                    sessionId = "s1",
+                    message = restartMessage,
+                    name = "RuntimeRestarted",
+                ),
+            )
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.isRunning)
+            assertEquals(restartMessage, viewModel.uiState.value.error)
+
+            // When the restarted server's SSE stream reconnects, the session error must stay visible.
+            backend.events.tryEmit(OpenCodeEvent.ServerConnected)
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.isRunning)
+            assertEquals(restartMessage, viewModel.uiState.value.error)
+        }
+
     private class FakeBackend(
         /** False reports the server as down, which is what routes a send to the offline queue. */
         private val healthy: Boolean = true,
@@ -4697,6 +4980,7 @@ class ChatViewModelTest {
         val abortedSessions = mutableListOf<String>()
         var healthFailuresRemaining = 0
         var failCreateSession = false
+        var sendFailure: Throwable? = null
         val commands = mutableListOf(OpenCodeCommand("changelog", "Draft changelog", "Write the changelog for the release"))
         val skills = mutableListOf(OpenCodeSkill("git-release", "Create a release", "release"))
         val executedCommands = mutableListOf<CommandCall>()
@@ -4757,6 +5041,7 @@ class ChatViewModelTest {
             sessionId: String,
             request: PromptRequest,
         ) {
+            sendFailure?.let { throw it }
             sentPrompts += sessionId to request
         }
 
@@ -4790,12 +5075,12 @@ class ChatViewModelTest {
     private class FakeRuntimeTargetBackend(
         override val capabilities: RuntimeCapabilities,
         private val healthy: Boolean = true,
+        override val agent: LocalAgent? = null,
     ) : RuntimeTarget {
         override val id: String = "fake-runtime-target"
         override val displayName: String = "Fake runtime target"
         override val kind: BackendKind = BackendKind.LOCAL
         override val type: RuntimeType = RuntimeType.LOCAL
-        override val agent: LocalAgent? = null
         override val state: StateFlow<RuntimeState> = MutableStateFlow<RuntimeState>(RuntimeState.Connected("test")).asStateFlow()
         val events = MutableSharedFlow<OpenCodeEvent>(extraBufferCapacity = 20)
         val sentPrompts = mutableListOf<Pair<String, PromptRequest>>()

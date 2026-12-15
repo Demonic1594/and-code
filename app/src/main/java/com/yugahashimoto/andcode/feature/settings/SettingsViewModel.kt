@@ -524,7 +524,7 @@ class SettingsViewModel(
     }
 
     private fun submitProviderApiKey(dialog: ProviderAuthDialogState) {
-        val target = providerTarget() ?: return
+        val target = providerTarget() ?: return updateProviderAuthError(null)
         val apiKey = dialog.apiKey.trim()
         if (apiKey.isEmpty()) return
         providerAuthJob =
@@ -551,7 +551,7 @@ class SettingsViewModel(
         dialog: ProviderAuthDialogState,
         methodIndex: Int,
     ) {
-        val target = providerTarget() ?: return
+        val target = providerTarget() ?: return updateProviderAuthError(null)
         providerAuthJob =
             viewModelScope.launch {
                 android.util.Log.w(TAG, "beginProviderOAuth: provider=${dialog.providerId} method=$methodIndex")

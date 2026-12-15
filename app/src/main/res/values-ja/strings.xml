@@ -272,6 +272,11 @@
     <string name="open_file">開く</string>
 
     <string name="local_runtime_screen_title">ローカルランタイム</string>
+    <string name="runtime_check_pending">確認待ち</string>
+    <string name="runtime_check_active">確認中…</string>
+    <string name="runtime_scanning">スキャン中…</string>
+    <string name="runtime_loading">読み込み中…</string>
+    <string name="opencode_service_status">OpenCode サービス</string>
     <string name="refresh_diagnostics_description">診断と更新情報を再取得</string>
     <string name="operation_failed_title">操作に失敗しました</string>
     <string name="update_confirm_title">OpenCode %1$sへ更新しますか？</string>
@@ -949,6 +954,7 @@
     <string name="side_panel_files_title">ファイル</string>
     <string name="side_panel_files_desc">ファイルエクスプローラー</string>
     <string name="action_copy">コピー</string>
+    <string name="message_actions">メッセージ操作</string>
     <string name="action_copy_markdown">Markdownとしてコピー</string>
     <string name="reply_action_copy">返信をコピー</string>
     <string name="reply_copied">コピーしました</string>
@@ -972,6 +978,9 @@
     <string name="reply_speech_unavailable">この端末では読み上げを利用できません。システム設定で音声合成エンジンをインストールするか、有効にしてください。</string>
     <string name="action_copied">コピーしました</string>
     <string name="action_edit_message">編集して再送信</string>
+    <string name="action_delete_from_here">ここから削除</string>
+    <string name="delete_message_from_here_title">このメッセージと以降すべてを削除しますか？</string>
+    <string name="delete_message_from_here_body">チャットとモデルのコンテキストから削除されます。元に戻すことはできません。</string>
     <string name="action_fork_session">ここからセッションを分岐</string>
     <string name="chat_fork_prompt_intro">分岐した会話の続きです。</string>
     <string name="chat_fork_prompt_user">ユーザー</string>
@@ -1195,6 +1204,7 @@
     <string name="activity_event_error">実行エラー</string>
     <string name="activity_event_stalled">実行が止まっています</string>
     <string name="activity_event_settled">停止していた実行を終了しました</string>
+    <string name="activity_event_runtime_restarted">実行中にローカルのOpenCodeサーバーが再起動したため、この実行は中断されました</string>
     <string name="activity_event_question">質問</string>
     <string name="activity_event_unknown">未対応イベント</string>
     <string name="connection_info_incomplete">接続情報が不足しています</string>

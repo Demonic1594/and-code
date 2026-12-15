@@ -297,7 +297,12 @@
     <string name="no_uncommitted_changes">Нет незафиксированных изменений</string>
     <string name="open_file">Открыть</string>
 
-    <string name="local_runtime_screen_title">Локальный OpenCode</string>
+    <string name="local_runtime_screen_title">Локальная среда выполнения</string>
+    <string name="runtime_check_pending">Ожидание</string>
+    <string name="runtime_check_active">Проверка…</string>
+    <string name="runtime_scanning">Сканирование…</string>
+    <string name="runtime_loading">Загрузка…</string>
+    <string name="opencode_service_status">Служба OpenCode</string>
     <string name="refresh_diagnostics_description">Обновить диагностику и информацию об обновлении</string>
     <string name="operation_failed_title">Операция не удалась</string>
     <string name="update_confirm_title">Обновить до OpenCode %1$s?</string>
@@ -985,6 +990,7 @@
     <string name="side_panel_files_title">Файлы</string>
     <string name="side_panel_files_desc">Обзор файлов</string>
     <string name="action_copy">Копировать</string>
+    <string name="message_actions">Действия с сообщением</string>
     <string name="action_copy_markdown">Копировать как Markdown</string>
     <string name="reply_action_copy">Копировать ответ</string>
     <string name="reply_copied">Скопировано</string>
@@ -1007,6 +1013,9 @@
     <string name="reply_speech_code_omitted">Код пропущен.</string>
     <string name="reply_speech_unavailable">Чтение вслух на этом устройстве недоступно. Установите или включите движок синтеза речи в настройках системы.</string>
     <string name="action_edit_message">Изменить и отправить снова</string>
+    <string name="action_delete_from_here">Удалить отсюда</string>
+    <string name="delete_message_from_here_title">Удалить это сообщение и всё после него?</string>
+    <string name="delete_message_from_here_body">Они будут удалены из чата и из контекста модели. Это действие нельзя отменить.</string>
     <string name="attach_file">Файл</string>
     <string name="attach_camera">Камера</string>
     <string name="attach_gallery">Галерея</string>
@@ -1433,6 +1442,7 @@
     <string name="activity_event_error">Ошибка выполнения</string>
     <string name="activity_event_stalled">Выполнение перестало отвечать</string>
     <string name="activity_event_settled">Зависшее выполнение завершено</string>
+    <string name="activity_event_runtime_restarted">Локальный сервер OpenCode перезапустился во время этого выполнения</string>
     <string name="activity_event_question">Вопрос</string>
     <string name="activity_event_unknown">Неподдерживаемое событие</string>
     <string name="connection_info_incomplete">Недостаточно данных подключения</string>

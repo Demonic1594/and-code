@@ -51,8 +51,7 @@ class LiveOpenCodeZaiTest {
         // The credential is synced into the guest on every start, so restart to pick it up when the
         // runtime was already running before this test stored it.
         runBlocking {
-            app.localRuntimeManager.stop()
-            app.localRuntimeManager.start().getOrElse { fail("OpenCode did not restart: ${it.message}") }
+            app.localRuntimeManager.restart().getOrElse { fail("OpenCode did not restart: ${it.message}") }
         }
         LiveAgents.awaitOpenCodeApi()
         model = chooseModel()

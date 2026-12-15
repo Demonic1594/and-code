@@ -157,13 +157,9 @@ android {
         applicationId = "com.yugahashimoto.andcode"
         minSdk = 26
         targetSdk = 35
-        versionCode = 82
-        versionName = "1.2.51"
+        versionCode = 84
+        versionName = "1.2.53"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
-        // Added to the bundled runtime manifest's port when a runtime is installed. Loopback is
-        // shared by every app on the device, so a debug build installed next to a release (see
-        // the debug block below) must not start its OpenCode server on the same port.
-        buildConfigField("int", "LOCAL_RUNTIME_PORT_OFFSET", "0")
         buildConfigField("boolean", "IS_PLAY_DISTRIBUTION", "false")
 
         // The on-device runtime (see ANDROID_ABIS in scripts/prepare_android_runtime_native_libs.py)
@@ -222,13 +218,7 @@ android {
         // sits next to an upstream release instead of replacing it. The matching placeholder
         // app/src/debug/google-services.json keeps the google-services plugin happy for that
         // package name. See docs/FORK.md before changing either.
-        debug {
-            buildConfigField("int", "LOCAL_RUNTIME_PORT_OFFSET", "1")
-        }
         release {
-            if (isLhRelease) {
-                buildConfigField("int", "LOCAL_RUNTIME_PORT_OFFSET", "1")
-            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

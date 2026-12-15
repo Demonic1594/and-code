@@ -382,6 +382,10 @@ internal fun ChatRoute(
                 actions.onStopVoice()
                 chatViewModel.editLastUserMessage()
             },
+            onDeleteMessagesFrom = { messageId ->
+                actions.onStopVoice()
+                chatViewModel.deleteMessagesFrom(messageId)
+            },
             canForkSessions = selectedRuntime != null,
             onForkSession = { messageId ->
                 actions.onStopVoice()

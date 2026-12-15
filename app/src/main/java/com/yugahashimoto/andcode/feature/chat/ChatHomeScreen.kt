@@ -16,7 +16,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
@@ -26,6 +25,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -56,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -73,6 +74,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -120,11 +122,15 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 
-/** What the long-press action sheet offers for one message: its id, its text to copy, and whether "Edit & resend" applies. */
+/**
+ * What the long-press action sheet offers for one message: its id, its text to copy, and which of
+ * "Edit & resend", "Delete from here", rewind and file restore apply.
+ */
 private data class MessageActionTarget(
     val id: String,
     val text: String,
     val canEdit: Boolean,
+    val canDelete: Boolean = false,
     val canRewind: Boolean = false,
     val canRestoreFiles: Boolean = false,
 )
@@ -215,10 +221,15 @@ fun ChatHomeScreen(
     onSendMessage: (String) -> Unit,
     /** Sends the diff review's comments without the composer's draft or attachments. */
     onSendReview: (review: String, sent: () -> Unit) -> Unit = { _, _ -> },
-    /** False for a runtime that cannot delete a message server-side, so "Edit & resend" is hidden. */
+    /**
+     * False for a runtime that cannot delete a message server-side, so "Edit & resend" and
+     * "Delete from here" are hidden.
+     */
     canEditMessages: Boolean = false,
     /** Removes the last user message (and its reply) and hands its text back via [state]'s edit draft. */
     onEditLastMessage: () -> Unit = {},
+    /** Removes the tapped user message and everything after it from the chat and the model's context. */
+    onDeleteMessagesFrom: (String) -> Unit = {},
     /** True when an active runtime is selected so the "Fork session" action is offered. */
     canForkSessions: Boolean = false,
     /** Forks the active session at the tapped message id into a new chat. */
@@ -351,6 +362,17 @@ fun ChatHomeScreen(
     val input = inputValue.text
     val linkedIssues = rememberLinkedIssues(input, issueLookup)
     val listState = rememberLazyListState()
+    val view = LocalView.current
+    val selectionReset =
+        remember(view) {
+            ChatSelectionReset {
+                view.dismissComposerSelection()
+                val selection = inputValue.selection
+                if (!selection.collapsed) {
+                    inputValue = inputValue.copy(selection = TextRange(selection.max))
+                }
+            }
+        }
     var showModelPicker by remember { mutableStateOf(false) }
     val errorKind = classifyChatError(state.error)
     val runtimeNotReady = errorKind == ChatErrorKind.RUNTIME_NOT_READY && state.messages.isEmpty()
@@ -359,6 +381,7 @@ fun ChatHomeScreen(
     var programmaticScroll by remember { mutableStateOf(false) }
     LaunchedEffect(state.sessionId) { scrollAnchor = ChatScrollAnchor() }
     var showActionSheet by remember { mutableStateOf<MessageActionTarget?>(null) }
+    var deleteFromTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
     var showTranscriptEditor by remember { mutableStateOf(false) }
     var transcriptDraft by remember { mutableStateOf<TranscriptDraft?>(null) }
     // The chat the editor was opened on, and its messages then: every load, save and rebuild is
@@ -370,6 +393,8 @@ fun ChatHomeScreen(
         showTranscriptEditor = false
         transcriptDraft = null
         editorChat = null
+        // A delete-from-here confirmation names a message of the chat it was opened in.
+        deleteFromTarget = null
     }
     var rewindTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
     var restoreTarget by remember { mutableStateOf<MessageActionTarget?>(null) }
@@ -969,7 +994,7 @@ fun ChatHomeScreen(
             // room under it, so the last card's buttons can always be scrolled clear of the pill.
             val previewMinimized = previewState is PreviewUiState.Collapsed
             val underPill = if (previewMinimized) 60.dp else 0.dp
-            Box(modifier = Modifier.weight(1f)) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth().clearChatSelectionOnTap(selectionReset)) {
                 when {
                     state.isLoadingHistory -> LoadingState()
                     runtimeNotReady ->
@@ -989,222 +1014,224 @@ fun ChatHomeScreen(
                             modifier = Modifier.padding(bottom = underPill),
                         )
                     else -> {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp + underPill),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            // "Edit & resend" is offered only on the conversation's very last user
-                            // message: editing an earlier one would also discard every turn after
-                            // it, which is a bigger, riskier action than this affordance is meant
-                            // for (see issue #269).
-                            val lastUserMessageId = shownMessages.lastOrNull { it.isUser }?.id
-                            if (windowStart > 0) {
-                                item(key = EARLIER_ROWS_KEY) { ShowEarlierRows(onClick = showEarlierRows) }
-                            }
-                            itemsIndexed(windowEntries, key = { _, entry -> entry.id }) { windowIndex, entry ->
-                                val index = windowStart + windowIndex
-                                val copyable =
-                                    when (entry) {
-                                        is TimelineEntry.UserMessage ->
-                                            MessageActionTarget(
-                                                id = entry.message.id,
-                                                text = entry.message.text,
-                                                canEdit =
-                                                    canEditMessages && !state.isRunning && state.rewoundFrom == null &&
-                                                        entry.message.id == lastUserMessageId,
-                                                canRewind = canRewind && !state.isRunning && !state.isRewinding,
-                                                canRestoreFiles =
-                                                    !canRewind && !state.isRunning && !state.isRestoringFiles &&
-                                                        canRestoreFiles(entry.message.id),
-                                            )
-                                        is TimelineEntry.Body ->
-                                            MessageActionTarget(entry.messageId, entry.part.text, canEdit = false)
-                                        is TimelineEntry.Image -> null
-                                        is TimelineEntry.Activity -> null
-                                        is TimelineEntry.Subagent -> null
-                                        is TimelineEntry.Todo -> null
-                                        is TimelineEntry.Changes -> null
-                                        is TimelineEntry.Error -> null
-                                        is TimelineEntry.Footer -> null
-                                    }
-                                val findTint =
-                                    when {
-                                        index == currentMatchRow -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                        index in findMatches -> MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
-                                        else -> Color.Transparent
-                                    }
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .background(findTint, RoundedCornerShape(12.dp))
-                                            .then(
-                                                if (copyable == null) {
-                                                    Modifier
-                                                } else {
-                                                    Modifier.combinedClickable(
-                                                        onClick = {},
-                                                        onLongClick = { showActionSheet = copyable },
-                                                    )
-                                                },
-                                            ),
-                                ) {
-                                    TimelineEntryRow(
-                                        entry,
-                                        onOpenActivity = { activityGroupId = it },
-                                        onOpenSubagent = onOpenSubagent,
-                                        onImageClick = { selectedImage = it },
-                                        // 127.0.0.1 is this phone: a remote runtime's dev server is not there.
-                                        onPreviewRequested =
-                                            {
-                                                    url: String ->
-                                                onPreviewRequested(PreviewTarget.Url(url))
-                                            }.takeIf { previewsAvailable },
-                                        onOpenProviderSettings = onOpenProviderSettings,
-                                        onOpenChanges = onOpenPatchDiff,
-                                        onPreviewArtifact = onOpenArtifact,
-                                        replyActions = { footer ->
-                                            val reply = footer.reply
-                                            val isLatest = footer.id == latestReplyId
-                                            if (reply != null && showsReplyActions(footer, isLatest, state.isRunning)) {
-                                                val copyText = { text: String ->
-                                                    val copied =
-                                                        copyReplyText(
-                                                            context,
-                                                            text,
-                                                            replyTitle,
-                                                        ) { clipboardManager.setText(AnnotatedString(it)) }
-                                                    haptics.perform(if (copied) HapticEvent.CONFIRM else HapticEvent.REJECT)
-                                                }
-                                                ReplyActionRow(
-                                                    speaking = replySpeaker.speakingKey == footer.id,
-                                                    onCopy = { copyText(replyPlainText(reply.texts)) },
-                                                    onCopyMarkdown = { copyText(replyMarkdown(reply.texts)) },
-                                                    onRetry =
-                                                        if (
-                                                            showsRetry(
-                                                                reply,
-                                                                isLatest,
-                                                                state.isRunning,
-                                                                isBusy = state.isRewinding || state.isRestoringFiles,
-                                                            )
-                                                        ) {
-                                                            {
-                                                                // Restoring drops the reply's changes, so it is asked, never assumed.
-                                                                reply.promptMessageId?.let { promptId ->
-                                                                    if (reply.changedFiles && !canRewind && canRestoreFiles(promptId)) {
-                                                                        retryAsking = reply
-                                                                    } else {
-                                                                        onRetryReply(promptId, false)
-                                                                    }
-                                                                }
-                                                            }
-                                                        } else {
-                                                            null
-                                                        },
-                                                    onToggleSpeech = {
-                                                        replySpeaker.toggle(
-                                                            footer.id,
-                                                            replySpeechText(reply.texts, codeOmitted),
-                                                        )
-                                                    },
-                                                    onShare = { shareReplyText(context, replyPlainText(reply.texts), replyTitle) },
-                                                    onQuote = {
-                                                        inputValue =
-                                                            editedInput(
-                                                                inputValue,
-                                                                replyQuote(reply.texts),
-                                                                joins = true,
-                                                                rewound = false,
-                                                            )
-                                                    },
-                                                    onDetails = { replyDetailsShown = replyDetails(reply, footer.durationMs) },
-                                                    onUndoChanges =
-                                                        reply.promptMessageId?.takeIf { promptId ->
-                                                            showsUndoChanges(
-                                                                reply,
-                                                                isLatest,
-                                                                state.isRunning,
-                                                                isBusy = state.isRewinding || state.isRestoringFiles,
-                                                                canUndo =
-                                                                    state.fileRestore == null && state.rewoundFrom == null &&
-                                                                        canRestoreFiles(promptId),
-                                                            )
-                                                        }?.let { promptId -> { onRestoreFiles(promptId) } },
+                        CompositionLocalProvider(LocalChatSelectionReset provides selectionReset) {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp + underPill),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                // "Edit & resend" is offered only on the conversation's very last user
+                                // message: editing an earlier one would also discard every turn after
+                                // it, which is a bigger, riskier action than this affordance is meant
+                                // for (see issue #269).
+                                val lastUserMessageId = shownMessages.lastOrNull { it.isUser }?.id
+                                if (windowStart > 0) {
+                                    item(key = EARLIER_ROWS_KEY) { ShowEarlierRows(onClick = showEarlierRows) }
+                                }
+                                itemsIndexed(windowEntries, key = { _, entry -> entry.id }) { windowIndex, entry ->
+                                    val index = windowStart + windowIndex
+                                    val copyable =
+                                        when (entry) {
+                                            is TimelineEntry.UserMessage ->
+                                                MessageActionTarget(
+                                                    id = entry.message.id,
+                                                    text = entry.message.text,
+                                                    canEdit =
+                                                        canEditMessages && !state.isRunning && state.rewoundFrom == null &&
+                                                            entry.message.id == lastUserMessageId,
+                                                    canRewind = canRewind && !state.isRunning && !state.isRewinding,
+                                                    canDelete =
+                                                        canEditMessages && !state.isRunning && !state.isRewinding &&
+                                                            state.rewoundFrom == null,
+                                                    canRestoreFiles =
+                                                        !canRewind && !state.isRunning && !state.isRestoringFiles &&
+                                                            canRestoreFiles(entry.message.id),
                                                 )
-                                            }
+                                            is TimelineEntry.Body ->
+                                                MessageActionTarget(entry.messageId, entry.part.text, canEdit = false)
+                                            is TimelineEntry.Image -> null
+                                            is TimelineEntry.Activity -> null
+                                            is TimelineEntry.Subagent -> null
+                                            is TimelineEntry.Todo -> null
+                                            is TimelineEntry.Changes -> null
+                                            is TimelineEntry.Error -> null
+                                            is TimelineEntry.Footer -> null
+                                        }
+                                    val findTint =
+                                        when {
+                                            index == currentMatchRow -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                            index in findMatches -> MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
+                                            else -> Color.Transparent
+                                        }
+                                    Box(modifier = Modifier.background(findTint, RoundedCornerShape(12.dp))) {
+                                        MessageActions(
+                                            selectable = entry is TimelineEntry.Body,
+                                            clearSelection = selectionReset::reset,
+                                            onOpen = copyable?.let { target -> { showActionSheet = target } },
+                                        ) {
+                                            TimelineEntryRow(
+                                                entry,
+                                                onOpenActivity = { activityGroupId = it },
+                                                onOpenSubagent = onOpenSubagent,
+                                                onImageClick = { selectedImage = it },
+                                                // 127.0.0.1 is this phone: a remote runtime's dev server is not there.
+                                                onPreviewRequested =
+                                                    {
+                                                            url: String ->
+                                                        onPreviewRequested(PreviewTarget.Url(url))
+                                                    }.takeIf { previewsAvailable },
+                                                onOpenProviderSettings = onOpenProviderSettings,
+                                                onOpenChanges = onOpenPatchDiff,
+                                                onPreviewArtifact = onOpenArtifact,
+                                                replyActions = { footer ->
+                                                    val reply = footer.reply
+                                                    val isLatest = footer.id == latestReplyId
+                                                    if (reply != null && showsReplyActions(footer, isLatest, state.isRunning)) {
+                                                        val copyText = { text: String ->
+                                                            val copied =
+                                                                copyReplyText(
+                                                                    context,
+                                                                    text,
+                                                                    replyTitle,
+                                                                ) { clipboardManager.setText(AnnotatedString(it)) }
+                                                            haptics.perform(if (copied) HapticEvent.CONFIRM else HapticEvent.REJECT)
+                                                        }
+                                                        ReplyActionRow(
+                                                            speaking = replySpeaker.speakingKey == footer.id,
+                                                            onCopy = { copyText(replyPlainText(reply.texts)) },
+                                                            onCopyMarkdown = { copyText(replyMarkdown(reply.texts)) },
+                                                            onRetry =
+                                                                if (
+                                                                    showsRetry(
+                                                                        reply,
+                                                                        isLatest,
+                                                                        state.isRunning,
+                                                                        isBusy = state.isRewinding || state.isRestoringFiles,
+                                                                    )
+                                                                ) {
+                                                                    {
+                                                                        // Restoring drops the reply's changes, so it is
+                                                                        // asked, never assumed.
+                                                                        reply.promptMessageId?.let { promptId ->
+                                                                            if (reply.changedFiles && !canRewind &&
+                                                                                canRestoreFiles(
+                                                                                    promptId,
+                                                                                )
+                                                                            ) {
+                                                                                retryAsking = reply
+                                                                            } else {
+                                                                                onRetryReply(promptId, false)
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                } else {
+                                                                    null
+                                                                },
+                                                            onToggleSpeech = {
+                                                                replySpeaker.toggle(
+                                                                    footer.id,
+                                                                    replySpeechText(reply.texts, codeOmitted),
+                                                                )
+                                                            },
+                                                            onShare = { shareReplyText(context, replyPlainText(reply.texts), replyTitle) },
+                                                            onQuote = {
+                                                                inputValue =
+                                                                    editedInput(
+                                                                        inputValue,
+                                                                        replyQuote(reply.texts),
+                                                                        joins = true,
+                                                                        rewound = false,
+                                                                    )
+                                                            },
+                                                            onDetails = { replyDetailsShown = replyDetails(reply, footer.durationMs) },
+                                                            onUndoChanges =
+                                                                reply.promptMessageId?.takeIf { promptId ->
+                                                                    showsUndoChanges(
+                                                                        reply,
+                                                                        isLatest,
+                                                                        state.isRunning,
+                                                                        isBusy = state.isRewinding || state.isRestoringFiles,
+                                                                        canUndo =
+                                                                            state.fileRestore == null && state.rewoundFrom == null &&
+                                                                                canRestoreFiles(promptId),
+                                                                    )
+                                                                }?.let { promptId -> { onRestoreFiles(promptId) } },
+                                                        )
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                                // A run that has gone quiet says so here, in place of the "Processing"
+                                // label that otherwise looks identical whether it is working or dead.
+                                if (state.isRunning && state.stall != null) {
+                                    item(key = "stall") {
+                                        ChatStallCard(
+                                            stall = state.stall,
+                                            onRecheck = onRecheckStall,
+                                            onStop = onAbort,
+                                        )
+                                    }
+                                } else if (state.isRunning && state.retry != null) {
+                                    // The runtime is waiting out a provider failure. Saying so beats a
+                                    // "Processing" label that reads the same as a model that is just slow.
+                                    item(key = "retry") { ChatRetryCard(retry = state.retry) }
+                                } else if (state.isRunning && state.runActivity != null) {
+                                    item(key = "run-activity") { ChatRunActivityCard(activity = state.runActivity) }
+                                } else if (state.isRunning && timelineEntries.isNotEmpty()) {
+                                    item(key = "processing") {
+                                        Text(
+                                            text = stringResource(R.string.processing),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                items(state.permissions, key = { "permission-${it.id}" }) { permission ->
+                                    PermissionCard(
+                                        permission,
+                                        onAllowServer = { id ->
+                                            haptics.perform(HapticEvent.CONFIRM)
+                                            onAllowMcpServer(id)
                                         },
+                                    ) { id, response, always ->
+                                        haptics.perform(
+                                            if (response == PermissionResponse.REJECT) HapticEvent.REJECT else HapticEvent.CONFIRM,
+                                        )
+                                        onPermission(id, response, always)
+                                    }
+                                }
+                                items(state.pendingQuestions, key = { "question-${it.request.id}" }) { question ->
+                                    QuestionCard(
+                                        question = question,
+                                        onAnswerSelected = onSelectQuestionAnswer,
+                                        onSubmit = onSubmitQuestion,
+                                        onCancel = onCancelQuestion,
+                                        onDismiss = onDismissQuestion,
                                     )
                                 }
-                            }
-                            // A run that has gone quiet says so here, in place of the "Processing"
-                            // label that otherwise looks identical whether it is working or dead.
-                            if (state.isRunning && state.stall != null) {
-                                item(key = "stall") {
-                                    ChatStallCard(
-                                        stall = state.stall,
-                                        onRecheck = onRecheckStall,
-                                        onStop = onAbort,
-                                    )
+                                // Not while a stall is up: a turn that has produced nothing never
+                                // cleared this flag, so the warning would sit directly above a chip
+                                // cheerfully reporting that the same turn is thinking.
+                                if (state.showsThinkingChip()) {
+                                    item { StatusChip(text = stringResource(R.string.thinking), active = true) }
                                 }
-                            } else if (state.isRunning && state.retry != null) {
-                                // The runtime is waiting out a provider failure. Saying so beats a
-                                // "Processing" label that reads the same as a model that is just slow.
-                                item(key = "retry") { ChatRetryCard(retry = state.retry) }
-                            } else if (state.isRunning && state.runActivity != null) {
-                                item(key = "run-activity") { ChatRunActivityCard(activity = state.runActivity) }
-                            } else if (state.isRunning && timelineEntries.isNotEmpty()) {
-                                item(key = "processing") {
-                                    Text(
-                                        text = stringResource(R.string.processing),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            items(state.permissions, key = { "permission-${it.id}" }) { permission ->
-                                PermissionCard(
-                                    permission,
-                                    onAllowServer = { id ->
-                                        haptics.perform(HapticEvent.CONFIRM)
-                                        onAllowMcpServer(id)
-                                    },
-                                ) { id, response, always ->
-                                    haptics.perform(
-                                        if (response == PermissionResponse.REJECT) HapticEvent.REJECT else HapticEvent.CONFIRM,
-                                    )
-                                    onPermission(id, response, always)
-                                }
-                            }
-                            items(state.pendingQuestions, key = { "question-${it.request.id}" }) { question ->
-                                QuestionCard(
-                                    question = question,
-                                    onAnswerSelected = onSelectQuestionAnswer,
-                                    onSubmit = onSubmitQuestion,
-                                    onCancel = onCancelQuestion,
-                                    onDismiss = onDismissQuestion,
-                                )
-                            }
-                            // Not while a stall is up: a turn that has produced nothing never
-                            // cleared this flag, so the warning would sit directly above a chip
-                            // cheerfully reporting that the same turn is thinking.
-                            if (state.showsThinkingChip()) {
-                                item { StatusChip(text = stringResource(R.string.thinking), active = true) }
-                            }
-                            state.error?.let { error ->
-                                item {
-                                    ChatErrorCard(
-                                        error = error,
-                                        kind = errorKind ?: ChatErrorKind.GENERIC,
-                                        reconnectStalled = state.reconnectStalled,
-                                        onRetryReconnect = onRetryReconnect,
-                                        historyLoadFailed = state.historyLoadFailed,
-                                        onRetryHistoryLoad = onRetryHistoryLoad,
-                                        onOpenLocalSetup = onOpenLocalSetup,
-                                        onOpenRemoteSetup = onOpenRemoteSetup,
-                                        onOpenProviderSettings = onOpenProviderSettings,
-                                    )
+                                state.error?.let { error ->
+                                    item {
+                                        ChatErrorCard(
+                                            error = error,
+                                            kind = errorKind ?: ChatErrorKind.GENERIC,
+                                            reconnectStalled = state.reconnectStalled,
+                                            onRetryReconnect = onRetryReconnect,
+                                            historyLoadFailed = state.historyLoadFailed,
+                                            onRetryHistoryLoad = onRetryHistoryLoad,
+                                            onOpenLocalSetup = onOpenLocalSetup,
+                                            onOpenRemoteSetup = onOpenRemoteSetup,
+                                            onOpenProviderSettings = onOpenProviderSettings,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1764,8 +1791,43 @@ fun ChatHomeScreen(
                         },
                     )
                 }
+                if (target.canDelete && !state.isReadOnly) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(R.string.action_delete_from_here),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                        onClick = {
+                            deleteFromTarget = target
+                            showActionSheet = null
+                        },
+                    )
+                }
             }
         }
+    }
+
+    deleteFromTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteFromTarget = null },
+            title = { Text(stringResource(R.string.delete_message_from_here_title)) },
+            text = { Text(stringResource(R.string.delete_message_from_here_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteMessagesFrom(target.id)
+                        deleteFromTarget = null
+                    },
+                ) {
+                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteFromTarget = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 
     val openEditorChat = editorChat

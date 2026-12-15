@@ -48,6 +48,12 @@ data class LaunchableAppInfo(
     val label: String,
 )
 
+/** A saved screenshot. [note] is something the agent should know about it, such as a black frame. */
+data class ScreenshotResult(
+    val path: String,
+    val note: String? = null,
+)
+
 data class CapabilitiesStatus(
     val accessibilityConnected: Boolean,
     val notificationListenerConnected: Boolean,
@@ -135,6 +141,9 @@ interface AndroidControlExecutor {
     ): String
 
     fun adbScreenshot(outputGuestPath: String): String
+
+    /** [adbScreenshot] plus a note for the agent. Only the agent display can have one. */
+    fun adbScreenshotWithNote(outputGuestPath: String): ScreenshotResult = ScreenshotResult(adbScreenshot(outputGuestPath))
 
     fun adbInstallApk(apkGuestPath: String): String
 
@@ -755,8 +764,8 @@ class AndroidControlBridge(
             }
             "adbScreenshot" -> {
                 val guestPath = "$SCREENSHOT_GUEST_DIR/screen-$now.png"
-                val savedPath = executor.adbScreenshot(guestPath)
-                ok("path" to savedPath)
+                val shot = executor.adbScreenshotWithNote(guestPath)
+                if (shot.note == null) ok("path" to shot.path) else ok("path" to shot.path, "note" to shot.note)
             }
             "adbInstallApk" -> {
                 check(isApkInstallEnabled()) {

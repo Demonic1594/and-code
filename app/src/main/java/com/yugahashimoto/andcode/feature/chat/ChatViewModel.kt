@@ -265,6 +265,12 @@ class ChatViewModel(
     /** Guards against a double tap on Fork creating two sessions while the first is in flight. */
     private var isForking = false
 
+    /**
+     * The last session failure that is not transient (a local runtime restart that interrupted a
+     * turn, say), which a reconnect must leave on screen: it is about the session, not the link.
+     */
+    private var stickySessionError: String? = null
+
     private val rewind =
         ChatRewind(
             backend = backend,
@@ -1192,6 +1198,23 @@ class ChatViewModel(
     }
 
     /**
+     * Notes a sent prompt the transcript may not show yet, before any reload under way can erase
+     * its bubble: one sent into a running turn may wait in the runtime's inbox until that turn ends
+     * (see [ChatUndeliveredPrompts]), and Codex can still return the previous transcript while its
+     * turn/start is pending. Other sends are recorded straight away and need no help.
+     */
+    private fun trackOutgoingPrompt(
+        sessionId: String?,
+        bubbleId: String,
+        target: RuntimeTarget?,
+        interrupting: Boolean,
+    ) {
+        if (sessionId != null && (interrupting || target?.agent == LocalAgent.CODEX)) {
+            undelivered.track(sessionId, bubbleId)
+        }
+    }
+
+    /**
      * Fetches and shows the diff for a tapped [ChatPart.Patch] card, or the "diff unavailable"
      * state straight away when the backend cannot produce one at all
      * ([com.yugahashimoto.andcode.runtime.RuntimeCapabilities.diffCapable]) — a backend that cannot
@@ -1252,6 +1275,9 @@ class ChatViewModel(
      * see [consumeEditDraft].
      */
     fun editLastUserMessage() = messageEdit.editLastUserMessage()
+
+    /** Deletes the user message [messageId] and everything after it; see [ChatMessageEdit.deleteMessagesFrom]. */
+    fun deleteMessagesFrom(messageId: String) = messageEdit.deleteMessagesFrom(messageId)
 
     /** Clears [ChatUiState.editDraft] once the composer has copied it into its own input state. */
     fun consumeEditDraft() {
@@ -1460,10 +1486,7 @@ class ChatViewModel(
             )
         }
         val runGenerationAtSend = sentTurn.startTurn()
-        // A prompt sent into a turn that is still running may be held by the runtime until that
-        // turn ends (see [ChatUndeliveredPrompts]). Other sends are recorded straight away and need
-        // no help, so only these are noted, before any reload under way can erase the bubble.
-        if (interrupting) _uiState.value.sessionId?.let { undelivered.track(it, userMessage.id) }
+        trackOutgoingPrompt(_uiState.value.sessionId, userMessage.id, currentBackend as? RuntimeTarget, interrupting)
 
         // Which chat asked, captured here because the coroutine below does not begin until the
         // dispatcher runs it - long enough for another chat to have been started. See
@@ -1487,7 +1510,10 @@ class ChatViewModel(
                     }
                 val targetSessionId = existingSessionId ?: requireNotNull(session).id
                 capturedSessionId = targetSessionId
-                if (session != null) adoptNewSession(session, draftGeneration)
+                if (session != null) {
+                    adoptNewSession(session, draftGeneration)
+                    trackOutgoingPrompt(session.id, userMessage.id, currentBackend as? RuntimeTarget, interrupting)
+                }
                 if (existingSessionId != null && modelSelection.shouldSummarizeBeforePrompt()) {
                     runCatching {
                         currentBackend.summarizeSession(
@@ -1820,7 +1846,12 @@ class ChatViewModel(
         }
         when (event) {
             OpenCodeEvent.ServerConnected -> {
-                _uiState.update { it.copy(isConnected = true, error = null, reconnectStalled = false) }
+                _uiState.update { state ->
+                    // Reconnecting resolves connection errors, not session-scoped failures such as
+                    // a local runtime restart interrupting an in-flight turn.
+                    val keepError = state.error != null && state.error == stickySessionError
+                    state.copy(isConnected = true, error = if (keepError) state.error else null, reconnectStalled = false)
+                }
                 runWatch.resyncOpenChat()
                 heldPrompts.drainOffline()
             }
@@ -1900,6 +1931,9 @@ class ChatViewModel(
                 if (event.isAbort) return
                 event.sessionId?.let(turnEnd::closeInterruptWindow)
                 val message = event.message ?: "OpenCode session failed"
+                // Errors the chat recovers from on its own must not outlive the reconnect.
+                val transient = isSafeToAutoResume(message)
+                stickySessionError = if (transient) null else message
                 _uiState.update {
                     it.copy(
                         isRunning = false,
@@ -1912,9 +1946,11 @@ class ChatViewModel(
                 heldPrompts.drain()
                 // A provider-fetch failure that arrives as session.error (e.g. issue #306:
                 // "Cannot connect to API: Unable to connect...") left a static red card with
-                // no recovery: only reinstall cleared it. Route transient ones through the
-                // same reconnect loop as send failures so the chat retries instead of dying.
-                if (classifyChatError(message) == ChatErrorKind.TRANSIENT_CONNECTION) {
+                // no recovery: only reinstall cleared it. Route transient ones - dropped
+                // connections, but also provider overloads and gateway failures that the
+                // repository resumes - through the same reconnect loop as send failures so the
+                // chat clears its card instead of dying.
+                if (transient) {
                     transientRecovery.scheduleTransientRecovery()
                 }
             }
