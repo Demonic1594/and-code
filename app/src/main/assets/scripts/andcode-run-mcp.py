@@ -1056,6 +1056,8 @@ TOOLCHAIN = (
     ("ast-grep", "--version"),
 )
 TOOL_CHECK_TIMEOUT_S = 15
+# The files server's ast-grep config, which declares nothing (see _tool_check_folder).
+AST_GREP_CONFIG = "ruleDirs: []\n"
 # Android 12 and later stop child processes of all apps together past 32 ("phantom processes").
 PHANTOM_LIMIT = 32
 # Room a parallel compile or test worker needs, for the suggested job count.
@@ -1125,22 +1127,54 @@ def _process_count():
         return None
 
 
+def _tool_check_folder():
+    """
+    Where the version checks run: never the project, whose files some programs act on before they print
+    a version (ast-grep up to 0.38 loads the native library a project's sgconfig.yml names, `go` fetches
+    the toolchain its go.mod asks for, rustup's `rustc` follows rust-toolchain.toml). It is the files
+    server's ast-grep folder, holding the same config that declares nothing, so ast-grep's search for a
+    config stops there.
+    """
+    folder = Path("~/.cache/andcode/ast-grep").expanduser()
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        config = folder / "sgconfig.yml"
+        try:
+            current = config.read_text(encoding="utf-8")
+        except OSError:
+            current = None
+        if current != AST_GREP_CONFIG:
+            partial = folder / f".sgconfig.{os.getpid()}.{threading.get_ident()}.tmp"
+            partial.write_text(AST_GREP_CONFIG, encoding="utf-8")
+            os.replace(partial, config)
+    except OSError:
+        return "/"
+    return str(folder)
+
+
 def _toolchain():
     """{program: its version line, or why it can't start} for each one installed, checked side by side."""
     import concurrent.futures
 
     installed = [(name, flag, shutil.which(name)) for name, flag in TOOLCHAIN]
     installed = [(name, flag, path) for name, flag, path in installed if path]
+    folder = _tool_check_folder()
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        answers = list(pool.map(lambda item: _version_of(*item), installed))
+        answers = list(pool.map(lambda item: _version_of(*item, folder), installed))
     return {name: answer for (name, _, _), answer in zip(installed, answers)}
 
 
-def _version_of(name, flag, path):
-    """Its version line, or why it can't start."""
+def _version_of(name, flag, path, folder):
+    """Its version line, or why it can't start, asked in [folder]."""
     try:
         proc = subprocess.run(
-            [path, flag], capture_output=True, text=True, errors="replace", timeout=TOOL_CHECK_TIMEOUT_S, stdin=subprocess.DEVNULL
+            [path, flag],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=TOOL_CHECK_TIMEOUT_S,
+            stdin=subprocess.DEVNULL,
+            cwd=folder,
         )
     except subprocess.TimeoutExpired:
         return f"did not answer {flag} within {TOOL_CHECK_TIMEOUT_S} s"
@@ -1355,6 +1389,14 @@ TOOLS = [
         "annotations": {"title": "Wait for or stop a shell job", **STOPS},
     },
 ]
+
+# Claude Code defers MCP tools behind its tool search by default while its own Read, Edit and Bash stay
+# loaded, so a deferred tool is one the model has to go looking for. These few load upfront there too
+# (about 4k tokens across the built-in servers); every other tool stays findable through the search.
+ALWAYS_LOAD = {"run_shell"}
+for _tool in TOOLS:
+    if _tool["name"] in ALWAYS_LOAD:
+        _tool["_meta"] = {"anthropic/alwaysLoad": True}
 
 HANDLERS = {
     "run_shell": tool_shell,

@@ -13,7 +13,8 @@ import java.util.concurrent.TimeUnit
 /**
  * Every built-in MCP server keeps serving after a line it can't use. The lazy launcher passes a line it
  * can't read on to the server unread, so a batch, a bare value or positional params reach the server
- * itself; before, those ended the process and every later tool call in the chat failed.
+ * itself; before, those ended the process and every later tool call in the chat failed. And only the
+ * core tools are marked to load upfront in Claude Code.
  */
 class McpProtocolScriptTest {
     @get:Rule
@@ -34,6 +35,42 @@ class McpProtocolScriptTest {
                 assertEquals("${server.name} answered request $id with $replies", -32602, error?.optInt("code"))
             }
         }
+    }
+
+    @Test
+    fun `only the core tools load upfront in Claude Code, and they stay small`() {
+        assumeTrue("needs python3", runs("python3", "--version"))
+        val upfront = mutableMapOf<String, Int>()
+        for (server in scripts.listFiles { file -> file.name.matches(Regex("andcode-.+-mcp\\.py")) }!!) {
+            val reply = serve(server, listOf(INITIALIZE, TOOLS_LIST)).map(::JSONObject).first { it.optInt("id") == 2 }
+            val tools = reply.getJSONObject("result").getJSONArray("tools")
+            for (index in 0 until tools.length()) {
+                val tool = tools.getJSONObject(index)
+                if (tool.optJSONObject("_meta")?.optBoolean("anthropic/alwaysLoad") == true) {
+                    upfront[tool.getString("name")] = tool.toString().length
+                }
+            }
+        }
+        assertEquals(
+            setOf(
+                "andcode_message_user",
+                "files_check",
+                "files_edit",
+                "files_find_references",
+                "files_find_symbol",
+                "files_impact",
+                "files_project_map",
+                "files_read_slices",
+                "files_read_symbol",
+                "files_repo_profile",
+                "files_search",
+                "run_shell",
+            ),
+            upfront.keys,
+        )
+        // Claude Code sends these with every request instead of finding them through its tool search,
+        // so they are kept to about 4k tokens; the other tools stay deferred.
+        assertTrue("${upfront.values.sum()} characters load upfront", upfront.values.sum() < UPFRONT_BUDGET_CHARS)
     }
 
     private fun serve(
@@ -72,5 +109,7 @@ class McpProtocolScriptTest {
         const val POSITIONAL = """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":[1,2]}"""
         const val LIST_ARGUMENTS = """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"x","arguments":[1]}}"""
         const val PING = """{"jsonrpc":"2.0","id":99,"method":"ping"}"""
+        const val TOOLS_LIST = """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"""
+        const val UPFRONT_BUDGET_CHARS = 18_000
     }
 }
