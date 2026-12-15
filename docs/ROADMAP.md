@@ -8,18 +8,16 @@ Update this file in the same PR that starts, finishes or drops an item.
 
 ## Next
 
-1. **Release 1.2.50, then the device check** (Next).
-   Little merged since v1.2.29 (#107 onwards) has run on a phone yet. Go through
+1. **Device check of v1.2.50** (Next).
+   v1.2.50 is released (#253, 2026-12-15): the first release signed with the fork's key, as
+   `com.amatsuhara.andcode` with versionCode 84 (upstream's v1.2.53; see `docs/FORK.md`). Little
+   merged since v1.2.29 (#107 onwards) has run on a phone yet. Go through
    `docs/DEVICE_VALIDATION.md` plus the device checks listed in each PR since then, on a fresh
-   install of the fork's package ID `com.amatsuhara.andcode` (AndCode LH cannot update to it;
-   `docs/FORK.md`). Also try what the upstream syncs up to v1.2.53 brought in: Android device
-   control and the agent display, on-device OpenCode over ACP (no background server; rewind and
-   steering are not available for it yet), deleting from a message onward, and the wireless
-   debugging screen. **Fork release** is run before the check this time, by the owner's choice: this
-   release is 1.2.50 (versionCode 84, as upstream's v1.2.53; see `docs/FORK.md`; notes in
-   `fastlane/metadata/android/*/changelogs/84.txt`). It needs the signing key and its four secrets
-   (`RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`,
-   `RELEASE_KEY_PASSWORD`).
+   install of v1.2.50 (AndCode LH cannot update to it, and a debug build of the same package
+   ID must be uninstalled first; `docs/FORK.md`). Also try what the upstream syncs up to v1.2.53
+   brought in: Android device control and the agent display, on-device OpenCode over ACP (no
+   background server; rewind and steering are not available for it yet), deleting from a message
+   onward, and the wireless debugging screen.
 
 2. **Agent context: a short summary always, the details on demand** (steps 1 to 4 done:
    `docs/superpowers/plans/2026-12-11-agent-context-on-demand.md`).
@@ -79,6 +77,7 @@ Update this file in the same PR that starts, finishes or drops an item.
   (#85), console, keys and scroll (#113).
 - v1.2.29 (#106); signed release setup for the next release (#107 to #109); upstream syncs (#38, #52, #119,
   #141, #144, #150, #151).
+- v1.2.50, the first signed release (#253), with upstream v1.2.53 and the fixes up to #254.
 - WebView renderer crashes recovered in the artifact preview and the Guest Browser (#138).
 - The thinking level remembered per model (#185).
 - Worktree per chat for agents on this device.
