@@ -10,6 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 /**
@@ -271,6 +272,103 @@ class FilesGraphScriptTest {
     }
 
     @Test
+    fun `the file that picks a definition is taken as listed, relative to the project, absolute or through a symlink`() {
+        val graphs = SameNames()
+        // Only the "to" end is ambiguous here, and the list names the argument that picks it.
+        val ambiguous = graphs.callPath(null)
+        assertTrue(ambiguous.getBoolean("isError"))
+        val listing = text(ambiguous)
+        assertTrue(listing, listing.contains("'draw' has 2 definitions; pass to_file (and to_line) or a qualified name"))
+        val listed = Regex("""^ {2}(\S+):1 function draw$""", RegexOption.MULTILINE).findAll(listing).map { it.groupValues[1] }.toList()
+        assertEquals(listing, 2, listed.size)
+
+        listOf(
+            listed.first { it.endsWith(PLOT) },
+            PLOT,
+            "${graphs.root}/$PLOT",
+            "${graphs.link}/$PLOT",
+            "./pkg/layout/../plot/draw.py",
+        ).forEach { form ->
+            // sketch (in plot/draw.py) reaches the draw beside it.
+            val reply = text(graphs.callPath(form))
+            assertTrue("$form: $reply", reply.startsWith("sketch reaches draw in 1 call(s), confidence exact:"))
+            assertTrue("$form: $reply", reply.contains("sketch calls draw at ${graphs.root}/$PLOT:5"))
+        }
+        listOf(listed.first { it.endsWith(LAYOUT) }, LAYOUT, "${graphs.link}/$LAYOUT").forEach { form ->
+            assertTrue(form, text(graphs.callPath(form)).startsWith("No call path from sketch to draw"))
+            assertTrue(form, text(graphs.callPath(form, from = "arrange")).contains("arrange calls draw at ${graphs.root}/$LAYOUT:5"))
+        }
+    }
+
+    @Test
+    fun `a file listed relative to the server's folder is taken back from there too`() {
+        val graphs = SameNames()
+        val parent = graphs.graphs.parentFile
+        val listing = text(graphs.callPath(null, cwd = parent))
+        val listed = Regex("""^ {2}(\S+plot/draw\.py):1""", RegexOption.MULTILINE).find(listing)!!.groupValues[1]
+        assertEquals("graphs/$PLOT", listed)
+        assertTrue(text(graphs.callPath(listed, cwd = parent)).startsWith("sketch reaches draw"))
+    }
+
+    @Test
+    fun `from a subfolder, a relative path that fits a file there and one at the top is asked about, never guessed`() {
+        val graphs = SameNames()
+        writeIn(graphs.graphs, "utils.py", "def helper():", "    return 1")
+        writeIn(graphs.graphs, "sub/utils.py", "def helper():", "    return 2", "", "def inner():", "    return helper()")
+        val sub = File(graphs.graphs, "sub")
+        val inSub = "${graphs.root}/sub/utils.py"
+
+        // The list prints the one in the subfolder in full, since utils.py would also name the top one.
+        val listing = text(graphs.callPath(null, to = "helper", from = "inner", cwd = sub))
+        assertTrue(listing, listing.contains("  $inSub:1 function helper"))
+        assertTrue(text(graphs.callPath(inSub, to = "helper", from = "inner", cwd = sub)).startsWith("inner reaches helper in 1 call(s)"))
+
+        val both = graphs.callPath("utils.py", to = "helper", from = "inner", cwd = sub)
+        assertTrue(both.getBoolean("isError"))
+        assertTrue(text(both), text(both).startsWith("utils.py names two files that both fit"))
+        assertTrue(text(both), text(both).contains(inSub))
+    }
+
+    @Test
+    fun `within one file a line picks the definition, and from_file and from_line pick the calling end`() {
+        val graphs = SameNames()
+        val sameFile = graphs.callPath(PAINT, to = "paint", from = "fill")
+        assertTrue(sameFile.getBoolean("isError"))
+        assertTrue(text(sameFile), text(sameFile).contains("'paint' has 2 definitions; pass to_line or a qualified name"))
+        val byLine = text(graphs.callPath(PAINT, to = "paint", from = "fill", extra = mapOf("to_line" to 5)))
+        assertTrue(byLine, byLine.startsWith("fill reaches paint in 1 call(s), confidence exact:"))
+
+        val fromAmbiguous = text(graphs.callPath(PLOT, from = "draw"))
+        assertTrue(fromAmbiguous, fromAmbiguous.contains("'draw' has 2 definitions; pass from_file (and from_line) or a qualified name"))
+        val fromEnd = text(graphs.callPath(PLOT, from = "draw", extra = mapOf("from_file" to LAYOUT)))
+        assertTrue(fromEnd, fromEnd.startsWith("No call path from draw to draw"))
+        val fromLine = text(graphs.callPath(null, to = "paint", from = "paint", extra = mapOf("from_line" to 6, "to_line" to 2)))
+        assertTrue(fromLine, fromLine.startsWith("No call path from paint to Brush.paint"))
+    }
+
+    @Test
+    fun `a file without the definition, or one that does not exist, is named as given`() {
+        val graphs = SameNames()
+        val missing = graphs.callPath(LAYOUT, to = "sketch", from = "arrange")
+        assertTrue(missing.getBoolean("isError"))
+        assertTrue(text(missing), text(missing).contains("No definition of 'sketch' found in $LAYOUT."))
+        val nowhere = graphs.callPath("pkg/nope.py")
+        assertTrue(nowhere.getBoolean("isError"))
+        assertTrue(text(nowhere), text(nowhere).startsWith("no such file: pkg/nope.py"))
+    }
+
+    @Test
+    fun `impact and callees read file the same way`() {
+        val graphs = SameNames()
+        val args = JSONObject().put("path", graphs.root).put("file", PLOT)
+        val impact = tool("files_impact", JSONObject(args.toString()).put("symbol", "draw").toString(), cwd = graphs.session)
+        assertTrue(impact, impact.contains("5 exact: sketch — return draw(g)"))
+        assertFalse(impact, impact.contains("arrange"))
+        val callees = tool("files_callees", JSONObject(args.toString()).put("symbol", "sketch").toString(), cwd = graphs.session)
+        assertTrue(callees, callees.contains("${graphs.root}/$PLOT:1 function draw"))
+    }
+
+    @Test
     fun `a call through an interface the class implements is likely, and an unrelated receiver is hidden`() {
         val impact = tool("files_impact", """{"symbol": "DiskStore.save"}""")
         assertTrue(impact, impact.contains("12 likely: Saver.go — fun go() = store.save()"))
@@ -507,11 +605,63 @@ class FilesGraphScriptTest {
         assertTrue("${clipped.length}", clipped.length <= 500)
     }
 
+    /**
+     * A project with draw defined in two files and paint twice in one file (as networkx's
+     * nx_pylab.py defines draw), reached through a symlink, with the server in another folder.
+     */
+    private inner class SameNames {
+        val graphs: File = folder.newFolder("graphs")
+        val root: String = graphs.canonicalPath
+        val session: File = folder.newFolder("session")
+        val link: File = File(folder.root, "graphs-link")
+
+        init {
+            writeIn(graphs, PLOT, "def draw(g):", "    return g", "", "def sketch(g):", "    return draw(g)")
+            writeIn(graphs, LAYOUT, "def draw(g):", "    return 2", "", "def arrange(g):", "    return draw(g)")
+            writeIn(
+                graphs,
+                PAINT,
+                "class Brush:",
+                "    def paint(self):",
+                "        return 1",
+                "",
+                "def paint(g):",
+                "    return g",
+                "",
+                "def fill(g):",
+                "    return paint(g)",
+            )
+            Files.createSymbolicLink(link.toPath(), graphs.toPath())
+        }
+
+        /** files_call_path from [from] to [to], with [toFile] as to_file when given. */
+        fun callPath(
+            toFile: String?,
+            to: String = "draw",
+            from: String = "sketch",
+            cwd: File = session,
+            extra: Map<String, Any> = emptyMap(),
+        ): JSONObject {
+            val args = JSONObject().put("path", root).put("from", from).put("to", to)
+            toFile?.let { args.put("to_file", it) }
+            extra.forEach { (key, value) -> args.put(key, value) }
+            return JSONObject(callTool("files_call_path", args.toString(), cwd = cwd))
+        }
+    }
+
+    private fun text(reply: JSONObject): String = reply.getJSONArray("content").getJSONObject(0).getString("text")
+
     private fun write(
         path: String,
         vararg lines: String,
+    ) = writeIn(project, path, *lines)
+
+    private fun writeIn(
+        base: File,
+        path: String,
+        vararg lines: String,
     ) {
-        File(project, path).apply {
+        File(base, path).apply {
             parentFile.mkdirs()
             writeText(lines.joinToString("\n", postfix = "\n"))
         }
@@ -528,9 +678,10 @@ class FilesGraphScriptTest {
         name: String,
         arguments: String,
         withoutPrograms: Boolean = false,
+        cwd: File = project,
         setup: List<String> = emptyList(),
     ): String {
-        val reply = JSONObject(callTool(name, arguments, withoutPrograms, setup))
+        val reply = JSONObject(callTool(name, arguments, withoutPrograms, cwd, setup))
         check(!reply.optBoolean("isError")) { reply.toString() }
         return reply.getJSONArray("content").getJSONObject(0).getString("text")
     }
@@ -540,13 +691,14 @@ class FilesGraphScriptTest {
         name: String,
         arguments: String,
         withoutPrograms: Boolean = false,
+        cwd: File = project,
         setup: List<String> = emptyList(),
     ): String {
         val request = JSONObject().put("name", name).put("arguments", JSONObject(arguments))
         return python(
             "import json, os",
             "os.environ['ANDCODE_GRAPH_CACHE'] = r'''${cache.canonicalPath}'''",
-            "os.chdir(r'''${project.canonicalPath}''')",
+            "os.chdir(r'''${cwd.canonicalPath}''')",
             // Hides ripgrep and ctags, as on a guest that lacks them.
             if (withoutPrograms) "m._which = lambda *names: None" else "",
             *setup.toTypedArray(),
@@ -586,6 +738,10 @@ class FilesGraphScriptTest {
         }.getOrDefault(false)
 
     private companion object {
+        const val PLOT = "pkg/plot/draw.py"
+        const val LAYOUT = "pkg/layout/draw.py"
+        const val PAINT = "pkg/paint.py"
+
         val script: File =
             listOf("src/main/assets/scripts/andcode-files-mcp.py", "app/src/main/assets/scripts/andcode-files-mcp.py")
                 .map(::File)
