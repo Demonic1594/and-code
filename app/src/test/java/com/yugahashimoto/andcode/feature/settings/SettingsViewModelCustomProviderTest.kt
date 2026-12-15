@@ -7,6 +7,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeAgent
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeHealth
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
+import com.yugahashimoto.andcode.core.api.OpenCodeProvider
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.core.api.ProviderAuthMethod
@@ -84,6 +85,32 @@ class SettingsViewModelCustomProviderTest {
             advanceUntilIdle()
 
             assertNotNull(f.viewModel.state.value.customProviderDialog)
+        }
+
+    @Test
+    fun `provider settings list every provider in the runtime's directory, not only the connected ones`() =
+        runTest(dispatcher) {
+            // On-device OpenCode's chat catalogue holds only connected providers; the screen has to
+            // offer the rest to connect, also while OpenCode is the selected runtime.
+            val target = FakeProviderTarget.localV2()
+            target.providers =
+                ProviderCatalog(all = listOf(OpenCodeProvider(id = OPENCODE_ID, name = "OpenCode Zen")), connected = listOf(OPENCODE_ID))
+            target.directory =
+                ProviderCatalog(
+                    all =
+                        listOf(
+                            OpenCodeProvider(id = OPENCODE_ID, name = "OpenCode Zen"),
+                            OpenCodeProvider(id = PROVIDER_ID, name = PROVIDER_NAME),
+                        ),
+                    connected = listOf(OPENCODE_ID),
+                )
+            val f = fixture(target = target)
+            f.viewModel.refreshProviderAuth()
+            advanceUntilIdle()
+
+            val state = f.viewModel.state.value
+            assertEquals(setOf(OPENCODE_ID, PROVIDER_ID), state.availableProviders.map { it.id }.toSet())
+            assertEquals(setOf(OPENCODE_ID), state.connectedProviderIds)
         }
 
     @Test
@@ -451,6 +478,10 @@ class SettingsViewModelCustomProviderTest {
         var providers = ProviderCatalog()
 
         override suspend fun listProviders(): ProviderCatalog = providers
+
+        var directory: ProviderCatalog? = null
+
+        override suspend fun providerDirectory(): ProviderCatalog? = directory
 
         override suspend fun listAgents(): List<OpenCodeAgent> = emptyList()
 

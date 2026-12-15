@@ -754,6 +754,106 @@ class LocalOpenCodeBackendTest {
         }
 
     @Test
+    fun `providerDirectory lists providers that are not connected yet and reuses the auth methods it read`() =
+        runBlocking {
+            // `opencode models` names only connected providers, so the settings screen needs the
+            // server's `/provider` catalogue to offer anything to connect.
+            val server = MockWebServer()
+            server.start()
+            try {
+                server.enqueue(
+                    MockResponse().setBody(
+                        """
+                        {"all":[
+                          {"id":"anthropic","name":"Anthropic","models":{"claude-x":{"id":"claude-x","name":"Claude X"}}},
+                          {"id":"openai","name":"OpenAI","models":{"gpt-x":{"id":"gpt-x","name":"GPT X"}}}
+                        ],"default":{"anthropic":"claude-x"},"connected":["anthropic"]}
+                        """.trimIndent(),
+                    ),
+                )
+                server.enqueue(MockResponse().setBody("""{"openai":[{"type":"oauth","label":"ChatGPT Plus/Pro"}]}"""))
+                val runtime =
+                    LocalOpenCodeAcpRuntime(
+                        runtimeDirectory = temporaryFolder.newFolder("provider-directory"),
+                        installedRuntimeProvider = { null },
+                        processStarter = { error("listing providers must not launch ACP") },
+                        commandRunner = { command, _, _ ->
+                            if (command.contains("models --verbose")) {
+                                LocalRuntimeCommandResult(
+                                    exitCode = 0,
+                                    output = "anthropic/claude-x\n{\n  \"id\": \"claude-x\",\n  \"name\": \"Claude X (CLI)\"\n}\n",
+                                )
+                            } else {
+                                LocalRuntimeCommandResult(exitCode = 1, output = "")
+                            }
+                        },
+                        ephemeralHttp = mockBridge(server),
+                    )
+
+                // The chat's list stays what the CLI says can be used.
+                assertEquals(listOf("anthropic"), runtime.listProviders().all.map { it.id })
+
+                val directory = runtime.providerDirectory()
+                assertEquals(setOf("anthropic", "openai"), directory.all.map { it.id }.toSet())
+                assertEquals(listOf("anthropic"), directory.connected)
+                val anthropic = directory.all.single { it.id == "anthropic" }
+                assertEquals("Anthropic", anthropic.name)
+                assertEquals("Claude X (CLI)", anthropic.models["claude-x"]?.name)
+                // Providers nobody can use yet are listed by name only.
+                assertTrue(directory.all.single { it.id == "openai" }.models.isEmpty())
+
+                // The auth methods came back with the same server start; no second one is needed.
+                assertEquals("ChatGPT Plus/Pro", runtime.providerAuthMethods()["openai"]?.single()?.label)
+                assertEquals(2, server.requestCount)
+            } finally {
+                server.shutdown()
+            }
+        }
+
+    @Test
+    fun `providerDirectory keeps the last catalogue when the server cannot start, and uses listProviders before one`() =
+        runBlocking {
+            val server = MockWebServer()
+            server.start()
+            try {
+                val serverStarts = mockBridge(server)
+                var serverUp = false
+                var failedStarts = 0
+                val bridge =
+                    object : EphemeralOpenCodeHttpBridge by serverStarts {
+                        override suspend fun <T> withClient(block: suspend (OpenCodeApi) -> T): T {
+                            if (!serverUp) {
+                                failedStarts++
+                                error("opencode serve exited early")
+                            }
+                            return serverStarts.withClient(block)
+                        }
+                    }
+                val runtime =
+                    LocalOpenCodeAcpRuntime(
+                        runtimeDirectory = temporaryFolder.newFolder("provider-directory-fallback"),
+                        installedRuntimeProvider = { null },
+                        processStarter = { error("listing providers must not launch ACP") },
+                        ephemeralHttp = bridge,
+                    )
+
+                // No catalogue yet: only what listProviders knows, which here is nothing.
+                assertTrue(runtime.providerDirectory().all.isEmpty())
+
+                serverUp = true
+                server.enqueue(MockResponse().setBody("""{"all":[{"id":"openai","name":"OpenAI"}],"connected":[]}"""))
+                server.enqueue(MockResponse().setBody("{}"))
+                assertEquals(listOf("openai"), runtime.providerDirectory().all.map { it.id })
+
+                serverUp = false
+                assertEquals(listOf("openai"), runtime.providerDirectory().all.map { it.id })
+                assertEquals(2, failedStarts)
+            } finally {
+                server.shutdown()
+            }
+        }
+
+    @Test
     fun `parseModelsVerboseOutput parses JSON metadata blocks cleanly`() {
         val sample =
             """

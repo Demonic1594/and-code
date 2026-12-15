@@ -100,6 +100,15 @@ interface OpenCodeBackend {
 
     suspend fun listProviders(): ProviderCatalog
 
+    /**
+     * Every provider the user could connect, for the provider settings screen, or null when
+     * [listProviders] already is that catalogue.
+     *
+     * [listProviders] answers what a chat can use now. For a runtime that learns its providers
+     * from what is connected (on-device OpenCode over ACP), that leaves nothing to connect.
+     */
+    suspend fun providerDirectory(): ProviderCatalog? = null
+
     suspend fun listAgents(): List<OpenCodeAgent>
 
     suspend fun providerAuthMethods(): Map<String, List<ProviderAuthMethod>> = unsupported("provider auth methods")

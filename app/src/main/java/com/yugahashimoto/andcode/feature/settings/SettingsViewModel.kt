@@ -1046,20 +1046,26 @@ class SettingsViewModel(
                 return
             }
         viewModelScope.launch {
-            // Only when the chat is on another agent: otherwise the shared catalogue already holds
-            // this runtime's providers and a second fetch would be pure duplication.
+            // A runtime whose chat catalogue holds only connected providers has a separate directory
+            // of everything that can be connected; that is what this screen lists, whichever agent
+            // the chat is on. On-device OpenCode over ACP is such a runtime, and without this the
+            // screen showed nothing to connect.
+            val directory = runCatching { target.providerDirectory() }.getOrNull()?.takeIf { it.all.isNotEmpty() }
             providerCatalog.value =
-                if (target.id == registry.selected.value?.id) {
-                    null
-                } else {
+                when {
+                    directory != null -> directory
+                    // Otherwise, with this runtime selected, the shared catalogue already holds its
+                    // providers and a second fetch would be pure duplication.
+                    target.id == registry.selected.value?.id -> null
                     // A failure keeps whatever was fetched before: the runtime may simply not be
                     // running yet, and falling back would put the other agent's models on screen,
                     // which is the very thing this exists to prevent.
-                    runCatching { target.listProviders() }.getOrNull()
-                        ?: providerCatalog.value
-                        // The runtime may simply be stopped. Its stored catalogue is still the
-                        // truth about which providers exist and which are connected.
-                        ?: catalog.cachedProviders(target.id)
+                    else ->
+                        runCatching { target.listProviders() }.getOrNull()
+                            ?: providerCatalog.value
+                            // The runtime may simply be stopped. Its stored catalogue is still the
+                            // truth about which providers exist and which are connected.
+                            ?: catalog.cachedProviders(target.id)
                 }
             runCatching { target.providerAuthMethods() }
                 .onSuccess { methods ->

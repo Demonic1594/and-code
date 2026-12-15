@@ -87,6 +87,8 @@ class LocalOpenCodeBackend(
 
     override suspend fun listProviders(): ProviderCatalog = acpRuntime.listProviders()
 
+    override suspend fun providerDirectory(): ProviderCatalog = acpRuntime.providerDirectory()
+
     override suspend fun listAgents(): List<OpenCodeAgent> = acpRuntime.listAgents()
 
     override suspend fun providerAuthMethods(): Map<String, List<ProviderAuthMethod>> = acpRuntime.providerAuthMethods()
