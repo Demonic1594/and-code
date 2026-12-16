@@ -25,6 +25,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeMessageError
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
 import com.yugahashimoto.andcode.core.api.OpenCodeModel
 import com.yugahashimoto.andcode.core.api.OpenCodeModelLimit
+import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
 import com.yugahashimoto.andcode.core.api.OpenCodePart
 import com.yugahashimoto.andcode.core.api.OpenCodeProvider
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
@@ -144,6 +145,9 @@ class LocalOpenCodeAcpRuntime(
     private val todosBySession = ConcurrentHashMap<String, List<OpenCodeTodo>>()
 
     @Volatile private var latestConfigOptions: List<AcpConfigOption> = emptyList()
+
+    /** The model each session runs on, from the config options OpenCode last returned for it. */
+    private val sessionModels = ConcurrentHashMap<String, OpenCodeModelReference>()
 
     /**
      * The last model catalog the CLI returned. A new chat has no ACP session yet, so there are no
@@ -471,9 +475,7 @@ class LocalOpenCodeAcpRuntime(
             val client = ensureClient()
             val cwd = normalizeGuestCwd(directory)
             val result = client.newSession(cwd = cwd, mcpServers = emptyList())
-            if (result.configOptions.isNotEmpty()) {
-                latestConfigOptions = result.configOptions
-            }
+            rememberConfigOptions(result.sessionId, result.configOptions)
             sessionDirectories[result.sessionId] = cwd
             val resolvedTitle = title?.takeIf(String::isNotBlank).orEmpty()
             if (resolvedTitle.isNotEmpty()) {
@@ -521,9 +523,7 @@ class LocalOpenCodeAcpRuntime(
                         throw error
                     }
                 }
-            if (result.configOptions.isNotEmpty()) {
-                latestConfigOptions = result.configOptions
-            }
+            rememberConfigOptions(result.sessionId, result.configOptions)
             sessionDirectories[result.sessionId] = resolvedCwd
             attachedSessions.add(result.sessionId)
             val now = nowMillis()
@@ -628,7 +628,7 @@ class LocalOpenCodeAcpRuntime(
                 // sessions created by ACP and pre-existing sessions created by `opencode serve`.
                 val replayed = loadSessionHistory(sessionId)
                 if (replayed.isEmpty()) return@withContext cached
-                val merged = mergePreservedAttachments(replayed, cached)
+                val merged = carryAssistantInfo(mergePreservedAttachments(replayed, cached), cached)
                 messageStore.remove(sessionId)
                 merged.forEach { messageStore.upsert(sessionId, it) }
                 messageStore.flush()
@@ -657,9 +657,7 @@ class LocalOpenCodeAcpRuntime(
                         throw error
                     }
                 }
-            if (result.configOptions.isNotEmpty()) {
-                latestConfigOptions = result.configOptions
-            }
+            rememberConfigOptions(sessionId, result.configOptions)
             attachedSessions.add(sessionId)
             collector.buildMessages()
         } finally {
@@ -683,9 +681,7 @@ class LocalOpenCodeAcpRuntime(
                     throw error
                 }
             }
-        if (result.configOptions.isNotEmpty()) {
-            latestConfigOptions = result.configOptions
-        }
+        rememberConfigOptions(sessionId, result.configOptions)
         attachedSessions.add(sessionId)
     }
 
@@ -721,7 +717,12 @@ class LocalOpenCodeAcpRuntime(
             val assistantMsgId =
                 beginEvents.filterIsInstance<OpenCodeEvent.MessageUpdated>().firstOrNull()?.info?.id ?: idGenerator()
             val liveMessage =
-                LiveAssistantMessage(messageId = assistantMsgId, sessionId = sessionId, createdAt = nowMillis())
+                LiveAssistantMessage(
+                    messageId = assistantMsgId,
+                    sessionId = sessionId,
+                    createdAt = nowMillis(),
+                    model = promptModel(sessionId, request),
+                )
             liveAssistantMessages[sessionId] = liveMessage
             beginEvents.forEach { events.tryEmit(it) }
             events.tryEmit(OpenCodeEvent.SessionStatusChanged(sessionId = sessionId, status = STATUS_BUSY))
@@ -868,6 +869,35 @@ class LocalOpenCodeAcpRuntime(
         }
     }
 
+    /**
+     * The model this prompt runs on: the one the request names, else the one OpenCode last reported
+     * for this session. Saved on the reply so the Usage screen can name it. Replies from a
+     * notification or the inbox, slash commands and some schedules name no model, and by then
+     * another chat may have changed the process's latest config options, so those are not used.
+     */
+    private fun promptModel(
+        sessionId: String,
+        request: PromptRequest,
+    ): OpenCodeModelReference? {
+        val providerId = request.providerId?.takeIf(String::isNotBlank)
+        val modelId = request.modelId?.takeIf(String::isNotBlank)
+        if (providerId != null && modelId != null) return OpenCodeModelReference(providerId, modelId)
+        return sessionModels[sessionId]
+    }
+
+    /**
+     * Keeps [options] as the latest for the model picker and the model they name as [sessionId]'s,
+     * so that session's replies save its own model whatever other chats did since.
+     */
+    private fun rememberConfigOptions(
+        sessionId: String,
+        options: List<AcpConfigOption>,
+    ) {
+        if (options.isEmpty()) return
+        latestConfigOptions = options
+        modelReferenceOf(options.firstOrNull { it.id == KEY_MODEL }?.currentValue)?.let { sessionModels[sessionId] = it }
+    }
+
     private suspend fun applySessionConfigForPrompt(
         client: AcpStdioClient,
         sessionId: String,
@@ -878,9 +908,9 @@ class LocalOpenCodeAcpRuntime(
             // A missing/renamed model must fail the turn instead of silently prompting with the
             // session's previous model while the picker keeps showing the requested one.
             val result = client.setConfigOption(sessionId, KEY_MODEL, baseModel)
-            if (result.configOptions.isNotEmpty()) {
-                latestConfigOptions = result.configOptions
-            }
+            // The session now runs on it, also when the answer carries no config options to say so.
+            sessionModels[sessionId] = OpenCodeModelReference(request.providerId, request.modelId)
+            rememberConfigOptions(sessionId, result.configOptions)
         }
         val variant = request.variant?.takeIf(String::isNotBlank)
         if (variant != null) {
@@ -931,6 +961,7 @@ class LocalOpenCodeAcpRuntime(
             archivedSessionStore.unarchive(sessionId)
             messageStore.remove(sessionId)
             todosBySession.remove(sessionId)
+            sessionModels.remove(sessionId)
             historyLoadLocks.remove(sessionId)
             true
         }
@@ -1341,7 +1372,7 @@ class LocalOpenCodeAcpRuntime(
     private fun handleSessionUpdate(update: AcpSessionUpdate) {
         when (update) {
             is AcpSessionUpdate.ConfigOptionUpdate -> {
-                if (update.configOptions.isNotEmpty()) latestConfigOptions = update.configOptions
+                rememberConfigOptions(update.sessionId, update.configOptions)
                 return
             }
             is AcpSessionUpdate.AvailableCommandsUpdate -> {
@@ -1580,6 +1611,7 @@ class LocalOpenCodeAcpRuntime(
         val messageId: String,
         val sessionId: String,
         val createdAt: Long,
+        val model: OpenCodeModelReference? = null,
     ) {
         private val partsById = linkedMapOf<String, OpenCodePart>()
 
@@ -1602,6 +1634,7 @@ class LocalOpenCodeAcpRuntime(
                         sessionId = sessionId,
                         role = ROLE_ASSISTANT,
                         time = OpenCodeTime(created = createdAt, completed = completedAt),
+                        model = model,
                         tokens = tokens,
                         error = error,
                     ),
@@ -1994,6 +2027,164 @@ class LocalOpenCodeAcpRuntime(
                 }
             }
             return result
+        }
+
+        /** Reads a `provider/model` config value; the model id may itself contain slashes. */
+        internal fun modelReferenceOf(value: String?): OpenCodeModelReference? {
+            val trimmed = value?.trim().orEmpty()
+            val providerId = trimmed.substringBefore('/', missingDelimiterValue = "")
+            val modelId = trimmed.substringAfter('/', missingDelimiterValue = "")
+            return if (providerId.isNotEmpty() && modelId.isNotEmpty()) OpenCodeModelReference(providerId, modelId) else null
+        }
+
+        /**
+         * Keeps what was saved on each reply when ACP `session/load` replays a session: its model,
+         * tokens, cost, error and time. The replay carries none of these (its times are made up), so
+         * without this a replay would turn every saved turn into a free, unknown-model turn from now.
+         *
+         * A replayed reply takes the info of the saved reply that answers the same user text, the
+         * same occurrence counted from the newest, since the saved list may lack the oldest turns.
+         * When that text is not among the saved prompts, it falls back to the reply's position, but
+         * only if both lists hold the same number of replies. Replayed messages that take no saved
+         * time are moved between their neighbours, so the list stays in time order.
+         */
+        internal fun carryAssistantInfo(
+            replayed: List<OpenCodeMessage>,
+            existing: List<OpenCodeMessage>,
+        ): List<OpenCodeMessage> {
+            val existingReplies = repliesByPrompt(existing)
+            if (existingReplies.isEmpty()) return replayed
+            val replayedReplies = repliesByPrompt(replayed)
+            val matched = matchSavedReplies(replayedReplies, existingReplies)
+            val result = replayed.toMutableList()
+            val retimed = mutableSetOf<Int>()
+            replayedReplies.forEachIndexed { ordinal, reply ->
+                val savedReply = matched[ordinal] ?: return@forEachIndexed
+                result[reply.position] = reply.message.withSavedInfo(savedReply.message.info)
+                // The prompt's replayed time is made up too; keep it before its reply.
+                val replayedPrompt = reply.prompt.message
+                result[reply.prompt.position] =
+                    replayedPrompt.copy(info = replayedPrompt.info.copy(time = savedReply.prompt.message.info.time))
+                retimed += reply.position
+                retimed += reply.prompt.position
+            }
+            keepInTimeOrder(result, retimed)
+            return result
+        }
+
+        /**
+         * Gives each message outside [retimed] a creation time after the message before it ends and
+         * no later than the next retimed one starts, keeping its made-up duration: a replayed time is
+         * "now", which would put an old turn the saved list lacks after the saved turns that follow it.
+         */
+        private fun keepInTimeOrder(
+            messages: MutableList<OpenCodeMessage>,
+            retimed: Set<Int>,
+        ) {
+            val anchors = retimed.sorted()
+            if (anchors.isEmpty()) return
+            var previous: Long? = null
+            messages.indices.forEach { index ->
+                val time = messages[index].info.time
+                if (index in retimed) {
+                    previous = time.completed ?: time.created
+                    return@forEach
+                }
+                val before = previous
+                val nextIndex = anchors.firstOrNull { it > index }
+                val next = nextIndex?.let { messages[it].info.time.created }
+                val created =
+                    when {
+                        before != null && next != null -> minOf(before + 1, next)
+                        before != null -> maxOf(before + 1, time.created)
+                        next != null && nextIndex != null -> next - (nextIndex - index)
+                        else -> time.created
+                    }
+                val completed = time.completed?.let { it - time.created + created }
+                previous = completed ?: created
+                val info = messages[index].info
+                messages[index] = messages[index].copy(info = info.copy(time = time.copy(created = created, completed = completed)))
+            }
+        }
+
+        /**
+         * Pairs each replayed reply, by its index, with the saved reply it stands for. A saved reply
+         * already matched by its prompt text is never handed out again by position, so its tokens
+         * and cost cannot count twice.
+         */
+        private fun matchSavedReplies(
+            replayedReplies: List<ReplyAt>,
+            existingReplies: List<ReplyAt>,
+        ): Map<Int, ReplyAt> {
+            val byPrompt = existingReplies.mapNotNull { reply -> reply.promptKey?.let { it to reply } }.toMap()
+            val savedTexts = byPrompt.keys.mapTo(mutableSetOf()) { it.first }
+            val textKnown = replayedReplies.map { reply -> reply.promptKey?.let { it.first in savedTexts } == true }
+            val matched = mutableMapOf<Int, ReplyAt>()
+            replayedReplies.forEachIndexed { ordinal, reply ->
+                if (textKnown[ordinal]) reply.promptKey?.let(byPrompt::get)?.let { matched[ordinal] = it }
+            }
+            if (existingReplies.size == replayedReplies.size) {
+                val textMatched = matched.values.mapTo(mutableSetOf()) { it.position }
+                existingReplies.forEachIndexed { ordinal, saved ->
+                    if (!textKnown[ordinal] && saved.position !in textMatched) matched[ordinal] = saved
+                }
+            }
+            return matched
+        }
+
+        private fun OpenCodeMessage.withSavedInfo(saved: OpenCodeMessageInfo): OpenCodeMessage =
+            copy(
+                info =
+                    info.copy(
+                        time = saved.time.copy(completed = saved.time.completed ?: info.time.completed),
+                        model = info.effectiveModel ?: saved.effectiveModel,
+                        tokens = info.tokens ?: saved.tokens,
+                        cost = info.cost ?: saved.cost,
+                        error = info.error ?: saved.error,
+                    ),
+            )
+
+        private data class Positioned(
+            val position: Int,
+            val message: OpenCodeMessage,
+        )
+
+        private data class ReplyAt(
+            val position: Int,
+            val message: OpenCodeMessage,
+            /** The user text this reply answers and which occurrence of it, counted from the newest. */
+            val promptKey: Pair<String, Int>?,
+            val prompt: Positioned,
+        )
+
+        /**
+         * The first assistant message after each user message, in order. Occurrences count every
+         * prompt, answered or not: a turn the app was stopped in has its prompt saved but no reply,
+         * and leaving it out would pair an earlier same-text reply with the replay's newer one.
+         */
+        private fun repliesByPrompt(messages: List<OpenCodeMessage>): List<ReplyAt> {
+            val answers = mutableListOf<Pair<Positioned, Positioned>>()
+            val prompts = mutableListOf<Positioned>()
+            var prompt: Positioned? = null
+            messages.forEachIndexed { position, message ->
+                when (message.info.role) {
+                    ROLE_USER -> prompt = Positioned(position, message).also { prompts += it }
+                    ROLE_ASSISTANT ->
+                        prompt?.let { answered ->
+                            answers += Positioned(position, message) to answered
+                            prompt = null
+                        }
+                }
+            }
+            val laterCount = mutableMapOf<String, Int>()
+            val keys = mutableMapOf<Int, Pair<String, Int>>()
+            prompts.asReversed().forEach { asked ->
+                val text = userMessageText(asked.message).takeIf(String::isNotEmpty) ?: return@forEach
+                val occurrence = laterCount.getOrDefault(text, 0)
+                laterCount[text] = occurrence + 1
+                keys[asked.position] = text to occurrence
+            }
+            return answers.map { (reply, answered) -> ReplyAt(reply.position, reply.message, keys[answered.position], answered) }
         }
 
         private fun userMessageText(message: OpenCodeMessage): String = messageText(message)
