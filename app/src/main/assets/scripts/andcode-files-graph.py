@@ -45,7 +45,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 4
+MODEL_VERSION = 5
 LEVELS = {"possible": 1, "likely": 2, "exact": 3}
 LEVEL_NAMES = {value: key for key, value in LEVELS.items()}
 DEFAULT_GRAPH_CHARS = 8000
@@ -1131,7 +1131,7 @@ class Walk:
         self.started = time.monotonic() if started is None else started  # the tool's start, so the budget covers it all
         self.deadline = self.started + budget_s if budget_s is not None else None
         self.stop = None  # {"depth", "why": time, callers or tests, "partial": a level was cut short, "estimate"}
-        self.unread = 0  # files that use a name, left unread when the time ran out
+        self.unread = None  # (depth, files left unread, files that mention the names, names) when the time ran out
         self.tests = set()  # test files among the callers
         self.min_level = min_level
         self.expand_level = expand_level
@@ -1237,7 +1237,8 @@ class Walk:
         skipped = []
         models = models_for(sorted(set(hits) | set(extra)), self.deadline, skipped)
         if skipped:
-            self.unread += len(skipped)
+            # The files at this depth, not a running sum over depths: deeper levels search other names.
+            self.unread = (depth, len(set(skipped)), len(set(hits) | set(extra)), sorted(names))
             self.stop = {"depth": depth, "why": "time", "partial": True}
         rows = [(path, number, text, found, None) for path, lines in hits.items() for number, text, found in lines]
         for path, numbers in extra.items():
@@ -1360,26 +1361,41 @@ class Walk:
         return sum(1 for depth in self.depth.values() if depth > 0)
 
     def stop_note(self, max_depth, narrow):
-        """A plain sentence on where and why the walk stopped early, or None when it did not."""
+        """
+        A plain sentence on where and why the walk stopped early, or None when it did not. It opens with
+        "Incomplete:" and a reply puts it before its counts, which are only what was found so far.
+        """
         if not self.stop:
             return None
         depth = self.stop["depth"]
         took = f"{time.monotonic() - self.started:.1f} s"
         if self.stop["why"] == "callers" and self.stop.get("partial"):
             why = (
-                f"Stopped at depth {depth} of {max_depth}: more than {self.max_callers * CALLERS_IN_LEVEL_FACTOR} callers "
-                f"were found there, so the rest of that depth and deeper callers were not traced ({took}). The list is incomplete."
+                f"Incomplete: more than {self.max_callers * CALLERS_IN_LEVEL_FACTOR} callers were found at depth {depth} of {max_depth}, "
+                f"so the rest of that depth and deeper callers were not traced ({took})."
             )
         elif self.stop["why"] == "callers":
-            why = f"Stopped after depth {depth} of {max_depth}: {self.callers_found()} callers passed the limit of {self.max_callers}, so deeper callers were not traced ({took})."
+            why = (
+                f"Incomplete: {self.callers_found()} callers to depth {depth} of {max_depth} passed the limit of {self.max_callers}, "
+                f"so deeper callers were not traced ({took})."
+            )
         elif self.stop["why"] == "tests":
-            why = f"Stopped at depth {depth}: more than {self.max_tests} test files reach it ({took})."
+            why = f"Incomplete: more than {self.max_tests} test files reach it at depth {depth}, so tracing stopped there ({took})."
         elif self.stop.get("partial"):
-            unread = f"; {self.unread} file(s) that use the name were not read" if self.unread else ""
-            again = " Files read so far are cached, so calling again gets further." if self.unread else ""
-            why = f"Stopped early at depth {depth} of {max_depth}: the {self.budget_s} s time budget ran out{unread} ({took}). The list is incomplete.{again}"
+            unread = ""
+            if self.unread:
+                _, left, total, names = self.unread
+                what = f"'{names[0]}'" if len(names) == 1 else f"the {len(names)} names searched at that depth"
+                unread = f", with {left} of the {total} file(s) that mention {what} not read yet"
+            why = (
+                f"Incomplete: the {self.budget_s} s time budget ran out at depth {depth} of {max_depth}{unread} ({took}). "
+                "Files read so far are cached, so calling again gets further."
+            )
         else:
-            why = f"Stopped after depth {depth} of {max_depth}: the {self.budget_s} s time budget ran out ({took}). Files read so far are cached, so calling again gets further."
+            why = (
+                f"Incomplete: the {self.budget_s} s time budget ran out after depth {depth} of {max_depth}, so deeper callers were not traced ({took}). "
+                "Files read so far are cached, so calling again gets further."
+            )
         return f"{why} {narrow}"
 
     def next_frontier(self, keys):
@@ -1698,15 +1714,17 @@ def tool_impact(args):
     affected = [k for k, d in walk.depth.items() if d > 0]
     files = {walk.nodes[k].path for k in affected}
     reached = walk.stop["depth"] if walk.stop else max_depth
-    header = [
-        f"Impact of {_describe(starts[0])}, callers to depth {reached}:",
-        f"{len(affected)} caller(s) in {len(files)} file(s), {sum(len(v) for v in tests.values())} in tests ({time.monotonic() - started:.1f} s)."
-        if affected
-        else "No callers found.",
-    ]
     note = walk.stop_note(max_depth, "To narrow it, pass depth: 1, file and line to pick one definition, or path to a smaller folder.")
+    so_far = "Found so far: " if note else ""
+    header = [f"Impact of {_describe(starts[0])}, callers to depth {reached}:"]
+    # When the walk stopped early, that comes first: the counts below it are a floor, not the impact.
     if note:
         header.append(note)
+    header.append(
+        f"{so_far}{len(affected)} caller(s) in {len(files)} file(s), {sum(len(v) for v in tests.values())} in tests ({time.monotonic() - started:.1f} s)."
+        if affected
+        else f"{so_far}no callers." if note else "No callers found."
+    )
     return _fit(sections, max_chars, header, footer)
 
 
@@ -2139,10 +2157,12 @@ def tool_change_impact(args):
         sections.insert(0, ("Will break (uses a removed definition):", rows))
     affected = [k for k, d in walk.depth.items() if d > 0]
     reached = walk.stop["depth"] if walk.stop else max_depth
-    header.append(f"{len(affected)} caller(s) affected to depth {reached} ({time.monotonic() - started:.1f} s).")
     note = walk.stop_note(max_depth, "To narrow it, pass depth: 1, symbol (with file) to trace one definition, or path to a smaller folder.")
     if note:
-        header.append(note)
+        # Before the per-file summary, so a long list of changed files cannot push it out of a clipped reply.
+        header.insert(1, note)
+    so_far = "Found so far: " if note else ""
+    header.append(f"{so_far}{len(affected)} caller(s) affected to depth {reached} ({time.monotonic() - started:.1f} s).")
     if tests:
         footer.insert(0, "Tests to run: " + ", ".join(sorted(tests)))
     return _fit(sections, max_chars, header, footer)

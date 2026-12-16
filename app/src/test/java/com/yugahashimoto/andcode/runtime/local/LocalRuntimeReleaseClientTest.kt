@@ -6,6 +6,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -70,6 +71,16 @@ class LocalRuntimeReleaseClientTest {
     fun `compares versions embedded in noisy output`() {
         assertTrue(compareRuntimeVersions("opencode 2.5.1 (abc123)", "2.5.0") > 0)
         assertEquals(0, compareRuntimeVersions("2.5.1\n", "2.5.1"))
+    }
+
+    @Test
+    fun `tells OpenCode 2 and later from 1 and unknown versions`() {
+        listOf("2.5.1", "v2.0.0", "opencode 2.5.1 (abc123)", "3.0.0").forEach { version ->
+            assertTrue(version, isOpenCodeTwoOrLater(version))
+        }
+        listOf("1.19.6", "v1.17.20", "test", "", null).forEach { version ->
+            assertFalse(version.toString(), isOpenCodeTwoOrLater(version))
+        }
     }
 
     @Test
