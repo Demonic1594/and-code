@@ -430,6 +430,23 @@ def _git_root(path):
     return Path(result[1].strip())
 
 
+def _regular_files(root):
+    """The files under [root], a link to a folder left alone, as list_files' own walk lists them: from os.scandir,
+    whose entry knows a plain file's kind without another question, where Path.is_file asks for each."""
+    found = []
+    pending = [root]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(Path(entry.path))
+                elif entry.is_file():
+                    found.append(Path(entry.path))
+    return found
+
+
 def list_files(root):
     """Every file under [root], honouring .gitignore inside a git work tree, sorted."""
     root = Path(root)
@@ -440,11 +457,7 @@ def list_files(root):
         if result is not None and result[0] == 0:
             files = [root / name for name in result[1].split("\0") if name]
             return sorted(path for path in files if path.is_file())
-    found = []
-    for current, dirs, names in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
-        found.extend(Path(current, name) for name in names if not name.startswith("."))
-    return sorted(found)
+    return sorted(_regular_files(root))
 
 
 def _matches(path, base, globs):
@@ -2123,7 +2136,10 @@ def _find_candidates(root, kind, max_depth, hidden, narrow=None):
         if kind in ("directory", "any"):
             found.extend(Path(current, d) for d in dirs)
         if kind in ("file", "any") and (max_depth is None or depth + 1 <= max_depth):
-            found.extend(Path(current, n) for n in names if hidden or not n.startswith("."))
+            # For files, only files: a link to a folder or a pipe is no file, as list_files and fd leave them out.
+            found.extend(
+                Path(current, n) for n in names if (hidden or not n.startswith(".")) and (kind != "file" or Path(current, n).is_file())
+            )
     return sorted(found)
 
 
@@ -2150,6 +2166,7 @@ JSONC_FILES = {
     "tslint.json",
     "angular.json",
     "typedoc.json",
+    "deno.json",
 }
 JSONC_FOLDERS = {".vscode"}
 
@@ -2311,7 +2328,8 @@ def _checker_for(path):
     suffix = path.suffix.lower()
     if suffix == ".py":
         return "python", _check_python
-    if suffix == ".json":
+    # A .code-workspace file is JSON with comments too, and was not checked at all.
+    if suffix in (".json", ".code-workspace"):
         return "json", _check_json
     if suffix == ".toml":
         return "toml", _check_toml

@@ -1,14 +1,15 @@
 package com.yugahashimoto.andcode.runtime.local
 
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * `files_check` on JSON with comments and trailing commas (`andcode-files-mcp.py`, `_check_json`): clean in
- * the files whose format allows them, which a strict parser called broken in 22 files of a fresh VS Code
- * checkout, and an error everywhere else.
+ * the files whose format allows them, which a strict parser called broken in 20 of a fresh VS Code checkout's
+ * 22 problems, and an error everywhere else.
  */
 class FilesCheckJsoncScriptTest : FilesMcpScriptHarness() {
     private val withComments =
@@ -25,6 +26,7 @@ class FilesCheckJsoncScriptTest : FilesMcpScriptHarness() {
             ".vscode/tasks.json",
             ".devcontainer/devcontainer.json",
             "web/language-configuration.json",
+            "deno.json",
         )) {
             assertNull(file, check(file, withComments))
         }
@@ -51,6 +53,15 @@ class FilesCheckJsoncScriptTest : FilesMcpScriptHarness() {
         assertTrue(report, report.lines().first().startsWith("Checked 7 file(s) (3 json, 1 python); 1 problem(s)"))
         assertTrue(report, report.lines()[1].startsWith("config/bad.json: json syntax: line 2: "))
         assertTrue(report, report.lines().none { it.startsWith("tsconfig.json") })
+    }
+
+    @Test
+    fun `a code-workspace file is checked as the JSON with comments it is`() {
+        // It was left out of the check altogether: only .json reached the checker.
+        assertEquals("json", python("from pathlib import Path", "print(m._checker_for(Path('top.code-workspace'))[0])"))
+        write("top.code-workspace", "{", "  // folders", "  \"folders\": [{ \"path\": \".\" },]", "}")
+        val report = tool("files_check", """{"paths": ["top.code-workspace"], "lint": false}""")
+        assertTrue(report, report.startsWith("Checked 1 file(s) (1 json); 0 problem(s)"))
     }
 
     private fun check(

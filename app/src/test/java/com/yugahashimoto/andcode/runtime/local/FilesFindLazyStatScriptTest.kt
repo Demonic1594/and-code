@@ -1,7 +1,10 @@
 package com.yugahashimoto.andcode.runtime.local
 
 import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 /**
  * `files_find` asking the file system about a file's size and time only when it needs them
@@ -31,5 +34,23 @@ class FilesFindLazyStatScriptTest : FilesMcpScriptHarness() {
             )
         // 35 files match and 5 are listed: 5 are asked about, where every one of the 35 cost two questions before.
         assertEquals("[\", first 5 shown\", 5, 35, \", first 5 shown\"]", asked)
+    }
+
+    @Test
+    fun `a link to a folder is neither listed nor counted as a file`() {
+        val outside =
+            folder.newFolder("outside").apply {
+                repeat(5) { resolve("f$it.ts").writeText("export const v = $it") }
+            }
+        runCatching { Files.createSymbolicLink(File(project, "linked").toPath(), outside.toPath()) }
+            .getOrElse { assumeTrue("needs symbolic links", false) }
+        val found =
+            python(
+                "import json",
+                "reply = m.tool_find({'path': r'''${project.canonicalPath}'''})",
+                "print(json.dumps([int(reply.splitlines()[0].split(' match')[0]), reply.count('linked/')]))",
+            )
+        // The five files of the project, and nothing through the link.
+        assertEquals("[5, 0]", found)
     }
 }
