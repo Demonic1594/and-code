@@ -269,11 +269,15 @@ class FilesTestsScriptTest {
         val lib =
             listOf("lib/src/main/kotlin/demo/Calc.kt", "lib/src/main/kotlin/demo/Staged.kt", "lib/src/main/kotlin/demo/fresh/deep/New.kt")
         assertEquals(lib, changed("lib", "HEAD"))
-        // The untracked cache is kept in the index, so later calls skip unchanged directories (git skips it with a pathspec).
-        assertTrue(String(File(project, ".git/index").readBytes(), Charsets.ISO_8859_1).contains("UNTR"))
+        // A folder below the top is asked about alone (a pathspec), so git keeps no untracked cache for it.
+        assertFalse(String(File(project, ".git/index").readBytes(), Charsets.ISO_8859_1).contains("UNTR"))
         assertEquals(lib.take(1) + "lib/src/main/kotlin/demo/Committed.kt" + lib.drop(1), changed("lib", "start"))
         assertEquals(lib.takeLast(1), changed("lib/src/main/kotlin/demo/fresh/deep", "HEAD"))
         assertEquals(listOf(".gitignore", "app/src/main/kotlin/demo/Outside.kt") + lib, changed(".", "HEAD"))
+        // For the whole work tree, git keeps its untracked cache in the index, so later calls skip unchanged folders.
+        assertTrue(String(File(project, ".git/index").readBytes(), Charsets.ISO_8859_1).contains("UNTR"))
+        val range = JSONObject(callTool("files_run_tests", """{"base": "start..HEAD"}"""))
+        assertTrue(range.toString(), range.getJSONArray("content").getJSONObject(0).getString("text").contains("not a range"))
         val reply = JSONObject(callTool("files_run_tests", """{"base": "no-such-branch"}"""))
         assertTrue(reply.toString(), reply.getBoolean("isError"))
         assertTrue(reply.toString(), reply.getJSONArray("content").getJSONObject(0).getString("text").contains("no-such-branch"))

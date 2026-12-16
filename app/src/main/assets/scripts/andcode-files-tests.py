@@ -33,6 +33,9 @@ from pathlib import Path
 
 S = None  # the files server's globals, set by register()
 
+# The device's shared storage as the runtime sees it (see DeviceStorage.GUEST_SHARED_ROOT).
+SHARED_STORAGE = ("/sdcard", "/storage")
+
 CACHE_ENV = "ANDCODE_TEST_CACHE"
 # Under the agents' 120 s MCP timeout: past it the run carries on in the background.
 DEFAULT_WAIT_S = 85
@@ -105,22 +108,30 @@ def _changed(root, base):
     if top is None:
         raise S.ToolError(f"{S._show(root)} is not inside a git work tree; pass scope: \"all\" or files")
     names = set()
+    if ".." in base:
+        raise S.ToolError("base must be one commit, like HEAD or main, not a range")
+    inside = Path(os.path.relpath(Path(root).resolve(), Path(top).resolve())).as_posix()
+    prefix = "" if inside == "." else inside + "/"
     # The work tree against HEAD and the untracked files in one walk: under PRoot every stat is slow, and a
-    # diff then an ls-files walked the whole tree twice. The untracked cache, which git keeps in the index,
-    # lets later calls skip the directories that have not changed since. Git uses it only with no pathspec
-    # and untracked directories shown by name, so the whole work tree is asked and [root]'s part kept.
+    # diff then an ls-files walked the tree twice. A folder below the top is asked about alone, so only its
+    # files are looked at. For the whole work tree, git's untracked cache, which it keeps in the index, lets
+    # later calls skip the folders that have not changed; git uses it only with no pathspec.
+    command = ["git", "-C", str(root)]
+    if prefix:
+        scope = ["--", "."]
+    else:
+        scope = []
+        if _untracked_cache_fits(top):
+            command += ["-c", "core.untrackedCache=true"]
     status = S._run(
-        [
-            "git", "-C", str(root), "-c", "core.untrackedCache=true", "status", "--porcelain=v1", "-z",
-            "--no-renames", "--untracked-files=normal", "--ignore-submodules=all",
-        ]
+        command
+        + ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal", "--ignore-submodules=all"]
+        + scope
     )
     if status is None:
         raise S.ToolError("git is not installed")
     if status[0] != 0:
         raise S.ToolError(status[2].strip() or "git status failed")
-    inside = Path(os.path.relpath(Path(root).resolve(), Path(top).resolve())).as_posix()
-    prefix = "" if inside == "." else inside + "/"
     new_dirs = set()
     for entry in status[1].split("\0"):
         if len(entry) < 4:
@@ -160,6 +171,20 @@ def _changed(root, base):
         if path.is_file():
             files.append(path)
     return files
+
+
+def _untracked_cache_fits(top):
+    """
+    Whether git may keep its untracked cache in [top]'s index: not where the user turned it off, and not on
+    the device's shared storage, which other apps reach by another path (/storage/emulated/0) where a plain
+    git status would then warn that the cache is for another location, and whose folder times are not known
+    to change reliably.
+    """
+    resolved = Path(top).resolve().as_posix()
+    if any(resolved == shared or resolved.startswith(shared + "/") for shared in SHARED_STORAGE):
+        return False
+    setting = S._run(["git", "-C", str(top), "config", "--get", "core.untrackedCache"])
+    return setting is None or setting[0] != 0 or setting[1].strip().lower() not in {"false", "no", "off", "0"}
 
 
 def _up_to(path, root, names):
