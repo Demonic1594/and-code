@@ -68,6 +68,8 @@ class FilesCheckProjectLinterScriptTest : FilesMcpScriptHarness() {
     @Test
     fun `the project is counted from git's index, or by walking, only as far as the limit`() {
         repeat(5) { write("web/t$it.ts", "export const t$it = $it") }
+        // Hidden folders hold generated .d.ts by the thousand (.nuxt, .svelte-kit): not the project's own source.
+        repeat(4) { write(".nuxt/generated$it.d.ts", "export declare const g$it: number") }
         val stop = 3
         val counted =
             python(
@@ -76,6 +78,7 @@ class FilesCheckProjectLinterScriptTest : FilesMcpScriptHarness() {
                 "print(m._source_file_count(Path(r'''${project.absolutePath}'''), ('.ts',), 100))",
             ).lines()
         assertEquals("by walking the folders", listOf("$stop", "7"), counted)
+        File(project, ".nuxt").deleteRecursively()
         git("init", "-q")
         git("add", "-A")
         val indexed =
@@ -85,6 +88,16 @@ class FilesCheckProjectLinterScriptTest : FilesMcpScriptHarness() {
                 "print(m._source_file_count(Path(r'''${project.absolutePath}'''), ('.ts',), 100))",
             ).lines()
         assertEquals("from git's index", counted, indexed)
+        // A count that cannot be made holds nothing back: the linter runs as it did before there was a limit.
+        val uncounted =
+            python(
+                "from pathlib import Path",
+                "def refuse(*args, **kwargs):",
+                "    raise m.ToolError('git took too long')",
+                "m._run = refuse",
+                "print(m._source_file_count(Path(r'''${project.absolutePath}'''), ('.ts',), $stop))",
+            )
+        assertEquals("0", uncounted)
     }
 
     @Test

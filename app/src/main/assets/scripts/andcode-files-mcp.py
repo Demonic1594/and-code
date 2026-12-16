@@ -2652,8 +2652,11 @@ def _source_file_count(folder, suffixes, stop):
     """Files with one of [suffixes] under [folder], counted as far as [stop] and no further: from git's index
     inside a work tree, which names the tracked files without walking the folders."""
     suffixes = tuple(suffixes)
-    in_git = _git_root(folder) is not None
-    result = _run(["git", "-C", str(folder), "ls-files", "-z", "--cached", "--", "."], timeout=30) if in_git else None
+    try:
+        result = _run(["git", "-C", str(folder), "ls-files", "-z", "--cached", "--", "."], timeout=30) if _git_root(folder) is not None else None
+    except ToolError:
+        # Not counted, so not held back: the linter runs as it did before there was a limit.
+        return 0
     count = 0
     if result is not None and result[0] == 0:
         for name in result[1].split("\0"):
@@ -2662,8 +2665,9 @@ def _source_file_count(folder, suffixes, stop):
                 if count >= stop:
                     break
     else:
+        # As list_files' own walk: hidden folders (.nuxt, .svelte-kit) hold generated .d.ts by the thousand.
         for current, dirs, names in os.walk(folder):
-            dirs[:] = [name for name in dirs if name not in SKIP_DIRS]
+            dirs[:] = [name for name in dirs if name not in SKIP_DIRS and not name.startswith(".")]
             for name in names:
                 if name.endswith(suffixes):
                     count += 1
