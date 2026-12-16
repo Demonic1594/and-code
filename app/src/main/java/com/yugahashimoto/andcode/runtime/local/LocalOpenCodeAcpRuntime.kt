@@ -24,6 +24,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeMessageError
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
 import com.yugahashimoto.andcode.core.api.OpenCodeModel
 import com.yugahashimoto.andcode.core.api.OpenCodeModelLimit
+import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
 import com.yugahashimoto.andcode.core.api.OpenCodePart
 import com.yugahashimoto.andcode.core.api.OpenCodeProvider
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
@@ -624,7 +625,7 @@ class LocalOpenCodeAcpRuntime(
                 // sessions created by ACP and pre-existing sessions created by `opencode serve`.
                 val replayed = loadSessionHistory(sessionId)
                 if (replayed.isEmpty()) return@withContext cached
-                val merged = mergePreservedAttachments(replayed, cached)
+                val merged = carryAssistantModels(mergePreservedAttachments(replayed, cached), cached)
                 messageStore.remove(sessionId)
                 merged.forEach { messageStore.upsert(sessionId, it) }
                 messageStore.flush()
@@ -717,7 +718,12 @@ class LocalOpenCodeAcpRuntime(
             val assistantMsgId =
                 beginEvents.filterIsInstance<OpenCodeEvent.MessageUpdated>().firstOrNull()?.info?.id ?: idGenerator()
             val liveMessage =
-                LiveAssistantMessage(messageId = assistantMsgId, sessionId = sessionId, createdAt = nowMillis())
+                LiveAssistantMessage(
+                    messageId = assistantMsgId,
+                    sessionId = sessionId,
+                    createdAt = nowMillis(),
+                    model = promptModel(request),
+                )
             liveAssistantMessages[sessionId] = liveMessage
             beginEvents.forEach { events.tryEmit(it) }
             events.tryEmit(OpenCodeEvent.SessionStatusChanged(sessionId = sessionId, status = STATUS_BUSY))
@@ -862,6 +868,17 @@ class LocalOpenCodeAcpRuntime(
             events.tryEmit(OpenCodeEvent.SessionIdle(sessionId))
             events.tryEmit(OpenCodeEvent.SessionStatusChanged(sessionId = sessionId, status = STATUS_IDLE))
         }
+    }
+
+    /**
+     * The model this prompt runs on: the one the request names, else the session's current model
+     * config option. Saved on the reply so the Usage screen can name it.
+     */
+    private fun promptModel(request: PromptRequest): OpenCodeModelReference? {
+        val providerId = request.providerId?.takeIf(String::isNotBlank)
+        val modelId = request.modelId?.takeIf(String::isNotBlank)
+        if (providerId != null && modelId != null) return OpenCodeModelReference(providerId, modelId)
+        return modelReferenceOf(latestConfigOptions.firstOrNull { it.id == KEY_MODEL }?.currentValue)
     }
 
     private suspend fun applySessionConfigForPrompt(
@@ -1512,6 +1529,7 @@ class LocalOpenCodeAcpRuntime(
         val messageId: String,
         val sessionId: String,
         val createdAt: Long,
+        val model: OpenCodeModelReference? = null,
     ) {
         private val partsById = linkedMapOf<String, OpenCodePart>()
 
@@ -1534,6 +1552,7 @@ class LocalOpenCodeAcpRuntime(
                         sessionId = sessionId,
                         role = ROLE_ASSISTANT,
                         time = OpenCodeTime(created = createdAt, completed = completedAt),
+                        model = model,
                         tokens = tokens,
                         error = error,
                     ),
@@ -1914,6 +1933,79 @@ class LocalOpenCodeAcpRuntime(
                 }
             }
             return result
+        }
+
+        /** Reads a `provider/model` config value; the model id may itself contain slashes. */
+        internal fun modelReferenceOf(value: String?): OpenCodeModelReference? {
+            val trimmed = value?.trim().orEmpty()
+            val providerId = trimmed.substringBefore('/', missingDelimiterValue = "")
+            val modelId = trimmed.substringAfter('/', missingDelimiterValue = "")
+            return if (providerId.isNotEmpty() && modelId.isNotEmpty()) OpenCodeModelReference(providerId, modelId) else null
+        }
+
+        /**
+         * Keeps the model saved on each reply when ACP `session/load` replays a session, since the
+         * replay carries no model. A replayed reply takes the model of the saved reply that follows
+         * the same user message (the same occurrence of its text); when no user text matches, it
+         * falls back to the reply's position, but only if both lists hold the same number of replies.
+         */
+        internal fun carryAssistantModels(
+            replayed: List<OpenCodeMessage>,
+            existing: List<OpenCodeMessage>,
+        ): List<OpenCodeMessage> {
+            val existingReplies = repliesByPrompt(existing)
+            if (existingReplies.none { it.message.info.effectiveModel != null }) return replayed
+            val replayedReplies = repliesByPrompt(replayed)
+            val modelByPrompt =
+                existingReplies
+                    .mapNotNull { reply -> reply.promptKey?.let { key -> reply.message.info.effectiveModel?.let { key to it } } }
+                    .toMap()
+            val sameCount = existingReplies.size == replayedReplies.size
+            val result = replayed.toMutableList()
+            replayedReplies.forEachIndexed { ordinal, reply ->
+                val info = reply.message.info
+                if (info.effectiveModel != null) return@forEachIndexed
+                val model =
+                    reply.promptKey?.let(modelByPrompt::get)
+                        ?: existingReplies.getOrNull(ordinal)?.takeIf { sameCount }?.message?.info?.effectiveModel
+                if (model != null) result[reply.position] = reply.message.copy(info = info.copy(model = model))
+            }
+            return result
+        }
+
+        private class ReplyAt(
+            val position: Int,
+            val message: OpenCodeMessage,
+            /** The user text this reply answers and which occurrence of that text it is. */
+            val promptKey: Pair<String, Int>?,
+        )
+
+        /** The first assistant message after each user message, in order. */
+        private fun repliesByPrompt(messages: List<OpenCodeMessage>): List<ReplyAt> {
+            val seen = mutableMapOf<String, Int>()
+            var promptKey: Pair<String, Int>? = null
+            var answered = true
+            val replies = mutableListOf<ReplyAt>()
+            messages.forEachIndexed { position, message ->
+                when (message.info.role) {
+                    ROLE_USER -> {
+                        val text = userMessageText(message)
+                        promptKey =
+                            text.takeIf(String::isNotEmpty)?.let {
+                                val occurrence = seen.getOrDefault(it, 0)
+                                seen[it] = occurrence + 1
+                                it to occurrence
+                            }
+                        answered = false
+                    }
+                    ROLE_ASSISTANT ->
+                        if (!answered) {
+                            replies += ReplyAt(position, message, promptKey)
+                            answered = true
+                        }
+                }
+            }
+            return replies
         }
 
         private fun userMessageText(message: OpenCodeMessage): String = messageText(message)
