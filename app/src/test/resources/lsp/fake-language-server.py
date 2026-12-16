@@ -12,7 +12,9 @@ report that it is loading the project, for load_s seconds; until that ends, refe
 With "hold" as well, it reports the load first and answers the first request only when the load ends.
 With "request_progress", it reports each references request's own work under a token of its own just
 before answering, as pyright does when the client sends no work-done token. A work-done token the client
-sends is logged as "workDoneToken".
+sends is logged as "workDoneToken". With "open_loads", the load starts when the first file is opened, as
+typescript-language-server's does. With "stuck", the server reports work that begins and never ends.
+"by_root" maps a workspace folder's name to answers that replace these for a server started there.
 """
 
 import json
@@ -93,12 +95,18 @@ while True:
         log("workDoneToken")
     if method == "initialize":
         root = Path(message["params"]["rootUri"][len("file://") :])
+        ANSWERS.update((ANSWERS.get("by_root") or {}).get(root.name, {}))
         send({"jsonrpc": "2.0", "id": message["id"], "result": {"capabilities": {"referencesProvider": True, "definitionProvider": True}}})
     elif method == "initialized":
         next_id += 1
         send({"jsonrpc": "2.0", "id": next_id, "method": "workspace/configuration", "params": {"items": [{"section": "fake"}]}})
         send({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": "index", "value": {"kind": "begin", "title": "Indexing"}}})
         send({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": "index", "value": {"kind": "end"}}})
+        if ANSWERS.get("stuck"):
+            send({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": "stuck", "value": {"kind": "begin", "title": "Stuck"}}})
+    elif method == "textDocument/didOpen":
+        if ANSWERS.get("open_loads") and loading["state"] == "not started":
+            start_loading()
     elif method == "textDocument/references":
         include = message["params"]["context"]["includeDeclaration"]
         if ANSWERS.get("hold") and loading["state"] != "done":

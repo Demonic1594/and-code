@@ -1493,10 +1493,13 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
     servers = set()
     reasons = []
     budget = LSP.within(LSP_CALL_BUDGET_S)
-    loading = set()  # language families whose server is still loading the project
+    # Servers (language family and project root) still loading their project: one package of a monorepo
+    # may be loading while another's server answers whole.
+    loading = set()
     for key, number, title, is_definition in asks:
-        family = (LSP.spec_for(key) or {}).get("family")
-        if family in loading:
+        spec = LSP.spec_for(key) or {}
+        server_key = (spec.get("family"), str(LSP.workspace_root(key, base)) if spec else None)
+        if server_key in loading:
             continue
         column = LSP.column_of(key, number, simple)
         if column is None:
@@ -1508,7 +1511,7 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
         except LSP.LspError as exc:
             reasons.append(str(exc))
             if isinstance(exc, LSP.LspLoading):
-                loading.add(family)  # still loading for its next definition too; others may answer
+                loading.add(server_key)  # still loading for its next definition too; others may answer
             continue
         servers.add(server)
         # A server may name a file removed since it indexed; reading it would end the whole reply.
@@ -2816,6 +2819,7 @@ def handle(msg):
         handler = HANDLERS.get(name) if isinstance(name, str) else None
         if handler is None:
             return _tool_reply(mid, f"unknown tool: {name}", True)
+        _warm_language_server(name, params.get("arguments"))
         try:
             return _tool_reply(mid, handler(params.get("arguments") or {}), False)
         except ToolError as exc:
@@ -2823,6 +2827,37 @@ def handle(msg):
         except Exception as exc:  # noqa: BLE001 - report any failure to the agent
             return _tool_reply(mid, f"{type(exc).__name__}: {exc}", True)
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
+
+
+# Tools whose files an agent goes on to ask about: reading or editing one starts its language server.
+WARM_TOOLS = {"files_read_symbol", "files_read_slices", "files_edit", "files_project_map", "files_outline"}
+
+
+def _warm_language_server(name, args):
+    """
+    Starts, in the background, the language server for the first source file a read or edit names, so
+    it loads the project while the agent reads (see andcode-files-lsp.py warm). Never fails the call.
+    """
+    if LSP is None or name not in WARM_TOOLS or not isinstance(args, dict):
+        return
+    try:
+        if not LSP.enabled():
+            return
+        named = [args.get("file"), args.get("path")]
+        for key in ("slices", "edits"):
+            items = args.get(key)
+            if isinstance(items, list):
+                named.extend(item.get("path") for item in items[:5] if isinstance(item, dict))
+        for given in named:
+            if not isinstance(given, str) or not given.strip():
+                continue
+            path = Path(os.path.expanduser(given))
+            path = path if path.is_absolute() else Path.cwd() / path
+            if path.is_file() and LSP.spec_for(str(path)) is not None:
+                LSP.warm(str(path.resolve()), str(Path.cwd()))
+                return
+    except Exception:  # noqa: BLE001, S110 - starting a server early is a best effort
+        pass
 
 
 def _tool_reply(mid, text, is_error):

@@ -146,6 +146,69 @@ class FilesLspScriptTest {
     }
 
     @Test
+    fun `files with uses are opened before each references call, even ones an earlier answer named`() {
+        // A server names files it does not search unless they are open (pyright names files outside its
+        // include in definition answers), so what an earlier answer named says nothing about the next one.
+        val again = "m.handle({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': request})"
+        tool(
+            "files_find_references",
+            """{"name": "render", "file": "pkg/a.py"}""",
+            // The first call opens no use file, so the server names pkg/c.py while it is closed.
+            before = listOf("uses = m.LSP.MAX_SYNCED_USES", "m.LSP.MAX_SYNCED_USES = 0"),
+            after = listOf("m.LSP.MAX_SYNCED_USES = uses", again),
+        )
+        val methods = log.readLines()
+        val asked = methods.withIndex().filter { it.value == "textDocument/references" }.map { it.index }
+        assertEquals(methods.toString(), 2, asked.size)
+        assertEquals("only pkg/a.py opened first: $methods", 1, methods.subList(0, asked[0]).count { it == "textDocument/didOpen" })
+        assertEquals(
+            "pkg/b.py and pkg/c.py opened next: $methods",
+            2,
+            methods.subList(asked[0], asked[1]).count { it == "textDocument/didOpen" },
+        )
+    }
+
+    @Test
+    fun `files with uses are opened before a references call, as the server may search them only then`() {
+        // pyright searches only the files its include setting names, and a tsconfig.json's include can
+        // leave tests out: a use there is found only in an open file.
+        tool("files_find_references", """{"name": "render", "file": "pkg/a.py"}""")
+        assertEquals("pkg/a.py, pkg/b.py and pkg/c.py opened", 3, opensBeforeReferences())
+    }
+
+    @Test
+    fun `uses in JavaScript are opened under a jsconfig too, as its include may leave them out`() {
+        write("web/package.json", "{}")
+        write("web/a.js", "function render(x) {", "  return x;", "}", "module.exports = { render };")
+        write("web/c.js", "const { render } = require('./a');", "render(1);")
+        File(bin, "typescript-language-server").apply {
+            writeText(fakeServer.readText())
+            setExecutable(true)
+        }
+        answers.writeText(
+            JSONObject()
+                .put("references", JSONArray("""[["a.js", 0, 9], ["c.js", 0, 8], ["c.js", 1, 0]]"""))
+                .put("definition", JSONArray("""[["a.js", 0, 9]]"""))
+                .toString(),
+        )
+        val find = """{"name": "render", "file": "web/a.js"}"""
+        tool("files_find_references", find)
+        val unconfigured = opensBeforeReferences()
+        log.delete()
+        write("web/jsconfig.json", "{\"include\": [\"a.js\"]}")
+        tool("files_find_references", find)
+        assertEquals("a.js and c.js opened", 2, unconfigured)
+        assertEquals("a.js and c.js opened under a jsconfig.json", 2, opensBeforeReferences())
+    }
+
+    private fun opensBeforeReferences(): Int {
+        val methods = log.readLines()
+        val asked = methods.indexOf("textDocument/references")
+        assertTrue(methods.toString(), asked >= 0)
+        return methods.subList(0, asked).count { it == "textDocument/didOpen" }
+    }
+
+    @Test
     fun `a file edited after the first question is sent to the server again before the next one`() {
         val reply =
             tool(
@@ -359,6 +422,7 @@ class FilesLspScriptTest {
         enabled: String? = "1",
         config: File? = null,
         withServer: Boolean = true,
+        before: List<String> = emptyList(),
         after: List<String> = emptyList(),
         idleSeconds: Int = 300,
     ): String {
@@ -379,10 +443,12 @@ class FilesLspScriptTest {
                     "os.environ['ANDCODE_LSP_CONFIG'] = r'''${(config ?: File(folder.root, "absent.json")).canonicalPath}'''",
                     "os.chdir(r'''${project.canonicalPath}''')",
                     "request = json.loads(r'''$request''')",
-                    "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
-                    "assert not reply['result'].get('isError'), reply",
-                    "print(reply['result']['content'][0]['text'])",
-                ) + after,
+                ) + before +
+                    listOf(
+                        "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
+                        "assert not reply['result'].get('isError'), reply",
+                        "print(reply['result']['content'][0]['text'])",
+                    ) + after,
             )
         return output
     }

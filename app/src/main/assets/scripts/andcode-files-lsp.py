@@ -17,8 +17,11 @@ Nothing is downloaded or installed here. Off by default: the app writes
 /root/.config/and-code/language-servers.json ({"enabled": true}) when the user turns
 it on, and ANDCODE_LSP=1 or 0 overrides that file. A server starts on its first use,
 for one project root, and stops after IDLE seconds without a request (5 minutes by
-default), when the files server exits, or when a third one would start, so it costs
-no memory unless it is used. Every answer falls back to the name-based one when no
+default, longer for a server that was slow to load its project), when the files server
+exits, or when a third one would start, so it costs no memory unless it is used. Reading
+or editing a file starts its server in the background when that server only parses the
+project (see warm), so a project that takes a minute to load has usually loaded by the time an agent
+asks for references. Every answer falls back to the name-based one when no
 server is installed for the language, it fails, or it is still indexing.
 
 The JSON-RPC framing, the server-to-client replies (workspace/configuration and
@@ -35,7 +38,7 @@ import subprocess
 import threading
 import time
 import urllib.parse
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from pathlib import Path
 
 CONFIG_PATH = Path("/root/.config/and-code/language-servers.json")
@@ -43,6 +46,14 @@ CONFIG_PATH_ENV = "ANDCODE_LSP_CONFIG"
 ENABLED_ENV = "ANDCODE_LSP"
 IDLE_ENV = "ANDCODE_LSP_IDLE_S"
 DEFAULT_IDLE_S = 300
+# A server that took long to load its project is kept this many times its load time without a request
+# (at most MAX_IDLE_S), so a minute's load is not paid again after every five quiet minutes. ANDCODE_LSP_IDLE_S,
+# when set, is used as it is.
+LOAD_IDLE_FACTOR = 20
+MAX_IDLE_S = 1800
+# A progress report that has had no update for this long is taken as ended: a server that sends "begin"
+# and never "end" would otherwise read as loading until it stopped, and no answer of it would be used.
+PROGRESS_STALE_S = 600
 # Under the agents' 120 s MCP timeout with room for the name-based fallback: starting (30 s), waiting for
 # indexing (20 s) and the first request (30 s) together stay under 80 s.
 FIRST_REQUEST_TIMEOUT_S = 30
@@ -443,7 +454,7 @@ class Client:
         self.use_lock = threading.RLock()
         self.pending = {}
         self.next_id = 0
-        self.progress = set()
+        self.progress = {}  # token -> when it last reported, for each work in progress
         self.progress_seen = False
         self.progress_changed = time.monotonic()
         self.quiescent = None  # rust-analyzer's experimental/serverStatus, when it sends one
@@ -458,6 +469,7 @@ class Client:
         self.users = 0
         self.answered = False
         self.loaded = False  # a non-empty answer came back, so the project has loaded
+        self.load_s = None  # how long the project took to load, once it has
         self.dead = None
         self.proc = subprocess.Popen(
             argv,
@@ -540,12 +552,15 @@ class Client:
             token = json.dumps(params.get("token"))
             kind = (params.get("value") or {}).get("kind")
             with self.state_lock:
+                now = time.monotonic()
                 if kind == "begin":
-                    self.progress.add(token)
+                    self.progress[token] = now
                     self.progress_seen = True
                 elif kind == "end":
-                    self.progress.discard(token)
-                self.progress_changed = time.monotonic()
+                    self.progress.pop(token, None)
+                elif token in self.progress:
+                    self.progress[token] = now
+                self.progress_changed = now
                 self.state_lock.notify_all()
         elif message.get("method") == "experimental/serverStatus":
             with self.state_lock:
@@ -590,7 +605,7 @@ class Client:
             with self.state_lock:
                 while not slot["done"]:
                     now = time.monotonic()
-                    if loading_until is not None and self.progress and now >= loading_until:
+                    if loading_until is not None and self._in_progress() and now >= loading_until:
                         loading = True
                         break
                     left = deadline - now
@@ -773,12 +788,34 @@ class Client:
             # Closed, the server reads it from disk again; later edits are reported as file changes.
             self.seen[old] = (mtime, size)
 
+    def _in_progress(self):
+        """Whether some work is in progress (called with state_lock held); reports gone stale are dropped."""
+        now = time.monotonic()
+        for token, at in list(self.progress.items()):
+            if now - at > PROGRESS_STALE_S:
+                del self.progress[token]
+        return bool(self.progress)
+
+    def _mark_loaded(self):
+        if not self.loaded and self.progress_seen:
+            # The last progress report is when the load ended; an answer may come much later. A server that
+            # reports no progress gives no load time: its first answer may come long after a warm-up started it.
+            self.load_s = max(0.0, self.progress_changed - self.started)
+        self.loaded = True
+
+    def idle_limit(self):
+        """Seconds this server is kept without a request: longer when its project was slow to load."""
+        base = _idle_seconds()
+        if os.environ.get(IDLE_ENV) or not self.load_s:
+            return base
+        return max(base, min(MAX_IDLE_S, LOAD_IDLE_FACTOR * self.load_s))
+
     def busy(self):
         """Whether the server says it is still loading or indexing (or has only just started)."""
         now = time.monotonic()
         if self.dead is not None:
             return False
-        if self.progress or self.quiescent is False:
+        if self._in_progress() or self.quiescent is False:
             return True
         # Servers report the indexing they start a moment after `initialized`, and one task often follows
         # another, so ask only once nothing has been reported for a short while.
@@ -824,7 +861,7 @@ class Client:
             limit = min(limit, max(0.0, left - 1))
         deadline = time.monotonic() + limit
         with self.state_lock:
-            while not self.progress and self.quiescent is not False:
+            while not self._in_progress() and self.quiescent is not False:
                 left = deadline - time.monotonic()
                 if left <= 0:
                     return False
@@ -855,7 +892,7 @@ class Client:
         result = self._ask_while_thin(method, params, timeout, thin, result)
         self.answered = True
         if thin is not None and not thin(result):
-            self.loaded = True
+            self._mark_loaded()
         return result
 
     def _wait_to_ask(self, load_until):
@@ -880,7 +917,7 @@ class Client:
         result = self.request(method, params, timeout, loading_until=load_until)
         if self._loading(wait=False):
             raise self._still_loading()
-        self.loaded = True
+        self._mark_loaded()
         return result
 
     def _ask_while_thin(self, method, params, timeout, thin, result):
@@ -911,7 +948,6 @@ _REAPER = {"thread": None}
 def _reap_idle():
     while True:
         time.sleep(min(30, max(1, _idle_seconds() / 4)))
-        idle = _idle_seconds()
         # Turned off in the settings: stop the servers now rather than after the idle time.
         off = not enabled()
         with _LOCK:
@@ -919,7 +955,7 @@ def _reap_idle():
                 key
                 for key, client in _CLIENTS.items()
                 if not client.alive()
-                or (client.users == 0 and (off or time.monotonic() - client.last_used > idle))
+                or (client.users == 0 and (off or time.monotonic() - client.last_used > client.idle_limit()))
             ]
             for key in stale:
                 _CLIENTS.pop(key).stop()
@@ -941,10 +977,12 @@ def running():
         return [(client.name, str(client.root)) for client in _CLIENTS.values() if client.alive()]
 
 
-def client_for(path, project_root):
+def client_for(path, project_root, evict=True, may_start=None):
     """
     (Client, None) for [path]'s language, or (None, why not) when there is none to ask. A client handed out
-    counts as in use until [release]: it is not stopped to make room for another server meanwhile.
+    counts as in use until [release]: it is not stopped to make room for another server meanwhile. With
+    [evict] false, no idle server is stopped to make room: none is started when every slot is taken. With
+    [may_start], a server is started only when may_start(argv, root) is true for the command chosen now.
     """
     if not enabled():
         return None, None
@@ -969,9 +1007,13 @@ def client_for(path, project_root):
         if argv is None:
             names = ", ".join(command[0] for command in spec["commands"])
             return None, f"no language server installed for {spec['family']} files (looked for {names})"
+        if may_start is not None and not may_start(argv, root):
+            return None, f"{Path(argv[0]).name} is not started from here"
         left = _time_left()
         if left is not None and left < MIN_START_S:
             return None, f"not enough time left in this call to start {Path(argv[0]).name}"
+        if not evict and len(_CLIENTS) >= MAX_SERVERS:
+            return None, f"the {MAX_SERVERS} language servers that can run at once are running"
         while len(_CLIENTS) >= MAX_SERVERS:
             # The least recently used server that no call is using; stopping one in use would cut that
             # call's answer short. With every one busy, this call answers by name like any other refusal.
@@ -1002,6 +1044,142 @@ def release(client):
         client.users = max(0, client.users - 1)
 
 
+# The servers a read may start: they only parse the project. Others run its build code as they load it
+# (rust-analyzer build scripts and proc macros, kotlin-language-server Gradle, ruby-lsp Bundler, zls
+# build.zig, sourcekit-lsp Package.swift, gopls a toolchain go.mod asks for, pylsp mypy plugins), so they
+# start only from the tools that ask a server questions (see AndCodeReadTools.LANGUAGE_SERVER_TOOLS).
+WARM_SERVERS = {"pyright-langserver", "basedpyright-langserver", "typescript-language-server", "vtsls", "clangd"}
+_WARMING = set()  # (family, root) of servers being started by warm
+_WARM_QUEUE = deque()  # (path, project root, key) waiting for the warm-up thread
+_WARMER = {"thread": None}
+_WARM_READY = threading.Condition()
+
+
+def warm(path, project_root):
+    """
+    Starts the server for [path] in the background and opens [path] in it, so it loads the project while
+    the agent reads: typescript-language-server loads a project only once a file of it is open, which on a
+    big repository took the whole of the first call's wait. A server already running for [path] counts the
+    read as use, so it is not stopped for being idle while the agent works in its project.
+
+    Does nothing when servers are off, the file is not a source file, no server is installed for it, one
+    is starting or stopping, no slot is free, or the server could run the project's code: a read must
+    never do that (see AndCodeReadTools.LANGUAGE_SERVER_TOOLS), so only WARM_SERVERS are started, and
+    not from node_modules/.bin or a virtualenv, nor typescript-language-server or vtsls where the project
+    has its own TypeScript.
+    """
+    if not enabled():
+        return False
+    spec = spec_for(path)
+    if spec is None or not Path(path).is_file():
+        return False
+    root = workspace_root(path, project_root)
+    key = (spec["family"], str(root))
+    argv = _command(spec, root)
+    if argv is None or not _may_warm(argv, spec["family"], root, project_root):
+        return False
+    # Never wait here: the lock is held while a server starts, and this runs before every read and edit.
+    if not _LOCK.acquire(blocking=False):
+        return False
+    try:
+        client = _CLIENTS.get(key)
+        if client is not None and client.alive():
+            _CLIENTS.move_to_end(key)
+            client.last_used = time.monotonic()
+            return False
+        failed = _FAILED.get(key)
+        if key in _WARMING or (failed and time.monotonic() - failed[0] < 60):
+            return False
+        # A guess must not push out a server that has loaded its project.
+        if sum(c.alive() for c in _CLIENTS.values()) + len(_WARMING) >= MAX_SERVERS:
+            return False
+        _WARMING.add(key)
+    finally:
+        _LOCK.release()
+    with _WARM_READY:
+        _WARM_QUEUE.append((str(path), str(project_root), key))
+        if _WARMER["thread"] is None:
+            # One thread for every warm-up, living as long as the files server: a server dies with the
+            # thread that started it (see _die_with_parent), so a thread that ended after starting one
+            # would take its server down with it.
+            _WARMER["thread"] = threading.Thread(target=_warm_loop, name="lsp-warm", daemon=True)
+            _WARMER["thread"].start()
+        _WARM_READY.notify()
+    return True
+
+
+def _may_warm(argv, family, root, project_root):
+    """Whether a read may start the server [argv]: one of WARM_SERVERS, run from outside the project."""
+    return Path(argv[0]).name in WARM_SERVERS and not _projects_own(argv, family, root, project_root)
+
+
+def _projects_own(argv, family, root, project_root):
+    """
+    Whether the server [argv] would run a program of the project's: its binary, or the project's TypeScript.
+    The binary is the project's when it lies in the project where it was found or where its links lead: a
+    project can commit node_modules/.bin/clangd as a link to a program outside it, such as make, that runs
+    the project's files. A relative path is judged the project's, as it depends on the folder it runs in.
+    """
+    if not os.path.isabs(argv[0]):
+        return True
+    found = Path(os.path.abspath(argv[0]))
+    tops = {Path(os.path.abspath(top)) for top in (root, project_root)}
+    tops |= {Path(top).resolve() for top in (root, project_root)}
+    for binary in (found, found.resolve()):
+        if any(top == binary or top in binary.parents for top in tops):
+            return True
+    if family != "js":
+        return False
+    # A JavaScript server takes the project's TypeScript when it has one, at its root or hoisted above it.
+    top = Path(project_root).resolve()
+    for folder in [Path(root).resolve(), *Path(root).resolve().parents]:
+        if (folder / "node_modules/typescript").is_dir():
+            return True
+        if folder == top or top not in folder.parents:
+            break
+    return False
+
+
+def _warm_loop():
+    while True:
+        with _WARM_READY:
+            while not _WARM_QUEUE:
+                _WARM_READY.wait()
+            path, project_root, key = _WARM_QUEUE.popleft()
+        _warm(path, project_root, key)
+
+
+def _warm(path, project_root, key):
+    try:
+        # A guess must not push out a server another call started since warm() looked. The command is checked
+        # again as it starts: a package installed while this waited may have put the project's own in its place.
+        family = key[0]
+        client, _ = client_for(
+            path,
+            project_root,
+            evict=False,
+            may_start=lambda argv, root: _may_warm(argv, family, root, project_root),
+        )
+        if client is None:
+            return
+        try:
+            # A call that is using the server opens what it needs itself.
+            if client.use_lock.acquire(blocking=False):
+                try:
+                    client.sync(path)
+                except LspError:
+                    pass
+                finally:
+                    client.use_lock.release()
+        finally:
+            release(client)
+    except Exception:  # noqa: BLE001, S110 - warming is a best effort; a call reports any failure itself
+        pass
+    finally:
+        with _LOCK:
+            _WARMING.discard(key)
+
+
 # Of the files that may hold a use, at most this many are opened before a request (the rest are read from disk).
 MAX_SYNCED_USES = MAX_OPEN_DOCS - 8
 
@@ -1010,7 +1188,8 @@ def _position_request(method, path, line, column, project_root, extra=None, thin
     """
     (result, server name) or raises LspError; (None, None) when language servers are off. [uses] are files
     that may hold a use: those of this server's language are opened with their current text first, so an
-    edit the server has not seen yet cannot hide or move a reference.
+    edit the server has not seen yet cannot hide or move a reference, unless the server reads them from
+    disk anyway and they have not changed since it started.
     """
     client, why = client_for(path, project_root)
     if client is None:
