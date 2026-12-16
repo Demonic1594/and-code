@@ -161,6 +161,23 @@ class FilesLspLoadingScriptTest {
     }
 
     @Test
+    fun `reading a Rust file never starts rust-analyzer, which builds the project as it loads`() {
+        answers.writeText(renderAnswers().toString())
+        File(bin, "rust-analyzer").apply {
+            writeText(fakeServer.readText())
+            setExecutable(true)
+        }
+        write("crate/Cargo.toml", "[package]", "name = \"demo\"")
+        write("crate/src/lib.rs", "pub fn render(x: i32) -> i32 {", "    x * 2", "}")
+        run(
+            call("files_read_symbol", """{"name": "render", "file": "crate/src/lib.rs"}"""),
+            "time.sleep(1.5)",
+        )
+        val logged = if (log.exists()) log.readLines() else emptyList()
+        assertFalse("no server started: $logged", "initialize" in logged)
+    }
+
+    @Test
     fun `work a server reports as begun and never ended stops counting as a load once it is stale`() {
         answers.writeText(renderAnswers().put("stuck", true).toString())
         val reply =

@@ -762,7 +762,11 @@ class Client:
         return False
 
     def _configured(self, path):
-        """Whether a tsconfig.json or jsconfig.json is in [path]'s folder or above it, up to this server's root."""
+        """
+        Whether a tsconfig.json or jsconfig.json is in [path]'s folder or above it, up to this server's root.
+        It is not read: a file its include or exclude leaves out (tests under a tsconfig.spec.json beside a
+        solution-style tsconfig.json) counts as configured, so a use there that did not change is not opened.
+        """
         root = self.root.resolve()
         folder = Path(path).resolve().parent
         while True:
@@ -1014,10 +1018,11 @@ def running():
         return [(client.name, str(client.root)) for client in _CLIENTS.values() if client.alive()]
 
 
-def client_for(path, project_root):
+def client_for(path, project_root, evict=True):
     """
     (Client, None) for [path]'s language, or (None, why not) when there is none to ask. A client handed out
-    counts as in use until [release]: it is not stopped to make room for another server meanwhile.
+    counts as in use until [release]: it is not stopped to make room for another server meanwhile. With
+    [evict] false, no idle server is stopped to make room: none is started when every slot is taken.
     """
     if not enabled():
         return None, None
@@ -1045,6 +1050,8 @@ def client_for(path, project_root):
         left = _time_left()
         if left is not None and left < MIN_START_S:
             return None, f"not enough time left in this call to start {Path(argv[0]).name}"
+        if not evict and len(_CLIENTS) >= MAX_SERVERS:
+            return None, f"the {MAX_SERVERS} language servers that can run at once are running"
         while len(_CLIENTS) >= MAX_SERVERS:
             # The least recently used server that no call is using; stopping one in use would cut that
             # call's answer short. With every one busy, this call answers by name like any other refusal.
@@ -1075,6 +1082,11 @@ def release(client):
         client.users = max(0, client.users - 1)
 
 
+# The servers a read may start: they only parse the project. Others run its build code as they load it
+# (rust-analyzer build scripts and proc macros, kotlin-language-server Gradle, ruby-lsp Bundler, zls
+# build.zig, sourcekit-lsp Package.swift, gopls a toolchain go.mod asks for, pylsp mypy plugins), so they
+# start only from the tools that ask a server questions (see AndCodeReadTools.LANGUAGE_SERVER_TOOLS).
+WARM_SERVERS = {"pyright-langserver", "basedpyright-langserver", "typescript-language-server", "vtsls", "clangd"}
 _WARMING = set()  # (family, root) of servers being started by warm
 _WARM_QUEUE = deque()  # (path, project root, key) waiting for the warm-up thread
 _WARMER = {"thread": None}
@@ -1089,10 +1101,10 @@ def warm(path, project_root):
     read as use, so it is not stopped for being idle while the agent works in its project.
 
     Does nothing when servers are off, the file is not a source file, no server is installed for it, one
-    is starting or stopping, no slot is free, or the server would be the project's own program: a read
-    must never run the project's code (see AndCodeReadTools.LANGUAGE_SERVER_TOOLS), so a server from
-    node_modules/.bin or a virtualenv, or typescript-language-server with the project's own TypeScript,
-    starts only from the tools that ask it questions.
+    is starting or stopping, no slot is free, or the server could run the project's code: a read must
+    never do that (see AndCodeReadTools.LANGUAGE_SERVER_TOOLS), so only WARM_SERVERS are started, and
+    not from node_modules/.bin or a virtualenv, nor typescript-language-server or vtsls where the project
+    has its own TypeScript.
     """
     if not enabled():
         return False
@@ -1102,7 +1114,7 @@ def warm(path, project_root):
     root = workspace_root(path, project_root)
     key = (spec["family"], str(root))
     argv = _command(spec, root)
-    if argv is None or _projects_own(argv, spec["family"], root, project_root):
+    if argv is None or Path(argv[0]).name not in WARM_SERVERS or _projects_own(argv, spec["family"], root, project_root):
         return False
     # Never wait here: the lock is held while a server starts, and this runs before every read and edit.
     if not _LOCK.acquire(blocking=False):
@@ -1110,6 +1122,7 @@ def warm(path, project_root):
     try:
         client = _CLIENTS.get(key)
         if client is not None and client.alive():
+            _CLIENTS.move_to_end(key)
             client.last_used = time.monotonic()
             return False
         failed = _FAILED.get(key)
@@ -1162,7 +1175,8 @@ def _warm_loop():
 
 def _warm(path, project_root, key):
     try:
-        client, _ = client_for(path, project_root)
+        # A guess must not push out a server another call started since warm() looked.
+        client, _ = client_for(path, project_root, evict=False)
         if client is None:
             return
         try:

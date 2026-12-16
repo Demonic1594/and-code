@@ -109,7 +109,7 @@ allow/deny JSON the hook is polling for.
 
 | Mode | CLI value | Effect |
 | --- | --- | --- |
-| Plan only | `plan` | Reads and plans; never edits or runs commands. AndCode's reading tools are pre-approved, except the four that can start a language server |
+| Plan only | `plan` | Reads and plans; never edits or runs commands. AndCode's reading tools are pre-approved, except the four that can start a language server installed in the project |
 | Ask each time | `default` | Unmatched tools prompt in AndCode (requires the hook bridge) |
 | Accept edits (default) | `acceptEdits` | Auto file ops; Bash and AndCode's reading tools pre-approved via `--allowedTools` |
 | Full access | `bypassPermissions` | Runs any command without asking |
