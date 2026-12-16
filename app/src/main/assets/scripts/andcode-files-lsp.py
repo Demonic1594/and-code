@@ -18,8 +18,7 @@ rust-analyzer starts with Cargo kept offline and without build scripts, proc mac
 gopls with the module proxy and toolchain downloads off, and the servers that run the project's build as
 they load it (kotlin-language-server's Gradle, ruby-lsp's Bundler, zls's build.zig, sourcekit-lsp's
 SwiftPM) do not start at all, until a call passes allow_build (see allowing_builds), which an agent
-does only once the user has agreed, or the user sets {"allow_build": true} in the file below or
-ANDCODE_LSP_BUILD=1. Off by default: the app writes
+does only once the user has agreed, or ANDCODE_LSP_BUILD=1 is set. Off by default: the app writes
 /root/.config/and-code/language-servers.json ({"enabled": true}) when the user turns
 it on, and ANDCODE_LSP=1 or 0 overrides that file. A server starts on its first use,
 for one project root, and stops after IDLE seconds without a request (5 minutes by
@@ -292,13 +291,10 @@ class allowing_builds:
 
 def builds_allowed():
     """Whether a server may download dependencies and run the project's build: this call's allow_build,
-    else ANDCODE_LSP_BUILD, else "allow_build" in the app's file. Off by default."""
+    else ANDCODE_LSP_BUILD. Off by default. (Not a key in the app's file: the app rewrites that file.)"""
     if getattr(_CALL, "build", False):
         return True
-    forced = _forced(BUILD_ENV)
-    if forced is not None:
-        return forced
-    return _config().get("allow_build") is True
+    return _forced(BUILD_ENV) is True
 
 
 def _idle_seconds():
@@ -1450,11 +1446,15 @@ def _location_key(item):
 MAX_TEXT_USE_FILES = 400
 
 
+# "#" but not Rust's #[attr] or C's #define and #include, which can name it.
+COMMENT_LINE = re.compile(r"\s*(//|#(?![\[!a-z])|/\*|\*|--|;)")
+
+
 def _text_uses(path, line, column, uses):
     """
     (first place, count) of lines in [uses] (files that may hold a use) of [path]'s language, other than
-    [path]:[line], where the name at [column] of that line appears as a whole word; None when there are
-    none. The count stops at a hundred.
+    [path]:[line] and comment-only lines, where the name at [column] of that line appears as a whole word;
+    None when there are none. The count stops at a hundred.
     """
     lines = _lines(path)
     if not 0 < line <= len(lines):
@@ -1469,7 +1469,8 @@ def _text_uses(path, line, column, uses):
     candidates = [str(path), *(use for use in uses if spec_for(use) is spec)]
     for use in list(dict.fromkeys(candidates))[:MAX_TEXT_USE_FILES]:
         for number, text in enumerate(_lines(use), start=1):
-            if pattern.search(text) and _location_key((use, number)) != own:
+            # A comment that names it (a doc line such as "/// see Foo") is no use of the code.
+            if pattern.search(text) and not COMMENT_LINE.match(text) and _location_key((use, number)) != own:
                 count += 1
                 first = first or f"{_shown(use)}:{number}"
                 if count >= 100:

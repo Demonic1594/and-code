@@ -2470,14 +2470,17 @@ def tool_check(args, trusted=False):
         problems.extend(f"{path}:{line}:{col}: {name}: {message}" for path, line, col, name, message in found)
     else:
         ran = {}
-    if not checked and not ran:
+    if files and not checked and not ran:
         # "0 problem(s)" here read as a clean bill for code nothing looked at.
         kinds = collections.Counter(path.suffix.lower() or path.name for path in files[:max_files])
-        shown = ", ".join(f"{count} {kind}" for kind, count in kinds.most_common(4))
+        # A file name can hold braces, and head is formatted below.
+        shown = ", ".join(f"{count} {kind}" for kind, count in kinds.most_common(4)).replace("{", "{{").replace("}", "}}")
         head = (
             f"Nothing checked in {min(len(files), max_files)} file(s) ({shown}): no syntax checker or linter for them ran"
             + (f"; {unparsed_ts} TypeScript/JSX file(s) need a TypeScript compiler (npm install -g typescript)" if unparsed_ts else "")
             + "; only merge-conflict markers were looked for: {count} found"
+            + (f"; {skipped} binary or over-1MB file(s) skipped" if skipped else "")
+            + (f"; {len(files) - max_files} file(s) over max_files not checked" if len(files) > max_files else "")
         )
     lines = [head.format(count=len(problems))] + problems[:max_problems]
     if len(problems) > max_problems:

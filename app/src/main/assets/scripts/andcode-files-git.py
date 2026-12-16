@@ -855,7 +855,12 @@ def tool_git_blame(args):
         when = info.get("author-time")
         # The day in the author's own time zone, as git log --date=short shows it, not in UTC.
         tz = re.fullmatch(r"([+-])(\d\d)(\d\d)", info.get("author-tz", ""))
-        zone = datetime.timezone((1 if not tz or tz.group(1) == "+" else -1) * datetime.timedelta(hours=int(tz.group(2)), minutes=int(tz.group(3)))) if tz else datetime.timezone.utc
+        offset = datetime.timedelta(hours=int(tz.group(2)), minutes=int(tz.group(3))) if tz else None
+        # A commit can carry a made-up zone such as +9900, which datetime refuses: UTC then.
+        if offset is None or offset >= datetime.timedelta(hours=24):
+            zone = datetime.timezone.utc
+        else:
+            zone = datetime.timezone(offset if tz.group(1) == "+" else -offset)
         day = datetime.datetime.fromtimestamp(int(when), zone).strftime("%Y-%m-%d") if when and when.isdigit() else "?"
         return f"{day} {info.get('author', '?')}: {S._shorten(info.get('summary', ''), 80)}"
 
