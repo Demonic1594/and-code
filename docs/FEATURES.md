@@ -150,6 +150,7 @@ before they are deleted, so one an install creates again a moment later is left 
 
 | Feature | Where | Notes |
 |---------|-------|-------|
+| OpenCode 2.x | Settings → Agents → OpenCode → **Provider settings**, and the chat's model picker | After the in-app updater moves OpenCode to a 2.x release, the provider list, the model picker and connecting a provider still work: the app talks to 2.x's new server and model list, saves keys where 2.x keeps them, and hands over keys it saved before the update. Keys still go into auth.json too, so rolling back to 1.x keeps them. |
 | Local model presets | Settings → Agents → OpenCode → **Provider settings** → **Add custom provider** | **Ollama** and **LM Studio** presets fill in each one's usual local address; **Fetch models** tests the connection. |
 | Suggested MCP servers | Settings → Agents → an agent → **MCP servers** | A short list of servers worth adding (Context7, DeepWiki, Microsoft Learn, Sequential Thinking); **Add** opens the add form filled in, to confirm. One already added is not offered. |
 | Why an MCP server failed | Settings → Agents → an agent → **MCP servers** | A local server whose program (`npx`, `uvx`, …) is not installed in the Linux environment says so, with the Node.js install command when that is what is missing. |
