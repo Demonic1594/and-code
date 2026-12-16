@@ -150,19 +150,26 @@ class FilesImpactScriptTest : FilesGraphProject() {
         write("lib/core.py", "def popular():", "    return 2")
         val timed = tool("files_impact", "{}", setup = listOf("$graph.IMPACT_BUDGET_S = 0"))
         assertTrue(timed, timed.contains("lib/core.py: changed popular"))
-        assertTrue(timed, timed.contains("Stopped early at depth 1 of 2: the 0 s time budget ran out;"))
-        assertTrue(timed, timed.contains("30 file(s) that use the name were not read"))
-        assertTrue(timed, timed.contains("The list is incomplete. Files read so far are cached, so calling again gets further."))
+        assertTrue(
+            timed,
+            timed.contains(
+                "Incomplete: the 0 s time budget ran out at depth 1 of 2, with 30 of the 31 file(s) that mention 'popular' not read yet",
+            ),
+        )
+        assertTrue(timed, timed.contains("Files read so far are cached, so calling again gets further."))
+        // The note comes before the count, which is only what was found before the time ran out.
+        assertTrue(timed, timed.indexOf("Incomplete:") < timed.indexOf("Found so far: "))
         assertTrue(timed, timed.contains("To narrow it, pass depth: 1, symbol (with file) to trace one definition,"))
 
         val full = tool("files_impact", """{"symbol": "popular"}""")
         assertTrue(full, full.contains("31 caller(s) in 31 file(s)"))
         assertTrue(full, full.contains("Depth 2, indirect"))
-        assertFalse(full, full.contains("Stopped"))
+        assertFalse(full, full.contains("Incomplete"))
+        assertFalse(full, full.contains("Found so far"))
 
         val capped = tool("files_impact", """{"symbol": "popular"}""", setup = listOf("$graph.MAX_CALLERS = 10"))
-        assertTrue(capped, capped.contains("30 caller(s) in 30 file(s)"))
-        assertTrue(capped, capped.contains("Stopped after depth 1 of 2: 30 callers passed the limit of 10,"))
+        assertTrue(capped, capped.contains("Found so far: 30 caller(s) in 30 file(s)"))
+        assertTrue(capped, capped.contains("Incomplete: 30 callers to depth 1 of 2 passed the limit of 10,"))
         assertTrue(capped, capped.contains("so deeper callers were not traced"))
         assertTrue(capped, capped.contains("To narrow it, pass depth: 1, file and line to pick one definition,"))
         assertFalse(capped, capped.contains("Depth 2"))
@@ -170,11 +177,36 @@ class FilesImpactScriptTest : FilesGraphProject() {
         // Far more callers at one depth than the limit: matching stops inside that depth too.
         val fewer = listOf("$graph.MAX_CALLERS = 2", "$graph.CALLERS_IN_LEVEL_FACTOR = 5")
         val crowded = tool("files_impact", """{"symbol": "popular"}""", setup = fewer)
-        assertTrue(crowded, crowded.contains("10 caller(s) in 10 file(s)"))
-        assertTrue(crowded, crowded.contains("Stopped at depth 1 of 2: more than 10 callers were found there,"))
+        assertTrue(crowded, crowded.contains("Found so far: 10 caller(s) in 10 file(s)"))
+        assertTrue(crowded, crowded.contains("Incomplete: more than 10 callers were found at depth 1 of 2,"))
         assertTrue(crowded, crowded.contains("so the rest of that depth and deeper callers were not traced"))
-        assertTrue(crowded, crowded.contains("The list is incomplete."))
         assertFalse(crowded, crowded.contains("Depth 2"))
+    }
+
+    @Test
+    fun `when the time runs out at depth 2 the unread files are counted for the names searched there`() {
+        writePopular()
+        val graph = "m.MODULES['andcode_files_graph']"
+        // Every file is read at depth 1; at depth 2 the time runs out before any is.
+        val skipAtDepth2 =
+            listOf(
+                "_models_for = $graph.models_for",
+                "_calls = [0]",
+                "def _skipping(paths, deadline=None, skipped=None):",
+                "    if skipped is None:",
+                "        return _models_for(paths, deadline)",
+                "    _calls[0] += 1",
+                "    if _calls[0] < 2:",
+                "        return _models_for(paths, deadline, skipped)",
+                "    skipped.extend(paths)",
+                "    return {}",
+                "$graph.models_for = _skipping",
+            )
+        val reply = tool("files_impact", """{"symbol": "popular", "depth": 2}""", setup = skipAtDepth2)
+        assertTrue(reply, reply.contains("Incomplete: the 10 s time budget ran out at depth 2 of 2, with "))
+        assertTrue(reply, reply.contains(" not read yet"))
+        assertFalse(reply, reply.contains("that mention 'popular'"))
+        assertTrue(reply, reply.contains("Found so far: 30 caller(s) in 30 file(s)"))
     }
 
     /** lib.core.popular, called from 30 files, one of whose callers is called in turn. */
