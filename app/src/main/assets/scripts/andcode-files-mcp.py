@@ -237,6 +237,41 @@ def _resolve(path):
     return target
 
 
+# Where the folders this call has already resolved lead, keyed by an absolute path's components. Under PRoot
+# every component of a path costs a system call, and one call resolves thousands of files: then the first
+# file of a folder pays for the way there and the others ask about their own name alone.
+_RESOLVED = {}
+MAX_RESOLVED = 8192
+
+
+def _canonical(path):
+    """The real path, as Path.resolve() gives it. A symlink on the way is left to Path.resolve(), as before:
+    there are few of those, and following them is what it is for."""
+    given = os.fspath(path)
+    if os.name != "posix":
+        return Path(given).resolve()
+    if not os.path.isabs(given):
+        given = os.path.join(os.getcwd(), given)
+    parts = [part for part in given.split("/") if part and part != "."]
+    stack, start = [], 0
+    for i in range(len(parts) - 1, 0, -1):
+        known = _RESOLVED.get(("/", *parts[:i]))
+        if known is not None:
+            stack, start = list(known), i
+            break
+    for i in range(start, len(parts)):
+        if parts[i] == "..":
+            if stack:
+                stack.pop()
+            continue
+        if os.path.islink("/" + "/".join(stack + [parts[i]])):
+            return Path(given).resolve()
+        stack.append(parts[i])
+        if len(_RESOLVED) < MAX_RESOLVED:
+            _RESOLVED[("/", *parts[: i + 1])] = tuple(stack)
+    return Path("/" + "/".join(stack))
+
+
 def _resolve_in(path, root):
     """
     The real paths [path] may name, most likely first: against the project [root], then against the
@@ -270,8 +305,8 @@ def _rel(path, base):
 
 def _show(path):
     """A path as the agent should pass it back: relative to the current directory when inside it."""
-    resolved = Path(path).resolve()
-    cwd = Path.cwd().resolve()
+    resolved = _canonical(path)
+    cwd = _canonical(Path.cwd())
     if resolved == cwd or cwd in resolved.parents:
         return os.path.relpath(resolved, cwd)
     return str(resolved)
@@ -459,7 +494,7 @@ def _ctags_symbols(files):
             "scope": tag.get("scope", ""),
             "signature": tag.get("signature", ""),
         }
-        symbols.setdefault(str(Path(tag.get("path", "")).resolve()), []).append(entry)
+        symbols.setdefault(str(_canonical(tag.get("path", ""))), []).append(entry)
     return symbols
 
 
@@ -680,7 +715,7 @@ def symbols_for(files):
             continue
         symbols = _python_symbols(text) if language == "python" else _regex_symbols(text, language)
         if symbols:
-            result[str(path.resolve())] = symbols
+            result[str(_canonical(path))] = symbols
     for key, symbols in (_ctags_symbols(for_ctags) or {}).items():
         result[key] = _relative_scopes(symbols)
     return {key: sorted(symbols, key=lambda s: s["line"]) for key, symbols in result.items()}
@@ -1445,7 +1480,7 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
             line = int(line)
         except (TypeError, ValueError):
             raise ToolError(f"line must be a number, not {line!r}") from None
-    paths = {Path(base, m[0]).resolve() for m in matches}
+    paths = {_canonical(Path(base, m[0])) for m in matches}
     if wanted:
         paths.update(Path(p) for p in wanted)
     definitions = []
@@ -1546,7 +1581,7 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
     # The definition asked about is not "another line that mentions the name", whichever way a server counts
     # it; the symbol index and the text search may spell one path differently, so both are normalised.
     definitions = {definition for _, _, definition in sections if definition}
-    others = {(os.path.normpath(str(Path(base, m[0]).resolve())), m[1]) for m in matches} - found - definitions
+    others = {(os.path.normpath(str(_canonical(Path(base, m[0])))), m[1]) for m in matches} - found - definitions
     if others:
         out.append(
             f"{len(others)} other line(s) mention {name!r} as text (comments, strings, other symbols of that name); pass text: true to list them."
@@ -1605,7 +1640,7 @@ def tool_find_references(args):
         if shown >= max_results:
             break
         out.append(_show(Path(base, path)))
-        here = labels.get(str(Path(base, path).resolve()), {})
+        here = labels.get(str(_canonical(Path(base, path))), {})
         for number, text in grouped[path]:
             if shown >= max_results:
                 break
@@ -2432,7 +2467,7 @@ def _lint(files, base, wanted, deadline, trusted=False, named=frozenset()):
     # The project may have changed since the last call; the caches only serve this one.
     _config_dir_from.cache_clear()
     _local_tool.cache_clear()
-    file_set = {path.resolve() for path in files}
+    file_set = {_canonical(path) for path in files}
     present = set()
     for linter in LINTERS:
         if linter["name"] not in wanted:
@@ -2573,7 +2608,7 @@ def tool_check(args, trusted=False):
             break
         if not found:
             # A file that does not parse would only repeat its syntax error in every linter.
-            lintable.append(path.resolve())
+            lintable.append(_canonical(path))
         for problem in found:
             problems.append(f"{_show(path)}: {problem}")
     summary = ", ".join(f"{count} {language}" for language, count in sorted(checked.items())) or "no files with a syntax checker"
@@ -3040,6 +3075,8 @@ def handle(msg):
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}
     if method == "tools/call":
+        # The project may have changed since the last call: the real paths found below serve this one alone.
+        _RESOLVED.clear()
         params = msg.get("params") or {}
         name = params.get("name")
         handler = HANDLERS.get(name) if isinstance(name, str) else None

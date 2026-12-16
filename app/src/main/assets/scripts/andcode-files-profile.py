@@ -845,6 +845,12 @@ def _cache_for(top):
     return cache
 
 
+def _real(path):
+    """The real path of [path]: the server's own way when it has the faster one, else Path.resolve()."""
+    canonical = _g.get("_canonical")
+    return canonical(path) if canonical is not None else path.resolve()
+
+
 def _cached_symbols_for(original):
     def symbols_for(files):
         extensions = _g["SOURCE_EXTENSIONS"]
@@ -853,7 +859,7 @@ def _cached_symbols_for(original):
             for path in files:
                 if path.suffix.lower() not in extensions:
                     continue
-                resolved = path.resolve()
+                resolved = _real(path)
                 top = _top_for(resolved.parent)
                 hit = _cache_for(top).lookup(resolved) if top else None
                 if hit is None:
@@ -865,7 +871,7 @@ def _cached_symbols_for(original):
             with _lock:
                 touched = set()
                 for path in misses:
-                    resolved = path.resolve()
+                    resolved = _real(path)
                     top = _top_for(resolved.parent)
                     symbols = found.get(str(resolved), [])
                     # A file only ctags can read is not stored without symbols: a ctags run that failed
@@ -895,7 +901,7 @@ def _warm(top):
         with _lock:
             cache = _cache_for(top)
             cache.prune({_g["_rel"](p, top) for p in files})
-            stale = [p for p in files if cache.lookup(p.resolve()) is None]
+            stale = [p for p in files if cache.lookup(_real(p)) is None]
             cache.save()
         for start in range(0, len(stale), WARM_BATCH):
             _g["symbols_for"](stale[start : start + WARM_BATCH])
