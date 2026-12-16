@@ -124,6 +124,86 @@ class FilesLspLoadingScriptTest {
         assertTrue(logged.toString(), logged.count { it == "workDoneToken" } >= 2)
     }
 
+    @Test
+    fun `reading a file starts its server, so the first references call finds the project loaded`() {
+        // typescript-language-server loads a project only once a file of it is open; on a big repository
+        // the load took the whole first references call, which then fell back to name matches.
+        answers.writeText(renderAnswers().put("load_s", 2.0).put("open_loads", true).toString())
+        val reply =
+            run(
+                "m.LSP.LOAD_WAIT_S = 1",
+                call("files_read_symbol", """{"name": "render", "file": "pkg/a.py"}"""),
+                "time.sleep(3.5)",
+                findRender(),
+            )
+        val parts = "\n$reply".split("\n====\n")
+        assertTrue(parts[2], parts[2].startsWith("4 reference(s) of 'render' from pyright-langserver"))
+        val logged = log.readLines()
+        assertEquals(logged.toString(), 1, logged.count { it == "initialize" })
+        assertEquals(1, logged.count { it == "textDocument/references" })
+    }
+
+    @Test
+    fun `work a server reports as begun and never ended stops counting as a load once it is stale`() {
+        answers.writeText(renderAnswers().put("stuck", true).toString())
+        val reply =
+            run(
+                "m.LSP.LOAD_WAIT_S = 1",
+                "m.LSP.PROGRESS_STALE_S = 3",
+                findRender(),
+                "time.sleep(3.5)",
+                findRender(),
+            )
+        val parts = "\n$reply".split("\n====\n")
+        assertTrue(parts[1], parts[1].contains("is still loading the project"))
+        assertTrue(parts[2], parts[2].startsWith("4 reference(s) of 'render' from pyright-langserver"))
+    }
+
+    @Test
+    fun `a server that was slow to load its project is kept longer without requests than a quick one`() {
+        loadsFor(1.5)
+        val slow =
+            run(
+                "m.LSP.DEFAULT_IDLE_S = 5",
+                findRender(),
+                "print('idle', [round(c.idle_limit()) for c in m.LSP._CLIENTS.values()])",
+            )
+        val kept = Regex("""idle \[(\d+)]""").find(slow)!!.groupValues[1].toInt()
+        assertTrue(slow, kept in 30..1800)
+        answers.writeText(renderAnswers().toString())
+        val quick =
+            run(
+                "m.LSP.DEFAULT_IDLE_S = 5",
+                findRender(),
+                "print('idle', [round(c.idle_limit()) for c in m.LSP._CLIENTS.values()])",
+            )
+        assertTrue(quick, quick.endsWith("idle [5]"))
+    }
+
+    @Test
+    fun `one package of a monorepo still loading does not stop another package's server from answering`() {
+        write("mono/a/pyproject.toml", "[project]", "name = \"a\"")
+        write("mono/a/pkg/a.py", "def render(x):", "    return x * 2", "", "", "def helper():", "    return render(3)")
+        write("mono/b/pyproject.toml", "[project]", "name = \"b\"")
+        write("mono/b/lib.py", "def render(y):", "    return y", "", "", "value = render(1)")
+        val byRoot = JSONObject().put("a", JSONObject().put("load_s", 30.0))
+        answers.writeText(
+            JSONObject()
+                .put("references", JSONArray("""[["lib.py", 0, 4], ["lib.py", 4, 8]]"""))
+                .put("definition", JSONArray("""[["lib.py", 0, 4]]"""))
+                .put("by_root", byRoot)
+                .toString(),
+        )
+        val reply =
+            run(
+                "m.LSP.LOAD_WAIT_S = 1",
+                call("files_find_references", """{"name": "render", "path": "mono"}"""),
+            ).removePrefix("====\n")
+        assertTrue(reply, reply.contains("from pyright-langserver"))
+        assertTrue(reply, reply.contains("b/lib.py"))
+        assertTrue(reply, reply.contains("is still loading the project"))
+    }
+
     private fun loadsFor(
         seconds: Double,
         hold: Boolean = false,

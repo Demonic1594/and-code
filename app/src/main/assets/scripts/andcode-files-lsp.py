@@ -17,8 +17,11 @@ Nothing is downloaded or installed here. Off by default: the app writes
 /root/.config/and-code/language-servers.json ({"enabled": true}) when the user turns
 it on, and ANDCODE_LSP=1 or 0 overrides that file. A server starts on its first use,
 for one project root, and stops after IDLE seconds without a request (5 minutes by
-default), when the files server exits, or when a third one would start, so it costs
-no memory unless it is used. Every answer falls back to the name-based one when no
+default, longer for a server that was slow to load its project), when the files server
+exits, or when a third one would start, so it costs no memory unless it is used. Reading
+or editing a file of a language with a server starts that server in the background (see
+warm), so a project that takes a minute to load has usually loaded by the time an agent
+asks for references. Every answer falls back to the name-based one when no
 server is installed for the language, it fails, or it is still indexing.
 
 The JSON-RPC framing, the server-to-client replies (workspace/configuration and
@@ -35,7 +38,7 @@ import subprocess
 import threading
 import time
 import urllib.parse
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from pathlib import Path
 
 CONFIG_PATH = Path("/root/.config/and-code/language-servers.json")
@@ -43,6 +46,14 @@ CONFIG_PATH_ENV = "ANDCODE_LSP_CONFIG"
 ENABLED_ENV = "ANDCODE_LSP"
 IDLE_ENV = "ANDCODE_LSP_IDLE_S"
 DEFAULT_IDLE_S = 300
+# A server that took long to load its project is kept this many times its load time without a request
+# (at most MAX_IDLE_S), so a minute's load is not paid again after every five quiet minutes. ANDCODE_LSP_IDLE_S,
+# when set, is used as it is.
+LOAD_IDLE_FACTOR = 20
+MAX_IDLE_S = 1800
+# A progress report that has had no update for this long is taken as ended: a server that sends "begin"
+# and never "end" would otherwise read as loading until it stopped, and no answer of it would be used.
+PROGRESS_STALE_S = 600
 # Under the agents' 120 s MCP timeout with room for the name-based fallback: starting (30 s), waiting for
 # indexing (20 s) and the first request (30 s) together stay under 80 s.
 FIRST_REQUEST_TIMEOUT_S = 30
@@ -443,7 +454,7 @@ class Client:
         self.use_lock = threading.RLock()
         self.pending = {}
         self.next_id = 0
-        self.progress = set()
+        self.progress = {}  # token -> when it last reported, for each work in progress
         self.progress_seen = False
         self.progress_changed = time.monotonic()
         self.quiescent = None  # rust-analyzer's experimental/serverStatus, when it sends one
@@ -458,6 +469,7 @@ class Client:
         self.users = 0
         self.answered = False
         self.loaded = False  # a non-empty answer came back, so the project has loaded
+        self.load_s = None  # how long the project took to load, once it has
         self.dead = None
         self.proc = subprocess.Popen(
             argv,
@@ -540,12 +552,15 @@ class Client:
             token = json.dumps(params.get("token"))
             kind = (params.get("value") or {}).get("kind")
             with self.state_lock:
+                now = time.monotonic()
                 if kind == "begin":
-                    self.progress.add(token)
+                    self.progress[token] = now
                     self.progress_seen = True
                 elif kind == "end":
-                    self.progress.discard(token)
-                self.progress_changed = time.monotonic()
+                    self.progress.pop(token, None)
+                elif token in self.progress:
+                    self.progress[token] = now
+                self.progress_changed = now
                 self.state_lock.notify_all()
         elif message.get("method") == "experimental/serverStatus":
             with self.state_lock:
@@ -590,7 +605,7 @@ class Client:
             with self.state_lock:
                 while not slot["done"]:
                     now = time.monotonic()
-                    if loading_until is not None and self.progress and now >= loading_until:
+                    if loading_until is not None and self._in_progress() and now >= loading_until:
                         loading = True
                         break
                     left = deadline - now
@@ -773,12 +788,34 @@ class Client:
             # Closed, the server reads it from disk again; later edits are reported as file changes.
             self.seen[old] = (mtime, size)
 
+    def _in_progress(self):
+        """Whether some work is in progress (called with state_lock held); reports gone stale are dropped."""
+        now = time.monotonic()
+        for token, at in list(self.progress.items()):
+            if now - at > PROGRESS_STALE_S:
+                del self.progress[token]
+        return bool(self.progress)
+
+    def _mark_loaded(self):
+        if not self.loaded:
+            # The last progress report, when there was one, is when the load ended; an answer may come much later.
+            end = self.progress_changed if self.progress_seen else time.monotonic()
+            self.load_s = max(0.0, end - self.started)
+        self.loaded = True
+
+    def idle_limit(self):
+        """Seconds this server is kept without a request: longer when its project was slow to load."""
+        base = _idle_seconds()
+        if os.environ.get(IDLE_ENV) or not self.load_s:
+            return base
+        return max(base, min(MAX_IDLE_S, LOAD_IDLE_FACTOR * self.load_s))
+
     def busy(self):
         """Whether the server says it is still loading or indexing (or has only just started)."""
         now = time.monotonic()
         if self.dead is not None:
             return False
-        if self.progress or self.quiescent is False:
+        if self._in_progress() or self.quiescent is False:
             return True
         # Servers report the indexing they start a moment after `initialized`, and one task often follows
         # another, so ask only once nothing has been reported for a short while.
@@ -824,7 +861,7 @@ class Client:
             limit = min(limit, max(0.0, left - 1))
         deadline = time.monotonic() + limit
         with self.state_lock:
-            while not self.progress and self.quiescent is not False:
+            while not self._in_progress() and self.quiescent is not False:
                 left = deadline - time.monotonic()
                 if left <= 0:
                     return False
@@ -855,7 +892,7 @@ class Client:
         result = self._ask_while_thin(method, params, timeout, thin, result)
         self.answered = True
         if thin is not None and not thin(result):
-            self.loaded = True
+            self._mark_loaded()
         return result
 
     def _wait_to_ask(self, load_until):
@@ -880,7 +917,7 @@ class Client:
         result = self.request(method, params, timeout, loading_until=load_until)
         if self._loading(wait=False):
             raise self._still_loading()
-        self.loaded = True
+        self._mark_loaded()
         return result
 
     def _ask_while_thin(self, method, params, timeout, thin, result):
@@ -911,7 +948,6 @@ _REAPER = {"thread": None}
 def _reap_idle():
     while True:
         time.sleep(min(30, max(1, _idle_seconds() / 4)))
-        idle = _idle_seconds()
         # Turned off in the settings: stop the servers now rather than after the idle time.
         off = not enabled()
         with _LOCK:
@@ -919,7 +955,7 @@ def _reap_idle():
                 key
                 for key, client in _CLIENTS.items()
                 if not client.alive()
-                or (client.users == 0 and (off or time.monotonic() - client.last_used > idle))
+                or (client.users == 0 and (off or time.monotonic() - client.last_used > client.idle_limit()))
             ]
             for key in stale:
                 _CLIENTS.pop(key).stop()
@@ -1000,6 +1036,77 @@ def release(client):
     """Ends one call's use of [client], from client_for."""
     with _USERS_LOCK:
         client.users = max(0, client.users - 1)
+
+
+_WARMING = set()  # (family, root) of servers being started by warm
+_WARM_QUEUE = deque()  # (path, project root, key) waiting for the warm-up thread
+_WARMER = {"thread": None}
+_WARM_READY = threading.Condition()
+
+
+def warm(path, project_root):
+    """
+    Starts the server for [path] in the background and opens [path] in it, so it loads the project while
+    the agent reads: typescript-language-server loads a project only once a file of it is open, which on a
+    big repository took the whole of the first call's wait. Does nothing when servers are off, none is
+    installed for the language, one is already running for that root, or the file is not a source file.
+    """
+    if not enabled():
+        return False
+    spec = spec_for(path)
+    if spec is None or not Path(path).is_file():
+        return False
+    key = (spec["family"], str(workspace_root(path, project_root)))
+    with _LOCK:
+        client = _CLIENTS.get(key)
+        failed = _FAILED.get(key)
+        if (client is not None and client.alive()) or key in _WARMING or (failed and time.monotonic() - failed[0] < 60):
+            return False
+        if _command(spec, key[1]) is None:
+            return False
+        _WARMING.add(key)
+    with _WARM_READY:
+        _WARM_QUEUE.append((str(path), str(project_root), key))
+        if _WARMER["thread"] is None:
+            # One thread for every warm-up, living as long as the files server: a server dies with the
+            # thread that started it (see _die_with_parent), so a thread that ended after starting one
+            # would take its server down with it.
+            _WARMER["thread"] = threading.Thread(target=_warm_loop, name="lsp-warm", daemon=True)
+            _WARMER["thread"].start()
+        _WARM_READY.notify()
+    return True
+
+
+def _warm_loop():
+    while True:
+        with _WARM_READY:
+            while not _WARM_QUEUE:
+                _WARM_READY.wait()
+            path, project_root, key = _WARM_QUEUE.popleft()
+        _warm(path, project_root, key)
+
+
+def _warm(path, project_root, key):
+    try:
+        client, _ = client_for(path, project_root)
+        if client is None:
+            return
+        try:
+            # A call that is using the server opens what it needs itself.
+            if client.use_lock.acquire(blocking=False):
+                try:
+                    client.sync(path)
+                except LspError:
+                    pass
+                finally:
+                    client.use_lock.release()
+        finally:
+            release(client)
+    except Exception:  # noqa: BLE001, S110 - warming is a best effort; a call reports any failure itself
+        pass
+    finally:
+        with _LOCK:
+            _WARMING.discard(key)
 
 
 # Of the files that may hold a use, at most this many are opened before a request (the rest are read from disk).
