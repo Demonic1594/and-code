@@ -1446,8 +1446,8 @@ def _location_key(item):
 MAX_TEXT_USE_FILES = 400
 
 
-# "#" but not Rust's #[attr] or C's #define and #include, which can name it.
-COMMENT_LINE = re.compile(r"\s*(//|#(?![\[!a-z])|/\*|\*|--|;)")
+# "#" but not Rust's #[attr] or C's #define and #include, "*" and "--" only as comments, not *p = Foo or --count.
+COMMENT_LINE = re.compile(r"\s*(//|#(?![\[!a-z])|/\*|\*(\s|/|$)|--(\s|$)|;)")
 
 
 def _text_uses(path, line, column, uses):
