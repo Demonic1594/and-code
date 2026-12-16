@@ -511,10 +511,20 @@ def _symbol_piece(path, model, symbol, lines, imports, body, import_text):
     return piece
 
 
-def _the_file(file_arg):
-    """The file an argument names, which has to be one."""
-    target = S._resolve(file_arg)
-    if not target.is_file():
+def _the_file(file_arg, root=None):
+    """The file an argument names, which has to be one. A relative file is taken from the current directory, as
+    every path is, and then from [root] when one is given: an agent that passed a folder in path hands back a
+    file it sees inside it, and `no such file or directory` for a file that is there reads as a tool fault."""
+    given = str(file_arg)
+    try:
+        target = S._resolve(given)
+    except S.ToolError:
+        target = None
+    if (target is None or not target.is_file()) and root is not None and not os.path.isabs(given):
+        under = Path(root, given)
+        if under.is_file():
+            return under
+    if target is None or not target.is_file():
         raise S.ToolError("file must be a file")
     return target
 
@@ -584,7 +594,7 @@ def tool_read_symbol(args):
     needles = {parts[-1] for parts in (_parse_name(name)[0] for name in names) if parts}
     candidates = _files_mentioning(root, needles) if needles and not file_arg else None
     if not names:
-        path = _the_file(file_arg)
+        path = _the_file(file_arg, root)
         model = _models([path]).get(str(path))
         symbol = _innermost(model, line) if model else None
         if symbol is None:
@@ -596,7 +606,7 @@ def tool_read_symbol(args):
             notes.append(f"{name!r}: not a name")
             continue
         if file_arg:
-            files = [_the_file(file_arg)]
+            files = [_the_file(file_arg, root)]
         else:
             files = candidates[parts[-1]]
         models = _models(files)
@@ -819,7 +829,7 @@ TOOLS = [
                     "description": "Name or names to read (up to 20).",
                 },
                 "path": {"type": "string", "description": "Directory to search; relative paths start at the current directory. Default '.'."},
-                "file": {"type": "string", "description": "Only this file."},
+                "file": {"type": "string", "description": "Only this file, from the current directory or, when it is under path, from there."},
                 "line": {"type": "integer", "description": "With file: the definition around this line. With name: the match nearest it."},
                 "kind": {"type": "string", "description": "Only this kind, e.g. class, function, method, interface."},
                 "body": {"type": "boolean", "description": "false: signature, doc and member list only. Default true."},
