@@ -1354,6 +1354,7 @@ class LocalOpenCodeAcpRuntime(
     suspend fun providerDirectory(): ProviderCatalog =
         withContext(Dispatchers.IO) {
             val openCodeTwo = isOpenCodeTwo()
+            val generation = httpCatalogGeneration.get()
             val fetched =
                 runCatching {
                     ephemeralHttp.withClient { api ->
@@ -1369,7 +1370,8 @@ class LocalOpenCodeAcpRuntime(
             fetched?.second?.takeIf { it.isNotEmpty() }?.let { methods -> directoryAuthMethods = nowMillis() to methods }
             fetched?.first?.takeIf { it.all.isNotEmpty() }?.let { catalog -> lastProviderDirectory = trimDirectory(catalog) }
             // The same start answers the model picker's catalog, so [listProviders] below needs no second one.
-            fetched?.first?.takeIf { openCodeTwo && it.all.isNotEmpty() }?.let(::rememberHttpCatalog)
+            fetched?.first?.takeIf { openCodeTwo && it.all.isNotEmpty() && generation == httpCatalogGeneration.get() }
+                ?.let(::rememberHttpCatalog)
             val local = runCatching { listProviders() }.getOrDefault(ProviderCatalog())
             val directory = lastProviderDirectory ?: return@withContext local
             mergeProviderDirectory(directory, local)

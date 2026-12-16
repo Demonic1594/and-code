@@ -1397,7 +1397,7 @@ class LocalOpenCodeBackendTest {
                         "session/prompt" -> {
                             send(sessionUpdateText(sessionId, "agent_message_chunk", reply))
                             // OpenCode 2.x reports the window's fill and the session's cost as the turn settles.
-                            send(usageUpdate(sessionId, used = 9000, size = 200000, cost = 0.25))
+                            send(usageUpdate(sessionId, used = 5000, size = 200000, cost = 0.25))
                             send(
                                 rpcResult(
                                     id,
@@ -1432,9 +1432,9 @@ class LocalOpenCodeBackendTest {
             assertEquals(7800L, saved.info.tokens?.cache?.read)
             assertEquals(0.25, saved.info.cost ?: 0.0, 1e-9)
             // The turn's summed tokens would read about one window per step; the measured fill is kept instead.
-            assertEquals(9000L, saved.info.tokens?.contextUsed)
+            assertEquals(5000L, saved.info.tokens?.contextUsed)
             // The meter reads the window as OpenCode measured it, not the turn's summed tokens.
-            assertEquals(ContextUsage(usedTokens = 9000L, windowTokens = 200000L), firstBackend.contextUsage(sessionId))
+            assertEquals(ContextUsage(usedTokens = 5000L, windowTokens = 200000L), firstBackend.contextUsage(sessionId))
             firstBackend.stopProcess()
 
             val (restartedBackend, _) =
