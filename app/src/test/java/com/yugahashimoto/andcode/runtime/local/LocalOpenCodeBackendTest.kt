@@ -5,6 +5,12 @@ import com.yugahashimoto.andcode.core.api.OpenCodeApi
 import com.yugahashimoto.andcode.core.api.OpenCodeApiClient
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeFileChange
+import com.yugahashimoto.andcode.core.api.OpenCodeMessage
+import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
+import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
+import com.yugahashimoto.andcode.core.api.OpenCodePart
+import com.yugahashimoto.andcode.core.api.OpenCodeSessionTokens
+import com.yugahashimoto.andcode.core.api.OpenCodeTime
 import com.yugahashimoto.andcode.core.api.OpenCodeTodo
 import com.yugahashimoto.andcode.core.api.OpenCodeV2ApiClient
 import com.yugahashimoto.andcode.core.api.PromptAttachment
@@ -15,6 +21,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -206,8 +213,8 @@ class LocalOpenCodeBackendTest {
                         "session/new" ->
                             send(rpcResult(id, buildJsonObject { put("sessionId", "ses_model") }))
 
-                        "session/set_config_option" ->
-                            if ((params?.get("configId") as? JsonPrimitive)?.contentOrNull == "model") {
+                        SET_CONFIG_OPTION ->
+                            if ((params?.get("configId") as? JsonPrimitive)?.contentOrNull == MODEL_CONFIG_ID) {
                                 send(rpcError(id, -32602, "Model not found: removed/model"))
                             } else {
                                 send(rpcResult(id, buildJsonObject {}))
@@ -1272,6 +1279,244 @@ class LocalOpenCodeBackendTest {
             val persistedUser = restartedBackend.storedMessages("ses_att").first { it.info.role == "user" }
             assertEquals(1, persistedUser.parts.count { it.type == "file" })
         }
+
+    @Test
+    fun `replies keep their model and usage, also after session load replays them`() =
+        runBlocking {
+            val sharedDir = temporaryFolder.newFolder("reply-model")
+            val sessionId = "ses_model_usage"
+            val prompt = "Explain the build"
+            val reply = "It uses Gradle"
+            val (firstBackend, _) =
+                createBackendWithRuntime(runtimeDir = sharedDir) { method, id, _, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/new" -> send(rpcResult(id, buildJsonObject { put("sessionId", sessionId) }))
+                        SET_CONFIG_OPTION -> send(rpcResult(id, buildJsonObject {}))
+                        "session/prompt" -> {
+                            send(sessionUpdateText(sessionId, "agent_message_chunk", reply))
+                            send(
+                                rpcResult(
+                                    id,
+                                    buildJsonObject {
+                                        put("stopReason", "end_turn")
+                                        putJsonObject("usage") {
+                                            put("inputTokens", 1200)
+                                            put("outputTokens", 300)
+                                        }
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                }
+
+            firstBackend.createSession(title = "Usage", directory = "/workspace/app")
+            val idleDeferred =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(5_000) {
+                        firstBackend.events().first { it is OpenCodeEvent.SessionIdle && it.sessionId == sessionId }
+                    }
+                }
+            firstBackend.sendMessage(
+                sessionId = sessionId,
+                request = PromptRequest(text = prompt, providerId = ZAI, modelId = GLM_5_4),
+            )
+            idleDeferred.await()
+
+            val expected = OpenCodeModelReference(providerId = ZAI, modelId = GLM_5_4)
+            val saved = firstBackend.storedMessages(sessionId).single { it.info.role == ROLE_ASSISTANT_NAME }
+            assertEquals(expected, saved.info.effectiveModel)
+            assertEquals(1200L, saved.info.tokens?.input)
+            firstBackend.stopProcess()
+
+            val (restartedBackend, _) =
+                createBackendWithRuntime(runtimeDir = sharedDir) { method, id, _, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/list" ->
+                            send(
+                                rpcResult(
+                                    id,
+                                    buildJsonObject {
+                                        putJsonArray("sessions") { add(sessionObj(sessionId, "/workspace/app", "Usage")) }
+                                    },
+                                ),
+                            )
+                        "session/load" -> {
+                            send(sessionUpdateText(sessionId, "user_message_chunk", prompt))
+                            send(sessionUpdateText(sessionId, "agent_message_chunk", reply))
+                            send(rpcResult(id, buildJsonObject {}))
+                        }
+                    }
+                }
+
+            val replayed = restartedBackend.listMessages(sessionId).single { it.info.role == ROLE_ASSISTANT_NAME }
+            assertEquals(expected, replayed.info.effectiveModel)
+            assertEquals(saved.info.tokens, replayed.info.tokens)
+            assertEquals(saved.info.time, replayed.info.time)
+            val persisted = restartedBackend.storedMessages(sessionId).single { it.info.role == ROLE_ASSISTANT_NAME }
+            assertEquals(expected, persisted.info.effectiveModel)
+            assertEquals(saved.info.tokens, persisted.info.tokens)
+        }
+
+    @Test
+    fun `carryAssistantInfo matches repeated prompts from the newest and falls back to position only when counts agree`() {
+        val first = OpenCodeModelReference(providerId = ZAI, modelId = GLM_5_4)
+        val second = OpenCodeModelReference(providerId = "openrouter", modelId = "anthropic/claude")
+        val again = "again"
+        val one = "one"
+        val two = "two"
+
+        val saved =
+            listOf(
+                message("u1", ROLE_USER_NAME, again, created = 10L),
+                message("a1", ROLE_ASSISTANT_NAME, one, first, created = 11L),
+                message("u2", ROLE_USER_NAME, again, created = 20L),
+                message("a2", ROLE_ASSISTANT_NAME, two, second, created = 21L),
+            )
+        // The replay also holds an older turn the saved list lacks: occurrences count from the newest.
+        val replayed =
+            listOf(
+                message("r0", ROLE_USER_NAME, again),
+                message("r1", ROLE_ASSISTANT_NAME, "zero"),
+                message("r2", ROLE_USER_NAME, again),
+                message("r3", ROLE_ASSISTANT_NAME, one),
+                message("r4", ROLE_USER_NAME, again),
+                message("r5", ROLE_ASSISTANT_NAME, two),
+            )
+        val carried = LocalOpenCodeAcpRuntime.carryAssistantInfo(replayed, saved)
+        assertNull(carried[1].info.effectiveModel)
+        assertEquals(first, carried[3].info.effectiveModel)
+        assertEquals(11L, carried[3].info.time.created)
+        assertEquals(10L, carried[2].info.time.created)
+        assertEquals(OpenCodeSessionTokens(input = 11L), carried[3].info.tokens)
+        assertEquals(second, carried[5].info.effectiveModel)
+
+        val unmatched = listOf(message("r0", ROLE_USER_NAME, "other"), message("r1", ROLE_ASSISTANT_NAME, one))
+        assertNull(LocalOpenCodeAcpRuntime.carryAssistantInfo(unmatched, saved)[1].info.effectiveModel)
+
+        val oneSaved = saved.take(2)
+        assertEquals(first, LocalOpenCodeAcpRuntime.carryAssistantInfo(unmatched, oneSaved)[1].info.effectiveModel)
+
+        // The newest "again" matches by text, so position may not hand that saved reply to "edited" too.
+        val editedNewest =
+            listOf(
+                message("r0", ROLE_USER_NAME, again),
+                message("r1", ROLE_ASSISTANT_NAME, one),
+                message("r2", ROLE_USER_NAME, "edited"),
+                message("r3", ROLE_ASSISTANT_NAME, two),
+            )
+        val noDoubleCount = LocalOpenCodeAcpRuntime.carryAssistantInfo(editedNewest, saved)
+        assertEquals(second, noDoubleCount[1].info.effectiveModel)
+        assertNull(noDoubleCount[3].info.tokens)
+        assertNull(LocalOpenCodeAcpRuntime.modelReferenceOf("no-slash"))
+        assertEquals(second, LocalOpenCodeAcpRuntime.modelReferenceOf("openrouter/anthropic/claude"))
+    }
+
+    @Test
+    fun `a prompt that names no model saves its own chat's model, not the one another chat set last`() =
+        runBlocking {
+            val first = "ses_first_model"
+            val second = "ses_second_model"
+            val newSessions = ArrayDeque(listOf(first to "$ZAI/$GLM_5_4", second to "$ANTHROPIC/claude-test"))
+            val (backend, _) =
+                createBackendWithRuntime { method, id, params, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        SET_CONFIG_OPTION -> send(rpcResult(id, buildJsonObject {}))
+                        "session/new" -> {
+                            val (sessionId, model) = newSessions.removeFirst()
+                            if (sessionId == second) {
+                                // OpenCode also reports a model change on its own, for that session only.
+                                send(configOptionUpdate(sessionId, "$ANTHROPIC/claude-other"))
+                            }
+                            send(
+                                rpcResult(
+                                    id,
+                                    buildJsonObject {
+                                        put("sessionId", sessionId)
+                                        putJsonArray("configOptions") { add(modelOption(model)) }
+                                    },
+                                ),
+                            )
+                        }
+                        "session/prompt" -> {
+                            val sessionId = params?.get("sessionId")?.jsonPrimitive?.content.orEmpty()
+                            send(sessionUpdateText(sessionId, "agent_message_chunk", "done"))
+                            send(rpcResult(id, buildJsonObject { put("stopReason", "end_turn") }))
+                        }
+                    }
+                }
+
+            backend.createSession(title = "First", directory = "/workspace/app")
+            backend.createSession(title = "Second", directory = "/workspace/app")
+            val idleDeferred =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(5_000) {
+                        backend.events().first { it is OpenCodeEvent.SessionIdle && it.sessionId == first }
+                    }
+                }
+            // A reply from a notification, like a slash command, names no model.
+            backend.sendMessage(sessionId = first, request = PromptRequest(text = "Go on"))
+            idleDeferred.await()
+
+            val saved = backend.storedMessages(first).single { it.info.role == ROLE_ASSISTANT_NAME }
+            assertEquals(OpenCodeModelReference(providerId = ZAI, modelId = GLM_5_4), saved.info.effectiveModel)
+
+            // A model the chat picks stays the session's, though setting it answers with no options.
+            val picked = OpenCodeModelReference(providerId = ANTHROPIC, modelId = "claude-picked")
+            sendAndWait(backend, first, PromptRequest(text = "Use this", providerId = picked.providerId, modelId = picked.modelId))
+            sendAndWait(backend, first, PromptRequest(text = "Go on again"))
+            val replies = backend.storedMessages(first).filter { it.info.role == ROLE_ASSISTANT_NAME }
+            assertEquals(listOf(picked, picked), replies.drop(1).map { it.info.effectiveModel })
+        }
+
+    private suspend fun sendAndWait(
+        backend: LocalOpenCodeBackend,
+        sessionId: String,
+        request: PromptRequest,
+    ) = coroutineScope {
+        val idle =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5_000) { backend.events().first { it is OpenCodeEvent.SessionIdle && it.sessionId == sessionId } }
+            }
+        backend.sendMessage(sessionId = sessionId, request = request)
+        idle.await()
+    }
+
+    @Test
+    fun `carryAssistantInfo counts a prompt saved without a reply and keeps the replay in time order`() {
+        val model = OpenCodeModelReference(providerId = ZAI, modelId = GLM_5_4)
+        val again = "continue"
+        // The app was stopped in the last turn: its prompt was saved, its reply was not.
+        val saved =
+            listOf(
+                message("u1", ROLE_USER_NAME, "fix", created = 10L),
+                message("a1", ROLE_ASSISTANT_NAME, "fixed", model, created = 11L),
+                message("u2", ROLE_USER_NAME, again, created = 20L),
+                message("a2", ROLE_ASSISTANT_NAME, "went on", model, created = 21L),
+                message("u3", ROLE_USER_NAME, "add a test", created = 30L),
+                message("a3", ROLE_ASSISTANT_NAME, "added", model, created = 31L),
+                message("u4", ROLE_USER_NAME, again, created = 40L),
+            )
+        // The replay also holds an older turn the saved list lacks, and every time in it is made up.
+        val replayed =
+            listOf("older", "old reply", "fix", "fixed", again, "went on", "add a test", "added", again, "went on again")
+                .mapIndexed { index, text ->
+                    message("r$index", if (index % 2 == 0) ROLE_USER_NAME else ROLE_ASSISTANT_NAME, text, created = 1_000L + index)
+                }
+
+        val carried = LocalOpenCodeAcpRuntime.carryAssistantInfo(replayed, saved)
+        assertEquals(OpenCodeSessionTokens(input = 21L), carried[5].info.tokens)
+        assertNull(carried[9].info.tokens)
+        assertNull(carried[9].info.effectiveModel)
+        assertNull(carried[1].info.effectiveModel)
+        val times = carried.map { it.info.time.created }
+        assertEquals(times.sorted(), times)
+        assertEquals(10L, times[2])
+        assertTrue(times[1] < times[2])
+    }
 
     @Test
     fun `abortSession waits for cancelled turn and replacement prompt reply is preserved`() =
@@ -2496,6 +2741,47 @@ class LocalOpenCodeBackendTest {
         role: String,
     ): String = """{"info":{"id":"$id","sessionID":"$sessionId","role":"$role","time":{"created":1}},"parts":[]}"""
 
+    private fun message(
+        id: String,
+        role: String,
+        text: String,
+        model: OpenCodeModelReference? = null,
+        created: Long = 0L,
+    ) = OpenCodeMessage(
+        info =
+            OpenCodeMessageInfo(
+                id = id,
+                sessionId = "s",
+                role = role,
+                time = OpenCodeTime(created = created),
+                model = model,
+                tokens = model?.let { OpenCodeSessionTokens(input = created) },
+            ),
+        parts = listOf(OpenCodePart(id = "$id:text", sessionId = "s", messageId = id, type = "text", text = text)),
+    )
+
+    private fun modelOption(value: String): JsonObject =
+        buildJsonObject {
+            put("id", MODEL_CONFIG_ID)
+            put("currentValue", value)
+        }
+
+    private fun configOptionUpdate(
+        sessionId: String,
+        model: String,
+    ): JsonObject =
+        buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("method", "session/update")
+            putJsonObject("params") {
+                put("sessionId", sessionId)
+                putJsonObject("update") {
+                    put("sessionUpdate", "config_option_update")
+                    putJsonArray("configOptions") { add(modelOption(model)) }
+                }
+            }
+        }
+
     private fun sessionUpdateText(
         sessionId: String,
         updateType: String,
@@ -2536,3 +2822,9 @@ class LocalOpenCodeBackendTest {
         const val JSON_TYPE = "application/json"
     }
 }
+
+private const val ROLE_USER_NAME = "user"
+private const val MODEL_CONFIG_ID = "model"
+private const val SET_CONFIG_OPTION = "session/set_config_option"
+private const val ROLE_ASSISTANT_NAME = "assistant"
+private const val GLM_5_4 = "glm-5.4"
