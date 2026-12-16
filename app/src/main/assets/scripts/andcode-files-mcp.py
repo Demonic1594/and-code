@@ -1091,6 +1091,7 @@ def _in_git_tree(root):
 
 _TRACKED_IGNORED = {}  # root -> (git index stamp, [tracked files .gitignore would hide])
 MAX_TRACKED_IGNORED = 2000
+MAX_NAMED_FILES = 12000  # files a second search is given by name, past which it searches the tree
 
 
 def _index_stamp(dot):
@@ -1129,9 +1130,10 @@ def _tracked_ignored(root, dot):
     return names
 
 
-def _rg_files_cmd(root, needles, case_sensitive, flags, fixed=True):
+def _rg_files_cmd(root, needles, case_sensitive, flags, fixed=True, files=None):
     """The ripgrep command looking for the fixed strings [needles] (or patterns, without [fixed]) in the files under
-    [root] that list_files lists, or None when ripgrep is missing or that set cannot be named."""
+    [root] that list_files lists, or only in [files] when they are given; None when ripgrep is missing or that
+    set cannot be named."""
     rg = _rg()
     if rg is None or not root.is_dir():
         return None
@@ -1140,7 +1142,11 @@ def _rg_files_cmd(root, needles, case_sensitive, flags, fixed=True):
     cmd += ["--max-filesize", str(MAX_PARSE_BYTES)]
     named = []
     dot = _git_dot(root)
-    if dot is not None:
+    # Files given by name, unless there are too many for one command line: then the tree is searched after all.
+    given = [os.path.relpath(path, root) for path in files] if files is not None and len(files) <= MAX_NAMED_FILES else None
+    if given is not None:
+        named = given
+    elif dot is not None:
         # As list_files: tracked and untracked files git does not ignore, hidden ones included, and tracked
         # files a .gitignore matches, which ripgrep searches when it is given their names.
         cmd += ["--hidden", "--glob", "!.git"]
@@ -1154,7 +1160,7 @@ def _rg_files_cmd(root, needles, case_sensitive, flags, fixed=True):
         cmd.append("--ignore-case")
     for needle in needles:
         cmd += ["-e", needle]
-    return cmd + ["--", ".", *named]
+    return cmd + ["--", *(["."] if given is None else []), *named]
 
 
 def _rg_candidates(root, needles, case_sensitive):
@@ -1170,20 +1176,20 @@ def _rg_candidates(root, needles, case_sensitive):
     return sorted({root / name for name in result[1].split("\0") if name})
 
 
-def _rg_defining_files(root, name):
-    """Source files under [root] with a line that can hold a definition of [name], as _may_define_line sees one,
-    from ripgrep alone and with no line of text coming back; None without ripgrep.
+def _rg_defining_files(root, name, files):
+    """Of [files], those with a line that can hold a definition of [name], as _may_define_line sees one, from
+    ripgrep alone and with no line of text coming back; None without ripgrep.
 
     What ripgrep finds is a superset of what the gate keeps (its word edge is not quite the gate's), so the
     files are parsed as before, which decides. Asked for the lines instead, it handed back a whole minified
     line for every match on it.
     """
     rg = _rg()
-    if rg is None or not root.is_dir() or not name:
+    if rg is None or not root.is_dir() or not name or not files:
         return None
     words = sorted({word for language in _SYMBOL_GATES for word in _SYMBOL_WORDS[language]})
     pattern = r"\b(?:" + "|".join(words) + r")\b[^\n]*\b" + re.escape(name) + r"\b"
-    cmd = _rg_files_cmd(root, [pattern], True, ["--files-with-matches", "--null"], fixed=False)
+    cmd = _rg_files_cmd(root, [pattern], True, ["--files-with-matches", "--null"], fixed=False, files=files)
     if cmd is None:
         return None
     result = _run(cmd, cwd=str(root))
@@ -1198,13 +1204,14 @@ def _defining_candidates(root, name):
     line, where a popular name used to cost two more reads of every file that mentions it; without it each
     file is read."""
     mentioning = _rg_candidates(root, [name], True)
-    defining = _rg_defining_files(root, name)
-    if mentioning is None or defining is None:
+    gated = [path for path in mentioning or [] if SOURCE_EXTENSIONS.get(path.suffix.lower()) in _SYMBOL_GATES]
+    defining = _rg_defining_files(root, name, gated) if mentioning is not None else None
+    if mentioning is None or (gated and defining is None):
         return [path for path in files_mentioning(root, [name], True)[name] if _may_define_file(path, name)]
     kept = []
     for path in mentioning:
         language = SOURCE_EXTENSIONS.get(path.suffix.lower())
-        if language is not None and (language not in _SYMBOL_GATES or path in defining):
+        if language is not None and (language not in _SYMBOL_GATES or path in (defining or ())):
             kept.append(path)
     return kept
 
