@@ -109,6 +109,10 @@ def _git_base(root: str, workspace: str) -> list:
     ]
 
 
+# Settings that change what git stores for a file: clean filters and line endings.
+CONTENT_SETTINGS = r"^(filter\..*\.(clean|process)|core\.(autocrlf|eol|attributesfile|safecrlf))$"
+
+
 class History:
     """The shadow history of one workspace."""
 
@@ -238,13 +242,19 @@ class History:
         # git is told to assume unchanged may differ from it. The history reads neither the project's
         # .git/config nor its info/attributes, so it would keep those blobs for files it never rehashes,
         # and a restore would write them back over the real files: such a project is staged from scratch.
-        local = subprocess.run(
-            ["git", f"--git-dir={dot}", "config", "--local", "--get-regexp", r"^(filter\..*\.(clean|process)|core\.(autocrlf|eol|attributesfile|safecrlf))$"],
+        # Read in every scope with includes followed (include.path, includeIf, config.worktree) and compared
+        # with what the history itself reads: a setting only the project sees stops the seed.
+        project = subprocess.run(
+            ["git", f"--git-dir={dot}", "config", "--get-regexp", CONTENT_SETTINGS],
+            cwd=self.workspace,
             capture_output=True,
             text=True,
             timeout=COMMAND_TIMEOUT_S,
         )
-        if local.stdout.strip() or os.path.exists(os.path.join(dot, "info", "attributes")):
+        code, own, _ = self.git("config", "--get-regexp", CONTENT_SETTINGS, check=False)
+        if project.returncode not in (0, 1) or code not in (0, 1) or project.stdout.strip() != own.strip():
+            return False
+        if os.path.exists(os.path.join(dot, "info", "attributes")):
             return False
         alternates = os.path.join(self.dir, "objects", "info", "alternates")
         try:

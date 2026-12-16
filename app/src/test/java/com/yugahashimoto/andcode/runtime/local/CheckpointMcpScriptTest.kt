@@ -407,7 +407,9 @@ class CheckpointMcpScriptTest {
     fun `a clone whose own git config filters files is saved from the files themselves`() {
         val clone = File(workspace, "filtered").apply { mkdirs() }
         gitInit(clone)
-        git(clone, "config", "filter.strip.clean", "sed s/secret/XXX/")
+        // Through include.path, as a repository that ships its own .gitconfig sets it up.
+        File(clone, "shared.gitconfig").writeText("[filter \"strip\"]\n\tclean = sed s/secret/XXX/\n")
+        git(clone, "config", "include.path", "../shared.gitconfig")
         File(clone, ".gitattributes").writeText("*.txt filter=strip\n")
         File(clone, "notes.txt").writeText("my secret\n")
         // Older than the index, so git trusts the index for it rather than hashing it again.
