@@ -233,6 +233,19 @@ class History:
         )
         if any(line.split()[-1].lower() in ("true", "1", "yes", "on") for line in flags.stdout.splitlines() if line.split()):
             return False
+        # The project's index holds what its own clean filters and line-ending settings made of each
+        # file (a notebook stripped of its outputs, git-crypt's ciphertext, LF for CRLF), and a file
+        # git is told to assume unchanged may differ from it. The history reads neither the project's
+        # .git/config nor its info/attributes, so it would keep those blobs for files it never rehashes,
+        # and a restore would write them back over the real files: such a project is staged from scratch.
+        local = subprocess.run(
+            ["git", f"--git-dir={dot}", "config", "--local", "--get-regexp", r"^(filter\..*\.(clean|process)|core\.(autocrlf|eol|attributesfile|safecrlf))$"],
+            capture_output=True,
+            text=True,
+            timeout=COMMAND_TIMEOUT_S,
+        )
+        if local.stdout.strip() or os.path.exists(os.path.join(dot, "info", "attributes")):
+            return False
         alternates = os.path.join(self.dir, "objects", "info", "alternates")
         try:
             os.makedirs(os.path.dirname(alternates), exist_ok=True)
@@ -244,6 +257,11 @@ class History:
             with open(alternates, "w", encoding="utf-8") as f:
                 f.write(os.path.abspath(os.path.join(dot, "objects")) + "\n")
             os.replace(index + ".seed", index)
+            # Lower-case tags are assumed unchanged, S is skip-worktree: git would not look at those files.
+            tags = self.git("ls-files", "-v", "-z")
+            if any(entry[:1].islower() or entry[:1] == "S" for entry in tags.split("\0") if entry):
+                self.forget_seed()
+                return False
             # Submodules are nested repositories, which the history leaves out.
             listed = self.git("ls-files", "-s", "-z")
             links = [line.split("\t", 1)[1] for line in listed.split("\0") if line.startswith("160000 ")]
@@ -257,7 +275,8 @@ class History:
     def own_borrowed_objects(self) -> None:
         """Copies the objects the history borrowed into a pack of its own, then stops borrowing: the
         project's own gc or a re-clone must never take a checkpoint's files with it."""
-        self.git("repack", "-a", "-d", "-q", timeout=SAVE_TIMEOUT_S)
+        # No delta search (window 0): on a phone it would cost more than the hashing the seed saved.
+        self.git("-c", "pack.window=0", "repack", "-a", "-d", "-q", timeout=SAVE_TIMEOUT_S)
         os.remove(os.path.join(self.dir, "objects", "info", "alternates"))
         self.git("fsck", "--connectivity-only", "--no-dangling", "--no-progress", timeout=SAVE_TIMEOUT_S)
 

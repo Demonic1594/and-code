@@ -404,6 +404,27 @@ class CheckpointMcpScriptTest {
     }
 
     @Test
+    fun `a clone whose own git config filters files is saved from the files themselves`() {
+        val clone = File(workspace, "filtered").apply { mkdirs() }
+        gitInit(clone)
+        git(clone, "config", "filter.strip.clean", "sed s/secret/XXX/")
+        File(clone, ".gitattributes").writeText("*.txt filter=strip\n")
+        File(clone, "notes.txt").writeText("my secret\n")
+        // Older than the index, so git trusts the index for it rather than hashing it again.
+        File(clone, "notes.txt").setLastModified(System.currentTimeMillis() - 60_000)
+        git(clone, "add", "-A")
+        git(clone, "commit", "-qm", "init")
+        assertEquals("my XXX", git(clone, "show", "HEAD:notes.txt"))
+        val dir = "'dir': r'''${clone.path}'''"
+
+        val id = call("checkpoint_save", "{$dir}").getString("id")
+
+        File(clone, "notes.txt").writeText("overwritten\n")
+        call("checkpoint_restore", "{'id': '$id', $dir}")
+        assertEquals("my secret\n", File(clone, "notes.txt").readText())
+    }
+
+    @Test
     fun `checkpoint_delete removes the agent's checkpoints, keeps the app's, and list shows the space used`() =
         runBlocking {
             File(workspace, "a.txt").writeText("one\n")
