@@ -105,19 +105,37 @@ class FilesLspLoadingScriptTest {
         assertEquals(1, log.readLines().count { it == "textDocument/references" })
     }
 
+    @Test
+    fun `progress a server reports for the request itself is not taken for loading the project`() {
+        // pyright reports "Finding references" under a token of its own just before each answer when the
+        // client sends none; read as a load, every answer was thrown away for name matches.
+        answers.writeText(renderAnswers().put("request_progress", true).toString())
+        val reply =
+            run(
+                call("files_find_references", """{"name": "render", "file": "pkg/a.py"}"""),
+                call("files_find_references", """{"name": "render", "file": "pkg/a.py"}"""),
+            )
+        val parts = "\n$reply".split("\n====\n")
+        assertTrue(parts[1], parts[1].startsWith("4 reference(s) of 'render' from pyright-langserver"))
+        assertTrue(parts[2], parts[2].startsWith("4 reference(s) of 'render' from pyright-langserver"))
+        val logged = log.readLines()
+        assertEquals(2, logged.count { it == "textDocument/references" })
+        // Its own token goes with each request, so a server that honours it keeps that work apart too.
+        assertTrue(logged.toString(), logged.count { it == "workDoneToken" } >= 2)
+    }
+
     private fun loadsFor(
         seconds: Double,
         hold: Boolean = false,
     ) {
-        answers.writeText(
-            JSONObject()
-                .put("hold", hold)
-                .put("references", JSONArray("""[["pkg/a.py", 0, 4], ["pkg/a.py", 5, 11], ["pkg/c.py", 0, 18], ["pkg/c.py", 4, 11]]"""))
-                .put("definition", JSONArray("""[["pkg/a.py", 0, 4]]"""))
-                .put("load_s", seconds)
-                .toString(),
-        )
+        answers.writeText(renderAnswers().put("hold", hold).put("load_s", seconds).toString())
     }
+
+    /** The four references of `render` and its definition, as the stand-in server gives them. */
+    private fun renderAnswers(): JSONObject =
+        JSONObject()
+            .put("references", JSONArray("""[["pkg/a.py", 0, 4], ["pkg/a.py", 5, 11], ["pkg/c.py", 0, 18], ["pkg/c.py", 4, 11]]"""))
+            .put("definition", JSONArray("""[["pkg/a.py", 0, 4]]"""))
 
     private fun write(
         path: String,

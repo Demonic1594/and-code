@@ -64,6 +64,9 @@ LOAD_WAIT_S = 10
 # A later call, while the load an earlier one saw goes on, waits only this long before falling back.
 LOAD_RECHECK_S = 3
 MAX_SERVERS = 2
+# The work-done token this client sends with each of its own requests begins with this. A server then
+# reports that request's own work (pyright's "Finding references") under it, apart from loading the project.
+OWN_PROGRESS = "andcode/"
 MAX_OPEN_DOCS = 64
 MAX_DOC_BYTES = 1_000_000
 
@@ -443,7 +446,6 @@ class Client:
         self.progress = set()
         self.progress_seen = False
         self.progress_changed = time.monotonic()
-        self.progress_began = 0.0  # when work-done progress last began
         self.quiescent = None  # rust-analyzer's experimental/serverStatus, when it sends one
         self.started = time.monotonic()
         # Files changed on disk after this may hold text the server read before the change (see fresh_paths).
@@ -533,13 +535,14 @@ class Client:
             return
         if message.get("method") == "$/progress":
             params = message.get("params") or {}
+            if str(params.get("token")).startswith(OWN_PROGRESS):
+                return  # the work of one of this client's requests, not the server loading its project
             token = json.dumps(params.get("token"))
             kind = (params.get("value") or {}).get("kind")
             with self.state_lock:
                 if kind == "begin":
                     self.progress.add(token)
                     self.progress_seen = True
-                    self.progress_began = time.monotonic()
                 elif kind == "end":
                     self.progress.discard(token)
                 self.progress_changed = time.monotonic()
@@ -577,6 +580,8 @@ class Client:
             slot = {"done": False}
             self.pending[mid] = slot
         self.last_used = time.monotonic()
+        if isinstance(params, dict) and method.startswith("textDocument/"):
+            params = dict(params, workDoneToken=f"{OWN_PROGRESS}{mid}")
         try:
             timeout = _capped(timeout)
             self._send({"jsonrpc": "2.0", "id": mid, "method": method, "params": params})
@@ -806,10 +811,12 @@ class Client:
             " so its answer would be partial; ask again in a little while for its whole answer"
         )
 
-    def _loading_since(self, sent, wait=True):
+    def _loading(self, wait=True):
         """
-        Whether the server is loading its project, or began to after [sent]: then an answer it gave to a
-        request sent at [sent] is partial. With [wait], it is given PROGRESS_AFTER_S to say so.
+        Whether the server is loading its project: then an answer it has just given is partial. With [wait],
+        it is given PROGRESS_AFTER_S to say so. Only work still in progress counts: some servers report each
+        request's own work under a token of their own (pyright, when a client sends none), and that work has
+        ended by the time its answer arrives.
         """
         limit = PROGRESS_AFTER_S if wait else 0.0
         left = _time_left()
@@ -817,7 +824,7 @@ class Client:
             limit = min(limit, max(0.0, left - 1))
         deadline = time.monotonic() + limit
         with self.state_lock:
-            while not self.progress and self.progress_began < sent and self.quiescent is not False:
+            while not self.progress and self.quiescent is not False:
                 left = deadline - time.monotonic()
                 if left <= 0:
                     return False
@@ -837,14 +844,13 @@ class Client:
         # matches and a note to ask again, rather than an agent's whole tool timeout spent waiting.
         load_until = time.monotonic() + (LOAD_WAIT_S if not self.answered else LOAD_RECHECK_S)
         self._wait_to_ask(load_until)
-        sent = time.monotonic()
         # A server that starts loading the project before it answers may not answer until the load ends.
         try:
             result = self.request(method, params, timeout, loading_until=None if self.loaded else load_until)
         except LspLoading:
             self.answered = True  # it has been seen loading: a later call waits LOAD_RECHECK_S
             raise
-        if not self.loaded and self._loading_since(sent):
+        if not self.loaded and self._loading():
             return self._ask_after_load(method, params, timeout, load_until)
         result = self._ask_while_thin(method, params, timeout, thin, result)
         self.answered = True
@@ -857,7 +863,7 @@ class Client:
         if self.loaded:
             self.wait_ready(5)
         elif not self.wait_ready(QUIET_WAIT_S if not self.answered else 5, loading_until=load_until):
-            if self._loading_since(self.started, wait=False):
+            if self._loading(wait=False):
                 # It says it is still loading the project: no answer before the load ends is whole.
                 self.answered = True
                 raise self._still_loading()
@@ -871,9 +877,8 @@ class Client:
         self.answered = True
         if not self.wait_ready(load_until - time.monotonic()):
             raise self._still_loading()
-        sent = time.monotonic()
         result = self.request(method, params, timeout, loading_until=load_until)
-        if self._loading_since(sent, wait=False):
+        if self._loading(wait=False):
             raise self._still_loading()
         self.loaded = True
         return result

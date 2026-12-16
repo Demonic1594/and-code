@@ -10,6 +10,9 @@ With "load_s" in the answers it acts like typescript-language-server on a big pr
 references request is answered from the first two references alone, and only then does the server
 report that it is loading the project, for load_s seconds; until that ends, references stay partial.
 With "hold" as well, it reports the load first and answers the first request only when the load ends.
+With "request_progress", it reports each references request's own work under a token of its own just
+before answering, as pyright does when the client sends no work-done token. A work-done token the client
+sends is logged as "workDoneToken".
 """
 
 import json
@@ -86,6 +89,8 @@ while True:
         break
     method = message.get("method")
     log(method or "response:" + json.dumps(message.get("result")))
+    if isinstance(message.get("params"), dict) and "workDoneToken" in message["params"]:
+        log("workDoneToken")
     if method == "initialize":
         root = Path(message["params"]["rootUri"][len("file://") :])
         send({"jsonrpc": "2.0", "id": message["id"], "result": {"capabilities": {"referencesProvider": True, "definitionProvider": True}}})
@@ -105,6 +110,10 @@ while True:
         if "load_s" in ANSWERS and loading["state"] != "done":
             entries = entries[:2]
         entries = entries if include else entries[1:]
+        if ANSWERS.get("request_progress"):
+            token = "refs-%d" % message["id"]
+            send({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": token, "value": {"kind": "begin", "title": "Finding references"}}})
+            send({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": token, "value": {"kind": "end"}}})
         send({"jsonrpc": "2.0", "id": message["id"], "result": locations(entries)})
         if "load_s" in ANSWERS and loading["state"] == "not started":
             start_loading()
