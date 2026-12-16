@@ -1188,8 +1188,7 @@ def _position_request(method, path, line, column, project_root, extra=None, thin
     """
     (result, server name) or raises LspError; (None, None) when language servers are off. [uses] are files
     that may hold a use: those of this server's language are opened with their current text first, so an
-    edit the server has not seen yet cannot hide or move a reference, unless the server reads them from
-    disk anyway and they have not changed since it started.
+    edit the server has not seen yet cannot hide or move a reference.
     """
     client, why = client_for(path, project_root)
     if client is None:
