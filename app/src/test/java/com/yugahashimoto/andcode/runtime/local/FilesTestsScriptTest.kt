@@ -235,6 +235,50 @@ class FilesTestsScriptTest {
         assertTrue(reply.toString(), text.contains("not inside a git work tree"))
     }
 
+    /**
+     * The changed files come from one `git status` over the work tree plus a tree diff for commits since the base, so
+     * they must match what `git diff <base>` and `git ls-files --others` gave: inside the path asked about only,
+     * the files of a new directory listed one by one, and deleted files left out.
+     */
+    @Test
+    fun `changed files are those in the work tree and the commits since the base, inside the path asked about`() {
+        git("branch", "start")
+        write("lib/src/main/kotlin/demo/Committed.kt", "package demo")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "topic")
+        write("lib/src/main/kotlin/demo/Calc.kt", "package demo", "", "object Calc")
+        write("lib/src/main/kotlin/demo/fresh/deep/New.kt", "package demo.fresh")
+        write("lib/src/main/kotlin/demo/Staged.kt", "package demo")
+        git("add", "lib/src/main/kotlin/demo/Staged.kt")
+        write("lib/build/ignored.txt", "out")
+        write(".gitignore", "build/")
+        write("app/src/main/kotlin/demo/Outside.kt", "package demo")
+        File(project, "lib/src/test/kotlin/demo/CalcTest.kt").delete()
+
+        fun changed(
+            path: String,
+            base: String,
+        ) = python(
+            "from pathlib import Path",
+            "t = m.MODULES['andcode_files_tests']",
+            "root = Path(r'''${project.canonicalPath}''').resolve()",
+            "files = t._changed(root / '$path', '$base')",
+            "print(' '.join(p.relative_to(root).as_posix() for p in files))",
+        ).split(" ").filter { it.isNotBlank() }
+
+        val lib =
+            listOf("lib/src/main/kotlin/demo/Calc.kt", "lib/src/main/kotlin/demo/Staged.kt", "lib/src/main/kotlin/demo/fresh/deep/New.kt")
+        assertEquals(lib, changed("lib", "HEAD"))
+        // The untracked cache is kept in the index, so later calls skip unchanged directories (git skips it with a pathspec).
+        assertTrue(String(File(project, ".git/index").readBytes(), Charsets.ISO_8859_1).contains("UNTR"))
+        assertEquals(lib.take(1) + "lib/src/main/kotlin/demo/Committed.kt" + lib.drop(1), changed("lib", "start"))
+        assertEquals(lib.takeLast(1), changed("lib/src/main/kotlin/demo/fresh/deep", "HEAD"))
+        assertEquals(listOf(".gitignore", "app/src/main/kotlin/demo/Outside.kt") + lib, changed(".", "HEAD"))
+        val reply = JSONObject(callTool("files_run_tests", """{"base": "no-such-branch"}"""))
+        assertTrue(reply.toString(), reply.getBoolean("isError"))
+        assertTrue(reply.toString(), reply.getJSONArray("content").getJSONObject(0).getString("text").contains("no-such-branch"))
+    }
+
     /** "PASSED" over nothing that ran is not a clean run, and scope "all" is not advised to a call that passed it. */
     @Test
     fun `a run where the runner found no test says so, and scope all is not advised to a call that passed it`() {

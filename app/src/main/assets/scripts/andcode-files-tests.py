@@ -105,15 +105,55 @@ def _changed(root, base):
     if top is None:
         raise S.ToolError(f"{S._show(root)} is not inside a git work tree; pass scope: \"all\" or files")
     names = set()
-    diff = S._run(["git", "-C", str(root), "diff", "--name-only", "-z", "--no-ext-diff", base, "--", "."])
-    if diff is None:
+    # The work tree against HEAD and the untracked files in one walk: under PRoot every stat is slow, and a
+    # diff then an ls-files walked the whole tree twice. The untracked cache, which git keeps in the index,
+    # lets later calls skip the directories that have not changed since. Git uses it only with no pathspec
+    # and untracked directories shown by name, so the whole work tree is asked and [root]'s part kept.
+    status = S._run(
+        [
+            "git", "-C", str(root), "-c", "core.untrackedCache=true", "status", "--porcelain=v1", "-z",
+            "--no-renames", "--untracked-files=normal", "--ignore-submodules=all",
+        ]
+    )
+    if status is None:
         raise S.ToolError("git is not installed")
-    if diff[0] != 0:
-        raise S.ToolError(diff[2].strip() or f"git diff against {base} failed")
-    names.update(n for n in diff[1].split("\0") if n)
-    untracked = S._run(["git", "-C", str(root), "ls-files", "-z", "--others", "--exclude-standard", "--", "."])
-    if untracked is not None and untracked[0] == 0:
-        names.update(str(Path(S._rel(root / n, top))) for n in untracked[1].split("\0") if n)
+    if status[0] != 0:
+        raise S.ToolError(status[2].strip() or "git status failed")
+    inside = Path(os.path.relpath(Path(root).resolve(), Path(top).resolve())).as_posix()
+    prefix = "" if inside == "." else inside + "/"
+    new_dirs = set()
+    for entry in status[1].split("\0"):
+        if len(entry) < 4:
+            continue
+        name = entry[3:]
+        if entry.startswith("??") and name.endswith("/"):
+            if name.startswith(prefix):
+                new_dirs.add(name)
+            elif prefix.startswith(name):
+                # [root] itself is inside a directory git does not track yet.
+                new_dirs.add(prefix)
+        elif name.startswith(prefix):
+            names.add(name)
+    if new_dirs:
+        # Only a new directory's name is listed; list what is in it.
+        listed = S._run(
+            [
+                "git", "--literal-pathspecs", "-C", str(top), "ls-files", "-z", "--others", "--exclude-standard",
+                "--", *sorted(new_dirs),
+            ]
+        )
+        if listed is not None and listed[0] == 0:
+            names.update(n for n in listed[1].split("\0") if n)
+    commits = S._run(["git", "-C", str(root), "rev-parse", f"{base}^{{commit}}", "HEAD^{commit}", "--"])
+    if commits is None or commits[0] != 0:
+        raise S.ToolError((commits[2].replace("^{commit}", "").strip() if commits else "") or f"git diff against {base} failed")
+    shas = commits[1].split()[:2]
+    if shas[0] != shas[1]:
+        # Commits since [base]: their trees are compared, so no file is read again.
+        diff = S._run(["git", "-C", str(root), "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", base, "HEAD", "--", "."])
+        if diff is None or diff[0] != 0:
+            raise S.ToolError((diff[2].strip() if diff else "") or f"git diff against {base} failed")
+        names.update(n for n in diff[1].split("\0") if n)
     files = []
     for name in sorted(names):
         path = (top / name).resolve()
