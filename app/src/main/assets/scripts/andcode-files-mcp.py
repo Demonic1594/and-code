@@ -102,6 +102,7 @@ import shutil
 import secrets
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -1838,29 +1839,49 @@ def tool_find(args):
         "max_size": max_size if kind == "file" else None,
     }
     candidates = _find_candidates(root, kind, max_depth, args.get("hidden") is True, narrow)
-    hits = []
+    matched = []
     for path in candidates:
         rel = _rel(path, root)
         if names and not any(fnmatch.fnmatch(path.name, n) or fnmatch.fnmatch(rel, n) for n in names):
             continue
         if extensions and path.suffix.lstrip(".").lower() not in extensions:
             continue
-        try:
-            info = path.stat()
-        except OSError:
-            continue
-        if age is not None and now - info.st_mtime > age:
-            continue
-        is_file = path.is_file()
-        if is_file and min_size is not None and info.st_size < min_size:
-            continue
-        if is_file and max_size is not None and info.st_size > max_size:
-            continue
-        hits.append((_show(path), info, is_file))
+        matched.append(path)
+    # Only what is printed needs its size and time, and without changed_within or a size nothing sorts by them:
+    # on a large project under PRoot a stat of every file was most of the call (two each, stat and is_file).
+    # What kind is file lists files already, so the rest are not asked for.
+    if kind == "file" and age is None and min_size is None and max_size is None:
+        hits = []
+        for path in matched:
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                hits.append((_show(path), info, True))
+                if len(hits) >= max_results:
+                    break
+        total = len(matched)
+    else:
+        hits = []
+        for path in matched:
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            if age is not None and now - info.st_mtime > age:
+                continue
+            is_file = stat.S_ISREG(info.st_mode)
+            if is_file and min_size is not None and info.st_size < min_size:
+                continue
+            if is_file and max_size is not None and info.st_size > max_size:
+                continue
+            hits.append((_show(path), info, is_file))
+        total = len(hits)
     if not hits:
         return f"No matching {'entries' if kind == 'any' else kind + 's'} under {root}."
     hits.sort(key=lambda hit: -hit[1].st_mtime if age is not None else 0)
-    out = [f"{len(hits)} match(es) under {root}" + (f", first {max_results} shown" if len(hits) > max_results else "")]
+    out = [f"{total} match(es) under {root}" + (f", first {max_results} shown" if total > max_results else "")]
     for rel, info, is_file in hits[:max_results]:
         stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(info.st_mtime))
         out.append(f"{rel}  {_human_size(info.st_size)}  {stamp}" if is_file else f"{rel}/  {stamp}")
