@@ -1965,22 +1965,37 @@ class LocalOpenCodeAcpRuntime(
             val byPrompt = existingReplies.mapNotNull { reply -> reply.promptKey?.let { it to reply } }.toMap()
             val savedTexts = byPrompt.keys.mapTo(mutableSetOf()) { it.first }
             val sameCount = existingReplies.size == replayedReplies.size
-            val result = replayed.toMutableList()
+            val matched = mutableMapOf<Int, ReplyAt>()
+            val textMatched = mutableSetOf<Int>()
             replayedReplies.forEachIndexed { ordinal, reply ->
                 val key = reply.promptKey
-                val savedReply =
-                    if (key != null && key.first in savedTexts) {
-                        byPrompt[key]
-                    } else {
-                        existingReplies.getOrNull(ordinal)?.takeIf { sameCount }
-                    } ?: return@forEachIndexed
+                if (key != null && key.first in savedTexts) {
+                    byPrompt[key]?.let { saved ->
+                        matched[ordinal] = saved
+                        textMatched += saved.position
+                    }
+                }
+            }
+            // A saved reply already matched by its prompt text is never handed out again by position,
+            // so its tokens and cost cannot count twice.
+            if (sameCount) {
+                replayedReplies.forEachIndexed { ordinal, reply ->
+                    val key = reply.promptKey
+                    val textKnown = key != null && key.first in savedTexts
+                    val saved = existingReplies[ordinal]
+                    if (!textKnown && saved.position !in textMatched) matched[ordinal] = saved
+                }
+            }
+            val result = replayed.toMutableList()
+            replayedReplies.forEachIndexed { ordinal, reply ->
+                val savedReply = matched[ordinal] ?: return@forEachIndexed
                 val saved = savedReply.message.info
                 val info = reply.message.info
                 result[reply.position] =
                     reply.message.copy(
                         info =
                             info.copy(
-                                time = saved.time,
+                                time = saved.time.copy(completed = saved.time.completed ?: info.time.completed),
                                 model = info.effectiveModel ?: saved.effectiveModel,
                                 tokens = info.tokens ?: saved.tokens,
                                 cost = info.cost ?: saved.cost,

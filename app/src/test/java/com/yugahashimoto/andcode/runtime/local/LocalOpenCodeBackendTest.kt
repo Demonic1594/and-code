@@ -1143,6 +1143,18 @@ class LocalOpenCodeBackendTest {
 
         val oneSaved = saved.take(2)
         assertEquals(first, LocalOpenCodeAcpRuntime.carryAssistantInfo(unmatched, oneSaved)[1].info.effectiveModel)
+
+        // The newest "again" matches by text, so position may not hand that saved reply to "edited" too.
+        val editedNewest =
+            listOf(
+                message("r0", user, again),
+                message("r1", assistant, "one"),
+                message("r2", user, "edited"),
+                message("r3", assistant, "two"),
+            )
+        val noDoubleCount = LocalOpenCodeAcpRuntime.carryAssistantInfo(editedNewest, saved)
+        assertEquals(second, noDoubleCount[1].info.effectiveModel)
+        assertNull(noDoubleCount[3].info.tokens)
         assertNull(LocalOpenCodeAcpRuntime.modelReferenceOf("no-slash"))
         assertEquals(second, LocalOpenCodeAcpRuntime.modelReferenceOf("openrouter/anthropic/claude"))
     }
