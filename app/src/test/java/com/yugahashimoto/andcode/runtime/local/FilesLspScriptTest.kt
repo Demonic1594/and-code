@@ -146,6 +146,27 @@ class FilesLspScriptTest {
     }
 
     @Test
+    fun `files with uses are opened in the server only when they changed after it started`() {
+        // typescript-language-server loads a file's whole tsconfig project when it is opened, so opening
+        // every file with a text match kept a monorepo like vscode loading on each call.
+        tool(
+            "files_find_references",
+            """{"name": "render", "file": "pkg/a.py"}""",
+            after =
+                listOf(
+                    "open('pkg/c.py', 'a').write('\\n# edited\\n')",
+                    "again = {'name': 'files_find_references', 'arguments': {'name': 'render', 'file': 'pkg/a.py'}}",
+                    "m.handle({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': again})",
+                ),
+        )
+        val methods = log.readLines()
+        val asked = methods.withIndex().filter { it.value == "textDocument/references" }.map { it.index }
+        assertEquals(methods.toString(), 2, asked.size)
+        assertEquals("only pkg/a.py opened first: $methods", 1, methods.subList(0, asked[0]).count { it == "textDocument/didOpen" })
+        assertEquals("pkg/c.py opened once edited: $methods", 1, methods.subList(asked[0], asked[1]).count { it == "textDocument/didOpen" })
+    }
+
+    @Test
     fun `a file edited after the first question is sent to the server again before the next one`() {
         val reply =
             tool(

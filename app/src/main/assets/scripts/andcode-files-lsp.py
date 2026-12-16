@@ -735,6 +735,16 @@ class Client:
                 continue
             self.seen[path] = (stat.st_mtime_ns, stat.st_size)
 
+    def may_be_stale(self, path):
+        """Whether the server may hold an older text of [path]: it is open, or it changed after the server started."""
+        path = str(Path(path).resolve())
+        if path in self.docs:
+            return True
+        try:
+            return os.stat(path).st_mtime_ns > self.born_ns
+        except OSError:
+            return False
+
     def fresh_paths(self, paths, limit=16):
         """
         Of [paths] (files an answer named), those neither open nor noted yet that changed on disk after the
@@ -1109,15 +1119,16 @@ def _warm(path, project_root, key):
             _WARMING.discard(key)
 
 
-# Of the files that may hold a use, at most this many are opened before a request (the rest are read from disk).
+# Of the files that may hold a use and changed since the server started, at most this many are opened before a
+# request (the rest are read from disk).
 MAX_SYNCED_USES = MAX_OPEN_DOCS - 8
 
 
 def _position_request(method, path, line, column, project_root, extra=None, thin=None, uses=()):
     """
     (result, server name) or raises LspError; (None, None) when language servers are off. [uses] are files
-    that may hold a use: those of this server's language are opened with their current text first, so an
-    edit the server has not seen yet cannot hide or move a reference.
+    that may hold a use: those of this server's language that changed since it started are opened with
+    their current text first, so an edit the server has not seen yet cannot hide or move a reference.
     """
     client, why = client_for(path, project_root)
     if client is None:
@@ -1142,7 +1153,13 @@ def _ask_position(client, method, path, line, column, extra, thin, uses):
         synced = 0
         for use in uses:
             spec = spec_for(use)
-            if spec is None or spec["family"] != family or synced >= MAX_SYNCED_USES:
+            if synced >= MAX_SYNCED_USES:
+                break
+            if spec is None or spec["family"] != family:
+                continue
+            if not client.may_be_stale(use):
+                # The server reads it from disk as it is: opening it would only cost time, and for
+                # typescript-language-server a file of another tsconfig loads that whole project first.
                 continue
             try:
                 client.sync(use)
