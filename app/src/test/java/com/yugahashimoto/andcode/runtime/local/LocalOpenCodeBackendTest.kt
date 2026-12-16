@@ -15,6 +15,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeTodo
 import com.yugahashimoto.andcode.core.api.OpenCodeV2ApiClient
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.PromptRequest
+import com.yugahashimoto.andcode.core.diagnostics.inspectRun
 import com.yugahashimoto.andcode.data.connection.ConnectionProfile
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import kotlinx.coroutines.CompletableDeferred
@@ -2525,6 +2526,86 @@ class LocalOpenCodeBackendTest {
 
         override fun isAlive(): Boolean = alive.get()
     }
+
+    @Test
+    fun `listMessages includes in-flight assistant text and running tool during an active turn`() =
+        runBlocking {
+            val promptStarted = CompletableDeferred<Unit>()
+            val emitUpdates = CompletableDeferred<Unit>()
+            val finishPrompt = CompletableDeferred<Unit>()
+            val backend =
+                createBackend { method, id, _, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/new" -> send(rpcResult(id, buildJsonObject { put("sessionId", "ses_live") }))
+                        "session/prompt" -> {
+                            promptStarted.complete(Unit)
+                            runBlocking { emitUpdates.await() }
+                            send(sessionUpdateText("ses_live", "agent_message_chunk", "Running checks..."))
+                            send(
+                                buildJsonObject {
+                                    put("jsonrpc", "2.0")
+                                    put("method", "session/update")
+                                    putJsonObject("params") {
+                                        put("sessionId", "ses_live")
+                                        putJsonObject("update") {
+                                            put("sessionUpdate", "tool_call")
+                                            put("toolCallId", "call_1")
+                                            put("title", "Run gradle test")
+                                            put("status", "in_progress")
+                                        }
+                                    }
+                                },
+                            )
+                            runBlocking { finishPrompt.await() }
+                            send(rpcResult(id, buildJsonObject { put("stopReason", "end_turn") }))
+                        }
+                    }
+                }
+
+            val session = backend.createSession("/workspace/app", "Live turn")
+            val toolPartSeen =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    backend.events().first { event ->
+                        event is OpenCodeEvent.MessagePartUpdated &&
+                            event.part.sessionId == session.id &&
+                            event.part.type == "tool"
+                    }
+                }
+            val idleSeen =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    backend.events().first { event ->
+                        event is OpenCodeEvent.SessionIdle && event.sessionId == session.id
+                    }
+                }
+
+            backend.sendMessage(session.id, PromptRequest(text = "Run tests"))
+            withTimeout(5_000) { promptStarted.await() }
+
+            val beforeUpdates = backend.listMessages(session.id)
+            assertEquals(listOf("user"), beforeUpdates.map { it.info.role })
+
+            emitUpdates.complete(Unit)
+            withTimeout(5_000) { toolPartSeen.await() }
+
+            val midTurn = backend.listMessages(session.id)
+            assertEquals(listOf("user", "assistant"), midTurn.map { it.info.role })
+            val liveAssistant = midTurn.last()
+            assertNull(liveAssistant.info.time.completed)
+            assertTrue("the runtime marks the reply it is still writing", liveAssistant.info.inFlight)
+            assertTrue(liveAssistant.parts.any { it.type == "text" && it.text == "Running checks..." })
+            val signals = inspectRun(midTurn)
+            assertEquals("Run gradle test", signals.runningTool)
+            assertFalse(signals.turnCompleted)
+
+            finishPrompt.complete(Unit)
+            withTimeout(5_000) { idleSeen.await() }
+
+            val afterTurn = backend.listMessages(session.id)
+            assertEquals(listOf("user", "assistant"), afterTurn.map { it.info.role })
+            assertTrue(afterTurn.last().info.time.completed != null)
+            assertFalse(afterTurn.last().info.inFlight)
+        }
 
     /** Forwards every byte to [target] and reports each completed line, so tests can see what the client wrote. */
     private class LineRecordingOutputStream(

@@ -71,6 +71,30 @@ class ChatTranscriptReloadTest {
     }
 
     @Test
+    fun `a kept reply stays under the prompt it answered even when the reload stamps that prompt later`() {
+        // A replayed transcript makes its times up: here the prompt reads as sent after the reply
+        // began, which by time alone put the reply above it, under the previous turn.
+        val live = assistant("m-live", "working on it", timestamp = 250)
+        val existing = listOf(user("u1", "first", 100), assistant("a1", "done", 150), user("u2-local", "second", 200), live)
+        val reloaded = listOf(user("u1", "first", 100), assistant("a1", "done", 150), user("u2", "second", 300))
+
+        val merged = mergeReloadedMessages(reloaded = reloaded, existing = existing, retainIds = setOf("m-live"))
+
+        assertEquals(listOf("u1", "a1", "u2", "m-live"), merged.map { it.id })
+    }
+
+    @Test
+    fun `a kept reply stays under its own prompt when a later prompt has the same words`() {
+        val live = assistant("m-live", "on it", timestamp = 150)
+        val existing = listOf(user("u1", "continue", 100), live, assistant("a2", "next", 250))
+        val reloaded = listOf(user("u1", "continue", 100), user("u2", "continue", 200), assistant("a2", "next", 250))
+
+        val merged = mergeReloadedMessages(reloaded = reloaded, existing = existing, retainIds = setOf("m-live"))
+
+        assertEquals(listOf("u1", "m-live", "u2", "a2"), merged.map { it.id })
+    }
+
+    @Test
     fun `appends a retained bubble when nothing in the transcript is newer`() {
         val interrupted = assistant("m-aborted", "partial answer", timestamp = 500)
         val reloaded = listOf(user("u1", "first", timestamp = 100))

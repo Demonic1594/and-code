@@ -139,7 +139,12 @@ class ChatViewModelPullRequestTest {
             backend.emitAssistantText("session-1", "part-3", "Pull request https://github.com/o/r/pull/7 is merged.")
             advanceUntilIdle()
 
-            assertEquals(listOf(PullRequestRef("o", "r", 7)), viewModel.uiState.value.pullRequests.map { it.ref })
+            // The chat opened again keeps the replies it showed (this transcript lacks them), so #9's
+            // reply is still on screen; the point is that the dismissed #7 is offered again.
+            assertEquals(
+                listOf(PullRequestRef("o", "r", 9), PullRequestRef("o", "r", 7)),
+                viewModel.uiState.value.pullRequests.map { it.ref },
+            )
         }
 
     /** Hiding a badge in the composer must not hide the chat's pull request from the drawer. */

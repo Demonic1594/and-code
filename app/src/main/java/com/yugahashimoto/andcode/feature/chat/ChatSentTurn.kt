@@ -327,7 +327,9 @@ internal fun turnFinished(
     messageIdsBeforeSend: Set<String>,
 ): Boolean {
     val newest = messages.lastOrNull()?.info ?: return false
-    if (newest.role == "user") return false
+    // A runtime that marks the reply in flight says it is still being written: the poll ran out,
+    // not the turn.
+    if (newest.role == "user" || newest.inFlight) return false
     val answeredThisPrompt =
         messages.any { it.info.role != "user" && it.info.id !in messageIdsBeforeSend }
     return answeredThisPrompt && (newest.error != null || newest.time.completed != null)

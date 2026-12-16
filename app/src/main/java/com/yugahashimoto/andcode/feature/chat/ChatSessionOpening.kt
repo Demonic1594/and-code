@@ -47,7 +47,16 @@ internal fun ChatUiState.openingChat(
         isReadOnly = readOnly,
         isLoadingHistory = true,
         historyLoadFailed = false,
-        messages = unrecordedBubbles,
+        // The chat on screen opened again (from the drawer, say) keeps what it shows, its live reply
+        // included: the transcript read below is merged into it rather than replacing it, since a
+        // runtime's stored transcript can lag behind a reply still being written.
+        messages =
+            if (switchingSession) {
+                unrecordedBubbles
+            } else {
+                val shown = state.messages.mapTo(mutableSetOf()) { it.id }
+                state.messages + unrecordedBubbles.filter { it.id !in shown }
+            },
         editDraft = initialDraft ?: if (switchingSession) null else state.editDraft,
         editDraftJoinsInput = if (initialDraft != null || switchingSession) false else state.editDraftJoinsInput,
         permissions = emptyList(),

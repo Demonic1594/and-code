@@ -30,7 +30,16 @@ data class AcpClientCapabilities(
     val fs: AcpFsCapabilities = AcpFsCapabilities(),
     val terminal: Boolean = true,
     val elicitation: AcpElicitationCapabilities? = AcpElicitationCapabilities(),
+    /**
+     * Asks OpenCode to send a subagent's updates as `opencode/session/child_update` under the
+     * subagent's own session. Without it, OpenCode copies them into the parent session, where the
+     * subagents' text runs into the parent's reply. Agents that do not know the key ignore it.
+     */
+    @SerialName("_meta") val meta: JsonObject? = JsonObject(mapOf(META_CHILD_SESSION_UPDATES to JsonPrimitive(true))),
 )
+
+/** The client capability that turns on [AcpSessionUpdate.ChildSession] notifications. */
+const val META_CHILD_SESSION_UPDATES = "opencode/child-session-updates"
 
 @Serializable
 data class AcpFsCapabilities(
@@ -290,6 +299,11 @@ sealed interface AcpSessionUpdate {
         val text: String,
     ) : AcpSessionUpdate
 
+    /**
+     * [name] is the tool's own name where the agent sends one (OpenCode does: `bash`, `read`,
+     * `task`), while [title] is what it shows, for a shell tool the whole command. [rawOutput] is
+     * the output as text; [metadata] and [error] are what the agent's raw output carried besides.
+     */
     data class ToolCall(
         override val sessionId: String,
         val toolCallId: String,
@@ -298,6 +312,9 @@ sealed interface AcpSessionUpdate {
         val kind: String? = null,
         val rawInput: JsonElement? = null,
         val rawOutput: JsonElement? = null,
+        val name: String? = null,
+        val metadata: JsonObject? = null,
+        val error: String? = null,
     ) : AcpSessionUpdate
 
     data class ToolCallUpdate(
@@ -307,6 +324,22 @@ sealed interface AcpSessionUpdate {
         val title: String? = null,
         val rawInput: JsonElement? = null,
         val rawOutput: JsonElement? = null,
+        val kind: String? = null,
+        val metadata: JsonObject? = null,
+        val error: String? = null,
+    ) : AcpSessionUpdate
+
+    /**
+     * A subagent's session ([sessionId]) started by [parentSessionId], from OpenCode's
+     * `opencode/session/child_update`. [status] is `created`, `running`, `completed`,
+     * `interrupted` or `failed` for a status notification, and null when the notification carried
+     * an update, which comes next under the subagent's id.
+     */
+    data class ChildSession(
+        override val sessionId: String,
+        val parentSessionId: String,
+        val title: String? = null,
+        val status: String? = null,
     ) : AcpSessionUpdate
 
     data class ModeChanged(

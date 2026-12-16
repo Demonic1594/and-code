@@ -192,8 +192,42 @@ internal fun parseSubagentMeta(
         // Antigravity maps onto the Claude run: it likewise groups the child's parts under the card.
         ClaudeStreamJsonParser.isSubagentToolName(toolName) || toolName == ANTIGRAVITY_SUBAGENT_TOOL ->
             parseClaudeRunMeta(partId, state, status, output, error)
+        toolName == OPENCODE_TASK_TOOL && openCodeTaskSessionId(state) != null -> parseOpenCodeTaskMeta(state, status)
         else -> null
     }
+
+/** OpenCode's subagent tool. Its metadata names the subagent's own session once it started. */
+private const val OPENCODE_TASK_TOOL = "task"
+
+private fun openCodeTaskSessionId(state: Map<String, JsonElement>): String? {
+    val metadata = state["metadata"] as? JsonObject ?: return null
+    return (metadata.string("sessionId") ?: metadata.string("sessionID"))?.takeIf(String::isNotBlank)
+}
+
+/**
+ * An OpenCode `task` card, opened like a Codex subagent: its session is a real OpenCode session,
+ * so the chat loads it by id, read-only, with the way back to the parent.
+ */
+private fun parseOpenCodeTaskMeta(
+    state: Map<String, JsonElement>,
+    status: ToolStatus,
+): SubagentMeta.CodexActivity {
+    val input = state["input"] as? JsonObject
+    return SubagentMeta.CodexActivity(
+        agentName = input?.string("description")?.takeIf(String::isNotBlank) ?: input?.string("subagent_type"),
+        agentPath = null,
+        kind = null,
+        state =
+            when (status) {
+                ToolStatus.COMPLETED -> SubagentState.FINISHED
+                ToolStatus.ERROR -> SubagentState.FAILED
+                else -> SubagentState.STARTED
+            },
+        model = null,
+        reasoningEffort = null,
+        targetThreadId = openCodeTaskSessionId(state),
+    )
+}
 
 private fun parseCodexActivityMeta(state: Map<String, JsonElement>): SubagentMeta.CodexActivity {
     val legacy = state["input"] as? JsonObject

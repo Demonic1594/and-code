@@ -263,10 +263,42 @@ class AcpProtocolCodec(
     }
 
     fun parseSessionUpdate(params: JsonObject): AcpSessionUpdate? {
-        val sessionId = params.string("sessionId")
         val update = params["update"] as? JsonObject
-        val type = update?.string("sessionUpdate")
-        if (sessionId == null || update == null || type == null) return null
+        // A subagent's update that OpenCode copied into its parent session (an OpenCode that did not
+        // take the child-session capability) is read as the subagent's own, so its text never runs
+        // into the parent's reply.
+        val sessionId = childSessionOf(update)?.string("id") ?: params.string("sessionId")
+        if (sessionId == null || update == null) return null
+        return parseUpdate(sessionId, update)
+    }
+
+    /**
+     * An `opencode/session/child_update` notification: first the subagent's session, with its
+     * parent and status, then the update it carried, read under the subagent's id.
+     */
+    fun parseChildUpdate(params: JsonObject): List<AcpSessionUpdate> {
+        val childId = params.string("childSessionId") ?: return emptyList()
+        val parentId = params.string("parentSessionId") ?: params.string("rootSessionId") ?: return emptyList()
+        val type = params.string("type")
+        val session =
+            AcpSessionUpdate.ChildSession(
+                sessionId = childId,
+                parentSessionId = parentId,
+                title = params.string(KEY_TITLE)?.takeIf(String::isNotBlank),
+                status = if (type == "status") params.string("status") else null,
+            )
+        val inner = (params["update"] as? JsonObject)?.takeIf { type == "update" }?.let { parseUpdate(childId, it) }
+        return listOfNotNull(session, inner)
+    }
+
+    private fun childSessionOf(update: JsonObject?): JsonObject? =
+        (update?.get("_meta") as? JsonObject)?.get(META_CHILD_SESSION) as? JsonObject
+
+    private fun parseUpdate(
+        sessionId: String,
+        update: JsonObject,
+    ): AcpSessionUpdate? {
+        val type = update.string("sessionUpdate") ?: return null
 
         return when (type) {
             "user_message_chunk" ->
@@ -305,6 +337,7 @@ class AcpProtocolCodec(
         update: JsonObject,
     ): AcpSessionUpdate.ToolCall? {
         val toolCallId = update.string("toolCallId") ?: return null
+        val raw = update["rawOutput"] as? JsonObject
         return AcpSessionUpdate.ToolCall(
             sessionId = sessionId,
             toolCallId = toolCallId,
@@ -313,6 +346,9 @@ class AcpProtocolCodec(
             kind = update.string("kind"),
             rawInput = extractToolInput(update),
             rawOutput = extractToolOutput(update),
+            name = update.string("name")?.takeIf(String::isNotBlank),
+            metadata = raw?.get("metadata") as? JsonObject,
+            error = raw?.string("error"),
         )
     }
 
@@ -321,6 +357,7 @@ class AcpProtocolCodec(
         update: JsonObject,
     ): AcpSessionUpdate.ToolCallUpdate? {
         val toolCallId = update.string("toolCallId") ?: return null
+        val raw = update["rawOutput"] as? JsonObject
         return AcpSessionUpdate.ToolCallUpdate(
             sessionId = sessionId,
             toolCallId = toolCallId,
@@ -328,6 +365,9 @@ class AcpProtocolCodec(
             title = update.string(KEY_TITLE),
             rawInput = extractToolInput(update),
             rawOutput = extractToolOutput(update),
+            kind = update.string("kind"),
+            metadata = raw?.get("metadata") as? JsonObject,
+            error = raw?.string("error"),
         )
     }
 
@@ -386,17 +426,29 @@ class AcpProtocolCodec(
     private fun extractToolInput(update: JsonObject): JsonElement? =
         (update["rawInput"] ?: update["input"] ?: update["args"])?.takeUnless { it is JsonNull }
 
+    /**
+     * A tool's output as text. A plain value is the output itself. An object is read for its
+     * `output` text; OpenCode 2.x puts the text in `content` and only `metadata` (and `error`) in
+     * `rawOutput`, so the content text comes next. Any other object is shown as its JSON.
+     */
     private fun extractToolOutput(update: JsonObject): JsonElement? {
         val direct = (update["rawOutput"] ?: update["output"] ?: update[KEY_RESULT])?.takeUnless { it is JsonNull }
-        if (direct != null) return direct
-        val contentItems = update[KEY_CONTENT] as? kotlinx.serialization.json.JsonArray ?: return null
+        if (direct is JsonPrimitive) return direct
+        ((direct as? JsonObject)?.get("output") as? JsonPrimitive)?.let { return it }
+        val contentItems = update[KEY_CONTENT] as? kotlinx.serialization.json.JsonArray
         val texts =
-            contentItems.mapNotNull { item ->
+            contentItems.orEmpty().mapNotNull { item ->
                 val obj = item as? JsonObject ?: return@mapNotNull null
                 val inner = obj[KEY_CONTENT] as? JsonObject
                 inner?.string(KEY_TEXT) ?: obj.string(KEY_TEXT)
             }
-        return texts.takeIf { it.isNotEmpty() }?.joinToString("\n")?.let(::JsonPrimitive)
+        if (texts.isNotEmpty()) return JsonPrimitive(texts.joinToString("\n"))
+        val rest = (direct as? JsonObject)?.filterKeys { it != "metadata" && it != "error" }
+        return when {
+            direct is JsonArray -> JsonPrimitive(direct.toString())
+            !rest.isNullOrEmpty() -> JsonPrimitive(JsonObject(rest).toString())
+            else -> null
+        }
     }
 
     private fun parseSessionInfoUpdate(
@@ -459,6 +511,8 @@ class AcpProtocolCodec(
         const val METHOD_SESSION_SET_MODE = "session/set_mode"
         const val METHOD_SESSION_PROMPT = "session/prompt"
         const val METHOD_SESSION_CANCEL = "session/cancel"
+        const val METHOD_CHILD_UPDATE = "opencode/session/child_update"
+        const val META_CHILD_SESSION = "opencode/child-session"
         const val METHOD_SESSION_UPDATE = "session/update"
         const val METHOD_SESSION_REQUEST_PERMISSION = "session/request_permission"
         const val METHOD_ELICITATION_CREATE = "elicitation/create"

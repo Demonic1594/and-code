@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.feature.chat
 
+import com.yugahashimoto.andcode.core.api.OpenCodeFileChange
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import kotlinx.coroutines.CoroutineScope
@@ -39,7 +40,10 @@ internal class ChatPreviews(
                 } else {
                     emptyList()
                 }
-            val changes = fromRuntime.ifEmpty { restorePoints.snapshotChanges(sessionId, patch) }
+            val changes =
+                fromRuntime
+                    .ifEmpty { restorePoints.snapshotChanges(sessionId, patch) }
+                    .ifEmpty { currentBackend?.let { repositoryChanges(it, patch.files) }.orEmpty() }
             // A dialog dismissed and reopened on a different patch while this fetch was still in
             // flight must not have its answer land on the wrong card.
             uiState.update {
@@ -54,6 +58,32 @@ internal class ChatPreviews(
                 )
             }
         }
+    }
+
+    /**
+     * The edited files' changes from the git repository each one is in, for a chat whose folder is
+     * not itself a repository but holds one (a clone in `/workspace/deno` of a chat in
+     * `/workspace`). Neither the runtime's diff of the chat's folder nor the turn snapshots, which
+     * leave nested repositories to their own git, have them. This is the work tree against HEAD,
+     * which for a fresh clone is what the agent changed.
+     */
+    private suspend fun repositoryChanges(
+        backend: OpenCodeBackend,
+        files: List<String>,
+    ): List<OpenCodeFileChange> {
+        val folders =
+            files
+                .filter { it.startsWith("/") }
+                .map { it.substringBeforeLast('/').ifEmpty { "/" } }
+                .distinct()
+                .take(MAX_REPOSITORY_LOOKUPS)
+        val found = linkedMapOf<String, OpenCodeFileChange>()
+        for (folder in folders) {
+            val diff = snapshotCall(emptyList()) { backend.vcsDiff(folder) }
+            changesForPatch(diff, files).forEach { change -> found.putIfAbsent(change.displayPath, change) }
+            if (found.size >= files.size) break
+        }
+        return found.values.toList()
     }
 
     /** Bumped by every [openArtifact], so only the latest read fills the preview. */
@@ -102,3 +132,6 @@ internal class ChatPreviews(
         uiState.update { it.copy(patchDiff = null) }
     }
 }
+
+/** At most this many folders of a changes card are asked for their repository's diff: one git call each. */
+private const val MAX_REPOSITORY_LOOKUPS = 8
