@@ -24,9 +24,10 @@ links (e.g. `docs/CI.md`, `LICENSE`) so they resolve from the repository root. H
 translated, but update the table-of-contents anchors to match. Code blocks, commands, URLs, version
 numbers, and third-party product names stay as-is.
 
-Place the screenshot gallery immediately after the introductory project notice. Show the same
-static screenshots in the same order and keep the gallery visible by default. Translate its
-heading, captions, and image alt text.
+Keep the screenshots where `README.md` has them: the row of four in the header, before the project
+notice, and the full gallery in its own section after the features, folded in a `<details>` block.
+Show the same static screenshots in the same order. Translate the heading, captions, and image alt
+text.
 
 ### Adding a README language
 
