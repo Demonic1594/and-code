@@ -661,8 +661,30 @@ def _path_at(top, ref, rel):
     return None
 
 
+# Files of a folder named when blame is asked about the folder itself.
+FOLDER_FILES_SHOWN = 8
+
+
+def _folder_for_blame(top, rel, target):
+    """What to say when blame is given a folder: blame reads one file, so name some of the folder's."""
+    code, out, _ = _git(top, ["ls-files", "-z", "--", f":(top,literal){rel}" if rel else ":(top)"], check=False)
+    names = [name for name in out.split("\0") if name] if code == 0 else []
+    # Paths as the agent passes them back: from its own folder, which may be below the repository's top.
+    where = S._show(target)
+    if not names:
+        return f"{where} is a folder with no committed files; blame needs one file, and files_git_history shows a folder's commits"
+    shown = [S._show(Path(top, name)) for name in names[:FOLDER_FILES_SHOWN]]
+    more = f" and {len(names) - FOLDER_FILES_SHOWN} more" if len(names) > FOLDER_FILES_SHOWN else ""
+    return (
+        f"{where} is a folder ({len(names)} committed file(s)); blame reads one file at a time, so pass one of them: "
+        f"{', '.join(shown)}{more}. files_git_history with path: {where} lists the folder's commits."
+    )
+
+
 def tool_git_blame(args):
     top, rel, target = _repo(args)
+    if target.is_dir():
+        raise S.ToolError(_folder_for_blame(top, rel, target))
     if rel is None or not target.is_file():
         raise S.ToolError("path must be a file")
     max_chars = S._int(args, "max_chars", DEFAULT_GIT_CHARS, low=1000, high=200000)

@@ -25,6 +25,7 @@ at a time, at a fraction of the tokens and turns:
   reports its own error without failing the rest, and long lines are shortened.
 """
 
+import json
 import os
 import re
 from pathlib import Path
@@ -537,8 +538,24 @@ def _files_mentioning(root, needles):
     return found
 
 
+def _names_arg(raw):
+    """
+    [raw], the name argument, with a list that came as its JSON text read back into a list. The schema
+    takes a string or a list, and some clients send a list for such a field as one string:
+    '["Report", "render"]' was looked up as a single name and never found.
+    """
+    if isinstance(raw, str) and raw.strip().startswith("[") and raw.strip().endswith("]"):
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return raw
+        if isinstance(parsed, list) and all(isinstance(name, str) for name in parsed):
+            return parsed
+    return raw
+
+
 def tool_read_symbol(args):
-    raw = args.get("name")
+    raw = _names_arg(args.get("name"))
     names = [raw] if isinstance(raw, str) else list(raw or [])
     names = [str(n).strip() for n in names if str(n).strip()][:MAX_NAMES]
     file_arg = args.get("file")
