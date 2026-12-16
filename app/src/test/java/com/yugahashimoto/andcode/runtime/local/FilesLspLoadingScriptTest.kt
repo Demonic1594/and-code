@@ -47,7 +47,7 @@ class FilesLspLoadingScriptTest {
     @Test
     fun `a load that ends within the call gives the whole answer, not the one it gave before loading`() {
         loadsFor(1.5)
-        val reply = run(call("files_find_references", """{"name": "render", "file": "pkg/a.py"}""")).removePrefix("====\n")
+        val reply = run(findRender()).removePrefix("====\n")
         assertTrue(reply, reply.startsWith("4 reference(s) of 'render' from pyright-langserver"))
         assertTrue(reply, reply.contains("pkg/c.py"))
         assertEquals(2, log.readLines().count { it == "textDocument/references" })
@@ -61,12 +61,12 @@ class FilesLspLoadingScriptTest {
                 "m.LSP.LOAD_WAIT_S = 1",
                 "m.LSP.LOAD_RECHECK_S = 1",
                 "started = time.monotonic()",
-                call("files_find_references", """{"name": "render", "file": "pkg/a.py"}"""),
+                findRender(),
                 "print('quick', time.monotonic() - started < 6)",
                 // While it loads on, a second call does not ask it again.
-                call("files_find_references", """{"name": "render", "file": "pkg/a.py"}"""),
+                findRender(),
                 "time.sleep(4)",
-                call("files_find_references", """{"name": "render", "file": "pkg/a.py"}"""),
+                findRender(),
             )
         val parts = "\n$reply".split("\n====\n")
         assertTrue(parts[1], parts[1].contains("is still loading the project"))
@@ -84,7 +84,7 @@ class FilesLspLoadingScriptTest {
             run(
                 "m.LSP.LOAD_WAIT_S = 1",
                 "started = time.monotonic()",
-                call("files_find_references", """{"name": "render", "file": "pkg/a.py"}"""),
+                findRender(),
                 "print('quick', time.monotonic() - started < 8)",
             ).removePrefix("====\n")
         assertTrue(reply, reply.contains("is still loading the project"))
@@ -112,8 +112,8 @@ class FilesLspLoadingScriptTest {
         answers.writeText(renderAnswers().put("request_progress", true).toString())
         val reply =
             run(
-                call("files_find_references", """{"name": "render", "file": "pkg/a.py"}"""),
-                call("files_find_references", """{"name": "render", "file": "pkg/a.py"}"""),
+                findRender(),
+                findRender(),
             )
         val parts = "\n$reply".split("\n====\n")
         assertTrue(parts[1], parts[1].startsWith("4 reference(s) of 'render' from pyright-langserver"))
@@ -146,6 +146,9 @@ class FilesLspLoadingScriptTest {
             writeText(lines.joinToString("\n", postfix = "\n"))
         }
     }
+
+    /** Python lines that ask for the references of `render`, from the file that defines it. */
+    private fun findRender(): String = call("files_find_references", """{"name": "render", "file": "pkg/a.py"}""")
 
     /** Python lines that call one tool and print its reply text after a separator. */
     private fun call(
