@@ -2358,11 +2358,73 @@ def _file_arg(path, cwd):
     return "./" + rel if rel.startswith("-") else rel
 
 
-def _lint(files, base, wanted, deadline, trusted=False):
+# A linter that checks the whole project (tsc) is skipped, unless its name is passed in linters, when the project
+# has more files for it than this: one changed file does not make the check smaller, and on a phone tsc on a
+# large project took tens of seconds and more than 2 GB, which is what it crashed on.
+PROJECT_LINTER_FILES_ENV = "ANDCODE_FILES_PROJECT_LINTER_MAX_FILES"
+DEFAULT_PROJECT_LINTER_FILES = 3000
+# Where less than this is free, a Node-based linter gets half of it as its heap limit instead of Node's default.
+LINT_MEMORY_CAP_BELOW_MB = 6144
+
+
+def _project_linter_files():
+    try:
+        return max(1, int(os.environ.get(PROJECT_LINTER_FILES_ENV) or DEFAULT_PROJECT_LINTER_FILES))
+    except ValueError:
+        return DEFAULT_PROJECT_LINTER_FILES
+
+
+def _source_file_count(folder, suffixes, stop):
+    """Files with one of [suffixes] under [folder], counted as far as [stop] and no further: from git's index
+    inside a work tree, which names the tracked files without walking the folders."""
+    suffixes = tuple(suffixes)
+    in_git = _git_root(folder) is not None
+    result = _run(["git", "-C", str(folder), "ls-files", "-z", "--cached", "--", "."], timeout=30) if in_git else None
+    count = 0
+    if result is not None and result[0] == 0:
+        for name in result[1].split("\0"):
+            if name.endswith(suffixes):
+                count += 1
+                if count >= stop:
+                    break
+    else:
+        for current, dirs, names in os.walk(folder):
+            dirs[:] = [name for name in dirs if name not in SKIP_DIRS]
+            for name in names:
+                if name.endswith(suffixes):
+                    count += 1
+                    if count >= stop:
+                        return count
+    return count
+
+
+def _available_mb():
+    """The memory the device can give, from /proc/meminfo, or None where that cannot be read."""
+    try:
+        with open("/proc/meminfo", encoding="ascii") as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _linter_env(linter):
+    env = dict(LINT_ENV)
+    if linter.get("project") and "NODE_OPTIONS" not in os.environ:
+        free = _available_mb()
+        if free is not None and free < LINT_MEMORY_CAP_BELOW_MB:
+            env["NODE_OPTIONS"] = f"--max-old-space-size={max(512, min(4096, free // 2))}"
+    return env
+
+
+def _lint(files, base, wanted, deadline, trusted=False, named=frozenset()):
     """Runs each installed linter once per project on [files]; returns (problems, notes, ran).
 
     Without [trusted] (files_check, read-only) it runs only programs on PATH and skips the linters that load
-    the project's own code; files_lint passes [trusted].
+    the project's own code; files_lint passes [trusted]. The linters named in [named] were asked for by name,
+    so one that checks the whole project runs however large the project is.
     """
     problems, notes, ran, missing = [], [], {}, {}
     untrusted_skipped = []
@@ -2404,6 +2466,16 @@ def _lint(files, base, wanted, deadline, trusted=False):
         missing.pop(linter["kind"], None)
         for (exe, cwd), paths in sorted(groups.items(), key=lambda item: str(item[0][1])):
             batches = [paths] if linter.get("project") else [paths[i:i + LINT_BATCH] for i in range(0, len(paths), LINT_BATCH)]
+            if linter.get("project") and linter["name"] not in named:
+                limit = _project_linter_files()
+                if _source_file_count(cwd, linter["suffixes"], limit + 1) > limit:
+                    where = _show(cwd)
+                    notes.append(
+                        f"{linter['name']} skipped: it checks the whole project in {'this folder' if where == '.' else where}, "
+                        f"which has more than {limit} {linter['kind']} file(s), whatever is changed here. "
+                        f"Pass linters: ['{linter['name']}'] to run it"
+                    )
+                    continue
             for batch in batches:
                 remaining = deadline - time.monotonic()
                 if remaining < LINT_MIN_SLICE_S:
@@ -2414,7 +2486,7 @@ def _lint(files, base, wanted, deadline, trusted=False):
                     linter["command"](exe, rel, cwd, trusted) if linter["name"] == "flake8" else linter["command"](exe, rel, cwd)
                 )
                 try:
-                    result = _run(command, cwd=cwd, timeout=int(min(LINT_TIMEOUT_S, remaining)), env=LINT_ENV)
+                    result = _run(command, cwd=cwd, timeout=int(min(LINT_TIMEOUT_S, remaining)), env=_linter_env(linter))
                     if result is None:
                         continue
                     found = linter["parse"](*result, cwd)
@@ -2515,7 +2587,9 @@ def tool_check(args, trusted=False):
     notes = []
     if wanted and lintable:
         base = _git_root(root) or (root if root.is_dir() else root.parent)
-        found, notes, ran = _lint(lintable, base.resolve(), wanted, started + LINT_BUDGET_S, trusted)
+        found, notes, ran = _lint(
+            lintable, base.resolve(), wanted, started + LINT_BUDGET_S, trusted, named=set(_globs(args.get("linters")))
+        )
         if ran:
             head += "; linted with " + ", ".join(f"{name} ({count})" for name, count in ran.items())
         found.sort(key=lambda item: (item[0], item[1], item[2]))
@@ -2810,8 +2884,9 @@ TOOLS = [
             "Check files for syntax errors (Python, JSON, TOML, XML, shell, JavaScript) and leftover merge-conflict "
             "markers without running a build, then run the linters and type checkers installed on PATH: ruff (or "
             "flake8), shellcheck, ktlint, and where the project configures them tsc and pyright. Runs nothing from the "
-            "project itself; files_lint also runs eslint, mypy and the project's own copies. Use after editing, with "
-            "changed: true for just the files changed in git."
+            "project itself; files_lint also runs eslint, mypy and the project's own copies. tsc checks the whole "
+            "project, so on one with more than 3000 TypeScript files it is skipped unless linters names it. Use after "
+            "editing, with changed: true for just the files changed in git."
         ),
         "inputSchema": CHECK_SCHEMA,
         "annotations": {"title": "Check files", **READ_ONLY},
