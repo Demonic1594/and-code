@@ -87,13 +87,25 @@ internal class ChatStreamCache(
     /** Whether [messageId] is the user's own prompt, whose parts the server echoes back. */
     fun isUserMessage(messageId: String): Boolean = messageRoles[messageId] == "user"
 
-    /** Streams a part into its reply, keeping text that deltas brought before it. */
+    /**
+     * Streams a part into its reply, keeping text that deltas brought before it. A [settled] part
+     * (Codex: a background command finishing after its turn) updates the stored reply in place.
+     */
     fun showPart(
         messageId: String,
         partId: String,
         chatPart: ChatPart,
+        settled: Boolean = false,
     ) {
-        if (messageId !in streamedParts && updateSettledSubagentCard(messageId, partId, chatPart)) return
+        if (settled) {
+            updateSettledPart(messageId, partId, chatPart)
+            return
+        }
+        if (messageId !in streamedParts && (chatPart as? ChatPart.Tool)?.subagent != null &&
+            updateSettledPart(messageId, partId, chatPart)
+        ) {
+            return
+        }
         val messageParts = streamedParts.getOrPut(messageId) { linkedMapOf() }
         val mergedPart = mergeStreamedPart(messageParts[partId], chatPart)
         messageParts[partId] = mergedPart
@@ -158,7 +170,7 @@ internal class ChatStreamCache(
     }
 
     /**
-     * Applies an update to a subagent card of a message whose turn is already over, in place.
+     * Updates a tool or subagent card in place after its turn ends.
      *
      * A subagent can outlive the turn that launched it (Antigravity children keep running after the
      * parent's process exits), so its card keeps changing after the idle cleared this cache. Taking
@@ -166,12 +178,11 @@ internal class ChatStreamCache(
      * every other part would be replaced by the lone card, and the chat would show the turn as
      * running again. Returns false when this is not such an update.
      */
-    private fun updateSettledSubagentCard(
+    private fun updateSettledPart(
         messageId: String,
         partId: String,
         chatPart: ChatPart,
     ): Boolean {
-        if ((chatPart as? ChatPart.Tool)?.subagent == null) return false
         var applied = false
         uiState.update { state ->
             val index = state.messages.indexOfFirst { it.id == messageId }

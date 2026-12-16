@@ -3,8 +3,12 @@ package com.yugahashimoto.andcode.feature.chat
 import com.yugahashimoto.andcode.core.pricing.PriceCatalog
 import com.yugahashimoto.andcode.core.util.safeMessage
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
+import com.yugahashimoto.andcode.runtime.local.CodexTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -64,9 +68,37 @@ internal class ContextUsage(
             }.onSuccess { reading ->
                 if (uiState.value.chatGeneration != generation) return@onSuccess
                 uiState.update {
-                    it.copy(contextTokensUsed = reading.used, contextWindow = reading.window, sessionUsage = reading.usage)
+                    it.copy(
+                        contextTokensUsed = reading.used,
+                        contextWindow = reading.window,
+                        // Codex's totals come from its own ledger ([trackCodexUsage]), not the messages.
+                        sessionUsage = if (currentBackend is CodexTarget) it.sessionUsage else reading.usage,
+                    )
                 }
             }
+        }
+    }
+
+    /**
+     * Codex records every turn's token totals in a ledger that changes apart from the context
+     * window, also after the chat goes idle, so the usage row follows that ledger for the open chat.
+     * Keyed by the chat generation too: switching away and back (A, B, A) may be conflated into no
+     * change of session id, and opening B cleared the usage, so A must be read again.
+     */
+    fun trackCodexUsage(target: CodexTarget) {
+        scope.launch {
+            uiState
+                .map { it.sessionId to it.chatGeneration }
+                .distinctUntilChanged()
+                .collectLatest { (id, generation) ->
+                    if (id == null) return@collectLatest
+                    target.observeUsage(id).collect { rows ->
+                        val usage = summarizeTokenUsage(rows.map { it.tokens })
+                        uiState.update {
+                            if (it.sessionId == id && it.chatGeneration == generation) it.copy(sessionUsage = usage) else it
+                        }
+                    }
+                }
         }
     }
 

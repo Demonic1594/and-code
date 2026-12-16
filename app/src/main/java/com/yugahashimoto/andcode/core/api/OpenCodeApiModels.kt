@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.core.api
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -104,6 +105,13 @@ data class OpenCodeMessageInfo(
     val cost: Double? = null,
     /** Provider/session failure recorded on the message, e.g. `ApiError` with `statusCode` 429. */
     val error: OpenCodeMessageError? = null,
+    /**
+     * True only on a reply the runtime is still writing, which the local ACP runtime shows mid-turn
+     * so reconnects and the stall check can see it. A missing completion stamp cannot say this on
+     * its own (Claude Code and Codex never write one), so the runtime says it outright. Never read
+     * from or written to JSON: a stored or server message is always a finished one.
+     */
+    @Transient val inFlight: Boolean = false,
 ) {
     /** The message's model, from the nested object when present, else the top-level fields. */
     val effectiveModel: OpenCodeModelReference?
@@ -160,6 +168,8 @@ data class OpenCodePart(
     val tool: String? = null,
     val callID: String? = null,
     val state: Map<String, JsonElement>? = null,
+    // Live reply suggestions have no pending RPC. Never revive them from a disk cache.
+    @kotlinx.serialization.Transient val asyncQuestions: List<QuestionPrompt> = emptyList(),
 )
 
 @Serializable
@@ -240,6 +250,13 @@ data class ProviderCatalog(
     val default: Map<String, String> = emptyMap(),
     val connected: List<String> = emptyList(),
 )
+
+/**
+ * True when at least one provider the server considers connected offers a model, i.e. the chat
+ * picker has something for the user to choose.
+ */
+fun ProviderCatalog.hasConnectedModels(): Boolean =
+    connected.any { providerId -> all.any { provider -> provider.id == providerId && provider.models.isNotEmpty() } }
 
 @Serializable
 data class OpenCodeAgent(
@@ -524,7 +541,7 @@ sealed interface OpenCodeEvent {
 
     data class MessageUpdated(val info: OpenCodeMessageInfo) : OpenCodeEvent
 
-    data class MessagePartUpdated(val part: OpenCodePart) : OpenCodeEvent
+    data class MessagePartUpdated(val part: OpenCodePart, val settled: Boolean = false) : OpenCodeEvent
 
     data class MessagePartDelta(
         val sessionId: String,
@@ -563,8 +580,15 @@ sealed interface OpenCodeEvent {
     /** A new session appeared. Its [OpenCodeSession.parentId] names the session that spawned it. */
     data class SessionCreated(val session: OpenCodeSession) : OpenCodeEvent
 
-    /** A session's metadata changed; carries the same payload as [SessionCreated]. */
-    data class SessionUpdated(val session: OpenCodeSession) : OpenCodeEvent
+    /**
+     * A session's metadata changed; carries the same payload as [SessionCreated]. [carriesParent] is
+     * false when the event names only some fields (a V2 rename, an ACP title update): a null
+     * [OpenCodeSession.parentId] then means "not sent", not "top-level session".
+     */
+    data class SessionUpdated(
+        val session: OpenCodeSession,
+        val carriesParent: Boolean = true,
+    ) : OpenCodeEvent
 
     /**
      * Replacement for the deprecated `session.idle`: status is `idle`, `busy` or `retry`. A `retry`

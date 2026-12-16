@@ -475,6 +475,26 @@ class ChatViewModelTest {
         }
 
     @Test
+    fun `an async question answer goes to its own chat and leaves the composer alone`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities())
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+            val photo = PromptAttachment("draft.png", "image/png", "data:image/png;base64,YQ==")
+            viewModel.addAttachment(photo)
+
+            assertFalse(viewModel.sendAsyncReply("other", "stale"))
+            assertTrue(viewModel.sendAsyncReply("s1", "Table"))
+            advanceUntilIdle()
+
+            assertEquals("s1" to "Table", backend.sentPrompts.single().let { it.first to it.second.text })
+            assertTrue(backend.sentPrompts.single().second.attachments.isEmpty())
+            assertEquals(listOf(photo), viewModel.uiState.value.attachments)
+        }
+
+    @Test
     fun `sending attachments without text creates a prompt`() =
         runTest(dispatcher) {
             val backend = FakeBackend()

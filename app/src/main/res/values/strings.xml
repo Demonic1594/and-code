@@ -181,6 +181,8 @@
     <string name="provider_confirmation_code">Confirmation code</string>
     <string name="provider_auth_in_progress">Connecting…</string>
     <string name="provider_auth_failed">Provider authentication failed. Try again.</string>
+    <string name="provider_api_key_save_timeout">Saving the API key timed out. The runtime did not answer in time; check that it is running, then try again.</string>
+    <string name="provider_api_key_runtime_unavailable">No runtime is connected, so the key cannot be saved. Connect a runtime and try again.</string>
     <string name="provider_add_custom">Add custom provider</string>
     <string name="provider_add_custom_title">Add custom provider</string>
     <string name="provider_custom_help">Add any OpenAI-compatible API that is not in OpenCode\'s provider list. You will be asked for its API key next.</string>
@@ -488,6 +490,8 @@
     <string name="cd_run_settings">Open run settings</string>
     <string name="run_settings_auto_accept_caption">Approve permission prompts without asking</string>
     <string name="run_settings_model_default">Model default</string>
+    <string name="run_settings_default_effort">Model default (%1$s)</string>
+    <string name="run_settings_default_effort_short">%1$s (default)</string>
     <string name="run_settings_section_agent">Agent</string>
     <string name="run_settings_section_thinking">Thinking level</string>
     <string name="notification_live_working">Working…</string>
@@ -958,6 +962,9 @@
     <string name="side_question_needs_chat">Send a message first: a side question asks about the chat so far, and this chat has not started.</string>
     <string name="side_question_failed">No answer: %1$s</string>
     <string name="side_question_failed_unknown">%1$s gave no answer.</string>
+    <string name="slash_help_title">Commands</string>
+    <string name="slash_help_backend_note">Commands from the connected agent also appear when you type /.</string>
+    <string name="slash_help_close">Close</string>
 
     <!-- Chat home -->
     <string name="side_panel_files_title">Files</string>
@@ -1943,6 +1950,7 @@
     <string name="file_edit_error_write_failed">Could not save the file.</string>
     <string name="file_edit_error_generic">Could not edit the file.</string>
     <string name="usage_title">Usage</string>
+    <string name="usage_codex_note">Codex includes only tokens recorded on this device. Costs exclude Codex.</string>
     <string name="usage_kind_input">Input</string>
     <string name="usage_kind_output">Output</string>
     <string name="usage_kind_reasoning">Reasoning</string>
@@ -1986,8 +1994,8 @@
         <item quantity="other">%d chats could not be read, so their usage is missing.</item>
     </plurals>
     <plurals name="usage_untracked">
-        <item quantity="one">%d Codex or Antigravity chat is not counted: those agents do not report token usage yet.</item>
-        <item quantity="other">%d Codex or Antigravity chats are not counted: those agents do not report token usage yet.</item>
+        <item quantity="one">Chats without recorded token usage: %d</item>
+        <item quantity="other">Chats without recorded token usage: %d</item>
     </plurals>
     <string name="editor_more">More options</string>
     <string name="cd_previous_match">Previous match</string>
@@ -2473,4 +2481,6 @@
     <string name="native_access_add_allow">Allow</string>
     <string name="native_access_add_deny">Deny</string>
     <string name="native_access_remove">Remove the rule for %1$s</string>
+    <string name="add_to_chat">Add to chat</string>
+    <string name="remove_chat_quote">Remove quote</string>
 </resources>

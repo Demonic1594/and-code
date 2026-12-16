@@ -28,6 +28,7 @@ import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
+import com.yugahashimoto.andcode.runtime.local.CodexTarget
 import com.yugahashimoto.andcode.runtime.local.VideoAttachmentHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -415,10 +416,14 @@ class ChatViewModel(
             unrecordedPromptIds = undelivered::pendingIds,
         )
 
+    /** Subagent sessions and their parents, for [handleEvent]'s stall clock. */
+    private val lineage = SessionLineage()
+
     /** This view model's key in the floating todo overlay's registry. */
     private val floatingTodoKey: String = UUID.randomUUID().toString()
 
     init {
+        (backend as? CodexTarget)?.let(contextUsage::trackCodexUsage)
         if (publishFloatingTodoOverlay) {
             // The overlay lives outside this chat screen, so the chats dismissal and the overlay's
             // share one via this flow: a dismissal from either surface lands in
@@ -1294,6 +1299,22 @@ class ChatViewModel(
      */
     fun sendReview(text: String) = send(text, fromComposer = false)
 
+    /**
+     * Sends the answers from an [AsyncQuestionCard]: an ordinary prompt to [sessionId] that, like a
+     * review, leaves the composer alone and waits for a running turn instead of interrupting it.
+     * False when the card's chat is not the open, writable, connected one.
+     */
+    fun sendAsyncReply(
+        sessionId: String,
+        text: String,
+    ): Boolean {
+        val state = _uiState.value
+        if (state.sessionId != sessionId || state.isReadOnly) return false
+        if (!state.isConnected || text.isBlank()) return false
+        send(text, fromComposer = false)
+        return true
+    }
+
     private fun send(
         text: String,
         fromComposer: Boolean,
@@ -1838,10 +1859,16 @@ class ChatViewModel(
      */
     fun checkForStall() = runWatch.checkForStall()
 
+    /** Whether [sessionId] is the open chat, or a subagent it started: progress there is the chat's progress. */
+    private fun isOpenChatOrItsSubagent(
+        sessionId: String?,
+        activeSession: String,
+    ): Boolean = sessionId != null && (sessionId == activeSession || lineage.isDescendantOf(sessionId, activeSession))
+
     private fun handleEvent(event: OpenCodeEvent) {
         runWatch.noteStreamEvent()
         val activeSession = _uiState.value.sessionId
-        if (activeSession != null && event.sessionIdOrNull() == activeSession && event.provesRunProgress()) {
+        if (activeSession != null && event.provesRunProgress() && isOpenChatOrItsSubagent(event.sessionIdOrNull(), activeSession)) {
             runWatch.recordProgress()
         }
         when (event) {
@@ -1868,8 +1895,9 @@ class ChatViewModel(
                 if (streamCache.isUserMessage(messageId)) return
                 val partId = part.id ?: messageId
                 val chatPart = part.toChatPart(messageId) ?: return
+                (chatPart as? ChatPart.Tool)?.subagent?.targetThreadId?.let { lineage.remember(it, activeSession) }
                 if (subagentView.showInlinePart(partId, chatPart)) return
-                streamCache.showPart(messageId, partId, chatPart)
+                streamCache.showPart(messageId, partId, chatPart, event.settled)
             }
             is OpenCodeEvent.MessagePartDelta -> {
                 if (subagentView.isInline) return
@@ -1954,8 +1982,9 @@ class ChatViewModel(
                     transientRecovery.scheduleTransientRecovery()
                 }
             }
-            is OpenCodeEvent.SessionCreated -> Unit
+            is OpenCodeEvent.SessionCreated -> lineage.remember(event.session.id, event.session.parentId)
             is OpenCodeEvent.SessionUpdated -> {
+                lineage.remember(event.session.id, event.session.parentId)
                 // A rewind made permanent, or made or undone elsewhere (another device, the TUI).
                 rewind.onSessionUpdated(event.session)
                 // A title the runtime settles on after the first prompt reaches the header and the drawer.

@@ -187,6 +187,8 @@
     <string name="provider_confirmation_code">确认码</string>
     <string name="provider_auth_in_progress">正在连接…</string>
     <string name="provider_auth_failed">提供商身份验证失败。请重试。</string>
+    <string name="provider_api_key_save_timeout">保存 API 密钥超时。运行时未及时响应；请检查其是否正在运行，然后重试。</string>
+    <string name="provider_api_key_runtime_unavailable">没有已连接的运行时，因此无法保存密钥。请连接运行时后重试。</string>
     <string name="provider_add_custom">添加自定义提供商</string>
     <string name="provider_add_custom_title">添加自定义提供商</string>
     <string name="provider_custom_help">添加任何不在 OpenCode 提供商列表中的 OpenAI 兼容 API。接下来会要求你输入其 API 密钥。</string>
@@ -487,6 +489,8 @@
     <string name="cd_run_settings">打开运行设置</string>
     <string name="run_settings_auto_accept_caption">无需询问即批准权限请求</string>
     <string name="run_settings_model_default">模型默认值</string>
+    <string name="run_settings_default_effort">模型默认（%1$s）</string>
+    <string name="run_settings_default_effort_short">%1$s（默认）</string>
     <string name="run_settings_section_agent">智能体</string>
     <string name="run_settings_section_thinking">思考级别</string>
     <string name="notification_live_working">工作中…</string>
@@ -937,6 +941,9 @@
     <string name="side_question_needs_chat">请先发送一条消息：顺便一问是针对目前的聊天内容提问的，而这个聊天还没有开始。</string>
     <string name="side_question_failed">无法回答：%1$s</string>
     <string name="side_question_failed_unknown">%1$s 没有给出回答。</string>
+    <string name="slash_help_title">命令</string>
+    <string name="slash_help_backend_note">输入 / 时也会显示已连接代理的命令。</string>
+    <string name="slash_help_close">关闭</string>
 
     <!-- Chat home -->
     <string name="side_panel_files_title">文件</string>
@@ -1848,6 +1855,7 @@
     <string name="file_edit_error_write_failed">无法保存文件。</string>
     <string name="file_edit_error_generic">无法编辑文件。</string>
     <string name="usage_title">用量</string>
+    <string name="usage_codex_note">Codex 用量仅包含本机记录的 Token。费用统计不含 Codex。</string>
     <string name="usage_kind_input">输入</string>
     <string name="usage_kind_output">输出</string>
     <string name="usage_kind_reasoning">推理</string>
@@ -1888,7 +1896,7 @@
         <item quantity="other">有 %d 个聊天无法读取，其用量未计入。</item>
     </plurals>
     <plurals name="usage_untracked">
-        <item quantity="other">未计入 %d 个 Codex 或 Antigravity 聊天：这些智能体尚不报告令牌用量。</item>
+        <item quantity="other">有 %d 个聊天未记录 Token 用量。</item>
     </plurals>
     <string name="editor_more">更多选项</string>
     <string name="cd_previous_match">上一个匹配</string>
@@ -2381,4 +2389,6 @@
     <string name="native_access_add_allow">允许</string>
     <string name="native_access_add_deny">拒绝</string>
     <string name="native_access_remove">删除关于 %1$s 的规则</string>
+    <string name="add_to_chat">添加到对话</string>
+    <string name="remove_chat_quote">移除引用</string>
 </resources>

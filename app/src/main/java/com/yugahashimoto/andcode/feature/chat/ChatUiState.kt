@@ -9,6 +9,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeSessionTokens
 import com.yugahashimoto.andcode.core.api.OpenCodeSkill
 import com.yugahashimoto.andcode.core.api.PermissionRequest
 import com.yugahashimoto.andcode.core.api.PromptAttachment
+import com.yugahashimoto.andcode.core.api.QuestionPrompt
 import com.yugahashimoto.andcode.core.api.RunActivity
 import com.yugahashimoto.andcode.core.api.RunRetry
 import com.yugahashimoto.andcode.core.diagnostics.StallDiagnosis
@@ -28,7 +29,11 @@ data class TodoItem(
 sealed interface ChatPart {
     val id: String
 
-    data class Text(override val id: String, val text: String) : ChatPart
+    data class Text(
+        override val id: String,
+        val text: String,
+        val asyncQuestions: List<QuestionPrompt> = emptyList(),
+    ) : ChatPart
 
     data class Reasoning(override val id: String, val text: String) : ChatPart
 

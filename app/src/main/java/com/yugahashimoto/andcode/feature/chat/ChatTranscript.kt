@@ -302,7 +302,7 @@ internal fun OpenCodePart.toChatPart(messageId: String): ChatPart? {
     val partId = id ?: return null
     val stateMap = state.orEmpty()
     return when (type) {
-        "text" -> ChatPart.Text(partId, text.orEmpty())
+        "text" -> ChatPart.Text(partId, text.orEmpty(), asyncQuestions)
         "reasoning" -> ChatPart.Reasoning(partId, extractReasoningText(text, stateMap))
         "file", "image" -> {
             val partUrl = url.orEmpty()

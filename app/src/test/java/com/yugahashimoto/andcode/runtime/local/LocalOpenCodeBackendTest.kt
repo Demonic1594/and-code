@@ -15,7 +15,9 @@ import com.yugahashimoto.andcode.core.api.OpenCodeTodo
 import com.yugahashimoto.andcode.core.api.OpenCodeV2ApiClient
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.PromptRequest
+import com.yugahashimoto.andcode.core.diagnostics.inspectRun
 import com.yugahashimoto.andcode.data.connection.ConnectionProfile
+import com.yugahashimoto.andcode.data.repository.transportResumePlan
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -1747,17 +1749,17 @@ class LocalOpenCodeBackendTest {
                 assertTrue(messagesBefore.isNotEmpty())
                 val msgIdToDelete = messagesBefore.first().info.id
 
-                server.enqueue(
-                    MockResponse().setBody(
-                        """[{"info":{"id":"$msgIdToDelete","sessionID":"ses_1","role":"user",""" +
-                            """"time":{"created":1}},"parts":[{"type":"text","text":"hi"}]}]""",
-                    ),
-                )
+                val remoteList =
+                    """[{"info":{"id":"$msgIdToDelete","sessionID":"ses_1","role":"user",""" +
+                        """"time":{"created":1}},"parts":[{"type":"text","text":"hi"}]}]"""
+                // One list to resolve the boundary, one for the truncation itself.
+                server.enqueue(MockResponse().setBody(remoteList))
+                server.enqueue(MockResponse().setBody(remoteList))
                 server.enqueue(MockResponse().setBody("true"))
 
                 assertTrue(backend.deleteMessage("ses_1", msgIdToDelete))
-                val listReq = server.takeRequest()
-                assertEquals("GET", listReq.method)
+                assertEquals("GET", server.takeRequest().method)
+                assertEquals("GET", server.takeRequest().method)
                 val deleteReq = server.takeRequest()
                 assertEquals("DELETE", deleteReq.method)
                 assertEquals("/session/ses_1/message/$msgIdToDelete", deleteReq.path)
@@ -1969,6 +1971,11 @@ class LocalOpenCodeBackendTest {
             }
         }
 
+    /** One health check against a spawned 1.x server, which the bridge asks at `global/health`. */
+    private fun enqueueLegacyHealth(server: MockWebServer) {
+        server.enqueue(MockResponse().setBody("""{"healthy":true,"version":"1.0.0"}"""))
+    }
+
     private fun mockBridge(
         server: MockWebServer,
         openCodeTwo: Boolean = false,
@@ -2061,7 +2068,9 @@ class LocalOpenCodeBackendTest {
                 )
 
                 val assistantMsgId = backend.listMessages("ses_todowrite").last { it.info.role == "assistant" }.info.id
-                server.enqueue(MockResponse().setBody("[${remoteMessageJson(assistantMsgId, "ses_todowrite", "assistant")}]"))
+                val remoteList = "[${remoteMessageJson(assistantMsgId, "ses_todowrite", "assistant")}]"
+                server.enqueue(MockResponse().setBody(remoteList))
+                server.enqueue(MockResponse().setBody(remoteList))
                 server.enqueue(MockResponse().setBody("true"))
                 assertTrue(backend.deleteMessage("ses_todowrite", assistantMsgId))
                 assertTrue(backend.sessionTodo("ses_todowrite").isEmpty())
@@ -2090,8 +2099,8 @@ class LocalOpenCodeBackendTest {
                 )
             try {
                 // Spawn #1: awaitHealth + beginAuthSession block
-                server.enqueue(MockResponse().setBody("""{"healthy":true,"version":"1.0.0"}"""))
-                server.enqueue(MockResponse().setBody("""{"healthy":true,"version":"1.0.0"}"""))
+                enqueueLegacyHealth(server)
+                enqueueLegacyHealth(server)
                 assertTrue(bridge.beginAuthSession { it.health().healthy })
                 assertEquals(1, spawnedProcesses.size)
                 assertTrue(spawnedProcesses[0].isAlive)
@@ -2105,8 +2114,8 @@ class LocalOpenCodeBackendTest {
                 assertFalse(spawnedProcesses[0].isAlive)
 
                 // Subsequent finishAuthSession spawns a fresh server since #1 expired.
-                server.enqueue(MockResponse().setBody("""{"healthy":true,"version":"1.0.0"}"""))
-                server.enqueue(MockResponse().setBody("""{"healthy":true,"version":"1.0.0"}"""))
+                enqueueLegacyHealth(server)
+                enqueueLegacyHealth(server)
                 assertTrue(bridge.finishAuthSession { it.health().healthy })
                 assertEquals(2, spawnedProcesses.size)
                 assertFalse(spawnedProcesses[1].isAlive)
@@ -2162,15 +2171,15 @@ class LocalOpenCodeBackendTest {
                     processStarter = { FakeBridgeProcess().also(spawnedProcesses::add) },
                 )
             try {
-                server.enqueue(MockResponse().setBody("""{"healthy":true,"version":"1.0.0"}"""))
-                server.enqueue(MockResponse().setBody("""{"healthy":true,"version":"1.0.0"}"""))
+                enqueueLegacyHealth(server)
+                enqueueLegacyHealth(server)
                 assertTrue(bridge.beginAuthSession { it.health().healthy })
                 assertEquals(1, spawnedProcesses.size)
                 assertTrue(spawnedProcesses[0].isAlive)
 
                 // withClient spawns its own independent server and does not disturb activeAuthServer.
-                server.enqueue(MockResponse().setBody("""{"healthy":true,"version":"1.0.0"}"""))
-                server.enqueue(MockResponse().setBody("""{"healthy":true,"version":"1.0.0"}"""))
+                enqueueLegacyHealth(server)
+                enqueueLegacyHealth(server)
                 assertTrue(bridge.withClient { it.health().healthy })
                 assertEquals(2, spawnedProcesses.size)
                 assertFalse(spawnedProcesses[1].isAlive)
@@ -2223,7 +2232,7 @@ class LocalOpenCodeBackendTest {
 
                 // Spin up ACP and an in-flight OAuth server, then stop() the runtime.
                 backend.createSession(title = "Recover", directory = "/workspace")
-                server.enqueue(MockResponse().setBody("""{"healthy":true,"version":"1.0.0"}"""))
+                enqueueLegacyHealth(server)
                 server.enqueue(MockResponse().setBody("""{"url":"https://claude.ai/oauth","method":"code","instructions":"code"}"""))
                 backend.authorizeProvider("anthropic", 0)
                 assertEquals(1, spawnedProcesses.size)
@@ -2233,7 +2242,7 @@ class LocalOpenCodeBackendTest {
                 assertFalse(spawnedProcesses[0].isAlive)
 
                 // After runtime.stop(), providerAuthMethods, deleteMessage, and forkSession still succeed.
-                server.enqueue(MockResponse().setBody("""{"healthy":true,"version":"1.0.0"}"""))
+                enqueueLegacyHealth(server)
                 server.enqueue(MockResponse().setBody("""{"anthropic":[{"type":"oauth","label":"OAuth"}]}"""))
                 val methods = backend.providerAuthMethods()
                 assertEquals(1, methods["anthropic"]?.size)
@@ -2241,17 +2250,16 @@ class LocalOpenCodeBackendTest {
                 // Trigger stopIfIdle() via updateConfig, then verify deleteMessage and forkSession still work.
                 backend.updateConfig(buildJsonObject { put("theme", "dark") })
 
-                server.enqueue(MockResponse().setBody("""{"healthy":true,"version":"1.0.0"}"""))
-                server.enqueue(
-                    MockResponse().setBody(
-                        """[{"info":{"id":"msg_real_1","sessionID":"ses_rec","role":"user",""" +
-                            """"time":{"created":1}},"parts":[{"type":"text","text":"hi"}]}]""",
-                    ),
-                )
+                enqueueLegacyHealth(server)
+                val recList =
+                    """[{"info":{"id":"msg_real_1","sessionID":"ses_rec","role":"user",""" +
+                        """"time":{"created":1}},"parts":[{"type":"text","text":"hi"}]}]"""
+                server.enqueue(MockResponse().setBody(recList))
+                server.enqueue(MockResponse().setBody(recList))
                 server.enqueue(MockResponse().setBody("true"))
                 assertTrue(backend.deleteMessage("ses_rec", "msg_real_1"))
 
-                server.enqueue(MockResponse().setBody("""{"healthy":true,"version":"1.0.0"}"""))
+                enqueueLegacyHealth(server)
                 server.enqueue(
                     MockResponse().setBody(
                         """[{"info":{"id":"msg_real_2","sessionID":"ses_rec","role":"assistant",""" +
@@ -2315,14 +2323,7 @@ class LocalOpenCodeBackendTest {
                     ]
                     """.trimIndent()
 
-                server.enqueue(MockResponse().setBody(remotePayload))
-                server.enqueue(MockResponse().setBody("true"))
-                assertTrue(backend.deleteMessage("ses_uuid", localUserId))
-                server.takeRequest() // GET messages
-                val deleteReq = server.takeRequest()
-                assertEquals("DELETE", deleteReq.method)
-                assertEquals("/session/ses_uuid/message/msg_srv_user_1", deleteReq.path)
-
+                // Fork first: the chat never forks at a reply whose prompt it already deleted.
                 server.enqueue(MockResponse().setBody(remotePayload))
                 server.enqueue(
                     MockResponse().setBody(
@@ -2335,6 +2336,19 @@ class LocalOpenCodeBackendTest {
                 val forkReq = server.takeRequest()
                 assertEquals("POST", forkReq.method)
                 assertTrue(forkReq.body.readUtf8().contains("msg_srv_asst_1"))
+
+                // Deleting the user message truncates its whole turn, newest first.
+                server.enqueue(MockResponse().setBody(remotePayload))
+                server.enqueue(MockResponse().setBody(remotePayload))
+                server.enqueue(MockResponse().setBody("true"))
+                server.enqueue(MockResponse().setBody("true"))
+                assertTrue(backend.deleteMessage("ses_uuid", localUserId))
+                server.takeRequest() // GET messages (boundary)
+                server.takeRequest() // GET messages (truncation)
+                assertEquals("/session/ses_uuid/message/msg_srv_asst_1", server.takeRequest().path)
+                val deleteReq = server.takeRequest()
+                assertEquals("DELETE", deleteReq.method)
+                assertEquals("/session/ses_uuid/message/msg_srv_user_1", deleteReq.path)
             } finally {
                 server.shutdown()
             }
@@ -2388,14 +2402,7 @@ class LocalOpenCodeBackendTest {
                     ]
                     """.trimIndent()
 
-                server.enqueue(MockResponse().setBody(remotePayload))
-                server.enqueue(MockResponse().setBody("true"))
-                assertTrue(backend.deleteMessage("ses_replay", "replay-ses_replay-2"))
-                server.takeRequest() // GET messages
-                val deleteReq = server.takeRequest()
-                assertEquals("DELETE", deleteReq.method)
-                assertEquals("/session/ses_replay/message/msg_real_2", deleteReq.path)
-
+                // Fork first: the chat never forks at a reply whose prompt it already deleted.
                 server.enqueue(MockResponse().setBody(remotePayload))
                 server.enqueue(
                     MockResponse().setBody(
@@ -2408,6 +2415,19 @@ class LocalOpenCodeBackendTest {
                 val forkReq = server.takeRequest()
                 assertEquals("POST", forkReq.method)
                 assertTrue(forkReq.body.readUtf8().contains("msg_real_3"))
+
+                // Two turns share the same prompt text; the turn order picks the second one.
+                server.enqueue(MockResponse().setBody(remotePayload))
+                server.enqueue(MockResponse().setBody(remotePayload))
+                server.enqueue(MockResponse().setBody("true"))
+                server.enqueue(MockResponse().setBody("true"))
+                assertTrue(backend.deleteMessage("ses_replay", "replay-ses_replay-2"))
+                server.takeRequest() // GET messages (boundary)
+                server.takeRequest() // GET messages (truncation)
+                assertEquals("/session/ses_replay/message/msg_real_3", server.takeRequest().path)
+                val deleteReq = server.takeRequest()
+                assertEquals("DELETE", deleteReq.method)
+                assertEquals("/session/ses_replay/message/msg_real_2", deleteReq.path)
             } finally {
                 server.shutdown()
             }
@@ -2525,6 +2545,139 @@ class LocalOpenCodeBackendTest {
 
         override fun isAlive(): Boolean = alive.get()
     }
+
+    @Test
+    fun `listMessages includes in-flight assistant text and running tool during an active turn`() =
+        runBlocking {
+            val promptStarted = CompletableDeferred<Unit>()
+            val emitUpdates = CompletableDeferred<Unit>()
+            val finishPrompt = CompletableDeferred<Unit>()
+            val backend =
+                createBackend { method, id, _, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/new" -> send(rpcResult(id, buildJsonObject { put("sessionId", "ses_live") }))
+                        "session/prompt" -> {
+                            promptStarted.complete(Unit)
+                            runBlocking { emitUpdates.await() }
+                            send(sessionUpdateText("ses_live", "agent_message_chunk", "Running checks..."))
+                            send(
+                                buildJsonObject {
+                                    put("jsonrpc", "2.0")
+                                    put("method", "session/update")
+                                    putJsonObject("params") {
+                                        put("sessionId", "ses_live")
+                                        putJsonObject("update") {
+                                            put("sessionUpdate", "tool_call")
+                                            put("toolCallId", "call_1")
+                                            put("title", "Run gradle test")
+                                            put("status", "in_progress")
+                                        }
+                                    }
+                                },
+                            )
+                            runBlocking { finishPrompt.await() }
+                            send(rpcResult(id, buildJsonObject { put("stopReason", "end_turn") }))
+                        }
+                    }
+                }
+
+            val session = backend.createSession("/workspace/app", "Live turn")
+            val toolPartSeen =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    backend.events().first { event ->
+                        event is OpenCodeEvent.MessagePartUpdated &&
+                            event.part.sessionId == session.id &&
+                            event.part.type == "tool"
+                    }
+                }
+            val idleSeen =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    backend.events().first { event ->
+                        event is OpenCodeEvent.SessionIdle && event.sessionId == session.id
+                    }
+                }
+
+            backend.sendMessage(session.id, PromptRequest(text = "Run tests"))
+            withTimeout(5_000) { promptStarted.await() }
+
+            val beforeUpdates = backend.listMessages(session.id)
+            assertEquals(listOf("user"), beforeUpdates.map { it.info.role })
+
+            emitUpdates.complete(Unit)
+            withTimeout(5_000) { toolPartSeen.await() }
+
+            val midTurn = backend.listMessages(session.id)
+            assertEquals(listOf("user", "assistant"), midTurn.map { it.info.role })
+            val liveAssistant = midTurn.last()
+            assertNull(liveAssistant.info.time.completed)
+            assertTrue("the runtime marks the reply it is still writing", liveAssistant.info.inFlight)
+            assertTrue(liveAssistant.parts.any { it.type == "text" && it.text == "Running checks..." })
+            val signals = inspectRun(midTurn)
+            assertEquals("Run gradle test", signals.runningTool)
+            assertFalse(signals.turnCompleted)
+
+            finishPrompt.complete(Unit)
+            withTimeout(5_000) { idleSeen.await() }
+
+            val afterTurn = backend.listMessages(session.id)
+            assertEquals(listOf("user", "assistant"), afterTurn.map { it.info.role })
+            assertTrue(afterTurn.last().info.time.completed != null)
+            assertFalse(afterTurn.last().info.inFlight)
+        }
+
+    @Test
+    fun `assistant message preserves provider, model, and agent for transport auto-resume`() =
+        runBlocking {
+            val backend =
+                createBackend { method, id, _, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/new" -> send(rpcResult(id, buildJsonObject { put("sessionId", "ses_meta") }))
+                        "session/set_config_option", "session/set_mode" ->
+                            send(rpcResult(id, buildJsonObject { putJsonArray("configOptions") {} }))
+                        "session/prompt" ->
+                            send(
+                                rpcError(
+                                    id,
+                                    code = -32603,
+                                    message = "ECONNRESET: The socket connection was closed unexpectedly",
+                                ),
+                            )
+                    }
+                }
+
+            val session = backend.createSession("/workspace/app", "Meta test")
+            val idleSeen =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    backend.events().first { event ->
+                        event is OpenCodeEvent.SessionIdle && event.sessionId == session.id
+                    }
+                }
+
+            backend.sendMessage(
+                session.id,
+                PromptRequest(
+                    text = "Check logs",
+                    providerId = "anthropic",
+                    modelId = "claude-sonnet-4-6",
+                    agent = "build",
+                ),
+            )
+            withTimeout(5_000) { idleSeen.await() }
+
+            val messages = backend.listMessages(session.id)
+            val assistant = messages.last()
+            assertEquals("assistant", assistant.info.role)
+            assertEquals("build", assistant.info.agent)
+            assertEquals("anthropic", assistant.info.effectiveModel?.providerId)
+            assertEquals("claude-sonnet-4-6", assistant.info.effectiveModel?.modelId)
+
+            val plan = requireNotNull(transportResumePlan(messages))
+            assertEquals("anthropic", plan.providerId)
+            assertEquals("claude-sonnet-4-6", plan.modelId)
+            assertEquals("build", plan.agent)
+        }
 
     /** Forwards every byte to [target] and reports each completed line, so tests can see what the client wrote. */
     private class LineRecordingOutputStream(
@@ -2803,6 +2956,8 @@ class LocalOpenCodeBackendTest {
         }
 
     private companion object {
+        /** The OpenCode the app bundles; the in-app updater can move a device to 2.x. */
+        const val BUNDLED_OPENCODE_VERSION = "1.19.6"
         const val REQUEST_TIMEOUT_SECONDS = 5L
         const val NO_DIFF_TIMEOUT_MILLIS = 200L
         const val ANTHROPIC = "anthropic"

@@ -515,10 +515,11 @@ internal fun InlineText(
     style: TextStyle,
     linkColor: Color,
     codeBackground: Color,
+    onImageClick: (ChatImageSource) -> Unit,
 ) {
     val annotated =
-        remember(inlines, linkColor, codeBackground) {
-            renderInline(inlines, codeBackground, linkColor)
+        remember(inlines, linkColor, codeBackground, onImageClick) {
+            renderInline(inlines, codeBackground, linkColor, onImageClick)
         }
     // A reply outside a code fence can be one enormous paragraph. Lay out a bounded slice of it,
     // keeping the spans.
@@ -552,6 +553,7 @@ internal fun RowScope.TableCellText(
     style: TextStyle,
     linkColor: Color,
     codeBackground: Color,
+    onImageClick: (ChatImageSource) -> Unit,
 ) {
     val textAlign =
         when (align) {
@@ -581,6 +583,7 @@ internal fun RowScope.TableCellText(
             style = style.copy(textAlign = textAlign),
             linkColor = linkColor,
             codeBackground = codeBackground,
+            onImageClick = onImageClick,
         )
     }
 }
@@ -664,6 +667,7 @@ internal fun MarkdownBlockView(
                     }.copy(fontWeight = FontWeight.SemiBold, color = contentColor),
                 linkColor = linkColor,
                 codeBackground = codeInlineBackground,
+                onImageClick = onImageClick,
             )
         // A paragraph with pictures is several pieces; one Column keeps them spaced as one block.
         is MarkdownBlock.Paragraph ->
@@ -678,6 +682,7 @@ internal fun MarkdownBlockView(
                             style = bodyStyle,
                             linkColor = linkColor,
                             codeBackground = codeInlineBackground,
+                            onImageClick = onImageClick,
                         )
                         currentInlines.clear()
                     }
@@ -705,7 +710,7 @@ internal fun MarkdownBlockView(
                 }
             }
         is MarkdownBlock.Blockquote -> MarkdownQuoteView(block, onImageClick)
-        is MarkdownBlock.Table -> MarkdownTableView(block, linkColor, codeInlineBackground)
+        is MarkdownBlock.Table -> MarkdownTableView(block, linkColor, codeInlineBackground, onImageClick)
         is MarkdownBlock.Footnote -> MarkdownFootnoteView(block, onImageClick, contentColor)
         is MarkdownBlock.HorizontalRule ->
             HorizontalDivider(
@@ -819,6 +824,14 @@ internal fun imageFileCandidates(
 ): List<File> {
     if (url.startsWith("data:") || url.startsWith("http://") || url.startsWith("https://")) {
         return emptyList()
+    }
+    if (url.startsWith("sandbox:")) {
+        val path = sandboxImagePath(url) ?: return emptyList()
+        return if (path.startsWith("/workspace/")) {
+            listOf(File(workspaceHostDir, path.removePrefix("/workspace/")))
+        } else {
+            rootfsDirs.map { File(it, path.removePrefix("/")) }
+        }
     }
     val raw = if (url.startsWith("file://")) url.removePrefix("file://") else url
     return buildList {
@@ -940,24 +953,29 @@ private fun ChatImageThumbnail(
 }
 
 /**
- * A [LinkAnnotation.Url] Compose's own text-link handling can dispatch without a competing
+ * A [LinkAnnotation] Compose's own text-link handling can dispatch without a competing
  * `pointerInput`, so it does not swallow gestures a long-press ancestor (e.g. the message bubble's
  * copy/edit action sheet) needs to see: a `pointerInput` tap handler on the text consumed the press,
  * and the sheet never opened from the message text.
  */
-private fun linkAnnotation(
+internal fun linkAnnotation(
     url: String,
     color: Color,
-): LinkAnnotation.Url =
-    LinkAnnotation.Url(
-        url,
-        TextLinkStyles(style = SpanStyle(color = color, textDecoration = TextDecoration.Underline)),
-    )
+    onImageClick: ((ChatImageSource) -> Unit)? = null,
+): LinkAnnotation {
+    val styles = TextLinkStyles(style = SpanStyle(color = color, textDecoration = TextDecoration.Underline))
+    if (onImageClick != null) {
+        val image = localImageLink(url)
+        if (image != null) return LinkAnnotation.Clickable(url, styles) { onImageClick(image) }
+    }
+    return LinkAnnotation.Url(url, styles)
+}
 
 private fun renderInline(
     inlines: List<MarkdownInline>,
     codeBackground: Color,
     linkColor: Color,
+    onImageClick: (ChatImageSource) -> Unit,
 ): AnnotatedString =
     buildAnnotatedString {
         // Emphasis is rendered by recursing into its parsed children, so a link nested inside bold
@@ -981,10 +999,10 @@ private fun renderInline(
                         addStringAnnotation("code", inline.text, start, length)
                     }
                     is MarkdownInline.Link -> {
-                        withLink(linkAnnotation(inline.url, linkColor)) { append(inline.text) }
+                        withLink(linkAnnotation(inline.url, linkColor, onImageClick)) { append(inline.text) }
                     }
                     is MarkdownInline.Image -> {
-                        withLink(linkAnnotation(inline.url, linkColor)) {
+                        withLink(linkAnnotation(inline.url, linkColor, onImageClick)) {
                             append(inline.text.ifBlank { "[Image]" })
                         }
                     }

@@ -45,11 +45,13 @@ class SessionAutoArchiver(
         // sent for - the latter avoids resubmitting the same id every time the list recomputes before
         // the runtime's own listSessions() catches up and drops it.
         val active = activeSessionIds()
-        // Pinned chats are the ones the user asked to keep at hand, so neither rule touches them,
-        // the way Cline protects starred tasks from bulk deletion.
-        val pinned = sessions.map { it.session.id }.filter { it in prefs.pinnedSessionIds && it !in active }.toSet()
+        val sessionIds = sessions.mapTo(mutableSetOf()) { it.session.id }
+        // Pinned ids that no longer exist in the catalog must not eat into the cap.
+        val protectedIds = active + prefs.pinnedSessionIds.filter { it in sessionIds }
         val candidates =
-            sessions.filterNot { it.session.id in active || it.session.id in pinned || it.session.id in alreadyArchived }
+            sessions.filterNot {
+                it.session.id in protectedIds || it.session.id in alreadyArchived
+            }
 
         val stale =
             if (prefs.autoArchiveStaleEnabled) {
@@ -61,10 +63,10 @@ class SessionAutoArchiver(
 
         val overflow =
             if (prefs.autoArchiveMaxSessionsEnabled) {
-                // A running session still occupies one of the allowed slots - it is just never the
-                // one archived to make room, so the cap is honored by keeping fewer of the
-                // archivable candidates rather than by ignoring active sessions altogether.
-                val toKeep = (prefs.autoArchiveMaxSessions - active.size - pinned.size).coerceAtLeast(0)
+                // Running and pinned sessions still occupy a slot - they are just never the one
+                // archived to make room, so the cap is honored by keeping fewer of the archivable
+                // candidates rather than by ignoring protected sessions altogether.
+                val toKeep = (prefs.autoArchiveMaxSessions - protectedIds.size).coerceAtLeast(0)
                 candidates.sortedByDescending { updatedAt(it, prefs) }.drop(toKeep)
             } else {
                 emptyList()

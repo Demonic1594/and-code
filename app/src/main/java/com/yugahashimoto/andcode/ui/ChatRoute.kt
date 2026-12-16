@@ -358,6 +358,7 @@ internal fun ChatRoute(
                 actions.onStopVoice()
                 chatViewModel.sendMessage(text)
             },
+            onSendAsyncReply = chatViewModel::sendAsyncReply,
             onSendReview = { review, sent ->
                 sendGate {
                     chatViewModel.sendReview(review)
