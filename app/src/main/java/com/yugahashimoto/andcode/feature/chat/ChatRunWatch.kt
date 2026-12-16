@@ -175,7 +175,9 @@ internal class ChatRunWatch(
         // A turn that ended while the stream was silent sent its idle into the void. Only trusted
         // once the stream has been quiet a while: between two steps of a live turn the newest
         // message is briefly complete too.
-        val answered = hasLatestPrompt && messages.lastOrNull()?.info?.role == "assistant"
+        // A reply the runtime marks in flight is still being written, whatever it looks like.
+        val newest = messages.lastOrNull()?.info
+        val answered = hasLatestPrompt && newest?.role == "assistant" && !newest.inFlight
         if (answered && inspectRun(messages).turnCompleted && now() - lastStreamEventAt >= CATCH_UP_QUIET_MS) {
             turnEnd.settleIdle(session)
         }

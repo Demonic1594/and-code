@@ -53,14 +53,16 @@ class AcpEventTranslatorTest {
                 AcpSessionUpdate.ToolCall("s1", "t1", "Read README.md", "in_progress", "read"),
             ).single() as OpenCodeEvent.MessagePartUpdated
         assertEquals("tool", started.part.type)
-        assertEquals("Read README.md", started.part.tool)
+        // Named by its kind, since this agent sends no tool name; the title is the card's title.
+        assertEquals("read", started.part.tool)
+        assertEquals("Read README.md", started.part.state?.get("title")?.jsonPrimitive?.content)
         assertEquals("running", started.part.state?.get("status")?.jsonPrimitive?.content)
 
         val finished =
             translator.translateUpdate(
                 AcpSessionUpdate.ToolCallUpdate("s1", "t1", status = "completed", title = null),
             ).single() as OpenCodeEvent.MessagePartUpdated
-        assertEquals("Read README.md", finished.part.tool)
+        assertEquals("read", finished.part.tool)
         assertEquals("completed", finished.part.state?.get("status")?.jsonPrimitive?.content)
 
         val orphan =

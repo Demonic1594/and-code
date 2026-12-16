@@ -282,10 +282,11 @@ class AcpStdioClient(
     }
 
     private fun handleNotification(frame: AcpInboundFrame.Notification) {
-        if (frame.method != AcpProtocolCodec.METHOD_SESSION_UPDATE) return
         val params = frame.params ?: return
-        val update = codec.parseSessionUpdate(params) ?: return
-        onSessionUpdate(update)
+        when (frame.method) {
+            AcpProtocolCodec.METHOD_SESSION_UPDATE -> codec.parseSessionUpdate(params)?.let(onSessionUpdate)
+            AcpProtocolCodec.METHOD_CHILD_UPDATE -> codec.parseChildUpdate(params).forEach(onSessionUpdate)
+        }
     }
 
     private fun handleServerRequest(

@@ -254,16 +254,28 @@ private fun insertRetainedAssistantMessages(
             !message.isUser && message.parts.isNotEmpty() &&
                 (message.id in retainIds || retainMissingAssistant) && message.id !in reloadedIds
         }
-        .forEach { message ->
-            // The bubble belongs where it streamed, ahead of everything that came after it,
-            // not pinned to the bottom of a timeline that has moved on.
-            val index = merged.indexOfFirst { it.timestamp > message.timestamp }
-            if (index >= 0) {
-                merged.add(index, message)
-            } else {
-                merged.add(message)
-            }
-        }
+        .forEach { message -> merged.add(retainedReplyIndex(merged, existing, message), message) }
+}
+
+/**
+ * Where a kept reply goes in [merged]: in the turn of the prompt it answered on screen, ahead of
+ * what in that turn came after it, and never before that prompt. Times alone could not place it:
+ * a replayed transcript makes its times up, and a reloaded prompt stamped later than the reply
+ * put the reply above it, under the previous turn, with the prompt looking gone. With no such
+ * prompt in [merged], the reply goes ahead of everything that came after it.
+ */
+private fun retainedReplyIndex(
+    merged: List<ChatMessage>,
+    existing: List<ChatMessage>,
+    reply: ChatMessage,
+): Int {
+    val byTime = merged.indexOfFirst { it.timestamp > reply.timestamp }.takeIf { it >= 0 } ?: merged.size
+    val position = existing.indexOf(reply)
+    val prompt = existing.subList(0, position.coerceAtLeast(0)).lastOrNull { it.isUser } ?: return byTime
+    val anchor = merged.indexOfLast { it.isUser && (it.id == prompt.id || it.text == prompt.text) }
+    if (anchor < 0) return byTime
+    val turnEnd = (anchor + 1 until merged.size).firstOrNull { merged[it].isUser } ?: merged.size
+    return (anchor + 1 until turnEnd).firstOrNull { merged[it].timestamp > reply.timestamp } ?: turnEnd
 }
 
 /**
