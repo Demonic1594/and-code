@@ -486,12 +486,62 @@ SHELL_NOISE = re.compile(
 )
 
 
+def _quotes(command, quote=None):
+    """
+    The spans of the quoted strings in a shell command, as (start, end) with end just past the closing
+    quote, and the quote still open at the end, if any (`quote` is the one open before it): single quotes take everything literally,
+    double quotes and bare text honour a backslash, and a # that starts a word outside quotes ends the line.
+    """
+    spans, index, start = [], 0, 0
+    while index < len(command):
+        char = command[index]
+        if quote == "'":
+            if char == "'":
+                spans.append((start, index + 1))
+                quote = None
+        elif quote == '"':
+            if char == "\\":
+                index += 1
+            elif char == '"':
+                spans.append((start, index + 1))
+                quote = None
+        elif char == "\\":
+            index += 1
+        elif char in "'\"":
+            start, quote = index, char
+        elif char == "#" and (index == 0 or command[index - 1] in " \t\n;|&("):
+            newline = command.find("\n", index)
+            if newline < 0:
+                break
+            index = newline
+        index += 1
+    return spans, quote
+
+
+def _elide_bodies(command):
+    """A command with every quoted string that runs over several lines (an inline script) shown as "…"."""
+    spans, _ = _quotes(command)
+    for start, end in reversed(spans):
+        if "\n" in command[start:end]:
+            command = command[: start + 1] + "…" + command[end - 1 :]
+    return command
+
+
 def _step_commands(block):
-    """The commands of one `run:` step: continued lines joined, heredoc bodies and shell plumbing left out."""
-    joined, heredoc = [], None
+    """
+    The commands of one `run:` step: continued lines joined, a quoted string kept with its command
+    even over several lines (an inline `node -e "..."` or `python -c '...'` script), heredoc bodies
+    and shell plumbing left out.
+    """
+    joined, heredoc, quote = [], None, None
     for line in block:
         if heredoc is not None:
             heredoc = None if line.strip().strip("'\"") == heredoc else heredoc
+            continue
+        if quote:
+            # Only the new line is read, from the quote left open, so a long script costs no more than its length.
+            joined[-1] += "\n" + line
+            quote = _quotes("\n" + line, quote)[1]
             continue
         opened = re.search(r"<<-?\s*['\"]?([A-Za-z_]+)['\"]?", line)
         if opened:
@@ -500,9 +550,13 @@ def _step_commands(block):
             joined[-1] = joined[-1][:-1].rstrip() + " " + line
         else:
             joined.append(line)
+        quote = _quotes(joined[-1])[1]
+    if quote:
+        # A quote that never closes (a stray apostrophe): its lines are read one by one, as before.
+        joined[-1:] = joined[-1].split("\n")
     found = []
     for command in joined:
-        command = " ".join(command.split())
+        command = " ".join(_elide_bodies(command).split())
         if not command or SHELL_NOISE.match(command) or "${{" in command:
             continue
         found.append(_g["_shorten"](command, 200))

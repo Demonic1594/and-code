@@ -95,6 +95,46 @@ class FilesProfileScriptTest {
     }
 
     @Test
+    fun `an inline script in a CI step stays one command, shown without its body`() {
+        write(
+            ".github/workflows/ci2.yml",
+            "on: [push]",
+            "jobs:",
+            "  check:",
+            "    steps:",
+            "      - name: Manifest",
+            "        run: |",
+            "          node -e \"",
+            "            const fs = require('node:fs');",
+            "            console.log(fs.existsSync(process.argv[1]))",
+            "          \" manifest.json",
+            "      - run: |",
+            "          python3 -c 'print(\"one\")",
+            "          print(\"two\")'",
+            "          pytest -q",
+            "      - run: |",
+            "          # Don't stop here",
+            "          ./gradlew check",
+            "      - run: |",
+            "          echo it's not closed",
+            "          make lint",
+        )
+
+        val profile = tool("files_repo_profile", "{}")
+
+        listOf(
+            "  node -e \"…\" manifest.json  [ci2.yml]\n",
+            "  python3 -c '…'  [ci2.yml]\n",
+            "  pytest -q  [ci2.yml]\n",
+            "  ./gradlew check  [ci2.yml]\n",
+            "  make lint  [ci2.yml]\n",
+        ).forEach { assertTrue(profile, profile.contains(it)) }
+        listOf("require(", "existsSync", "print(", "Don't").forEach {
+            assertFalse("a script's lines are not commands: $it", profile.contains(it))
+        }
+    }
+
+    @Test
     fun `the profile is kept until a manifest or the commit changes`() {
         tool("files_repo_profile", "{}")
 
