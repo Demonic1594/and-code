@@ -522,6 +522,12 @@ class AssistantActivityGroupTest {
     }
 
     @Test
+    fun `a tool card drops a title that only repeats its name`() {
+        assertEquals(null, toolCardSubtitle(ChatPart.Tool("t1", "edit", ToolStatus.RUNNING, title = "Edit ")))
+        assertEquals("src/A.kt", toolCardSubtitle(ChatPart.Tool("t1", "edit", ToolStatus.RUNNING, title = "src/A.kt")))
+    }
+
+    @Test
     fun `a running turn shows no changes card until it finishes`() {
         val running =
             listOf(

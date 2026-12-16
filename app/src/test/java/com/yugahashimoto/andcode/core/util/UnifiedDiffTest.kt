@@ -51,4 +51,16 @@ class UnifiedDiffTest {
         )
         assertNull(UnifiedDiff.of("f", before, before))
     }
+
+    @Test
+    fun `deleting everything and inserting at the start are numbered as diff -u numbers them`() {
+        assertEquals(
+            "--- a/f\n+++ b/f\n@@ -1,2 +0,0 @@\n-a\n-b\n",
+            UnifiedDiff.of("f", "a\nb\n", ""),
+        )
+        assertEquals(
+            "--- a/f\n+++ b/f\n@@ -1,1 +1,2 @@\n+new\n a\n",
+            UnifiedDiff.of("f", "a\n", "new\na\n"),
+        )
+    }
 }

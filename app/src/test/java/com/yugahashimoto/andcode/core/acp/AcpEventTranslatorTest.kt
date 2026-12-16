@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.core.acp
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
@@ -142,5 +143,35 @@ class AcpEventTranslatorTest {
         assertTrue(numeric != string)
         assertEquals(JsonPrimitive(1L), translator.takePermissionRequestId(numeric))
         assertEquals(JsonPrimitive("1"), translator.takePermissionRequestId(string))
+    }
+
+    @Test
+    fun `an edit's patch survives a later update with fresh metadata`() {
+        val translator = AcpEventTranslator(idGenerator = { "m1" })
+        val diffs = kotlinx.serialization.json.buildJsonArray { add(JsonPrimitive("patch")) }
+        translator.translateUpdate(
+            AcpSessionUpdate.ToolCall(sessionId = "s1", toolCallId = "t1", title = "edit", status = "in_progress", name = "edit"),
+        )
+        translator.translateUpdate(
+            AcpSessionUpdate.ToolCallUpdate(
+                sessionId = "s1",
+                toolCallId = "t1",
+                status = "completed",
+                metadata = kotlinx.serialization.json.JsonObject(mapOf(AcpProtocolCodec.KEY_CONTENT_DIFFS to diffs)),
+            ),
+        )
+        val later =
+            translator.translateUpdate(
+                AcpSessionUpdate.ToolCallUpdate(
+                    sessionId = "s1",
+                    toolCallId = "t1",
+                    status = "completed",
+                    metadata = kotlinx.serialization.json.JsonObject(mapOf("exit" to JsonPrimitive(0))),
+                ),
+            )
+        val part = later.filterIsInstance<OpenCodeEvent.MessagePartUpdated>().single().part
+        val metadata = part.state!!.getValue("metadata").jsonObject
+        assertEquals(diffs, metadata[AcpProtocolCodec.KEY_CONTENT_DIFFS])
+        assertEquals("0", metadata["exit"]?.jsonPrimitive?.content)
     }
 }

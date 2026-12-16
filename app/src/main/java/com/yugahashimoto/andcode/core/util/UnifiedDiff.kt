@@ -11,7 +11,7 @@ package com.yugahashimoto.andcode.core.util
  */
 object UnifiedDiff {
     private const val CONTEXT_LINES = 3
-    private const val MAX_ALIGNED_CELLS = 4_000_000L
+    private const val MAX_ALIGNED_CELLS = 1_000_000L
 
     private enum class Op { KEEP, ADD, REMOVE }
 

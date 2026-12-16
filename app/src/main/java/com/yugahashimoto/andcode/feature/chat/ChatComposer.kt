@@ -704,13 +704,14 @@ internal fun ChatComposer(
         ) {
             // The run settings on the left; how fast the reply streams and how full the window is
             // on the right, as "150 tok/s · 33k/1.0M ▬", so the two read as one gauge.
-            Box(modifier = Modifier.weight(1f, fill = false)) {
+            // The chip's box takes all the width the gauge leaves, so the chip is cut short only
+            // when the row is really full, and the gauge stays at the right edge.
+            Box(modifier = Modifier.weight(1f)) {
                 RunSettingsChip(
                     settings = runSettings,
                     onClick = openRunSettings,
                 )
             }
-            Spacer(Modifier.weight(1f))
             val showSpeed = isRunning && tokensPerSecond >= 0.05
             if (showSpeed) {
                 CompactTokenSpeed(tokensPerSecond)

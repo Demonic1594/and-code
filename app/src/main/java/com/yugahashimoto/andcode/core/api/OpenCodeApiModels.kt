@@ -66,9 +66,15 @@ data class OpenCodeSessionTokens(
     val output: Long = 0L,
     val reasoning: Long = 0L,
     val cache: OpenCodeCacheTokens? = null,
+    /**
+     * The tokens in the context window after this reply, when the runtime measured it itself
+     * (OpenCode 2.x's `usage_update` over ACP). The other counts there are summed over every step
+     * of the turn, so `input + cache.read` would read several windows full.
+     */
+    @SerialName("andcodeContextUsed") val reportedContext: Long? = null,
 ) {
     val contextUsed: Long
-        get() = input + (cache?.read ?: 0L)
+        get() = reportedContext ?: (input + (cache?.read ?: 0L))
 }
 
 @Serializable

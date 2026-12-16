@@ -270,7 +270,8 @@ internal fun groupTurn(
                     flush()
                     // Footer must trail the error card the way it trails a body text entry.
                     entries += TimelineEntry.Error("error:${part.id}", part)
-                    flushTurnChanges(interrupted = false)
+                    // A run that retries after the error is still going: its card waits for the end.
+                    if (!running) flushTurnChanges(interrupted = false)
                     reply.error()
                     flushTurnFooter()
                 }

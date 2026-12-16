@@ -158,6 +158,16 @@ class LocalOpenCodeAcpRuntime(
      */
     private val usageBySession = ConcurrentHashMap<String, AcpSessionUpdate.UsageUpdate>()
 
+    /**
+     * What each session's turn in flight cost, worked out as its `usage_update` arrived (it comes
+     * just before the prompt's answer). Taken by the reply that answer finishes; a turn that failed
+     * before OpenCode reported usage leaves none, so its reply has no cost rather than zero.
+     */
+    private val pendingTurnCost = ConcurrentHashMap<String, Double>()
+
+    /** Sessions whose turn in flight has had its `usage_update`, so its window reading is this turn's. */
+    private val usageThisTurn = ConcurrentHashMap.newKeySet<String>()
+
     @Volatile private var latestConfigOptions: List<AcpConfigOption> = emptyList()
 
     /** The model each session runs on, from the config options OpenCode last returned for it. */
@@ -184,6 +194,9 @@ class LocalOpenCodeAcpRuntime(
      * [HTTP_CATALOG_FRESH_MS], and [httpCatalogLock] lets callers asking at once share one start.
      */
     @Volatile private var lastHttpCatalog: Pair<Long, ProviderCatalog>? = null
+
+    /** Bumped by [forgetHttpCatalog], so a reading started before a key changed is not kept after it. */
+    private val httpCatalogGeneration = java.util.concurrent.atomic.AtomicLong()
     private val httpCatalogLock = Mutex()
 
     /**
@@ -783,6 +796,9 @@ class LocalOpenCodeAcpRuntime(
                             model = promptModel(sessionId, request),
                         )
                     liveAssistantMessages[sessionId] = liveMessage
+                    // A report left over from a turn that never got its answer is not this turn's.
+                    usageThisTurn.remove(sessionId)
+                    pendingTurnCost.remove(sessionId)
                     beginEvents.forEach { events.tryEmit(it) }
                     events.tryEmit(OpenCodeEvent.SessionStatusChanged(sessionId = sessionId, status = STATUS_BUSY))
 
@@ -856,14 +872,20 @@ class LocalOpenCodeAcpRuntime(
         try {
             val response = client.promptBlocks(sessionId = sessionId, blocks = blocks)
             val finishedAt = nowMillis()
-            val tokens = response.usage?.toSessionTokens()
+            val reportedNow = usageThisTurn.remove(sessionId)
+            val tokens =
+                response.usage?.toSessionTokens()?.let { counted ->
+                    // The window's fill as OpenCode measured it, kept so the meter reads it after a restart too.
+                    counted.copy(reportedContext = usageBySession[sessionId]?.used?.takeIf { reportedNow })
+                }
+            val cost = pendingTurnCost.remove(sessionId)
             val ownsTurn = activeTurns[sessionId]?.turnId == turnId
             if (liveAssistantMessages.remove(sessionId, liveMessage)) {
                 val finalized =
                     liveMessage.toOpenCodeMessage(
                         completedAt = finishedAt,
                         tokens = tokens,
-                        cost = turnCost(sessionId, liveMessage.messageId),
+                        cost = cost,
                     )
                 messageStore.upsert(sessionId, finalized)
                 messageStore.flush()
@@ -1155,11 +1177,14 @@ class LocalOpenCodeAcpRuntime(
                     emptyMap()
                 }
             val fromCli =
-                if (parsedCli.isNotEmpty()) {
-                    lastCliModels = parsedCli
-                    parsedCli
-                } else {
-                    lastCliModels
+                when {
+                    parsedCli.isNotEmpty() -> {
+                        lastCliModels = parsedCli
+                        parsedCli
+                    }
+                    // The catalog answered, so an older CLI listing would only bring back stale models.
+                    httpCatalog?.hasConnectedModels() == true -> emptyMap()
+                    else -> lastCliModels
                 }
 
             val allProviders = mergeModelSources(httpCatalog, fromCli, parseModelsFromConfigOptions(latestConfigOptions), customDefs)
@@ -1266,6 +1291,7 @@ class LocalOpenCodeAcpRuntime(
         return httpCatalogLock.withLock {
             // Another caller may have read it while this one waited.
             freshHttpCatalog()?.let { return@withLock it }
+            val generation = httpCatalogGeneration.get()
             val fresh =
                 try {
                     ephemeralHttp.withClient { api -> providerCatalogWhenReady(api) }
@@ -1276,6 +1302,8 @@ class LocalOpenCodeAcpRuntime(
                 }
             val last = lastHttpCatalog?.second
             when {
+                // The connected providers changed while it was read: it may be the old list.
+                generation != httpCatalogGeneration.get() -> fresh
                 fresh == null -> last
                 // A catalog with nothing connected may still be loading: a usable one is kept over it.
                 !fresh.hasConnectedModels() && last?.hasConnectedModels() == true -> last
@@ -1285,6 +1313,12 @@ class LocalOpenCodeAcpRuntime(
                 }
             }
         }
+    }
+
+    /** Keeps [catalog] as the 2.x catalog, unless it has nothing connected and the one kept does. */
+    private fun rememberHttpCatalog(catalog: ProviderCatalog) {
+        if (!catalog.hasConnectedModels() && lastHttpCatalog?.second?.hasConnectedModels() == true) return
+        lastHttpCatalog = nowMillis() to catalog
     }
 
     /**
@@ -1302,6 +1336,7 @@ class LocalOpenCodeAcpRuntime(
      * to show a provider just connected, and stop showing one just removed.
      */
     private fun forgetHttpCatalog() {
+        httpCatalogGeneration.incrementAndGet()
         lastHttpCatalog = null
     }
 
@@ -1334,7 +1369,7 @@ class LocalOpenCodeAcpRuntime(
             fetched?.second?.takeIf { it.isNotEmpty() }?.let { methods -> directoryAuthMethods = nowMillis() to methods }
             fetched?.first?.takeIf { it.all.isNotEmpty() }?.let { catalog -> lastProviderDirectory = trimDirectory(catalog) }
             // The same start answers the model picker's catalog, so [listProviders] below needs no second one.
-            fetched?.first?.takeIf { openCodeTwo && it.all.isNotEmpty() }?.let { catalog -> lastHttpCatalog = nowMillis() to catalog }
+            fetched?.first?.takeIf { openCodeTwo && it.all.isNotEmpty() }?.let(::rememberHttpCatalog)
             val local = runCatching { listProviders() }.getOrDefault(ProviderCatalog())
             val directory = lastProviderDirectory ?: return@withContext local
             mergeProviderDirectory(directory, local)
@@ -1539,21 +1574,27 @@ class LocalOpenCodeAcpRuntime(
         usageBySession[sessionId]?.let { ContextUsage(usedTokens = it.used, windowTokens = it.size) }
 
     /**
-     * What the turn that wrote [messageId] cost: the session's reported total less what its other
-     * replies already account for. OpenCode reports only the running total, which also covers the
-     * subagents the turn started. Null when it reported none.
+     * Records [update] and what the turn it settles cost: the session's total less the total the
+     * last report gave. With no earlier report in this process, less what the session's saved
+     * replies cost, if each of them says; otherwise the turn's cost is unknown. A background
+     * subagent's spend after a turn shows in the next turn's.
      */
-    private fun turnCost(
-        sessionId: String,
-        messageId: String,
-    ): Double? {
-        val total = usageBySession[sessionId]?.costUsd ?: return null
-        val earlier =
-            messageStore
-                .list(sessionId)
-                .filter { it.info.role == ROLE_ASSISTANT && it.info.id != messageId }
-                .sumOf { it.info.cost ?: 0.0 }
-        return (total - earlier).coerceAtLeast(0.0)
+    private fun recordUsage(update: AcpSessionUpdate.UsageUpdate) {
+        if (update.size <= 0L) return
+        val previous = usageBySession.put(update.sessionId, update)
+        usageThisTurn += update.sessionId
+        val total = update.costUsd
+        val before =
+            previous?.costUsd ?: run {
+                val replies =
+                    messageStore.list(update.sessionId).filter { it.info.role == ROLE_ASSISTANT && it.info.time.completed != null }
+                if (replies.all { it.info.cost != null }) replies.sumOf { it.info.cost ?: 0.0 } else null
+            }
+        if (total != null && before != null) {
+            pendingTurnCost[update.sessionId] = (total - before).coerceAtLeast(0.0)
+        } else {
+            pendingTurnCost.remove(update.sessionId)
+        }
     }
 
     /**
@@ -1564,7 +1605,7 @@ class LocalOpenCodeAcpRuntime(
         when (update) {
             is AcpSessionUpdate.ConfigOptionUpdate -> rememberConfigOptions(update.sessionId, update.configOptions)
             is AcpSessionUpdate.AvailableCommandsUpdate -> latestCommands = update.commands
-            is AcpSessionUpdate.UsageUpdate -> if (update.size > 0L) usageBySession[update.sessionId] = update
+            is AcpSessionUpdate.UsageUpdate -> recordUsage(update)
             is AcpSessionUpdate.Plan ->
                 todosBySession[update.sessionId] =
                     update.entries.map { entry ->
