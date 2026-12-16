@@ -109,15 +109,27 @@ def _changed(root, base):
         raise S.ToolError(f"{S._show(root)} is not inside a git work tree; pass scope: \"all\" or files")
     if ".." in base:
         return _changed_against_range(root, top, base)
+    shas = ["HEAD", "HEAD"]
+    if base != "HEAD":
+        # Before the walk, so a bad base fails at once. A base that names no single commit (HEAD^!, a tree)
+        # or a work tree with no commit yet takes git diff's own path, which reads them as it always did.
+        commits = S._run(["git", "-C", str(root), "rev-parse", f"{base}^{{commit}}", "HEAD^{commit}", "--"])
+        if commits is None:
+            raise S.ToolError("git is not installed")
+        if commits[0] != 0:
+            return _changed_against_range(root, top, base)
+        shas = commits[1].split()[:2]
     names = set()
     inside = Path(os.path.relpath(Path(root).resolve(), Path(top).resolve())).as_posix()
     prefix = "" if inside == "." else inside + "/"
     # The work tree against HEAD and the untracked files in one walk: under PRoot every stat is slow, and a
     # diff then an ls-files walked the tree twice. A folder below the top is asked about alone, so only its
     # files are looked at. For the whole work tree, git's untracked cache, which it keeps in the index, lets
-    # later calls skip the folders that have not changed; git uses it only with no pathspec.
+    # later calls skip the folders that have not changed; git uses it only with no pathspec. A folder's call
+    # gains nothing from saving the index, so it takes no lock on it, like the git tools (GIT_OPTIONAL_LOCKS).
     command = ["git", "-C", str(root)]
     if prefix:
+        command.insert(1, "--no-optional-locks")
         scope = ["--", "."]
     else:
         scope = []
@@ -155,13 +167,6 @@ def _changed(root, base):
         )
         if listed is not None and listed[0] == 0:
             names.update(n for n in listed[1].split("\0") if n)
-    if base == "HEAD":
-        shas = ["HEAD", "HEAD"]
-    else:
-        commits = S._run(["git", "-C", str(root), "rev-parse", f"{base}^{{commit}}", "HEAD^{commit}", "--"])
-        if commits is None or commits[0] != 0:
-            raise S.ToolError((commits[2].replace("^{commit}", "").strip() if commits else "") or f"git diff against {base} failed")
-        shas = commits[1].split()[:2]
     if shas[0] != shas[1]:
         # Commits since [base]: their trees are compared, so no file is read again.
         diff = S._run(["git", "-C", str(root), "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", base, "HEAD", "--", "."])
@@ -172,7 +177,10 @@ def _changed(root, base):
 
 
 def _changed_against_range(root, top, base):
-    """Files changed in the range [base] (main...HEAD) plus the work tree's untracked ones, as git diff gives them."""
+    """
+    Files changed against [base] plus the work tree's untracked ones, as git diff gives them: for a range
+    (main...HEAD), a base that names no single commit (HEAD^!, a tree), or a work tree with no commit yet.
+    """
     names = set()
     diff = S._run(["git", "-C", str(root), "diff", "--name-only", "-z", "--no-ext-diff", base, "--", "."])
     if diff is None:
