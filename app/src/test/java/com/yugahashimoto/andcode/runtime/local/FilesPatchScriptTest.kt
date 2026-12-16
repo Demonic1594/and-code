@@ -304,6 +304,24 @@ class FilesPatchScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `a patch takes paths relative to path, or from the current folder as files_edit writes them`() {
+        val fromPath = "--- a/demo/Main.kt\n+++ b/demo/Main.kt\n@@ -1 +1 @@\n-package demo\n+package demo2\n"
+        val fromHere = "--- a/src/demo/Main.kt\n+++ b/src/demo/Main.kt\n@@ -1 +1 @@\n-package demo2\n+package demo3\n"
+        val outside = "--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-x\n+y\n"
+        write("notes.txt", "x")
+
+        val first = tool("files_apply_patch", JSONObject().put("patch", fromPath).put("path", "src").toString())
+        val second = tool("files_apply_patch", JSONObject().put("patch", fromHere).put("path", "src").toString())
+        val refused = callTool("files_apply_patch", JSONObject().put("patch", outside).put("path", "src").toString())
+
+        assertFalse(first, first.contains("current folder"))
+        assertTrue(second, second.contains("Its paths were read from the current folder"))
+        assertTrue(read("src/demo/Main.kt").startsWith("package demo3\n"))
+        assertTrue(refused, refused.contains("notes.txt is outside src"))
+        assertEquals("x\n", read("notes.txt"))
+    }
+
+    @Test
     fun `a failed patch puts a deleted file back with its permissions`() {
         File(project, "del.sh").writeText("echo gone\n")
         File(project, "del.sh").setExecutable(true)
