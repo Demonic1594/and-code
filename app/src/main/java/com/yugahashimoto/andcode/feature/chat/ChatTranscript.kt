@@ -272,7 +272,10 @@ private fun retainedReplyIndex(
     val byTime = merged.indexOfFirst { it.timestamp > reply.timestamp }.takeIf { it >= 0 } ?: merged.size
     val position = existing.indexOf(reply)
     val prompt = existing.subList(0, position.coerceAtLeast(0)).lastOrNull { it.isUser } ?: return byTime
-    val anchor = merged.indexOfLast { it.isUser && (it.id == prompt.id || it.text == prompt.text) }
+    // The prompt's own id first: a later prompt with the same words ("continue") is another turn.
+    val anchor =
+        merged.indexOfLast { it.isUser && it.id == prompt.id }.takeIf { it >= 0 }
+            ?: merged.indexOfLast { it.isUser && it.text == prompt.text }
     if (anchor < 0) return byTime
     val turnEnd = (anchor + 1 until merged.size).firstOrNull { merged[it].isUser } ?: merged.size
     return (anchor + 1 until turnEnd).firstOrNull { merged[it].timestamp > reply.timestamp } ?: turnEnd

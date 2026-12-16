@@ -84,6 +84,17 @@ class ChatTranscriptReloadTest {
     }
 
     @Test
+    fun `a kept reply stays under its own prompt when a later prompt has the same words`() {
+        val live = assistant("m-live", "on it", timestamp = 150)
+        val existing = listOf(user("u1", "continue", 100), live, assistant("a2", "next", 250))
+        val reloaded = listOf(user("u1", "continue", 100), user("u2", "continue", 200), assistant("a2", "next", 250))
+
+        val merged = mergeReloadedMessages(reloaded = reloaded, existing = existing, retainIds = setOf("m-live"))
+
+        assertEquals(listOf("u1", "m-live", "u2", "a2"), merged.map { it.id })
+    }
+
+    @Test
     fun `appends a retained bubble when nothing in the transcript is newer`() {
         val interrupted = assistant("m-aborted", "partial answer", timestamp = 500)
         val reloaded = listOf(user("u1", "first", timestamp = 100))
