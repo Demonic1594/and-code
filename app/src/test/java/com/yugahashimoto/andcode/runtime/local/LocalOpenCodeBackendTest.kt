@@ -21,6 +21,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -213,7 +214,7 @@ class LocalOpenCodeBackendTest {
                             send(rpcResult(id, buildJsonObject { put("sessionId", "ses_model") }))
 
                         "session/set_config_option" ->
-                            if ((params?.get("configId") as? JsonPrimitive)?.contentOrNull == "model") {
+                            if ((params?.get("configId") as? JsonPrimitive)?.contentOrNull == MODEL_CONFIG_ID) {
                                 send(rpcError(id, -32602, "Model not found: removed/model"))
                             } else {
                                 send(rpcResult(id, buildJsonObject {}))
@@ -1423,6 +1424,7 @@ class LocalOpenCodeBackendTest {
                 createBackendWithRuntime { method, id, params, send ->
                     when (method) {
                         "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/set_config_option" -> send(rpcResult(id, buildJsonObject {}))
                         "session/new" -> {
                             val (sessionId, model) = newSessions.removeFirst()
                             if (sessionId == second) {
@@ -1461,7 +1463,27 @@ class LocalOpenCodeBackendTest {
 
             val saved = backend.storedMessages(first).single { it.info.role == ROLE_ASSISTANT_NAME }
             assertEquals(OpenCodeModelReference(providerId = ZAI, modelId = GLM_5_4), saved.info.effectiveModel)
+
+            // A model the chat picks stays the session's, though setting it answers with no options.
+            val picked = OpenCodeModelReference(providerId = ANTHROPIC, modelId = "claude-picked")
+            sendAndWait(backend, first, PromptRequest(text = "Use this", providerId = picked.providerId, modelId = picked.modelId))
+            sendAndWait(backend, first, PromptRequest(text = "Go on again"))
+            val replies = backend.storedMessages(first).filter { it.info.role == ROLE_ASSISTANT_NAME }
+            assertEquals(listOf(picked, picked), replies.drop(1).map { it.info.effectiveModel })
         }
+
+    private suspend fun sendAndWait(
+        backend: LocalOpenCodeBackend,
+        sessionId: String,
+        request: PromptRequest,
+    ) = coroutineScope {
+        val idle =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5_000) { backend.events().first { it is OpenCodeEvent.SessionIdle && it.sessionId == sessionId } }
+            }
+        backend.sendMessage(sessionId = sessionId, request = request)
+        idle.await()
+    }
 
     @Test
     fun `carryAssistantInfo counts a prompt saved without a reply and keeps the replay in time order`() {
@@ -2740,7 +2762,7 @@ class LocalOpenCodeBackendTest {
 
     private fun modelOption(value: String): JsonObject =
         buildJsonObject {
-            put("id", "model")
+            put("id", MODEL_CONFIG_ID)
             put("currentValue", value)
         }
 
@@ -2802,5 +2824,6 @@ class LocalOpenCodeBackendTest {
 }
 
 private const val ROLE_USER_NAME = "user"
+private const val MODEL_CONFIG_ID = "model"
 private const val ROLE_ASSISTANT_NAME = "assistant"
 private const val GLM_5_4 = "glm-5.4"

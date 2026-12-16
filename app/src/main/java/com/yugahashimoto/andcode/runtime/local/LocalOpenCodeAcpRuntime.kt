@@ -908,6 +908,8 @@ class LocalOpenCodeAcpRuntime(
             // A missing/renamed model must fail the turn instead of silently prompting with the
             // session's previous model while the picker keeps showing the requested one.
             val result = client.setConfigOption(sessionId, KEY_MODEL, baseModel)
+            // The session now runs on it, also when the answer carries no config options to say so.
+            sessionModels[sessionId] = OpenCodeModelReference(request.providerId, request.modelId)
             rememberConfigOptions(sessionId, result.configOptions)
         }
         val variant = request.variant?.takeIf(String::isNotBlank)
@@ -2071,9 +2073,9 @@ class LocalOpenCodeAcpRuntime(
         }
 
         /**
-         * Gives each message outside [retimed] a creation time between its neighbours', keeping its
-         * made-up duration: a replayed time is "now", which would put an old turn the saved list
-         * lacks after the saved turns that follow it.
+         * Gives each message outside [retimed] a creation time after the message before it ends and
+         * no later than the next retimed one starts, keeping its made-up duration: a replayed time is
+         * "now", which would put an old turn the saved list lacks after the saved turns that follow it.
          */
         private fun keepInTimeOrder(
             messages: MutableList<OpenCodeMessage>,
@@ -2085,7 +2087,7 @@ class LocalOpenCodeAcpRuntime(
             messages.indices.forEach { index ->
                 val time = messages[index].info.time
                 if (index in retimed) {
-                    previous = time.created
+                    previous = time.completed ?: time.created
                     return@forEach
                 }
                 val before = previous
@@ -2098,8 +2100,8 @@ class LocalOpenCodeAcpRuntime(
                         next != null && nextIndex != null -> next - (nextIndex - index)
                         else -> time.created
                     }
-                previous = created
                 val completed = time.completed?.let { it - time.created + created }
+                previous = completed ?: created
                 val info = messages[index].info
                 messages[index] = messages[index].copy(info = info.copy(time = time.copy(created = created, completed = completed)))
             }
