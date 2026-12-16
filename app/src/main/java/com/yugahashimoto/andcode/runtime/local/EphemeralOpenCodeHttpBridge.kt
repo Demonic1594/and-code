@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.runtime.local
 
 import com.yugahashimoto.andcode.core.api.OpenCodeApi
 import com.yugahashimoto.andcode.core.api.OpenCodeApiClient
+import com.yugahashimoto.andcode.core.api.OpenCodeV2ApiClient
 import com.yugahashimoto.andcode.data.connection.ConnectionProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -55,8 +56,8 @@ interface EphemeralOpenCodeHttpBridge {
 
 /**
  * Spawns `opencode serve --hostname 127.0.0.1 --port <freePort>` inside the PRoot sandbox with a
- * short-lived random Basic Auth password, waits for `/global/health`, and always destroys the
- * temporary process tree when done.
+ * short-lived random Basic Auth password, waits until the server answers its health check (V1
+ * `global/health` or V2 `api/info`), and always destroys the temporary process tree when done.
  */
 @Suppress("TooGenericExceptionCaught", "LongParameterList")
 class DefaultEphemeralOpenCodeHttpBridge(
@@ -92,7 +93,7 @@ class DefaultEphemeralOpenCodeHttpBridge(
 
     private data class EphemeralServer(
         val process: Process,
-        val api: OpenCodeApiClient,
+        val api: OpenCodeApi,
     )
 
     override suspend fun <T> withClient(block: suspend (OpenCodeApi) -> T): T =
@@ -267,18 +268,23 @@ class DefaultEphemeralOpenCodeHttpBridge(
             put(ENV_SERVER_USERNAME, DEFAULT_USERNAME)
         }
         val process = processStarter(builder)
-        val api =
-            OpenCodeApiClient(
-                profile =
-                    ConnectionProfile(
-                        name = "local-ephemeral",
-                        baseUrl = "http://127.0.0.1:$port",
-                        username = DEFAULT_USERNAME,
-                        password = password,
-                    ),
-                httpClient = httpClient,
-                json = json,
+        val profile =
+            ConnectionProfile(
+                name = "local-ephemeral",
+                baseUrl = "http://127.0.0.1:$port",
+                username = DEFAULT_USERNAME,
+                password = password,
             )
+        // OpenCode 1.x serves the legacy routes and 2.x the `api/` ones. The in-app updater can move
+        // the binary to a 2.x release, and its recorded version says which one is installed. The
+        // version is used rather than probing, since a 1.x server forwards unknown paths such as
+        // `api/info` to the web, which would slow every start.
+        val api: OpenCodeApi =
+            if (isOpenCodeTwoOrLater(installed.metadata.version)) {
+                OpenCodeV2ApiClient(profile = profile, httpClient = httpClient, json = json)
+            } else {
+                OpenCodeApiClient(profile = profile, httpClient = httpClient, json = json)
+            }
         return try {
             awaitHealth(process, api)
             EphemeralServer(process = process, api = api)
@@ -290,7 +296,7 @@ class DefaultEphemeralOpenCodeHttpBridge(
 
     private suspend fun awaitHealth(
         process: Process,
-        api: OpenCodeApiClient,
+        api: OpenCodeApi,
     ) {
         val deadline = nowMillis() + STARTUP_TIMEOUT_MS
         while (nowMillis() < deadline && !closed.get()) {

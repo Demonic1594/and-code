@@ -62,6 +62,10 @@ jobs:
           AND_CODE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           GITHUB_CLIENT_ID: ${{ vars.FORK_GITHUB_CLIENT_ID }}
         run: |
+          # Optional, but its absence is easy to miss: the app then hides one-tap GitHub sign-in.
+          if [ -z "$GITHUB_CLIENT_ID" ]; then
+            echo "::warning::FORK_GITHUB_CLIENT_ID is not set, so this APK has no one-tap GitHub sign-in, only sign-in with a personal access token (docs/FORK.md, Releases)."
+          fi
           if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$AND_CODE_STORE_PASSWORD" ] \
             || [ -z "$AND_CODE_KEY_ALIAS" ] || [ -z "$AND_CODE_KEY_PASSWORD" ]; then
             echo "::error::Release signing secrets are missing or incomplete. Add RELEASE_KEYSTORE_BASE64, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD (docs/FORK.md, Releases)."
