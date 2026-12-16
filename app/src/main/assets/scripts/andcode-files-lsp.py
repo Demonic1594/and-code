@@ -13,7 +13,12 @@ more) instead of relying on name matching alone:
 - ``files_impact`` and ``files_call_path`` keep only the callers the server confirms
   and add the ones name matching missed (dependency injection, aliased imports).
 
-Nothing is downloaded or installed here. Off by default: the app writes
+Nothing is downloaded or installed here, and a lookup does not make a server download or build either:
+rust-analyzer starts with Cargo kept offline and without build scripts, proc macros or check-on-save,
+gopls with the module proxy and toolchain downloads off, and the servers that run the project's build as
+they load it (kotlin-language-server's Gradle, ruby-lsp's Bundler, zls's build.zig, sourcekit-lsp's
+SwiftPM) do not start at all, until a call passes allow_build (see allowing_builds), which an agent
+does only once the user has agreed, or ANDCODE_LSP_BUILD=1 is set. Off by default: the app writes
 /root/.config/and-code/language-servers.json ({"enabled": true}) when the user turns
 it on, and ANDCODE_LSP=1 or 0 overrides that file. A server starts on its first use,
 for one project root, and stops after IDLE seconds without a request (5 minutes by
@@ -32,6 +37,7 @@ ideas as isaacphi/mcp-language-server and bug-ops/mcpls; the code is our own.
 import atexit
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -44,6 +50,8 @@ from pathlib import Path
 CONFIG_PATH = Path("/root/.config/and-code/language-servers.json")
 CONFIG_PATH_ENV = "ANDCODE_LSP_CONFIG"
 ENABLED_ENV = "ANDCODE_LSP"
+# Lets servers download dependencies and run the project's build as they load it (see builds_allowed).
+BUILD_ENV = "ANDCODE_LSP_BUILD"
 IDLE_ENV = "ANDCODE_LSP_IDLE_S"
 DEFAULT_IDLE_S = 300
 # A server that took long to load its project is kept this many times its load time without a request
@@ -165,6 +173,14 @@ class LspLoading(LspError):
     """The server is still loading the project, so its answer would leave out what it has not read yet."""
 
 
+class LspUnresolved(LspError):
+    """The server answered, but from a project it could not load or with nothing where the text has uses."""
+
+
+class LspUnloaded(LspUnresolved):
+    """The server could not load the project at all: none of its answers for it is complete."""
+
+
 # A deadline for the current thread's waits on servers (see within), so one tool call stays inside the
 # agents' MCP timeout however many servers it starts or asks.
 _BUDGET = threading.local()
@@ -210,30 +226,75 @@ def _capped(limit):
 # ----------------------------------------------------------------------------- settings
 
 
-_CONFIG_CACHE = {"key": None, "enabled": False}
+_CONFIG_CACHE = {"key": None, "data": {}}
 
 
-def enabled():
-    """Whether the user turned language servers on (ANDCODE_LSP overrides the app's file)."""
-    forced = os.environ.get(ENABLED_ENV, "").strip().lower()
-    if forced in ("1", "true", "on", "yes"):
-        return True
-    if forced in ("0", "false", "off", "no"):
-        return False
+def _config():
+    """The app's language-servers.json as a dict ({} when it is missing or unreadable)."""
     path = Path(os.environ.get(CONFIG_PATH_ENV) or CONFIG_PATH)
     try:
         stat = path.stat()
     except OSError:
-        return False
+        return {}
     key = (str(path), stat.st_mtime_ns, stat.st_size)
     if _CONFIG_CACHE["key"] != key:
         try:
             data = json.loads(path.read_text(encoding="utf-8")) if stat.st_size <= 4096 else {}
-            value = isinstance(data, dict) and data.get("enabled") is True
         except (OSError, ValueError):
-            value = False
-        _CONFIG_CACHE.update(key=key, enabled=value)
-    return _CONFIG_CACHE["enabled"]
+            data = {}
+        _CONFIG_CACHE.update(key=key, data=data if isinstance(data, dict) else {})
+    return _CONFIG_CACHE["data"]
+
+
+def _forced(name):
+    """True or False when the environment variable [name] says so, else None."""
+    forced = os.environ.get(name, "").strip().lower()
+    if forced in ("1", "true", "on", "yes"):
+        return True
+    if forced in ("0", "false", "off", "no"):
+        return False
+    return None
+
+
+def enabled():
+    """Whether the user turned language servers on (ANDCODE_LSP overrides the app's file)."""
+    forced = _forced(ENABLED_ENV)
+    if forced is not None:
+        return forced
+    return _config().get("enabled") is True
+
+
+# Whether the tool call on this thread passed allow_build (see allowing_builds).
+_CALL = threading.local()
+
+
+class allowing_builds:
+    """
+    Context manager around one tool call: with [allowed], a server this call starts may download the
+    project's dependencies and run its build as it loads it (see builds_allowed). An agent passes
+    allow_build only once the user has agreed: on a big Rust workspace that was over 2 GB and a compile
+    that kept a phone busy for many minutes.
+    """
+
+    def __init__(self, allowed):
+        self.allowed = allowed is True
+
+    def __enter__(self):
+        self.saved = getattr(_CALL, "build", False)
+        _CALL.build = self.allowed or self.saved
+        return self
+
+    def __exit__(self, *exc):
+        _CALL.build = self.saved
+        return False
+
+
+def builds_allowed():
+    """Whether a server may download dependencies and run the project's build: this call's allow_build,
+    else ANDCODE_LSP_BUILD. Off by default. (Not a key in the app's file: the app rewrites that file.)"""
+    if getattr(_CALL, "build", False):
+        return True
+    return _forced(BUILD_ENV) is True
 
 
 def _idle_seconds():
@@ -423,8 +484,53 @@ def _die_with_parent():
             pass
 
 
-def _initialization_options(family, argv, root):
+# Servers that run the project's build as they load it, downloading what it needs: started only when builds
+# are allowed (see builds_allowed). rust-analyzer and gopls are started either way, kept offline without it.
+BUILDING_SERVERS = {
+    "kotlin-language-server": "runs the project's Gradle build",
+    "ruby-lsp": "runs Bundler to install the project's gems",
+    "zls": "runs the project's build.zig",
+    "sourcekit-lsp": "resolves and builds the Swift package",
+}
+# Families whose server is started differently when builds are allowed, so a running one is restarted.
+OFFLINE_FAMILIES = {"rust", "go"}
+
+# rust-analyzer without builds: Cargo offline (no crates fetched, no registry index updated), and nothing
+# compiled: no build scripts or proc macros (both run `cargo check` on the whole workspace) and no check
+# on save. The workspace still loads where its dependencies are already in Cargo's cache.
+RUST_OFFLINE_SETTINGS = {
+    "cargo": {"buildScripts": {"enable": False}, "extraEnv": {"CARGO_NET_OFFLINE": "true"}},
+    "procMacro": {"enable": False},
+    "checkOnSave": False,
+}
+
+
+def _server_env(family, builds):
+    """The environment a server starts with: without [builds], one that keeps its tools from downloading."""
+    env = dict(os.environ)
+    if builds:
+        return env
+    if family == "rust":
+        # Also covers the `cargo metadata` it runs first. A rust-toolchain.toml would otherwise have rustup
+        # download a whole toolchain on the first cargo call.
+        env.update({"CARGO_NET_OFFLINE": "true", "RUSTUP_AUTO_INSTALL": "0"})
+    elif family == "go":
+        # No module fetched from the proxy, and no toolchain a go.mod asks for.
+        env.update({"GOPROXY": "off", "GOTOOLCHAIN": "local"})
+    return env
+
+
+def _settings(family, builds):
+    """The settings a server gets at start and when it asks for its configuration, or None."""
+    if family == "rust" and not builds:
+        return RUST_OFFLINE_SETTINGS
+    return None
+
+
+def _initialization_options(family, argv, root, builds=False):
     """Server-specific initializationOptions, or None."""
+    if family == "rust":
+        return _settings(family, builds)
     if family == "js" and Path(argv[0]).name == "typescript-language-server":
         # It needs TypeScript itself: the project's own, else one installed beside the server (npm i -g puts both there).
         if Path(root, "node_modules/typescript/lib/tsserver.js").is_file():
@@ -441,11 +547,13 @@ def _initialization_options(family, argv, root):
 class Client:
     """One language server process for one (family, root), spoken to over stdio."""
 
-    def __init__(self, family, root, argv):
+    def __init__(self, family, root, argv, builds=False):
         self.family = family
         self.root = Path(root)
         self.argv = argv
         self.name = Path(argv[0]).name
+        # Whether it may download dependencies and run the project's build (see builds_allowed).
+        self.builds = builds
         self.write_lock = threading.Lock()
         self.state_lock = threading.Condition()
         # Held around one tool call's open-sync-ask-remember steps (see _position_request): the files server
@@ -458,6 +566,9 @@ class Client:
         self.progress_seen = False
         self.progress_changed = time.monotonic()
         self.quiescent = None  # rust-analyzer's experimental/serverStatus, when it sends one
+        # Its health and message there: "error" once it could not load the project (cargo metadata failed).
+        self.health = None
+        self.health_message = ""
         self.started = time.monotonic()
         # Files changed on disk after this may hold text the server read before the change (see fresh_paths).
         self.born_ns = time.time_ns()
@@ -477,6 +588,7 @@ class Client:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            env=_server_env(family, builds),
             preexec_fn=_die_with_parent,
         )
         threading.Thread(target=self._read_loop, name=f"lsp-{self.name}", daemon=True).start()
@@ -563,8 +675,11 @@ class Client:
                 self.progress_changed = now
                 self.state_lock.notify_all()
         elif message.get("method") == "experimental/serverStatus":
+            params = message.get("params") or {}
             with self.state_lock:
-                self.quiescent = (message.get("params") or {}).get("quiescent") is True
+                self.quiescent = params.get("quiescent") is True
+                self.health = params.get("health")
+                self.health_message = str(params.get("message") or "").strip()
                 self.progress_changed = time.monotonic()
                 self.state_lock.notify_all()
 
@@ -573,7 +688,12 @@ class Client:
         params = message.get("params") or {}
         result = None
         if method == "workspace/configuration":
-            result = [None for _ in params.get("items") or []]
+            # The same settings as at start: rust-analyzer takes what it is sent here over its initializationOptions.
+            settings = _settings(self.family, self.builds)
+            result = [
+                settings if settings is not None and (item or {}).get("section") in (None, "", "rust-analyzer") else None
+                for item in params.get("items") or []
+            ]
         elif method == "workspace/workspaceFolders":
             result = [{"uri": _uri(self.root), "name": self.root.name or "root"}]
         try:
@@ -665,7 +785,7 @@ class Client:
                 "rootPath": str(self.root),
                 "workspaceFolders": [{"uri": root_uri, "name": self.root.name or "root"}],
                 "capabilities": capabilities,
-                "initializationOptions": _initialization_options(self.family, self.argv, self.root),
+                "initializationOptions": _initialization_options(self.family, self.argv, self.root, self.builds),
             },
             FIRST_REQUEST_TIMEOUT_S,
         )
@@ -842,6 +962,21 @@ class Client:
                 self.state_lock.wait(min(left, 0.25))
         return True
 
+    def unresolved(self):
+        """LspUnloaded when the server says it could not load the project, else None."""
+        with self.state_lock:
+            health, message = self.health, self.health_message
+        if health != "error":
+            return None
+        detail = _shorten_message(message) or "it reported an error loading it"
+        if self.family == "rust" and not self.builds:
+            return LspUnloaded(
+                f"{self.name} could not load the Cargo workspace while kept offline ({detail}); its dependencies are "
+                "probably not downloaded. With the user's go-ahead, allow_build: true lets it fetch crates and run "
+                "build scripts: on a big workspace that can be gigabytes and a long compile"
+            )
+        return LspUnloaded(f"{self.name} could not load the project ({detail}), so its answer is not complete")
+
     def _still_loading(self):
         return LspLoading(
             f"{self.name} is still loading the project ({round(time.monotonic() - self.started)} s since it started),"
@@ -945,6 +1080,13 @@ _USERS_LOCK = threading.Lock()
 _REAPER = {"thread": None}
 
 
+def _shorten_message(text, limit=160):
+    """The first lines of a server's status message, on one line."""
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    joined = " ".join(lines[:2])
+    return joined if len(joined) <= limit else joined[: limit - 1] + "…"
+
+
 def _reap_idle():
     while True:
         time.sleep(min(30, max(1, _idle_seconds() / 4)))
@@ -992,7 +1134,16 @@ def client_for(path, project_root, evict=True, may_start=None):
     root = workspace_root(path, project_root)
     key = (spec["family"], str(root))
     with _LOCK:
+        builds = builds_allowed()
         client = _CLIENTS.get(key)
+        if client is not None and client.alive() and builds and not client.builds and spec["family"] in OFFLINE_FAMILIES:
+            # Started offline by an earlier call; this one may build, so it starts again with its downloads on.
+            with _USERS_LOCK:
+                unused = client.users == 0
+            if unused:
+                _CLIENTS.pop(key).stop()
+                _FAILED.pop(key, None)
+                client = None
         if client is not None and client.alive():
             _CLIENTS.move_to_end(key)
             client.last_used = time.monotonic()
@@ -1009,6 +1160,12 @@ def client_for(path, project_root, evict=True, may_start=None):
             return None, f"no language server installed for {spec['family']} files (looked for {names})"
         if may_start is not None and not may_start(argv, root):
             return None, f"{Path(argv[0]).name} is not started from here"
+        what = BUILDING_SERVERS.get(Path(argv[0]).name)
+        if what and not builds:
+            return None, (
+                f"{Path(argv[0]).name} was not started: it {what}, which can download and compile; "
+                "with the user's go-ahead, allow_build: true starts it"
+            )
         left = _time_left()
         if left is not None and left < MIN_START_S:
             return None, f"not enough time left in this call to start {Path(argv[0]).name}"
@@ -1022,7 +1179,7 @@ def client_for(path, project_root, evict=True, may_start=None):
                 return None, f"the {MAX_SERVERS} language servers that can run at once are busy with other calls"
             _CLIENTS.pop(idle_key).stop()
         try:
-            client = Client(spec["family"], root, argv)
+            client = Client(spec["family"], root, argv, builds)
         except (OSError, LspError) as exc:
             reason = f"{Path(argv[0]).name} did not start: {exc}"
             # Cut short by this call's time budget, it may start fine next time; otherwise wait a minute.
@@ -1224,6 +1381,10 @@ def _ask_position(client, method, path, line, column, extra, thin, uses):
         params = {"textDocument": {"uri": _uri(path)}, "position": to_lsp(path, line, column)}
         params.update(extra or {})
         result = client.ask(method, params, thin)
+        # An answer from a project the server could not load covers the open files at most.
+        problem = client.unresolved()
+        if problem is not None:
+            raise problem
         # Files the answer names that changed after the server read them from disk: open them with their
         # current text and ask once more, so a moved definition or use is not reported at its old line.
         fresh = client.fresh_paths(location[0] for location in _locations(result))
@@ -1264,7 +1425,64 @@ def references_at(path, line, column, project_root, include_declaration=True, us
         return None, None
     found = _locations(result)
     _LAST_LOCATIONS.pair = None  # a large answer is not kept on the worker thread after the call
+    if not any(_location_key(item) != _location_key((path, line, column)) for item in found):
+        elsewhere = _text_uses(path, line, column, uses)
+        if elsewhere:
+            where, count = elsewhere
+            more = f" and {count - 1} more line(s)" if count > 1 else ""
+            raise LspUnresolved(
+                f"{name} found no references, but the name is used as text at {where}{more}; it may not have "
+                "resolved the code (an unbuilt project, dependencies it could not read)"
+            )
     return found, name
+
+
+def _location_key(item):
+    return (os.path.normpath(str(Path(item[0]).resolve())), item[1])
+
+
+# At most this many files are read to see whether the text uses a name a server found no references to.
+MAX_TEXT_USE_FILES = 400
+
+
+# "#" but not Rust's #[attr] or C's #define and #include, "*" and "--" only as comments, not *p = Foo or --count.
+COMMENT_LINE = re.compile(r"\s*(//|#(?![\[!a-z])|/\*|\*(\s|/|$)|--(\s|$)|;)")
+
+
+def _text_uses(path, line, column, uses):
+    """
+    (first place, count) of lines in [uses] (files that may hold a use) of [path]'s language, other than
+    [path]:[line] and comment-only lines, where the name at [column] of that line appears as a whole word;
+    None when there are none. The count stops at a hundred.
+    """
+    lines = _lines(path)
+    if not 0 < line <= len(lines):
+        return None
+    word = re.match(r"[\w$]+", lines[line - 1][column:])
+    spec = spec_for(path)
+    if not word or spec is None:
+        return None
+    pattern = re.compile(r"(?<![\w$])" + re.escape(word.group(0)) + r"(?![\w$])")
+    own = _location_key((path, line))
+    first, count = None, 0
+    candidates = [str(path), *(use for use in uses if spec_for(use) is spec)]
+    for use in list(dict.fromkeys(candidates))[:MAX_TEXT_USE_FILES]:
+        for number, text in enumerate(_lines(use), start=1):
+            # A comment that names it (a doc line such as "/// see Foo") is no use of the code.
+            if pattern.search(text) and not COMMENT_LINE.match(text) and _location_key((use, number)) != own:
+                count += 1
+                first = first or f"{_shown(use)}:{number}"
+                if count >= 100:
+                    return first, count
+    return (first, count) if count else None
+
+
+def _shown(path):
+    """[path] relative to the current directory when it is under it."""
+    try:
+        return str(Path(path).resolve().relative_to(Path.cwd().resolve()))
+    except ValueError:
+        return str(path)
 
 
 def definition_at(path, line, column, project_root):

@@ -121,7 +121,8 @@ mode they belong to the **Reading files** kind (Command rules), allowed or asked
 `files_find_symbol`, `files_find_references`, `files_impact` and `files_call_path` can start a language
 server installed in the project, which runs the project's code, once **Use installed language servers** is
 on: Plan does not pre-approve them, and the hook leaves them out of the reading kind while language servers
-are on (`ANDCODE_LSP`, else the app's `language-servers.json`, as the files server decides).
+are on (`ANDCODE_LSP`, else the app's `language-servers.json`, as the files server decides). Servers that would
+download dependencies or build the project start offline or not at all unless a call passes `allow_build: true`.
 Unlike Read, which asks before a file outside the project, these tools take any path, so in Plan they can
 read such a file without asking; it reaches only the model, as anything Accept edits' pre-approved Bash reads
 does. `files_structural_search` runs ast-grep with an empty config of the server's own

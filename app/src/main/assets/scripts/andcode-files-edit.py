@@ -1072,6 +1072,7 @@ def tool_apply_patch(args):
     files = parse_patch(str(patch))
     names = [n for f in files for n in (f["old"], f["new"]) if n != "/dev/null"]
     strip = 1 if names and all(re.match(r"^[ab]/", n) for n in names) else 0
+    root, note = _patch_root(files, strip, base)
     changes = {}
     order = []
     for entry in files:
@@ -1084,7 +1085,7 @@ def tool_apply_patch(args):
             if name is None:
                 continue
             path = Path(name)
-            path = Path(os.path.normpath(str(path if path.is_absolute() else base / path)))
+            path = Path(os.path.normpath(str(path if path.is_absolute() else root / path)))
             if not _inside(path, base):
                 raise S.ToolError(f"{name} is outside {S._show(base)}; pass path to the folder the patch is for")
             targets.append(path)
@@ -1104,7 +1105,8 @@ def tool_apply_patch(args):
             change.notes.append("new file")
             continue
         if change.after is None:
-            raise S.ToolError(f"{_label(source)} does not exist")
+            where = "" if root != base or base == Path.cwd() else f" (nor in the current folder {Path.cwd()})"
+            raise S.ToolError(f"{_label(source)} does not exist{where}")
         _apply_hunks(change, entry["hunks"])
         if new is None:
             if change.after.strip():
@@ -1127,7 +1129,34 @@ def tool_apply_patch(args):
     if not dry_run:
         _commit(order)
     hunks = sum(len(f["hunks"]) for f in files)
-    return _report(f"Patch with {hunks} hunk(s) in {len(files)} file(s) {'checked' if dry_run else 'applied'}.", order, dry_run, args)
+    return _report(f"Patch with {hunks} hunk(s) in {len(files)} file(s) {'checked' if dry_run else 'applied'}.{note}", order, dry_run, args)
+
+
+def _patch_root(files, strip, base):
+    """
+    The folder a patch's relative paths are read from, and a note when it is not [base]: [base] (the
+    path argument), or else the current folder, where files_edit and this tool's own replies write paths
+    from, when the patch's existing files are all there and not all under [base]. A patch that only
+    creates files goes by whose folders exist. Paths are still kept inside [base] either way.
+    """
+    cwd = Path.cwd()
+    if cwd == base:
+        return base, ""
+    existing, created = [], []
+    for entry in files:
+        old = _strip_prefix(entry["old"], strip)
+        new = _strip_prefix(entry["new"], strip)
+        if old is not None and not Path(old).is_absolute():
+            existing.append(old)
+        elif old is None and new is not None and not Path(new).is_absolute():
+            created.append(new)
+    if existing:
+        fits = [root for root in (base, cwd) if all(Path(root, name).is_file() for name in existing)]
+    else:
+        fits = [root for root in (base, cwd) if created and all(Path(root, name).parent.is_dir() for name in created)]
+    if fits and fits[0] == cwd:
+        return cwd, f" Its paths were read from the current folder {cwd}, as files_edit writes them, since they are not under {_label(base)}."
+    return base, ""
 
 
 # ----------------------------------------------------------------------------- files_structural_replace
@@ -1489,7 +1518,7 @@ def _tools():
                 "type": "object",
                 "properties": {
                     "patch": {"type": "string", "description": "A unified diff in git format (--- a/path, +++ b/path, @@ hunks). Hunks are placed by their text, so line numbers need not be right."},
-                    "path": {"type": "string", "description": "Folder the patch's paths are relative to. Default '.'."},
+                    "path": {"type": "string", "description": "Folder the patch's paths are relative to, and the files it may change. Default '.'. Paths as files_edit and replies write them (from the current folder) are taken too when the files are not under path."},
                     "dry_run": dry_run_off,
                     "max_chars": max_chars,
                 },

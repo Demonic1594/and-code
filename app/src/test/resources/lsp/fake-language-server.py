@@ -15,6 +15,7 @@ before answering, as pyright does when the client sends no work-done token. A wo
 sends is logged as "workDoneToken". With "open_loads", the load starts when the first file is opened, as
 typescript-language-server's does. With "stuck", the server reports work that begins and never ends.
 "by_root" maps a workspace folder's name to answers that replace these for a server started there.
+With "log_init", the initializationOptions and CARGO_NET_OFFLINE it was started with are logged as "init:{...}".
 """
 
 import json
@@ -96,6 +97,9 @@ while True:
     if method == "initialize":
         root = Path(message["params"]["rootUri"][len("file://") :])
         ANSWERS.update((ANSWERS.get("by_root") or {}).get(root.name, {}))
+        if ANSWERS.get("log_init"):
+            seen = {"options": message["params"].get("initializationOptions"), "offline": os.environ.get("CARGO_NET_OFFLINE")}
+            log("init:" + json.dumps(seen, sort_keys=True))
         send({"jsonrpc": "2.0", "id": message["id"], "result": {"capabilities": {"referencesProvider": True, "definitionProvider": True}}})
     elif method == "initialized":
         next_id += 1
