@@ -463,7 +463,6 @@ class Client:
         self.born_ns = time.time_ns()
         self.docs = OrderedDict()  # path -> (version, mtime_ns, size)
         self.seen = {}  # path -> (mtime_ns, size) of files in answers that are not open, to report later edits
-        self.named = set()  # files an answer named while they were not open: the server reads them on its own
         self.capabilities = {}
         self.last_used = time.monotonic()
         # Calls handed this client by client_for and not yet done with it; only an unused one is stopped.
@@ -728,37 +727,13 @@ class Client:
     def remember(self, paths):
         """Notes the files an answer named, so that a later edit to one is reported (see refresh)."""
         for path in paths:
-            if path in self.docs:
-                continue
-            if len(self.named) < MAX_NAMED:
-                self.named.add(str(Path(path).resolve()))
-            if path in self.seen or len(self.seen) >= 2000:
+            if path in self.docs or path in self.seen or len(self.seen) >= 2000:
                 continue
             try:
                 stat = os.stat(path)
             except OSError:
                 continue
             self.seen[path] = (stat.st_mtime_ns, stat.st_size)
-
-    def may_be_stale(self, path):
-        """Whether the server may hold an older text of [path]: it is open, or it changed after the server started."""
-        path = str(Path(path).resolve())
-        if path in self.docs:
-            return True
-        try:
-            return os.stat(path).st_mtime_ns > self.born_ns
-        except OSError:
-            return False
-
-    def reads_unopened(self, path):
-        """
-        Whether the server searches [path] without it being open: an earlier answer named it while it was
-        closed. Which closed files a server searches depends on its project's settings (pyright's and a
-        tsconfig.json's include, a package beside the server's root, clangd's compilation database), so a
-        file it has not named yet is opened, even where that makes typescript-language-server load the
-        file's own project.
-        """
-        return str(Path(path).resolve()) in self.named
 
     def fresh_paths(self, paths, limit=16):
         """
@@ -1207,7 +1182,6 @@ def _warm(path, project_root, key):
 
 # Of the files that may hold a use, at most this many are opened before a request (the rest are read from disk).
 MAX_SYNCED_USES = MAX_OPEN_DOCS - 8
-MAX_NAMED = 20000  # files remembered as read by a server on its own (see Client.reads_unopened)
 
 
 def _position_request(method, path, line, column, project_root, extra=None, thin=None, uses=()):
@@ -1240,13 +1214,7 @@ def _ask_position(client, method, path, line, column, extra, thin, uses):
         synced = 0
         for use in uses:
             spec = spec_for(use)
-            if synced >= MAX_SYNCED_USES:
-                break
-            if spec is None or spec["family"] != family:
-                continue
-            if not client.may_be_stale(use) and client.reads_unopened(use):
-                # The server reads it from disk as it is: opening it would only cost time, and for
-                # typescript-language-server a file of another tsconfig loads that whole project first.
+            if spec is None or spec["family"] != family or synced >= MAX_SYNCED_USES:
                 continue
             try:
                 client.sync(use)

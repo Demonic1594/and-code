@@ -146,31 +146,30 @@ class FilesLspScriptTest {
     }
 
     @Test
-    fun `files with uses are opened in the server until it has named them while they were closed`() {
-        // Opening a file of another tsconfig project makes typescript-language-server load that whole
-        // project, so a file the server already found on its own is not opened again while unchanged.
+    fun `files with uses are opened before each references call, even ones an earlier answer named`() {
+        // A server names files it does not search unless they are open (pyright names files outside its
+        // include in definition answers), so what an earlier answer named says nothing about the next one.
         val again = "m.handle({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': request})"
         tool(
             "files_find_references",
             """{"name": "render", "file": "pkg/a.py"}""",
             // The first call opens no use file, so the server names pkg/c.py while it is closed.
             before = listOf("uses = m.LSP.MAX_SYNCED_USES", "m.LSP.MAX_SYNCED_USES = 0"),
-            after = listOf("m.LSP.MAX_SYNCED_USES = uses", again, "open('pkg/c.py', 'a').write('\\n# edited\\n')", again),
+            after = listOf("m.LSP.MAX_SYNCED_USES = uses", again),
         )
         val methods = log.readLines()
         val asked = methods.withIndex().filter { it.value == "textDocument/references" }.map { it.index }
-        assertEquals(methods.toString(), 3, asked.size)
+        assertEquals(methods.toString(), 2, asked.size)
         assertEquals("only pkg/a.py opened first: $methods", 1, methods.subList(0, asked[0]).count { it == "textDocument/didOpen" })
         assertEquals(
-            "pkg/b.py opened, pkg/c.py not: $methods",
-            1,
+            "pkg/b.py and pkg/c.py opened next: $methods",
+            2,
             methods.subList(asked[0], asked[1]).count { it == "textDocument/didOpen" },
         )
-        assertEquals("pkg/c.py opened once edited: $methods", 1, methods.subList(asked[1], asked[2]).count { it == "textDocument/didOpen" })
     }
 
     @Test
-    fun `files with uses the server has not named are opened, as its settings may leave them out`() {
+    fun `files with uses are opened before a references call, as the server may search them only then`() {
         // pyright searches only the files its include setting names, and a tsconfig.json's include can
         // leave tests out: a use there is found only in an open file.
         tool("files_find_references", """{"name": "render", "file": "pkg/a.py"}""")
