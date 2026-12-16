@@ -912,7 +912,8 @@ def _relative_module(target, module, language, project):
         if not module.startswith("."):
             return None
         base = target.parent / module
-        stems = [base] + [base.with_suffix(suffix) for suffix in _JS_MODULE_SUFFIXES]
+        # The name is kept whole: a specifier with a dot in it (./util.helpers) is not util with a suffix to swap.
+        stems = [base] + [base.with_name(base.name + suffix) for suffix in _JS_MODULE_SUFFIXES]
         # TypeScript imports the .js a build would emit from its .ts source (moduleResolution node16).
         if base.suffix in (".js", ".jsx", ".mjs", ".cjs"):
             stems += [base.with_suffix(suffix) for suffix in (".ts", ".tsx", ".mts", ".cts", ".d.ts")]
@@ -948,11 +949,15 @@ def _imported_definition(target, number, name, project):
         start = number - 1
         while start > 0 and number - start < 40 and not re.match(r"\s*(?:import|export)\b", lines[start]):
             start -= 1
-        text = ""
-        for line in lines[start : number + 40]:
-            text += line + "\n"
-            if _JS_FROM.search(line):
+        text = lines[start] + "\n"
+        # A statement names its module where it starts, or after a list of names left open (`import {`). One that
+        # closes without naming one (`export { Foo };`, a side-effect import) is no import of [name], and must
+        # not take the next line that happens to hold `from '...'` for its own.
+        while _JS_FROM.search(text) is None and (text.count("{") > text.count("}") or text.rstrip().endswith(",")):
+            if start + 1 >= len(lines) or start + 1 > number + 40:
                 break
+            start += 1
+            text += lines[start] + "\n"
         imported, module = _js_import(text, name)
     elif language == "python":
         imported, module = _py_import(lines[number - 1], name)

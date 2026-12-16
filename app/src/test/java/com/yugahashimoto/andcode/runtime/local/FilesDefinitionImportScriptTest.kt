@@ -45,6 +45,12 @@ class FilesDefinitionImportScriptTest : FilesScriptProject() {
         write("src/pkg/a.py", "import json", "", "", "def render(x):", "    return json.dumps(x)")
         write("src/pkg/c.py", "from .a import render as draw", "", "", "def main():", "    return draw(1)")
         write("src/ns.ts", "import * as life from './vs/base/common/lifecycle'", "import fs from 'fs'")
+        write("src/web/util.helpers.ts", "export function helpers(): number {", "    return 1", "}")
+        // The file a dotted specifier must not be taken for: ./util.helpers is not util with a suffix to swap.
+        write("src/web/util.ts", "export function helpers(): number {", "    return 2", "}")
+        write("src/web/dotted.ts", "import { helpers } from './util.helpers';", "export const h = helpers")
+        // A re-export of a local name names no module; the import below it is another statement.
+        write("src/web/reexport.ts", "export { Build };", "", "import { x } from './lifecycle-index';")
     }
 
     @Test
@@ -71,6 +77,14 @@ class FilesDefinitionImportScriptTest : FilesScriptProject() {
                     ('src/vs/base/common/lifecycle.ts', 5, 'Disposable'),
                     ('src/vs/editor/multi.ts', 5, 'Disc'), ('src/pkg/c.py', 5, 'draw')]""",
             ),
+        )
+    }
+
+    @Test
+    fun `a dotted module name is kept whole, and a statement that names no module takes none from a later line`() {
+        assertEquals(
+            "[\"src/web/util.helpers.ts:1\", null]",
+            answers("""[('src/web/dotted.ts', 1, 'helpers'), ('src/web/reexport.ts', 1, 'Build')]"""),
         )
     }
 
