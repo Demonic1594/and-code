@@ -210,6 +210,34 @@ def _has_head(top):
     return _git(top, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], check=False)[0] == 0
 
 
+def _shallow_edges(top):
+    """The commits a shallow clone's history stops at ({full sha}), or none in a whole repository. Git marks
+    them grafted, blames every older line on them and shows every file as added in them, so a history or a
+    blame read as the whole story is really cut off there."""
+    code, out, _ = _git(top, ["rev-parse", "--git-path", "shallow"], check=False)
+    if code != 0:
+        return frozenset()
+    path = Path(out.strip())
+    if not path.is_absolute():
+        path = Path(top, path)
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return frozenset()
+    return frozenset(line.strip() for line in text.splitlines() if re.fullmatch(r"[0-9a-f]{40,64}", line.strip()))
+
+
+SHALLOW_BOUNDARY = " (shallow boundary)"
+SHALLOW_NOTE = (
+    "Shallow clone: its history stops at the commit(s) marked, so what they seem to add or change may be far "
+    "older than their date; git fetch --unshallow brings the rest."
+)
+
+
+def _is_edge(edges, sha):
+    return any(edge.startswith(sha) for edge in edges)
+
+
 _NO_FILES = ":(top,literal).andcode-no-such-file/"
 
 
@@ -703,7 +731,9 @@ def tool_git_history(args):
     commits = [c for c in out.split("\x1e") if c.strip()]
     if not commits:
         return "No commits match." + (" search is case-sensitive and matches a change in how often the string appears." if search else "")
+    edges = _shallow_edges(top)
     rows = []
+    cut = False
     for chunk in commits:
         head, _, rest = chunk.partition("\n")
         parts = head.split("\x1f")
@@ -717,6 +747,9 @@ def tool_git_history(args):
                 files.append(bits)
         refs = f" ({refs})" if refs else ""
         line = f"{sha} {date} {author}: {S._shorten(subject, 100)}{refs}"
+        if _is_edge(edges, sha):
+            line += SHALLOW_BOUNDARY
+            cut = True
         if files:
             add = sum(int(a) for a, _, _ in files if a.isdigit())
             rem = sum(int(r) for _, r, _ in files if r.isdigit())
@@ -733,6 +766,8 @@ def tool_git_history(args):
     out = [f"{len(rows)} commit(s){what}, newest first" + (f" (first {max_count}; raise max_count for more)" if len(rows) >= max_count else "") + ":"]
     out += rows
     out.append("files_git_diff with commit: <hash> shows one in full.")
+    if cut:
+        out.append(SHALLOW_NOTE)
     return S._clip("\n".join(out), max_chars)
 
 
@@ -865,13 +900,14 @@ def tool_git_blame(args):
         return f"{day} {info.get('author', '?')}: {S._shorten(info.get('summary', ''), 80)}"
 
     code = args.get("code") is True
+    edges = _shallow_edges(top)
     out = [f"{S._show(target)} lines {runs[0][1]}-{runs[-1][2]}: {len(runs)} run(s) from {len(commits)} commit(s)"]
     if renamed and renamed != rel:
         out[0] += f" (named {renamed} at {ref}; line numbers are that version's)"
     table = {}
     for sha, first, last, texts in runs:
         short = "uncommitted" if set(sha) == {"0"} else sha[:8]
-        table.setdefault(short, label(sha))
+        table.setdefault(short, label(sha) + (SHALLOW_BOUNDARY if _is_edge(edges, sha) else ""))
         span = f"{first}-{last}" if last > first else str(first)
         if code:
             out.append(f"  {span} {short}")
@@ -880,6 +916,8 @@ def tool_git_blame(args):
             out.append(f"  {span} {short} — {S._shorten(texts[0].strip(), 70)}")
     out.append("Commits:")
     out.extend(f"  {short} {text}" for short, text in table.items())
+    if any(_is_edge(edges, sha) for sha, _, _, _ in runs):
+        out.append(SHALLOW_NOTE)
     return S._clip("\n".join(out), max_chars)
 
 
@@ -916,7 +954,8 @@ def _tools():
         {
             "name": "files_git_history",
             "description": "Use instead of git log in the shell: recent commits for a file or folder (following renames), for a line range "
-            "(lines), or that added or removed a string (search, e.g. when a function appeared), one line each with the files changed.",
+            "(lines), or that added or removed a string (search, e.g. when a function appeared), one line each with the files changed. "
+            "Says when the clone is shallow and marks where its history stops.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -937,7 +976,8 @@ def _tools():
         {
             "name": "files_git_blame",
             "description": "Use instead of git blame in the shell: who last changed each run of lines in a file and why (commit, date, "
-            "author, subject), grouped so a 40-line function is a few rows. Whitespace-only changes and .git-blame-ignore-revs are skipped.",
+            "author, subject), grouped so a 40-line function is a few rows. Whitespace-only changes and .git-blame-ignore-revs are skipped. "
+            "Says when the clone is shallow and marks the commits its history stops at.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
