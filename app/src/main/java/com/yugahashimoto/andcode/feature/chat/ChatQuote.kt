@@ -24,6 +24,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
 
+// From upstream (#740), kept as is so later syncs apply cleanly. The fork quotes selected reply
+// text through the composer's own quote path (replyQuote and editedInput in ChatHomeScreen), so
+// QuotePreview is not drawn here.
+
 internal fun quotedPrompt(
     quote: String?,
     input: String,

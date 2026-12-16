@@ -354,8 +354,7 @@ interface RuntimeTarget : OpenCodeBackend {
     /**
      * Capture the destination at tap time. OpenCode V2 defaults to steer on its normal prompt
      * endpoint. Omitting agent and model keeps the active session settings unchanged.
-     * A null action means the turn is not ready yet. The caller holds the steering request
-     * and retries delivery once the turn is ready.
+     * A null action means the turn is not ready yet, so the caller should queue the input.
      */
     fun prepareSteer(
         sessionId: String,
