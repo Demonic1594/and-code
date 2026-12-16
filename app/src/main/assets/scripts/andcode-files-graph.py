@@ -1776,7 +1776,20 @@ def reference_labels(simple, qualifier, base, matches):
     calls", "may call"; "creates" a class), by the receiver and the imports, as assess weighs callers.
     A definition and every other line keep no label.
     """
-    paths = sorted({str(Path(base, m[0]).resolve()) for m in matches})
+    try:
+        real_path = S._canonical  # the server's own way, which asks about a folder once per call
+    except (AttributeError, KeyError):
+        real_path = Path.resolve
+    real = {}
+
+    def key_of(shown):
+        # Each file once: a search hands back thousands of lines of a few thousand files, and a path was
+        # resolved for every line, which was nearly all of a text-mode references call on a large project.
+        if shown not in real:
+            real[shown] = str(real_path(Path(base, shown)))
+        return real[shown]
+
+    paths = sorted({key_of(m[0]) for m in matches})
     if not paths or len(paths) > MAX_REFERENCE_FILES:
         return None
     models = models_for([Path(path) for path in paths])
@@ -1800,7 +1813,7 @@ def reference_labels(simple, qualifier, base, matches):
     word = re.compile(r"(?<![\w$])" + re.escape(simple) + r"(?![\w$])")
     labels, lines_of = {}, {}
     for path, number, text, _ in matches:
-        key = str(Path(base, path).resolve())
+        key = key_of(path)
         model = models.get(key)
         if model is None:
             continue
