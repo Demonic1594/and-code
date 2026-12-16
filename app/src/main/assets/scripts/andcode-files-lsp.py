@@ -745,6 +745,33 @@ class Client:
         except OSError:
             return False
 
+    def finds_unopened(self, path, asked):
+        """
+        Whether the server finds uses in [path], when asked about a symbol in [asked], without [path] being
+        opened. Servers that read the whole workspace do. typescript-language-server does when [asked] is
+        under a tsconfig.json or jsconfig.json: its project is loaded from that file, and a file of another
+        project would load that whole project first (on vscode, every call started new loads); without
+        one, its project is only the open files and their imports. clangd needs a compilation database.
+        """
+        if self.family in ("python", "go", "rust"):
+            return True
+        if self.family == "js":
+            return self._configured(asked)
+        if self.family == "c":
+            return any((self.root / where / "compile_commands.json").is_file() for where in (".", "build"))
+        return False
+
+    def _configured(self, path):
+        """Whether a tsconfig.json or jsconfig.json is in [path]'s folder or above it, up to this server's root."""
+        root = self.root.resolve()
+        folder = Path(path).resolve().parent
+        while True:
+            if (folder / "tsconfig.json").is_file() or (folder / "jsconfig.json").is_file():
+                return True
+            if folder == root or root not in folder.parents:
+                return False
+            folder = folder.parent
+
     def fresh_paths(self, paths, limit=16):
         """
         Of [paths] (files an answer named), those neither open nor noted yet that changed on disk after the
@@ -807,10 +834,10 @@ class Client:
         return bool(self.progress)
 
     def _mark_loaded(self):
-        if not self.loaded:
-            # The last progress report, when there was one, is when the load ended; an answer may come much later.
-            end = self.progress_changed if self.progress_seen else time.monotonic()
-            self.load_s = max(0.0, end - self.started)
+        if not self.loaded and self.progress_seen:
+            # The last progress report is when the load ended; an answer may come much later. A server that
+            # reports no progress gives no load time: its first answer may come long after a warm-up started it.
+            self.load_s = max(0.0, self.progress_changed - self.started)
         self.loaded = True
 
     def idle_limit(self):
@@ -1058,23 +1085,42 @@ def warm(path, project_root):
     """
     Starts the server for [path] in the background and opens [path] in it, so it loads the project while
     the agent reads: typescript-language-server loads a project only once a file of it is open, which on a
-    big repository took the whole of the first call's wait. Does nothing when servers are off, none is
-    installed for the language, one is already running for that root, or the file is not a source file.
+    big repository took the whole of the first call's wait. A server already running for [path] counts the
+    read as use, so it is not stopped for being idle while the agent works in its project.
+
+    Does nothing when servers are off, the file is not a source file, no server is installed for it, one
+    is starting or stopping, no slot is free, or the server would be the project's own program: a read
+    must never run the project's code (see AndCodeReadTools.LANGUAGE_SERVER_TOOLS), so a server from
+    node_modules/.bin or a virtualenv, or typescript-language-server with the project's own TypeScript,
+    starts only from the tools that ask it questions.
     """
     if not enabled():
         return False
     spec = spec_for(path)
     if spec is None or not Path(path).is_file():
         return False
-    key = (spec["family"], str(workspace_root(path, project_root)))
-    with _LOCK:
+    root = workspace_root(path, project_root)
+    key = (spec["family"], str(root))
+    argv = _command(spec, root)
+    if argv is None or _projects_own(argv, spec["family"], root, project_root):
+        return False
+    # Never wait here: the lock is held while a server starts, and this runs before every read and edit.
+    if not _LOCK.acquire(blocking=False):
+        return False
+    try:
         client = _CLIENTS.get(key)
-        failed = _FAILED.get(key)
-        if (client is not None and client.alive()) or key in _WARMING or (failed and time.monotonic() - failed[0] < 60):
+        if client is not None and client.alive():
+            client.last_used = time.monotonic()
             return False
-        if _command(spec, key[1]) is None:
+        failed = _FAILED.get(key)
+        if key in _WARMING or (failed and time.monotonic() - failed[0] < 60):
+            return False
+        # A guess must not push out a server that has loaded its project.
+        if sum(c.alive() for c in _CLIENTS.values()) + len(_WARMING) >= MAX_SERVERS:
             return False
         _WARMING.add(key)
+    finally:
+        _LOCK.release()
     with _WARM_READY:
         _WARM_QUEUE.append((str(path), str(project_root), key))
         if _WARMER["thread"] is None:
@@ -1085,6 +1131,24 @@ def warm(path, project_root):
             _WARMER["thread"].start()
         _WARM_READY.notify()
     return True
+
+
+def _projects_own(argv, family, root, project_root):
+    """Whether the server [argv] would run a program of the project's: its binary, or the project's TypeScript."""
+    binary = Path(argv[0]).resolve()
+    for top in {Path(root).resolve(), Path(project_root).resolve()}:
+        if top == binary or top in binary.parents:
+            return True
+    if family != "js":
+        return False
+    # A JavaScript server takes the project's TypeScript when it has one, at its root or hoisted above it.
+    top = Path(project_root).resolve()
+    for folder in [Path(root).resolve(), *Path(root).resolve().parents]:
+        if (folder / "node_modules/typescript").is_dir():
+            return True
+        if folder == top or top not in folder.parents:
+            break
+    return False
 
 
 def _warm_loop():
@@ -1119,16 +1183,16 @@ def _warm(path, project_root, key):
             _WARMING.discard(key)
 
 
-# Of the files that may hold a use and changed since the server started, at most this many are opened before a
-# request (the rest are read from disk).
+# Of the files that may hold a use, at most this many are opened before a request (the rest are read from disk).
 MAX_SYNCED_USES = MAX_OPEN_DOCS - 8
 
 
 def _position_request(method, path, line, column, project_root, extra=None, thin=None, uses=()):
     """
     (result, server name) or raises LspError; (None, None) when language servers are off. [uses] are files
-    that may hold a use: those of this server's language that changed since it started are opened with
-    their current text first, so an edit the server has not seen yet cannot hide or move a reference.
+    that may hold a use: those of this server's language are opened with their current text first, so an
+    edit the server has not seen yet cannot hide or move a reference, unless the server reads them from
+    disk anyway and they have not changed since it started.
     """
     client, why = client_for(path, project_root)
     if client is None:
@@ -1157,7 +1221,7 @@ def _ask_position(client, method, path, line, column, extra, thin, uses):
                 break
             if spec is None or spec["family"] != family:
                 continue
-            if not client.may_be_stale(use):
+            if not client.may_be_stale(use) and client.finds_unopened(use, path):
                 # The server reads it from disk as it is: opening it would only cost time, and for
                 # typescript-language-server a file of another tsconfig loads that whole project first.
                 continue

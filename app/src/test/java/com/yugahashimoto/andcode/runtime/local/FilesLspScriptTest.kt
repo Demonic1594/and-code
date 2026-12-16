@@ -167,6 +167,40 @@ class FilesLspScriptTest {
     }
 
     @Test
+    fun `uses in JavaScript outside any jsconfig are still opened, as the server finds them only then`() {
+        // Without a tsconfig.json or jsconfig.json, typescript-language-server's project is the open files
+        // and what they import, so a file that only uses the symbol must be opened to be searched.
+        write("web/package.json", "{}")
+        write("web/a.js", "function render(x) {", "  return x;", "}", "module.exports = { render };")
+        write("web/c.js", "const { render } = require('./a');", "render(1);")
+        File(bin, "typescript-language-server").apply {
+            writeText(fakeServer.readText())
+            setExecutable(true)
+        }
+        answers.writeText(
+            JSONObject()
+                .put("references", JSONArray("""[["a.js", 0, 9], ["c.js", 0, 8], ["c.js", 1, 0]]"""))
+                .put("definition", JSONArray("""[["a.js", 0, 9]]"""))
+                .toString(),
+        )
+        val find = """{"name": "render", "file": "web/a.js"}"""
+        tool("files_find_references", find)
+        val unconfigured = opensBeforeReferences()
+        log.delete()
+        write("web/jsconfig.json", "{}")
+        tool("files_find_references", find)
+        assertEquals("a.js and c.js opened", 2, unconfigured)
+        assertEquals("only a.js opened under a jsconfig.json", 1, opensBeforeReferences())
+    }
+
+    private fun opensBeforeReferences(): Int {
+        val methods = log.readLines()
+        val asked = methods.indexOf("textDocument/references")
+        assertTrue(methods.toString(), asked >= 0)
+        return methods.subList(0, asked).count { it == "textDocument/didOpen" }
+    }
+
+    @Test
     fun `a file edited after the first question is sent to the server again before the next one`() {
         val reply =
             tool(

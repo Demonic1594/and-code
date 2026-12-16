@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.runtime.local
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -141,6 +142,22 @@ class FilesLspLoadingScriptTest {
         val logged = log.readLines()
         assertEquals(logged.toString(), 1, logged.count { it == "initialize" })
         assertEquals(1, logged.count { it == "textDocument/references" })
+    }
+
+    @Test
+    fun `reading a file never starts a server installed in the project, which is the project's own code`() {
+        answers.writeText(renderAnswers().toString())
+        File(project, ".venv/bin/pyright-langserver").apply {
+            parentFile.mkdirs()
+            writeText(File(bin, "pyright-langserver").readText())
+            setExecutable(true)
+        }
+        run(
+            call("files_read_symbol", """{"name": "render", "file": "pkg/a.py"}"""),
+            "time.sleep(1.5)",
+        )
+        val logged = if (log.exists()) log.readLines() else emptyList()
+        assertFalse("no server started: $logged", "initialize" in logged)
     }
 
     @Test
