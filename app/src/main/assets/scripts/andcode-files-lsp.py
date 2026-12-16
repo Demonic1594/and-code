@@ -463,6 +463,7 @@ class Client:
         self.born_ns = time.time_ns()
         self.docs = OrderedDict()  # path -> (version, mtime_ns, size)
         self.seen = {}  # path -> (mtime_ns, size) of files in answers that are not open, to report later edits
+        self.named = set()  # files an answer named while they were not open: the server reads them on its own
         self.capabilities = {}
         self.last_used = time.monotonic()
         # Calls handed this client by client_for and not yet done with it; only an unused one is stopped.
@@ -727,7 +728,11 @@ class Client:
     def remember(self, paths):
         """Notes the files an answer named, so that a later edit to one is reported (see refresh)."""
         for path in paths:
-            if path in self.docs or path in self.seen or len(self.seen) >= 2000:
+            if path in self.docs:
+                continue
+            if len(self.named) < MAX_NAMED:
+                self.named.add(str(Path(path).resolve()))
+            if path in self.seen or len(self.seen) >= 2000:
                 continue
             try:
                 stat = os.stat(path)
@@ -745,36 +750,15 @@ class Client:
         except OSError:
             return False
 
-    def finds_unopened(self, path, asked):
+    def reads_unopened(self, path):
         """
-        Whether the server finds uses in [path], when asked about a symbol in [asked], without [path] being
-        opened. Servers that read the whole workspace do. typescript-language-server does when [asked] is
-        under a tsconfig.json or jsconfig.json: its project is loaded from that file, and a file of another
-        project would load that whole project first (on vscode, every call started new loads); without
-        one, its project is only the open files and their imports. clangd needs a compilation database.
+        Whether the server searches [path] without it being open: an earlier answer named it while it was
+        closed. Which closed files a server searches depends on its project's settings (pyright's and a
+        tsconfig.json's include, a package beside the server's root, clangd's compilation database), so a
+        file it has not named yet is opened, even where that makes typescript-language-server load the
+        file's own project.
         """
-        if self.family in ("python", "go", "rust"):
-            return True
-        if self.family == "js":
-            return self._configured(asked)
-        if self.family == "c":
-            return any((self.root / where / "compile_commands.json").is_file() for where in (".", "build"))
-        return False
-
-    def _configured(self, path):
-        """
-        Whether a tsconfig.json or jsconfig.json is in [path]'s folder or above it, up to this server's root.
-        It is not read: a file its include or exclude leaves out (tests under a tsconfig.spec.json beside a
-        solution-style tsconfig.json) counts as configured, so a use there that did not change is not opened.
-        """
-        root = self.root.resolve()
-        folder = Path(path).resolve().parent
-        while True:
-            if (folder / "tsconfig.json").is_file() or (folder / "jsconfig.json").is_file():
-                return True
-            if folder == root or root not in folder.parents:
-                return False
-            folder = folder.parent
+        return str(Path(path).resolve()) in self.named
 
     def fresh_paths(self, paths, limit=16):
         """
@@ -1223,6 +1207,7 @@ def _warm(path, project_root, key):
 
 # Of the files that may hold a use, at most this many are opened before a request (the rest are read from disk).
 MAX_SYNCED_USES = MAX_OPEN_DOCS - 8
+MAX_NAMED = 20000  # files remembered as read by a server on its own (see Client.reads_unopened)
 
 
 def _position_request(method, path, line, column, project_root, extra=None, thin=None, uses=()):
@@ -1259,7 +1244,7 @@ def _ask_position(client, method, path, line, column, extra, thin, uses):
                 break
             if spec is None or spec["family"] != family:
                 continue
-            if not client.may_be_stale(use) and client.finds_unopened(use, path):
+            if not client.may_be_stale(use) and client.reads_unopened(use):
                 # The server reads it from disk as it is: opening it would only cost time, and for
                 # typescript-language-server a file of another tsconfig loads that whole project first.
                 continue

@@ -146,30 +146,39 @@ class FilesLspScriptTest {
     }
 
     @Test
-    fun `files with uses are opened in the server only when they changed after it started`() {
-        // typescript-language-server loads a file's whole tsconfig project when it is opened, so opening
-        // every file with a text match kept a monorepo like vscode loading on each call.
+    fun `files with uses are opened in the server until it has named them while they were closed`() {
+        // Opening a file of another tsconfig project makes typescript-language-server load that whole
+        // project, so a file the server already found on its own is not opened again while unchanged.
+        val again = "m.handle({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': request})"
         tool(
             "files_find_references",
             """{"name": "render", "file": "pkg/a.py"}""",
-            after =
-                listOf(
-                    "open('pkg/c.py', 'a').write('\\n# edited\\n')",
-                    "again = {'name': 'files_find_references', 'arguments': {'name': 'render', 'file': 'pkg/a.py'}}",
-                    "m.handle({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': again})",
-                ),
+            // The first call opens no use file, so the server names pkg/c.py while it is closed.
+            before = listOf("uses = m.LSP.MAX_SYNCED_USES", "m.LSP.MAX_SYNCED_USES = 0"),
+            after = listOf("m.LSP.MAX_SYNCED_USES = uses", again, "open('pkg/c.py', 'a').write('\\n# edited\\n')", again),
         )
         val methods = log.readLines()
         val asked = methods.withIndex().filter { it.value == "textDocument/references" }.map { it.index }
-        assertEquals(methods.toString(), 2, asked.size)
+        assertEquals(methods.toString(), 3, asked.size)
         assertEquals("only pkg/a.py opened first: $methods", 1, methods.subList(0, asked[0]).count { it == "textDocument/didOpen" })
-        assertEquals("pkg/c.py opened once edited: $methods", 1, methods.subList(asked[0], asked[1]).count { it == "textDocument/didOpen" })
+        assertEquals(
+            "pkg/b.py opened, pkg/c.py not: $methods",
+            1,
+            methods.subList(asked[0], asked[1]).count { it == "textDocument/didOpen" },
+        )
+        assertEquals("pkg/c.py opened once edited: $methods", 1, methods.subList(asked[1], asked[2]).count { it == "textDocument/didOpen" })
     }
 
     @Test
-    fun `uses in JavaScript outside any jsconfig are still opened, as the server finds them only then`() {
-        // Without a tsconfig.json or jsconfig.json, typescript-language-server's project is the open files
-        // and what they import, so a file that only uses the symbol must be opened to be searched.
+    fun `files with uses the server has not named are opened, as its settings may leave them out`() {
+        // pyright searches only the files its include setting names, and a tsconfig.json's include can
+        // leave tests out: a use there is found only in an open file.
+        tool("files_find_references", """{"name": "render", "file": "pkg/a.py"}""")
+        assertEquals("pkg/a.py, pkg/b.py and pkg/c.py opened", 3, opensBeforeReferences())
+    }
+
+    @Test
+    fun `uses in JavaScript are opened under a jsconfig too, as its include may leave them out`() {
         write("web/package.json", "{}")
         write("web/a.js", "function render(x) {", "  return x;", "}", "module.exports = { render };")
         write("web/c.js", "const { render } = require('./a');", "render(1);")
@@ -187,10 +196,10 @@ class FilesLspScriptTest {
         tool("files_find_references", find)
         val unconfigured = opensBeforeReferences()
         log.delete()
-        write("web/jsconfig.json", "{}")
+        write("web/jsconfig.json", "{\"include\": [\"a.js\"]}")
         tool("files_find_references", find)
         assertEquals("a.js and c.js opened", 2, unconfigured)
-        assertEquals("only a.js opened under a jsconfig.json", 1, opensBeforeReferences())
+        assertEquals("a.js and c.js opened under a jsconfig.json", 2, opensBeforeReferences())
     }
 
     private fun opensBeforeReferences(): Int {
@@ -414,6 +423,7 @@ class FilesLspScriptTest {
         enabled: String? = "1",
         config: File? = null,
         withServer: Boolean = true,
+        before: List<String> = emptyList(),
         after: List<String> = emptyList(),
         idleSeconds: Int = 300,
     ): String {
@@ -434,10 +444,12 @@ class FilesLspScriptTest {
                     "os.environ['ANDCODE_LSP_CONFIG'] = r'''${(config ?: File(folder.root, "absent.json")).canonicalPath}'''",
                     "os.chdir(r'''${project.canonicalPath}''')",
                     "request = json.loads(r'''$request''')",
-                    "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
-                    "assert not reply['result'].get('isError'), reply",
-                    "print(reply['result']['content'][0]['text'])",
-                ) + after,
+                ) + before +
+                    listOf(
+                        "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
+                        "assert not reply['result'].get('isError'), reply",
+                        "print(reply['result']['content'][0]['text'])",
+                    ) + after,
             )
         return output
     }
