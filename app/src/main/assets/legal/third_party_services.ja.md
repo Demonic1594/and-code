@@ -29,7 +29,7 @@ AndCodeは以下の第三者サービスと連携します。AndCodeは利用者
 
 上表の「OpenCode」は、実際には利用方法によって異なる3つの資格情報フローをまとめたものです。
 
-1. **AndCode自身のUIへ入力したプロバイダーAPIキーを、ローカル（端末内）OpenCodeランタイムで使う場合。** **設定 → プロバイダー**で入力したキーは、`EncryptedSharedPreferences`に保存される*とともに*、`LocalProviderCredentialStore.syncToRuntime()`により、端末内Alpine rootfs内の`root/.local/share/opencode/auth.json`へ、ローカルOpenCodeプロセスが読み取る平文JSON形式で書き込まれます。このファイルはアプリのプライベートなファイルシステム権限によってのみ保護されており、`EncryptedSharedPreferences`が追加で行う保存時暗号化はありません。APIキーを独自のデータベースに保存するOpenCode 2.xでは、AndCodeもループバックアドレス上のAPIを介してローカルのOpenCodeプロセスにAPIキーを送信し、OpenCodeはそれを同じrootfs内のそのデータベースに、同様の保護措置を講じた上で保存します。
+1. **AndCode自身のUIへ入力したプロバイダーAPIキーを、ローカル（端末内）OpenCodeランタイムで使う場合。** **設定 → プロバイダー**で入力したキーは、`EncryptedSharedPreferences`に保存される*とともに*、`LocalProviderCredentialStore.syncToRuntime()`により、端末内Alpine rootfs内の`root/.local/share/opencode/auth.json`へ、ローカルOpenCodeプロセスが読み取る平文JSON形式で書き込まれます。このファイルはアプリのプライベートなファイルシステム権限によってのみ保護されており、`EncryptedSharedPreferences`が追加で行う保存時暗号化はありません。APIキーを独自のデータベースに保存するOpenCode 2.xでは、AndCodeはさらに、ループバックアドレス上のAPIを介してローカルのOpenCodeプロセスにAPIキーを送信し、OpenCodeはそれを同じrootfs内のそのデータベースに保存します。このデータベースは、同じファイルシステムの権限によってのみ保護されています。
 2. **OpenCode自身のAPI経由で開始するプロバイダーOAuth**（`providerAuthMethods`／`authorizeProvider`。貼り付け式のキーではなくOAuthフローに対応したプロバイダーで使用）。取得後の資格情報はOpenCodeプロセス自身が管理します。これは経路1で同期される`auth.json`が取得後に管理されるのと同様です。AndCodeの役割は、Claude CodeやAntigravityのサインインと同様に、ブラウザURLと入力されたコードを中継することに限られます。
 3. **リモートOpenCode**（利用者自身のPC／Mac／Linux上で実行するサーバー）。AndCodeはそのサーバーへの*接続プロファイル*（名前、URL、ユーザー名、パスワード）のみを`EncryptedSharedPreferences`に保存します。リモートOpenCodeサーバーが使用するプロバイダーの資格情報は、そのマシン上で管理され、Androidアプリへ同期・保存されることはありません。
 

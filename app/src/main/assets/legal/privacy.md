@@ -54,7 +54,8 @@ you and the AI provider you configure.
   the provider. That file is only as protected as the app's private rootfs directory (not additionally
   encrypted at rest the way `EncryptedSharedPreferences` is). With OpenCode 2.x, which keeps API keys
   in its own database, the API key is also handed to the local OpenCode process over the loopback
-  address, and OpenCode stores it in that database inside the same rootfs, with the same protection.
+  address, and OpenCode stores it in that database inside the same rootfs, protected only by the
+  same filesystem permissions.
   See
   [OpenCode credential paths](THIRD_PARTY_SERVICES.md#opencode-credential-paths) in
   THIRD_PARTY_SERVICES.md for all three distinct OpenCode credential paths.

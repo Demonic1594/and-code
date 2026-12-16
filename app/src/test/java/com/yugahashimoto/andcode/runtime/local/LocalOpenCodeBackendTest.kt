@@ -1000,7 +1000,7 @@ class LocalOpenCodeBackendTest {
                     LocalOpenCodeAcpRuntime(
                         runtimeDirectory = runtimeDir,
                         installedRuntimeProvider = { installed },
-                        processStarter = { error("saving a key must not launch ACP") },
+                        processStarter = { error(NO_ACP_FOR_KEYS) },
                         ephemeralHttp = mockBridge(server, openCodeTwo = true),
                     )
 
@@ -1028,7 +1028,7 @@ class LocalOpenCodeBackendTest {
                     LocalOpenCodeAcpRuntime(
                         runtimeDirectory = runtimeDir,
                         installedRuntimeProvider = { installed },
-                        processStarter = { error("saving a key must not launch ACP") },
+                        processStarter = { error(NO_ACP_FOR_KEYS) },
                         ephemeralHttp = mockBridge(server, openCodeTwo = true),
                     )
 
@@ -1048,7 +1048,7 @@ class LocalOpenCodeBackendTest {
                 LocalOpenCodeAcpRuntime(
                     runtimeDirectory = runtimeDir,
                     installedRuntimeProvider = { installed },
-                    processStarter = { error("saving a key must not launch ACP") },
+                    processStarter = { error(NO_ACP_FOR_KEYS) },
                     ephemeralHttp =
                         object : EphemeralOpenCodeHttpBridge {
                             override suspend fun <T> withClient(block: suspend (OpenCodeApi) -> T): T = error(NO_SERVER_ON_ONE)
@@ -2527,6 +2527,7 @@ class LocalOpenCodeBackendTest {
         const val NO_SERVER_ON_ONE = "1.x reads auth.json itself"
         const val OPENAI = "openai"
         const val CUSTOM_PROVIDER = "acme"
+        const val NO_ACP_FOR_KEYS = "saving a key must not launch ACP"
         const val FOREIGN_KEY = "key-from-another-tool"
         const val GLM = "glm-4.6"
         const val AUTH_JSON = "root/.local/share/opencode/auth.json"
