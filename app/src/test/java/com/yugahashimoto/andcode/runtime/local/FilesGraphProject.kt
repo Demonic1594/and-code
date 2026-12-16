@@ -270,6 +270,8 @@ open class FilesGraphProject {
         return python(
             "import json, os",
             "os.environ['ANDCODE_GRAPH_CACHE'] = r'''${cache.canonicalPath}'''",
+            // The answers here are the ones without language servers, whatever the host has installed or turned on.
+            "os.environ['ANDCODE_LSP'] = '0'",
             "os.chdir(r'''${cwd.canonicalPath}''')",
             // Hides ripgrep and ctags, as on a guest that lacks them.
             if (withoutPrograms) "m._which = lambda *names: None" else "",
