@@ -1906,11 +1906,63 @@ def _check_python(path, text):
     return None
 
 
+# JSON with comments and trailing commas by specification: TypeScript's and VS Code's configuration files and
+# the few other well-known ones. A strict parser called 22 of VS Code's own files broken on a clean checkout.
+JSONC_NAMES = re.compile(r"^(?:tsconfig|jsconfig)[^/]*\.json$")
+JSONC_SUFFIXES = (".code-workspace",)
+JSONC_FILES = {"devcontainer.json", "language-configuration.json", "biome.json", "turbo.json", "tslint.json", "angular.json", "typedoc.json"}
+JSONC_FOLDERS = {".vscode"}
+
+
+def _is_jsonc(path):
+    """Whether [path] is one of the files read as JSON with comments and trailing commas."""
+    path = Path(path)
+    name = path.name.lower()
+    return bool(JSONC_NAMES.match(name)) or name.endswith(JSONC_SUFFIXES) or name in JSONC_FILES or path.parent.name.lower() in JSONC_FOLDERS
+
+
+def _without_json_comments(text):
+    """[text] with each comment replaced by blanks, its newlines kept, so everything stays on its line."""
+    out = []
+    i, size = 0, len(text)
+    while i < size:
+        ch = text[i]
+        if ch == '"':
+            end = i + 1
+            while end < size and text[end] != '"':
+                end += 2 if text[end] == "\\" else 1
+            out.append(text[i : end + 1])
+            i = end + 1
+        elif text.startswith("//", i):
+            end = text.find("\n", i)
+            i = size if end < 0 else end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = size if end < 0 else end + 2
+            out.extend("\n" if c == "\n" else " " for c in text[i:end])
+            i = end
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+_TRAILING_COMMA = re.compile(r",(?=[ \t\r\n]*[}\]])")
+
+
 def _check_json(path, text):
     try:
         json.loads(text)
     except json.JSONDecodeError as exc:
-        return f"line {exc.lineno}: {exc.msg}"
+        if not _is_jsonc(path):
+            return f"line {exc.lineno}: {exc.msg}"
+        try:
+            # The comments went to blanks in place, so an error left names the line it is on.
+            json.loads(_TRAILING_COMMA.sub("", _without_json_comments(text)))
+        except json.JSONDecodeError as relaxed:
+            return f"line {relaxed.lineno}: {relaxed.msg}"
+        except RecursionError:
+            return f"line {exc.lineno}: {exc.msg}"
     return None
 
 
