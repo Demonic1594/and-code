@@ -9,6 +9,8 @@ import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
 import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
 import com.yugahashimoto.andcode.core.api.OpenCodePart
+import com.yugahashimoto.andcode.core.api.OpenCodeSessionTokens
+import com.yugahashimoto.andcode.core.api.OpenCodeTime
 import com.yugahashimoto.andcode.core.api.OpenCodeTodo
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.PromptRequest
@@ -1004,12 +1006,13 @@ class LocalOpenCodeBackendTest {
         }
 
     @Test
-    fun `replies keep the model they were sent with, also after session load replays them`() =
+    fun `replies keep their model and usage, also after session load replays them`() =
         runBlocking {
             val sharedDir = temporaryFolder.newFolder("reply-model")
             val sessionId = "ses_model_usage"
             val prompt = "Explain the build"
             val reply = "It uses Gradle"
+            val assistant = "assistant"
             val (firstBackend, _) =
                 createBackendWithRuntime(runtimeDir = sharedDir) { method, id, _, send ->
                     when (method) {
@@ -1018,7 +1021,18 @@ class LocalOpenCodeBackendTest {
                         "session/set_config_option" -> send(rpcResult(id, buildJsonObject {}))
                         "session/prompt" -> {
                             send(sessionUpdateText(sessionId, "agent_message_chunk", reply))
-                            send(rpcResult(id, buildJsonObject { put("stopReason", "end_turn") }))
+                            send(
+                                rpcResult(
+                                    id,
+                                    buildJsonObject {
+                                        put("stopReason", "end_turn")
+                                        putJsonObject("usage") {
+                                            put("inputTokens", 1200)
+                                            put("outputTokens", 300)
+                                        }
+                                    },
+                                ),
+                            )
                         }
                     }
                 }
@@ -1037,8 +1051,9 @@ class LocalOpenCodeBackendTest {
             idleDeferred.await()
 
             val expected = OpenCodeModelReference(providerId = "zai-coding-plan", modelId = "glm-5.4")
-            val saved = firstBackend.storedMessages(sessionId).single { it.info.role == "assistant" }
+            val saved = firstBackend.storedMessages(sessionId).single { it.info.role == assistant }
             assertEquals(expected, saved.info.effectiveModel)
+            assertEquals(1200L, saved.info.tokens?.input)
             firstBackend.stopProcess()
 
             val (restartedBackend, _) =
@@ -1062,51 +1077,72 @@ class LocalOpenCodeBackendTest {
                     }
                 }
 
-            val replayed = restartedBackend.listMessages(sessionId).single { it.info.role == "assistant" }
+            val replayed = restartedBackend.listMessages(sessionId).single { it.info.role == assistant }
             assertEquals(expected, replayed.info.effectiveModel)
-            val persisted = restartedBackend.storedMessages(sessionId).single { it.info.role == "assistant" }
+            assertEquals(saved.info.tokens, replayed.info.tokens)
+            assertEquals(saved.info.time, replayed.info.time)
+            val persisted = restartedBackend.storedMessages(sessionId).single { it.info.role == assistant }
             assertEquals(expected, persisted.info.effectiveModel)
+            assertEquals(saved.info.tokens, persisted.info.tokens)
         }
 
     @Test
-    fun `carryAssistantModels matches repeated prompts by occurrence and falls back to position only when counts agree`() {
+    fun `carryAssistantInfo matches repeated prompts from the newest and falls back to position only when counts agree`() {
         val first = OpenCodeModelReference(providerId = "zai-coding-plan", modelId = "glm-5.4")
         val second = OpenCodeModelReference(providerId = "openrouter", modelId = "anthropic/claude")
         val again = "again"
+        val user = "user"
+        val assistant = "assistant"
 
         fun message(
             id: String,
             role: String,
             text: String,
             model: OpenCodeModelReference? = null,
+            created: Long = 0L,
         ) = OpenCodeMessage(
-            info = OpenCodeMessageInfo(id = id, sessionId = "s", role = role, model = model),
+            info =
+                OpenCodeMessageInfo(
+                    id = id,
+                    sessionId = "s",
+                    role = role,
+                    time = OpenCodeTime(created = created),
+                    model = model,
+                    tokens = model?.let { OpenCodeSessionTokens(input = created) },
+                ),
             parts = listOf(OpenCodePart(id = "$id:text", sessionId = "s", messageId = id, type = "text", text = text)),
         )
 
         val saved =
             listOf(
-                message("u1", "user", again),
-                message("a1", "assistant", "one", first),
-                message("u2", "user", again),
-                message("a2", "assistant", "two", second),
+                message("u1", user, again, created = 10L),
+                message("a1", assistant, "one", first, created = 11L),
+                message("u2", user, again, created = 20L),
+                message("a2", assistant, "two", second, created = 21L),
             )
+        // The replay also holds an older turn the saved list lacks: occurrences count from the newest.
         val replayed =
             listOf(
-                message("r0", "user", again),
-                message("r1", "assistant", "one"),
-                message("r2", "user", again),
-                message("r3", "assistant", "two"),
+                message("r0", user, again),
+                message("r1", assistant, "zero"),
+                message("r2", user, again),
+                message("r3", assistant, "one"),
+                message("r4", user, again),
+                message("r5", assistant, "two"),
             )
-        val carried = LocalOpenCodeAcpRuntime.carryAssistantModels(replayed, saved)
-        assertEquals(first, carried[1].info.effectiveModel)
-        assertEquals(second, carried[3].info.effectiveModel)
+        val carried = LocalOpenCodeAcpRuntime.carryAssistantInfo(replayed, saved)
+        assertNull(carried[1].info.effectiveModel)
+        assertEquals(first, carried[3].info.effectiveModel)
+        assertEquals(11L, carried[3].info.time.created)
+        assertEquals(10L, carried[2].info.time.created)
+        assertEquals(OpenCodeSessionTokens(input = 11L), carried[3].info.tokens)
+        assertEquals(second, carried[5].info.effectiveModel)
 
-        val unmatched = listOf(message("r0", "user", "other"), message("r1", "assistant", "one"))
-        assertNull(LocalOpenCodeAcpRuntime.carryAssistantModels(unmatched, saved)[1].info.effectiveModel)
+        val unmatched = listOf(message("r0", user, "other"), message("r1", assistant, "one"))
+        assertNull(LocalOpenCodeAcpRuntime.carryAssistantInfo(unmatched, saved)[1].info.effectiveModel)
 
         val oneSaved = saved.take(2)
-        assertEquals(first, LocalOpenCodeAcpRuntime.carryAssistantModels(unmatched, oneSaved)[1].info.effectiveModel)
+        assertEquals(first, LocalOpenCodeAcpRuntime.carryAssistantInfo(unmatched, oneSaved)[1].info.effectiveModel)
         assertNull(LocalOpenCodeAcpRuntime.modelReferenceOf("no-slash"))
         assertEquals(second, LocalOpenCodeAcpRuntime.modelReferenceOf("openrouter/anthropic/claude"))
     }

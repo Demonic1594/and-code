@@ -625,7 +625,7 @@ class LocalOpenCodeAcpRuntime(
                 // sessions created by ACP and pre-existing sessions created by `opencode serve`.
                 val replayed = loadSessionHistory(sessionId)
                 if (replayed.isEmpty()) return@withContext cached
-                val merged = carryAssistantModels(mergePreservedAttachments(replayed, cached), cached)
+                val merged = carryAssistantInfo(mergePreservedAttachments(replayed, cached), cached)
                 messageStore.remove(sessionId)
                 merged.forEach { messageStore.upsert(sessionId, it) }
                 messageStore.flush()
@@ -871,8 +871,10 @@ class LocalOpenCodeAcpRuntime(
     }
 
     /**
-     * The model this prompt runs on: the one the request names, else the session's current model
-     * config option. Saved on the reply so the Usage screen can name it.
+     * The model this prompt runs on: the one the request names, else the current model config
+     * option. Saved on the reply so the Usage screen can name it. The app's chats always name a
+     * model; the config options are the process's latest, which is this session's right after
+     * [applySessionConfigForPrompt] but may be another session's when the request names none.
      */
     private fun promptModel(request: PromptRequest): OpenCodeModelReference? {
         val providerId = request.providerId?.takeIf(String::isNotBlank)
@@ -1944,68 +1946,94 @@ class LocalOpenCodeAcpRuntime(
         }
 
         /**
-         * Keeps the model saved on each reply when ACP `session/load` replays a session, since the
-         * replay carries no model. A replayed reply takes the model of the saved reply that follows
-         * the same user message (the same occurrence of its text); when no user text matches, it
-         * falls back to the reply's position, but only if both lists hold the same number of replies.
+         * Keeps what was saved on each reply when ACP `session/load` replays a session: its model,
+         * tokens, cost, error and time. The replay carries none of these (its times are made up), so
+         * without this a replay would turn every saved turn into a free, unknown-model turn from now.
+         *
+         * A replayed reply takes the info of the saved reply that answers the same user text, the
+         * same occurrence counted from the newest, since the saved list may lack the oldest turns.
+         * When that text is not among the saved prompts, it falls back to the reply's position, but
+         * only if both lists hold the same number of replies.
          */
-        internal fun carryAssistantModels(
+        internal fun carryAssistantInfo(
             replayed: List<OpenCodeMessage>,
             existing: List<OpenCodeMessage>,
         ): List<OpenCodeMessage> {
             val existingReplies = repliesByPrompt(existing)
-            if (existingReplies.none { it.message.info.effectiveModel != null }) return replayed
+            if (existingReplies.isEmpty()) return replayed
             val replayedReplies = repliesByPrompt(replayed)
-            val modelByPrompt =
-                existingReplies
-                    .mapNotNull { reply -> reply.promptKey?.let { key -> reply.message.info.effectiveModel?.let { key to it } } }
-                    .toMap()
+            val byPrompt = existingReplies.mapNotNull { reply -> reply.promptKey?.let { it to reply } }.toMap()
+            val savedTexts = byPrompt.keys.mapTo(mutableSetOf()) { it.first }
             val sameCount = existingReplies.size == replayedReplies.size
             val result = replayed.toMutableList()
             replayedReplies.forEachIndexed { ordinal, reply ->
+                val key = reply.promptKey
+                val savedReply =
+                    if (key != null && key.first in savedTexts) {
+                        byPrompt[key]
+                    } else {
+                        existingReplies.getOrNull(ordinal)?.takeIf { sameCount }
+                    } ?: return@forEachIndexed
+                val saved = savedReply.message.info
                 val info = reply.message.info
-                if (info.effectiveModel != null) return@forEachIndexed
-                val model =
-                    reply.promptKey?.let(modelByPrompt::get)
-                        ?: existingReplies.getOrNull(ordinal)?.takeIf { sameCount }?.message?.info?.effectiveModel
-                if (model != null) result[reply.position] = reply.message.copy(info = info.copy(model = model))
+                result[reply.position] =
+                    reply.message.copy(
+                        info =
+                            info.copy(
+                                time = saved.time,
+                                model = info.effectiveModel ?: saved.effectiveModel,
+                                tokens = info.tokens ?: saved.tokens,
+                                cost = info.cost ?: saved.cost,
+                                error = info.error ?: saved.error,
+                            ),
+                    )
+                // The prompt's replayed time is made up too; keep it before its reply.
+                val replayedPrompt = reply.prompt.message
+                result[reply.prompt.position] =
+                    replayedPrompt.copy(info = replayedPrompt.info.copy(time = savedReply.prompt.message.info.time))
             }
             return result
         }
 
+        private class Positioned(
+            val position: Int,
+            val message: OpenCodeMessage,
+        )
+
         private class ReplyAt(
             val position: Int,
             val message: OpenCodeMessage,
-            /** The user text this reply answers and which occurrence of that text it is. */
+            /** The user text this reply answers and which occurrence of it, counted from the newest. */
             val promptKey: Pair<String, Int>?,
+            val prompt: Positioned,
         )
 
         /** The first assistant message after each user message, in order. */
         private fun repliesByPrompt(messages: List<OpenCodeMessage>): List<ReplyAt> {
-            val seen = mutableMapOf<String, Int>()
-            var promptKey: Pair<String, Int>? = null
-            var answered = true
-            val replies = mutableListOf<ReplyAt>()
+            val answers = mutableListOf<Pair<Positioned, Positioned>>()
+            var prompt: Positioned? = null
             messages.forEachIndexed { position, message ->
                 when (message.info.role) {
-                    ROLE_USER -> {
-                        val text = userMessageText(message)
-                        promptKey =
-                            text.takeIf(String::isNotEmpty)?.let {
-                                val occurrence = seen.getOrDefault(it, 0)
-                                seen[it] = occurrence + 1
-                                it to occurrence
-                            }
-                        answered = false
-                    }
+                    ROLE_USER -> prompt = Positioned(position, message)
                     ROLE_ASSISTANT ->
-                        if (!answered) {
-                            replies += ReplyAt(position, message, promptKey)
-                            answered = true
+                        prompt?.let { answered ->
+                            answers += Positioned(position, message) to answered
+                            prompt = null
                         }
                 }
             }
-            return replies
+            val laterCount = mutableMapOf<String, Int>()
+            return answers
+                .asReversed()
+                .map { (reply, answered) ->
+                    val key =
+                        userMessageText(answered.message).takeIf(String::isNotEmpty)?.let {
+                            val occurrence = laterCount.getOrDefault(it, 0)
+                            laterCount[it] = occurrence + 1
+                            it to occurrence
+                        }
+                    ReplyAt(reply.position, reply.message, key, answered)
+                }.asReversed()
         }
 
         private fun userMessageText(message: OpenCodeMessage): String = messageText(message)
