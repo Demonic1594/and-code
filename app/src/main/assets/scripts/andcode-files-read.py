@@ -829,7 +829,10 @@ TOOLS = [
                     "description": "Name or names to read (up to 20).",
                 },
                 "path": {"type": "string", "description": "Directory to search; relative paths start at the current directory. Default '.'."},
-                "file": {"type": "string", "description": "Only this file, from the current directory or, when it is under path, from there."},
+                "file": {
+                    "type": "string",
+                    "description": "Only this file, from the current directory or, when it is under path, from there.",
+                },
                 "line": {"type": "integer", "description": "With file: the definition around this line. With name: the match nearest it."},
                 "kind": {"type": "string", "description": "Only this kind, e.g. class, function, method, interface."},
                 "body": {"type": "boolean", "description": "false: signature, doc and member list only. Default true."},

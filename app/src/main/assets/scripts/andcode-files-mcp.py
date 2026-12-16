@@ -2142,7 +2142,15 @@ def _check_python(path, text):
 # the few other well-known ones. A strict parser called 22 of VS Code's own files broken on a clean checkout.
 JSONC_NAMES = re.compile(r"^(?:tsconfig|jsconfig)[^/]*\.json$")
 JSONC_SUFFIXES = (".code-workspace",)
-JSONC_FILES = {"devcontainer.json", "language-configuration.json", "biome.json", "turbo.json", "tslint.json", "angular.json", "typedoc.json"}
+JSONC_FILES = {
+    "devcontainer.json",
+    "language-configuration.json",
+    "biome.json",
+    "turbo.json",
+    "tslint.json",
+    "angular.json",
+    "typedoc.json",
+}
 JSONC_FOLDERS = {".vscode"}
 
 
@@ -2150,7 +2158,12 @@ def _is_jsonc(path):
     """Whether [path] is one of the files read as JSON with comments and trailing commas."""
     path = Path(path)
     name = path.name.lower()
-    return bool(JSONC_NAMES.match(name)) or name.endswith(JSONC_SUFFIXES) or name in JSONC_FILES or path.parent.name.lower() in JSONC_FOLDERS
+    return (
+        bool(JSONC_NAMES.match(name))
+        or name.endswith(JSONC_SUFFIXES)
+        or name in JSONC_FILES
+        or path.parent.name.lower() in JSONC_FOLDERS
+    )
 
 
 def _without_json_comments(text):
@@ -2701,9 +2714,9 @@ def _lint(files, base, wanted, deadline, trusted=False, named=frozenset()):
             if linter.get("project") and linter["name"] not in named:
                 limit = _project_linter_files()
                 if _source_file_count(cwd, linter["suffixes"], limit + 1) > limit:
-                    where = _show(cwd)
+                    shown = _show(cwd)
                     notes.append(
-                        f"{linter['name']} skipped: it checks the whole project in {'this folder' if where == '.' else where}, "
+                        f"{linter['name']} skipped: it checks the whole project in {'this folder' if shown == '.' else shown}, "
                         f"which has more than {limit} {linter['kind']} file(s), whatever is changed here. "
                         f"Pass linters: ['{linter['name']}'] to run it"
                     )
@@ -3019,7 +3032,11 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "name": {"type": "string", "description": "The symbol's name: render, or Report.render for a method of one class."},
-                "at": {"type": "string", "description": "Where name is used, as path:line or path:line:column: returns the definition it resolves to; one that is an import is followed to the declaration it brings in."},
+                "at": {
+                    "type": "string",
+                    "description": "Where name is used, as path:line or path:line:column: returns the definition it resolves to; one that "
+                    "is an import is followed to the declaration it brings in.",
+                },
                 "path": PATH_PROP,
                 "exact": {"type": "boolean", "description": "false matches any symbol containing name (case-insensitive). Default true."},
                 "kind": {"type": "string", "description": "Only this kind, e.g. class, function, method, interface."},
