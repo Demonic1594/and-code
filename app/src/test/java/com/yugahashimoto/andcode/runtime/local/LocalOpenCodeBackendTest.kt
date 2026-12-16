@@ -213,7 +213,7 @@ class LocalOpenCodeBackendTest {
                         "session/new" ->
                             send(rpcResult(id, buildJsonObject { put("sessionId", "ses_model") }))
 
-                        "session/set_config_option" ->
+                        SET_CONFIG_OPTION ->
                             if ((params?.get("configId") as? JsonPrimitive)?.contentOrNull == MODEL_CONFIG_ID) {
                                 send(rpcError(id, -32602, "Model not found: removed/model"))
                             } else {
@@ -1292,7 +1292,7 @@ class LocalOpenCodeBackendTest {
                     when (method) {
                         "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
                         "session/new" -> send(rpcResult(id, buildJsonObject { put("sessionId", sessionId) }))
-                        "session/set_config_option" -> send(rpcResult(id, buildJsonObject {}))
+                        SET_CONFIG_OPTION -> send(rpcResult(id, buildJsonObject {}))
                         "session/prompt" -> {
                             send(sessionUpdateText(sessionId, "agent_message_chunk", reply))
                             send(
@@ -1424,7 +1424,7 @@ class LocalOpenCodeBackendTest {
                 createBackendWithRuntime { method, id, params, send ->
                     when (method) {
                         "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
-                        "session/set_config_option" -> send(rpcResult(id, buildJsonObject {}))
+                        SET_CONFIG_OPTION -> send(rpcResult(id, buildJsonObject {}))
                         "session/new" -> {
                             val (sessionId, model) = newSessions.removeFirst()
                             if (sessionId == second) {
@@ -2825,5 +2825,6 @@ class LocalOpenCodeBackendTest {
 
 private const val ROLE_USER_NAME = "user"
 private const val MODEL_CONFIG_ID = "model"
+private const val SET_CONFIG_OPTION = "session/set_config_option"
 private const val ROLE_ASSISTANT_NAME = "assistant"
 private const val GLM_5_4 = "glm-5.4"
