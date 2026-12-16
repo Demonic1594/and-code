@@ -149,6 +149,52 @@ def _repo(args):
     return top, (None if rel == "." else rel), target
 
 
+def _repos_below(folder, depth=2, limit=2000):
+    """Git work trees in the folders up to [depth] levels below [folder], nearest first, sorted."""
+    found, level, seen = [], [Path(folder)], 0
+    for _ in range(depth):
+        below = []
+        for parent in level:
+            try:
+                entries = sorted(os.scandir(parent), key=lambda e: e.name)
+            except OSError:
+                continue
+            for entry in entries:
+                if entry.name.startswith(".") or entry.name == "node_modules" or not entry.is_dir(follow_symlinks=False):
+                    continue
+                seen += 1
+                if seen > limit:
+                    return found
+                if os.path.lexists(os.path.join(entry.path, ".git")):
+                    found.append(Path(entry.path))
+                else:
+                    below.append(Path(entry.path))
+        level = below
+    return found
+
+
+def _find_repo(handler):
+    """
+    [handler] for a call with no path from a folder that is no git repository, such as the workspace
+    the agent starts in with the project cloned below it: the one repository below is used, and the
+    reply says so; several are listed, to pick one by path.
+    """
+
+    def call(args):
+        if args.get("path") or S._git_root(Path.cwd()) is not None:
+            return handler(args)
+        repos = _repos_below(Path.cwd())
+        if not repos:
+            raise S.ToolError(f"{Path.cwd()} is not inside a git repository, and none is in the folders below it; pass path to a folder in one")
+        if len(repos) > 1:
+            names = ", ".join(S._show(r) for r in repos[:10]) + (f" and {len(repos) - 10} more" if len(repos) > 10 else "")
+            raise S.ToolError(f"{Path.cwd()} is not inside a git repository; pass path to one of the {len(repos)} below it: {names}")
+        reply = handler({**args, "path": str(repos[0])})
+        return f"No path given, and {Path.cwd()} is no git repository: this is {S._show(repos[0])}, the one repository below it.\n{reply}"
+
+    return call
+
+
 def _rev(top, value, what):
     """[value] checked as one revision that names a commit; returns it unchanged."""
     value = str(value or "").strip()
@@ -364,6 +410,51 @@ def _untracked_lines(top, path, limit_bytes):
     return [head] + ["+" + line for line in lines], size, total
 
 
+MAX_LITERAL_PATHS = 500
+
+
+def _literal(paths):
+    return [f":(top,literal){path}" for path in paths]
+
+
+def _status(top, specs, untracked, staged):
+    """
+    (changed paths, untracked paths, paths whose changes are all staged) from one `git status`, for a
+    diff against HEAD; None when git cannot answer, and the diff then finds them its own way. With
+    [staged], only changes in the index count. A renamed file is named by both its old and new path,
+    so the diff can still pair them.
+    """
+    code, out, _ = _git(top, ["status", "--porcelain=v2", "-z", "--no-renames" if staged else "--renames",
+                              f"--untracked-files={'all' if untracked else 'no'}", "--ignore-submodules=none", "--", *specs], check=False)
+    if code != 0:
+        return None
+    changed, new, staged_only = [], [], set()
+    items = out.split("\0")
+    i = 0
+    while i < len(items):
+        line = items[i]
+        i += 1
+        if not line:
+            continue
+        kind = line[0]
+        if kind == "?":
+            new.append(line[2:])
+            continue
+        if kind not in "12u":
+            continue
+        fields = line.split(" ", {"1": 8, "2": 9, "u": 10}[kind])
+        path, xy = fields[-1], fields[1]
+        if staged and xy[0] == ".":
+            continue
+        changed.append(path)
+        if kind == "2":
+            changed.append(items[i])  # the old name follows in its own field
+            i += 1
+        if not staged and xy[0] != "." and xy[1] == ".":
+            staged_only.add(path)
+    return changed, new, staged_only
+
+
 def _changed_names(top, args, specs):
     """Paths git lists for `git diff --name-only` with [args]: nothing when git cannot answer."""
     code, out, _ = _git(top, ["diff", "--name-only", "-z", *args, "--", *specs], check=False)
@@ -455,10 +546,21 @@ def tool_git_diff(args):
         if not has_head:
             title += " (no commits yet)"
         working_tree = not staged
-    rows = _numstat(top, diff_args, specs)
-    untracked = _untracked(top, specs) if working_tree and args.get("untracked") is not False else []
-    # In the reply that mixes staged and unstaged changes, a file whose changes are all staged says so.
-    staged_only = _changed_names(top, ["--cached"], specs) - _changed_names(top, [], specs) if working_tree and not commit else set()
+    want_untracked = working_tree and args.get("untracked") is not False
+    status = None if commit or base else _status(top, specs, want_untracked, staged)
+    if status is not None:
+        # One `git status` answers a clean tree on its own, and otherwise names the files the
+        # diff has to look at: on a big tree each further pass over every file costs seconds.
+        changed, untracked, staged_only = status
+        if not changed and not untracked:
+            where = f" under {rel}" if rel else ""
+            return "\n".join(header + [f"{title}: no changes{where}."])
+        rows = _numstat(top, diff_args, _literal(changed) if len(changed) <= MAX_LITERAL_PATHS else specs) if changed else []
+    else:
+        rows = _numstat(top, diff_args, specs)
+        untracked = _untracked(top, specs) if want_untracked else []
+        # In the reply that mixes staged and unstaged changes, a file whose changes are all staged says so.
+        staged_only = _changed_names(top, ["--cached"], specs) - _changed_names(top, [], specs) if working_tree else set()
     if not rows and not untracked:
         where = f" under {rel}" if rel else ""
         return "\n".join(header + [f"{title}: no changes{where}."])
@@ -740,7 +842,7 @@ def tool_git_blame(args):
             continue
         if current is not None and " " in line:
             key, value = line.split(" ", 1)
-            if key in ("author", "author-time", "summary") and key not in current:
+            if key in ("author", "author-time", "author-tz", "summary") and key not in current:
                 current[key] = value
     if not runs:
         return f"No lines to blame in {S._show(target)}."
@@ -751,7 +853,15 @@ def tool_git_blame(args):
         if set(sha) == {"0"}:
             return "not committed yet"
         when = info.get("author-time")
-        day = datetime.datetime.fromtimestamp(int(when), datetime.timezone.utc).strftime("%Y-%m-%d") if when and when.isdigit() else "?"
+        # The day in the author's own time zone, as git log --date=short shows it, not in UTC.
+        tz = re.fullmatch(r"([+-])(\d\d)(\d\d)", info.get("author-tz", ""))
+        offset = datetime.timedelta(hours=int(tz.group(2)), minutes=int(tz.group(3))) if tz else None
+        # A commit can carry a made-up zone such as +9900, which datetime refuses: UTC then.
+        if offset is None or offset >= datetime.timedelta(hours=24):
+            zone = datetime.timezone.utc
+        else:
+            zone = datetime.timezone(offset if tz.group(1) == "+" else -offset)
+        day = datetime.datetime.fromtimestamp(int(when), zone).strftime("%Y-%m-%d") if when and when.isdigit() else "?"
         return f"{day} {info.get('author', '?')}: {S._shorten(info.get('summary', ''), 80)}"
 
     code = args.get("code") is True
@@ -851,9 +961,9 @@ def register(namespace):
     global S
     S = _Server(namespace)
     handlers = {
-        "files_git_diff": tool_git_diff,
-        "files_git_history": tool_git_history,
-        "files_git_blame": tool_git_blame,
+        "files_git_diff": _find_repo(tool_git_diff),
+        "files_git_history": _find_repo(tool_git_history),
+        "files_git_blame": _find_repo(tool_git_blame),
     }
     return _tools(), handlers
 

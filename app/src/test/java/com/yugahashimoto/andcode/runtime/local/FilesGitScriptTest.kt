@@ -301,6 +301,34 @@ class FilesGitScriptTest {
         assertTrue(small, Regex("@@ new file, its first \\d+ of 400 line\\(s\\) @@").containsMatchIn(small))
     }
 
+    @Test
+    fun `with no path in a folder that is no repository, the one repository below it is used`() {
+        write("src/Main.kt", "fun main() {}")
+        val workspace = folder.root
+
+        val diff = tool("files_git_diff", """{"stat": true}""", workspace)
+        File(workspace, "other/clone").mkdirs()
+        val builder = ProcessBuilder("git", "init", "-q").directory(File(workspace, "other/clone"))
+        check(builder.start().waitFor(30, TimeUnit.SECONDS))
+        val several = callTool("files_git_history", "{}", workspace)
+
+        val lead = "No path given, and ${workspace.canonicalPath} is no git repository: this is project, the one repository below it."
+        assertTrue(diff, diff.startsWith(lead))
+        assertTrue(diff, diff.contains("src/Main.kt"))
+        assertTrue(several, several.contains("pass path to one of the 2 below it: project, other/clone"))
+    }
+
+    @Test
+    fun `blame dates a commit by the author's own time zone, as git log does`() {
+        write("late.txt", "night")
+        git("add", "late.txt")
+        git("-c", "user.name=Owl", "-c", "user.email=owl@example.com", "commit", "-q", "-m", "late", "--date=2026-03-01T23:30:00-0800")
+
+        val blame = tool("files_git_blame", """{"path": "late.txt"}""")
+
+        assertTrue(blame, blame.contains("2026-03-01 Owl: late"))
+    }
+
     private fun write(
         path: String,
         vararg lines: String,
@@ -334,8 +362,9 @@ class FilesGitScriptTest {
     private fun tool(
         name: String,
         arguments: String,
+        cwd: File = project,
     ): String {
-        val reply = JSONObject(callTool(name, arguments))
+        val reply = JSONObject(callTool(name, arguments, cwd))
         check(!reply.optBoolean("isError")) { reply.toString() }
         return reply.getJSONArray("content").getJSONObject(0).getString("text")
     }
@@ -343,6 +372,7 @@ class FilesGitScriptTest {
     private fun callTool(
         name: String,
         arguments: String,
+        cwd: File = project,
     ): String {
         val request = JSONObject().put("name", name).put("arguments", JSONObject(arguments))
         val driver =
@@ -353,7 +383,7 @@ class FilesGitScriptTest {
                         "spec = importlib.util.spec_from_file_location('m', r'''${script.absolutePath}''')",
                         "m = importlib.util.module_from_spec(spec)",
                         "spec.loader.exec_module(m)",
-                        "os.chdir(r'''${project.canonicalPath}''')",
+                        "os.chdir(r'''${cwd.canonicalPath}''')",
                         "request = json.loads(r'''$request''')",
                         "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
                         "print(json.dumps(reply['result']))",
@@ -361,7 +391,10 @@ class FilesGitScriptTest {
                 )
             }
         // -B: loading the scripts must not leave a __pycache__ beside them in the assets.
-        val process = ProcessBuilder("python3", "-I", "-B", driver.absolutePath).redirectErrorStream(true).start()
+        // The temporary folder may be inside a checkout (Gradle keeps it in the build folder): git stops above it.
+        val builder = ProcessBuilder("python3", "-I", "-B", driver.absolutePath).redirectErrorStream(true)
+        builder.environment()["GIT_CEILING_DIRECTORIES"] = folder.root.canonicalFile.parent
+        val process = builder.start()
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor(60, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
         return output.trim()

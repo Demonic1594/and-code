@@ -85,7 +85,7 @@ class CheckpointMcpScriptTest {
         )
 
     @Test
-    fun `the server lists the four checkpoint tools`() {
+    fun `the server lists the five checkpoint tools`() {
         val driver = temp.newFile()
         driver.writeText(
             "import importlib.util\n" +
@@ -97,7 +97,7 @@ class CheckpointMcpScriptTest {
         val process = ProcessBuilder("python3", "-I", "-B", driver.path).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText().trim()
         process.waitFor(30, TimeUnit.SECONDS)
-        assertEquals("checkpoint_diff,checkpoint_list,checkpoint_restore,checkpoint_save", output)
+        assertEquals("checkpoint_delete,checkpoint_diff,checkpoint_list,checkpoint_restore,checkpoint_save", output)
     }
 
     @Test
@@ -269,6 +269,18 @@ class CheckpointMcpScriptTest {
         check(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
     }
 
+    /** Runs git with [args] in [folder] and returns its output. */
+    private fun git(
+        folder: File,
+        vararg args: String,
+    ): String {
+        val command = listOf("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid") + args
+        val process = ProcessBuilder(command).directory(folder).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
+        return output.trim()
+    }
+
     /** A clone inside the chat's folder, which the app already snapshots: the device test that found the bug. */
     private fun nestedClone(): File {
         File(workspace, TOP).writeText("top\n")
@@ -365,6 +377,73 @@ class CheckpointMcpScriptTest {
         call("checkpoint_restore", "{'id': '${listed.getJSONObject(0).getString("id")}'}")
         assertEquals("theirs, changed\n", File(nested, "own.txt").readText())
     }
+
+    @Test
+    fun `a clone's first checkpoint starts from its own index and then needs nothing of its git`() {
+        val clone = File(workspace, "clone").apply { mkdirs() }
+        gitInit(clone)
+        CLONE_FILES.forEach { File(clone, it).apply { parentFile.mkdirs() }.writeText("$it committed\n") }
+        git(clone, "add", "-A")
+        git(clone, "commit", "-qm", "init")
+        File(clone, A_PY).writeText("a.py changed, not committed\n")
+        File(clone, "untracked.txt").writeText("untracked\n")
+        val dir = "'dir': r'''${clone.path}'''"
+
+        val id = call("checkpoint_save", "{$dir}").getString("id")
+
+        val history = File(ShadowSnapshots.gitDir(root.path, clone.path))
+        assertFalse("borrows no objects once saved", File(history, "objects/info/alternates").exists())
+        assertEquals("", git(history, "--git-dir=${history.path}", "fsck", "--connectivity-only", "--no-dangling"))
+        // The checkpoint holds every file as it is now: committed, changed or untracked.
+        CLONE_FILES.forEach { File(clone, it).writeText("overwritten\n") }
+        File(clone, "untracked.txt").delete()
+        call("checkpoint_restore", "{'id': '$id', $dir}")
+        assertEquals("a.py changed, not committed\n", File(clone, A_PY).readText())
+        assertEquals("pkg/c.py committed\n", File(clone, C_PY).readText())
+        assertEquals("untracked\n", File(clone, "untracked.txt").readText())
+    }
+
+    @Test
+    fun `a clone whose own git config filters files is saved from the files themselves`() {
+        val clone = File(workspace, "filtered").apply { mkdirs() }
+        gitInit(clone)
+        // Through include.path, as a repository that ships its own .gitconfig sets it up.
+        File(clone, "shared.gitconfig").writeText("[filter \"strip\"]\n\tclean = sed s/secret/XXX/\n")
+        git(clone, "config", "include.path", "../shared.gitconfig")
+        File(clone, ".gitattributes").writeText("*.txt filter=strip\n")
+        File(clone, "notes.txt").writeText("my secret\n")
+        // Older than the index, so git trusts the index for it rather than hashing it again.
+        File(clone, "notes.txt").setLastModified(System.currentTimeMillis() - 60_000)
+        git(clone, "add", "-A")
+        git(clone, "commit", "-qm", "init")
+        assertEquals("my XXX", git(clone, "show", "HEAD:notes.txt"))
+        val dir = "'dir': r'''${clone.path}'''"
+
+        val id = call("checkpoint_save", "{$dir}").getString("id")
+
+        File(clone, "notes.txt").writeText("overwritten\n")
+        call("checkpoint_restore", "{'id': '$id', $dir}")
+        assertEquals("my secret\n", File(clone, "notes.txt").readText())
+    }
+
+    @Test
+    fun `checkpoint_delete removes the agent's checkpoints, keeps the app's, and list shows the space used`() =
+        runBlocking {
+            File(workspace, "a.txt").writeText("one\n")
+            requireNotNull(appSnapshots().snapshot(workspace.path))
+            val first = call("checkpoint_save", "{'label': 'first'}").getString("id")
+            call("checkpoint_save", "{'label': 'second'}")
+            assertTrue(call("checkpoint_list").getString("storage").contains(root.path))
+
+            assertEquals(1, call("checkpoint_delete", "{'id': '$first'}").getInt("deleted"))
+            assertTrue(call("checkpoint_delete").getString("error").contains("all: true"))
+            assertEquals(1, call("checkpoint_delete", "{'all': True}").getInt("deleted"))
+
+            val left = call("checkpoint_list").getJSONArray("checkpoints")
+            assertEquals(listOf("turn-start"), (0 until left.length()).map { left.getJSONObject(it).getString("kind") })
+            val turnStart = left.getJSONObject(0).getString("id")
+            assertTrue(call("checkpoint_delete", "{'id': '$turnStart'}").getString("error").contains("only the app removes"))
+        }
 
     @Test
     fun `with no folder given, a folder holding other projects is refused`() =

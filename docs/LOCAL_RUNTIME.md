@@ -279,7 +279,8 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 エージェントが大胆な変更を試す前にプロジェクトのファイルを保存し、うまくいかなければ一手で戻せるようにする。アプリがメッセージごとに取る復元ポイント（`ShadowSnapshots`）と同じ、ワークスペース外のシャドウgit履歴を使うので、プロジェクト自身のgitには触れない。
 
 - `andcode-checkpoint-mcp.py` が `/usr/local/bin` に入り、全エージェントのMCP設定へ `and-code-checkpoints` サーバーとして登録される（既存インストールも起動時に補完される）
-- ツール: `checkpoint_save`（ラベル付きで保存）/ `checkpoint_list`（新しい順。アプリが直近のメッセージ前に取った復元ポイントも `turn-start` として載る）/ `checkpoint_diff`（チェックポイントから今までの変更。新規ファイルも含む）/ `checkpoint_restore`（全ファイル、または `paths` だけ戻す）
+- ツール: `checkpoint_save`（ラベル付きで保存）/ `checkpoint_list`（新しい順。アプリが直近のメッセージ前に取った復元ポイントも `turn-start` として載る）/ `checkpoint_diff`（チェックポイントから今までの変更。新規ファイルも含む）/ `checkpoint_restore`（全ファイル、または `paths` だけ戻す）/ `checkpoint_delete`（エージェントのチェックポイントを1件または全部消す。アプリの復元ポイントは消さない）。`checkpoint_list` は履歴の使用容量も返す
+- gitプロジェクトでの最初の保存は、プロジェクトのindexとオブジェクトを借りて始め、gitと違うファイルだけをハッシュする。借りたオブジェクトはその場で履歴へコピーするので、以後の保存・復元はプロジェクトのgitに頼らない
 - エージェントのチェックポイントは `refs/checkpoints/` に置くので、アプリの `refs/snapshots/` の間引きでは消えない。ワークスペースごとに新しい30件を残す
 - 除外（`node_modules`・`build` などの依存・ビルドフォルダ、gitignore対象、入れ子のgitリポジトリ）はアプリのスナップショットと同じ。無視されたファイルを上書きする復元は何も変えずに断る
 - 復元の前に今のファイルを必ず保存し、その id を `undo` として返すので、復元自体も取り消せる

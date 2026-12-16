@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -108,6 +109,10 @@ def _git_base(root: str, workspace: str) -> list:
     ]
 
 
+# Settings that change what git stores for a file: clean filters and line endings.
+CONTENT_SETTINGS = r"^(filter\..*\.(clean|process)|core\.(autocrlf|eol|attributesfile|safecrlf))$"
+
+
 class History:
     """The shadow history of one workspace."""
 
@@ -181,15 +186,121 @@ class History:
         self.git("add", "-A", "--", ":/", env=env, timeout=SAVE_TIMEOUT_S)
         return self.git("write-tree", env=env).strip()
 
-    def save(self, label: str) -> str:
+    def save(self, label: str, seed: bool = True) -> str:
         self.ensure()
-        tree = self.stage_all()
-        commit = self.git("commit-tree", tree, "-m", f"checkpoint: {label}").strip()
-        # Named by creation time so pruning keeps the newest even within one second.
-        self.git("update-ref", f"refs/checkpoints/{time.time_ns():020d}-{commit}", commit)
-        self.git("update-ref", "HEAD", commit)
+        seeded = seed and self.seed_from_project()
+        try:
+            tree = self.stage_all()
+            commit = self.git("commit-tree", tree, "-m", f"checkpoint: {label}").strip()
+            # Named by creation time so pruning keeps the newest even within one second.
+            self.git("update-ref", f"refs/checkpoints/{time.time_ns():020d}-{commit}", commit)
+            self.git("update-ref", "HEAD", commit)
+            if seeded:
+                self.own_borrowed_objects()
+        except (CheckpointError, subprocess.TimeoutExpired):
+            if seeded:
+                # Never leave a history that needs the project's objects: start it again without them.
+                self.forget_seed()
+                return self.save(label, seed=False)
+            raise
         self.prune()
         return commit
+
+    def project_git(self) -> str:
+        """The workspace's own .git folder when the workspace is the top of a plain git repository."""
+        dot = os.path.join(self.workspace, ".git")
+        if not os.path.isdir(dot) or not os.path.isfile(os.path.join(dot, "index")) or not os.path.isdir(os.path.join(dot, "objects")):
+            return ""
+        return dot
+
+    def seed_from_project(self) -> bool:
+        """
+        The first save of a history whose workspace is a git repository (a clone) starts from that
+        repository's index, borrowing its objects: git then hashes only the files changed since the
+        repository's last commit or checkout, not every file (31 s for 15,000 files on a phone).
+        own_borrowed_objects copies what the history uses before the save returns.
+        """
+        index = os.path.join(self.dir, "index")
+        dot = self.project_git()
+        if os.path.exists(index) or not dot:
+            return False
+        if self.git("rev-parse", "--verify", "-q", "HEAD", check=False)[0] == 0:
+            return False  # an earlier history lost its index: stage it the usual way
+        # A split or sparse index points at files of the project's own .git; a plain one is self-contained.
+        if any(name.startswith("sharedindex.") for name in os.listdir(dot)):
+            return False
+        flags = subprocess.run(
+            ["git", f"--git-dir={dot}", "config", "--get-regexp", r"^(core\.splitindex|index\.sparse|core\.sparsecheckout)$"],
+            capture_output=True,
+            text=True,
+            timeout=COMMAND_TIMEOUT_S,
+        )
+        if any(line.split()[-1].lower() in ("true", "1", "yes", "on") for line in flags.stdout.splitlines() if line.split()):
+            return False
+        # The project's index holds what its own clean filters and line-ending settings made of each
+        # file (a notebook stripped of its outputs, git-crypt's ciphertext, LF for CRLF), and a file
+        # git is told to assume unchanged may differ from it. The history reads neither the project's
+        # .git/config nor its info/attributes, so it would keep those blobs for files it never rehashes,
+        # and a restore would write them back over the real files: such a project is staged from scratch.
+        # Read in every scope with includes followed (include.path, includeIf, config.worktree) and compared
+        # with what the history itself reads: a setting only the project sees stops the seed.
+        project = subprocess.run(
+            ["git", f"--git-dir={dot}", "config", "--get-regexp", CONTENT_SETTINGS],
+            cwd=self.workspace,
+            capture_output=True,
+            text=True,
+            timeout=COMMAND_TIMEOUT_S,
+        )
+        code, own, _ = self.git("config", "--get-regexp", CONTENT_SETTINGS, check=False)
+        if project.returncode not in (0, 1) or code not in (0, 1) or project.stdout.strip() != own.strip():
+            return False
+        if os.path.exists(os.path.join(dot, "info", "attributes")):
+            return False
+        alternates = os.path.join(self.dir, "objects", "info", "alternates")
+        try:
+            os.makedirs(os.path.dirname(alternates), exist_ok=True)
+            with open(os.path.join(dot, "index"), "rb") as src, open(index + ".seed", "wb") as dst:
+                dst.write(src.read())
+                written = os.fstat(src.fileno())
+            # Its own time kept, as in current_tree: git's racy-entry check depends on it.
+            os.utime(index + ".seed", ns=(written.st_atime_ns, written.st_mtime_ns))
+            with open(alternates, "w", encoding="utf-8") as f:
+                f.write(os.path.abspath(os.path.join(dot, "objects")) + "\n")
+            os.replace(index + ".seed", index)
+            # Lower-case tags are assumed unchanged, S is skip-worktree: git would not look at those files.
+            tags = self.git("ls-files", "-v", "-z")
+            if any(entry[:1].islower() or entry[:1] == "S" for entry in tags.split("\0") if entry):
+                self.forget_seed()
+                return False
+            # Submodules are nested repositories, which the history leaves out.
+            listed = self.git("ls-files", "-s", "-z")
+            links = [line.split("\t", 1)[1] for line in listed.split("\0") if line.startswith("160000 ")]
+            if links:
+                self.git("rm", "-q", "--cached", "--pathspec-from-file=-", "--pathspec-file-nul", input_bytes="\0".join(links).encode("utf-8"))
+        except (OSError, CheckpointError, subprocess.TimeoutExpired):
+            self.forget_seed()
+            return False
+        return True
+
+    def own_borrowed_objects(self) -> None:
+        """Copies the objects the history borrowed into a pack of its own, then stops borrowing: the
+        project's own gc or a re-clone must never take a checkpoint's files with it."""
+        # No delta search (window 0): on a phone it would cost more than the hashing the seed saved.
+        self.git("-c", "pack.window=0", "repack", "-a", "-d", "-q", timeout=SAVE_TIMEOUT_S)
+        os.remove(os.path.join(self.dir, "objects", "info", "alternates"))
+        self.git("fsck", "--connectivity-only", "--no-dangling", "--no-progress", timeout=SAVE_TIMEOUT_S)
+
+    def forget_seed(self) -> None:
+        """Drops a seeded index, the history's borrowing and what a save made with them (a seeded
+        history is new, so all of its refs), so the next save stages from scratch."""
+        for leftover in ("objects/info/alternates", "index", "index.seed"):
+            try:
+                os.remove(os.path.join(self.dir, leftover))
+            except OSError:
+                pass
+        for ref in self.git("for-each-ref", "--format=%(refname)", "refs/checkpoints", check=False)[1].split():
+            self.git("update-ref", "-d", ref, check=False)
+        self.git("update-ref", "-d", "HEAD", check=False)
 
     def prune(self) -> None:
         refs = self.git("for-each-ref", "--sort=-refname", "--format=%(refname)", "refs/checkpoints").split()
@@ -452,9 +563,10 @@ def _folder(history: History) -> dict:
     return named
 
 
-def _paths(args: dict, sub: str = "") -> list:
+def _paths(args: dict, sub: str = "", workspace: str = "") -> list:
     """The paths asked for, relative to the workspace. In a subfolder of it they are read from that
-    subfolder, and with none given the subfolder itself is the limit."""
+    subfolder, and with none given the subfolder itself is the limit. An absolute path inside the
+    workspace is taken too, as the files tools write them."""
     raw = args.get("paths") or []
     if isinstance(raw, str):
         raw = [raw]
@@ -464,7 +576,11 @@ def _paths(args: dict, sub: str = "") -> list:
         if not p:
             continue
         if os.path.isabs(p):
-            raise CheckpointError(f"paths are relative to the project folder: {p}")
+            inside = os.path.relpath(os.path.normpath(p), workspace) if workspace else ".."
+            if inside == ".." or inside.startswith("../"):
+                raise CheckpointError(f"{p} is not inside the project folder {workspace or ''}".rstrip())
+            paths.append(inside)
+            continue
         if ".." in Path(p).parts:
             raise CheckpointError(f"paths stay inside the project folder: {p}")
         paths.append(os.path.normpath(os.path.join(sub, p)) if sub else p)
@@ -490,19 +606,89 @@ def tool_save(args: dict) -> dict:
     return {"id": commit[:12], "label": label, **_folder(history)}
 
 
+def _size(folder: str) -> int:
+    """Bytes the files under [folder] take on disk."""
+    total = 0
+    for current, _, files in os.walk(folder):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(current, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def _bytes(count: int) -> str:
+    for unit in ("bytes", "KB", "MB"):
+        if count < 1024 or unit == "MB":
+            return f"{count:.0f} {unit}" if unit == "bytes" else f"{count:.1f} {unit}"
+        count /= 1024
+    return ""
+
+
 def tool_list(args: dict) -> dict:
     history, _ = _history(args)
     with Locked(history):
         items = history.entries()
+        size = _size(history.dir) if os.path.isdir(history.dir) else 0
     return {
         **_folder(history),
         "checkpoints": [{"id": i["id"][:12], "kind": i["kind"], "label": i["label"], "age": _age(i["time"])} for i in items],
+        "storage": f"{_bytes(size)} in {history.dir}, shared with the app's restore points for this folder" if size else "nothing stored for this folder",
+    }
+
+
+def tool_delete(args: dict) -> dict:
+    """Removes agent checkpoints (one by id, or all) and the space only they used; the app's restore
+    points stay. Objects under two minutes old stay too, as in the app's own pruning; a history left
+    with nothing is removed whole."""
+    history, _ = _history(args)
+    every = args.get("all") is True
+    if not every and not str(args.get("id") or "").strip():
+        raise CheckpointError("pass id (from checkpoint_list) or all: true")
+    with Locked(history):
+        if not os.path.isdir(history.dir):
+            raise CheckpointError("no checkpoints for this folder yet")
+        before = _size(history.dir)
+        refs = history.git("for-each-ref", "--format=%(objectname) %(refname)", "refs/checkpoints").split("\n")
+        refs = [line.split(" ", 1) for line in refs if " " in line]
+        if every:
+            doomed = [ref for _, ref in refs]
+        else:
+            target = history.resolve(str(args.get("id")))
+            doomed = [ref for commit, ref in refs if commit == target]
+            if not doomed:
+                raise CheckpointError(f"{target[:12]} is one of the app's restore points, which only the app removes; see checkpoint_list")
+        for ref in doomed:
+            history.git("update-ref", "-d", ref)
+        # Newest first: HEAD must not keep a deleted checkpoint's files alive, and only names the snapshot
+        # the app's next one is compared with, so it moves to the newest point that is left.
+        left = history.git("for-each-ref", "--sort=-committerdate", "--format=%(objectname)", "refs/checkpoints", "refs/snapshots").split()
+        head = history.git("rev-parse", "-q", "--verify", "HEAD", check=False)[1].strip()
+        if not left:
+            # No checkpoint and no restore point of the app's: the files the history's index holds are
+            # all its storage, so the history goes whole, as the app's pruning removes one for a deleted
+            # folder. The next save or snapshot starts a new one.
+            shutil.rmtree(history.dir, ignore_errors=True)
+            after = 0
+        else:
+            if head not in left:
+                history.git("update-ref", "HEAD", left[0], check=False)
+            history.git("reflog", "expire", "--expire=now", "--all", check=False)
+            # As the app prunes: objects younger than two minutes may belong to a snapshot being written.
+            history.git("gc", "-q", "--prune=2.minutes.ago", check=False, timeout=SAVE_TIMEOUT_S)
+            after = _size(history.dir)
+    return {
+        **_folder(history),
+        "deleted": len(doomed),
+        "freed": _bytes(max(0, before - after)),
+        "left": f"{len(left)} checkpoint(s) and restore point(s), {_bytes(after)}" if left else "nothing: the folder's checkpoint store was removed",
     }
 
 
 def tool_diff(args: dict) -> dict:
     history, sub = _history(args)
-    paths = literal(_paths(args, sub))
+    paths = literal(_paths(args, sub, history.workspace))
     with Locked(history):
         target = history.resolve(str(args.get("id") or ""))
         for attempt in range(2):
@@ -524,7 +710,7 @@ def tool_diff(args: dict) -> dict:
 
 def tool_restore(args: dict) -> dict:
     history, sub = _history(args)
-    paths = _paths(args, sub)
+    paths = _paths(args, sub, history.workspace)
     with Locked(history):
         target = history.resolve(str(args.get("id") or ""))
         undo = history.restore(target, paths)
@@ -572,6 +758,19 @@ TOOLS = [
         },
     },
     {
+        "name": "checkpoint_delete",
+        "description": "Delete checkpoints you saved (one by id, or all) to free their space; checkpoint_list shows the size. "
+        "The app's own restore points stay. A deleted checkpoint cannot be restored, so ask the user before all: true.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": ID_PROP,
+                "all": {"type": "boolean", "description": "Every checkpoint saved for this folder, instead of id"},
+                "dir": DIR_PROP,
+            },
+        },
+    },
+    {
         "name": "checkpoint_restore",
         "description": "Put files back to a checkpoint (all, or only paths); files added since are removed. "
         "Use instead of git checkout/reset to undo your own change. Returns an undo id.",
@@ -588,6 +787,7 @@ HANDLERS = {
     "checkpoint_list": tool_list,
     "checkpoint_diff": tool_diff,
     "checkpoint_restore": tool_restore,
+    "checkpoint_delete": tool_delete,
 }
 
 
