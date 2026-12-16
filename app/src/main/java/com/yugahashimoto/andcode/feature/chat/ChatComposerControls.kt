@@ -3,7 +3,6 @@ package com.yugahashimoto.andcode.feature.chat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,7 +36,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.ui.theme.AppShapes
@@ -192,9 +190,9 @@ internal fun CompactContextMeter(
             else -> MaterialTheme.colorScheme.primary
         }
     val openLabel = stringResource(R.string.context_breakdown_open)
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(Spacing.hairline),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
         modifier =
             Modifier
                 .then(
@@ -209,12 +207,18 @@ internal fun CompactContextMeter(
                     },
                 ).padding(horizontal = Spacing.hairline),
     ) {
+        Text(
+            text = "${formatTokenCount(displayedTokens)}/${formatTokenCount(contextLimit)}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
         LinearProgressIndicator(
             progress = { fraction },
             modifier =
                 Modifier
-                    .width(34.dp)
-                    .height(3.dp)
+                    .width(40.dp)
+                    .height(4.dp)
                     .clip(RoundedCornerShape(2.dp)),
             color = barColor,
             trackColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -223,12 +227,6 @@ internal fun CompactContextMeter(
             strokeCap = StrokeCap.Butt,
             gapSize = 0.dp,
             drawStopIndicator = {},
-        )
-        Text(
-            text = "${formatTokenCount(displayedTokens)}/${formatTokenCount(contextLimit)}",
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 9.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -245,7 +243,7 @@ internal fun CompactTokenSpeed(tokensPerSecond: Double) {
     Text(
         text = stringResource(R.string.chat_token_speed, formatTokenRate(tokensPerSecond)),
         style = MaterialTheme.typography.labelSmall,
-        fontSize = 9.sp,
+        maxLines = 1,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = Spacing.hairline),
     )

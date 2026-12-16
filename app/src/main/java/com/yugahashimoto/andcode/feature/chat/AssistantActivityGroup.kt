@@ -162,6 +162,12 @@ internal fun transcriptTurns(messages: List<ChatMessage>): List<Pair<Int, Int>> 
 internal fun groupTurn(
     messages: List<ChatMessage>,
     closedByNextPrompt: Boolean,
+    /**
+     * Whether this turn is still running. Its last message being done is not enough to show the
+     * changes card: OpenCode writes a message per model step, so the card came up between two steps
+     * and went away again as the next one started.
+     */
+    running: Boolean = false,
 ): List<TimelineEntry> {
     val entries = mutableListOf<TimelineEntry>()
     val pending = mutableListOf<ChatPart>()
@@ -292,7 +298,7 @@ internal fun groupTurn(
         }
     }
     flush()
-    flushTurnChanges(interrupted = closedByNextPrompt)
+    if (!running) flushTurnChanges(interrupted = closedByNextPrompt)
     flushTurnFooter()
     return entries
 }

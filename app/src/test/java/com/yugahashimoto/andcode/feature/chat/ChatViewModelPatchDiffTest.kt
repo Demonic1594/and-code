@@ -1,10 +1,13 @@
 package com.yugahashimoto.andcode.feature.chat
 
+import com.yugahashimoto.andcode.core.acp.AcpProtocolCodec
 import com.yugahashimoto.andcode.core.api.OpenCodeAgent
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeFileChange
 import com.yugahashimoto.andcode.core.api.OpenCodeHealth
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
+import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
+import com.yugahashimoto.andcode.core.api.OpenCodePart
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
 import com.yugahashimoto.andcode.core.api.OpenCodeTime
 import com.yugahashimoto.andcode.core.api.PromptRequest
@@ -28,6 +31,11 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -110,6 +118,59 @@ class ChatViewModelPatchDiffTest {
             advanceUntilIdle()
 
             assertTrue(viewModel.uiState.value.patchDiff is PatchDiffState.Unavailable)
+        }
+
+    @Test
+    fun `outside any repository, the review shows the edits the agent reported`() =
+        runTest(dispatcher) {
+            // OpenCode 2.x reports each edit's texts before and after; a folder that is not a git
+            // repository, and no snapshot, left the review with nothing but "Diff unavailable".
+            val backend = FakeTarget(diffCapable = false)
+            val viewModel = ChatViewModel(backend = backend, eventFlow = backend.events).also { advanceUntilIdle() }
+            viewModel.sendMessage("Hello")
+            advanceUntilIdle()
+            val patch = "--- a/ok.py\n+++ b/ok.py\n@@ -1,1 +1,1 @@\n-old\n+new\n"
+            backend.events.emit(
+                OpenCodeEvent.MessageUpdated(OpenCodeMessageInfo(id = "m1", sessionId = "s1", role = "assistant")),
+            )
+            backend.events.emit(
+                OpenCodeEvent.MessagePartUpdated(
+                    OpenCodePart(
+                        id = "m1:tool:t1",
+                        sessionId = "s1",
+                        messageId = "m1",
+                        type = "tool",
+                        tool = "edit",
+                        state =
+                            mapOf(
+                                "status" to JsonPrimitive("completed"),
+                                "input" to buildJsonObject { put("filePath", "/scratch/ok.py") },
+                                "metadata" to
+                                    buildJsonObject {
+                                        put(
+                                            AcpProtocolCodec.KEY_CONTENT_DIFFS,
+                                            buildJsonArray {
+                                                add(
+                                                    buildJsonObject {
+                                                        put("path", "/scratch/ok.py")
+                                                        put("patch", patch)
+                                                    },
+                                                )
+                                            },
+                                        )
+                                    },
+                            ),
+                    ),
+                ),
+            )
+            advanceUntilIdle()
+
+            viewModel.openPatchDiff(ChatPart.Patch("p1", listOf("/scratch/ok.py"), "m1"))
+            advanceUntilIdle()
+
+            val diff = viewModel.uiState.value.patchDiff as PatchDiffState.Loaded
+            assertEquals(patch, diff.changes.single().patch)
+            assertEquals(1, diff.changes.single().added)
         }
 
     @Test

@@ -195,6 +195,12 @@ data class AcpPromptUsage(
     val inputTokens: Long = 0L,
     val outputTokens: Long = 0L,
     val totalTokens: Long = 0L,
+    /** Reasoning tokens; OpenCode 2.x sends it only when there were any. */
+    val thoughtTokens: Long = 0L,
+    /** Input tokens read from the provider's prompt cache; sent only when there were any. */
+    val cachedReadTokens: Long = 0L,
+    /** Input tokens written to the provider's prompt cache; sent only when there were any. */
+    val cachedWriteTokens: Long = 0L,
 )
 
 @Serializable

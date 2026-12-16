@@ -475,7 +475,7 @@ class AcpEventTranslator(
         turn.toolStatuses[id] = update.status
         update.rawInput?.let { turn.toolInputs[id] = it }
         update.rawOutput?.let { turn.toolOutputs[id] = it }
-        update.metadata?.let { turn.toolMetadata[id] = it }
+        update.metadata?.let { turn.toolMetadata[id] = keepContentDiffs(turn.toolMetadata[id], it) }
         update.error?.let { turn.toolErrors[id] = it }
     }
 
@@ -491,7 +491,7 @@ class AcpEventTranslator(
         if (id !in turn.toolNames) {
             acpToolNameOfKind(update.kind)?.let { turn.toolNames[id] = it }
         }
-        update.metadata?.let { turn.toolMetadata[id] = it }
+        update.metadata?.let { turn.toolMetadata[id] = keepContentDiffs(turn.toolMetadata[id], it) }
         update.error?.let { turn.toolErrors[id] = it }
         update.title?.let { turn.toolTitles[id] = it }
         // An update may omit the status (a title-only change): keep the last one,
@@ -563,3 +563,17 @@ internal fun acpToolNameOfKind(kind: String?): String? =
         "fetch" -> "webfetch"
         else -> null
     }
+
+/**
+ * [next] metadata for a tool, keeping the edits [previous] recorded from its content when [next]
+ * has none: OpenCode sends the before and after texts once, and a later update with fresh metadata
+ * must not drop them.
+ */
+private fun keepContentDiffs(
+    previous: JsonObject?,
+    next: JsonObject,
+): JsonObject {
+    val key = AcpProtocolCodec.KEY_CONTENT_DIFFS
+    val kept = previous?.get(key) ?: return next
+    return if (key in next) next else JsonObject(next + (key to kept))
+}

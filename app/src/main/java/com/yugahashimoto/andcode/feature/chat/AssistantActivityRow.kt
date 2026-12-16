@@ -133,7 +133,7 @@ fun AssistantActivityRow(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 Text(
-                    text = running.title.orEmpty(),
+                    text = toolCardSubtitle(running).orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -370,6 +370,10 @@ fun ReasoningCard(
     }
 }
 
+/** The title under a tool's name, unless it only repeats the name (OpenCode titles an edit "edit"). */
+internal fun toolCardSubtitle(part: ChatPart.Tool): String? =
+    part.title?.takeIf { it.isNotBlank() && !it.trim().equals(part.name.trim(), ignoreCase = true) }
+
 @Composable
 fun ToolCard(part: ChatPart.Tool) {
     var expanded by remember { mutableStateOf(part.status == ToolStatus.RUNNING) }
@@ -389,23 +393,31 @@ fun ToolCard(part: ChatPart.Tool) {
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(15.dp),
                 )
-                Text(
-                    text = part.name,
-                    fontWeight = FontWeight.Medium,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                part.title?.let {
+                // The names take the free width, so the status chip and the arrow always sit at the
+                // right edge, however short the tool's name is.
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text(
-                        text = it,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = part.name,
+                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    toolCardSubtitle(part)?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
                 }
                 ToolStatusChip(part.status)
                 Icon(

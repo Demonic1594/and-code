@@ -382,6 +382,22 @@ class ChatViewModel(
 
     private var eventJob: Job? = null
 
+    /** Whether the backend streams text as deltas; until it does, whole-part growth feeds the token speed. */
+    private var streamsDeltas = false
+    private val partGrowth = StreamedPartGrowth()
+
+    /** A runtime that sends no deltas sends each text part whole as it grows: that growth is its stream. */
+    private fun recordPartGrowth(
+        event: OpenCodeEvent.MessagePartUpdated,
+        partId: String,
+    ) {
+        if (streamsDeltas || event.settled) return
+        val part = event.part
+        if (part.type != "text" && part.type != "reasoning") return
+        val grown = partGrowth.grown(partId, part.text ?: return)
+        if (grown.isNotEmpty()) connectionMonitor.recordStreamText(grown)
+    }
+
     private val connectionMonitor =
         ConnectionQualityMonitor(
             scope = viewModelScope,
@@ -1913,6 +1929,7 @@ class ChatViewModel(
                 // would duplicate the bubble the composer already added.
                 if (streamCache.isUserMessage(messageId)) return
                 val partId = part.id ?: messageId
+                recordPartGrowth(event, partId)
                 val chatPart = part.toChatPart(messageId) ?: return
                 (chatPart as? ChatPart.Tool)?.subagent?.targetThreadId?.let { lineage.remember(it, activeSession) }
                 if (subagentView.showInlinePart(partId, chatPart)) return
@@ -1924,6 +1941,7 @@ class ChatViewModel(
                 // bridge uses field="reasoning" for thinking deltas. Anything else carries no
                 // displayable text.
                 if (event.sessionId != activeSession || (event.field != "text" && event.field != "reasoning")) return
+                streamsDeltas = true
                 connectionMonitor.recordStreamText(event.delta)
                 streamCache.showDelta(event)
             }

@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.runtime.local
 
 import com.yugahashimoto.andcode.core.acp.AcpRpcException
+import com.yugahashimoto.andcode.core.api.ContextUsage
 import com.yugahashimoto.andcode.core.api.OpenCodeApi
 import com.yugahashimoto.andcode.core.api.OpenCodeApiClient
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
@@ -899,6 +900,104 @@ class LocalOpenCodeBackendTest {
         }
 
     @Test
+    fun `listProviders on OpenCode 2 takes context limits and thinking levels from the server, once`() =
+        runBlocking {
+            // `models --standalone` names models only; without the server's catalog the composer had
+            // no context window and the run settings no thinking levels.
+            val commands = CopyOnWriteArrayList<String>()
+            val runtimeDir = temporaryFolder.newFolder("models-two-http")
+            val installed = createFakeInstalledRuntime(runtimeDir, OPENCODE_TWO)
+            val server = MockWebServer()
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val body =
+                            when (request.path.orEmpty().substringBefore('?')) {
+                                "/api/integration" -> """{"data":[]}"""
+                                "/api/provider" -> """{"data":[{"id":"$ZAI","name":"Z.AI Coding Plan","activation":"enabled"}]}"""
+                                "/api/model" ->
+                                    """{"data":[{"id":"$GLM","providerID":"$ZAI","name":"GLM","enabled":true,""" +
+                                        """"limit":{"context":200000,"output":32000},""" +
+                                        """"variants":[{"id":"high","settings":{"thinking":true}}]}]}"""
+                                "/api/model/default" -> """{"data":{"id":"$GLM","providerID":"$ZAI"}}"""
+                                else -> return MockResponse().setResponseCode(404)
+                            }
+                        return MockResponse().setHeader(CONTENT_TYPE, JSON_TYPE).setBody(body)
+                    }
+                }
+            server.start()
+            try {
+                val serverStarts = mockBridge(server, openCodeTwo = true)
+                var starts = 0
+                val bridge =
+                    object : EphemeralOpenCodeHttpBridge by serverStarts {
+                        override suspend fun <T> withClient(block: suspend (OpenCodeApi) -> T): T {
+                            starts++
+                            return serverStarts.withClient(block)
+                        }
+                    }
+                val runtime =
+                    LocalOpenCodeAcpRuntime(
+                        runtimeDirectory = runtimeDir,
+                        installedRuntimeProvider = { installed },
+                        processStarter = { error("listing models must not launch ACP") },
+                        commandRunner = { command, _, _ ->
+                            commands += command
+                            LocalRuntimeCommandResult(exitCode = 1, output = "")
+                        },
+                        ephemeralHttp = bridge,
+                    )
+
+                val catalog = runtime.listProviders()
+                val glm = catalog.all.single { it.id == ZAI }.models.getValue(GLM)
+                assertEquals(200_000L, glm.limit?.context)
+                assertEquals(setOf("high"), glm.variants.keys)
+                assertTrue(ZAI in catalog.connected)
+                assertEquals(mapOf(ZAI to GLM), catalog.default)
+                // The CLI adds nothing the catalog lacks, so it is not started too.
+                assertTrue(commands.isEmpty())
+
+                // A second listing reuses the reading instead of starting the server again.
+                runtime.listProviders()
+                assertEquals(1, starts)
+            } finally {
+                server.shutdown()
+            }
+        }
+
+    @Test
+    fun `listProviders on OpenCode 2 reads the server again once a key is saved`() =
+        runBlocking {
+            val runtimeDir = temporaryFolder.newFolder("models-two-forget")
+            val installed = createFakeInstalledRuntime(runtimeDir, OPENCODE_TWO)
+            val sentKeys = CopyOnWriteArrayList<String>()
+            val server = MockWebServer()
+            server.dispatcher = openCodeTwoServer(sentKeys)
+            server.start()
+            try {
+                val runtime =
+                    LocalOpenCodeAcpRuntime(
+                        runtimeDirectory = runtimeDir,
+                        installedRuntimeProvider = { installed },
+                        processStarter = { error("listing models must not launch ACP") },
+                        commandRunner = { _, _, _ -> LocalRuntimeCommandResult(exitCode = 1, output = "") },
+                        ephemeralHttp = mockBridge(server, openCodeTwo = true),
+                        providerCredentials = memoryCredentials(keys = emptyMap(), managed = emptySet()),
+                        providerCatalogReadyTimeoutMillis = 0L,
+                    )
+
+                assertTrue(runtime.listProviders().all.none { it.id == ZAI })
+
+                assertTrue(runtime.setProviderApiKey(ZAI, "zk"))
+
+                // The catalog read before the key had nothing connected; the new key must show at once.
+                assertEquals(setOf(GLM), runtime.listProviders().all.single { it.id == ZAI }.models.keys)
+            } finally {
+                server.shutdown()
+            }
+        }
+
+    @Test
     fun `providerDirectory on OpenCode 2 hands over only the keys the app manages, once`() =
         runBlocking {
             // 2.x keeps keys in its own database; a key saved here before an update to 2.x never
@@ -1297,15 +1396,14 @@ class LocalOpenCodeBackendTest {
                         SET_CONFIG_OPTION -> send(rpcResult(id, buildJsonObject {}))
                         "session/prompt" -> {
                             send(sessionUpdateText(sessionId, "agent_message_chunk", reply))
+                            // OpenCode 2.x reports the window's fill and the session's cost as the turn settles.
+                            send(usageUpdate(sessionId, used = 9000, size = 200000, cost = 0.25))
                             send(
                                 rpcResult(
                                     id,
                                     buildJsonObject {
                                         put("stopReason", "end_turn")
-                                        putJsonObject("usage") {
-                                            put("inputTokens", 1200)
-                                            put("outputTokens", 300)
-                                        }
+                                        put("usage", Json.parseToJsonElement(PROMPT_USAGE))
                                     },
                                 ),
                             )
@@ -1330,6 +1428,11 @@ class LocalOpenCodeBackendTest {
             val saved = firstBackend.storedMessages(sessionId).single { it.info.role == ROLE_ASSISTANT_NAME }
             assertEquals(expected, saved.info.effectiveModel)
             assertEquals(1200L, saved.info.tokens?.input)
+            assertEquals(40L, saved.info.tokens?.reasoning)
+            assertEquals(7800L, saved.info.tokens?.cache?.read)
+            assertEquals(0.25, saved.info.cost ?: 0.0, 1e-9)
+            // The meter reads the window as OpenCode measured it, not the turn's summed tokens.
+            assertEquals(ContextUsage(usedTokens = 9000L, windowTokens = 200000L), firstBackend.contextUsage(sessionId))
             firstBackend.stopProcess()
 
             val (restartedBackend, _) =
@@ -2935,6 +3038,18 @@ class LocalOpenCodeBackendTest {
             }
         }
 
+    private fun usageUpdate(
+        sessionId: String,
+        used: Long,
+        size: Long,
+        cost: Double,
+    ): JsonObject =
+        Json
+            .parseToJsonElement(
+                """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"$sessionId",""" +
+                    """"update":{"sessionUpdate":"usage_update","used":$used,"size":$size,"cost":{"amount":$cost,"currency":"USD"}}}}""",
+            ).jsonObject
+
     private fun sessionUpdateText(
         sessionId: String,
         updateType: String,
@@ -2956,6 +3071,8 @@ class LocalOpenCodeBackendTest {
         }
 
     private companion object {
+        const val PROMPT_USAGE = """{"inputTokens":1200,"outputTokens":300,"thoughtTokens":40,"cachedReadTokens":7800}"""
+
         /** The OpenCode the app bundles; the in-app updater can move a device to 2.x. */
         const val BUNDLED_OPENCODE_VERSION = "1.19.6"
         const val REQUEST_TIMEOUT_SECONDS = 5L
