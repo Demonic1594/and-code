@@ -648,25 +648,30 @@ _SYMBOL_WORDS = {
 _SYMBOL_GATES = {language: re.compile(r"\b(?:" + "|".join(words) + r")\b").search for language, words in _SYMBOL_WORDS.items()}
 
 
+def _may_define_line(line, language, name):
+    """Whether [line] can hold a definition of [name]: the name as a whole word, after one of the words above."""
+    gate = _SYMBOL_GATES.get(language)
+    if gate is None or not name:
+        return True
+    # str.find, not a regular expression: one with a look-behind first scans the text slowly.
+    at = line.find(name)
+    while at >= 0:
+        end = at + len(name)
+        before = line[at - 1] if at else " "
+        after = line[end] if end < len(line) else " "
+        whole = not (before.isalnum() or before in "_$") and not (after.isalnum() or after in "_$")
+        if whole and gate(line, 0, at):
+            return True
+        at = line.find(name, end)
+    return False
+
+
 def _may_define(text, language, name):
     """
     False when no line of [text] can hold a definition of [name]: one needs the name after one of the
     words above on its line. True for a language with no such words.
     """
-    gate = _SYMBOL_GATES.get(language)
-    if gate is None or not name:
-        return True
-    # str.find, not a regular expression: one with a look-behind first scans the text slowly.
-    at = text.find(name)
-    while at >= 0:
-        end = at + len(name)
-        before = text[at - 1] if at else " "
-        after = text[end] if end < len(text) else " "
-        whole = not (before.isalnum() or before in "_$") and not (after.isalnum() or after in "_$")
-        if whole and gate(text, text.rfind("\n", 0, at) + 1, at):
-            return True
-        at = text.find(name, end)
-    return False
+    return any(_may_define_line(line, language, name) for line in text.split("\n"))
 
 
 def _regex_symbols(text, language):
@@ -898,11 +903,7 @@ def tool_find_symbol(args):
     member, qualifier = parts[-1], parts[:-1]
     folder = root if root.is_dir() else root.parent
     # Only parse files that mention the name at all: on a large project this is most of the speed-up.
-    candidates = files_mentioning(root, [member], exact)[member]
-    if exact:
-        # Most files that mention a common name only use it; a file is parsed only if one of its lines
-        # could define it (seconds saved on a large project, where thousands of files mention the name).
-        candidates = [path for path in candidates if _may_define_file(path, member)]
+    candidates = _defining_candidates(root, member) if exact else files_mentioning(root, [member], False)[member]
     cache = {}
     hits = []
     for key, symbols in symbols_for(candidates).items():
@@ -979,16 +980,14 @@ def _tracked_ignored(root, dot):
     return names
 
 
-def _rg_candidates(root, needles, case_sensitive):
-    """The files under [root] ripgrep finds holding any of [needles], or None when it can't say. Under
-    PRoot one ripgrep, which reads files on several threads, took 250 ms on this app's repository where
-    listing the files and reading each in Python took 590 ms."""
+def _rg_files_cmd(root, needles, case_sensitive, flags):
+    """The ripgrep command looking for the fixed strings [needles] in the files under [root] that list_files
+    lists, or None when ripgrep is missing or that set cannot be named."""
     rg = _rg()
     if rg is None or not root.is_dir():
         return None
     # ripgrep's own .ignore and .rgignore files are not git's, and list_files does not read them.
-    cmd = [rg, "--files-with-matches", "--fixed-strings", "--null", "--no-messages", "--no-ignore-dot"]
-    cmd += ["--max-filesize", str(MAX_PARSE_BYTES)]
+    cmd = [rg, *flags, "--fixed-strings", "--no-messages", "--no-ignore-dot", "--max-filesize", str(MAX_PARSE_BYTES)]
     named = []
     dot = _git_dot(root)
     if dot is not None:
@@ -1005,23 +1004,70 @@ def _rg_candidates(root, needles, case_sensitive):
         cmd.append("--ignore-case")
     for needle in needles:
         cmd += ["-e", needle]
-    result = _run(cmd + ["--", ".", *named], cwd=str(root))
+    return cmd + ["--", ".", *named]
+
+
+def _rg_candidates(root, needles, case_sensitive):
+    """The files under [root] ripgrep finds holding any of [needles], or None when it can't say. Under
+    PRoot one ripgrep, which reads files on several threads, took 250 ms on this app's repository where
+    listing the files and reading each in Python took 590 ms."""
+    cmd = _rg_files_cmd(root, needles, case_sensitive, ["--files-with-matches", "--null"])
+    if cmd is None:
+        return None
+    result = _run(cmd, cwd=str(root))
     if result is None or result[0] not in (0, 1):
         return None
     return sorted({root / name for name in result[1].split("\0") if name})
 
 
+def _mentioning_lines(root, needle):
+    """{path: [lines holding [needle]]} for the files under [root] ripgrep searches, or None without ripgrep.
+    The lines come back with the search, so no file is read again to see how the name is used there."""
+    cmd = _rg_files_cmd(root, [needle], True, ["--json"])
+    if cmd is None:
+        return None
+    try:
+        matches = _rg_matches(cmd, cwd=str(root))
+    except ToolError:
+        return None
+    found = {}
+    for path, _, text, is_context in matches:
+        if not is_context:
+            found.setdefault(root / path, []).append(text)
+    return found
+
+
+def _defining_candidates(root, name):
+    """Source files under [root] that may define [name]: those mentioning it, less those none of whose lines
+    can hold a definition (see _may_define). With ripgrep the lines come back from the search, where a
+    popular name used to cost two more reads of every file that mentions it; without it each is read."""
+    lines = _mentioning_lines(root, name)
+    if lines is None:
+        return [path for path in files_mentioning(root, [name], True)[name] if _may_define_file(path, name)]
+    kept = []
+    for key, texts in sorted(lines.items()):
+        language = SOURCE_EXTENSIONS.get(key.suffix.lower())
+        if language is None:
+            continue
+        if language not in _SYMBOL_GATES or any(_may_define_line(text, language, name) for text in texts):
+            kept.append(key)
+    return kept
+
+
 def files_mentioning(root, needles, case_sensitive=True):
     """{needle: [source files under [root] that hold it]}, each file read once whatever the number of
-    needles. Ripgrep narrows the files first when it is there; the check itself stays the plain one below."""
+    needles. Ripgrep narrows the files first when it is there; the check itself stays the plain one below,
+    which one needle does not need: ripgrep has already made it."""
     root = Path(root)
     needles = [needle for needle in dict.fromkeys(needles) if needle]
     found = {needle: [] for needle in needles}
     if not needles:
         return found
-    candidates = _rg_candidates(root, needles, case_sensitive)
-    if candidates is None:
-        candidates = list_files(root)
+    searched = _rg_candidates(root, needles, case_sensitive)
+    candidates = searched if searched is not None else list_files(root)
+    if len(needles) == 1 and searched is not None:
+        found[needles[0]] = [path for path in candidates if path.suffix.lower() in SOURCE_EXTENSIONS]
+        return found
     keys = [(needle, needle.encode() if case_sensitive else needle.lower().encode()) for needle in needles]
     for path in candidates:
         if path.suffix.lower() not in SOURCE_EXTENSIONS:
