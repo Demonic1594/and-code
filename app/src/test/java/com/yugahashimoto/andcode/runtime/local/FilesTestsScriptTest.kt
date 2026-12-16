@@ -273,11 +273,18 @@ class FilesTestsScriptTest {
         assertFalse(String(File(project, ".git/index").readBytes(), Charsets.ISO_8859_1).contains("UNTR"))
         assertEquals(lib.take(1) + "lib/src/main/kotlin/demo/Committed.kt" + lib.drop(1), changed("lib", "start"))
         assertEquals(lib.takeLast(1), changed("lib/src/main/kotlin/demo/fresh/deep", "HEAD"))
+        git("config", "core.untrackedCache", "false")
+        assertEquals(listOf(".gitignore", "app/src/main/kotlin/demo/Outside.kt") + lib, changed(".", "HEAD"))
+        assertFalse(String(File(project, ".git/index").readBytes(), Charsets.ISO_8859_1).contains("UNTR"))
+        git("config", "--unset", "core.untrackedCache")
         assertEquals(listOf(".gitignore", "app/src/main/kotlin/demo/Outside.kt") + lib, changed(".", "HEAD"))
         // For the whole work tree, git keeps its untracked cache in the index, so later calls skip unchanged folders.
         assertTrue(String(File(project, ".git/index").readBytes(), Charsets.ISO_8859_1).contains("UNTR"))
-        val range = JSONObject(callTool("files_run_tests", """{"base": "start..HEAD"}"""))
-        assertTrue(range.toString(), range.getJSONArray("content").getJSONObject(0).getString("text").contains("not a range"))
+        // A range compares its two commits, as git diff does, and adds the untracked files.
+        assertEquals(
+            listOf("lib/src/main/kotlin/demo/Committed.kt", "lib/src/main/kotlin/demo/fresh/deep/New.kt"),
+            changed("lib", "start..HEAD"),
+        )
         val reply = JSONObject(callTool("files_run_tests", """{"base": "no-such-branch"}"""))
         assertTrue(reply.toString(), reply.getBoolean("isError"))
         assertTrue(reply.toString(), reply.getJSONArray("content").getJSONObject(0).getString("text").contains("no-such-branch"))
@@ -455,7 +462,7 @@ class FilesTestsScriptTest {
     }
 
     private fun git(vararg args: String) {
-        val process = ProcessBuilder(listOf("git") + args).directory(project).redirectErrorStream(true).start()
+        val process = ProcessBuilder(listOf("git") + args).directory(project).redirectErrorStream(true).apply { isolateGit() }.start()
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
     }
@@ -528,10 +535,16 @@ class FilesTestsScriptTest {
                 )
             }
         // -B: loading the scripts must not leave a __pycache__ beside them in the assets.
-        val process = ProcessBuilder("python3", "-I", "-B", driver.absolutePath).redirectErrorStream(true).start()
+        val process = ProcessBuilder("python3", "-I", "-B", driver.absolutePath).redirectErrorStream(true).apply { isolateGit() }.start()
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor(120, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
         return output.trim()
+    }
+
+    /** The developer's own git settings (core.untrackedCache, feature.manyFiles) must not change what git writes here. */
+    private fun ProcessBuilder.isolateGit() {
+        environment()["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        environment()["GIT_CONFIG_NOSYSTEM"] = "1"
     }
 
     private fun starts(vararg command: String): Boolean =
