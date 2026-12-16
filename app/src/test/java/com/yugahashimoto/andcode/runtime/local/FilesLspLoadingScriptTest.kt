@@ -1,0 +1,211 @@
+package com.yugahashimoto.andcode.runtime.local
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * A language server that answers before it has loaded the project, as typescript-language-server does
+ * on a big repository: its first answer holds only the references in the file it was asked about, and
+ * it says it is loading only a moment later. The stand-in server (`lsp/fake-language-server.py` with
+ * `load_s`) answers with two of the four references of `render` until its load ends.
+ */
+class FilesLspLoadingScriptTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private lateinit var project: File
+    private lateinit var bin: File
+    private lateinit var log: File
+    private lateinit var answers: File
+
+    @Before
+    fun setUp() {
+        assumeTrue("needs python3", starts("python3", "-c", "pass"))
+        project = folder.newFolder("project")
+        bin = folder.newFolder("bin")
+        log = File(folder.root, "lsp.log")
+        answers = File(folder.root, "answers.json")
+        write("pyproject.toml", "[project]", "name = \"demo\"")
+        write("pkg/__init__.py")
+        write("pkg/a.py", "def render(x):", "    return x * 2", "", "", "def helper():", "    return render(3)")
+        write("pkg/c.py", "from pkg.a import render as draw", "", "", "def main():", "    return draw(1)")
+        File(bin, "pyright-langserver").apply {
+            writeText(fakeServer.readText())
+            setExecutable(true)
+        }
+    }
+
+    @Test
+    fun `a load that ends within the call gives the whole answer, not the one it gave before loading`() {
+        loadsFor(1.5)
+        val reply = run(findRender()).removePrefix("====\n")
+        assertTrue(reply, reply.startsWith("4 reference(s) of 'render' from pyright-langserver"))
+        assertTrue(reply, reply.contains("pkg/c.py"))
+        assertEquals(2, log.readLines().count { it == "textDocument/references" })
+    }
+
+    @Test
+    fun `a longer load gives name matches at once, and the next call after it the whole answer`() {
+        loadsFor(4.0)
+        val reply =
+            run(
+                "m.LSP.LOAD_WAIT_S = 1",
+                "m.LSP.LOAD_RECHECK_S = 1",
+                "started = time.monotonic()",
+                findRender(),
+                "print('quick', time.monotonic() - started < 6)",
+                // While it loads on, a second call does not ask it again.
+                findRender(),
+                "time.sleep(4)",
+                findRender(),
+            )
+        val parts = "\n$reply".split("\n====\n")
+        assertTrue(parts[1], parts[1].contains("is still loading the project"))
+        assertTrue(parts[1], parts[1].contains("ask again in a little while for its whole answer. These are text matches."))
+        assertTrue(parts[1], parts[1].contains("quick True"))
+        assertTrue(parts[2], parts[2].contains("is still loading the project"))
+        assertTrue(parts[3], parts[3].startsWith("4 reference(s) of 'render' from pyright-langserver"))
+        assertEquals(2, log.readLines().count { it == "textDocument/references" })
+    }
+
+    @Test
+    fun `a server that holds its answer while it loads is given up on at the call's load wait`() {
+        loadsFor(20.0, hold = true)
+        val reply =
+            run(
+                "m.LSP.LOAD_WAIT_S = 1",
+                "started = time.monotonic()",
+                findRender(),
+                "print('quick', time.monotonic() - started < 8)",
+            ).removePrefix("====\n")
+        assertTrue(reply, reply.contains("is still loading the project"))
+        assertTrue(reply, reply.contains("These are text matches."))
+        assertTrue(reply, reply.endsWith("quick True"))
+    }
+
+    @Test
+    fun `impact stops asking a loading server and matches callers by name`() {
+        loadsFor(30.0)
+        val reply =
+            run(
+                "m.LSP.LOAD_WAIT_S = 1",
+                call("files_impact", """{"symbol": "render", "file": "pkg/a.py", "depth": 2}"""),
+            ).removePrefix("====\n")
+        assertTrue(reply, reply.contains("Language server not used: pyright-langserver is still loading the project"))
+        assertTrue(reply, reply.contains("helper"))
+        assertEquals(1, log.readLines().count { it == "textDocument/references" })
+    }
+
+    @Test
+    fun `progress a server reports for the request itself is not taken for loading the project`() {
+        // pyright reports "Finding references" under a token of its own just before each answer when the
+        // client sends none; read as a load, every answer was thrown away for name matches.
+        answers.writeText(renderAnswers().put("request_progress", true).toString())
+        val reply =
+            run(
+                findRender(),
+                findRender(),
+            )
+        val parts = "\n$reply".split("\n====\n")
+        assertTrue(parts[1], parts[1].startsWith("4 reference(s) of 'render' from pyright-langserver"))
+        assertTrue(parts[2], parts[2].startsWith("4 reference(s) of 'render' from pyright-langserver"))
+        val logged = log.readLines()
+        assertEquals(2, logged.count { it == "textDocument/references" })
+        // Its own token goes with each request, so a server that honours it keeps that work apart too.
+        assertTrue(logged.toString(), logged.count { it == "workDoneToken" } >= 2)
+    }
+
+    private fun loadsFor(
+        seconds: Double,
+        hold: Boolean = false,
+    ) {
+        answers.writeText(renderAnswers().put("hold", hold).put("load_s", seconds).toString())
+    }
+
+    /** The four references of `render` and its definition, as the stand-in server gives them. */
+    private fun renderAnswers(): JSONObject =
+        JSONObject()
+            .put("references", JSONArray("""[["pkg/a.py", 0, 4], ["pkg/a.py", 5, 11], ["pkg/c.py", 0, 18], ["pkg/c.py", 4, 11]]"""))
+            .put("definition", JSONArray("""[["pkg/a.py", 0, 4]]"""))
+
+    private fun write(
+        path: String,
+        vararg lines: String,
+    ) {
+        File(project, path).apply {
+            parentFile.mkdirs()
+            writeText(lines.joinToString("\n", postfix = "\n"))
+        }
+    }
+
+    /** Python lines that ask for the references of `render`, from the file that defines it. */
+    private fun findRender(): String = call("files_find_references", """{"name": "render", "file": "pkg/a.py"}""")
+
+    /** Python lines that call one tool and print its reply text after a separator. */
+    private fun call(
+        name: String,
+        arguments: String,
+    ): String {
+        val request = JSONObject().put("name", name).put("arguments", JSONObject(arguments))
+        return "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': json.loads(r'''$request''')})\n" +
+            "assert not reply['result'].get('isError'), reply\n" +
+            "print('====')\n" +
+            "print(reply['result']['content'][0]['text'])"
+    }
+
+    /** Loads the files server as module `m` with the stand-in server on PATH, and runs [lines]. */
+    private fun run(vararg lines: String): String {
+        val driver =
+            folder.newFile().apply {
+                writeText(
+                    (
+                        listOf(
+                            "import importlib.util, json, os, time",
+                            "os.environ['PATH'] = r'''${bin.canonicalPath}:/usr/bin:/bin'''",
+                            "os.environ['HOME'] = r'''${File(folder.root, "home").canonicalPath}'''",
+                            "os.environ['FAKE_LSP_LOG'] = r'''${log.canonicalPath}'''",
+                            "os.environ['FAKE_LSP_ANSWERS'] = r'''${answers.canonicalPath}'''",
+                            "os.environ['ANDCODE_GRAPH_CACHE'] = r'''${File(folder.root, "cache").canonicalPath}'''",
+                            "os.environ['ANDCODE_LSP'] = '1'",
+                            "os.environ['ANDCODE_LSP_CONFIG'] = r'''${File(folder.root, "absent.json").canonicalPath}'''",
+                            "spec = importlib.util.spec_from_file_location('m', r'''${script.absolutePath}''')",
+                            "m = importlib.util.module_from_spec(spec)",
+                            "spec.loader.exec_module(m)",
+                            "os.chdir(r'''${project.canonicalPath}''')",
+                        ) + lines
+                    ).joinToString("\n", postfix = "\n"),
+                )
+            }
+        val process = ProcessBuilder("python3", "-I", "-B", driver.absolutePath).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor(90, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
+        return output.trim()
+    }
+
+    private fun starts(vararg command: String): Boolean =
+        runCatching {
+            val process = ProcessBuilder(*command).redirectErrorStream(true).start()
+            process.inputStream.readBytes()
+            process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0
+        }.getOrDefault(false)
+
+    private companion object {
+        val script: File =
+            listOf("src/main/assets/scripts/andcode-files-mcp.py", "app/src/main/assets/scripts/andcode-files-mcp.py")
+                .map(::File)
+                .first { it.isFile }
+        val fakeServer: File =
+            listOf("src/test/resources/lsp/fake-language-server.py", "app/src/test/resources/lsp/fake-language-server.py")
+                .map(::File)
+                .first { it.isFile }
+    }
+}

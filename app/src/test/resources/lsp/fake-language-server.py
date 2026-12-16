@@ -5,17 +5,28 @@ FAKE_LSP_ANSWERS names {"references": [[path, line, character], ...], "definitio
 paths relative to the workspace root and positions 0-based, as LSP has them. Every method received is
 appended to FAKE_LSP_LOG, one per line. Like real servers it reports indexing with $/progress and asks the
 client for its configuration before it is ready.
+
+With "load_s" in the answers it acts like typescript-language-server on a big project: the first
+references request is answered from the first two references alone, and only then does the server
+report that it is loading the project, for load_s seconds; until that ends, references stay partial.
+With "hold" as well, it reports the load first and answers the first request only when the load ends.
+With "request_progress", it reports each references request's own work under a token of its own just
+before answering, as pyright does when the client sends no work-done token. A work-done token the client
+sends is logged as "workDoneToken".
 """
 
 import json
 import os
 import sys
+import threading
 from pathlib import Path
 
 LOG = os.environ.get("FAKE_LSP_LOG")
 ANSWERS = json.loads(Path(os.environ["FAKE_LSP_ANSWERS"]).read_text())
 root = None
 next_id = 1000
+OUT = threading.Lock()
+loading = {"state": "not started", "held": []}
 
 
 def log(text):
@@ -26,8 +37,25 @@ def log(text):
 
 def send(message):
     body = json.dumps(message).encode()
-    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
-    sys.stdout.buffer.flush()
+    with OUT:
+        sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        sys.stdout.buffer.flush()
+
+
+def loaded():
+    loading["state"] = "done"
+    send({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": "project", "value": {"kind": "end"}}})
+    for mid, with_declaration in loading["held"]:
+        held = ANSWERS["references"] if with_declaration else ANSWERS["references"][1:]
+        send({"jsonrpc": "2.0", "id": mid, "result": locations(held)})
+
+
+def start_loading():
+    loading["state"] = "loading"
+    send({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": "project", "value": {"kind": "begin", "title": "Loading"}}})
+    timer = threading.Timer(ANSWERS["load_s"], loaded)
+    timer.daemon = True
+    timer.start()
 
 
 def read():
@@ -61,6 +89,8 @@ while True:
         break
     method = message.get("method")
     log(method or "response:" + json.dumps(message.get("result")))
+    if isinstance(message.get("params"), dict) and "workDoneToken" in message["params"]:
+        log("workDoneToken")
     if method == "initialize":
         root = Path(message["params"]["rootUri"][len("file://") :])
         send({"jsonrpc": "2.0", "id": message["id"], "result": {"capabilities": {"referencesProvider": True, "definitionProvider": True}}})
@@ -71,8 +101,22 @@ while True:
         send({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": "index", "value": {"kind": "end"}}})
     elif method == "textDocument/references":
         include = message["params"]["context"]["includeDeclaration"]
-        entries = ANSWERS["references"] if include else ANSWERS["references"][1:]
+        if ANSWERS.get("hold") and loading["state"] != "done":
+            if loading["state"] == "not started":
+                start_loading()
+            loading["held"].append((message["id"], include))
+            continue
+        entries = ANSWERS["references"]
+        if "load_s" in ANSWERS and loading["state"] != "done":
+            entries = entries[:2]
+        entries = entries if include else entries[1:]
+        if ANSWERS.get("request_progress"):
+            token = "refs-%d" % message["id"]
+            send({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": token, "value": {"kind": "begin", "title": "Finding references"}}})
+            send({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": token, "value": {"kind": "end"}}})
         send({"jsonrpc": "2.0", "id": message["id"], "result": locations(entries)})
+        if "load_s" in ANSWERS and loading["state"] == "not started":
+            start_loading()
     elif method == "textDocument/definition":
         send({"jsonrpc": "2.0", "id": message["id"], "result": locations(ANSWERS["definition"])})
     elif method == "shutdown":
