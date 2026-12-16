@@ -297,14 +297,15 @@ class FilesLspLoadingScriptTest {
     }
 
     @Test
-    fun `a server that exits on its own is not started again at once`() {
+    fun `a server that exits on its own is not started again at once, and all the longer the next time`() {
         answers.writeText(renderAnswers().put("exit_after", "textDocument/didOpen").toString())
         val reply =
             run(
                 findRender(),
                 findRender(),
                 // The pause is over, as it would be a minute later.
-                "m.LSP._DEAD.clear()",
+                "m.LSP._DEAD = {key: (time.monotonic() - 61, times) for key, (_, times) in m.LSP._DEAD.items()}",
+                findRender(),
                 findRender(),
             )
         val parts = "\n$reply".split("\n====\n")
@@ -312,8 +313,15 @@ class FilesLspLoadingScriptTest {
             assertTrue(parts[call], parts[call].contains("Language server not used: pyright-langserver "))
             assertTrue(parts[call], parts[call].contains("These are text matches."))
         }
-        assertTrue(parts[2], parts[2].contains("pyright-langserver exited on its own 1 time(s) in a row, so it is not started again for "))
-        // Started for the first call and, the pause over, for the third: not for the second.
+        assertTrue(
+            parts[2],
+            parts[2].contains("exited on its own 1 time(s) in a row, so it is not started again for 60 s"),
+        )
+        assertTrue(
+            parts[4],
+            parts[4].contains("exited on its own 2 time(s) in a row, so it is not started again for 120 s"),
+        )
+        // Started for the first call and, the pause over, for the third: not while it lasts.
         assertEquals(2, log.readLines().count { it == "initialize" })
     }
 

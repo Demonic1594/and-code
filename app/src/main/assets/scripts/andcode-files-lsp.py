@@ -1119,12 +1119,13 @@ def _reap_idle():
         # Turned off in the settings: stop the servers now rather than after the idle time.
         off = not enabled()
         with _LOCK:
-            stale = [
-                key
-                for key, client in _CLIENTS.items()
-                if not client.alive()
-                or (client.users == 0 and (off or time.monotonic() - client.last_used > client.idle_limit()))
-            ]
+            stale = []
+            for key, client in _CLIENTS.items():
+                if not client.alive() or (client.users == 0 and (off or time.monotonic() - client.last_used > client.idle_limit())):
+                    stale.append(key)
+                    # One that went on its own is remembered, so that it is not started again at once (DEAD_WAIT_S).
+                    if not client.alive() and client.dead != "stopped" and client.users == 0:
+                        _DEAD[key] = (time.monotonic(), (_DEAD.get(key) or (0, 0))[1] + 1)
             for key in stale:
                 _CLIENTS.pop(key).stop()
 
@@ -1176,7 +1177,13 @@ def client_for(path, project_root, evict=True, may_start=None):
             with _USERS_LOCK:
                 client.users += 1
             return client, None
-        _CLIENTS.pop(key, None)
+        if client is not None:
+            _CLIENTS.pop(key, None)
+            with _USERS_LOCK:
+                unused = client.users == 0
+            if client.dead != "stopped" and unused:
+                # It went on its own between calls (see DEAD_WAIT_S); one a call is still using tells of it itself.
+                _DEAD[key] = (time.monotonic(), (_DEAD.get(key) or (0, 0))[1] + 1)
         failed = _FAILED.get(key)
         if failed and time.monotonic() - failed[0] < 60:
             return None, failed[1]
@@ -1186,6 +1193,8 @@ def client_for(path, project_root, evict=True, may_start=None):
             return None, f"no language server installed for {spec['family']} files (looked for {names})"
         dead = _DEAD.get(key)
         if dead is not None:
+            # The count stays until a server of this project answers with the project behind it (_mark_loaded),
+            # so each exit in a row waits longer than the one before.
             wait = DEAD_WAIT_S[min(len(DEAD_WAIT_S), dead[1]) - 1]
             left = wait - (time.monotonic() - dead[0])
             if left > 0:
@@ -1193,7 +1202,6 @@ def client_for(path, project_root, evict=True, may_start=None):
                     f"{Path(argv[0]).name} exited on its own {dead[1]} time(s) in a row, so it is not started again "
                     f"for {round(left)} s"
                 )
-            _DEAD.pop(key, None)
         if may_start is not None and not may_start(argv, root):
             return None, f"{Path(argv[0]).name} is not started from here"
         what = BUILDING_SERVERS.get(Path(argv[0]).name)
