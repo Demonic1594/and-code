@@ -19,8 +19,8 @@ it on, and ANDCODE_LSP=1 or 0 overrides that file. A server starts on its first 
 for one project root, and stops after IDLE seconds without a request (5 minutes by
 default, longer for a server that was slow to load its project), when the files server
 exits, or when a third one would start, so it costs no memory unless it is used. Reading
-or editing a file of a language with a server starts that server in the background (see
-warm), so a project that takes a minute to load has usually loaded by the time an agent
+or editing a file starts its server in the background when that server only parses the
+project (see warm), so a project that takes a minute to load has usually loaded by the time an agent
 asks for references. Every answer falls back to the name-based one when no
 server is installed for the language, it fails, or it is still indexing.
 
@@ -1018,11 +1018,12 @@ def running():
         return [(client.name, str(client.root)) for client in _CLIENTS.values() if client.alive()]
 
 
-def client_for(path, project_root, evict=True):
+def client_for(path, project_root, evict=True, may_start=None):
     """
     (Client, None) for [path]'s language, or (None, why not) when there is none to ask. A client handed out
     counts as in use until [release]: it is not stopped to make room for another server meanwhile. With
-    [evict] false, no idle server is stopped to make room: none is started when every slot is taken.
+    [evict] false, no idle server is stopped to make room: none is started when every slot is taken. With
+    [may_start], a server is started only when may_start(argv, root) is true for the command chosen now.
     """
     if not enabled():
         return None, None
@@ -1047,6 +1048,8 @@ def client_for(path, project_root, evict=True):
         if argv is None:
             names = ", ".join(command[0] for command in spec["commands"])
             return None, f"no language server installed for {spec['family']} files (looked for {names})"
+        if may_start is not None and not may_start(argv, root):
+            return None, f"{Path(argv[0]).name} is not started from here"
         left = _time_left()
         if left is not None and left < MIN_START_S:
             return None, f"not enough time left in this call to start {Path(argv[0]).name}"
@@ -1114,7 +1117,7 @@ def warm(path, project_root):
     root = workspace_root(path, project_root)
     key = (spec["family"], str(root))
     argv = _command(spec, root)
-    if argv is None or Path(argv[0]).name not in WARM_SERVERS or _projects_own(argv, spec["family"], root, project_root):
+    if argv is None or not _may_warm(argv, spec["family"], root, project_root):
         return False
     # Never wait here: the lock is held while a server starts, and this runs before every read and edit.
     if not _LOCK.acquire(blocking=False):
@@ -1146,6 +1149,11 @@ def warm(path, project_root):
     return True
 
 
+def _may_warm(argv, family, root, project_root):
+    """Whether a read may start the server [argv]: one of WARM_SERVERS, run from outside the project."""
+    return Path(argv[0]).name in WARM_SERVERS and not _projects_own(argv, family, root, project_root)
+
+
 def _projects_own(argv, family, root, project_root):
     """Whether the server [argv] would run a program of the project's: its binary, or the project's TypeScript."""
     binary = Path(argv[0]).resolve()
@@ -1175,8 +1183,15 @@ def _warm_loop():
 
 def _warm(path, project_root, key):
     try:
-        # A guess must not push out a server another call started since warm() looked.
-        client, _ = client_for(path, project_root, evict=False)
+        # A guess must not push out a server another call started since warm() looked. The command is checked
+        # again as it starts: a package installed while this waited may have put the project's own in its place.
+        family = key[0]
+        client, _ = client_for(
+            path,
+            project_root,
+            evict=False,
+            may_start=lambda argv, root: _may_warm(argv, family, root, project_root),
+        )
         if client is None:
             return
         try:
