@@ -1012,7 +1012,6 @@ class LocalOpenCodeBackendTest {
             val sessionId = "ses_model_usage"
             val prompt = "Explain the build"
             val reply = "It uses Gradle"
-            val assistant = "assistant"
             val (firstBackend, _) =
                 createBackendWithRuntime(runtimeDir = sharedDir) { method, id, _, send ->
                     when (method) {
@@ -1046,12 +1045,12 @@ class LocalOpenCodeBackendTest {
                 }
             firstBackend.sendMessage(
                 sessionId = sessionId,
-                request = PromptRequest(text = prompt, providerId = "zai-coding-plan", modelId = "glm-5.4"),
+                request = PromptRequest(text = prompt, providerId = ZAI_CODING_PLAN, modelId = GLM_5_4),
             )
             idleDeferred.await()
 
-            val expected = OpenCodeModelReference(providerId = "zai-coding-plan", modelId = "glm-5.4")
-            val saved = firstBackend.storedMessages(sessionId).single { it.info.role == assistant }
+            val expected = OpenCodeModelReference(providerId = ZAI_CODING_PLAN, modelId = GLM_5_4)
+            val saved = firstBackend.storedMessages(sessionId).single { it.info.role == ROLE_ASSISTANT_NAME }
             assertEquals(expected, saved.info.effectiveModel)
             assertEquals(1200L, saved.info.tokens?.input)
             firstBackend.stopProcess()
@@ -1077,22 +1076,22 @@ class LocalOpenCodeBackendTest {
                     }
                 }
 
-            val replayed = restartedBackend.listMessages(sessionId).single { it.info.role == assistant }
+            val replayed = restartedBackend.listMessages(sessionId).single { it.info.role == ROLE_ASSISTANT_NAME }
             assertEquals(expected, replayed.info.effectiveModel)
             assertEquals(saved.info.tokens, replayed.info.tokens)
             assertEquals(saved.info.time, replayed.info.time)
-            val persisted = restartedBackend.storedMessages(sessionId).single { it.info.role == assistant }
+            val persisted = restartedBackend.storedMessages(sessionId).single { it.info.role == ROLE_ASSISTANT_NAME }
             assertEquals(expected, persisted.info.effectiveModel)
             assertEquals(saved.info.tokens, persisted.info.tokens)
         }
 
     @Test
     fun `carryAssistantInfo matches repeated prompts from the newest and falls back to position only when counts agree`() {
-        val first = OpenCodeModelReference(providerId = "zai-coding-plan", modelId = "glm-5.4")
+        val first = OpenCodeModelReference(providerId = ZAI_CODING_PLAN, modelId = GLM_5_4)
         val second = OpenCodeModelReference(providerId = "openrouter", modelId = "anthropic/claude")
         val again = "again"
-        val user = "user"
-        val assistant = "assistant"
+        val one = "one"
+        val two = "two"
 
         fun message(
             id: String,
@@ -1115,20 +1114,20 @@ class LocalOpenCodeBackendTest {
 
         val saved =
             listOf(
-                message("u1", user, again, created = 10L),
-                message("a1", assistant, "one", first, created = 11L),
-                message("u2", user, again, created = 20L),
-                message("a2", assistant, "two", second, created = 21L),
+                message("u1", ROLE_USER_NAME, again, created = 10L),
+                message("a1", ROLE_ASSISTANT_NAME, one, first, created = 11L),
+                message("u2", ROLE_USER_NAME, again, created = 20L),
+                message("a2", ROLE_ASSISTANT_NAME, two, second, created = 21L),
             )
         // The replay also holds an older turn the saved list lacks: occurrences count from the newest.
         val replayed =
             listOf(
-                message("r0", user, again),
-                message("r1", assistant, "zero"),
-                message("r2", user, again),
-                message("r3", assistant, "one"),
-                message("r4", user, again),
-                message("r5", assistant, "two"),
+                message("r0", ROLE_USER_NAME, again),
+                message("r1", ROLE_ASSISTANT_NAME, "zero"),
+                message("r2", ROLE_USER_NAME, again),
+                message("r3", ROLE_ASSISTANT_NAME, one),
+                message("r4", ROLE_USER_NAME, again),
+                message("r5", ROLE_ASSISTANT_NAME, two),
             )
         val carried = LocalOpenCodeAcpRuntime.carryAssistantInfo(replayed, saved)
         assertNull(carried[1].info.effectiveModel)
@@ -1138,7 +1137,7 @@ class LocalOpenCodeBackendTest {
         assertEquals(OpenCodeSessionTokens(input = 11L), carried[3].info.tokens)
         assertEquals(second, carried[5].info.effectiveModel)
 
-        val unmatched = listOf(message("r0", user, "other"), message("r1", assistant, "one"))
+        val unmatched = listOf(message("r0", ROLE_USER_NAME, "other"), message("r1", ROLE_ASSISTANT_NAME, one))
         assertNull(LocalOpenCodeAcpRuntime.carryAssistantInfo(unmatched, saved)[1].info.effectiveModel)
 
         val oneSaved = saved.take(2)
@@ -1147,10 +1146,10 @@ class LocalOpenCodeBackendTest {
         // The newest "again" matches by text, so position may not hand that saved reply to "edited" too.
         val editedNewest =
             listOf(
-                message("r0", user, again),
-                message("r1", assistant, "one"),
-                message("r2", user, "edited"),
-                message("r3", assistant, "two"),
+                message("r0", ROLE_USER_NAME, again),
+                message("r1", ROLE_ASSISTANT_NAME, one),
+                message("r2", ROLE_USER_NAME, "edited"),
+                message("r3", ROLE_ASSISTANT_NAME, two),
             )
         val noDoubleCount = LocalOpenCodeAcpRuntime.carryAssistantInfo(editedNewest, saved)
         assertEquals(second, noDoubleCount[1].info.effectiveModel)
@@ -2378,3 +2377,8 @@ class LocalOpenCodeBackendTest {
         const val OPENAI = "openai"
     }
 }
+
+private const val ROLE_USER_NAME = "user"
+private const val ROLE_ASSISTANT_NAME = "assistant"
+private const val ZAI_CODING_PLAN = "zai-coding-plan"
+private const val GLM_5_4 = "glm-5.4"

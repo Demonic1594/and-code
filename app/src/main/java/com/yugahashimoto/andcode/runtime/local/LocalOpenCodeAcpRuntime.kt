@@ -1962,46 +1962,11 @@ class LocalOpenCodeAcpRuntime(
             val existingReplies = repliesByPrompt(existing)
             if (existingReplies.isEmpty()) return replayed
             val replayedReplies = repliesByPrompt(replayed)
-            val byPrompt = existingReplies.mapNotNull { reply -> reply.promptKey?.let { it to reply } }.toMap()
-            val savedTexts = byPrompt.keys.mapTo(mutableSetOf()) { it.first }
-            val sameCount = existingReplies.size == replayedReplies.size
-            val matched = mutableMapOf<Int, ReplyAt>()
-            val textMatched = mutableSetOf<Int>()
-            replayedReplies.forEachIndexed { ordinal, reply ->
-                val key = reply.promptKey
-                if (key != null && key.first in savedTexts) {
-                    byPrompt[key]?.let { saved ->
-                        matched[ordinal] = saved
-                        textMatched += saved.position
-                    }
-                }
-            }
-            // A saved reply already matched by its prompt text is never handed out again by position,
-            // so its tokens and cost cannot count twice.
-            if (sameCount) {
-                replayedReplies.forEachIndexed { ordinal, reply ->
-                    val key = reply.promptKey
-                    val textKnown = key != null && key.first in savedTexts
-                    val saved = existingReplies[ordinal]
-                    if (!textKnown && saved.position !in textMatched) matched[ordinal] = saved
-                }
-            }
+            val matched = matchSavedReplies(replayedReplies, existingReplies)
             val result = replayed.toMutableList()
             replayedReplies.forEachIndexed { ordinal, reply ->
                 val savedReply = matched[ordinal] ?: return@forEachIndexed
-                val saved = savedReply.message.info
-                val info = reply.message.info
-                result[reply.position] =
-                    reply.message.copy(
-                        info =
-                            info.copy(
-                                time = saved.time.copy(completed = saved.time.completed ?: info.time.completed),
-                                model = info.effectiveModel ?: saved.effectiveModel,
-                                tokens = info.tokens ?: saved.tokens,
-                                cost = info.cost ?: saved.cost,
-                                error = info.error ?: saved.error,
-                            ),
-                    )
+                result[reply.position] = reply.message.withSavedInfo(savedReply.message.info)
                 // The prompt's replayed time is made up too; keep it before its reply.
                 val replayedPrompt = reply.prompt.message
                 result[reply.prompt.position] =
@@ -2010,12 +1975,49 @@ class LocalOpenCodeAcpRuntime(
             return result
         }
 
-        private class Positioned(
+        /**
+         * Pairs each replayed reply, by its index, with the saved reply it stands for. A saved reply
+         * already matched by its prompt text is never handed out again by position, so its tokens
+         * and cost cannot count twice.
+         */
+        private fun matchSavedReplies(
+            replayedReplies: List<ReplyAt>,
+            existingReplies: List<ReplyAt>,
+        ): Map<Int, ReplyAt> {
+            val byPrompt = existingReplies.mapNotNull { reply -> reply.promptKey?.let { it to reply } }.toMap()
+            val savedTexts = byPrompt.keys.mapTo(mutableSetOf()) { it.first }
+            val textKnown = replayedReplies.map { reply -> reply.promptKey?.let { it.first in savedTexts } == true }
+            val matched = mutableMapOf<Int, ReplyAt>()
+            replayedReplies.forEachIndexed { ordinal, reply ->
+                if (textKnown[ordinal]) reply.promptKey?.let(byPrompt::get)?.let { matched[ordinal] = it }
+            }
+            if (existingReplies.size == replayedReplies.size) {
+                val textMatched = matched.values.mapTo(mutableSetOf()) { it.position }
+                existingReplies.forEachIndexed { ordinal, saved ->
+                    if (!textKnown[ordinal] && saved.position !in textMatched) matched[ordinal] = saved
+                }
+            }
+            return matched
+        }
+
+        private fun OpenCodeMessage.withSavedInfo(saved: OpenCodeMessageInfo): OpenCodeMessage =
+            copy(
+                info =
+                    info.copy(
+                        time = saved.time.copy(completed = saved.time.completed ?: info.time.completed),
+                        model = info.effectiveModel ?: saved.effectiveModel,
+                        tokens = info.tokens ?: saved.tokens,
+                        cost = info.cost ?: saved.cost,
+                        error = info.error ?: saved.error,
+                    ),
+            )
+
+        private data class Positioned(
             val position: Int,
             val message: OpenCodeMessage,
         )
 
-        private class ReplyAt(
+        private data class ReplyAt(
             val position: Int,
             val message: OpenCodeMessage,
             /** The user text this reply answers and which occurrence of it, counted from the newest. */
