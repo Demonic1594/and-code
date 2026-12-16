@@ -147,12 +147,12 @@ class FilesMcpScriptTest {
         val expected =
             listOf(
                 "3 use(s) of 'Greeter' in 2 file(s)",
+                "Language servers are off in AndCode's settings, so these are name matches, comments and strings included.",
                 "app/Greeter.kt",
                 "  7: [definition] class Greeter(private val name: String) : Greeting {",
                 "  14: println(Greeter(\"phone\").text())  — creates Greeter",
                 "notes.md",
                 "  1: Greeter says hello",
-                "Language servers are off in AndCode's settings, so these are name matches, comments and strings included.",
             ).joinToString("\n")
         assertEquals(expected, tool("files_find_references", """{"name": "Greeter"}""", setup = "os.environ['ANDCODE_LSP'] = '0'"))
         assertEquals(
@@ -386,9 +386,10 @@ class FilesMcpScriptTest {
         write("app/Merge.kt", "<<<<<<< HEAD", "val a = 1", "=======", "val a = 2", ">>>>>>> theirs")
         write("run.sh", "if true; then", "echo hi")
 
-        val report = tool("files_check", """{"lint": false}""")
+        val report = tool("files_check", """{"lint": false}""", setup = NO_TYPESCRIPT)
         val lines = report.lines()
         assertTrue(report, lines.first().startsWith("Checked 9 file(s) (2 json, 2 python, 1 shell); 4 problem(s)"))
+        assertTrue(report, lines.first().contains("; 1 TypeScript/JSX file(s) not parsed: no TypeScript compiler installed"))
         assertTrue(report, lines.contains("app/Merge.kt: line 1: merge-conflict marker '<<<<<<<'"))
         // The wording of the reason depends on the Python version (3.13 names the trailing comma).
         assertTrue(report, lines.any { it.startsWith("config/bad.json: json syntax: line 1: ") })
@@ -448,10 +449,12 @@ class FilesMcpScriptTest {
         val path = "${bin.absolutePath}:${System.getenv("PATH")}"
 
         // files_check is read-only: it never runs the project's own eslint or one that loads its config.
+        // Nor does it say "0 problem(s)" of a file nothing looked at.
         assertEquals(
-            "Checked 1 file(s) (no files with a syntax checker); 0 problem(s)\n" +
+            "Nothing checked in 1 file(s) (1 .ts): no syntax checker or linter for them ran; 1 TypeScript/JSX file(s) need a " +
+                "TypeScript compiler (npm install -g typescript); only merge-conflict markers were looked for: 0 found\n" +
                 "eslint not run: files_check runs nothing that loads the project's own code; use files_lint",
-            tool("files_check", """{"paths": ["web/app.ts"], "linters": ["eslint"]}""", path = path),
+            tool("files_check", """{"paths": ["web/app.ts"], "linters": ["eslint"]}""", path = path, setup = NO_TYPESCRIPT),
         )
         // A file whose name looks like an option still reaches the linter as a file.
         write("--output-file=x.py", "import os")
@@ -459,11 +462,12 @@ class FilesMcpScriptTest {
         assertTrue(dashed, dashed.contains("\n--output-file=x.py:1:8: ruff: F401 unused import"))
         File(project, "--output-file=x.py").delete()
 
-        val report = tool("files_lint", """{"linters": ["ruff", "shellcheck", "eslint"]}""", path = path)
+        val report = tool("files_lint", """{"linters": ["ruff", "shellcheck", "eslint"]}""", path = path, setup = NO_TYPESCRIPT)
 
         assertEquals(
             listOf(
-                "Checked 7 file(s) (1 json, 2 python, 1 shell); 4 problem(s); linted with ruff (1), shellcheck (1), eslint (1)",
+                "Checked 7 file(s) (1 json, 2 python, 1 shell); 4 problem(s); 1 TypeScript/JSX file(s) not parsed: no TypeScript " +
+                    "compiler installed (npm install -g typescript); linted with ruff (1), shellcheck (1), eslint (1)",
                 "tools/broken.py: python syntax: line 1: " + report.lines()[1].substringAfter("python syntax: line 1: "),
                 "run.sh:2:6: shellcheck: warning: Double quote to prevent globbing. [SC2086]",
                 "tools/report.py:1:8: ruff: F401 unused import",
@@ -492,6 +496,26 @@ class FilesMcpScriptTest {
         assertEquals(
             "unknown linter(s) pylint; choose from ruff, flake8, shellcheck, eslint, ktlint, mypy, pyright, tsc",
             toolText("files_check", """{"linters": ["pylint"]}"""),
+        )
+    }
+
+    @Test
+    fun `check parses TypeScript and JSX without a tsconfig, with the TypeScript compiler installed`() {
+        val lib = python("print(m._typescript_lib() or '')")
+        assumeTrue("needs node and a global TypeScript", lib.isNotEmpty())
+        write("web/view.tsx", "export const View = () => <div>{1}</div>;", "function (")
+        write("web/broken.mts", "let x = ;")
+        write("web/list.jsx", "export const List = () => <ul></ul>;")
+
+        val report = tool("files_check", """{"paths": ["web"], "lint": false}""")
+
+        assertEquals(
+            listOf(
+                "Checked 4 file(s) (1 jsx, 3 typescript); 2 problem(s)",
+                "web/broken.mts: typescript syntax: line 1: Expression expected.",
+                "web/view.tsx: typescript syntax: line 2: Identifier expected.",
+            ).joinToString("\n"),
+            report,
         )
     }
 
@@ -684,6 +708,9 @@ class FilesMcpScriptTest {
         }.getOrDefault(false)
 
     private companion object {
+        /** Hides the TypeScript compiler, so a reply does not depend on whether the host has one. */
+        const val NO_TYPESCRIPT = "m._typescript_lib = lambda: None"
+
         val script: File =
             listOf("src/main/assets/scripts/andcode-files-mcp.py", "app/src/main/assets/scripts/andcode-files-mcp.py")
                 .map(::File)

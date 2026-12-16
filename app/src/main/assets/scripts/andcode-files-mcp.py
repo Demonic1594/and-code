@@ -89,6 +89,7 @@ calls after it wait for it. Requests are taken in the order they arrive, and eac
 import ast
 import atexit
 import collections
+import contextlib
 import fcntl
 import fnmatch
 import functools
@@ -1510,8 +1511,8 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
                 refs, server = LSP.references_at(key, number, column, str(base), uses=sorted(str(p) for p in paths))
         except LSP.LspError as exc:
             reasons.append(str(exc))
-            if isinstance(exc, LSP.LspLoading):
-                loading.add(server_key)  # still loading for its next definition too; others may answer
+            if isinstance(exc, (LSP.LspLoading, getattr(LSP, "LspUnloaded", LSP.LspLoading))):
+                loading.add(server_key)  # still loading (or unloadable) for its next definition too; others may answer
             continue
         servers.add(server)
         # A server may name a file removed since it indexed; reading it would end the whole reply.
@@ -1574,9 +1575,9 @@ def tool_find_references(args):
     answer, server_note = _server_references(name, simple, qualifier, root, base.resolve(), args, matches)
     if answer is not None:
         return answer
-    # With nothing that mentions the name, why no server was asked says nothing an agent can use.
-    if server_note and matches:
-        note = f"{note}\n{server_note}" if note else server_note
+    # With nothing that mentions the name, why no server was asked says nothing an agent can use. Said
+    # on the second line, so a reader does not take text matches for what the compiler sees.
+    server_note = server_note if matches else None
     if not matches:
         return f"No uses of {name!r} under {root}." + (f"\n{note}" if note else "")
     # None when there are too many files to parse for the answer: then nothing is said about the index.
@@ -1585,7 +1586,7 @@ def tool_find_references(args):
     known = labels is None or labels[1]
     labels = labels[0] if labels else {}
     # Said once: a language server that was not asked for the same reason says it in its own note.
-    if name != simple and matches and not known and f"no definition of {name!r}" not in note:
+    if name != simple and matches and not known and f"no definition of {name!r}" not in f"{note} {server_note}":
         missing = f"The symbol index has no definition of {name!r}; every use of {simple!r} is listed."
         note = f"{note}\n{missing}" if note else missing
     grouped = {}
@@ -1596,6 +1597,8 @@ def tool_find_references(args):
         f"{len(matches)} use(s) of {simple!r}{asked} in {len(grouped)} file(s)"
         + (f", first {max_results} shown" if len(matches) > max_results else "")
     ]
+    if server_note:
+        out.append(server_note)
     definition = re.compile(r"\b" + DEFINITION_WORDS + r"\s+(?:[\w.<>]+\.)?" + re.escape(simple) + r"\b")
     shown = 0
     for path in sorted(grouped):
@@ -1945,6 +1948,66 @@ def _check_command(cmd):
         return _shorten(" ".join(message[:3]) or f"exit {code}", 400)
 
     return check
+
+
+# TypeScript and JSX are parsed in one node process for all the files of a call, with the TypeScript
+# compiler's own parser (syntax only: no tsconfig, no types, no project code). node --check reads neither.
+TS_SYNTAX_SUFFIXES = (".ts", ".mts", ".cts", ".tsx", ".jsx")
+TS_PARSE_SCRIPT = r"""
+const ts = require(process.argv[1]);
+const fs = require("fs");
+const kinds = {".tsx": ts.ScriptKind.TSX, ".jsx": ts.ScriptKind.JSX};
+const out = {};
+for (const file of JSON.parse(fs.readFileSync(0, "utf8"))) {
+  let text;
+  try { text = fs.readFileSync(file, "utf8"); } catch (e) { continue; }
+  const dot = file.lastIndexOf(".");
+  const kind = kinds[file.slice(dot).toLowerCase()] || ts.ScriptKind.TS;
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, kind);
+  const found = source.parseDiagnostics || [];
+  if (found.length) {
+    const at = source.getLineAndCharacterOfPosition(found[0].start || 0);
+    out[file] = "line " + (at.line + 1) + ": " + ts.flattenDiagnosticMessageText(found[0].messageText, " ");
+  }
+}
+process.stdout.write(JSON.stringify(out));
+"""
+_TYPESCRIPT_LIB = {}
+
+
+def _typescript_lib():
+    """
+    The TypeScript compiler library (typescript.js) installed with a global tsc or beside node, or None.
+    Never the project's own node_modules: files_check runs nothing the project ships.
+    """
+    tsc, node = _which("tsc"), _which("node")
+    key = (tsc, node)
+    if key not in _TYPESCRIPT_LIB:
+        candidates = []
+        if tsc:
+            candidates.append(Path(os.path.realpath(tsc)).parent.parent / "lib" / "typescript.js")
+        if node:
+            candidates.append(Path(os.path.realpath(node)).parent.parent / "lib" / "node_modules" / "typescript" / "lib" / "typescript.js")
+        _TYPESCRIPT_LIB[key] = next((str(c) for c in candidates if c.is_file()), None)
+    return _TYPESCRIPT_LIB[key]
+
+
+def _check_typescript(paths):
+    """{path: syntax error} for [paths] (TypeScript and JSX), or None when no TypeScript parser is installed."""
+    node, lib = _which("node"), _typescript_lib()
+    if not node or not lib:
+        return None
+    found = {}
+    for start in range(0, len(paths), 2000):
+        batch = [str(p) for p in paths[start : start + 2000]]
+        result = _run([node, "-e", TS_PARSE_SCRIPT, lib], stdin=json.dumps(batch), timeout=60)
+        if result is None or result[0] != 0:
+            return None
+        try:
+            found.update({Path(k): _shorten(v, 400) for k, v in json.loads(result[1] or "{}").items()})
+        except ValueError:
+            return None
+    return found
 
 
 def _checker_for(path):
@@ -2360,6 +2423,9 @@ def tool_check(args, trusted=False):
     checked = {}
     skipped = 0
     lintable = []
+    typescript = [path for path in files[:max_files] if path.suffix.lower() in TS_SYNTAX_SUFFIXES]
+    ts_errors = _check_typescript(typescript) if typescript else {}
+    unparsed_ts = len(typescript) if ts_errors is None else 0
     for path in files[:max_files]:
         text = _read_text(path)
         if text is None:
@@ -2372,6 +2438,11 @@ def tool_check(args, trusted=False):
             error = checker(path, text)
             if error:
                 found.append(f"{language} syntax: {error}")
+        elif ts_errors is not None and path.suffix.lower() in TS_SYNTAX_SUFFIXES:
+            language = "jsx" if path.suffix.lower() == ".jsx" else "typescript"
+            checked[language] = checked.get(language, 0) + 1
+            if path in ts_errors:
+                found.append(f"{language} syntax: {ts_errors[path]}")
         for match in CONFLICT_MARKER.finditer(text):
             line = text.count("\n", 0, match.start()) + 1
             found.append(f"line {line}: merge-conflict marker {match.group(0).strip()!r}")
@@ -2383,6 +2454,8 @@ def tool_check(args, trusted=False):
             problems.append(f"{_show(path)}: {problem}")
     summary = ", ".join(f"{count} {language}" for language, count in sorted(checked.items())) or "no files with a syntax checker"
     head = f"Checked {min(len(files), max_files)} file(s) ({summary}); {{count}} problem(s)"
+    if unparsed_ts:
+        head += f"; {unparsed_ts} TypeScript/JSX file(s) not parsed: no TypeScript compiler installed (npm install -g typescript)"
     if skipped:
         head += f"; {skipped} binary or over-1MB file(s) skipped"
     if len(files) > max_files:
@@ -2395,6 +2468,17 @@ def tool_check(args, trusted=False):
             head += "; linted with " + ", ".join(f"{name} ({count})" for name, count in ran.items())
         found.sort(key=lambda item: (item[0], item[1], item[2]))
         problems.extend(f"{path}:{line}:{col}: {name}: {message}" for path, line, col, name, message in found)
+    else:
+        ran = {}
+    if not checked and not ran:
+        # "0 problem(s)" here read as a clean bill for code nothing looked at.
+        kinds = collections.Counter(path.suffix.lower() or path.name for path in files[:max_files])
+        shown = ", ".join(f"{count} {kind}" for kind, count in kinds.most_common(4))
+        head = (
+            f"Nothing checked in {min(len(files), max_files)} file(s) ({shown}): no syntax checker or linter for them ran"
+            + (f"; {unparsed_ts} TypeScript/JSX file(s) need a TypeScript compiler (npm install -g typescript)" if unparsed_ts else "")
+            + "; only merge-conflict markers were looked for: {count} found"
+        )
     lines = [head.format(count=len(problems))] + problems[:max_problems]
     if len(problems) > max_problems:
         lines.append(f"… {len(problems) - max_problems} more problem(s); narrow paths or raise max_problems")
@@ -2503,11 +2587,12 @@ def tool_structural_search(args):
         extra = text.strip().count("\n")
         shown = _show(Path(base, path))
         out_lines.append(f"{shown}:{number}: {_shorten(first, 200)}" + (f" (+{extra} lines)" if extra else ""))
+    max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=1000, high=200000)
     return _under(
         head + (f", first {max_results} shown" if len(hits) > max_results else ""),
         lambda shown: head + (f", first {shown} shown" if shown < len(hits) else ""),
         out_lines,
-        DEFAULT_MAX_CHARS,
+        max_chars,
         lambda line: True,
     )
 
@@ -2518,6 +2603,14 @@ READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": T
 # Reads only, but runs programs and code the repository ships, so a client should ask first.
 RUNS_PROJECT_CODE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 PATH_PROP = {"type": "string", "description": "File or directory to work in; relative paths start at the current directory. Default '.'."}
+
+ALLOW_BUILD_PROP = {
+    "type": "boolean",
+    "description": (
+        "Let a language server download dependencies and build the project (cargo, Gradle, zig build...): can be GBs and "
+        "minutes. Ask the user first. Default false: offline, or text matches."
+    ),
+}
 
 CHECK_SCHEMA = {
     "type": "object",
@@ -2570,6 +2663,7 @@ TOOLS = [
                 "exact": {"type": "boolean", "description": "false matches any symbol containing name (case-insensitive). Default true."},
                 "kind": {"type": "string", "description": "Only this kind, e.g. class, function, method, interface."},
                 "max_results": {"type": "integer", "description": "Default 50."},
+                "allow_build": ALLOW_BUILD_PROP,
             },
             "required": ["name"],
         },
@@ -2598,6 +2692,7 @@ TOOLS = [
                 "text": {"type": "boolean", "description": "List text matches even when a language server is on."},
                 "max_results": {"type": "integer", "description": "Default 200."},
                 "fresh": {"type": "boolean", "description": "Default: the index is first brought up to date with your edits. true reads the files instead; false skips that wait."},
+                "allow_build": ALLOW_BUILD_PROP,
             },
             "required": ["name"],
         },
@@ -2690,6 +2785,7 @@ TOOLS = [
                 "language": {"type": "string", "description": "e.g. kotlin, java, python, typescript, tsx, go, rust."},
                 "path": PATH_PROP,
                 "max_results": {"type": "integer", "description": "Default 50."},
+                "max_chars": {"type": "integer", "description": "Reply budget. Default 20000, at most 200000."},
             },
             "required": ["pattern", "language"],
         },
@@ -2820,8 +2916,10 @@ def handle(msg):
         if handler is None:
             return _tool_reply(mid, f"unknown tool: {name}", True)
         _warm_language_server(name, params.get("arguments"))
+        args = params.get("arguments") or {}
         try:
-            return _tool_reply(mid, handler(params.get("arguments") or {}), False)
+            with _builds_for(args):
+                return _tool_reply(mid, handler(args), False)
         except ToolError as exc:
             return _tool_reply(mid, str(exc), True)
         except Exception as exc:  # noqa: BLE001 - report any failure to the agent
@@ -2831,6 +2929,15 @@ def handle(msg):
 
 # Tools whose files an agent goes on to ask about: reading or editing one starts its language server.
 WARM_TOOLS = {"files_read_symbol", "files_read_slices", "files_edit", "files_project_map", "files_outline"}
+
+
+def _builds_for(args):
+    """The language-server build permission for one call: its allow_build, which an agent passes only
+    once the user has agreed to a download and a compile (see andcode-files-lsp.py allowing_builds)."""
+    allowed = isinstance(args, dict) and args.get("allow_build") is True
+    if LSP is None:
+        return contextlib.nullcontext()
+    return LSP.allowing_builds(allowed)
 
 
 def _warm_language_server(name, args):
