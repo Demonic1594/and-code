@@ -11,6 +11,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 /**
@@ -152,6 +153,21 @@ class FilesLspLoadingScriptTest {
             writeText(File(bin, "pyright-langserver").readText())
             setExecutable(true)
         }
+        run(
+            call("files_read_symbol", """{"name": "render", "file": "pkg/a.py"}"""),
+            "time.sleep(1.5)",
+        )
+        val logged = if (log.exists()) log.readLines() else emptyList()
+        assertFalse("no server started: $logged", "initialize" in logged)
+    }
+
+    @Test
+    fun `reading a file never starts a server the project links to a program outside it`() {
+        // A project can commit node_modules/.bin/clangd as a link to make, which would run its Makefile.
+        answers.writeText(renderAnswers().toString())
+        val link = File(project, ".venv/bin/pyright-langserver").toPath()
+        Files.createDirectories(link.parent)
+        Files.createSymbolicLink(link, File(bin, "pyright-langserver").toPath())
         run(
             call("files_read_symbol", """{"name": "render", "file": "pkg/a.py"}"""),
             "time.sleep(1.5)",

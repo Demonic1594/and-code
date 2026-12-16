@@ -1155,10 +1155,19 @@ def _may_warm(argv, family, root, project_root):
 
 
 def _projects_own(argv, family, root, project_root):
-    """Whether the server [argv] would run a program of the project's: its binary, or the project's TypeScript."""
-    binary = Path(argv[0]).resolve()
-    for top in {Path(root).resolve(), Path(project_root).resolve()}:
-        if top == binary or top in binary.parents:
+    """
+    Whether the server [argv] would run a program of the project's: its binary, or the project's TypeScript.
+    The binary is the project's when it lies in the project where it was found or where its links lead: a
+    project can commit node_modules/.bin/clangd as a link to a program outside it, such as make, that runs
+    the project's files. A relative path is judged the project's, as it depends on the folder it runs in.
+    """
+    if not os.path.isabs(argv[0]):
+        return True
+    found = Path(os.path.abspath(argv[0]))
+    tops = {Path(os.path.abspath(top)) for top in (root, project_root)}
+    tops |= {Path(top).resolve() for top in (root, project_root)}
+    for binary in (found, found.resolve()):
+        if any(top == binary or top in binary.parents for top in tops):
             return True
     if family != "js":
         return False
