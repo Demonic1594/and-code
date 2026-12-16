@@ -71,7 +71,8 @@ class FilesLspBuildScriptTest {
         val reply = tool("""{"name": "hello", "file": "src/lib.rs"}""")
         val lines = reply.lines()
         assertTrue(reply, lines[0].startsWith("3 use(s) of 'hello' in 1 file(s)"))
-        assertTrue(reply, lines[1].contains("rust-analyzer found no references, but the name is used as text at src/lib.rs:2 and 1 more line(s)"))
+        val fallback = "rust-analyzer found no references, but the name is used as text at src/lib.rs:2 and 1 more line(s)"
+        assertTrue(reply, lines[1].contains(fallback))
         assertTrue(reply, lines[1].endsWith("These are text matches."))
         assertFalse(reply, reply.contains("reference(s) of 'hello' from rust-analyzer"))
 
@@ -97,7 +98,13 @@ class FilesLspBuildScriptTest {
     }
 
     private fun answer(references: String) {
-        answers.writeText(JSONObject().put("references", JSONArray(references)).put("definition", JSONArray()).put("log_init", true).toString())
+        answers.writeText(
+            JSONObject()
+                .put("references", JSONArray(references))
+                .put("definition", JSONArray())
+                .put("log_init", true)
+                .toString(),
+        )
     }
 
     private fun write(

@@ -312,7 +312,8 @@ class FilesGitScriptTest {
         check(builder.start().waitFor(30, TimeUnit.SECONDS))
         val several = callTool("files_git_history", "{}", workspace)
 
-        assertTrue(diff, diff.startsWith("No path given, and ${workspace.canonicalPath} is no git repository: this is project, the one repository below it."))
+        val lead = "No path given, and ${workspace.canonicalPath} is no git repository: this is project, the one repository below it."
+        assertTrue(diff, diff.startsWith(lead))
         assertTrue(diff, diff.contains("src/Main.kt"))
         assertTrue(several, several.contains("pass path to one of the 2 below it: project, other/clone"))
     }
