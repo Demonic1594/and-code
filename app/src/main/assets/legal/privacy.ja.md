@@ -1,6 +1,6 @@
 # プライバシーポリシー
 
-_最終更新日: 2026-12-15_
+_最終更新日: 2026-12-16_
 
 この文書は、AndCodeが何を保存し、何を端末外へ送信し、それが誰宛てなのかを説明します。理想像ではなく、このリポジトリに実装されているとおりのアプリの挙動を記載しています。処理が第三者の公式CLIによって完結し、AndCode自身は関与しない場合は、その旨を明示します。
 
@@ -16,7 +16,7 @@ AndCodeは独立したローカルファーストのAndroidアプリです。**A
 ## 2. APIキー、接続パスワード、GitHubトークン
 
 - **設定 → プロバイダー**から入力するプロバイダーAPIキー、リモートOpenCode接続パスワード、GitHubのデバイスフローログインで取得するGitHubの個人アクセス／OAuthトークンは、上記のとおり`EncryptedSharedPreferences`に保存されます。
-- **OpenCodeのローカル（端末内）ランタイムを利用する場合、** 入力したプロバイダーAPIキーは2箇所に保存されます。`EncryptedSharedPreferences`（上記のとおり）と、`LocalProviderCredentialStore.syncToRuntime()`により、端末内Alpine rootfs内の`root/.local/share/opencode/auth.json`へ平文で同期される保存先です。これは、ローカルOpenCodeプロセス自身がプロバイダーへの認証に使用するファイル形式であるためです。このファイルはアプリのプライベートなrootfsディレクトリと同程度にしか保護されておらず、`EncryptedSharedPreferences`のような保存時暗号化は追加されていません。OpenCodeの資格情報に関する3つの経路すべてについては、THIRD_PARTY_SERVICES.mdの[OpenCodeの資格情報経路](THIRD_PARTY_SERVICES.md#opencode-credential-paths)を参照してください。
+- **OpenCodeのローカル（端末内）ランタイムを利用する場合、** 入力したプロバイダーAPIキーは2箇所に保存されます（後述のとおり、OpenCode 2.xでは3箇所になります）。`EncryptedSharedPreferences`（上記のとおり）と、`LocalProviderCredentialStore.syncToRuntime()`により、端末内Alpine rootfs内の`root/.local/share/opencode/auth.json`へ平文で同期される保存先です。これは、ローカルOpenCodeプロセス自身がプロバイダーへの認証に使用するファイル形式であるためです。このファイルはアプリのプライベートなrootfsディレクトリと同程度にしか保護されておらず、`EncryptedSharedPreferences`のような保存時暗号化は追加されていません。APIキーを独自のデータベースに保存するOpenCode 2.xでは、APIキーもループバックアドレスを介してローカルのOpenCodeプロセスに渡され、OpenCodeはそれを同じrootfs内のそのデータベースに、同様の保護措置を講じて保存します。OpenCodeの資格情報に関する3つの経路すべてについては、THIRD_PARTY_SERVICES.mdの[OpenCodeの資格情報経路](THIRD_PARTY_SERVICES.md#opencode-credential-paths)を参照してください。
 - これらの値は、ログやクラッシュレポートへ書き込まれる前にベストエフォートでマスキングされます（§7を参照。すべてのコードパスでの完全な除去を保証するものではありません）。コードベース内で使用される接続／資格情報のインメモリデータクラスの`toString()`は、機密フィールドを平文で出力しません。
 - 「GitHub連携」を有効にする独立したスイッチはありません。GitHubトークンが保存されている間、そのトークンは、ローカルランタイム（OpenCode、Claude Code、Codex、Antigravity）のCLIプロセスと、ランタイム内で起動コマンドやGitのクローンのためにAndCodeが起動するプロセスの環境（`GH_TOKEN`）にも渡されます。これに加えて、トークンが保存された状態でローカルOpenCodeランタイムが起動するたびに、AndCodeはGitとの互換性のため、Alpine rootfs内の`root/.git-credentials`ファイルにそのトークンを書き込みます（あわせて、環境からトークンを読み取る小さなGit資格情報ヘルパーも設置します）。AndCodeがこのファイルを書き込むのはOpenCodeランタイムの起動時だけですが、このファイルはClaude CodeとCodexも動作する同じAlpine rootfs内にあるため、それらのエージェントが実行するコマンドから読み取れます。**GitHubの接続を解除**すると、保存済みのトークンが削除され、ローカルランタイムが再起動されます。これにより`.git-credentials`が削除され、OpenCodeはトークンなしで起動します。この再起動が行われない場合や失敗した場合は、次にローカルOpenCodeランタイムが起動したときに削除されます。すでに実行中のClaude Code、Codex、Antigravityのプロセスは、終了するまで環境内にトークンを保持し続けます。ランタイム内のすべてのファイルから直ちに削除する必要がある場合は、ローカルランタイムを削除してください。
 

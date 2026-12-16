@@ -45,7 +45,15 @@ that implement each flow, not from how the feature is expected to behave.
      `LocalProviderCredentialStore.syncToRuntime()` writes it into
      `root/.local/share/opencode/auth.json` inside the on-device Alpine rootfs — the plaintext JSON
      format the local OpenCode process reads. AndCode is the one writing that file in this path, not
-     merely relaying to a process that manages it independently.
+     merely relaying to a process that manages it independently. With OpenCode 2.x, which keeps keys
+     in its own database instead of reading `auth.json`, AndCode also sends the key through
+     OpenCode's own API to a short-lived `opencode serve` on the loopback address (`127.0.0.1`,
+     protected by a password), and OpenCode stores it in that database inside the same rootfs. When
+     **Settings → Providers** opens with OpenCode 2.x, AndCode hands over in the same way each key it
+     manages for one of OpenCode's own providers that OpenCode does not have yet, such as a key saved
+     before an update to 2.x. It never hands over an API key that it does not manage, for example an
+     API key that another tool wrote into `auth.json`. Removing a key in AndCode removes it from all
+     three places.
   2. Provider OAuth obtained through OpenCode's own API (flow above) is managed by the OpenCode
      process once obtained, the same way flow 1's synced file ends up managed by OpenCode afterward.
   3. For a **remote** OpenCode server, AndCode stores only the **connection profile** (server URL,

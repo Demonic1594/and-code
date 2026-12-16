@@ -15,6 +15,7 @@ import com.yugahashimoto.andcode.core.api.McpAuthStatus
 import com.yugahashimoto.andcode.core.api.McpServer
 import com.yugahashimoto.andcode.core.api.OpenCodeAgent
 import com.yugahashimoto.andcode.core.api.OpenCodeApi
+import com.yugahashimoto.andcode.core.api.OpenCodeApiException
 import com.yugahashimoto.andcode.core.api.OpenCodeCommand
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeFileChange
@@ -1467,40 +1468,41 @@ class LocalOpenCodeAcpRuntime(
     private fun isOpenCodeTwo(): Boolean = isOpenCodeTwoOrLater(installedRuntimeProvider()?.metadata?.version)
 
     /**
-     * Hands OpenCode 2.x the API keys the app holds for providers [connected] leaves out. 2.x copied
-     * auth.json into its database once, on first start, so a key saved after that (or before an
-     * update to 2.x that found nothing to copy) never reached it. Returns how many were handed over.
+     * Hands OpenCode 2.x the API keys the app manages for providers [connected] leaves out. 2.x
+     * keeps keys in its own database, so a key saved here before an update to 2.x, or while 2.x
+     * could not be reached, never reached it. Returns how many were handed over.
      *
-     * A key 2.x refuses (no such integration, or a form with required fields) is not offered again
-     * while the app runs. A key the app still holds is handed over again if it was disconnected in
-     * OpenCode itself rather than here; disconnecting here removes it from both.
+     * Only keys the app itself manages go over: never a key another tool put in auth.json, a
+     * custom provider's key, or the old key of a provider switched to sign-in. A key 2.x refuses
+     * (no such integration, or a form with required fields) is not offered again while the app
+     * runs; a failure that is not a refusal (a timeout, a server error) is retried next time. A key
+     * the app still manages is handed over again if it was disconnected in OpenCode itself rather
+     * than here; disconnecting here removes it from both.
      */
     private suspend fun carryKeysOver(
         api: OpenCodeApi,
         connected: Set<String>,
     ): Int {
-        val rootfs = installedRuntimeProvider()?.rootfs
-        val keys = readAuthApiKeys(rootfs) + providerCredentials?.credentials().orEmpty()
-        return keys
-            .filter { (providerId, key) -> providerId !in connected && providerId !in refusedCarryOver && key.isNotBlank() }
-            .count { (providerId, key) ->
-                runCatching { api.setProviderApiKey(providerId, key) }.getOrDefault(false).also { saved ->
-                    if (!saved) refusedCarryOver += providerId
-                }
+        val store = providerCredentials ?: return 0
+        val managed = store.managedProviderIds()
+        val custom = customProviders?.definitions().orEmpty().map { it.id }.toSet()
+        return store.credentials()
+            .filter { (providerId, key) ->
+                providerId in managed &&
+                    providerId !in custom &&
+                    providerId !in connected &&
+                    providerId !in refusedCarryOver &&
+                    key.isNotBlank()
+            }.count { (providerId, key) ->
+                val result = runCatching { api.setProviderApiKey(providerId, key) }
+                val failure = result.exceptionOrNull()
+                if (failure is CancellationException) throw failure
+                val refused =
+                    result.getOrNull() == false ||
+                        (failure as? OpenCodeApiException)?.statusCode in HTTP_CLIENT_ERRORS
+                if (refused) refusedCarryOver += providerId
+                result.getOrDefault(false)
             }
-    }
-
-    /** The API keys auth.json holds, by provider. OAuth entries are left out. */
-    private fun readAuthApiKeys(rootfs: File?): Map<String, String> {
-        if (rootfs == null) return emptyMap()
-        val authFile = File(rootfs, OPENCODE_AUTH_PATH)
-        if (!authFile.isFile) return emptyMap()
-        val obj = runCatching { json.parseToJsonElement(authFile.readText()).jsonObject }.getOrNull() ?: return emptyMap()
-        return obj.mapNotNull { (providerId, entry) ->
-            val fields = entry as? JsonObject ?: return@mapNotNull null
-            if ((fields[KEY_TYPE] as? JsonPrimitive)?.contentOrNull != "api") return@mapNotNull null
-            (fields["key"] as? JsonPrimitive)?.contentOrNull?.let { key -> providerId to key }
-        }.toMap()
     }
 
     private fun readConnectedProviderIds(rootfs: File?): Set<String> {
@@ -1864,6 +1866,9 @@ class LocalOpenCodeAcpRuntime(
 
         /** How long auth methods read alongside the provider directory are reused. */
         private const val DIRECTORY_AUTH_METHODS_FRESH_MS = 60_000L
+
+        /** HTTP statuses with which OpenCode refuses a request itself, as opposed to failing to answer it. */
+        private val HTTP_CLIENT_ERRORS = 400..499
 
         /**
          * Drops the models of providers that are not connected. `/provider` runs to about 4 MB,

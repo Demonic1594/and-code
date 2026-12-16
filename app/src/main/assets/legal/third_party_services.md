@@ -39,7 +39,10 @@ you use it:
    *and* — via `LocalProviderCredentialStore.syncToRuntime()` — written into
    `root/.local/share/opencode/auth.json` inside the on-device Alpine rootfs, in the plaintext JSON
    format the local OpenCode process reads. That file is protected only by the app's private
-   filesystem permissions, not by `EncryptedSharedPreferences`' additional at-rest encryption.
+   filesystem permissions, not by `EncryptedSharedPreferences`' additional at-rest encryption. With
+   OpenCode 2.x, which keeps API keys in its own database, AndCode also sends the API key to the
+   local OpenCode process through its API on the loopback address, and OpenCode stores it in that
+   database inside the same rootfs, with the same protection.
 2. **Provider OAuth started through OpenCode's own API** (`providerAuthMethods`/`authorizeProvider`,
    used for providers that support an OAuth flow rather than a pasted key). The resulting credential
    is managed by the OpenCode process itself, the same as flow 1's synced `auth.json` once obtained;

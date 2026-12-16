@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 2026-12-15_
+_Last updated: 2026-12-16_
 
 This document describes what AndCode stores, what it sends off-device, and to whom. It describes
 the app as implemented in this repository, not aspirational behavior — where something is handled
@@ -48,11 +48,14 @@ you and the AI provider you configure.
   passwords, and the GitHub personal access/OAuth token obtained through GitHub's device-flow login
   are stored with `EncryptedSharedPreferences` as described above.
 - **If you use OpenCode's local (on-device) runtime,** a provider API key you enter is stored in two
-  places: `EncryptedSharedPreferences` (as above) and — via `LocalProviderCredentialStore.syncToRuntime()`
+  places (three with OpenCode 2.x, as described below): `EncryptedSharedPreferences` (as above) and — via `LocalProviderCredentialStore.syncToRuntime()`
   — synced in plaintext into `root/.local/share/opencode/auth.json` inside the on-device Alpine
   rootfs, because that is the file format the local OpenCode process itself reads to authenticate to
   the provider. That file is only as protected as the app's private rootfs directory (not additionally
-  encrypted at rest the way `EncryptedSharedPreferences` is). See
+  encrypted at rest the way `EncryptedSharedPreferences` is). With OpenCode 2.x, which keeps API keys
+  in its own database, the API key is also handed to the local OpenCode process over the loopback
+  address, and OpenCode stores it in that database inside the same rootfs, with the same protection.
+  See
   [OpenCode credential paths](THIRD_PARTY_SERVICES.md#opencode-credential-paths) in
   THIRD_PARTY_SERVICES.md for all three distinct OpenCode credential paths.
 - These values are redacted on a best-effort basis before being written to logs or crash reports

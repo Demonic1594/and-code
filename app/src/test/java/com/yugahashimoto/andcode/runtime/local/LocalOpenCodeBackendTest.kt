@@ -890,18 +890,40 @@ class LocalOpenCodeBackendTest {
         }
 
     @Test
-    fun `providerDirectory on OpenCode 2 hands over API keys it is missing, once`() =
+    fun `providerDirectory on OpenCode 2 hands over only the keys the app manages, once`() =
         runBlocking {
-            // 2.x copied auth.json into its database once, on first start; a key saved after that
-            // never reached it, so the provider showed connected here but had no models there.
+            // 2.x keeps keys in its own database; a key saved here before an update to 2.x never
+            // reached it, so the provider showed connected here but had no models there.
             val runtimeDir = temporaryFolder.newFolder("directory-two")
             val installed = createFakeInstalledRuntime(runtimeDir, OPENCODE_TWO)
+            // A key another tool put in auth.json is not the app's to hand over.
             File(installed.rootfs, AUTH_JSON).apply {
                 parentFile?.mkdirs()
                 writeText(
-                    """{"$ZAI":{"type":"api","key":"zk"},"$OPENAI":{"type":"oauth","refresh":"r","access":"a","expires":1}}""",
+                    """{"$ANTHROPIC":{"type":"api","key":"$FOREIGN_KEY"},""" +
+                        """"$OPENAI":{"type":"oauth","refresh":"r","access":"a","expires":1}}""",
                 )
             }
+            val credentials =
+                memoryCredentials(
+                    keys = mapOf(ZAI to "zk", CUSTOM_PROVIDER to "ck", OPENAI to "old-key"),
+                    // OpenAI was switched to sign-in, so its old key is no longer managed.
+                    managed = setOf(ZAI, CUSTOM_PROVIDER),
+                )
+            val customProviders =
+                CustomProviderStore(
+                    load = {
+                        listOf(
+                            CustomProviderDefinition(
+                                id = CUSTOM_PROVIDER,
+                                name = "Acme",
+                                baseUrl = "https://acme.test/v1",
+                                models = emptyList(),
+                            ),
+                        )
+                    },
+                    save = {},
+                )
             val sentKeys = CopyOnWriteArrayList<String>()
             val server = MockWebServer()
             server.dispatcher = openCodeTwoServer(sentKeys)
@@ -914,17 +936,51 @@ class LocalOpenCodeBackendTest {
                         processStarter = { error("listing providers must not launch ACP") },
                         commandRunner = { _, _, _ -> LocalRuntimeCommandResult(exitCode = 1, output = "") },
                         ephemeralHttp = mockBridge(server, openCodeTwo = true),
+                        providerCredentials = credentials,
+                        customProviders = customProviders,
                     )
 
                 val directory = runtime.providerDirectory()
 
-                // Only the API key goes over; an OAuth entry has no key to hand over.
+                // Only the managed key of a built-in provider goes over: not the custom provider's,
+                // not the unmanaged old key, not the key in auth.json.
                 assertEquals(listOf("$ZAI=zk"), sentKeys)
                 assertTrue(ZAI in directory.connected)
                 assertEquals(setOf(GLM), directory.all.single { it.id == ZAI }.models.keys)
 
                 runtime.providerDirectory()
                 assertEquals(1, sentKeys.size)
+            } finally {
+                server.shutdown()
+            }
+        }
+
+    @Test
+    fun `providerDirectory on OpenCode 2 does not offer a refused key again`() =
+        runBlocking {
+            val runtimeDir = temporaryFolder.newFolder("directory-two-refused")
+            val installed = createFakeInstalledRuntime(runtimeDir, OPENCODE_TWO)
+            val credentials = memoryCredentials(keys = mapOf(ANTHROPIC to "ak"), managed = setOf(ANTHROPIC))
+            val sentKeys = CopyOnWriteArrayList<String>()
+            val server = MockWebServer()
+            server.dispatcher = openCodeTwoServer(sentKeys)
+            server.start()
+            try {
+                val runtime =
+                    LocalOpenCodeAcpRuntime(
+                        runtimeDirectory = runtimeDir,
+                        installedRuntimeProvider = { installed },
+                        processStarter = { error("listing providers must not launch ACP") },
+                        commandRunner = { _, _, _ -> LocalRuntimeCommandResult(exitCode = 1, output = "") },
+                        ephemeralHttp = mockBridge(server, openCodeTwo = true),
+                        providerCredentials = credentials,
+                    )
+
+                runtime.providerDirectory()
+                runtime.providerDirectory()
+
+                // The server has no such integration and answers 404: offered once, not on every listing.
+                assertEquals(listOf("$ANTHROPIC=ak"), sentKeys)
             } finally {
                 server.shutdown()
             }
@@ -959,6 +1015,31 @@ class LocalOpenCodeBackendTest {
         }
 
     @Test
+    fun `setProviderApiKey on OpenCode 2 reports a key the server refuses`() =
+        runBlocking {
+            val runtimeDir = temporaryFolder.newFolder("set-key-two-refused")
+            val installed = createFakeInstalledRuntime(runtimeDir, OPENCODE_TWO)
+            val sentKeys = CopyOnWriteArrayList<String>()
+            val server = MockWebServer()
+            server.dispatcher = openCodeTwoServer(sentKeys)
+            server.start()
+            try {
+                val runtime =
+                    LocalOpenCodeAcpRuntime(
+                        runtimeDirectory = runtimeDir,
+                        installedRuntimeProvider = { installed },
+                        processStarter = { error("saving a key must not launch ACP") },
+                        ephemeralHttp = mockBridge(server, openCodeTwo = true),
+                    )
+
+                assertFalse(runtime.setProviderApiKey(ANTHROPIC, "ak"))
+                assertEquals(listOf("$ANTHROPIC=ak"), sentKeys)
+            } finally {
+                server.shutdown()
+            }
+        }
+
+    @Test
     fun `setProviderApiKey on OpenCode 1 writes auth json without starting a server`() =
         runBlocking {
             val runtimeDir = temporaryFolder.newFolder("set-key-one")
@@ -986,21 +1067,44 @@ class LocalOpenCodeBackendTest {
             assertTrue(File(installed.rootfs, AUTH_JSON).readText().contains("zk"))
         }
 
+    /** A credential store held in memory, managing [managed] among [keys]. */
+    private fun memoryCredentials(
+        keys: Map<String, String>,
+        managed: Set<String>,
+    ): LocalProviderCredentialStore {
+        val stored = keys.toMutableMap()
+        val managedIds = managed.toMutableSet()
+        return LocalProviderCredentialStore(
+            load = { stored.toMap() },
+            save = {
+                stored.clear()
+                stored.putAll(it)
+            },
+            loadManagedProviderIds = { managedIds.toSet() },
+            saveManagedProviderIds = {
+                managedIds.clear()
+                managedIds.addAll(it)
+            },
+        )
+    }
+
     /**
      * A minimal OpenCode 2.x server: [ZAI] is a key integration that becomes connected, with one
-     * model, once a key is posted to it. Each posted key is recorded as `provider=key`.
+     * model, once a key is posted to it; it has no other integration, so a key posted for any other
+     * provider is refused with 404. Each posted key is recorded as `provider=key`, refused or not.
      */
     private fun openCodeTwoServer(sentKeys: MutableList<String>): Dispatcher =
         object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                val connected = sentKeys.isNotEmpty()
+                val connected = sentKeys.any { it.startsWith("$ZAI=") }
                 val path = request.path.orEmpty().substringBefore('?')
+                val keyFor = KEY_POST_PATH.matchEntire(path)?.groupValues?.get(1)
                 val body =
                     when {
-                        request.method == "POST" && path == "/api/integration/$ZAI/connect/key" -> {
+                        request.method == "POST" && keyFor != null -> {
                             val key = Json.parseToJsonElement(request.body.readUtf8()).jsonObject.getValue("key").jsonPrimitive.content
-                            sentKeys += "$ZAI=$key"
-                            return MockResponse().setResponseCode(204)
+                            sentKeys += "$keyFor=$key"
+                            return MockResponse().setResponseCode(if (keyFor == ZAI) 204 else 404)
                         }
                         request.method == "POST" -> return MockResponse().setResponseCode(404)
                         path == "/api/integration" ->
@@ -2422,8 +2526,11 @@ class LocalOpenCodeBackendTest {
         const val MODELS_TWO = "models --standalone"
         const val NO_SERVER_ON_ONE = "1.x reads auth.json itself"
         const val OPENAI = "openai"
+        const val CUSTOM_PROVIDER = "acme"
+        const val FOREIGN_KEY = "key-from-another-tool"
         const val GLM = "glm-4.6"
         const val AUTH_JSON = "root/.local/share/opencode/auth.json"
+        val KEY_POST_PATH = Regex("/api/integration/([^/]+)/connect/key")
         const val CONTENT_TYPE = "Content-Type"
         const val JSON_TYPE = "application/json"
     }
