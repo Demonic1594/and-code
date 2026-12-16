@@ -225,7 +225,7 @@ fun inspectRun(messages: List<OpenCodeMessage>): RunSignals {
         providerError = failure?.let { it.message ?: it.name },
         runningTool = runningTool,
         // A turn holding an unfinished tool call is not complete, whatever its timestamps say.
-        turnCompleted = runningTool == null && last.info.time.completed != null,
+        turnCompleted = runningTool == null && !last.info.inFlight && last.info.time.completed != null,
     )
 }
 

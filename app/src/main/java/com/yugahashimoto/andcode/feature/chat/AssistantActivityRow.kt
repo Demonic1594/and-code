@@ -122,11 +122,15 @@ fun AssistantActivityRow(
                 )
             }
             if (running != null) {
+                // Weighted, so a long name (an agent may name a shell step by its whole command)
+                // cannot take the row and squeeze the status chip into a tall column of letters.
                 Text(
                     text = running.name,
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 Text(
                     text = running.title.orEmpty(),
@@ -390,6 +394,7 @@ fun ToolCard(part: ChatPart.Tool) {
                     fontWeight = FontWeight.Medium,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 part.title?.let {
@@ -528,6 +533,8 @@ fun ToolStatusChip(status: ToolStatus) {
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }

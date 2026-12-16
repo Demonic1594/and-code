@@ -886,7 +886,9 @@ class ChatViewModel(
         // The composer is moving to another chat, so a preset chosen for the one it is leaving -
         // which never got a session to record it on - stops applying here.
         _uiState.update { it.copy(chatGeneration = it.chatGeneration + 1, draftSystemPrompt = null) }
-        streamCache.forgetChat()
+        // The same chat opened again keeps the parts it is streaming, so its reply is not wiped and
+        // the transcript read below merges into it.
+        if (switchingSession) streamCache.forgetChat()
         turnEnd.forgetLastSettle()
         subagentView.forgetInline()
         // Opening the chat is an explicit act of attention, so questions the user hid earlier are
@@ -908,6 +910,7 @@ class ChatViewModel(
             )
         }
         if (alreadyRunning) runWatch.recordProgress()
+        refreshBackendName()
         if (parent == null) subagentView.resolveParentSession(sessionId)
         rewind.refreshRewind(sessionId)
         questions.refreshPendingQuestions(sessionId)
@@ -916,6 +919,20 @@ class ChatViewModel(
         // title (the merge drops the other chat's unmatched bubbles).
         val generation = _uiState.value.chatGeneration
         history.load(currentBackend, sessionId, generation)
+    }
+
+    /**
+     * Reads the runtime's version again for the header. It was read once as the chat started, and
+     * this view model outlives an update of the runtime (OpenCode 1.19.6 to 2.5.1 in Settings), which
+     * left the header naming the old version.
+     */
+    private fun refreshBackendName() {
+        val current = backend ?: return
+        viewModelScope.launch {
+            val health = runCatching { current.health() }.getOrNull() ?: return@launch
+            if (backend !== current || health.version.isBlank()) return@launch
+            _uiState.update { it.copy(backendName = "${current.displayName} · ${health.version}") }
+        }
     }
 
     /**
@@ -1880,6 +1897,8 @@ class ChatViewModel(
                     state.copy(isConnected = true, error = if (keepError) state.error else null, reconnectStalled = false)
                 }
                 runWatch.resyncOpenChat()
+                // A runtime restarted by an update reports a new version.
+                refreshBackendName()
                 heldPrompts.drainOffline()
             }
             is OpenCodeEvent.MessageUpdated -> {

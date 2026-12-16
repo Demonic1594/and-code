@@ -285,6 +285,11 @@ class FilesTestsScriptTest {
             listOf("lib/src/main/kotlin/demo/Committed.kt", "lib/src/main/kotlin/demo/fresh/deep/New.kt"),
             changed("lib", "start..HEAD"),
         )
+        // A base that names no single commit is read by git diff as before: HEAD^! is the last commit's changes.
+        assertEquals(
+            listOf("lib/src/main/kotlin/demo/Committed.kt", "lib/src/main/kotlin/demo/fresh/deep/New.kt"),
+            changed("lib", "HEAD^!"),
+        )
         val reply = JSONObject(callTool("files_run_tests", """{"base": "no-such-branch"}"""))
         assertTrue(reply.toString(), reply.getBoolean("isError"))
         assertTrue(reply.toString(), reply.getJSONArray("content").getJSONObject(0).getString("text").contains("no-such-branch"))

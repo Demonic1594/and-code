@@ -1176,7 +1176,7 @@ class Walk:
                 refs, server = lsp.references_at(target.path, target.line, column, str(self.root), include_declaration=False, uses=uses)
         except lsp.LspError as exc:
             self.server_note = f"Language server not used: {exc}. Callers matched by name."
-            if isinstance(exc, lsp.LspLoading):
+            if isinstance(exc, (lsp.LspLoading, getattr(lsp, "LspUnloaded", lsp.LspLoading))):
                 # It will not have loaded by the next target either: the rest of this call matches by name.
                 self.server_off = True
             return None
@@ -1698,9 +1698,14 @@ def _walk_report(walk, root, max_depth, starts, skip=()):
     if walk.servers:
         dropped = f"; {walk.server_dropped} same-named use(s) it did not list left out" if walk.server_dropped else ""
         footer.append(f"Checked with {', '.join(sorted(walk.servers))}: its references are exact{dropped}.")
-    if walk.server_note:
-        footer.append(walk.server_note)
+    # walk.server_note goes in the header (see _server_header), not here.
     return sections, footer, tests
+
+
+def _server_header(walk):
+    """Why callers were matched by name and not from a language server, for the second line of a reply:
+    in a footer it read as an aside below a list a reader took for exact."""
+    return [walk.server_note] if walk.server_note else []
 
 
 # ----------------------------------------------------------------------------- tools
@@ -1722,15 +1727,22 @@ def tool_impact(args):
     reached = walk.stop["depth"] if walk.stop else max_depth
     note = walk.stop_note(max_depth, "To narrow it, pass depth: 1, file and line to pick one definition, or path to a smaller folder.")
     so_far = "Found so far: " if note else ""
-    header = [f"Impact of {_describe(starts[0])}, callers to depth {reached}:"]
+    header = [f"Impact of {_describe(starts[0])}, callers to depth {reached}:"] + _server_header(walk)
     # When the walk stopped early, that comes first: the counts below it are a floor, not the impact.
     if note:
         header.append(note)
-    header.append(
-        f"{so_far}{len(affected)} caller(s) in {len(files)} file(s), {sum(len(v) for v in tests.values())} in tests ({time.monotonic() - started:.1f} s)."
-        if affected
-        else f"{so_far}no callers." if note else "No callers found."
-    )
+    if affected:
+        header.append(
+            f"{so_far}{len(affected)} caller(s) in {len(files)} file(s), {sum(len(v) for v in tests.values())} in tests ({time.monotonic() - started:.1f} s)."
+        )
+    elif walk.servers and walk.server_dropped:
+        # An empty answer is not proof of no callers: a server that could not resolve the code lists nothing.
+        header.append(
+            f"{so_far}No callers that {', '.join(sorted(walk.servers))} confirmed; {walk.server_dropped} same-named use(s) it did not list "
+            "were left out. Pass min_confidence: possible to see them, or check with files_search."
+        )
+    else:
+        header.append(f"{so_far}no callers." if note else "No callers found.")
     return _fit(sections, max_chars, header, footer)
 
 
@@ -2167,6 +2179,8 @@ def tool_change_impact(args):
     if note:
         # Before the per-file summary, so a long list of changed files cannot push it out of a clipped reply.
         header.insert(1, note)
+    for line in reversed(_server_header(walk)):
+        header.insert(1, line)
     so_far = "Found so far: " if note else ""
     header.append(f"{so_far}{len(affected)} caller(s) affected to depth {reached} ({time.monotonic() - started:.1f} s).")
     if tests:
@@ -2460,6 +2474,7 @@ def tool_implementations(args):
 def _tools():
     read_only = S.READ_ONLY
     path = S.PATH_PROP
+    allow_build = getattr(S, "ALLOW_BUILD_PROP", {"type": "boolean", "description": "Let a language server download and build the project. Ask the user first."})
     symbol = {
         "type": "string",
         "description": "Function, method or class: 'render', 'Report.render' (class-qualified) or 'tools.report.render' (module-qualified).",
@@ -2503,6 +2518,7 @@ def _tools():
                     "min_confidence": confidence,
                     "max_chars": max_chars,
                     "path": path,
+                    "allow_build": allow_build,
                 },
             },
             "annotations": {"title": "Impact of a change", **read_only},
@@ -2542,6 +2558,7 @@ def _tools():
                     "max_depth": {"type": "integer", "description": "Longest chain to look for, 1-6 (default 4)."},
                     "min_confidence": {**confidence, "description": "Lowest confidence a hop may have (default possible)."},
                     "path": path,
+                    "allow_build": allow_build,
                 },
                 "required": ["from", "to"],
             },

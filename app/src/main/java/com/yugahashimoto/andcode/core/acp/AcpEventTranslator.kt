@@ -34,6 +34,9 @@ class AcpEventTranslator(
     private val permissionIds = mutableMapOf<String, PendingPermission>()
     private val elicitationRequests = mutableMapOf<String, PendingElicitation>()
 
+    /** Subagent sessions seen so far, with the title last announced for each. */
+    private val childSessions = mutableMapOf<String, String?>()
+
     fun beginTurn(sessionId: String): List<OpenCodeEvent> {
         val messageId =
             synchronized(lock) {
@@ -48,6 +51,7 @@ class AcpEventTranslator(
         synchronized(lock) {
             when (update) {
                 is AcpSessionUpdate.SessionInfoUpdate -> return translateSessionInfoUpdate(update)
+                is AcpSessionUpdate.ChildSession -> return translateChildSession(update)
                 is AcpSessionUpdate.UserMessageChunk,
                 is AcpSessionUpdate.ModeChanged,
                 is AcpSessionUpdate.ConfigOptionUpdate,
@@ -73,23 +77,12 @@ class AcpEventTranslator(
                         chunkPartEvent(turn, turn.reasoning, update.sessionId, update.text)
 
                     is AcpSessionUpdate.ToolCall -> {
-                        turn.lastPart = null
-                        turn.toolTitles[update.toolCallId] = update.title
-                        turn.toolStatuses[update.toolCallId] = update.status
-                        update.rawInput?.let { turn.toolInputs[update.toolCallId] = it }
-                        update.rawOutput?.let { turn.toolOutputs[update.toolCallId] = it }
+                        recordToolCall(turn, update)
                         toolPartEvent(update.sessionId, turn, update.toolCallId)
                     }
 
                     is AcpSessionUpdate.ToolCallUpdate -> {
-                        turn.lastPart = null
-                        if (update.title != null) turn.toolTitles[update.toolCallId] = update.title
-                        // An update may omit the status (a title-only change): keep the last one,
-                        // so a finished tool does not go back to running.
-                        val status = update.status ?: turn.toolStatuses[update.toolCallId] ?: "in_progress"
-                        turn.toolStatuses[update.toolCallId] = status
-                        update.rawInput?.let { turn.toolInputs[update.toolCallId] = it }
-                        update.rawOutput?.let { turn.toolOutputs[update.toolCallId] = it }
+                        recordToolUpdate(turn, update)
                         toolPartEvent(update.sessionId, turn, update.toolCallId)
                     }
 
@@ -332,12 +325,18 @@ class AcpEventTranslator(
         toolCallId: String,
     ): OpenCodeEvent.MessagePartUpdated {
         val title = turn.toolTitles[toolCallId].orEmpty()
+        val name = turn.toolNames[toolCallId]
         val acpStatus = turn.toolStatuses[toolCallId] ?: "pending"
         val state =
             buildMap {
                 put("status", JsonPrimitive(mapToolStatus(acpStatus)))
                 turn.toolInputs[toolCallId]?.let { put("input", it) }
                 turn.toolOutputs[toolCallId]?.let { put("output", it) }
+                turn.toolMetadata[toolCallId]?.let { put("metadata", it) }
+                turn.toolErrors[toolCallId]?.let { put("error", JsonPrimitive(it)) }
+                // With the tool's own name known, the title (a shell tool's whole command) is the
+                // card's title rather than its name.
+                if (name != null && title.isNotBlank()) put(KEY_TITLE, JsonPrimitive(title))
             }
         return OpenCodeEvent.MessagePartUpdated(
             OpenCodePart(
@@ -345,11 +344,35 @@ class AcpEventTranslator(
                 sessionId = sessionId,
                 messageId = turn.messageId,
                 type = "tool",
-                tool = title.ifBlank { toolCallId },
+                tool = name ?: title.ifBlank { toolCallId },
                 callID = toolCallId,
                 state = state,
             ),
         )
+    }
+
+    /**
+     * A subagent's session: announced once with its parent, so the chat can list and open it, then
+     * kept busy while it runs and idle once it ends.
+     */
+    private fun translateChildSession(update: AcpSessionUpdate.ChildSession): List<OpenCodeEvent> {
+        val events = mutableListOf<OpenCodeEvent>()
+        val known = update.sessionId in childSessions
+        val title = update.title ?: childSessions[update.sessionId]
+        if (!known || (update.title != null && update.title != childSessions[update.sessionId])) {
+            childSessions[update.sessionId] = title
+            val session = OpenCodeSession(id = update.sessionId, parentId = update.parentSessionId, title = title.orEmpty())
+            events += if (known) OpenCodeEvent.SessionUpdated(session) else OpenCodeEvent.SessionCreated(session)
+        }
+        when (update.status) {
+            "created", "running" -> events += OpenCodeEvent.SessionStatusChanged(update.sessionId, "busy")
+            "completed", "interrupted", "failed" -> {
+                turns.remove(update.sessionId)
+                events += OpenCodeEvent.SessionStatusChanged(update.sessionId, "idle")
+            }
+            null -> if (!known) events += OpenCodeEvent.SessionStatusChanged(update.sessionId, "busy")
+        }
+        return events
     }
 
     private fun mapToolStatus(acpStatus: String): String =
@@ -439,6 +462,45 @@ class AcpEventTranslator(
         }
     }
 
+    private fun recordToolCall(
+        turn: TurnBuffer,
+        update: AcpSessionUpdate.ToolCall,
+    ) {
+        val id = update.toolCallId
+        // Only a tool new to the turn ends the text before it; a repeated call for
+        // a tool already shown updates its card, so the text keeps going.
+        if (id !in turn.toolTitles) turn.lastPart = null
+        turn.toolTitles[id] = update.title
+        (update.name ?: acpToolNameOfKind(update.kind))?.let { turn.toolNames[id] = it }
+        turn.toolStatuses[id] = update.status
+        update.rawInput?.let { turn.toolInputs[id] = it }
+        update.rawOutput?.let { turn.toolOutputs[id] = it }
+        update.metadata?.let { turn.toolMetadata[id] = it }
+        update.error?.let { turn.toolErrors[id] = it }
+    }
+
+    private fun recordToolUpdate(
+        turn: TurnBuffer,
+        update: AcpSessionUpdate.ToolCallUpdate,
+    ) {
+        val id = update.toolCallId
+        if (id !in turn.toolTitles) {
+            turn.lastPart = null
+            turn.toolTitles[id] = ""
+        }
+        if (id !in turn.toolNames) {
+            acpToolNameOfKind(update.kind)?.let { turn.toolNames[id] = it }
+        }
+        update.metadata?.let { turn.toolMetadata[id] = it }
+        update.error?.let { turn.toolErrors[id] = it }
+        update.title?.let { turn.toolTitles[id] = it }
+        // An update may omit the status (a title-only change): keep the last one,
+        // so a finished tool does not go back to running.
+        turn.toolStatuses[id] = update.status ?: turn.toolStatuses[id] ?: "in_progress"
+        update.rawInput?.let { turn.toolInputs[id] = it }
+        update.rawOutput?.let { turn.toolOutputs[id] = it }
+    }
+
     private fun requestKey(requestId: JsonPrimitive): String = if (requestId.isString) "s:${requestId.content}" else requestId.content
 
     private class ChunkStream(
@@ -450,15 +512,20 @@ class AcpEventTranslator(
 
     private class TurnBuffer(
         val messageId: String,
-        val text: ChunkStream = ChunkStream("text"),
-        val reasoning: ChunkStream = ChunkStream("reasoning"),
-        val toolTitles: MutableMap<String, String> = mutableMapOf(),
-        val toolStatuses: MutableMap<String, String> = mutableMapOf(),
-        val toolInputs: MutableMap<String, JsonElement> = mutableMapOf(),
-        val toolOutputs: MutableMap<String, JsonElement> = mutableMapOf(),
-        /** The text or reasoning stream that got the last update; null after a tool update. */
-        var lastPart: ChunkStream? = null,
-    )
+    ) {
+        val text = ChunkStream("text")
+        val reasoning = ChunkStream("reasoning")
+        val toolTitles = mutableMapOf<String, String>()
+        val toolNames = mutableMapOf<String, String>()
+        val toolMetadata = mutableMapOf<String, JsonObject>()
+        val toolErrors = mutableMapOf<String, String>()
+        val toolStatuses = mutableMapOf<String, String>()
+        val toolInputs = mutableMapOf<String, JsonElement>()
+        val toolOutputs = mutableMapOf<String, JsonElement>()
+
+        /** The text or reasoning stream that got the last update; null after a new tool call. */
+        var lastPart: ChunkStream? = null
+    }
 
     private data class PendingPermission(
         val requestId: JsonPrimitive,
@@ -485,3 +552,14 @@ class AcpEventTranslator(
         const val KEY_TITLE = "title"
     }
 }
+
+/** The usual name for an ACP tool `kind`, for agents that send no tool name of their own. */
+internal fun acpToolNameOfKind(kind: String?): String? =
+    when (kind?.lowercase()) {
+        "execute" -> "bash"
+        "read" -> "read"
+        "edit" -> "edit"
+        "search" -> "grep"
+        "fetch" -> "webfetch"
+        else -> null
+    }

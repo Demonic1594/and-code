@@ -8,6 +8,7 @@ import com.yugahashimoto.andcode.core.acp.AcpRpcException
 import com.yugahashimoto.andcode.core.acp.AcpSessionInfo
 import com.yugahashimoto.andcode.core.acp.AcpSessionUpdate
 import com.yugahashimoto.andcode.core.acp.AcpStdioClient
+import com.yugahashimoto.andcode.core.acp.acpToolNameOfKind
 import com.yugahashimoto.andcode.core.api.ConfiguredProvider
 import com.yugahashimoto.andcode.core.api.McpAuthRemoval
 import com.yugahashimoto.andcode.core.api.McpAuthStart
@@ -730,39 +731,46 @@ class LocalOpenCodeAcpRuntime(
             val client = ensureClient()
             ensureSessionAttached(sessionId)
 
-            // Cancel any stale in-flight turn on the same session so it cannot finish or clobber
-            // the new turn's live assistant message or emit a premature idle event.
-            activeTurns.remove(sessionId)?.let { previous ->
-                previous.job.cancel()
-                settleInterruptedTurn(sessionId, previous.liveMessage, clearTranslator = true)
-            }
-
-            applySessionConfigForPrompt(client, sessionId, request)
-            recordUserPromptMessage(sessionId, request)
-
-            val blocks = buildPromptBlocks(request)
-            val turnId = idGenerator()
-            val beginEvents = translator.beginTurn(sessionId)
-            val assistantMsgId =
-                beginEvents.filterIsInstance<OpenCodeEvent.MessageUpdated>().firstOrNull()?.info?.id ?: idGenerator()
-            val liveMessage =
-                LiveAssistantMessage(
-                    messageId = assistantMsgId,
-                    sessionId = sessionId,
-                    createdAt = nowMillis(),
-                    agent = request.agent?.takeIf(String::isNotBlank),
-                    model = promptModel(sessionId, request),
-                )
-            liveAssistantMessages[sessionId] = liveMessage
-            beginEvents.forEach { events.tryEmit(it) }
-            events.tryEmit(OpenCodeEvent.SessionStatusChanged(sessionId = sessionId, status = STATUS_BUSY))
-
+            // Held while the prompt is recorded and the turn registered, so a history read cannot
+            // land in between: its `session/load` replay would hold back the turn's live updates
+            // and then replace the stored transcript, the prompt just recorded included.
             val job =
-                scope.launch(start = CoroutineStart.LAZY) {
-                    executePromptTurn(client, sessionId, blocks, turnId, liveMessage)
+                historyLoadLocks.computeIfAbsent(sessionId) { Mutex() }.withLock {
+                    // Cancel any stale in-flight turn on the same session so it cannot finish or clobber
+                    // the new turn's live assistant message or emit a premature idle event.
+                    activeTurns.remove(sessionId)?.let { previous ->
+                        previous.job.cancel()
+                        settleInterruptedTurn(sessionId, previous.liveMessage, clearTranslator = true)
+                    }
+
+                    applySessionConfigForPrompt(client, sessionId, request)
+                    recordUserPromptMessage(sessionId, request)
+
+                    val blocks = buildPromptBlocks(request)
+                    val turnId = idGenerator()
+                    val beginEvents = translator.beginTurn(sessionId)
+                    val assistantMsgId =
+                        beginEvents.filterIsInstance<OpenCodeEvent.MessageUpdated>().firstOrNull()?.info?.id ?: idGenerator()
+                    val liveMessage =
+                        LiveAssistantMessage(
+                            messageId = assistantMsgId,
+                            sessionId = sessionId,
+                            createdAt = nowMillis(),
+                            agent = request.agent?.takeIf(String::isNotBlank),
+                            model = promptModel(sessionId, request),
+                        )
+                    liveAssistantMessages[sessionId] = liveMessage
+                    beginEvents.forEach { events.tryEmit(it) }
+                    events.tryEmit(OpenCodeEvent.SessionStatusChanged(sessionId = sessionId, status = STATUS_BUSY))
+
+                    val turnJob =
+                        scope.launch(start = CoroutineStart.LAZY) {
+                            executePromptTurn(client, sessionId, blocks, turnId, liveMessage)
+                        }
+                    activeTurns[sessionId] = ActiveTurn(turnId = turnId, job = turnJob, liveMessage = liveMessage)
+                    refreshForegroundNeed()
+                    turnJob
                 }
-            activeTurns[sessionId] = ActiveTurn(turnId = turnId, job = job, liveMessage = liveMessage)
-            refreshForegroundNeed()
             job.start()
             Unit
         }
@@ -1675,6 +1683,13 @@ class LocalOpenCodeAcpRuntime(
             )
     }
 
+    /** What a replayed tool call carries besides its title, status, input and output. */
+    private class ReplayToolExtras(
+        val name: String?,
+        val metadata: JsonObject?,
+        val error: String?,
+    )
+
     /** Accumulates `session/update` notifications emitted during `session/load` into ordered messages. */
     private class ReplayCollector(
         private val sessionId: String,
@@ -1704,11 +1719,25 @@ class LocalOpenCodeAcpRuntime(
                     }
                     is AcpSessionUpdate.ToolCall -> {
                         val msg = currentMessage(role = ROLE_ASSISTANT)
-                        msg.upsertTool(update.toolCallId, update.title, update.status, update.rawInput, update.rawOutput)
+                        msg.upsertTool(
+                            update.toolCallId,
+                            update.title,
+                            update.status,
+                            update.rawInput,
+                            update.rawOutput,
+                            ReplayToolExtras(update.name ?: acpToolNameOfKind(update.kind), update.metadata, update.error),
+                        )
                     }
                     is AcpSessionUpdate.ToolCallUpdate -> {
                         val msg = currentMessage(role = ROLE_ASSISTANT)
-                        msg.upsertTool(update.toolCallId, update.title, update.status, update.rawInput, update.rawOutput)
+                        msg.upsertTool(
+                            update.toolCallId,
+                            update.title,
+                            update.status,
+                            update.rawInput,
+                            update.rawOutput,
+                            ReplayToolExtras(acpToolNameOfKind(update.kind), update.metadata, update.error),
+                        )
                     }
                     else -> Unit
                 }
@@ -1767,6 +1796,7 @@ class LocalOpenCodeAcpRuntime(
                 status: String?,
                 rawInput: JsonElement?,
                 rawOutput: JsonElement?,
+                extras: ReplayToolExtras,
             ) {
                 val existing = toolsById[toolCallId]
                 if (existing != null) {
@@ -1774,6 +1804,9 @@ class LocalOpenCodeAcpRuntime(
                     if (!status.isNullOrBlank()) existing.status = status
                     if (rawInput != null) existing.rawInput = rawInput
                     if (rawOutput != null) existing.rawOutput = rawOutput
+                    if (existing.name == null) existing.name = extras.name
+                    extras.metadata?.let { existing.metadata = it }
+                    extras.error?.let { existing.error = it }
                 } else {
                     val created =
                         MutablePart.Tool(
@@ -1782,6 +1815,9 @@ class LocalOpenCodeAcpRuntime(
                             status = status ?: STATUS_COMPLETED,
                             rawInput = rawInput,
                             rawOutput = rawOutput,
+                            name = extras.name,
+                            metadata = extras.metadata,
+                            error = extras.error,
                         )
                     toolsById[toolCallId] = created
                     parts += created
@@ -1812,13 +1848,16 @@ class LocalOpenCodeAcpRuntime(
                                     put("status", JsonPrimitive(normalizedStatus))
                                     part.rawInput?.let { put("input", it) }
                                     part.rawOutput?.let { put("output", it) }
+                                    part.metadata?.let { put("metadata", it) }
+                                    part.error?.let { put("error", JsonPrimitive(it)) }
+                                    if (part.name != null && part.title.isNotBlank()) put("title", JsonPrimitive(part.title))
                                 }
                             OpenCodePart(
                                 id = "$id:tool:${part.toolCallId}",
                                 sessionId = sessionId,
                                 messageId = id,
                                 type = "tool",
-                                tool = part.title.ifBlank { part.toolCallId },
+                                tool = part.name ?: part.title.ifBlank { part.toolCallId },
                                 callID = part.toolCallId,
                                 state = state,
                             )
@@ -1835,6 +1874,9 @@ class LocalOpenCodeAcpRuntime(
                     var status: String,
                     var rawInput: JsonElement?,
                     var rawOutput: JsonElement?,
+                    var name: String?,
+                    var metadata: JsonObject?,
+                    var error: String?,
                 ) : MutablePart
             }
         }
