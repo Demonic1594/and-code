@@ -1124,14 +1124,15 @@ def _tracked_ignored(root, dot):
     return names
 
 
-def _rg_files_cmd(root, needles, case_sensitive, flags):
-    """The ripgrep command looking for the fixed strings [needles] in the files under [root] that list_files
-    lists, or None when ripgrep is missing or that set cannot be named."""
+def _rg_files_cmd(root, needles, case_sensitive, flags, fixed=True):
+    """The ripgrep command looking for the fixed strings [needles] (or patterns, without [fixed]) in the files under
+    [root] that list_files lists, or None when ripgrep is missing or that set cannot be named."""
     rg = _rg()
     if rg is None or not root.is_dir():
         return None
     # ripgrep's own .ignore and .rgignore files are not git's, and list_files does not read them.
-    cmd = [rg, *flags, "--fixed-strings", "--no-messages", "--no-ignore-dot", "--max-filesize", str(MAX_PARSE_BYTES)]
+    cmd = [rg, *flags, *(["--fixed-strings"] if fixed else []), "--no-messages", "--no-ignore-dot"]
+    cmd += ["--max-filesize", str(MAX_PARSE_BYTES)]
     named = []
     dot = _git_dot(root)
     if dot is not None:
@@ -1164,37 +1165,42 @@ def _rg_candidates(root, needles, case_sensitive):
     return sorted({root / name for name in result[1].split("\0") if name})
 
 
-def _mentioning_lines(root, needle):
-    """{path: [lines holding [needle]]} for the files under [root] ripgrep searches, or None without ripgrep.
-    The lines come back with the search, so no file is read again to see how the name is used there."""
-    cmd = _rg_files_cmd(root, [needle], True, ["--json"])
+def _rg_defining_files(root, name):
+    """Source files under [root] with a line that can hold a definition of [name], as _may_define_line sees one,
+    from ripgrep alone and with no line of text coming back; None without ripgrep.
+
+    What ripgrep finds is a superset of what the gate keeps (its word edge is not quite the gate's), so the
+    files are parsed as before, which decides. Asked for the lines instead, it handed back a whole minified
+    line for every match on it.
+    """
+    rg = _rg()
+    if rg is None or not root.is_dir() or not name:
+        return None
+    words = sorted({word for language in _SYMBOL_GATES for word in _SYMBOL_WORDS[language]})
+    pattern = r"\b(?:" + "|".join(words) + r")\b[^\n]*\b" + re.escape(name) + r"\b"
+    cmd = _rg_files_cmd(root, [pattern], True, ["--files-with-matches", "--null"], fixed=False)
     if cmd is None:
         return None
-    try:
-        matches = _rg_matches(cmd, cwd=str(root))
-    except ToolError:
+    result = _run(cmd, cwd=str(root))
+    if result is None or result[0] not in (0, 1):
         return None
-    found = {}
-    for path, _, text, is_context in matches:
-        if not is_context:
-            found.setdefault(root / path, []).append(text)
-    return found
+    return {root / entry for entry in result[1].split("\0") if entry}
 
 
 def _defining_candidates(root, name):
     """Source files under [root] that may define [name]: those mentioning it, less those none of whose lines
-    can hold a definition (see _may_define). With ripgrep the lines come back from the search, where a
-    popular name used to cost two more reads of every file that mentions it; without it each is read."""
-    lines = _mentioning_lines(root, name)
-    if lines is None:
+    can hold a definition (see _may_define). With ripgrep a second search names the files that have such a
+    line, where a popular name used to cost two more reads of every file that mentions it; without it each
+    file is read."""
+    mentioning = _rg_candidates(root, [name], True)
+    defining = _rg_defining_files(root, name)
+    if mentioning is None or defining is None:
         return [path for path in files_mentioning(root, [name], True)[name] if _may_define_file(path, name)]
     kept = []
-    for key, texts in sorted(lines.items()):
-        language = SOURCE_EXTENSIONS.get(key.suffix.lower())
-        if language is None:
-            continue
-        if language not in _SYMBOL_GATES or any(_may_define_line(text, language, name) for text in texts):
-            kept.append(key)
+    for path in mentioning:
+        language = SOURCE_EXTENSIONS.get(path.suffix.lower())
+        if language is not None and (language not in _SYMBOL_GATES or path in defining):
+            kept.append(path)
     return kept
 
 

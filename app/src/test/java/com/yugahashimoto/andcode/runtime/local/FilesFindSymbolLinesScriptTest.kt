@@ -5,13 +5,13 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
- * `files_find_symbol` reading a name's uses from the lines the search returns (`andcode-files-mcp.py`,
- * `_mentioning_lines` and `_may_define_line`), where it read every file that mentioned a popular name twice
- * more to tell whether one of its lines could define it.
+ * `files_find_symbol` letting the search say which files can define a name (`andcode-files-mcp.py`,
+ * `_defining_candidates`, `_rg_defining_files` and `_may_define_line`), where it read every file that mentioned
+ * a popular name twice more to tell whether one of its lines could define it.
  */
 class FilesFindSymbolLinesScriptTest : FilesMcpScriptHarness() {
     @Test
-    fun `find_symbol answers the same from the lines ripgrep returns as from reading every file`() {
+    fun `find_symbol answers the same from the search as from reading every file`() {
         write(
             "web/uses.ts",
             "import { User } from './app'",
@@ -53,22 +53,25 @@ class FilesFindSymbolLinesScriptTest : FilesMcpScriptHarness() {
     }
 
     @Test
-    fun `the search hands back the lines that hold the name`() {
+    fun `the search names the files that can define a name, with no line of text coming back`() {
         assumeTrue("needs ripgrep", starts("rg", "--version"))
         write("web/uses.ts", "import { User } from './app'", "export const u: User = { id: 1 }")
-        write("web/more.ts", "// User is a type")
-        val found =
+        // One long line holding the name thousands of times, as a bundled file does: asked for the lines,
+        // the search handed that line back for every match on it.
+        write("web/bundle.js", "var s = '" + "User ".repeat(6000) + "';")
+        write("web/onlyUse.ts", "let x = 1", "return x as User")
+        val kept =
             python(
                 "import json",
                 "from pathlib import Path",
-                "found = m._mentioning_lines(Path(r'''${project.canonicalPath}'''), 'User')",
-                "print(json.dumps(sorted((key.name, value) for key, value in found.items())))",
+                "real = m._rg",
+                "m._rg = lambda: None",
+                "without = m._defining_candidates(Path(r'''${project.canonicalPath}'''), 'User')",
+                "m._rg = real",
+                "with_ = m._defining_candidates(Path(r'''${project.canonicalPath}'''), 'User')",
+                "print(json.dumps([sorted(key.name for key in without), sorted(key.name for key in with_)]))",
             )
-        assertEquals(
-            "[[\"app.ts\", [\"export interface User { id: number }\", \"export function loadUser(id: number) {\"]], " +
-                "[\"more.ts\", [\"// User is a type\"]], " +
-                "[\"uses.ts\", [\"import { User } from './app'\", \"export const u: User = { id: 1 }\"]]]",
-            found,
-        )
+        // app.ts defines User and the other two have a defining word before it on a line; onlyUse.ts only uses it.
+        assertEquals("[[\"app.ts\", \"bundle.js\", \"uses.ts\"], [\"app.ts\", \"bundle.js\", \"uses.ts\"]]", kept)
     }
 }
