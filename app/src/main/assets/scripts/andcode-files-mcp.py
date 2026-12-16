@@ -842,6 +842,131 @@ def _parse_at(value, project=None):
     return path, int(match.group(2)), (int(match.group(3)) - 1 if match.group(3) else None)
 
 
+_JS_FROM = re.compile(r"\bfrom\s*[\x22\x27]([^\x22\x27]+)[\x22\x27]")
+_JS_NAMED = re.compile(r"\{([^}]*)\}")
+_JS_DEFAULT = re.compile(r"^(?P<default>[\w$]+)\s*(?:,|$)")
+_JS_REQUIRE = re.compile(r"\{(?P<named>[^}]*)\}\s*=\s*require\(\s*[\x22\x27](?P<module>[^\x22\x27]+)[\x22\x27]")
+_DEFAULT_EXPORT = re.compile(r"^\s*export\s+default\s+(?:abstract\s+)?(?:class|function|const|let|var)\s+(?P<name>[\w$]+)")
+_PY_FROM = re.compile(r"^\s*from\s+(?P<module>[\w.]+)\s+import\s+(?P<names>[^#\n;(]+)")
+_JS_MODULE_SUFFIXES = (".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs", ".json")
+_JS_INDEX_NAMES = ("index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs", "index.cjs")
+_QUOTED_NAME = "\"'"
+
+
+def _js_import(text, name):
+    """(the name the module exports it under, the module) for [name] bound by the import statement [text], or
+    (None, None): a namespace import (`* as x`) binds the module, and anything else does not bind [name]."""
+    module = _JS_FROM.search(text)
+    if module is None:
+        required = _JS_REQUIRE.search(text)
+        if required is None:
+            return None, None
+        for item in required.group("named").split(","):
+            original, _, local = [part.strip() for part in item.partition(":")]
+            if local == name:
+                return original.strip(_QUOTED_NAME), required.group("module")
+        return None, None
+    rest = re.sub(r"^\s*(?:import|export)\s+(?:type\s+)?", "", text[: module.start()])
+    named = _JS_NAMED.search(rest)
+    if named is not None:
+        for item in named.group(1).split(","):
+            parts = [part.strip() for part in re.split(r"\s+as\s+", item.strip())]
+            if parts[-1] == name:
+                return parts[0].strip(_QUOTED_NAME), module.group(1)
+    bare = _JS_NAMED.sub("", rest).strip().rstrip(",").strip()
+    default = _JS_DEFAULT.match(bare)
+    if default is not None and default.group("default") == name:
+        return "default", module.group(1)
+    return None, None
+
+
+def _py_import(line, name):
+    """(the name the module exports it under, the module) for [name] bound by the `from ... import` on [line]."""
+    match = _PY_FROM.match(line)
+    if match is None:
+        return None, None
+    for item in match.group("names").split(","):
+        parts = [part.strip() for part in re.split(r"\s+as\s+", item.strip())]
+        if parts[-1] == name:
+            return parts[0], match.group("module")
+    return None, None
+
+
+def _relative_module(target, module, language, project):
+    """The file a relative import's [module] names from [target], or None for a package's module or one not here."""
+    target = Path(target)
+    if language in ("javascript", "typescript"):
+        if not module.startswith("."):
+            return None
+        base = target.parent / module
+        stems = [base] + [base.with_suffix(suffix) for suffix in _JS_MODULE_SUFFIXES]
+        # TypeScript imports the .js a build would emit from its .ts source (moduleResolution node16).
+        if base.suffix in (".js", ".jsx", ".mjs", ".cjs"):
+            stems += [base.with_suffix(suffix) for suffix in (".ts", ".tsx", ".mts", ".cts", ".d.ts")]
+        stems += [base / index for index in _JS_INDEX_NAMES]
+    elif language == "python":
+        if not re.fullmatch(r"[\w.]+", module):
+            return None
+        dots = len(module) - len(module.lstrip("."))
+        folder, parts = target.parent, module.lstrip(".").split(".")
+        for _ in range(max(0, dots - 1)):
+            folder = folder.parent
+        stems = []
+        if not dots:
+            folder, parts = Path(project), module.split(".")
+        for base in (folder, folder / "src"):
+            stems += [base.joinpath(*parts).with_suffix(".py"), base.joinpath(*parts) / "__init__.py"]
+    else:
+        return None
+    return next((stem for stem in stems if stem.is_file()), None)
+
+
+def _imported_definition(target, number, name, project):
+    """
+    Where [name] is declared when line [number] of [target] only imports it, as (path, line): the relative module
+    the import names, read for the definition it exports. A language server stops at the import, where the name
+    is bound rather than declared. None for any other line, a package's module, or a module that is not there.
+    """
+    lines = (_read_text(Path(target)) or "").split("\n")
+    if not 0 < number <= len(lines):
+        return None
+    language = SOURCE_EXTENSIONS.get(Path(target).suffix.lower())
+    if language in ("javascript", "typescript"):
+        start = number - 1
+        while start > 0 and number - start < 40 and not re.match(r"\s*(?:import|export)\b", lines[start]):
+            start -= 1
+        text = ""
+        for line in lines[start : number + 40]:
+            text += line + "\n"
+            if _JS_FROM.search(line):
+                break
+        imported, module = _js_import(text, name)
+    elif language == "python":
+        imported, module = _py_import(lines[number - 1], name)
+    else:
+        return None
+    if imported is None:
+        return None
+    source = _relative_module(target, module, language, project)
+    if source is None:
+        return None
+    symbols = symbols_for([source]).get(str(_canonical(source)))
+    if not symbols:
+        return None
+    if imported == "default":
+        for line in (_read_text(source) or "").split("\n"):
+            exported = _DEFAULT_EXPORT.match(line)
+            if exported is not None:
+                imported = exported.group("name")
+                break
+        else:
+            return None
+    # A module's own import of the name is no declaration: what it exports is defined at its top level.
+    top = [symbol for symbol in symbols if symbol["name"] == imported and not symbol["scope"]]
+    found = top or [symbol for symbol in symbols if symbol["name"] == imported]
+    return (source, found[0]["line"]) if found else None
+
+
 def _definition_at(name, at, project):
     """The reply for files_find_symbol with at, or (None, a note) when no language server can answer."""
     path, line, column = _parse_at(at, project if project.is_dir() else None)
@@ -861,7 +986,12 @@ def _definition_at(name, at, project):
     cache = {}
     out = [f"{name!r} at {_show(path)}:{line} is defined at ({server}):"]
     for target, number, _ in found:
-        out.append(f"{_show(target)}:{number}: {_shorten(_line_of(Path(target), number, cache))}")
+        declared = _imported_definition(Path(target), number, name, project)
+        if declared is not None:
+            out.append(f"{_show(declared[0])}:{declared[1]}: {_shorten(_line_of(declared[0], declared[1], cache))}")
+            out.append(f"  (through the import on line {number} of {_show(target)})")
+        else:
+            out.append(f"{_show(target)}:{number}: {_shorten(_line_of(Path(target), number, cache))}")
     return "\n".join(out), None
 
 
@@ -2889,7 +3019,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "name": {"type": "string", "description": "The symbol's name: render, or Report.render for a method of one class."},
-                "at": {"type": "string", "description": "Where name is used, as path:line or path:line:column: returns the definition it resolves to."},
+                "at": {"type": "string", "description": "Where name is used, as path:line or path:line:column: returns the definition it resolves to; one that is an import is followed to the declaration it brings in."},
                 "path": PATH_PROP,
                 "exact": {"type": "boolean", "description": "false matches any symbol containing name (case-insensitive). Default true."},
                 "kind": {"type": "string", "description": "Only this kind, e.g. class, function, method, interface."},
