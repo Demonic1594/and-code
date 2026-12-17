@@ -43,6 +43,7 @@ import com.yugahashimoto.andcode.data.repository.UsageRepository
 import com.yugahashimoto.andcode.data.schedule.ScheduleRepository
 import com.yugahashimoto.andcode.data.settings.AppPreferencesRepository
 import com.yugahashimoto.andcode.data.settings.DraftRepository
+import com.yugahashimoto.andcode.data.settings.SessionContinuityRepository
 import com.yugahashimoto.andcode.di.appModule
 import com.yugahashimoto.andcode.di.viewModelModule
 import com.yugahashimoto.andcode.feature.access.AndroidNativeAccessCardText
@@ -282,6 +283,9 @@ class AndCodeApplication : Application() {
 
     /** The token other apps need to run a schedule (ScheduleTriggerReceiver). */
     val scheduleTriggerToken: ScheduleTriggerToken by lazy { ScheduleTriggerToken(this) }
+
+    /** The conversation a chat carried from another agent, kept until its first prompt sends it. */
+    val sessionContinuity: SessionContinuityRepository by lazy { SessionContinuityRepository(this) }
 
     lateinit var providerCredentials: LocalProviderCredentialStore
         private set
@@ -994,6 +998,8 @@ class AndCodeApplication : Application() {
                 forgetLocally = { id, folder ->
                     preferences.forgetSession(id)
                     drafts.clear(id)
+                    // A conversation carried in from another agent goes with the chat, whichever runtime held it.
+                    runtimeRegistry.targets.value.forEach { target -> sessionContinuity.clear(target.id, id) }
                     activityRepository.markSessionRead(id)
                     messageSearch.forget(id)
                     // The user's own edit of the chat's transcript goes with the chat.

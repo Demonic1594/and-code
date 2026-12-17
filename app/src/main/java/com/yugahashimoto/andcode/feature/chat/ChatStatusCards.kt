@@ -122,6 +122,7 @@ private fun OpenCodeMark() {
     }
 }
 
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 internal fun ChatErrorCard(
     error: String,
@@ -131,6 +132,7 @@ internal fun ChatErrorCard(
     onOpenLocalSetup: () -> Unit,
     onOpenRemoteSetup: () -> Unit,
     onOpenProviderSettings: (() -> Unit)?,
+    onSwitchAgent: (() -> Unit)? = null,
     historyLoadFailed: Boolean = false,
     onRetryHistoryLoad: () -> Unit = {},
 ) {
@@ -151,7 +153,18 @@ internal fun ChatErrorCard(
                     text = stringResource(guided.second),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (onOpenProviderSettings != null) {
+                if (onSwitchAgent != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = onSwitchAgent) {
+                        Text(stringResource(R.string.chat_error_switch_agent))
+                    }
+                    if (onOpenProviderSettings != null) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = onOpenProviderSettings) {
+                            Text(stringResource(R.string.chat_error_zen_free_tier_action))
+                        }
+                    }
+                } else if (onOpenProviderSettings != null) {
                     Spacer(Modifier.height(12.dp))
                     Button(onClick = onOpenProviderSettings) {
                         Text(stringResource(R.string.chat_error_zen_free_tier_action))
@@ -203,6 +216,12 @@ internal fun ChatErrorCard(
                 Text(text = error, color = MaterialTheme.colorScheme.error)
                 if (historyLoadFailed) {
                     HistoryLoadRetryButton(onRetryHistoryLoad)
+                }
+                if (onSwitchAgent != null && (kind == ChatErrorKind.RATE_LIMITED || kind == ChatErrorKind.AUTH_ERROR)) {
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = onSwitchAgent) {
+                        Text(stringResource(R.string.chat_error_switch_agent))
+                    }
                 }
             }
         }

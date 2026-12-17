@@ -189,13 +189,6 @@ fun ChatHomeScreen(
     /** The same, for Antigravity: non-null only while that runtime is the selected one. */
     antigravityPermissionMode: AntigravityPermissionMode? = null,
     onSelectAntigravityPermissionMode: (AntigravityPermissionMode) -> Unit = {},
-    /**
-     * Called once the model and runtime sheet closes.
-     *
-     * Switching runtime and picking a model happen in the same sheet, so anything that reacts to a
-     * switch has to wait for the sheet to close or it acts on a half-made choice.
-     */
-    onModelPickerClosed: () -> Unit = {},
     onSelectQuestionAnswer: (String, Int, String) -> Unit,
     onSubmitQuestion: (String) -> Unit,
     onCancelQuestion: (String) -> Unit = {},
@@ -1055,21 +1048,23 @@ fun ChatHomeScreen(
                                     }
                                     val copyable =
                                         when (entry) {
-                                            is TimelineEntry.UserMessage ->
+                                            is TimelineEntry.UserMessage -> {
+                                                val carried = isCarriedMessageId(entry.message.id)
                                                 MessageActionTarget(
                                                     id = entry.message.id,
                                                     text = entry.message.text,
                                                     canEdit =
-                                                        canEditMessages && !state.isRunning && state.rewoundFrom == null &&
+                                                        canEditMessages && !state.isRunning && state.rewoundFrom == null && !carried &&
                                                             entry.message.id == lastUserMessageId,
-                                                    canRewind = canRewind && !state.isRunning && !state.isRewinding,
+                                                    canRewind = canRewind && !state.isRunning && !state.isRewinding && !carried,
                                                     canDelete =
                                                         canEditMessages && !state.isRunning && !state.isRewinding &&
-                                                            state.rewoundFrom == null,
+                                                            state.rewoundFrom == null && !carried,
                                                     canRestoreFiles =
                                                         !canRewind && !state.isRunning && !state.isRestoringFiles &&
                                                             canRestoreFiles(entry.message.id),
                                                 )
+                                            }
                                             is TimelineEntry.Body ->
                                                 MessageActionTarget(entry.messageId, entry.part.text, canEdit = false)
                                             is TimelineEntry.Image -> null
@@ -1268,6 +1263,18 @@ fun ChatHomeScreen(
                                             onOpenLocalSetup = onOpenLocalSetup,
                                             onOpenRemoteSetup = onOpenRemoteSetup,
                                             onOpenProviderSettings = onOpenProviderSettings,
+                                            onSwitchAgent =
+                                                if (errorKind == ChatErrorKind.RATE_LIMITED ||
+                                                    errorKind == ChatErrorKind.MODEL_REGION_LOCKED ||
+                                                    errorKind == ChatErrorKind.AUTH_ERROR
+                                                ) {
+                                                    {
+                                                        onRefreshCatalog()
+                                                        showModelPicker = true
+                                                    }
+                                                } else {
+                                                    null
+                                                },
                                         )
                                     }
                                 }
@@ -1653,24 +1660,20 @@ fun ChatHomeScreen(
             onSelectModel = { providerId, modelId ->
                 onSelectModel(providerId, modelId)
                 showModelPicker = false
-                onModelPickerClosed()
             },
             favoriteModelKeys = favoriteModelKeys,
             recentModelKeys = recentModelKeys,
             hiddenModelKeys = hiddenModelKeys,
             onToggleFavorite = onToggleFavorite,
+            midConversation = state.messages.isNotEmpty(),
             onConnectProvider =
                 onOpenProviderSettings?.let { open ->
                     {
                         showModelPicker = false
-                        onModelPickerClosed()
                         open()
                     }
                 },
-            onDismiss = {
-                showModelPicker = false
-                onModelPickerClosed()
-            },
+            onDismiss = { showModelPicker = false },
         )
     }
 
@@ -1802,6 +1805,9 @@ fun ChatHomeScreen(
     }
 
     showActionSheet?.let { target ->
+        val forkAllowed = canForkSessions && !state.isReadOnly
+        val forkIdle = forkAllowed && !state.isRunning
+        val forkCarried = isCarriedMessageId(target.id)
         ModalBottomSheet(onDismissRequest = { showActionSheet = null }) {
             Column(modifier = Modifier.padding(bottom = 32.dp)) {
                 DropdownMenuItem(
@@ -1818,7 +1824,7 @@ fun ChatHomeScreen(
                         showActionSheet = null
                     },
                 )
-                if (canForkSessions && !state.isReadOnly && !state.isRunning) {
+                if (forkIdle && !forkCarried) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.action_fork_session)) },
                         onClick = {

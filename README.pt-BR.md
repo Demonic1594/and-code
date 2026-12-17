@@ -17,7 +17,7 @@ AndCode é um aplicativo Android nativo com interface gráfica que leva agentes 
 
 [Releases](https://github.com/yuga-hashimoto/and-code/releases/latest)
 
-[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md)
+[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md)
 
 > [!IMPORTANT]
 > O AndCode é uma interface gráfica independente e local-first que instala ou inicia ferramentas de linha de comando de terceiros compatíveis no próprio dispositivo Android do usuário. O AndCode não fornece nem revende os serviços de IA subjacentes, assinaturas, acesso a modelos ou direitos de conta. Autenticação, acesso a modelos, inferência e comunicação com provedores são tratados pela CLI oficial aplicável ou pelo provedor configurado pelo usuário. O AndCode não é afiliado, endossado, patrocinado ou oficialmente suportado pelo OpenCode, Anthropic, Google ou OpenAI. Veja [Legal e software de terceiros](#legal-e-software-de-terceiros) abaixo.
@@ -211,7 +211,7 @@ Versões fixadas (atualizáveis por releases do aplicativo sem alterar o agente;
 
 ## Handoff (troca de runtime no meio da conversa)
 
-No menu do cabeçalho da conversa → **Continuar em outro runtime** — o aplicativo gera um prompt de resumo da conversa e o envia ao runtime selecionado, permitindo retomar de onde parou (por exemplo, começar no dispositivo no trajeto e continuar no PC em casa).
+Abra o seletor de modelo e runtime em uma conversa e escolha outro agente — a tela permanece na mesma conversa e a próxima mensagem leva o contexto do histórico para o novo agente. A mesma troca é oferecida nos cards de erro de limite de uso, região e autenticação, para continuar em outro provedor ou dispositivo sem explicar tudo de novo (por exemplo, começar no dispositivo no trajeto e continuar no PC em casa). O histórico transferido também é mantido ao reabrir a nova sessão pelo menu lateral.
 
 ## Conexão com o OpenCode Desktop
 

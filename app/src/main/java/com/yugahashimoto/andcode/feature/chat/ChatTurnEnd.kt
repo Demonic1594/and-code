@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.feature.chat
 
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
+import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -99,6 +100,22 @@ internal class ChatTurnEnd(
         }
         lastIdleSettledSessionId = sessionId
         lastIdleSettledAtMillis = nowMillis
+        val retainedIds = settleStreaming()
+        refreshContextUsage(sessionId)
+        refreshMessages(sessionId, retainedIds)
+        onSettled()
+    }
+
+    /**
+     * After the on-device runtime restarted under [sessionId]'s turn: the turn is over, and its
+     * transcript is read without respawning the process, which would replay its stale running tools.
+     */
+    fun settleAfterRestart(sessionId: String) {
+        refreshMessages(sessionId, settleStreaming(), afterRestart = true)
+    }
+
+    /** Ends the streaming state; returns the streamed bubbles a reload must keep. */
+    private fun settleStreaming(): Set<String> {
         // Captured before the stream cache is cleared: a bubble this client streamed that the
         // transcript still does not carry (an interrupted turn some runtimes never persist) must
         // survive the reload below, not vanish with the cache.
@@ -115,14 +132,13 @@ internal class ChatTurnEnd(
                 isThinking = false,
             )
         }
-        refreshContextUsage(sessionId)
-        refreshMessages(sessionId, retainedIds)
-        onSettled()
+        return retainedIds
     }
 
     fun refreshMessages(
         sessionId: String,
         retainIds: Set<String> = emptySet(),
+        afterRestart: Boolean = false,
     ) {
         val currentBackend = backend ?: return
         // A settle for chat A can still be fetching when the user opens chat B; the merge below
@@ -132,23 +148,28 @@ internal class ChatTurnEnd(
         // waiting to be recorded, and must not vanish from the screen until it is.
         val retainUserIds = unrecordedPromptIds(sessionId)
         scope.launch {
-            runCatching { currentBackend.listMessages(sessionId) }
-                .onSuccess { messages ->
-                    if (uiState.value.chatGeneration != generation) return@onSuccess
-                    val reloaded = messages.mapNotNull(streamCache::toUiMessage)
-                    uiState.update { state ->
-                        if (state.sessionId != sessionId) return@update state
-                        val uiMessages =
-                            mergeReloadedMessages(
-                                reloaded,
-                                state.messages,
-                                retainIds = retainIds,
-                                retainUserIds = retainUserIds,
-                                retainMissingAssistant = true,
-                            )
-                        if (uiMessages.isNotEmpty()) state.copy(messages = uiMessages) else state
-                    }
+            runCatching {
+                if (afterRestart && currentBackend is RuntimeTarget) {
+                    currentBackend.listMessagesForScan(sessionId).orEmpty()
+                } else {
+                    currentBackend.listMessages(sessionId)
                 }
+            }.onSuccess { messages ->
+                if (uiState.value.chatGeneration != generation) return@onSuccess
+                val reloaded = messages.mapNotNull(streamCache::toUiMessage)
+                uiState.update { state ->
+                    if (state.sessionId != sessionId) return@update state
+                    val uiMessages =
+                        mergeReloadedMessages(
+                            reloaded,
+                            state.messages,
+                            retainIds = retainIds,
+                            retainUserIds = retainUserIds,
+                            retainMissingAssistant = true,
+                        )
+                    if (uiMessages.isNotEmpty()) state.copy(messages = uiMessages) else state
+                }
+            }
         }
     }
 }

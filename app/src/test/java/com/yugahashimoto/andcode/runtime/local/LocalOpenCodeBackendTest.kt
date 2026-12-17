@@ -251,6 +251,282 @@ class LocalOpenCodeBackendTest {
         }
 
     @Test
+    fun `each assistant turn stores the model it ran on`() =
+        runBlocking {
+            val backend =
+                createBackend { method, id, params, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/new" -> send(rpcResult(id, buildJsonObject { put("sessionId", "ses_models") }))
+                        "session/set_config_option" -> send(rpcResult(id, buildJsonObject {}))
+                        "session/prompt" -> {
+                            val sid = params?.get("sessionId")?.jsonPrimitive?.content.orEmpty()
+                            send(sessionUpdateText(sid, "agent_message_chunk", "reply"))
+                            send(rpcResult(id, buildJsonObject { put("stopReason", "end_turn") }))
+                        }
+                    }
+                }
+
+            backend.createSession(title = "Models", directory = "/workspace/app")
+            sendAndAwaitIdle(
+                backend,
+                "ses_models",
+                PromptRequest(text = "first", providerId = "anthropic", modelId = "claude-sonnet-4-5"),
+            )
+            sendAndAwaitIdle(
+                backend,
+                "ses_models",
+                PromptRequest(text = "second", providerId = "openai", modelId = "gpt-5"),
+            )
+
+            val assistantModels =
+                backend.storedMessages("ses_models")
+                    .filter { it.info.role == "assistant" }
+                    .map { it.info.model }
+            assertEquals(
+                listOf(
+                    OpenCodeModelReference("anthropic", "claude-sonnet-4-5"),
+                    OpenCodeModelReference("openai", "gpt-5"),
+                ),
+                assistantModels,
+            )
+        }
+
+    @Test
+    fun `an assistant turn without a prompt model uses the session config model`() =
+        runBlocking {
+            val backend =
+                createBackend { method, id, params, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/new" ->
+                            send(
+                                rpcResult(
+                                    id,
+                                    buildJsonObject {
+                                        put("sessionId", "ses_config_model")
+                                        putJsonArray("configOptions") {
+                                            add(modelConfigOption("anthropic", "claude-sonnet-4-5"))
+                                        }
+                                    },
+                                ),
+                            )
+                        "session/prompt" -> {
+                            val sid = params?.get("sessionId")?.jsonPrimitive?.content.orEmpty()
+                            send(sessionUpdateText(sid, "agent_message_chunk", "reply"))
+                            send(rpcResult(id, buildJsonObject { put("stopReason", "end_turn") }))
+                        }
+                    }
+                }
+
+            backend.createSession(title = "Config Model", directory = "/workspace/app")
+            sendAndAwaitIdle(backend, "ses_config_model", PromptRequest(text = "hi"))
+
+            val assistant = backend.storedMessages("ses_config_model").single { it.info.role == "assistant" }
+            assertEquals(
+                OpenCodeModelReference("anthropic", "claude-sonnet-4-5"),
+                assistant.info.model,
+            )
+        }
+
+    @Test
+    fun `a model switch survives reopening a session after an app restart`() =
+        runBlocking {
+            val runtimeDir = temporaryFolder.newFolder()
+            val firstHandler: (String, JsonPrimitive?, JsonObject?, (JsonObject) -> Unit) -> Unit =
+                { method, id, params, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/new" -> send(rpcResult(id, buildJsonObject { put("sessionId", "ses_models") }))
+                        "session/set_config_option" -> send(rpcResult(id, buildJsonObject {}))
+                        "session/prompt" -> {
+                            val sid = params?.get("sessionId")?.jsonPrimitive?.content.orEmpty()
+                            send(sessionUpdateText(sid, "agent_message_chunk", "reply"))
+                            send(rpcResult(id, buildJsonObject { put("stopReason", "end_turn") }))
+                        }
+                    }
+                }
+            val (firstBackend, firstRuntime) =
+                createBackendWithRuntime(runtimeDir = runtimeDir, handler = firstHandler)
+
+            firstBackend.createSession(title = "Models", directory = "/workspace/app")
+            sendAndAwaitIdle(
+                firstBackend,
+                "ses_models",
+                PromptRequest(text = "first", providerId = "anthropic", modelId = "claude-sonnet-4-5"),
+            )
+            sendAndAwaitIdle(
+                firstBackend,
+                "ses_models",
+                PromptRequest(text = "second", providerId = "openai", modelId = "gpt-5"),
+            )
+            firstRuntime.stop()
+
+            val (reopened, _) =
+                createBackendWithRuntime(runtimeDir = runtimeDir) { method, id, params, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/list" ->
+                            send(
+                                rpcResult(
+                                    id,
+                                    buildJsonObject {
+                                        putJsonArray("sessions") {
+                                            add(sessionObj("ses_models", "/workspace/app", "Models"))
+                                        }
+                                    },
+                                ),
+                            )
+                        "session/load" -> {
+                            val sid = params?.get("sessionId")?.jsonPrimitive?.content.orEmpty()
+                            send(sessionUpdateText(sid, "user_message_chunk", "first"))
+                            send(sessionUpdateText(sid, "agent_message_chunk", "reply"))
+                            send(sessionUpdateText(sid, "user_message_chunk", "second"))
+                            send(sessionUpdateText(sid, "agent_message_chunk", "reply"))
+                            send(
+                                rpcResult(
+                                    id,
+                                    buildJsonObject {
+                                        putJsonArray("configOptions") {
+                                            add(modelConfigOption("openai", "gpt-5"))
+                                        }
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                }
+
+            val messages = reopened.listMessages("ses_models")
+            assertEquals(
+                listOf(
+                    OpenCodeModelReference("anthropic", "claude-sonnet-4-5"),
+                    OpenCodeModelReference("openai", "gpt-5"),
+                ),
+                messages.filter { it.info.role == "assistant" }.map { it.info.model },
+            )
+            assertEquals(messages, reopened.storedMessages("ses_models"))
+        }
+
+    @Test
+    fun `a failed turn in the cache does not shift models on replay`() =
+        runBlocking {
+            val runtimeDir = temporaryFolder.newFolder()
+            var prompts = 0
+            val firstHandler: (String, JsonPrimitive?, JsonObject?, (JsonObject) -> Unit) -> Unit =
+                { method, id, params, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/new" -> send(rpcResult(id, buildJsonObject { put("sessionId", "ses_retry") }))
+                        "session/set_config_option" -> send(rpcResult(id, buildJsonObject {}))
+                        "session/prompt" ->
+                            if (prompts++ == 0) {
+                                send(rpcError(id, -32603, "provider failed"))
+                            } else {
+                                val sid = params?.get("sessionId")?.jsonPrimitive?.content.orEmpty()
+                                send(sessionUpdateText(sid, "agent_message_chunk", "reply"))
+                                send(rpcResult(id, buildJsonObject { put("stopReason", "end_turn") }))
+                            }
+                    }
+                }
+            val (firstBackend, firstRuntime) =
+                createBackendWithRuntime(runtimeDir = runtimeDir, handler = firstHandler)
+
+            firstBackend.createSession(title = "Retry", directory = "/workspace/app")
+            sendAndAwaitIdle(
+                firstBackend,
+                "ses_retry",
+                PromptRequest(text = "retry me", providerId = "anthropic", modelId = "claude-sonnet-4-5"),
+            )
+            sendAndAwaitIdle(
+                firstBackend,
+                "ses_retry",
+                PromptRequest(text = "retry me", providerId = "openai", modelId = "gpt-5"),
+            )
+            firstRuntime.stop()
+
+            val (reopened, _) =
+                createBackendWithRuntime(runtimeDir = runtimeDir) { method, id, params, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/list" ->
+                            send(
+                                rpcResult(
+                                    id,
+                                    buildJsonObject {
+                                        putJsonArray("sessions") {
+                                            add(sessionObj("ses_retry", "/workspace/app", "Retry"))
+                                        }
+                                    },
+                                ),
+                            )
+                        "session/load" -> {
+                            val sid = params?.get("sessionId")?.jsonPrimitive?.content.orEmpty()
+                            send(sessionUpdateText(sid, "user_message_chunk", "retry me"))
+                            send(sessionUpdateText(sid, "agent_message_chunk", "reply"))
+                            send(
+                                rpcResult(
+                                    id,
+                                    buildJsonObject {
+                                        putJsonArray("configOptions") {
+                                            add(modelConfigOption("openai", "gpt-5"))
+                                        }
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                }
+
+            val messages = reopened.listMessages("ses_retry")
+            assertEquals(
+                listOf(OpenCodeModelReference("openai", "gpt-5")),
+                messages.filter { it.info.role == "assistant" }.map { it.info.model },
+            )
+            assertEquals(messages, reopened.storedMessages("ses_retry"))
+        }
+
+    @Test
+    fun `reopening history does not revive interrupted tools or change completed ones`() =
+        runBlocking {
+            val backend =
+                createBackend { method, id, _, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/new" -> send(rpcResult(id, buildJsonObject { put("sessionId", "ses_hist") }))
+                        "session/load" -> {
+                            for (status in listOf("completed", "in_progress", "pending")) {
+                                send(
+                                    buildJsonObject {
+                                        put("jsonrpc", "2.0")
+                                        put("method", "session/update")
+                                        putJsonObject("params") {
+                                            put("sessionId", "ses_hist")
+                                            putJsonObject("update") {
+                                                put("sessionUpdate", "tool_call")
+                                                put("toolCallId", status)
+                                                put("title", "Check")
+                                                put("status", status)
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                            send(rpcResult(id, buildJsonObject {}))
+                        }
+                    }
+                }
+            backend.createSession(title = "History", directory = "/workspace/app")
+            val messages = backend.listMessages("ses_hist")
+            assertEquals(
+                listOf("completed", "error", "error"),
+                messages.single().parts.map { it.state?.get("status")?.jsonPrimitive?.content },
+            )
+            assertNull(inspectRun(messages).runningTool)
+            assertEquals(messages, backend.storedMessages("ses_hist"))
+        }
+
+    @Test
     fun `concurrent history loads for one session replay once and share the transcript`() =
         runBlocking {
             val loadCount = AtomicInteger(0)
@@ -563,6 +839,15 @@ class LocalOpenCodeBackendTest {
                         "session/new" -> send(rpcResult(id, buildJsonObject { put("sessionId", "ses_abort") }))
                         "session/prompt" -> {
                             pendingPromptId.set(id)
+                            send(elicitationRequest("q", "ses_abort", "target", "Target"))
+                            send(
+                                buildJsonObject {
+                                    put("jsonrpc", "2.0")
+                                    put("id", "p")
+                                    put("method", "session/request_permission")
+                                    putJsonObject("params") { put("sessionId", "ses_abort") }
+                                },
+                            )
                             promptStarted.countDown()
                         }
                         "session/cancel" -> {
@@ -575,6 +860,18 @@ class LocalOpenCodeBackendTest {
 
             backend.createSession(title = "Abort Test", directory = "/workspace/app")
 
+            val permission =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(5_000) {
+                        backend.events().first { it is OpenCodeEvent.PermissionAsked } as OpenCodeEvent.PermissionAsked
+                    }
+                }
+            val expired =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(5_000) {
+                        backend.events().first { it is OpenCodeEvent.PermissionReplied } as OpenCodeEvent.PermissionReplied
+                    }
+                }
             val abortedDeferred =
                 async(start = CoroutineStart.UNDISPATCHED) {
                     withTimeout(5_000) {
@@ -596,7 +893,12 @@ class LocalOpenCodeBackendTest {
             assertTrue(promptStarted.await(5, TimeUnit.SECONDS))
             assertTrue(runtime.needsForeground.value)
 
+            val pending = permission.await().request
+            assertEquals(1, backend.pendingQuestions(directory = null).size)
             assertTrue(backend.abortSession("ses_abort"))
+            assertEquals(pending.id, expired.await().requestId)
+            assertTrue(backend.pendingQuestions(directory = null).isEmpty())
+            assertFalse(backend.respondToPermission("ses_abort", pending.id, PermissionResponse.ONCE, remember = false))
 
             val aborted = abortedDeferred.await()
             assertEquals("MessageAbortedError", aborted.name)
@@ -1573,7 +1875,7 @@ class LocalOpenCodeBackendTest {
         }
 
     @Test
-    fun `stop emits SessionIdle and clears needsForeground for running turn`() =
+    fun `stop reports interruption instead of idle and clears needsForeground for running turn`() =
         runBlocking {
             val promptStarted = CountDownLatch(1)
             val (backend, runtime) =
@@ -1586,10 +1888,10 @@ class LocalOpenCodeBackendTest {
                 }
 
             backend.createSession(title = "Stop Test", directory = "/workspace/app")
-            val idleDeferred =
+            val terminal =
                 async(start = CoroutineStart.UNDISPATCHED) {
                     withTimeout(5_000) {
-                        backend.events().first { it is OpenCodeEvent.SessionIdle && it.sessionId == "ses_stop" }
+                        backend.events().first { it is OpenCodeEvent.SessionIdle || it is OpenCodeEvent.SessionError }
                     }
                 }
 
@@ -1598,8 +1900,41 @@ class LocalOpenCodeBackendTest {
             assertTrue(runtime.needsForeground.value)
 
             backend.stopProcess()
-            idleDeferred.await()
+            val error = terminal.await() as OpenCodeEvent.SessionError
+            assertEquals("ses_stop", error.sessionId)
+            assertEquals("RuntimeRestarted", error.name)
             assertFalse(runtime.needsForeground.value)
+        }
+
+    @Test
+    fun `stdout EOF during a prompt reports a runtime restart`() =
+        runBlocking {
+            val promptStarted = CountDownLatch(1)
+            val closeStdout = AtomicReference<() -> Unit>()
+            val (backend, _) =
+                createBackendWithRuntime(onSpawn = { closeStdout.set(it) }) { method, id, _, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/new" -> send(rpcResult(id, buildJsonObject { put("sessionId", "ses_eof") }))
+                        "session/prompt" -> promptStarted.countDown()
+                    }
+                }
+
+            backend.createSession(title = "EOF Test", directory = "/workspace/app")
+            val terminal =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    withTimeout(5_000) {
+                        backend.events().first { it is OpenCodeEvent.SessionIdle || it is OpenCodeEvent.SessionError }
+                    }
+                }
+
+            backend.sendMessage("ses_eof", PromptRequest(text = "hang forever"))
+            assertTrue(promptStarted.await(5, TimeUnit.SECONDS))
+
+            closeStdout.get().invoke()
+            val error = terminal.await() as OpenCodeEvent.SessionError
+            assertEquals("ses_eof", error.sessionId)
+            assertEquals("RuntimeRestarted", error.name)
         }
 
     @Test
@@ -2703,6 +3038,22 @@ class LocalOpenCodeBackendTest {
         }
     }
 
+    private suspend fun sendAndAwaitIdle(
+        backend: LocalOpenCodeBackend,
+        sessionId: String,
+        request: PromptRequest,
+    ) = coroutineScope {
+        val idle =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5_000) {
+                    backend.events().first { it is OpenCodeEvent.SessionIdle && it.sessionId == sessionId }
+                }
+            }
+        backend.sendMessage(sessionId, request)
+        idle.await()
+        Unit
+    }
+
     private fun createBackend(
         onClientResponse: (JsonObject) -> Unit = {},
         onStdinLine: (String) -> Unit = {},
@@ -2874,6 +3225,24 @@ class LocalOpenCodeBackendTest {
                         }
                     }
                 }
+            }
+        }
+
+    private fun modelConfigOption(
+        providerId: String,
+        modelId: String,
+    ): JsonObject =
+        buildJsonObject {
+            put("id", "model")
+            put("name", "Model")
+            put("currentValue", "$providerId/$modelId")
+            putJsonArray("options") {
+                add(
+                    buildJsonObject {
+                        put("value", "$providerId/$modelId")
+                        put("name", "${providerId.replaceFirstChar { it.uppercase() }} / $modelId")
+                    },
+                )
             }
         }
 

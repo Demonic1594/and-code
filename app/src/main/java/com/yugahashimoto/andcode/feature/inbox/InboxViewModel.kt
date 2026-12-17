@@ -46,36 +46,55 @@ class InboxViewModel(
 ) : ViewModel() {
     private val actions = MutableStateFlow(InboxUiState())
 
+    /**
+     * The chat the user is looking at right now, if any. It is omitted from the inbox while it is
+     * on screen; leaving the chat puts it back if it still has something for the user.
+     */
+    private val visibleSession = MutableStateFlow<String?>(null)
+
+    fun setVisibleSession(sessionId: String?) {
+        visibleSession.value = sessionId?.takeIf(String::isNotBlank)
+    }
+
     val state: StateFlow<InboxUiState> =
         combine(
             catalog.allSessions,
             activity.state,
             registry.selected,
             pendingDeletion,
-            actions,
-        ) { sessions, events, selected, hidden, action ->
-            action.copy(
-                content =
-                    buildInbox(
-                        sessions = sessions,
-                        activity = events,
-                        selectedRuntimeId = selected?.id,
-                        parentOf = activity::parentOf,
-                        hidden = hidden,
-                    ),
+            visibleSession,
+        ) { sessions, events, selected, hidden, visibleId ->
+            buildInbox(
+                sessions = sessions,
+                activity = events,
+                selectedRuntimeId = selected?.id,
+                parentOf = activity::parentOf,
+                hidden = hidden,
+                visibleSessionId = visibleId,
             )
+        }.combine(actions) { content, action ->
+            action.copy(content = content)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, InboxUiState())
 
     fun respond(
         request: PermissionRequest,
         response: PermissionResponse,
         remember: Boolean,
-    ) = act(request.id, InboxFailure.APPROVAL, runtimeId = null) { backend ->
-        val accepted =
-            appApprovals?.takeIf { it.owns(request.id) }?.respond(request.id, response, remember)
-                ?: backend.respondToPermission(request.sessionId, request.id, response, remember)
-        check(accepted) { "Permission ${request.id} was not accepted" }
-        activity.resolvePermission(request.id)
+    ) {
+        // The app's own approvals are answered here; a runtime's go back to the runtime that raised it.
+        if (appApprovals?.owns(request.id) == true) {
+            act(request.id, InboxFailure.APPROVAL, runtimeId = null) {
+                check(appApprovals.respond(request.id, response, remember)) { "Permission ${request.id} was not accepted" }
+                activity.resolvePermission(request.id)
+            }
+            return
+        }
+        val owner = activity.state.value.permissionOwners[request.id] ?: return
+        act(request.id, InboxFailure.APPROVAL, owner) { backend ->
+            val accepted = backend.respondToPermission(request.sessionId, request.id, response, remember)
+            check(accepted) { "Permission ${request.id} was not accepted" }
+            activity.resolvePermission(request.id)
+        }
     }
 
     /** Stops a run the way the chat's own Stop does: the chat stops counting as running at once. */

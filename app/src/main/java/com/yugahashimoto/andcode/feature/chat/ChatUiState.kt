@@ -208,7 +208,6 @@ data class ChatUiState(
     val isThinking: Boolean = false,
     val isSpeaking: Boolean = false,
     val partialText: String = "",
-    val autoAcceptPermissions: Boolean = false,
     val contextTokensUsed: Long = 0L,
     /**
      * The window size the agent itself reported for this chat (Codex), which the meter measures
@@ -343,3 +342,16 @@ data class ChatUiState(
     val visibleMessages: List<ChatMessage>
         get() = rewoundFrom?.let { id -> messages.takeWhile { it.id != id } } ?: messages
 }
+
+/**
+ * Conversation carried into a chat after the user switched to another agent mid-session.
+ *
+ * The visible transcript stays in place, and its context is prefixed to the next prompt so the new
+ * agent can pick up where the previous one stopped.
+ */
+data class ChatContinuation(
+    val messages: List<ChatMessage>,
+    val sourceLabel: String = "",
+    val title: String = "",
+    val directory: String? = null,
+)

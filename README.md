@@ -355,9 +355,11 @@ It then shows up under **Discover on LAN**.
 
 ### Move a conversation between phone and computer
 
-Pick another runtime in the model and runtime picker during a chat. AndCode sends a summary of the
-conversation to the runtime you picked, so you can start on the phone and carry on at your desk, or
-the other way round.
+Pick another agent in the model and runtime picker during a chat. The screen stays on the same
+conversation, and your next message carries its transcript to the agent you picked, so you can start
+on the phone and carry on at your desk, or the other way round. Error cards for rate limits, region
+locks and sign-in failures offer the same switch, and the carried transcript is kept when you reopen
+the chat from the drawer.
 
 ## Agent notes
 

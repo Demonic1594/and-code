@@ -4,6 +4,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
 
@@ -25,6 +26,12 @@ class AppLanguageTest {
         assertEquals(Locale("fr"), AppLanguage.localeFor("fr"))
         assertEquals(Locale("pt", "BR"), AppLanguage.localeFor("pt-BR"))
         assertEquals(Locale("ar"), AppLanguage.localeFor("ar"))
+    }
+
+    @Test
+    fun `turkish is supported and mapped to its locale`() {
+        assertTrue("tr" in AppLanguage.supported)
+        assertEquals(Locale("tr"), AppLanguage.localeFor("tr"))
     }
 
     @Test

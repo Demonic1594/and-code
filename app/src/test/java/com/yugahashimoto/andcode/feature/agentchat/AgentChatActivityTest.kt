@@ -114,7 +114,10 @@ class AgentChatActivityTest {
             val asked = Asked()
             val repository = repository(backgroundScope, registry, asked)
             val seen = mutableListOf<OpenCodeEvent>()
-            val collector = backgroundScope.launch { repository.events.collect { if (it is OpenCodeEvent.PermissionAsked) seen += it } }
+            val collector =
+                backgroundScope.launch {
+                    repository.events.forRuntime(target.id).collect { if (it is OpenCodeEvent.PermissionAsked) seen += it }
+                }
             runCurrent()
             val request = PermissionRequest(AppApprovals.ID_PREFIX + "9", "ses_a", "Message chat “Docs”")
 
