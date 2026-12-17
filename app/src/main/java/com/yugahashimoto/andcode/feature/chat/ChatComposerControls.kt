@@ -1,5 +1,13 @@
 package com.yugahashimoto.andcode.feature.chat
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import com.yugahashimoto.andcode.ui.theme.LocalThemeColors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +25,6 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -183,16 +189,21 @@ internal fun CompactContextMeter(
     // Session token totals can exceed the model window; the meter represents window usage.
     val displayedTokens = tokensUsed.coerceIn(0L, contextLimit)
     val fraction = displayedTokens.toFloat() / contextLimit.toFloat()
-    val barColor =
+    val tc = LocalThemeColors.current
+    // Green while there is room, amber as the window fills, red when the agent is about to compact.
+    val targetColor =
         when {
-            fraction >= 0.9f -> MaterialTheme.colorScheme.error
-            fraction >= 0.7f -> MaterialTheme.colorScheme.tertiary
-            else -> MaterialTheme.colorScheme.primary
+            fraction >= CONTEXT_CRITICAL -> tc.destructive
+            fraction >= CONTEXT_WARNING -> tc.warning
+            else -> tc.success
         }
+    val barColor by animateColorAsState(targetColor, animationSpec = tween(METER_ANIMATION_MILLIS), label = "context-color")
+    val filled by animateFloatAsState(fraction, animationSpec = tween(METER_ANIMATION_MILLIS), label = "context-fill")
+    val trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f)
     val openLabel = stringResource(R.string.context_breakdown_open)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
         modifier =
             Modifier
                 .then(
@@ -201,35 +212,42 @@ internal fun CompactContextMeter(
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(Spacing.xs))
                             .clickable(onClickLabel = openLabel, role = Role.Button, onClick = onClick)
-                            .padding(vertical = Spacing.xs)
+                            .padding(vertical = Spacing.hairline)
                     } else {
                         Modifier
                     },
-                ).padding(horizontal = Spacing.hairline),
+                ).padding(horizontal = Spacing.xs),
     ) {
+        // The count above the bar, the bar as wide as the count, so the two read as one gauge.
         Text(
             text = "${formatTokenCount(displayedTokens)}/${formatTokenCount(contextLimit)}",
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (fraction >= CONTEXT_CRITICAL) barColor else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
-        LinearProgressIndicator(
-            progress = { fraction },
+        Canvas(
             modifier =
                 Modifier
-                    .width(40.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp)),
-            color = barColor,
-            trackColor = MaterialTheme.colorScheme.surfaceVariant,
-            // Material3 defaults round the bar's cap, gap it from the track and draw a stop dot at
-            // the far end. At this size that reads as two dots instead of one bar filling L to R.
-            strokeCap = StrokeCap.Butt,
-            gapSize = 0.dp,
-            drawStopIndicator = {},
-        )
+                    .width(CONTEXT_BAR_WIDTH)
+                    .height(CONTEXT_BAR_HEIGHT),
+        ) {
+            val radius = CornerRadius(size.height / 2, size.height / 2)
+            drawRoundRect(color = trackColor, cornerRadius = radius)
+            if (filled > 0f) {
+                // At least a dot's width, so a nearly empty window still shows where the fill starts.
+                val width = (size.width * filled.coerceIn(0f, 1f)).coerceAtLeast(size.height)
+                drawRoundRect(color = barColor, size = Size(width, size.height), cornerRadius = radius)
+            }
+        }
     }
 }
+
+/** The share of the window from which the meter turns amber, and red. */
+private const val CONTEXT_WARNING = 0.6f
+private const val CONTEXT_CRITICAL = 0.85f
+private const val METER_ANIMATION_MILLIS = 400
+private val CONTEXT_BAR_WIDTH = 56.dp
+private val CONTEXT_BAR_HEIGHT = 5.dp
 
 internal fun formatTokenCount(tokens: Long): String =
     when {
