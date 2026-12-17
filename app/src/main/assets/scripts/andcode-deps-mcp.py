@@ -458,6 +458,9 @@ class Dependencies:
         self.found = {eco: {} for eco in ECOSYSTEMS}
         self.manifests = {eco: [] for eco in ECOSYSTEMS}
         self.transitive = {}
+        # npm name -> (spec, the package's own folder, its version): what a package.json takes from this very
+        # project with `workspace:*` (pnpm, yarn, bun), which has no registry version to read from the spec.
+        self.workspace = {}
         self._rels = {}
 
     def add(self, ecosystem, name, version, exact, source, alias=None):
@@ -539,22 +542,33 @@ class Dependencies:
         for path in _walk(r, {"yarn.lock"}):
             # yarn.lock has no root of its own: an entry is the project's when its key is a name@spec that a
             # package.json beside the lockfile or in a folder below it declares (a workspace package's).
+            # Every spec each name is declared with, whatever the folders' order: one package may take a name from
+            # the workspace and another from the registry.
             declared = None
             for manifest in sorted(_walk(path.parent, {"package.json"}), key=lambda p, beside=path.parent: (p.parent != beside, str(p))):
                 for name, spec in (_declared(_load_json(manifest)) or {}).items():
                     declared = declared or {}
-                    declared.setdefault(name, spec)
+                    declared.setdefault(name, set()).add(spec)
             # Yarn writes a plain range as npm:range; either spelling is the spec the manifest declares.
-            wanted = declared and set(declared.items()) | {(n, f"npm:{s}") for n, s in declared.items()}
-            blocks = _yarn_blocks(_read(path))
+            wanted = declared and {pair for n, specs in declared.items() for s in specs for pair in ((n, s), (n, f"npm:{s}"))}
+            # A block that resolves to a workspace (version 0.0.0-use.local, under a workspace: descriptor or, with
+            # transparent workspaces, a plain range) is the project's own package, as pnpm's links are: the
+            # package.json that declares it says what it is, so the lockfile's entry is left out, and so is any
+            # stand-in for a declaration it answered.
+            blocks, own = [], set()
+            for descriptors, version in _yarn_blocks(_read(path)):
+                if version == "0.0.0-use.local" or any(spec.startswith("workspace:") for _, spec in descriptors):
+                    own.update(name for name, spec in descriptors if wanted and (name, spec) in wanted)
+                else:
+                    blocks.append((descriptors, version))
             chosen, by_name = {}, {}
             # A catalog or a resolutions field rewrites the spec on its way into the lockfile: a declared name that
-            # gets no exact match takes the first entry under that name.
+            # gets no exact match takes the first entry under that name, unless the workspace answered it.
             for descriptors, version in blocks:
                 for name, spec in descriptors:
                     if declared is None or (name, spec) in wanted:
                         chosen.setdefault(name, (version, spec))
-                    elif name in declared:
+                    elif name in declared and name not in own and not all(s.startswith("workspace:") for s in declared[name]):
                         by_name.setdefault(name, (version, spec))
             for name, entry in by_name.items():
                 chosen.setdefault(name, entry)
@@ -579,10 +593,19 @@ class Dependencies:
                             self.note("npm", name, version, path)
             for name, version in packages:
                 self.note("npm", name, version, path)
-        for path in _walk(r, {"package.json"}):
-            data = _load_json(path)
+        manifests = [(path, _load_json(path)) for path in _walk(r, {"package.json"})]
+        local = {}
+        for path, data in manifests:
+            if isinstance(data.get("name"), str):
+                local.setdefault(data["name"], (path.parent, data.get("version") if isinstance(data.get("version"), str) else None))
+        for path, data in manifests:
             self.manifests["npm"].append(path)
             for name, spec in (_declared(data) or {}).items():
+                if spec.startswith("workspace:"):
+                    folder, version = local.get(name, (None, None))
+                    self.workspace.setdefault(normalize(name, "npm"), (spec, self._rel(folder) if folder else None, version, self._rel(path)))
+                    self.add("npm", name, version, bool(version), path)
+                    continue
                 alias = _npm_alias(spec, name)
                 # An alias's range is the part after its target, not the first number the whole spec happens to hold.
                 version, exact = _clean_version(alias[1] if alias else ("" if spec.startswith("npm:") else spec))
@@ -1412,6 +1435,10 @@ def tool_lookup(args):
             if len(locked) == 1:
                 used = locked[0]
     target = alias[0] if alias else None
+    local = deps.workspace.get(normalize(name, "npm")) if ecosystem == "npm" and hit else None
+    # Only where what was found is that declaration, or holds no version (an npm lockfile's link to the folder):
+    # another manifest may take the same name from the registry at a version of its own.
+    local = local if local and (local[3] == hit[3] or not hit[1]) else None
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         # An alias is really another package: the registry and osv.dev are asked about that one, never the alias name.
@@ -1421,11 +1448,16 @@ def tool_lookup(args):
         try:
             info = info_job.result()
         except NotFound:
-            if not target:
+            if local:
+                # A workspace package of one's own need never be published.
+                failure = f"{name} isn't in the {ecosystem} registry"
+            elif not target:
                 raise ToolError(f"{name} isn't in the {ecosystem} registry") from None
-            failure = f"{target} isn't in the {ecosystem} registry"
+            else:
+                failure = f"{target} isn't in the {ecosystem} registry"
         except ToolError as exc:
-            if not target:
+            # npm answers 401, not 404, for a scoped name nobody published, as a private workspace package is.
+            if not target and not local:
                 raise
             failure = str(exc)
         latest = info.get("latest")
@@ -1435,7 +1467,14 @@ def tool_lookup(args):
         docs_job = pool.submit(readme, ecosystem, info, docs_version) if "docs" in want and not failure else None
 
         lines = [f"{name} ({ecosystem})"]
-        if used:
+        if local:
+            spec, folder, version, declared_in = local
+            where = f" in {folder}" if folder else " (its folder wasn't found under the project)"
+            at = f", version {version}" if version else ""
+            lines.append(f"In use: this project's own workspace package{where}{at}, declared `{spec}` in {declared_in}")
+        elif hit and not used:
+            lines.append(f"In use: declared in {source} without a version to compare")
+        elif used:
             if elsewhere:
                 lines.append(_not_declared(name, elsewhere))
             else:
@@ -1454,7 +1493,9 @@ def tool_lookup(args):
         else:
             seen = deps.seen_elsewhere(name, ecosystem)
             lines.append(_not_declared(name, seen) if seen else "In use: not found in this project's manifests")
-        if failure:
+        if failure and local:
+            lines.append(f"Registry: {failure}; a workspace package of this project needs no release")
+        elif failure:
             # Nothing stands in for the target's latest: the version in use isn't compared with anything.
             lines.append(f"Latest stable of {target}: unknown ({failure}); not compared with {used}")
         else:

@@ -214,6 +214,26 @@ class within:
         return False
 
 
+_NO_START = threading.local()
+
+
+class running_only:
+    """
+    Context manager: inside it no language server is started, and one already running is asked as before.
+    Picking tests for a change uses it: a server started for that alone stayed loaded, gopls with 360 MB,
+    until it had been idle for minutes, and the names in the change pick the tests well enough.
+    """
+
+    def __enter__(self):
+        self.saved = getattr(_NO_START, "on", False)
+        _NO_START.on = True
+        return self
+
+    def __exit__(self, *exc):
+        _NO_START.on = self.saved
+        return False
+
+
 def _time_left():
     """Seconds left in the current budget, or None without one."""
     until = getattr(_BUDGET, "until", None)
@@ -1185,6 +1205,8 @@ def client_for(path, project_root, evict=True, may_start=None):
             if client.dead != "stopped" and unused:
                 # It went on its own between calls (see DEAD_WAIT_S); one a call is still using tells of it itself.
                 _DEAD[key] = (time.monotonic(), (_DEAD.get(key) or (0, 0))[1] + 1)
+        if getattr(_NO_START, "on", False):
+            return None, "none is running for this project, and this call does not start one"
         failed = _FAILED.get(key)
         if failed and time.monotonic() - failed[0] < 60:
             return None, failed[1]

@@ -526,22 +526,38 @@ class Locked:
 
     def __init__(self, history: History):
         self.path = history.dir + ".agent-lock"
+        # Set by a call that removed the history: the lock file goes with it, not left behind beside nothing.
+        self.remove = False
 
     def __enter__(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        self.file = open(self.path, "w")
         deadline = time.monotonic() + LOCK_WAIT_S
         while True:
+            self.file = open(self.path, "w")
+            while True:
+                try:
+                    fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() > deadline:
+                        self.file.close()
+                        raise CheckpointError("another checkpoint call on this folder is still running; try again shortly") from None
+                    time.sleep(0.2)
+            # The holder before may have removed the file it locked: a lock on that one keeps out no one who
+            # opens the path anew, so it is taken again on the file the path names now.
             try:
-                fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return self
-            except BlockingIOError:
-                if time.monotonic() > deadline:
-                    self.file.close()
-                    raise CheckpointError("another checkpoint call on this folder is still running; try again shortly") from None
-                time.sleep(0.2)
+                if os.stat(self.path).st_ino == os.fstat(self.file.fileno()).st_ino:
+                    return self
+            except FileNotFoundError:
+                pass
+            self.file.close()
 
     def __exit__(self, *exc):
+        if self.remove:
+            try:
+                os.unlink(self.path)
+            except OSError:
+                pass
         fcntl.flock(self.file, fcntl.LOCK_UN)
         self.file.close()
 
@@ -646,7 +662,7 @@ def tool_delete(args: dict) -> dict:
     every = args.get("all") is True
     if not every and not str(args.get("id") or "").strip():
         raise CheckpointError("pass id (from checkpoint_list) or all: true")
-    with Locked(history):
+    with Locked(history) as lock:
         if not os.path.isdir(history.dir):
             raise CheckpointError("no checkpoints for this folder yet")
         before = _size(history.dir)
@@ -670,6 +686,7 @@ def tool_delete(args: dict) -> dict:
             # all its storage, so the history goes whole, as the app's pruning removes one for a deleted
             # folder. The next save or snapshot starts a new one.
             shutil.rmtree(history.dir, ignore_errors=True)
+            lock.remove = True
             after = 0
         else:
             if head not in left:

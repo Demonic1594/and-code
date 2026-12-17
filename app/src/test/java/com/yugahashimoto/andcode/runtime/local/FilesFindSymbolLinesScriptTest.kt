@@ -109,4 +109,33 @@ class FilesFindSymbolLinesScriptTest : FilesMcpScriptHarness() {
         assertTrue(listed, listed.contains("\"a.py\""))
         assertFalse(listed, listed.contains("\"b.py\""))
     }
+
+    @Test
+    fun `top-level values are definitions, locals and fields are not`() {
+        write(
+            "web/dep.ts",
+            "export let globalVersion = 0",
+            "const MAX = 3",
+            "export class Dep {",
+            "  version = 0",
+            "}",
+            "function f() {",
+            "  const local = 1",
+            "}",
+        )
+        write("tools/conf.py", "LIMIT: int = 4", "if LIMIT == 4:", "    pass", "def g():", "    inner = 1")
+        val found =
+            listOf("globalVersion", "MAX", "LIMIT", "local", "inner", "version").map { name ->
+                tool("files_find_symbol", "{\"name\": \"$name\"}").lineSequence().first()
+            }
+        assertEquals(
+            listOf(
+                "1 definition(s) of 'globalVersion'",
+                "1 definition(s) of 'MAX'",
+                "1 definition(s) of 'LIMIT'",
+            ),
+            found.take(3),
+        )
+        assertTrue(found.drop(3).toString(), found.drop(3).all { it.startsWith("No definition of") })
+    }
 }

@@ -367,8 +367,10 @@ class ShadowSnapshots(
                     // `update-ref` its commit is reachable from nothing: pruned at once, the checkpoint
                     // it then reports is gone. Anything still unnamed after the grace period is garbage.
                     "$git reflog expire --expire=now --all; $git gc -q --prune=$PRUNE_GRACE; fi",
+                // The checkpoint server's lock file sits beside each history and goes with it.
                 "for d in $quotedRoot/*/; do w=$(cat \"${'$'}{d}$WORKSPACE_FILE\" 2>/dev/null) || continue; " +
-                    "if [ -n \"${'$'}w\" ] && [ ! -d \"${'$'}w\" ] && [ -d \"$(dirname \"${'$'}w\")\" ]; then rm -rf \"${'$'}d\"; fi; done",
+                    "if [ -n \"${'$'}w\" ] && [ ! -d \"${'$'}w\" ] && [ -d \"$(dirname \"${'$'}w\")\" ]; then " +
+                    "rm -rf \"${'$'}d\" \"${'$'}{d%/}.agent-lock\"; fi; done",
                 "true",
             ).joinToString("\n")
         }
