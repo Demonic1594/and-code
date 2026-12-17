@@ -446,6 +446,19 @@ class CheckpointMcpScriptTest {
         }
 
     @Test
+    fun `deleting the last checkpoint removes the store and its lock file with it`() {
+        File(workspace, "a.txt").writeText("one\n")
+        call("checkpoint_save", "{'label': 'only'}")
+        assertTrue(root.listFiles().orEmpty().any { it.name.endsWith(".agent-lock") })
+
+        assertEquals(1, call("checkpoint_delete", "{'all': True}").getInt("deleted"))
+
+        assertEquals(emptyList<String>(), root.listFiles().orEmpty().map { it.name })
+        // The next save starts a new store, under a new lock.
+        assertTrue(call("checkpoint_save", "{'label': 'again'}").has("id"))
+    }
+
+    @Test
     fun `with no folder given, a folder holding other projects is refused`() =
         runBlocking {
             val project = File(workspace, "project").apply { mkdirs() }

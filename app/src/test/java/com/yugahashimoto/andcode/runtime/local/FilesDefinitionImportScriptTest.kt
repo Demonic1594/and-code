@@ -88,6 +88,18 @@ class FilesDefinitionImportScriptTest : FilesScriptProject() {
         )
     }
 
+    @Test
+    fun `an inline type import and a top-level value are followed to their declarations`() {
+        write("src/web/dep.ts", "export let globalVersion = 0", "", "export class Link {", "}")
+        write("src/web/effect.ts", "import { type Link, globalVersion } from './dep'", "let l: Link = null!", "globalVersion++")
+        // The two causes the cold go-to-definition stopped at the import for: `type` before the name, and a
+        // declaration the symbol index had no entry for.
+        assertEquals(
+            "[\"src/web/dep.ts:3\", \"src/web/dep.ts:1\"]",
+            answers("""[('src/web/effect.ts', 1, 'Link'), ('src/web/effect.ts', 1, 'globalVersion')]"""),
+        )
+    }
+
     /** [cases], a Python list of (file, line, name), asked of `_imported_definition` with the project as it is. */
     private fun answers(cases: String): String =
         python(

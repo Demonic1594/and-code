@@ -1880,7 +1880,7 @@ def _fit(sections, max_chars, header, footer):
             out.append(title)
             out.extend(lines[:limit])
             if len(lines) > limit:
-                out.append(f"  … {len(lines) - limit} more")
+                out.append(f"  … {len(lines) - limit} more (raise max_chars to see them)")
         out.extend(footer)
         text = "\n".join(out)
         if len(text) <= max_chars:
@@ -1987,6 +1987,11 @@ _CALL_SITE = re.compile(r"(?<![\w$])(new\s+)?([A-Za-z_$][\w$]*)\s*(?:<[^<>()=;]*
 _LAMBDA_SITE = re.compile(r"(?<![\w$])([a-z_][\w]*)\s*\{")
 
 
+def _is_itself(candidate, node):
+    """Whether [candidate] is the definition [node] itself."""
+    return candidate.path == node.path and candidate.label == node.label and candidate.line == node.line
+
+
 def tool_callees(args):
     root = _project_root(args)
     max_depth = S._int(args, "depth", 1, high=3)
@@ -2044,12 +2049,17 @@ def tool_callees(args):
                 if level is None:
                     continue
                 matched = True
+                # `this._store.dispose()` inside dispose is the field's dispose, not a call back into itself: a
+                # call on a field is only taken for recursion when its declared type says so.
+                if _is_itself(candidate, node) and site["receiver"] not in (None, "this", "self") and level < 3:
+                    continue
                 key = (candidate.path, candidate.label)
                 if level >= min_level and level > best.get(key, (0,))[0]:
                     best[key] = (level, candidate, site, node)
             if not matched:
                 external.add(f"{site['receiver']}.{name}" if site["receiver"] and site["receiver"] not in ("this", "self", "<expr>") else name)
-        for key, (level, candidate, site, node) in sorted(best.items(), key=lambda item: (item[1][2]["line"], item[0])):
+        # Surest first, so the exact calls are on top when min_confidence: possible adds a long tail of name matches.
+        for key, (level, candidate, site, node) in sorted(best.items(), key=lambda item: (-item[1][0], item[1][2]["line"], item[0])):
             label = f"{S._show(candidate.path)}:{candidate.line} {candidate.kind} {candidate.label}"
             via = f"{node.label} → " if depth > 1 else ""
             rows.append(f"  {LEVEL_NAMES[level]:<8} line {site['line']}: {via}{label}")
@@ -2340,7 +2350,12 @@ def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]
     if not starts:
         return tests
     walk = Walk(root, min_level, max(min_level, 2), budget_s, None, max_tests)
-    walk.run(starts, max_depth)
+    lsp = getattr(S, "LSP", None)
+    if lsp is not None and hasattr(lsp, "running_only"):
+        with lsp.running_only():
+            walk.run(starts, max_depth)
+    else:
+        walk.run(starts, max_depth)
     if info is not None and walk.stop:
         found = walk.tests | {path for path in tests if _picked_test(path, root)}
         info.update(

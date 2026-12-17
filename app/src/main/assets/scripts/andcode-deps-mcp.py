@@ -458,6 +458,9 @@ class Dependencies:
         self.found = {eco: {} for eco in ECOSYSTEMS}
         self.manifests = {eco: [] for eco in ECOSYSTEMS}
         self.transitive = {}
+        # npm name -> (spec, the package's own folder, its version): what a package.json takes from this very
+        # project with `workspace:*` (pnpm, yarn, bun), which has no registry version to read from the spec.
+        self.workspace = {}
         self._rels = {}
 
     def add(self, ecosystem, name, version, exact, source, alias=None):
@@ -579,10 +582,19 @@ class Dependencies:
                             self.note("npm", name, version, path)
             for name, version in packages:
                 self.note("npm", name, version, path)
-        for path in _walk(r, {"package.json"}):
-            data = _load_json(path)
+        manifests = [(path, _load_json(path)) for path in _walk(r, {"package.json"})]
+        local = {}
+        for path, data in manifests:
+            if isinstance(data.get("name"), str):
+                local.setdefault(data["name"], (path.parent, data.get("version") if isinstance(data.get("version"), str) else None))
+        for path, data in manifests:
             self.manifests["npm"].append(path)
             for name, spec in (_declared(data) or {}).items():
+                if spec.startswith("workspace:"):
+                    folder, version = local.get(name, (None, None))
+                    self.workspace.setdefault(normalize(name, "npm"), (spec, self._rel(folder) if folder else None, version))
+                    self.add("npm", name, version, bool(version), path)
+                    continue
                 alias = _npm_alias(spec, name)
                 # An alias's range is the part after its target, not the first number the whole spec happens to hold.
                 version, exact = _clean_version(alias[1] if alias else ("" if spec.startswith("npm:") else spec))
@@ -1412,6 +1424,7 @@ def tool_lookup(args):
             if len(locked) == 1:
                 used = locked[0]
     target = alias[0] if alias else None
+    local = deps.workspace.get(normalize(name, "npm")) if ecosystem == "npm" and hit else None
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         # An alias is really another package: the registry and osv.dev are asked about that one, never the alias name.
@@ -1421,11 +1434,16 @@ def tool_lookup(args):
         try:
             info = info_job.result()
         except NotFound:
-            if not target:
+            if local:
+                # A workspace package of one's own need never be published.
+                failure = f"{name} isn't in the {ecosystem} registry"
+            elif not target:
                 raise ToolError(f"{name} isn't in the {ecosystem} registry") from None
-            failure = f"{target} isn't in the {ecosystem} registry"
+            else:
+                failure = f"{target} isn't in the {ecosystem} registry"
         except ToolError as exc:
-            if not target:
+            # npm answers 401, not 404, for a scoped name nobody published, as a private workspace package is.
+            if not target and not local:
                 raise
             failure = str(exc)
         latest = info.get("latest")
@@ -1435,7 +1453,14 @@ def tool_lookup(args):
         docs_job = pool.submit(readme, ecosystem, info, docs_version) if "docs" in want and not failure else None
 
         lines = [f"{name} ({ecosystem})"]
-        if used:
+        if local:
+            spec, folder, version = local
+            where = f" in {folder}" if folder else " (its folder wasn't found under the project)"
+            at = f", version {version}" if version else ""
+            lines.append(f"In use: this project's own workspace package{where}{at}, declared `{spec}` in {source}")
+        elif hit and not used:
+            lines.append(f"In use: declared in {source} without a version to compare")
+        elif used:
             if elsewhere:
                 lines.append(_not_declared(name, elsewhere))
             else:
@@ -1454,7 +1479,9 @@ def tool_lookup(args):
         else:
             seen = deps.seen_elsewhere(name, ecosystem)
             lines.append(_not_declared(name, seen) if seen else "In use: not found in this project's manifests")
-        if failure:
+        if failure and local:
+            lines.append(f"Registry: {failure}; a workspace package of this project needs no release")
+        elif failure:
             # Nothing stands in for the target's latest: the version in use isn't compared with anything.
             lines.append(f"Latest stable of {target}: unknown ({failure}); not compared with {used}")
         else:

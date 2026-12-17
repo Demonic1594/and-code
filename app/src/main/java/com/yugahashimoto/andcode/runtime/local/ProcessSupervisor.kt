@@ -17,6 +17,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.RandomAccessFile
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 
 /** What to do when a supervised process exits without being stopped. */
 enum class RestartPolicy {
@@ -422,6 +424,11 @@ class ProcessSupervisor(
                 if (!retry) return
                 restarts++
                 delay(restartDelayMillis * restarts)
+                // A server killed with connections open leaves them closing for a while: started at once, the
+                // next one failed with "Address in use" twice in a row and used up its restarts.
+                mutableProcesses.value.firstOrNull { it.spec.name == name }?.let { it.port ?: it.spec.port }?.let { port ->
+                    awaitPortFree(port, portFree, clock, ioDispatcher)
+                }
                 handle = relaunch(run, restarts) ?: return
                 startedAt = clock()
             }
@@ -446,7 +453,10 @@ class ProcessSupervisor(
                     return null
                 }
             run.handle = started
-            setStatus(run.spec.name) { it.copy(status = SupervisedStatus.RUNNING, restarts = restarts, startedAtMillis = clock()) }
+            // The exit code was the last run's: next to "running" it read as this one's.
+            setStatus(run.spec.name) {
+                it.copy(status = SupervisedStatus.RUNNING, exitCode = null, restarts = restarts, startedAtMillis = clock())
+            }
             started
         }
 
@@ -513,6 +523,10 @@ class ProcessSupervisor(
     /** How big a log may grow before it is trimmed, and how much a trim keeps; a test makes them small. */
     @Volatile
     internal var maxLogBytes: Long = MAX_LOG_BYTES
+
+    /** Whether a server could listen on a port now; tests stand in for the real check. */
+    @Volatile
+    internal var portFree: (Int) -> Boolean = ::canBind
 
     @Volatile
     internal var keptLogCharacters: Int = KEPT_LOG_CHARACTERS
@@ -618,3 +632,33 @@ class ProcessSupervisor(
 /** Running, or about to run again. */
 val SupervisedProcess.isActive: Boolean
     get() = status == SupervisedStatus.RUNNING || status == SupervisedStatus.RESTARTING
+
+private const val PORT_FREE_WAIT_MILLIS = 30_000L
+private const val PORT_POLL_MILLIS = 250L
+private const val MIN_UNPRIVILEGED_PORT = 1024
+
+/** Waits, up to [PORT_FREE_WAIT_MILLIS], until [free] says [port] can be listened on again. */
+internal suspend fun awaitPortFree(
+    port: Int,
+    free: (Int) -> Boolean,
+    clock: () -> Long,
+    ioDispatcher: CoroutineDispatcher,
+) {
+    if (port < MIN_UNPRIVILEGED_PORT) return
+    val until = clock() + PORT_FREE_WAIT_MILLIS
+    while (!runInterruptible(ioDispatcher) { free(port) } && clock() < until) {
+        delay(PORT_POLL_MILLIS)
+    }
+}
+
+/**
+ * Whether a server could listen on [port] now. Without SO_REUSEADDR, as a server that does not ask for it
+ * binds: one that does would get the port sooner, and waiting for the stricter answer costs it little.
+ */
+internal fun canBind(port: Int): Boolean =
+    runCatching {
+        ServerSocket().use { socket ->
+            socket.reuseAddress = false
+            socket.bind(InetSocketAddress(port))
+        }
+    }.isSuccess

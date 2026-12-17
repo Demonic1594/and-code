@@ -107,7 +107,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from stat import S_ISREG
+from stat import S_ISDIR, S_ISREG
 
 SERVER_NAME = "and-code-files"
 SERVER_VERSION = "1.6.0"
@@ -430,6 +430,12 @@ def _git_root(path):
     return Path(result[1].strip())
 
 
+# Hidden folders that hold what a project is written in rather than what a tool made: outside git, where no
+# .gitignore says which is which, these are walked and the rest (.next, .venv, .cache) left out. files_check
+# skipped .vscode/settings.json in a folder without git, and git lists all of these.
+SOURCE_DOT_DIRS = {".vscode", ".github", ".devcontainer", ".circleci", ".gitlab", ".husky", ".storybook", ".changeset"}
+
+
 def _regular_files(root):
     """The files under [root], a link to a folder left alone, as list_files' own walk lists them: from os.scandir,
     whose entry knows a plain file's kind without another question, where Path.is_file asks for each."""
@@ -439,7 +445,9 @@ def _regular_files(root):
         try:
             with os.scandir(pending.pop()) as entries:
                 for entry in entries:
-                    if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+                    if entry.name in SKIP_DIRS:
+                        continue
+                    if entry.name.startswith(".") and not (entry.name in SOURCE_DOT_DIRS and entry.is_dir(follow_symlinks=False)):
                         continue
                     if entry.is_dir(follow_symlinks=False):
                         pending.append(Path(entry.path))
@@ -666,6 +674,7 @@ _SYMBOL_WORDS = {
 _SYMBOL_GATES = {language: re.compile(r"\b(?:" + "|".join(words) + r")\b").search for language, words in _SYMBOL_WORDS.items()}
 
 
+
 def _may_define_line(line, language, name):
     """Whether [line] can hold a definition of [name]: the name as a whole word, after one of the words above."""
     gate = _SYMBOL_GATES.get(language)
@@ -719,6 +728,45 @@ def _regex_symbols(text, language):
     return found
 
 
+# Values declared at a module's top level (`export let version = 0`, `MAX_SIZE = 3`), which a file exports or
+# imports like any definition. Only symbols_for lists them: the call graph reads _regex_symbols, where a value
+# would be taken for something called. Only lines at column 0: an indented one is a local or a field.
+_MODULE_VALUES = {
+    "javascript": re.compile(r"^(?:export[ \t]+)?(?:declare[ \t]+)?(?:const|let|var)[ \t]+" + _IDENT + r"\b", re.M),
+    "python": re.compile(r"^([A-Za-z_]\w*)[ \t]*(?::[^=\n]+)?=(?!=)", re.M),
+}
+_MODULE_VALUES["typescript"] = _MODULE_VALUES["javascript"]
+PYTHON_NOT_VALUES = {"if", "elif", "else", "for", "while", "with", "try", "except", "finally", "return", "assert", "del", "print"}
+# Line breaks str.splitlines() honours besides \n, by which symbol lines are numbered.
+_ODD_BREAKS = re.compile("[\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
+
+
+def _module_values(text, language, symbols):
+    """[symbols] with the top-level values of [text] added, each once, after them."""
+    pattern = _MODULE_VALUES.get(language)
+    if pattern is None:
+        return symbols
+    taken = {symbol["line"] for symbol in symbols}
+    added = []
+
+    def add(name, number):
+        if number not in taken and name not in PYTHON_NOT_VALUES:
+            added.append({"name": name, "kind": "variable", "line": number, "end": None, "scope": "", "signature": ""})
+
+    if _ODD_BREAKS.search(text):
+        for number, line in enumerate(text.splitlines(), start=1):
+            match = pattern.match(line)
+            if match is not None:
+                add(match.group(1), number)
+    else:
+        number, counted = 1, 0
+        for match in pattern.finditer(text):
+            number += text.count("\n", counted, match.start())
+            counted = match.start()
+            add(match.group(1), number)
+    return symbols + added if added else symbols
+
+
 def symbols_for(files):
     """
     Maps each source file's resolved path to its symbols. Python's own parser and the line patterns
@@ -737,6 +785,7 @@ def symbols_for(files):
         if text is None:
             continue
         symbols = _python_symbols(text) if language == "python" else _regex_symbols(text, language)
+        symbols = _module_values(text, language, symbols)
         if symbols:
             result[str(_canonical(path))] = symbols
     for key, symbols in (_ctags_symbols(for_ctags) or {}).items():
@@ -887,7 +936,9 @@ def _js_import(text, name):
     named = _JS_NAMED.search(rest)
     if named is not None:
         for item in named.group(1).split(","):
-            parts = [part.strip() for part in re.split(r"\s+as\s+", item.strip())]
+            # `import { type Link }`: the inline modifier is no part of the name.
+            item = re.sub(r"^type\s+(?=[\w$'\"])", "", item.strip())
+            parts = [part.strip() for part in re.split(r"\s+as\s+", item)]
             if parts[-1] == name:
                 return parts[0].strip(_QUOTED_NAME), module.group(1)
     bare = _JS_NAMED.sub("", rest).strip().rstrip(",").strip()
@@ -1183,6 +1234,55 @@ def _rg_candidates(root, needles, case_sensitive):
     return sorted({root / name for name in result[1].split("\0") if name})
 
 
+def _defining_line_pattern(name):
+    """A ripgrep pattern for a line _may_define_line may keep for [name]: a defining word, then the name."""
+    words = sorted({word for language in _SYMBOL_GATES for word in _SYMBOL_WORDS[language]})
+    # The name's own edges count $ as part of a name, as the gate does: \b would miss $foo and foo$.
+    return r"\b(?:" + "|".join(words) + r")\b[^\n]*[^\w$\n]" + re.escape(name) + r"(?:[^\w$]|$)"
+
+
+def _rg_split_candidates(root, name):
+    """_defining_candidates' answer from one read of each file, or None without ripgrep.
+
+    Files of a language with defining words (see _SYMBOL_WORDS) are searched for a line that can define
+    [name]; the other source files for [name] at all. The two searches cover different files and run side
+    by side. Searching every file for the name first and then the files it found for a defining line read
+    each such file twice: 15 s of the 23 s files_find_symbol took for Disposable in vscode.
+    """
+    rg = _rg()
+    if rg is None or not root.is_dir() or not name:
+        return None
+    gated = sorted(ext for ext, language in SOURCE_EXTENSIONS.items() if language in _SYMBOL_GATES)
+    others = sorted(ext for ext, language in SOURCE_EXTENSIONS.items() if language not in _SYMBOL_GATES)
+    found = {}
+
+    def search(key, needles, fixed, extensions):
+        if not extensions:
+            found[key] = set()
+            return
+        globs = [arg for ext in extensions for arg in ("--iglob", f"*{ext}")]
+        cmd = _rg_files_cmd(root, needles, True, ["--files-with-matches", "--null", *globs], fixed=fixed)
+        result = _run(cmd, cwd=str(root)) if cmd is not None else None
+        if result is None or result[0] not in (0, 1):
+            found[key] = None
+            return
+        wanted = set(extensions)
+        # Files named on the command line (tracked ones a .gitignore matches) are searched whatever the globs.
+        found[key] = {root / entry for entry in result[1].split("\0") if entry and Path(entry).suffix.lower() in wanted}
+
+    workers = [
+        threading.Thread(target=search, args=("defining", [_defining_line_pattern(name)], False, gated), daemon=True),
+        threading.Thread(target=search, args=("mentioning", [name], True, others), daemon=True),
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    if found.get("defining") is None or found.get("mentioning") is None:
+        return None
+    return sorted(found["defining"] | found["mentioning"])
+
+
 def _rg_defining_files(root, name, files):
     """Of [files], those with a line that can hold a definition of [name], as _may_define_line sees one, from
     ripgrep alone and with no line of text coming back; None without ripgrep.
@@ -1194,10 +1294,7 @@ def _rg_defining_files(root, name, files):
     rg = _rg()
     if rg is None or not root.is_dir() or not name or not files:
         return None
-    words = sorted({word for language in _SYMBOL_GATES for word in _SYMBOL_WORDS[language]})
-    # The name's own edges count $ as part of a name, as the gate does: \b would miss $foo and foo$.
-    pattern = r"\b(?:" + "|".join(words) + r")\b[^\n]*[^\w$\n]" + re.escape(name) + r"(?:[^\w$]|$)"
-    cmd = _rg_files_cmd(root, [pattern], True, ["--files-with-matches", "--null"], fixed=False, files=files)
+    cmd = _rg_files_cmd(root, [_defining_line_pattern(name)], True, ["--files-with-matches", "--null"], fixed=False, files=files)
     if cmd is None:
         return None
     result = _run(cmd, cwd=str(root))
@@ -1211,6 +1308,9 @@ def _defining_candidates(root, name):
     can hold a definition (see _may_define). With ripgrep a second search names the files that have such a
     line, where a popular name used to cost two more reads of every file that mentions it; without it each
     file is read."""
+    split = _rg_split_candidates(root, name)
+    if split is not None:
+        return split
     mentioning = _rg_candidates(root, [name], True)
     gated = [path for path in mentioning or [] if SOURCE_EXTENSIONS.get(path.suffix.lower()) in _SYMBOL_GATES]
     defining = _rg_defining_files(root, name, gated) if mentioning is not None else None
@@ -1984,6 +2084,34 @@ def _human_size(size):
     return f"{size}G"
 
 
+def _entry_stat(path):
+    """[path]'s stat and, for a symlink, where it points. A broken link is listed by its own stat, not dropped."""
+    link = None
+    if os.path.islink(path):
+        try:
+            link = os.readlink(path)
+        except OSError:
+            link = "?"
+    try:
+        return path.stat(), link
+    except OSError:
+        if link is None:
+            return None, None
+        try:
+            return path.lstat(), link + " (broken)"
+        except OSError:
+            return None, None
+
+
+def _show_entry(path):
+    """[path] as [_show] writes it, but a symlink at its own place, not at its target's: a link to a folder
+    was listed under the folder's path, so the folder showed up twice."""
+    path = Path(path)
+    if path.name in ("", ".", "..") or not os.path.islink(path):
+        return _show(path)
+    return os.path.normpath(os.path.join(_show(path.parent), path.name))
+
+
 def tool_find(args):
     root = _resolve(args.get("path"))
     if not root.is_dir():
@@ -2017,43 +2145,41 @@ def tool_find(args):
             continue
         matched.append(path)
     # Only what is printed needs its size and time, and without changed_within or a size nothing sorts by them:
-    # on a large project under PRoot a stat of every file was most of the call (two each, stat and is_file).
-    # What kind is file lists files already, so the rest are not asked for.
-    if kind == "file" and age is None and min_size is None and max_size is None:
-        hits = []
-        for path in matched:
-            try:
-                info = path.stat()
-            except OSError:
-                continue
-            if S_ISREG(info.st_mode):
-                hits.append((_show(path), info, True))
-                if len(hits) >= max_results:
-                    break
-        total = len(matched)
-    else:
-        hits = []
-        for path in matched:
-            try:
-                info = path.stat()
-            except OSError:
-                continue
-            if age is not None and now - info.st_mtime > age:
-                continue
-            is_file = S_ISREG(info.st_mode)
-            if is_file and min_size is not None and info.st_size < min_size:
-                continue
-            if is_file and max_size is not None and info.st_size > max_size:
-                continue
-            hits.append((_show(path), info, is_file))
-        total = len(hits)
+    # on a large project under PRoot a stat of every file was most of the call. With them every match is
+    # stat'ed, but only what is printed has its path worked out: that was the other half of the cost.
+    every = age is not None or min_size is not None or max_size is not None
+    hits = []
+    for path in matched:
+        info, link = _entry_stat(path)
+        if info is None:
+            continue
+        is_file = S_ISREG(info.st_mode)
+        if kind == "file" and not is_file:
+            continue
+        if age is not None and now - info.st_mtime > age:
+            continue
+        if is_file and min_size is not None and info.st_size < min_size:
+            continue
+        if is_file and max_size is not None and info.st_size > max_size:
+            continue
+        hits.append((path, info, is_file, link))
+        if not every and len(hits) >= max_results:
+            break
+    total = len(hits) if every else len(matched)
     if not hits:
         return f"No matching {'entries' if kind == 'any' else kind + 's'} under {root}."
     hits.sort(key=lambda hit: -hit[1].st_mtime if age is not None else 0)
     out = [f"{total} match(es) under {root}" + (f", first {max_results} shown" if total > max_results else "")]
-    for rel, info, is_file in hits[:max_results]:
+    for path, info, is_file, link in hits[:max_results]:
+        rel = _show_entry(path)
         stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(info.st_mtime))
-        out.append(f"{rel}  {_human_size(info.st_size)}  {stamp}" if is_file else f"{rel}/  {stamp}")
+        if is_file:
+            line = f"{rel}  {_human_size(info.st_size)}  {stamp}"
+        else:
+            line = f"{rel}/  {stamp}" if S_ISDIR(info.st_mode) else f"{rel}  {stamp}"
+        if link is not None:
+            line += f"  -> {link}"
+        out.append(line)
     return "\n".join(out)
 
 
@@ -3241,14 +3367,24 @@ def _load_module(file_name, module_name):
         return None
     spec = importlib.util.spec_from_file_location(module_name, module_path)
     module = importlib.util.module_from_spec(spec)
-    # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
-    writes_bytecode = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
+    _exec_cached(spec, module)
+    return module
+
+
+# Compiled helper modules are kept here and not beside the scripts: no __pycache__ in /usr/local/bin (or in
+# the app's assets under test). Python checks each against its source's time and size, so an update of the
+# app compiles them again. Without it every new server compiled some ten thousand lines before its first answer.
+PYCACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "and-code", "pycache")
+
+
+def _exec_cached(spec, module):
+    """Runs [module] from [spec], its bytecode read from and written to PYCACHE_DIR."""
+    writes_bytecode, prefix = sys.dont_write_bytecode, sys.pycache_prefix
+    sys.dont_write_bytecode, sys.pycache_prefix = False, PYCACHE_DIR
     try:
         spec.loader.exec_module(module)
     finally:
-        sys.dont_write_bytecode = writes_bytecode
-    return module
+        sys.dont_write_bytecode, sys.pycache_prefix = writes_bytecode, prefix
 
 
 
@@ -3589,13 +3725,7 @@ def _load_profile_tools():
         return None
     spec = importlib.util.spec_from_file_location("andcode_files_profile", module_path)
     module = importlib.util.module_from_spec(spec)
-    # No __pycache__ beside the script in /usr/local/bin (or in the app's assets under test).
-    writes_bytecode = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = writes_bytecode
+    _exec_cached(spec, module)
     tools, handlers = module.register(globals())
     TOOLS.extend(tools)
     HANDLERS.update(handlers)

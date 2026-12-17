@@ -67,6 +67,8 @@ class FilesFindSymbolScriptTest : FilesScriptProject() {
             "No definition of 'Name' found under ${project.canonicalPath}/ui.",
             tool("files_find_symbol", """{"name": "Name", "path": "ui"}"""),
         )
-        assertTrue(tool("files_find_symbol", """{"name": "options", "path": "ui"}""").startsWith("No definition"))
+        // The top-level value itself is one, as `export const` makes it.
+        val options = tool("files_find_symbol", """{"name": "options", "path": "ui"}""")
+        assertTrue(options, options.startsWith("1 definition(s) of 'options'"))
     }
 }
