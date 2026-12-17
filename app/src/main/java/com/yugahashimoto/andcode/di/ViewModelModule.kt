@@ -107,6 +107,7 @@ val viewModelModule =
         }
 
         viewModel {
+            val app = androidContext().applicationContext as AndCodeApplication
             SettingsViewModel(
                 catalog = get(),
                 preferences = get(),
@@ -136,10 +137,7 @@ val viewModelModule =
                     androidContext().getString(com.yugahashimoto.andcode.R.string.provider_api_key_runtime_unavailable),
                 // Kept in step with ui/AndCodeApp.kt: GitHub sign-in waits for the user to come back
                 // from the browser before it checks, because Android cuts a backgrounded app's network.
-                awaitForeground = {
-                    val foreground = (androidContext().applicationContext as AndCodeApplication).appForeground.foreground
-                    foreground.first { visible -> visible }
-                },
+                awaitForeground = { app.appForeground.foreground.first { visible -> visible } },
             )
         }
 

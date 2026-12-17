@@ -175,44 +175,57 @@ class GitHubAuthRepositoryTest {
             assertEquals(1, requests)
         }
 
-    /** A check that lands just as the app leaves the screen, or a stale lookup after one, is asked again. */
+    /**
+     * A check that lands just as the app leaves the screen, or a stale lookup after one, is asked
+     * again. Each check already tries three lookups, so six failures are two failed checks; the
+     * third check signs in.
+     */
     @Test
-    fun `device flow survives a blocked network and signs in on the next check`() =
+    fun `device flow survives a blocked network and signs in on a later check`() =
         runTest {
             var requests = 0
             val client =
                 scriptedClient {
                     requests++
-                    if (requests <= 3) throw UnknownHostException("Unable to resolve host \"github.com\"")
+                    if (requests <= 6) throw UnknownHostException("Unable to resolve host \"github.com\"")
                     respond("""{"access_token":"gho_token"}""")
                 }
 
             assertEquals("gho_token", deviceFlowRepo(client).pollToken("device", 5, 900))
-            assertEquals(4, requests)
+            assertEquals(7, requests)
         }
 
     @Test
-    fun `device flow keeps waiting while the user has not approved yet`() =
+    fun `device flow waits for the screen before every check while the user has not approved yet`() =
         runTest {
             var requests = 0
+            var waits = 0
             val client =
                 scriptedClient {
                     requests++
                     if (requests < 3) respond("""{"error":"authorization_pending"}""") else respond("""{"access_token":"gho_token"}""")
                 }
 
-            assertEquals("gho_token", deviceFlowRepo(client).pollToken("device", 5, 900))
+            assertEquals("gho_token", deviceFlowRepo(client, awaitForeground = { waits++ }).pollToken("device", 5, 900))
             assertEquals(3, requests)
+            assertEquals(3, waits)
         }
 
     /** With the app on screen and GitHub still unreachable, sign-in says so instead of waiting out the code. */
     @Test
     fun `device flow gives up after repeated network failures on screen`() =
         runTest {
-            val client = scriptedClient { throw IOException("connection reset") }
+            var requests = 0
+            val client =
+                scriptedClient {
+                    requests++
+                    throw IOException("connection reset")
+                }
 
             val failure = runCatching { deviceFlowRepo(client).pollToken("device", 5, 900) }.exceptionOrNull()
             assertTrue(failure is IOException)
+            // Five checks, not one: a single failure no longer ends sign-in.
+            assertEquals(5, requests)
         }
 
     @Test
