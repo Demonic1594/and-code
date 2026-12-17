@@ -291,10 +291,11 @@ class DefaultEphemeralOpenCodeHttpBridge(
             awaitHealth(process, api)
             noteStartup(logFile, "answered after ${nowMillis() - startedAt} ms")
             EphemeralServer(process = process, api = api)
+        } catch (cancel: CancellationException) {
+            destroyProcess(process)
+            throw cancel
         } catch (error: Throwable) {
-            if (error !is CancellationException) {
-                noteStartup(logFile, "did not start after ${nowMillis() - startedAt} ms: ${error.message}")
-            }
+            noteStartup(logFile, "did not start after ${nowMillis() - startedAt} ms: ${error.message}")
             destroyProcess(process)
             throw error
         }
