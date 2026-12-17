@@ -614,7 +614,7 @@ private fun writtenEdits(
             file = path,
             patch = patch,
             // The content's own lines: counting the patch's `+` lines would skip one starting `++`.
-            added = content.removeSuffix("\n").split('\n').size,
+            added = content.orEmpty().removeSuffix("\n").split('\n').size,
             status = if (created) "added" else WRITTEN_WHOLE,
         ),
     )
