@@ -2540,6 +2540,7 @@ class ChatViewModel(
                         if (!_uiState.value.isRunning) streamCache.clearStreamed()
                         streamCache.nextTranscript()
                         val retainUserIds = undelivered.pendingIds(session)
+                        val shownBefore = _uiState.value.messages
                         _uiState.update {
                             if (it.sessionId != session) return@update it
                             it.copy(
@@ -2553,6 +2554,8 @@ class ChatViewModel(
                                     ),
                             )
                         }
+                        // Output the runtime wrote while unreachable is progress, as on a resync.
+                        if (_uiState.value.sessionId == session) runWatch.noteRefreshedOutput(shownBefore, _uiState.value.messages)
                     }
                     .isSuccess
             } else {

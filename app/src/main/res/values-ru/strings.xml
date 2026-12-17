@@ -35,8 +35,6 @@
     <string name="chat_suggest_review">Проверь мои незафиксированные изменения</string>
     <string name="processing">Обработка…</string>
     <string name="chat_processing_quiet_seconds">Нет обновлений %1$d с</string>
-    <string name="model">Модель</string>
-    <string name="agent">Агент</string>
     <string name="mcp_boolean_yes">Да</string>
     <string name="mcp_boolean_no">Нет</string>
     <string name="permission_required">Требуется одобрение</string>

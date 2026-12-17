@@ -36,8 +36,6 @@
     <string name="chat_suggest_review">コミットしていない変更をレビューして</string>
     <string name="processing">処理中…</string>
     <string name="chat_processing_quiet_seconds">%1$d秒間更新なし</string>
-    <string name="model">モデル</string>
-    <string name="agent">エージェント</string>
     <string name="mcp_boolean_yes">はい</string>
     <string name="mcp_boolean_no">いいえ</string>
     <string name="permission_required">操作の承認が必要です</string>
