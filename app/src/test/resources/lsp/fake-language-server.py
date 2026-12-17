@@ -16,12 +16,15 @@ sends is logged as "workDoneToken". With "open_loads", the load starts when the 
 typescript-language-server's does. With "stuck", the server reports work that begins and never ends.
 "by_root" maps a workspace folder's name to answers that replace these for a server started there.
 With "log_init", the initializationOptions and CARGO_NET_OFFLINE it was started with are logged as "init:{...}".
+With "answer_delay_s", each references answer takes that long to come. With "exit_after" naming a method, the
+server exits without a goodbye once it has handled that method.
 """
 
 import json
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 LOG = os.environ.get("FAKE_LSP_LOG")
@@ -126,6 +129,9 @@ while True:
             token = "refs-%d" % message["id"]
             send({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": token, "value": {"kind": "begin", "title": "Finding references"}}})
             send({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": token, "value": {"kind": "end"}}})
+        if ANSWERS.get("answer_delay_s"):
+            # A server that thinks before it answers, as tsserver does on a project it has to read first.
+            time.sleep(ANSWERS["answer_delay_s"])
         send({"jsonrpc": "2.0", "id": message["id"], "result": locations(entries)})
         if "load_s" in ANSWERS and loading["state"] == "not started":
             start_loading()
@@ -137,3 +143,6 @@ while True:
         break
     elif "id" in message and method:
         send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32601, "message": "not supported"}})
+    if ANSWERS.get("exit_after") and ANSWERS["exit_after"] == method:
+        # The way a server goes that runs out of memory: no goodbye, its output just ends.
+        os._exit(0)

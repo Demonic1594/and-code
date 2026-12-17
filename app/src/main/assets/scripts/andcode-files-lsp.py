@@ -73,6 +73,13 @@ START_GRACE_S = 2.0
 SETTLE_S = 0.6
 # For this long after start, an empty answer is asked again (see Client.ask).
 FRESH_S = 30
+# A fresh server's empty answer is asked again for this long, counting what that answer took to come: one that
+# came back empty after a long think was computed against the project the server had already read, and asking
+# again does not change it. It is a budget for the server, not for each call: the first call spends it.
+THIN_WAIT_S = 10.0
+# A server that exits on its own, as tsserver does on a phone short of memory, is not started again at once:
+# each start costs the call its whole wait and the device the memory. Longer each time in a row.
+DEAD_WAIT_S = (60, 120, 300)
 # Some servers (typescript-language-server) answer the first request from the one file it names and only
 # then start loading the project, reporting that a moment after the answer. Until a server's answer has
 # been a whole one, Client.ask waits this long after an answer for such a report.
@@ -578,9 +585,11 @@ class Client:
         self.last_used = time.monotonic()
         # Calls handed this client by client_for and not yet done with it; only an unused one is stopped.
         self.users = 0
+        self.key = None  # (family, root) it is kept under, set by client_for
         self.answered = False
         self.loaded = False  # a non-empty answer came back, so the project has loaded
         self.load_s = None  # how long the project took to load, once it has
+        self.thin_wait_s = 0.0  # spent waiting for a fresh server's empty answer to fill out
         self.dead = None
         self.proc = subprocess.Popen(
             argv,
@@ -922,6 +931,9 @@ class Client:
             # reports no progress gives no load time: its first answer may come long after a warm-up started it.
             self.load_s = max(0.0, self.progress_changed - self.started)
         self.loaded = True
+        # It answered with the project behind it: whatever became of an earlier server of this project is past.
+        with _LOCK:
+            _DEAD.pop(getattr(self, "key", None), None)
 
     def idle_limit(self):
         """Seconds this server is kept without a request: longer when its project was slow to load."""
@@ -1017,6 +1029,7 @@ class Client:
         load_until = time.monotonic() + (LOAD_WAIT_S if not self.answered else LOAD_RECHECK_S)
         self._wait_to_ask(load_until)
         # A server that starts loading the project before it answers may not answer until the load ends.
+        asked_at = time.monotonic()
         try:
             result = self.request(method, params, timeout, loading_until=None if self.loaded else load_until)
         except LspLoading:
@@ -1024,7 +1037,7 @@ class Client:
             raise
         if not self.loaded and self._loading():
             return self._ask_after_load(method, params, timeout, load_until)
-        result = self._ask_while_thin(method, params, timeout, thin, result)
+        result = self._ask_while_thin(method, params, timeout, thin, result, THIN_WAIT_S - (time.monotonic() - asked_at))
         self.answered = True
         if thin is not None and not thin(result):
             self._mark_loaded()
@@ -1055,16 +1068,29 @@ class Client:
         self._mark_loaded()
         return result
 
-    def _ask_while_thin(self, method, params, timeout, thin, result):
-        """Asks again, a few times while the server is fresh, while [thin] says the answer is still empty."""
+    def _ask_while_thin(self, method, params, timeout, thin, result, budget):
+        """Asks again, a few times while the server is fresh, while [thin] says the answer is still empty: within
+        [budget] seconds for this call and THIN_WAIT_S in all for the server, so that the calls after the first
+        do not each wait the same few seconds for an answer that has not changed."""
         if thin is None:
             return result
         tries = 0
-        while not self.loaded and thin(result) and tries < 4 and time.monotonic() - self.started < FRESH_S:
+        while (
+            not self.loaded
+            and thin(result)
+            and tries < 4
+            and time.monotonic() - self.started < FRESH_S
+            and budget >= 1.0
+            and self.thin_wait_s < THIN_WAIT_S
+        ):
             tries += 1
+            waited = time.monotonic()
             time.sleep(1.0 * tries)
             self.wait_ready(5)
             result = self.request(method, params, timeout)
+            waited = time.monotonic() - waited
+            budget -= waited
+            self.thin_wait_s += waited
         return result
 
 
@@ -1073,6 +1099,7 @@ class Client:
 
 _CLIENTS = OrderedDict()  # (family, root) -> Client
 _FAILED = {}  # (family, root) -> (time, reason): not retried for a minute
+_DEAD: dict = {}  # (family, root) -> (time, exits in a row): not started again for a while after each
 _LOCK = threading.RLock()
 # Guards each Client.users count alone: a call that has its answer gives its server back without
 # waiting while _LOCK is held to start or stop a server.
@@ -1093,12 +1120,13 @@ def _reap_idle():
         # Turned off in the settings: stop the servers now rather than after the idle time.
         off = not enabled()
         with _LOCK:
-            stale = [
-                key
-                for key, client in _CLIENTS.items()
-                if not client.alive()
-                or (client.users == 0 and (off or time.monotonic() - client.last_used > client.idle_limit()))
-            ]
+            stale = []
+            for key, client in _CLIENTS.items():
+                if not client.alive() or (client.users == 0 and (off or time.monotonic() - client.last_used > client.idle_limit())):
+                    stale.append(key)
+                    # One that went on its own is remembered, so that it is not started again at once (DEAD_WAIT_S).
+                    if not client.alive() and client.dead != "stopped" and client.users == 0:
+                        _DEAD[key] = (time.monotonic(), (_DEAD.get(key) or (0, 0))[1] + 1)
             for key in stale:
                 _CLIENTS.pop(key).stop()
 
@@ -1150,7 +1178,13 @@ def client_for(path, project_root, evict=True, may_start=None):
             with _USERS_LOCK:
                 client.users += 1
             return client, None
-        _CLIENTS.pop(key, None)
+        if client is not None:
+            _CLIENTS.pop(key, None)
+            with _USERS_LOCK:
+                unused = client.users == 0
+            if client.dead != "stopped" and unused:
+                # It went on its own between calls (see DEAD_WAIT_S); one a call is still using tells of it itself.
+                _DEAD[key] = (time.monotonic(), (_DEAD.get(key) or (0, 0))[1] + 1)
         failed = _FAILED.get(key)
         if failed and time.monotonic() - failed[0] < 60:
             return None, failed[1]
@@ -1158,6 +1192,17 @@ def client_for(path, project_root, evict=True, may_start=None):
         if argv is None:
             names = ", ".join(command[0] for command in spec["commands"])
             return None, f"no language server installed for {spec['family']} files (looked for {names})"
+        dead = _DEAD.get(key)
+        if dead is not None:
+            # The count stays until a server of this project answers with the project behind it (_mark_loaded),
+            # so each exit in a row waits longer than the one before.
+            wait = DEAD_WAIT_S[min(len(DEAD_WAIT_S), dead[1]) - 1]
+            left = wait - (time.monotonic() - dead[0])
+            if left > 0:
+                return None, (
+                    f"{Path(argv[0]).name} exited on its own {dead[1]} time(s) in a row, so it is not started again "
+                    f"for {round(left)} s"
+                )
         if may_start is not None and not may_start(argv, root):
             return None, f"{Path(argv[0]).name} is not started from here"
         what = BUILDING_SERVERS.get(Path(argv[0]).name)
@@ -1189,6 +1234,7 @@ def client_for(path, project_root, evict=True, may_start=None):
         with _USERS_LOCK:
             client.users += 1
         _CLIENTS[key] = client
+        client.key = key
         if _REAPER["thread"] is None:
             _REAPER["thread"] = threading.Thread(target=_reap_idle, name="lsp-reaper", daemon=True)
             _REAPER["thread"].start()
@@ -1403,6 +1449,10 @@ def _ask_position(client, method, path, line, column, extra, thin, uses):
                 for key, value in list(_CLIENTS.items()):
                     if value is client:
                         _CLIENTS.pop(key)
+                        if client.dead != "stopped" and getattr(client, "key", None) == key:
+                            # It went on its own while a call used it: the next call would start it again and
+                            # wait for it again (see DEAD_WAIT_S).
+                            _DEAD[key] = (time.monotonic(), (_DEAD.get(key) or (0, 0))[1] + 1)
         raise
     finally:
         client.use_lock.release()

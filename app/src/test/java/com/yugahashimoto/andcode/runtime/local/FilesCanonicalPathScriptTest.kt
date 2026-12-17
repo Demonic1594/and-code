@@ -1,0 +1,104 @@
+package com.yugahashimoto.andcode.runtime.local
+
+import org.json.JSONArray
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+/**
+ * The server's own way to a file's real path (`andcode-files-mcp.py`, `_canonical`): it asks the kernel about a
+ * folder once per call where `Path.resolve()` asks about every component of every path, and has to answer the
+ * same through links, dot folders and files that are not there.
+ */
+class FilesCanonicalPathScriptTest : FilesMcpScriptHarness() {
+    private var links = false
+    private lateinit var elsewhere: File
+    private lateinit var link: File
+    private lateinit var fileLink: File
+    private lateinit var dangling: File
+
+    @Before
+    fun addLinks() {
+        elsewhere = folder.newFolder("elsewhere").apply { resolve("x.txt").writeText("x") }
+        link = File(folder.root, "link")
+        fileLink = File(project, "f.txt")
+        dangling = File(project, "dangling.txt")
+        // Where the file system or the user cannot make symbolic links, the rest is still asked.
+        links =
+            runCatching {
+                Files.createSymbolicLink(link.toPath(), elsewhere.toPath())
+                Files.createSymbolicLink(fileLink.toPath(), File(elsewhere, "x.txt").toPath())
+                Files.createSymbolicLink(dangling.toPath(), File(folder.root, "nowhere.txt").toPath())
+            }.isSuccess
+    }
+
+    @Test
+    fun `the real path is the one Path resolve gives, through links, dot folders and files that are not there`() {
+        assumeTrue("needs symbolic links", links)
+        val asked =
+            listOf(
+                "app/Greeter.kt",
+                "app/../app/./Greeter.kt",
+                "${project.canonicalPath}/tools/../../config/settings.json",
+                "f.txt",
+                "dangling.txt",
+                "${link.path}/x.txt",
+                "${link.path}/../elsewhere/x.txt",
+                "missing/child.txt",
+                ".",
+                "..",
+                "/",
+                "/..",
+                "",
+            )
+        val same =
+            JSONArray(
+                python(
+                    "import json, os",
+                    "from pathlib import Path",
+                    "os.chdir(r'''${project.canonicalPath}''')",
+                    "asked = json.loads(r'''${JSONArray(asked)}''')",
+                    "print(json.dumps([str(m._canonical(given)) == str(Path(given).resolve()) for given in asked]))",
+                ),
+            )
+        assertEquals(asked.size, same.length())
+        for (index in 0 until same.length()) {
+            assertTrue(asked[index], same.getBoolean(index))
+        }
+    }
+
+    @Test
+    fun `a folder is asked about once, so each further file in it costs one question, not one per component`() {
+        assumeTrue("a posix file system", File.separatorChar == '/')
+        repeat(3) { write("gen/File$it.ts", "export const v = $it") }
+        val asked =
+            JSONArray(
+                python(
+                    "import json, os",
+                    "from pathlib import Path",
+                    "real = os.path.islink",
+                    "count = [0]",
+                    "",
+                    "def counting(path):",
+                    "    count[0] += 1",
+                    "    return real(path)",
+                    "",
+                    "os.path.islink = counting",
+                    "m._RESOLVED.clear()",
+                    "m._canonical(Path(r'''${project.canonicalPath}/gen/File0.ts'''))",
+                    "before = count[0]",
+                    "for it in (1, 2):",
+                    "    m._canonical(Path(r'''${project.canonicalPath}/gen''' + '/File%d.ts' % it))",
+                    "os.path.islink = real",
+                    "print(json.dumps([before > 0, count[0] - before]))",
+                ),
+            )
+        // The way to the folder is asked for with the first file; each of the two after it adds one question at most.
+        assertTrue(asked.toString(), asked.getBoolean(0))
+        assertTrue(asked.toString(), asked.getInt(1) <= 2)
+    }
+}

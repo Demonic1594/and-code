@@ -107,6 +107,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from stat import S_ISREG
 
 SERVER_NAME = "and-code-files"
 SERVER_VERSION = "1.6.0"
@@ -237,6 +238,41 @@ def _resolve(path):
     return target
 
 
+# Where the folders this call has already resolved lead, keyed by an absolute path's components. Under PRoot
+# every component of a path costs a system call, and one call resolves thousands of files: then the first
+# file of a folder pays for the way there and the others ask about their own name alone.
+_RESOLVED: dict = {}
+MAX_RESOLVED = 8192
+
+
+def _canonical(path):
+    """The real path, as Path.resolve() gives it. A symlink on the way is left to Path.resolve(), as before:
+    there are few of those, and following them is what it is for."""
+    given = os.fspath(path)
+    if os.name != "posix":
+        return Path(given).resolve()
+    if not os.path.isabs(given):
+        given = os.path.join(os.getcwd(), given)
+    parts = [part for part in given.split("/") if part and part != "."]
+    stack, start = [], 0
+    for i in range(len(parts) - 1, 0, -1):
+        known = _RESOLVED.get(("/", *parts[:i]))
+        if known is not None:
+            stack, start = list(known), i
+            break
+    for i in range(start, len(parts)):
+        if parts[i] == "..":
+            if stack:
+                stack.pop()
+            continue
+        if os.path.islink("/" + "/".join(stack + [parts[i]])):
+            return Path(given).resolve()
+        stack.append(parts[i])
+        if len(_RESOLVED) < MAX_RESOLVED:
+            _RESOLVED[("/", *parts[: i + 1])] = tuple(stack)
+    return Path("/" + "/".join(stack))
+
+
 def _resolve_in(path, root):
     """
     The real paths [path] may name, most likely first: against the project [root], then against the
@@ -270,8 +306,8 @@ def _rel(path, base):
 
 def _show(path):
     """A path as the agent should pass it back: relative to the current directory when inside it."""
-    resolved = Path(path).resolve()
-    cwd = Path.cwd().resolve()
+    resolved = _canonical(path)
+    cwd = _canonical(Path.cwd())
     if resolved == cwd or cwd in resolved.parents:
         return os.path.relpath(resolved, cwd)
     return str(resolved)
@@ -394,6 +430,27 @@ def _git_root(path):
     return Path(result[1].strip())
 
 
+def _regular_files(root):
+    """The files under [root], a link to a folder left alone, as list_files' own walk lists them: from os.scandir,
+    whose entry knows a plain file's kind without another question, where Path.is_file asks for each."""
+    found = []
+    pending = [root]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(Path(entry.path))
+                    elif entry.is_file():
+                        found.append(Path(entry.path))
+        except OSError:
+            # A folder that cannot be read, or that went away meanwhile, is left out, as os.walk left it.
+            continue
+    return found
+
+
 def list_files(root):
     """Every file under [root], honouring .gitignore inside a git work tree, sorted."""
     root = Path(root)
@@ -404,11 +461,7 @@ def list_files(root):
         if result is not None and result[0] == 0:
             files = [root / name for name in result[1].split("\0") if name]
             return sorted(path for path in files if path.is_file())
-    found = []
-    for current, dirs, names in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
-        found.extend(Path(current, name) for name in names if not name.startswith("."))
-    return sorted(found)
+    return sorted(_regular_files(root))
 
 
 def _matches(path, base, globs):
@@ -459,7 +512,7 @@ def _ctags_symbols(files):
             "scope": tag.get("scope", ""),
             "signature": tag.get("signature", ""),
         }
-        symbols.setdefault(str(Path(tag.get("path", "")).resolve()), []).append(entry)
+        symbols.setdefault(str(_canonical(tag.get("path", ""))), []).append(entry)
     return symbols
 
 
@@ -613,25 +666,30 @@ _SYMBOL_WORDS = {
 _SYMBOL_GATES = {language: re.compile(r"\b(?:" + "|".join(words) + r")\b").search for language, words in _SYMBOL_WORDS.items()}
 
 
+def _may_define_line(line, language, name):
+    """Whether [line] can hold a definition of [name]: the name as a whole word, after one of the words above."""
+    gate = _SYMBOL_GATES.get(language)
+    if gate is None or not name:
+        return True
+    # str.find, not a regular expression: one with a look-behind first scans the text slowly.
+    at = line.find(name)
+    while at >= 0:
+        end = at + len(name)
+        before = line[at - 1] if at else " "
+        after = line[end] if end < len(line) else " "
+        whole = not (before.isalnum() or before in "_$") and not (after.isalnum() or after in "_$")
+        if whole and gate(line, 0, at):
+            return True
+        at = line.find(name, end)
+    return False
+
+
 def _may_define(text, language, name):
     """
     False when no line of [text] can hold a definition of [name]: one needs the name after one of the
     words above on its line. True for a language with no such words.
     """
-    gate = _SYMBOL_GATES.get(language)
-    if gate is None or not name:
-        return True
-    # str.find, not a regular expression: one with a look-behind first scans the text slowly.
-    at = text.find(name)
-    while at >= 0:
-        end = at + len(name)
-        before = text[at - 1] if at else " "
-        after = text[end] if end < len(text) else " "
-        whole = not (before.isalnum() or before in "_$") and not (after.isalnum() or after in "_$")
-        if whole and gate(text, text.rfind("\n", 0, at) + 1, at):
-            return True
-        at = text.find(name, end)
-    return False
+    return any(_may_define_line(line, language, name) for line in text.split("\n"))
 
 
 def _regex_symbols(text, language):
@@ -680,7 +738,7 @@ def symbols_for(files):
             continue
         symbols = _python_symbols(text) if language == "python" else _regex_symbols(text, language)
         if symbols:
-            result[str(path.resolve())] = symbols
+            result[str(_canonical(path))] = symbols
     for key, symbols in (_ctags_symbols(for_ctags) or {}).items():
         result[key] = _relative_scopes(symbols)
     return {key: sorted(symbols, key=lambda s: s["line"]) for key, symbols in result.items()}
@@ -801,6 +859,136 @@ def _parse_at(value, project=None):
     return path, int(match.group(2)), (int(match.group(3)) - 1 if match.group(3) else None)
 
 
+_JS_FROM = re.compile(r"\bfrom\s*[\x22\x27]([^\x22\x27]+)[\x22\x27]")
+_JS_NAMED = re.compile(r"\{([^}]*)\}")
+_JS_DEFAULT = re.compile(r"^(?P<default>[\w$]+)\s*(?:,|$)")
+_JS_REQUIRE = re.compile(r"\{(?P<named>[^}]*)\}\s*=\s*require\(\s*[\x22\x27](?P<module>[^\x22\x27]+)[\x22\x27]")
+_DEFAULT_EXPORT = re.compile(r"^\s*export\s+default\s+(?:abstract\s+)?(?:class|function|const|let|var)\s+(?P<name>[\w$]+)")
+_PY_FROM = re.compile(r"^\s*from\s+(?P<module>[\w.]+)\s+import\s+(?P<names>[^#\n;(]+)")
+_JS_MODULE_SUFFIXES = (".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs", ".json")
+_JS_INDEX_NAMES = ("index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs", "index.cjs")
+_QUOTED_NAME = "\"'"
+
+
+def _js_import(text, name):
+    """(the name the module exports it under, the module) for [name] bound by the import statement [text], or
+    (None, None): a namespace import (`* as x`) binds the module, and anything else does not bind [name]."""
+    module = _JS_FROM.search(text)
+    if module is None:
+        required = _JS_REQUIRE.search(text)
+        if required is None:
+            return None, None
+        for item in required.group("named").split(","):
+            original, _, local = [part.strip() for part in item.partition(":")]
+            if local == name:
+                return original.strip(_QUOTED_NAME), required.group("module")
+        return None, None
+    rest = re.sub(r"^\s*(?:import|export)\s+(?:type\s+)?", "", text[: module.start()])
+    named = _JS_NAMED.search(rest)
+    if named is not None:
+        for item in named.group(1).split(","):
+            parts = [part.strip() for part in re.split(r"\s+as\s+", item.strip())]
+            if parts[-1] == name:
+                return parts[0].strip(_QUOTED_NAME), module.group(1)
+    bare = _JS_NAMED.sub("", rest).strip().rstrip(",").strip()
+    default = _JS_DEFAULT.match(bare)
+    if default is not None and default.group("default") == name:
+        return "default", module.group(1)
+    return None, None
+
+
+def _py_import(line, name):
+    """(the name the module exports it under, the module) for [name] bound by the `from ... import` on [line]."""
+    match = _PY_FROM.match(line)
+    if match is None:
+        return None, None
+    for item in match.group("names").split(","):
+        parts = [part.strip() for part in re.split(r"\s+as\s+", item.strip())]
+        if parts[-1] == name:
+            return parts[0], match.group("module")
+    return None, None
+
+
+def _relative_module(target, module, language, project):
+    """The file a relative import's [module] names from [target], or None for a package's module or one not here."""
+    target = Path(target)
+    if language in ("javascript", "typescript"):
+        if not module.startswith("."):
+            return None
+        base = target.parent / module
+        # The name is kept whole: a specifier with a dot in it (./util.helpers) is not util with a suffix to swap.
+        stems = [base] + [base.with_name(base.name + suffix) for suffix in _JS_MODULE_SUFFIXES]
+        # TypeScript imports the .js a build would emit from its .ts source (moduleResolution node16).
+        if base.suffix in (".js", ".jsx", ".mjs", ".cjs"):
+            stems += [base.with_suffix(suffix) for suffix in (".ts", ".tsx", ".mts", ".cts", ".d.ts")]
+        stems += [base / index for index in _JS_INDEX_NAMES]
+    elif language == "python":
+        if not re.fullmatch(r"[\w.]+", module):
+            return None
+        dots = len(module) - len(module.lstrip("."))
+        folder, parts = target.parent, module.lstrip(".").split(".")
+        for _ in range(max(0, dots - 1)):
+            folder = folder.parent
+        stems = []
+        if not dots:
+            folder, parts = Path(project), module.split(".")
+        for base in (folder, folder / "src"):
+            stems += [base.joinpath(*parts).with_suffix(".py"), base.joinpath(*parts) / "__init__.py"]
+    else:
+        return None
+    return next((stem for stem in stems if stem.is_file()), None)
+
+
+def _imported_definition(target, number, name, project):
+    """
+    Where [name] is declared when line [number] of [target] only imports it, as (path, line): the relative module
+    the import names, read for the definition it exports. A language server stops at the import, where the name
+    is bound rather than declared. None for any other line, a package's module, or a module that is not there.
+    """
+    lines = (_read_text(Path(target)) or "").split("\n")
+    if not 0 < number <= len(lines):
+        return None
+    language = SOURCE_EXTENSIONS.get(Path(target).suffix.lower())
+    if language in ("javascript", "typescript"):
+        start = number - 1
+        while start > 0 and number - start < 40 and not re.match(r"\s*(?:import|export)\b", lines[start]):
+            start -= 1
+        text = lines[start] + "\n"
+        # A statement names its module where it starts, or after a list of names left open (`import {`). One that
+        # closes without naming one (`export { Foo };`, a side-effect import) is no import of [name], and must
+        # not take the next line that happens to hold `from '...'` for its own.
+        while _JS_FROM.search(text) is None and (text.count("{") > text.count("}") or text.rstrip().endswith(",")):
+            if start + 1 >= len(lines) or start + 1 > number + 40:
+                break
+            start += 1
+            text += lines[start] + "\n"
+        imported, module = _js_import(text, name)
+    elif language == "python":
+        imported, module = _py_import(lines[number - 1], name)
+    else:
+        return None
+    if imported is None:
+        return None
+    source = _relative_module(target, module, language, project)
+    if source is None:
+        return None
+    symbols = symbols_for([source]).get(str(_canonical(source)))
+    if not symbols:
+        return None
+    if imported == "default":
+        for line in (_read_text(source) or "").split("\n"):
+            exported = _DEFAULT_EXPORT.match(line)
+            if exported is not None:
+                imported = exported.group("name")
+                break
+        else:
+            return None
+    # A module's own import of the name is no declaration: what it exports is defined at its top level.
+    top = [symbol for symbol in symbols if symbol["name"] == imported and not symbol["scope"]]
+    found = top or [symbol for symbol in symbols if symbol["name"] == imported]
+    return (source, found[0]["line"]) if found else None
+
+
 def _definition_at(name, at, project):
     """The reply for files_find_symbol with at, or (None, a note) when no language server can answer."""
     path, line, column = _parse_at(at, project if project.is_dir() else None)
@@ -820,7 +1008,12 @@ def _definition_at(name, at, project):
     cache = {}
     out = [f"{name!r} at {_show(path)}:{line} is defined at ({server}):"]
     for target, number, _ in found:
-        out.append(f"{_show(target)}:{number}: {_shorten(_line_of(Path(target), number, cache))}")
+        declared = _imported_definition(Path(target), number, name, project)
+        if declared is not None:
+            out.append(f"{_show(declared[0])}:{declared[1]}: {_shorten(_line_of(declared[0], declared[1], cache))}")
+            out.append(f"  (through the import on line {number} of {_show(target)})")
+        else:
+            out.append(f"{_show(target)}:{number}: {_shorten(_line_of(Path(target), number, cache))}")
     return "\n".join(out), None
 
 
@@ -863,11 +1056,7 @@ def tool_find_symbol(args):
     member, qualifier = parts[-1], parts[:-1]
     folder = root if root.is_dir() else root.parent
     # Only parse files that mention the name at all: on a large project this is most of the speed-up.
-    candidates = files_mentioning(root, [member], exact)[member]
-    if exact:
-        # Most files that mention a common name only use it; a file is parsed only if one of its lines
-        # could define it (seconds saved on a large project, where thousands of files mention the name).
-        candidates = [path for path in candidates if _may_define_file(path, member)]
+    candidates = _defining_candidates(root, member) if exact else files_mentioning(root, [member], False)[member]
     cache = {}
     hits = []
     for key, symbols in symbols_for(candidates).items():
@@ -906,6 +1095,8 @@ def _in_git_tree(root):
 
 _TRACKED_IGNORED = {}  # root -> (git index stamp, [tracked files .gitignore would hide])
 MAX_TRACKED_IGNORED = 2000
+MAX_NAMED_FILES = 12000  # files a second search is given by name, past which it searches the tree
+MAX_NAMED_BYTES = 512 * 1024  # and the bytes of their names, kept well under what one command line can hold
 
 
 def _index_stamp(dot):
@@ -944,19 +1135,25 @@ def _tracked_ignored(root, dot):
     return names
 
 
-def _rg_candidates(root, needles, case_sensitive):
-    """The files under [root] ripgrep finds holding any of [needles], or None when it can't say. Under
-    PRoot one ripgrep, which reads files on several threads, took 250 ms on this app's repository where
-    listing the files and reading each in Python took 590 ms."""
+def _rg_files_cmd(root, needles, case_sensitive, flags, fixed=True, files=None):
+    """The ripgrep command looking for the fixed strings [needles] (or patterns, without [fixed]) in the files under
+    [root] that list_files lists, or only in [files] when they are given; None when ripgrep is missing or that
+    set cannot be named."""
     rg = _rg()
     if rg is None or not root.is_dir():
         return None
     # ripgrep's own .ignore and .rgignore files are not git's, and list_files does not read them.
-    cmd = [rg, "--files-with-matches", "--fixed-strings", "--null", "--no-messages", "--no-ignore-dot"]
+    cmd = [rg, *flags, *(["--fixed-strings"] if fixed else []), "--no-messages", "--no-ignore-dot"]
     cmd += ["--max-filesize", str(MAX_PARSE_BYTES)]
     named = []
     dot = _git_dot(root)
-    if dot is not None:
+    # Files given by name, unless there are too many for one command line: then the tree is searched after all.
+    given = [os.path.relpath(path, root) for path in files] if files is not None and len(files) <= MAX_NAMED_FILES else None
+    if given is not None and sum(len(name.encode("utf-8", "surrogateescape")) + 1 for name in given) > MAX_NAMED_BYTES:
+        given = None  # long paths: the command line would not hold them (E2BIG), so the tree is searched
+    if given is not None:
+        named = given
+    elif dot is not None:
         # As list_files: tracked and untracked files git does not ignore, hidden ones included, and tracked
         # files a .gitignore matches, which ripgrep searches when it is given their names.
         cmd += ["--hidden", "--glob", "!.git"]
@@ -970,23 +1167,77 @@ def _rg_candidates(root, needles, case_sensitive):
         cmd.append("--ignore-case")
     for needle in needles:
         cmd += ["-e", needle]
-    result = _run(cmd + ["--", ".", *named], cwd=str(root))
+    return cmd + ["--", *(["."] if given is None else []), *named]
+
+
+def _rg_candidates(root, needles, case_sensitive):
+    """The files under [root] ripgrep finds holding any of [needles], or None when it can't say. Under
+    PRoot one ripgrep, which reads files on several threads, took 250 ms on this app's repository where
+    listing the files and reading each in Python took 590 ms."""
+    cmd = _rg_files_cmd(root, needles, case_sensitive, ["--files-with-matches", "--null"])
+    if cmd is None:
+        return None
+    result = _run(cmd, cwd=str(root))
     if result is None or result[0] not in (0, 1):
         return None
     return sorted({root / name for name in result[1].split("\0") if name})
 
 
+def _rg_defining_files(root, name, files):
+    """Of [files], those with a line that can hold a definition of [name], as _may_define_line sees one, from
+    ripgrep alone and with no line of text coming back; None without ripgrep.
+
+    What ripgrep finds is a superset of what the gate keeps (its word edge is not quite the gate's), so the
+    files are parsed as before, which decides. Asked for the lines instead, it handed back a whole minified
+    line for every match on it.
+    """
+    rg = _rg()
+    if rg is None or not root.is_dir() or not name or not files:
+        return None
+    words = sorted({word for language in _SYMBOL_GATES for word in _SYMBOL_WORDS[language]})
+    # The name's own edges count $ as part of a name, as the gate does: \b would miss $foo and foo$.
+    pattern = r"\b(?:" + "|".join(words) + r")\b[^\n]*[^\w$\n]" + re.escape(name) + r"(?:[^\w$]|$)"
+    cmd = _rg_files_cmd(root, [pattern], True, ["--files-with-matches", "--null"], fixed=False, files=files)
+    if cmd is None:
+        return None
+    result = _run(cmd, cwd=str(root))
+    if result is None or result[0] not in (0, 1):
+        return None
+    return {root / entry for entry in result[1].split("\0") if entry}
+
+
+def _defining_candidates(root, name):
+    """Source files under [root] that may define [name]: those mentioning it, less those none of whose lines
+    can hold a definition (see _may_define). With ripgrep a second search names the files that have such a
+    line, where a popular name used to cost two more reads of every file that mentions it; without it each
+    file is read."""
+    mentioning = _rg_candidates(root, [name], True)
+    gated = [path for path in mentioning or [] if SOURCE_EXTENSIONS.get(path.suffix.lower()) in _SYMBOL_GATES]
+    defining = _rg_defining_files(root, name, gated) if mentioning is not None else None
+    if mentioning is None or (gated and defining is None):
+        return [path for path in files_mentioning(root, [name], True)[name] if _may_define_file(path, name)]
+    kept = []
+    for path in mentioning:
+        language = SOURCE_EXTENSIONS.get(path.suffix.lower())
+        if language is not None and (language not in _SYMBOL_GATES or path in (defining or ())):
+            kept.append(path)
+    return kept
+
+
 def files_mentioning(root, needles, case_sensitive=True):
     """{needle: [source files under [root] that hold it]}, each file read once whatever the number of
-    needles. Ripgrep narrows the files first when it is there; the check itself stays the plain one below."""
+    needles. Ripgrep narrows the files first when it is there; the check itself stays the plain one below,
+    which one needle does not need: ripgrep has already made it."""
     root = Path(root)
     needles = [needle for needle in dict.fromkeys(needles) if needle]
     found = {needle: [] for needle in needles}
     if not needles:
         return found
-    candidates = _rg_candidates(root, needles, case_sensitive)
-    if candidates is None:
-        candidates = list_files(root)
+    searched = _rg_candidates(root, needles, case_sensitive)
+    candidates = searched if searched is not None else list_files(root)
+    if len(needles) == 1 and searched is not None:
+        found[needles[0]] = [path for path in candidates if path.suffix.lower() in SOURCE_EXTENSIONS]
+        return found
     keys = [(needle, needle.encode() if case_sensitive else needle.lower().encode()) for needle in needles]
     for path in candidates:
         if path.suffix.lower() not in SOURCE_EXTENSIONS:
@@ -1445,7 +1696,7 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
             line = int(line)
         except (TypeError, ValueError):
             raise ToolError(f"line must be a number, not {line!r}") from None
-    paths = {Path(base, m[0]).resolve() for m in matches}
+    paths = {_canonical(Path(base, m[0])) for m in matches}
     if wanted:
         paths.update(Path(p) for p in wanted)
     definitions = []
@@ -1546,7 +1797,7 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
     # The definition asked about is not "another line that mentions the name", whichever way a server counts
     # it; the symbol index and the text search may spell one path differently, so both are normalised.
     definitions = {definition for _, _, definition in sections if definition}
-    others = {(os.path.normpath(str(Path(base, m[0]).resolve())), m[1]) for m in matches} - found - definitions
+    others = {(os.path.normpath(str(_canonical(Path(base, m[0])))), m[1]) for m in matches} - found - definitions
     if others:
         out.append(
             f"{len(others)} other line(s) mention {name!r} as text (comments, strings, other symbols of that name); pass text: true to list them."
@@ -1605,7 +1856,7 @@ def tool_find_references(args):
         if shown >= max_results:
             break
         out.append(_show(Path(base, path)))
-        here = labels.get(str(Path(base, path).resolve()), {})
+        here = labels.get(str(_canonical(Path(base, path))), {})
         for number, text in grouped[path]:
             if shown >= max_results:
                 break
@@ -1757,29 +2008,49 @@ def tool_find(args):
         "max_size": max_size if kind == "file" else None,
     }
     candidates = _find_candidates(root, kind, max_depth, args.get("hidden") is True, narrow)
-    hits = []
+    matched = []
     for path in candidates:
         rel = _rel(path, root)
         if names and not any(fnmatch.fnmatch(path.name, n) or fnmatch.fnmatch(rel, n) for n in names):
             continue
         if extensions and path.suffix.lstrip(".").lower() not in extensions:
             continue
-        try:
-            info = path.stat()
-        except OSError:
-            continue
-        if age is not None and now - info.st_mtime > age:
-            continue
-        is_file = path.is_file()
-        if is_file and min_size is not None and info.st_size < min_size:
-            continue
-        if is_file and max_size is not None and info.st_size > max_size:
-            continue
-        hits.append((_show(path), info, is_file))
+        matched.append(path)
+    # Only what is printed needs its size and time, and without changed_within or a size nothing sorts by them:
+    # on a large project under PRoot a stat of every file was most of the call (two each, stat and is_file).
+    # What kind is file lists files already, so the rest are not asked for.
+    if kind == "file" and age is None and min_size is None and max_size is None:
+        hits = []
+        for path in matched:
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            if S_ISREG(info.st_mode):
+                hits.append((_show(path), info, True))
+                if len(hits) >= max_results:
+                    break
+        total = len(matched)
+    else:
+        hits = []
+        for path in matched:
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            if age is not None and now - info.st_mtime > age:
+                continue
+            is_file = S_ISREG(info.st_mode)
+            if is_file and min_size is not None and info.st_size < min_size:
+                continue
+            if is_file and max_size is not None and info.st_size > max_size:
+                continue
+            hits.append((_show(path), info, is_file))
+        total = len(hits)
     if not hits:
         return f"No matching {'entries' if kind == 'any' else kind + 's'} under {root}."
     hits.sort(key=lambda hit: -hit[1].st_mtime if age is not None else 0)
-    out = [f"{len(hits)} match(es) under {root}" + (f", first {max_results} shown" if len(hits) > max_results else "")]
+    out = [f"{total} match(es) under {root}" + (f", first {max_results} shown" if total > max_results else "")]
     for rel, info, is_file in hits[:max_results]:
         stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(info.st_mtime))
         out.append(f"{rel}  {_human_size(info.st_size)}  {stamp}" if is_file else f"{rel}/  {stamp}")
@@ -1891,7 +2162,10 @@ def _find_candidates(root, kind, max_depth, hidden, narrow=None):
         if kind in ("directory", "any"):
             found.extend(Path(current, d) for d in dirs)
         if kind in ("file", "any") and (max_depth is None or depth + 1 <= max_depth):
-            found.extend(Path(current, n) for n in names if hidden or not n.startswith("."))
+            # For files, only files: a link to a folder or a pipe is no file, as list_files and fd leave them out.
+            found.extend(
+                Path(current, n) for n in names if (hidden or not n.startswith(".")) and (kind != "file" or Path(current, n).is_file())
+            )
     return sorted(found)
 
 
@@ -1906,11 +2180,77 @@ def _check_python(path, text):
     return None
 
 
+# JSON with comments and trailing commas by specification: TypeScript's and VS Code's configuration files and
+# the few other well-known ones. A strict parser called 22 of VS Code's own files broken on a clean checkout.
+JSONC_NAMES = re.compile(r"^(?:tsconfig|jsconfig)[^/]*\.json$")
+JSONC_SUFFIXES = (".code-workspace",)
+JSONC_FILES = {
+    "devcontainer.json",
+    "language-configuration.json",
+    "biome.json",
+    "turbo.json",
+    "tslint.json",
+    "angular.json",
+    "typedoc.json",
+    "deno.json",
+}
+JSONC_FOLDERS = {".vscode"}
+
+
+def _is_jsonc(path):
+    """Whether [path] is one of the files read as JSON with comments and trailing commas."""
+    path = Path(path)
+    name = path.name.lower()
+    return (
+        bool(JSONC_NAMES.match(name))
+        or name.endswith(JSONC_SUFFIXES)
+        or name in JSONC_FILES
+        or path.parent.name.lower() in JSONC_FOLDERS
+    )
+
+
+def _without_json_comments(text):
+    """[text] with each comment replaced by blanks, its newlines kept, so everything stays on its line."""
+    out = []
+    i, size = 0, len(text)
+    while i < size:
+        ch = text[i]
+        if ch == '"':
+            end = i + 1
+            while end < size and text[end] != '"':
+                end += 2 if text[end] == "\\" else 1
+            out.append(text[i : end + 1])
+            i = end + 1
+        elif text.startswith("//", i):
+            end = text.find("\n", i)
+            i = size if end < 0 else end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = size if end < 0 else end + 2
+            out.extend("\n" if c == "\n" else " " for c in text[i:end])
+            i = end
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+_TRAILING_COMMA = re.compile(r",(?=[ \t\r\n]*[}\]])")
+
+
 def _check_json(path, text):
     try:
         json.loads(text)
     except json.JSONDecodeError as exc:
-        return f"line {exc.lineno}: {exc.msg}"
+        if not _is_jsonc(path):
+            return f"line {exc.lineno}: {exc.msg}"
+        try:
+            # The comments went to blanks in place, so an error left names the line it is on.
+            json.loads(_TRAILING_COMMA.sub("", _without_json_comments(text)))
+        except json.JSONDecodeError as relaxed:
+            return f"line {relaxed.lineno}: {relaxed.msg}"
+        except RecursionError:
+            return f"line {exc.lineno}: {exc.msg}"
     return None
 
 
@@ -2014,7 +2354,8 @@ def _checker_for(path):
     suffix = path.suffix.lower()
     if suffix == ".py":
         return "python", _check_python
-    if suffix == ".json":
+    # A .code-workspace file is JSON with comments too, and was not checked at all.
+    if suffix in (".json", ".code-workspace"):
         return "json", _check_json
     if suffix == ".toml":
         return "toml", _check_toml
@@ -2306,11 +2647,77 @@ def _file_arg(path, cwd):
     return "./" + rel if rel.startswith("-") else rel
 
 
-def _lint(files, base, wanted, deadline, trusted=False):
+# A linter that checks the whole project (tsc) is skipped, unless its name is passed in linters, when the project
+# has more files for it than this: one changed file does not make the check smaller, and on a phone tsc on a
+# large project took tens of seconds and more than 2 GB, which is what it crashed on.
+PROJECT_LINTER_FILES_ENV = "ANDCODE_FILES_PROJECT_LINTER_MAX_FILES"
+DEFAULT_PROJECT_LINTER_FILES = 3000
+# Where less than this is free, a Node-based linter gets half of it as its heap limit instead of Node's default.
+LINT_MEMORY_CAP_BELOW_MB = 6144
+
+
+def _project_linter_files():
+    try:
+        return max(1, int(os.environ.get(PROJECT_LINTER_FILES_ENV) or DEFAULT_PROJECT_LINTER_FILES))
+    except ValueError:
+        return DEFAULT_PROJECT_LINTER_FILES
+
+
+def _source_file_count(folder, suffixes, stop):
+    """Files with one of [suffixes] under [folder], counted as far as [stop] and no further: from git's index
+    inside a work tree, which names the tracked files without walking the folders."""
+    suffixes = tuple(suffixes)
+    try:
+        result = _run(["git", "-C", str(folder), "ls-files", "-z", "--cached", "--", "."], timeout=30) if _git_root(folder) is not None else None
+    except ToolError:
+        # Not counted, so not held back: the linter runs as it did before there was a limit.
+        return 0
+    count = 0
+    if result is not None and result[0] == 0:
+        for name in result[1].split("\0"):
+            if name.endswith(suffixes):
+                count += 1
+                if count >= stop:
+                    break
+    else:
+        # As list_files' own walk: hidden folders (.nuxt, .svelte-kit) hold generated .d.ts by the thousand.
+        for current, dirs, names in os.walk(folder):
+            dirs[:] = [name for name in dirs if name not in SKIP_DIRS and not name.startswith(".")]
+            for name in names:
+                if name.endswith(suffixes):
+                    count += 1
+                    if count >= stop:
+                        return count
+    return count
+
+
+def _available_mb():
+    """The memory the device can give, from /proc/meminfo, or None where that cannot be read."""
+    try:
+        with open("/proc/meminfo", encoding="ascii") as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _linter_env(linter):
+    env = dict(LINT_ENV)
+    if linter.get("project") and "NODE_OPTIONS" not in os.environ:
+        free = _available_mb()
+        if free is not None and free < LINT_MEMORY_CAP_BELOW_MB:
+            env["NODE_OPTIONS"] = f"--max-old-space-size={max(512, min(4096, free // 2))}"
+    return env
+
+
+def _lint(files, base, wanted, deadline, trusted=False, named=frozenset()):
     """Runs each installed linter once per project on [files]; returns (problems, notes, ran).
 
     Without [trusted] (files_check, read-only) it runs only programs on PATH and skips the linters that load
-    the project's own code; files_lint passes [trusted].
+    the project's own code; files_lint passes [trusted]. The linters named in [named] were asked for by name,
+    so one that checks the whole project runs however large the project is.
     """
     problems, notes, ran, missing = [], [], {}, {}
     untrusted_skipped = []
@@ -2318,7 +2725,7 @@ def _lint(files, base, wanted, deadline, trusted=False):
     # The project may have changed since the last call; the caches only serve this one.
     _config_dir_from.cache_clear()
     _local_tool.cache_clear()
-    file_set = {path.resolve() for path in files}
+    file_set = {_canonical(path) for path in files}
     present = set()
     for linter in LINTERS:
         if linter["name"] not in wanted:
@@ -2352,6 +2759,16 @@ def _lint(files, base, wanted, deadline, trusted=False):
         missing.pop(linter["kind"], None)
         for (exe, cwd), paths in sorted(groups.items(), key=lambda item: str(item[0][1])):
             batches = [paths] if linter.get("project") else [paths[i:i + LINT_BATCH] for i in range(0, len(paths), LINT_BATCH)]
+            if linter.get("project") and linter["name"] not in named:
+                limit = _project_linter_files()
+                if _source_file_count(cwd, linter["suffixes"], limit + 1) > limit:
+                    shown = _show(cwd)
+                    notes.append(
+                        f"{linter['name']} skipped: it checks the whole project in {'this folder' if shown == '.' else shown}, "
+                        f"which has more than {limit} {linter['kind']} file(s), whatever is changed here. "
+                        f"Pass linters: ['{linter['name']}'] to run it"
+                    )
+                    continue
             for batch in batches:
                 remaining = deadline - time.monotonic()
                 if remaining < LINT_MIN_SLICE_S:
@@ -2362,7 +2779,7 @@ def _lint(files, base, wanted, deadline, trusted=False):
                     linter["command"](exe, rel, cwd, trusted) if linter["name"] == "flake8" else linter["command"](exe, rel, cwd)
                 )
                 try:
-                    result = _run(command, cwd=cwd, timeout=int(min(LINT_TIMEOUT_S, remaining)), env=LINT_ENV)
+                    result = _run(command, cwd=cwd, timeout=int(min(LINT_TIMEOUT_S, remaining)), env=_linter_env(linter))
                     if result is None:
                         continue
                     found = linter["parse"](*result, cwd)
@@ -2449,7 +2866,7 @@ def tool_check(args, trusted=False):
             break
         if not found:
             # A file that does not parse would only repeat its syntax error in every linter.
-            lintable.append(path.resolve())
+            lintable.append(_canonical(path))
         for problem in found:
             problems.append(f"{_show(path)}: {problem}")
     summary = ", ".join(f"{count} {language}" for language, count in sorted(checked.items())) or "no files with a syntax checker"
@@ -2463,7 +2880,9 @@ def tool_check(args, trusted=False):
     notes = []
     if wanted and lintable:
         base = _git_root(root) or (root if root.is_dir() else root.parent)
-        found, notes, ran = _lint(lintable, base.resolve(), wanted, started + LINT_BUDGET_S, trusted)
+        found, notes, ran = _lint(
+            lintable, base.resolve(), wanted, started + LINT_BUDGET_S, trusted, named=set(_globs(args.get("linters")))
+        )
         if ran:
             head += "; linted with " + ", ".join(f"{name} ({count})" for name, count in ran.items())
         found.sort(key=lambda item: (item[0], item[1], item[2]))
@@ -2661,7 +3080,11 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "name": {"type": "string", "description": "The symbol's name: render, or Report.render for a method of one class."},
-                "at": {"type": "string", "description": "Where name is used, as path:line or path:line:column: returns the definition it resolves to."},
+                "at": {
+                    "type": "string",
+                    "description": "Where name is used, as path:line or path:line:column: returns the definition it resolves to; one that "
+                    "is an import is followed to the declaration it brings in.",
+                },
                 "path": PATH_PROP,
                 "exact": {"type": "boolean", "description": "false matches any symbol containing name (case-insensitive). Default true."},
                 "kind": {"type": "string", "description": "Only this kind, e.g. class, function, method, interface."},
@@ -2758,8 +3181,9 @@ TOOLS = [
             "Check files for syntax errors (Python, JSON, TOML, XML, shell, JavaScript) and leftover merge-conflict "
             "markers without running a build, then run the linters and type checkers installed on PATH: ruff (or "
             "flake8), shellcheck, ktlint, and where the project configures them tsc and pyright. Runs nothing from the "
-            "project itself; files_lint also runs eslint, mypy and the project's own copies. Use after editing, with "
-            "changed: true for just the files changed in git."
+            "project itself; files_lint also runs eslint, mypy and the project's own copies. tsc checks the whole "
+            "project, so on one with more than 3000 TypeScript files it is skipped unless linters names it. Use after "
+            "editing, with changed: true for just the files changed in git."
         ),
         "inputSchema": CHECK_SCHEMA,
         "annotations": {"title": "Check files", **READ_ONLY},
@@ -2913,6 +3337,8 @@ def handle(msg):
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}
     if method == "tools/call":
+        # The project may have changed since the last call: the real paths found below serve this one alone.
+        _RESOLVED.clear()
         params = msg.get("params") or {}
         name = params.get("name")
         handler = HANDLERS.get(name) if isinstance(name, str) else None

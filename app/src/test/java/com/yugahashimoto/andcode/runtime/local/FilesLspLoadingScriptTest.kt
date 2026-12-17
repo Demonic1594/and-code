@@ -254,6 +254,77 @@ class FilesLspLoadingScriptTest {
         assertTrue(reply, reply.contains("is still loading the project"))
     }
 
+    @Test
+    fun `a fresh server's empty answer is waited for once, not on every call`() {
+        // A server that answers with the definition alone and never says it is loading, as
+        // typescript-language-server does on a project without a tsconfig: asking again changes nothing.
+        answers.writeText(renderAnswers().put("references", JSONArray("""[["pkg/a.py", 0, 4]]""")).toString())
+        val reply =
+            run(
+                "import time",
+                "started = time.monotonic()",
+                findRender(),
+                "first = time.monotonic() - started",
+                "started = time.monotonic()",
+                findRender(),
+                "print('first %d second %d' % (first, time.monotonic() - started))",
+            )
+        val parts = "\n$reply".split("\n====\n")
+        assertTrue(parts[1], parts[1].contains("found no references, but the name is used as text at"))
+        assertTrue(parts[2], parts[2].contains("found no references, but the name is used as text at"))
+        // The first call asks five times, the answer and four asks again; the second once.
+        assertEquals(6, log.readLines().count { it == "textDocument/references" })
+        assertTrue(reply, Regex("first 1[0-9] second [0-4]$").containsMatchIn(reply))
+    }
+
+    @Test
+    fun `an empty answer that took long to come is not asked for again and again`() {
+        answers.writeText(
+            renderAnswers().put("references", JSONArray("""[["pkg/a.py", 0, 4]]""")).put("answer_delay_s", 6).toString(),
+        )
+        val reply =
+            run(
+                "import time",
+                "started = time.monotonic()",
+                findRender(),
+                "print('took %d' % (time.monotonic() - started))",
+            )
+        assertTrue(reply, reply.contains("found no references, but the name is used as text at"))
+        // What an answer cost to come is part of the wait for a better one: one ask again, then name matches,
+        // where four asks again made the call 40 s long.
+        assertEquals(2, log.readLines().count { it == "textDocument/references" })
+        assertTrue(reply, Regex("took 1[0-9]$").containsMatchIn(reply))
+    }
+
+    @Test
+    fun `a server that exits on its own is not started again at once, and all the longer the next time`() {
+        answers.writeText(renderAnswers().put("exit_after", "textDocument/didOpen").toString())
+        val reply =
+            run(
+                findRender(),
+                findRender(),
+                // The pause is over, as it would be a minute later.
+                "m.LSP._DEAD = {key: (time.monotonic() - 61, times) for key, (_, times) in m.LSP._DEAD.items()}",
+                findRender(),
+                findRender(),
+            )
+        val parts = "\n$reply".split("\n====\n")
+        for (call in listOf(1, 3)) {
+            assertTrue(parts[call], parts[call].contains("Language server not used: pyright-langserver "))
+            assertTrue(parts[call], parts[call].contains("These are text matches."))
+        }
+        assertTrue(
+            parts[2],
+            parts[2].contains("exited on its own 1 time(s) in a row, so it is not started again for 60 s"),
+        )
+        assertTrue(
+            parts[4],
+            parts[4].contains("exited on its own 2 time(s) in a row, so it is not started again for 120 s"),
+        )
+        // Started for the first call and, the pause over, for the third: not while it lasts.
+        assertEquals(2, log.readLines().count { it == "initialize" })
+    }
+
     private fun loadsFor(
         seconds: Double,
         hold: Boolean = false,

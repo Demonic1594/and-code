@@ -23,8 +23,9 @@ costly (Android stops background processes):
   (SQLite), never in the project. An edit is seen on the next call.
 - Every edge is labelled exact, likely or possible from evidence in the
   caller's file: same file or class, imports, package, a receiver whose type
-  is declared, and whether the name has a single definition. Same-named code
-  in another language, or in a package the caller cannot see, is dropped.
+  is declared (a local's, or a field's from its own declaration), and whether
+  the name has a single definition. Same-named code in another language, or in
+  a package the caller cannot see, is dropped.
 - Replies stay within a character budget.
 
 Without full type resolution, calls through interfaces, overloads and dynamic
@@ -45,7 +46,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 5
+MODEL_VERSION = 6
 LEVELS = {"possible": 1, "likely": 2, "exact": 3}
 LEVEL_NAMES = {value: key for key, value in LEVELS.items()}
 DEFAULT_GRAPH_CHARS = 8000
@@ -95,6 +96,8 @@ _QUALIFIED = re.compile(r"((?:[\w$]+\.)+)\s*$")
 _CHAIN = re.compile(r"[)\]>}]\s*(?:\?\.|!!\.|\.)\s*$")
 # `Report().render(` and `new Report(x).render(`: the receiver is a fresh instance of that class.
 _CTOR_CHAIN = re.compile(r"(?<![\w$.])(?:new\s+)?([A-Z][\w$]*)\s*(?:<[^<>()]*>)?\s*\([^()]*\)\s*(?:\?\.|\.)\s*$")
+# `this._store.` and `self._store.`: a field of the class the call is in, which no local can hide.
+_OWN_FIELD = re.compile(r"\b(?:this|self)\s*(?:\.|->)\s*#?\s*$")
 _IMPORT_LINE = re.compile(
     r"^\s*(?:import\b|package\b|from\s+\S+\s+import\b|using\b|#\s*include\b|export\s+(?:\*|\{[^}]*\})\s+from\b|use\b)"
     r"|\brequire\s*\(\s*['\"]"
@@ -357,6 +360,156 @@ def _vars(masked, lang):
     return {k: v for k, v in found.items() if v}
 
 
+# What gives a field of a class its class, per language: (what is looked for, how the rest of its line to the left
+# is read, whether it is an assignment to the field through this or self). A pattern that starts with a literal
+# lets the regex engine skip the text that cannot match at C speed; with a leading \b or ^ it tries every position,
+# thirty to seventy times slower. A declaration in a class body (`private readonly _store = new
+# DisposableStore()`, `lateinit var adapter: RecyclerView`, `store: Store`) is found by what follows the field and
+# read back from the start of the line, which must hold nothing but its decorators, modifiers and name.
+_JS_FIELD = (
+    r"[ \t]*(?:@[\w$.]+(?:\([^()\n]*\))?[ \t]+)*"
+    r"(?:(?:public|private|protected|readonly|static|abstract|override|declare|accessor)[ \t]+)*"
+    r"(?:\*[ \t]*)?#?(?P<name>[A-Za-z_$][\w$]*)[!?]?"
+)
+_NEW = r"[ \t]*new[ \t]+(?:[\w$]+[ \t]*\.[ \t]*)?(?P<type>[A-Z][\w$]*)"
+_JVM_ASSIGNED = r"this[ \t]*\.[ \t]*(?P<name>[a-z_]\w*)[ \t]*=[ \t]*(?:new[ \t]+)?(?P<type>[A-Z]\w*)[ \t]*[(;]"
+_TYPED = r":[ \t]*[\"']?(?P<type>[A-Z]\w*)"
+_FIELD_FINDERS = {
+    "javascript": [
+        # Before `= new X(`: the line's field declaration, or the field through this (`this._store = new ...`).
+        (
+            re.compile("=" + _NEW),
+            re.compile(
+                r"(?:(?<![^\n])" + _JS_FIELD + r"[ \t]*(?::[ \t]*[^=]*)?"
+                r"|[ \t]*(?P<this>this[ \t]*\.[ \t]*)#?(?P<field>[\w$]+))[ \t]*$"
+            ),
+            False,
+        ),
+        (re.compile(_TYPED), re.compile(r"(?<![^\n])" + _JS_FIELD + r"[ \t]*$"), False),
+    ],
+    "kotlin": [
+        (re.compile(r"v(?:al|ar)[ \t]+(?P<name>[a-z_]\w*)[ \t]*:[ \t]*(?P<type>[A-Z]\w*)"), None, False),
+        (
+            re.compile(r"v(?:al|ar)[ \t]+(?P<name>[a-z_]\w*)[ \t]*=[ \t]*(?:new[ \t]+)?(?P<type>[A-Z]\w*)[ \t]*[(<{]"),
+            None,
+            False,
+        ),
+        (re.compile(_JVM_ASSIGNED), None, True),
+    ],
+    "java": [
+        (
+            re.compile(r"(?P<type>[A-Z][\w$]*)(?:<[^;()=]*?>)?(?:\[\])*[ \t]+(?P<name>[a-z_][\w$]*)[ \t]*[=;,)]"),
+            None,
+            False,
+        ),
+        (re.compile(r"this[ \t]*\.[ \t]*(?P<name>[a-z_][\w$]*)[ \t]*=" + _NEW), None, True),
+    ],
+    "python": [
+        (re.compile(_TYPED), re.compile(r"(?<![^\n])[ \t]*(?P<name>[a-z_]\w*)[ \t]*$"), False),
+        (
+            re.compile(r"self\.(?P<name>[a-z_]\w*)\s*(?::\s*[\"']?[A-Z]\w*[^=\n]*)?=\s*(?P<type>[A-Z]\w*)\("),
+            None,
+            True,
+        ),
+        (re.compile(r"self\.(?P<name>[a-z_]\w*)\s*:\s*[\"']?(?P<type>[A-Z]\w*)"), None, True),
+    ],
+}
+_FIELD_FINDERS["typescript"] = _FIELD_FINDERS["javascript"]
+_FIELD_FINDERS["scala"] = _FIELD_FINDERS["kotlin"]
+
+
+def _label(symbol):
+    return f"{symbol['sc']}.{symbol['n']}" if symbol["sc"] else symbol["n"]
+
+
+# How far left of a type or constructor a field's declaration may start on its line. Declarations are short;
+# a longer prefix is a minified line, where each match would search it all again.
+_FIELD_LEFT_MAX = 400
+
+
+def _fields(masked, lang, syms):
+    """
+    {class: {field: [the classes it is declared or constructed as]}} for a file. A field belongs to the class
+    whose body declares it; one assigned through this or self, to the innermost class around that method. A file
+    that never writes this. or self. cannot look one up, so nothing is read there.
+    """
+    finders = _FIELD_FINDERS.get(lang)
+    if not finders or ("self." if lang == "python" else "this.") not in masked:
+        return {}
+    classes = {_label(s) for s in syms if s["k"] in CLASS_KINDS}
+    if not classes:
+        return {}
+    where = None  # (the symbols by start line, their start lines, the last line each prefix reaches)
+    fields = {}
+
+    def owner(line):
+        """The innermost symbol holding [line], as _enclosing finds it, or None. [reach] ends the search as soon
+        as no symbol that starts above the line reaches it."""
+        nonlocal where
+        if where is None:
+            order = sorted(syms, key=lambda s: s["s"])
+            reach = []
+            for symbol in order:
+                reach.append(max(symbol["e"], reach[-1] if reach else 0))
+            where = order, [s["s"] for s in order], reach
+        order, starts, reach = where
+        i = bisect.bisect_right(starts, line) - 1
+        while i >= 0 and reach[i] >= line:
+            if order[i]["e"] >= line:
+                return order[i]
+            i -= 1
+        return None
+
+    for pattern, left, assigned in finders:
+        # A pattern that starts with a name (this, self, val) must not match the end of a longer one.
+        named = pattern.pattern[0].isalpha()
+        # The line of the last match read: matches come in file order, so each is counted from there.
+        upto, line = 0, 1
+        for match in pattern.finditer(masked):
+            at = match.start()
+            before = masked[at - 1] if at else " "
+            if named and (before.isalnum() or before in "_$"):
+                continue
+            through = assigned
+            if left is None:
+                name, kinds = match.group("name"), (match.group("type"),)
+            else:
+                # The field's name ends what is left of it on the line, so the character before a type does too.
+                if pattern.pattern[0] == ":" and not (before.isalnum() or before in "_$!?"):
+                    continue
+                start = masked.rfind("\n", 0, at) + 1
+                if at - start > _FIELD_LEFT_MAX:
+                    continue  # a minified line: searching all of it again for each match grows with its square
+                declared = left.search(masked[start:at])
+                if declared is None:
+                    continue
+                found = declared.groupdict()
+                name = found.get("name") or found.get("field")
+                if name in KEYWORDS:
+                    continue
+                through, kinds = bool(found.get("this")), (match.group("type"),)
+            line += masked.count("\n", upto, at)
+            upto = at
+            symbol = owner(line)
+            if symbol is None:
+                continue
+            if symbol["k"] in CLASS_KINDS:
+                cls = _label(symbol)
+            elif through:
+                parts = symbol["sc"].split(".") if symbol["sc"] else []
+                scopes = (".".join(parts[:i]) for i in range(len(parts), 0, -1))
+                cls = next((scope for scope in scopes if scope in classes), None)
+                if cls is None:
+                    continue
+            else:
+                continue  # inside a function: a local or a parameter
+            known = fields.setdefault(cls, {}).setdefault(name, [])
+            for kind in kinds:
+                if kind not in known:
+                    known.append(kind)
+    return fields
+
+
 # Methods the files server's line patterns skip: class methods in JavaScript/TypeScript, and Java
 # methods without a modifier. Only taken inside a class, and only from the comment-free text.
 _EXTRA_METHODS = {
@@ -462,6 +615,7 @@ def _build_model(text, lang, symbols):
     _assign_ends(syms, lines, pairs, lang)
     _extra_methods(masked, lang, syms, lines, pairs)
     model = {"v": MODEL_VERSION, "lang": lang, "syms": syms, "quiet": quiet, "vars": _vars(masked, lang), "sup": _supers(masked, lang)}
+    model["fields"] = _fields(masked, lang, syms)
     model.update(_imports(masked if lang not in ("javascript", "typescript", "go") else text, lang))
     return model
 
@@ -944,6 +1098,82 @@ def _is_subtype(name, cls, model, target):
     return False
 
 
+def _declared_level(declared, cls, model, target, unique):
+    """Confidence of a member call on a receiver the caller's file says is a [declared] class; with no class to
+    go by, a single definition of the name makes it likely and several leave it possible."""
+    if declared == cls:
+        return 3
+    if declared and declared in _TARGET_MODELS.get(target.path, {}).get("sup", {}).get(cls, ()):
+        # Called through an interface or base class the target's class implements.
+        return 2
+    if declared and _is_subtype(declared, cls, model, target):
+        # Called on a class that extends or implements the target's class: `c.area()` with
+        # `val c = Circle(2.0)` reaches Shape.area's override, which a rename changes too, so
+        # leaving the call behind broke the build.
+        return 2
+    if declared:
+        return 1
+    return 2 if unique else 1
+
+
+def _field_types(model, receiver, caller):
+    """
+    The classes a field named [receiver] of the class [caller] is in is declared or constructed as (see
+    _fields): from that class and from one it extends in the same file. [] when the receiver is no such field.
+    """
+    fields = model.get("fields")
+    if not fields or caller is None or caller.kind == "file":
+        return []
+    parts = caller.scope.split(".") if caller.scope else []
+    if not caller.member:
+        parts.append(caller.name)
+    chain = [".".join(parts[:i]) for i in range(len(parts), 0, -1)]  # the innermost class first
+    for cls in chain:
+        if fields.get(cls, {}).get(receiver):
+            return fields[cls][receiver]
+    sup = model.get("sup", {})
+    todo = [parent for cls in chain for parent in sup.get(cls.rsplit(".", 1)[-1], ())]
+    if not todo:
+        return []
+    named = {}
+    for symbol in model["syms"]:
+        if symbol["k"] in CLASS_KINDS:
+            named.setdefault(symbol["n"], []).append(_label(symbol))
+    seen = set(chain)
+    while todo:
+        # A class of the same file by that name, when the file has only one.
+        owners = named.get(todo.pop(), [])
+        if len(owners) != 1 or owners[0] in seen:
+            continue
+        seen.add(owners[0])
+        if fields.get(owners[0], {}).get(receiver):
+            return fields[owners[0]][receiver]
+        todo.extend(sup.get(owners[0].rsplit(".", 1)[-1], ()))
+    return []
+
+
+def _field_level(model, receiver, caller, site, target, root, unique):
+    """
+    What the caller's class adds to the confidence of a member call on one of its fields, reached through
+    this or self (`this._store.dispose()`): the class the field's own declaration or initializer names is the
+    target's, exact; one that extends or implements the target's class, likely. Weighed by whether the
+    caller's file means the target's class by that name, as _sees_type weighs it for a supertype. 0 changes
+    nothing, so a field whose class the file does not say is left as it was.
+    """
+    kinds = _field_types(model, receiver, caller)
+    if not kinds:
+        return 0
+    cls = target.scope.split(".")[-1]
+    target_model = _TARGET_MODELS.get(target.path) or models_for([target.path]).get(target.path, {})
+    declaring = next((s for s in target_model.get("syms", ()) if s["k"] in CLASS_KINDS and _label(s) == target.scope), None)
+    # How surely the caller's file means the target's class by that name, taken as certain when the model
+    # does not list the class.
+    seen = 3
+    if declaring is not None:
+        seen = _sees_type(model, site["path"], Node(target.path, declaring, target.lang), root, target_model) or 1
+    return max(min(seen, _declared_level(kind, cls, model, target, unique)) for kind in kinds)
+
+
 def assess(site, target, model, caller, root, unique):
     """
     The confidence (1 possible, 2 likely, 3 exact) that [site] in a file described by [model] uses
@@ -976,20 +1206,10 @@ def assess(site, target, model, caller, root, unique):
                 declared = receiver[6:]
             else:
                 declared = model["vars"].get(receiver) or model["vars"].get(f"self.{receiver}") or model["vars"].get(f"this.{receiver}")
-            if declared == cls:
-                level = 3
-            elif declared and declared in _TARGET_MODELS.get(target.path, {}).get("sup", {}).get(cls, ()):
-                # Called through an interface or base class the target's class implements.
-                level = 2
-            elif declared and _is_subtype(declared, cls, model, target):
-                # Called on a class that extends or implements the target's class: `c.area()` with
-                # `val c = Circle(2.0)` reaches Shape.area's override, which a rename changes too, so
-                # leaving the call behind broke the build.
-                level = 2
-            elif declared:
-                level = 1
-            else:
-                level = 2 if unique else 1
+            level = _declared_level(declared, cls, model, target, unique)
+            # A field of the caller's class, reached through this or self, has its class from the field itself.
+            if level < 3 and site["own"]:
+                level = max(level, _field_level(model, receiver, caller, site, target, root, unique))
         if plain_mention and family == "jvm":
             level = min(level, 1)
         return level
@@ -1102,19 +1322,22 @@ def classify(model, path, number, text, name, column):
     else:
         kind = "use"
     receiver = None
+    own = False
     match = _RECEIVER.search(pre)
     built = _CTOR_CHAIN.search(pre)
     if built:
         receiver = "<new>:" + built.group(1)
     elif match:
         receiver = match.group(1)
+        own = bool(_OWN_FIELD.search(pre[: match.start(1)]))
     elif _CHAIN.search(pre):
         receiver = "<expr>"
     qualified = None
     dotted = _QUALIFIED.search(pre)
     if dotted and dotted.group(1).count(".") > 1:
         qualified = dotted.group(1)
-    return {"path": path, "line": number, "text": text, "kind": kind, "receiver": receiver, "qualified": qualified}
+    # own: the receiver is reached through this or self
+    return {"path": path, "line": number, "text": text, "kind": kind, "receiver": receiver, "qualified": qualified, "own": own}
 
 
 # ----------------------------------------------------------------------------- graph walk
@@ -1560,7 +1783,21 @@ def reference_labels(simple, qualifier, base, matches):
     calls", "may call"; "creates" a class), by the receiver and the imports, as assess weighs callers.
     A definition and every other line keep no label.
     """
-    paths = sorted({str(Path(base, m[0]).resolve()) for m in matches})
+    try:
+        # The server's own way, which asks about a folder once per call; pathlib's where the server has none.
+        real_path = getattr(S, "_canonical", Path.resolve)
+    except KeyError:
+        real_path = Path.resolve
+    real = {}
+
+    def key_of(shown):
+        # Each file once: a search hands back thousands of lines of a few thousand files, and a path was
+        # resolved for every line, which was nearly all of a text-mode references call on a large project.
+        if shown not in real:
+            real[shown] = str(real_path(Path(base, shown)))
+        return real[shown]
+
+    paths = sorted({key_of(m[0]) for m in matches})
     if not paths or len(paths) > MAX_REFERENCE_FILES:
         return None
     models = models_for([Path(path) for path in paths])
@@ -1584,7 +1821,7 @@ def reference_labels(simple, qualifier, base, matches):
     word = re.compile(r"(?<![\w$])" + re.escape(simple) + r"(?![\w$])")
     labels, lines_of = {}, {}
     for path, number, text, _ in matches:
-        key = str(Path(base, path).resolve())
+        key = key_of(path)
         model = models.get(key)
         if model is None:
             continue
