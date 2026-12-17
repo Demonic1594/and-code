@@ -53,8 +53,13 @@ DEFAULT_GRAPH_CHARS = 8000
 # Names used more often than this are not traced further: following `get` or `run` drowns the answer.
 MAX_HITS_TO_EXPAND = 400
 MAX_EXPAND_PER_LEVEL = 40
-# Time one walk may spend asking a language server before the rest is matched by name.
-LSP_BUDGET_S = 60
+# Time one walk may spend asking a language server before the rest is matched by name. A walk asks about
+# each target it meets, and on a phone one request takes from a tenth of a second on a loaded project to
+# several on one still loading. 60 s was half of the agents' 120 s tool timeout, with the name matching
+# still to come, and the servers kept growing meanwhile. A server is started only while at least MIN_START_S
+# (in andcode-files-lsp.py) is left, so a budget of that much or less starts none, and a walk then matches
+# by name alone. Past the budget the rest is matched by name, and the reply says so.
+LSP_BUDGET_S = 20
 # files_impact stops widening once this many seconds of name matching are spent (a language server's
 # time is not counted: it has LSP_BUDGET_S), or once this many callers are found, and says so.
 IMPACT_BUDGET_S = 10

@@ -135,7 +135,7 @@ class FilesLspScriptTest {
 
     @Test
     fun `impact keeps confirmed callers as exact, adds the aliased one and drops the other render`() {
-        val reply = tool("files_impact", """{"symbol": "render", "file": "pkg/a.py", "depth": 1}""")
+        val reply = tool(FILES_IMPACT, """{"symbol": "render", "file": "pkg/a.py", "depth": 1}""")
         assertTrue(reply, reply.contains("7 exact: helper"))
         assertTrue(reply, reply.contains("5 exact: main"))
         assertFalse(reply, reply.contains("other"))
@@ -143,6 +143,22 @@ class FilesLspScriptTest {
             reply,
             reply.contains("Checked with pyright-langserver: its references are exact; 1 same-named use(s) it did not list left out."),
         )
+    }
+
+    @Test
+    fun `a walk without the time a server needs to start matches by name and says so`() {
+        val reply =
+            tool(
+                FILES_IMPACT,
+                """{"symbol": "render", "file": "pkg/a.py", "depth": 1}""",
+                // Less server time left than a start needs (MIN_START_S): the walk asks for none.
+                before = listOf("m.MODULES['andcode_files_graph'].LSP_BUDGET_S = m.LSP.MIN_START_S - 1"),
+            )
+
+        assertTrue(reply, reply.contains("Language server not used: not enough time left in this call to start pyright-langserver."))
+        assertTrue(reply, reply.contains("Callers matched by name."))
+        assertTrue(reply, reply.contains("7 exact: helper"))
+        assertFalse("no server started", log.exists())
     }
 
     @Test
@@ -549,7 +565,7 @@ class FilesLspScriptTest {
     fun `with min_confidence possible, a use the server did not list is a possible caller, of the same language only`() {
         write("app/Ui.kt", "class Ui {", "    fun draw() {", "        render()", "    }", "}")
 
-        val reply = tool("files_impact", """{"symbol": "render", "file": "pkg/a.py", "depth": 1, "min_confidence": "possible"}""")
+        val reply = tool(FILES_IMPACT, """{"symbol": "render", "file": "pkg/a.py", "depth": 1, "min_confidence": "possible"}""")
 
         assertTrue(reply, reply.contains("possible: other — return render(5)"))
         assertFalse("a Kotlin call of a Python name is no caller", reply.contains("Ui"))
@@ -665,5 +681,8 @@ class FilesLspScriptTest {
             listOf("src/test/resources/lsp/fake-language-server.py", "app/src/test/resources/lsp/fake-language-server.py")
                 .map(::File)
                 .first { it.isFile }
+
+        // The tool that more than two tests call.
+        const val FILES_IMPACT = "files_impact"
     }
 }
