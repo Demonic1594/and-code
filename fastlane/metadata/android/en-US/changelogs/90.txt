@@ -1,0 +1,5 @@
+- Review changes shows files that OpenCode 2.x's write tool created or overwrote, instead of "Diff unavailable".
+- OpenCode 2.x subagent calls show as subagent cards again, as they did in 1.2.50.
+- The context meter under the composer shows its count above a bar that turns from green to amber to red as the context fills.
+- A running tool's status chip and chevron stay at the right edge of its row.
+- Built-in agent tools: faster symbol and file search, go-to-definition through "import { type X }", top-level constants count as definitions, folder links are listed at their own path, workspace:* dependencies are recognised, run restarts no longer fail with "Address in use", and test runs no longer leave a language server behind.
