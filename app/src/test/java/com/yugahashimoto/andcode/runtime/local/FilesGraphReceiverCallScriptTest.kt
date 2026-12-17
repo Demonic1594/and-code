@@ -193,4 +193,26 @@ class FilesGraphReceiverCallScriptTest : FilesGraphProject() {
             assertFalse(callees, callees.contains("Ledger.render"))
         }
     }
+
+    /** A minified bundle is one long line: the field search must not read all of it again for every match. */
+    @Test
+    fun `a long minified line with many fields does not slow the call graph down`() {
+        write(
+            "web/bundle.js",
+            "class Store {",
+            "  save() {}",
+            "}",
+            "class App {",
+            "  constructor() { " + "this.s = new Store(); ".repeat(12000) + "}",
+            "  run() {",
+            "    this.s.save()",
+            "  }",
+            "}",
+        )
+        val started = System.nanoTime()
+        val callees = tool("files_callees", """{"symbol": "App.run", "file": "web/bundle.js"}""")
+        val seconds = (System.nanoTime() - started) / 1e9
+        assertTrue(callees, callees.startsWith("What method App.run"))
+        assertTrue("took $seconds s", seconds < 20)
+    }
 }

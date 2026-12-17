@@ -1,6 +1,8 @@
 package com.yugahashimoto.andcode.runtime.local
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
@@ -73,5 +75,38 @@ class FilesFindSymbolLinesScriptTest : FilesMcpScriptHarness() {
             )
         // app.ts defines User and the other two have a defining word before it on a line; onlyUse.ts only uses it.
         assertEquals("[[\"app.ts\", \"bundle.js\", \"uses.ts\"], [\"app.ts\", \"bundle.js\", \"uses.ts\"]]", kept)
+    }
+
+    @Test
+    fun `a name with a dollar sign is found with the search as without it`() {
+        write("web/c.js", "function \$foo() {}", "export class \$Bar {}")
+        write("web/d.js", "x = \$foo() + new \$Bar()")
+        for (name in listOf("\$foo", "\$Bar")) {
+            val arguments = """{"name": "$name"}"""
+            val found = tool("files_find_symbol", arguments)
+            assertTrue(found, found.contains("1 definition(s) of '$name'"))
+            assertEquals(arguments, tool("files_find_symbol", arguments, withoutPrograms = true), found)
+        }
+    }
+
+    @Test
+    fun `a folder that cannot be read is left out of the files outside git`() {
+        write("ok/a.py", "x = 1")
+        write("locked/b.py", "y = 2")
+        val listed =
+            python(
+                "import json, os",
+                "from pathlib import Path",
+                "real = os.scandir",
+                "def scandir(path):",
+                "    if str(path).endswith('locked'):",
+                "        raise PermissionError(13, 'Permission denied', str(path))",
+                "    return real(path)",
+                "m.os.scandir = scandir",
+                "m._git_root = lambda path: None",
+                "print(json.dumps([p.name for p in m.list_files(Path(r'''${project.canonicalPath}'''))]))",
+            )
+        assertTrue(listed, listed.contains("\"a.py\""))
+        assertFalse(listed, listed.contains("\"b.py\""))
     }
 }

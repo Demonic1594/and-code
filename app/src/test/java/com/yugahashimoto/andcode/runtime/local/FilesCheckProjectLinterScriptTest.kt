@@ -105,6 +105,8 @@ class FilesCheckProjectLinterScriptTest : FilesMcpScriptHarness() {
         val limits =
             python(
                 "import json, os",
+                // A host that sets NODE_OPTIONS itself (a CI image, a container) must not decide the answer.
+                "os.environ.pop('NODE_OPTIONS', None)",
                 "m._available_mb = lambda: 2048",
                 "print(json.dumps(m._linter_env({'project': True}).get('NODE_OPTIONS')))",
                 "m._available_mb = lambda: 65536",

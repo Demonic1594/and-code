@@ -436,14 +436,18 @@ def _regular_files(root):
     found = []
     pending = [root]
     while pending:
-        with os.scandir(pending.pop()) as entries:
-            for entry in entries:
-                if entry.name.startswith(".") or entry.name in SKIP_DIRS:
-                    continue
-                if entry.is_dir(follow_symlinks=False):
-                    pending.append(Path(entry.path))
-                elif entry.is_file():
-                    found.append(Path(entry.path))
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(Path(entry.path))
+                    elif entry.is_file():
+                        found.append(Path(entry.path))
+        except OSError:
+            # A folder that cannot be read, or that went away meanwhile, is left out, as os.walk left it.
+            continue
     return found
 
 
@@ -1092,6 +1096,7 @@ def _in_git_tree(root):
 _TRACKED_IGNORED = {}  # root -> (git index stamp, [tracked files .gitignore would hide])
 MAX_TRACKED_IGNORED = 2000
 MAX_NAMED_FILES = 12000  # files a second search is given by name, past which it searches the tree
+MAX_NAMED_BYTES = 512 * 1024  # and the bytes of their names, kept well under what one command line can hold
 
 
 def _index_stamp(dot):
@@ -1144,6 +1149,8 @@ def _rg_files_cmd(root, needles, case_sensitive, flags, fixed=True, files=None):
     dot = _git_dot(root)
     # Files given by name, unless there are too many for one command line: then the tree is searched after all.
     given = [os.path.relpath(path, root) for path in files] if files is not None and len(files) <= MAX_NAMED_FILES else None
+    if given is not None and sum(len(name.encode("utf-8", "surrogateescape")) + 1 for name in given) > MAX_NAMED_BYTES:
+        given = None  # long paths: the command line would not hold them (E2BIG), so the tree is searched
     if given is not None:
         named = given
     elif dot is not None:
@@ -1188,7 +1195,8 @@ def _rg_defining_files(root, name, files):
     if rg is None or not root.is_dir() or not name or not files:
         return None
     words = sorted({word for language in _SYMBOL_GATES for word in _SYMBOL_WORDS[language]})
-    pattern = r"\b(?:" + "|".join(words) + r")\b[^\n]*\b" + re.escape(name) + r"\b"
+    # The name's own edges count $ as part of a name, as the gate does: \b would miss $foo and foo$.
+    pattern = r"\b(?:" + "|".join(words) + r")\b[^\n]*[^\w$\n]" + re.escape(name) + r"(?:[^\w$]|$)"
     cmd = _rg_files_cmd(root, [pattern], True, ["--files-with-matches", "--null"], fixed=False, files=files)
     if cmd is None:
         return None

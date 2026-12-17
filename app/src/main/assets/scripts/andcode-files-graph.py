@@ -422,6 +422,11 @@ def _label(symbol):
     return f"{symbol['sc']}.{symbol['n']}" if symbol["sc"] else symbol["n"]
 
 
+# How far left of a type or constructor a field's declaration may start on its line. Declarations are short;
+# a longer prefix is a minified line, where each match would search it all again.
+_FIELD_LEFT_MAX = 400
+
+
 def _fields(masked, lang, syms):
     """
     {class: {field: [the classes it is declared or constructed as]}} for a file. A field belongs to the class
@@ -472,7 +477,10 @@ def _fields(masked, lang, syms):
                 # The field's name ends what is left of it on the line, so the character before a type does too.
                 if pattern.pattern[0] == ":" and not (before.isalnum() or before in "_$!?"):
                     continue
-                declared = left.search(masked[masked.rfind("\n", 0, at) + 1 : at])
+                start = masked.rfind("\n", 0, at) + 1
+                if at - start > _FIELD_LEFT_MAX:
+                    continue  # a minified line: searching all of it again for each match grows with its square
+                declared = left.search(masked[start:at])
                 if declared is None:
                     continue
                 found = declared.groupdict()
