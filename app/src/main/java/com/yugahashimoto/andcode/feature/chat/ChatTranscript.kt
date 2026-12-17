@@ -214,7 +214,12 @@ private fun mergeTranscript(
                 previous?.imagePreviews.orEmpty().ifEmpty {
                     attachments.mapNotNull { previewsByFilename[it.filename] }
                 }
-            val updated = message.copy(attachments = attachments, imagePreviews = previews, steered = message.steered || previous?.steered == true).withSendTargetOf(previous)
+            val updated =
+                message.copy(
+                    attachments = attachments,
+                    imagePreviews = previews,
+                    steered = message.steered || previous?.steered == true,
+                ).withSendTargetOf(previous)
             // The copy on screen when nothing changed: the timeline regroups only turns whose
             // messages are new instances ([TimelineGrouper]), so a reload that changes nothing
             // regroups nothing.

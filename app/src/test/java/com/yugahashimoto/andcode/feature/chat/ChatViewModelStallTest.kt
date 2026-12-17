@@ -247,7 +247,6 @@ class ChatViewModelStallTest {
             assertEquals(STALL_THRESHOLD_MS, viewModel.uiState.value.stall?.silentForMillis)
         }
 
-
     @Test
     fun `coming back to the app re-reads the open chat`() =
         runTest(dispatcher) {

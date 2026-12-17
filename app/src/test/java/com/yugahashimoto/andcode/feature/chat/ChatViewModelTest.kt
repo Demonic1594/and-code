@@ -685,7 +685,6 @@ class ChatViewModelTest {
             assertEquals(90_000L, vm.uiState.value.processingStartTime())
         }
 
-
     @Test
     fun `a steer the runtime refuses puts the prompt back in the composer`() =
         runTest(dispatcher) {
