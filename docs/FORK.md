@@ -135,8 +135,8 @@ One exception, by the owner's choice: the release that includes upstream's v1.2.
 (`versionName` 1.2.50, with v1.2.53's `versionCode` 84, so the next release, with upstream's higher
 `versionCode`, still updates it). It is also the first signed release; v1.2.29 and earlier were
 AndCode LH, which it cannot update. The owner kept that numbering for the next release too: the
-one that includes upstream's v1.2.54 to v1.2.56 is v1.2.51 (`versionName` 1.2.51, with v1.2.56's
-`versionCode` 87). So until the owner says otherwise, a release takes upstream's `versionCode` and
+one that includes upstream's v1.2.54 to v1.2.57 is v1.2.51 (`versionName` 1.2.51, with v1.2.57's
+`versionCode` 88). So until the owner says otherwise, a release takes upstream's `versionCode` and
 the fork's own next `versionName`. Upstream has a v1.2.50 tag of its own (versionCode 81). `git fetch upstream main`
 brings no tags, but a plain `git fetch upstream` does, and a clone that holds that tag keeps it when
 it fetches `origin`; `git fetch origin tag v1.2.50` refuses to replace it. So before listing the
@@ -161,6 +161,11 @@ differences: the carried messages stay ahead of a reload through `mergeReloadedM
 the `handoff:` messages already on screen in front, instead of upstream's `transcriptPrefix + reloaded`;
 the handoff block is stripped where parts are built (`toChatPart`); and `continueFrom`, like the fork's
 `newSession`, does not apply the preferred configuration again.
+
+At the v1.2.57 sync, upstream #783 and #784 (a tool still running keeps the turn open) were ported to
+`turnFinished` in `ChatSentTurn.kt`; the fork has no `turnIsOver`, since its post-poll settle uses
+`turnFinished` too. For upstream #785, the fork's provider-key functions still save the key locally
+before calling OpenCode 2.x's server, and skip that call for a provider defined in `opencode.json`.
 
 The fork maintains only `README.md` and `README.ja.md`. The other translations come from upstream
 and follow it, so the "update every translation" rule in [`docs/TRANSLATION.md`](TRANSLATION.md)

@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.feature.chat
 
 import android.graphics.Bitmap
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
+import com.yugahashimoto.andcode.core.diagnostics.inspectRun
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import kotlinx.coroutines.delay
@@ -332,5 +333,7 @@ internal fun turnFinished(
     if (newest.role == "user" || newest.inFlight) return false
     val answeredThisPrompt =
         messages.any { it.info.role != "user" && it.info.id !in messageIdsBeforeSend }
-    return answeredThisPrompt && (newest.error != null || newest.time.completed != null)
+    // A completed timestamp next to a tool call still in flight is not the end of the turn.
+    val completed = newest.time.completed != null && !inspectRun(messages).hasRunningTool
+    return answeredThisPrompt && (newest.error != null || completed)
 }
