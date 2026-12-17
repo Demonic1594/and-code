@@ -9,8 +9,8 @@
   アーキテクチャごとに
   [`app/src/main/assets/local-runtime-manifest.json`](../app/src/main/assets/local-runtime-manifest.json)
   内の`openCodeUrl`、`sha256`で固定されています。
-- **更新時の問い合わせ:** 新しいリリースは、`LocalRuntimeReleaseClient`がGitHubの
-  `https://api.github.com/repos/anomalyco/opencode/releases/latest`へ最新リリースを問い合わせて見つけます。
+- **更新時の問い合わせ:** 新しいリリースは `LocalRuntimeReleaseClient` によって検出されます。このクライアントは、GitHub の
+  `https://api.github.com/repos/anomalyco/opencode/releases?per_page=30` に最新のリリースを問い合わせ、その中から最新の OpenCode CLI リリース（v1.19.6 のような単純なバージョンタグ）を選択します。
   この問い合わせは、**設定 → エージェント → OpenCode**を開いたとき（およびその画面を開いている間にランタイムの
   インストール・起動・更新・ロールバックが完了するたび）、更新確認をタップしたとき、そしてアプリがローカルランタイムを
   自動的に再起動する際（クラッシュ後、サービスの復元、ウォッチドッグによるもので、手動の「開始」は含みません）に、
@@ -162,7 +162,7 @@ AndCode（エージェントCLIではありません）が、どのリリース�
 
 | エージェント | 接続先 | リクエスト内容 | 検証の基準 |
 |---|---|---|---|
-| OpenCode | `api.github.com` | `GET /repos/anomalyco/opencode/releases/latest`（`LocalRuntimeReleaseClient`）、続いてGitHubが示すリリースアセット（`github.com`から提供） | GitHubが報告するアセットのSHA-256ダイジェスト |
+| OpenCode | `api.github.com` | `GET /repos/anomalyco/opencode/releases?per_page=30`（`LocalRuntimeReleaseClient`）、続いてGitHubが示すリリースアセット（`github.com`から提供） | GitHubが報告するアセットのSHA-256ダイジェスト |
 | Antigravity | `api.github.com` | `GET /repos/google-antigravity/antigravity-cli/releases/latest`（`AntigravityReleaseClient`）、続いてGitHubが示すリリースアセット（`github.com`から提供） | GitHubが報告するアセットのSHA-256ダイジェスト。問い合わせが失敗した場合は、このビルドに固定されたリリースと組み込み済みハッシュにフォールバック |
 | Codex | `registry.npmjs.org` | `GET /@openai/codex/latest`、`GET /@openai/codex/<version>-linux-<arch>`（`CodexReleaseClient`）、続いてレジストリが報告するtarballのURL | レジストリが記録するSHA-512の`integrity` |
 | Claude Code | `downloads.claude.ai`（およびサンドボックスのAlpineパッケージリポジトリ） | `keys/claude-code.rsa.pub`の`wget`、続いて`claude-code/apk/latest`に対する`apk update`／`apk add` — AndCodeのHTTPクライアントではなく、サンドボックス内のツール自身が実行 | AnthropicのAPK署名鍵 |

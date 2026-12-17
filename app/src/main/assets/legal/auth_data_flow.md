@@ -13,7 +13,8 @@ that implement each flow, not from how the feature is expected to behave.
   [`app/src/main/assets/local-runtime-manifest.json`](../app/src/main/assets/local-runtime-manifest.json)
   (`openCodeUrl`, `sha256`).
 - **Update lookup:** newer releases are found by `LocalRuntimeReleaseClient`, which asks GitHub's
-  `https://api.github.com/repos/anomalyco/opencode/releases/latest` for the newest release. That
+  `https://api.github.com/repos/anomalyco/opencode/releases?per_page=30` for the latest releases and
+  picks the newest OpenCode CLI release among them (a plain version tag such as v1.19.6). That
   request is made when you open **Settings → Agents → OpenCode** (and again each time a runtime
   install, start, update or rollback finishes while that screen is open), when you tap its update
   check, and when the app restarts the local runtime on its own — after a crash, a service restore
@@ -317,7 +318,7 @@ inside the sandbox. Each row names the code that does it; the agent sections abo
 
 | Agent | Destination | What is requested | Verified against |
 |---|---|---|---|
-| OpenCode | `api.github.com` | `GET /repos/anomalyco/opencode/releases/latest` (`LocalRuntimeReleaseClient`), then the release asset GitHub names (served from `github.com`) | SHA-256 digest GitHub reports for the asset |
+| OpenCode | `api.github.com` | `GET /repos/anomalyco/opencode/releases?per_page=30` (`LocalRuntimeReleaseClient`), then the release asset GitHub names (served from `github.com`) | SHA-256 digest GitHub reports for the asset |
 | Antigravity | `api.github.com` | `GET /repos/google-antigravity/antigravity-cli/releases/latest` (`AntigravityReleaseClient`), then the release asset GitHub names (served from `github.com`) | SHA-256 digest GitHub reports for the asset; falls back to the build's pinned release and compiled-in hashes if the lookup fails |
 | Codex | `registry.npmjs.org` | `GET /@openai/codex/latest`, `GET /@openai/codex/<version>-linux-<arch>` (`CodexReleaseClient`), then the tarball URL the registry reports | SHA-512 `integrity` the registry records |
 | Claude Code | `downloads.claude.ai` (and the sandbox's Alpine package repositories) | `wget` of `keys/claude-code.rsa.pub`, then `apk update` / `apk add` against `claude-code/apk/latest` — run by the sandbox's own tools, not AndCode's HTTP client | Anthropic's APK signing key |
