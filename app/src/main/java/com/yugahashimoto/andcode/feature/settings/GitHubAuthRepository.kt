@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.feature.settings
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -17,6 +18,9 @@ import java.net.UnknownHostException
 /** Attempts before [retryOnUnknownHost] gives up and lets the [UnknownHostException] through. */
 private const val DNS_RETRY_ATTEMPTS = 3
 private const val DNS_RETRY_DELAY_MS = 800L
+
+/** Network failures in a row, with the app on screen, before the device flow gives up waiting for GitHub. */
+private const val POLL_NETWORK_FAILURE_LIMIT = 5
 
 /**
  * Retries [block] when it fails with [UnknownHostException] - a transient DNS resolution blip.
@@ -83,13 +87,26 @@ class GitHubAuthRepository(
             isLenient = true
         },
     private val clientId: String,
+    /**
+     * Suspends until the app is on screen again; returns at once when it already is.
+     *
+     * The device flow waits for the user to approve the code in their browser, so AndCode is in the
+     * background the whole time. From Android 15, a few seconds after an app leaves the screen the
+     * system cuts its network, and every request fails with "Unable to resolve host github.com:
+     * No address associated with hostname" - which ended sign-in before the user could come back.
+     * [pollToken] asks GitHub only while the app is on screen, so the answer is read as soon as
+     * the user returns. GitHub keeps the code valid for its whole lifetime, so no time is lost.
+     */
+    private val awaitForeground: suspend () -> Unit = {},
+    /** Where requests and the waits between polls run; replaced by tests to skip the waits. */
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     val isConfigured: Boolean get() = clientId.isNotBlank()
     val token: String? get() = settings.githubToken
     val accountLogin: String? get() = settings.githubLogin
 
     suspend fun requestDeviceCode(): GitHubDeviceCode =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             require(isConfigured) { "GitHub client ID is not configured" }
             // repo: git push, PR creation, private repos. workflow: push/modify .github/workflows.
             // read:org: org repo visibility. gist: log/output sharing. notifications: PR updates.
@@ -106,7 +123,7 @@ class GitHubAuthRepository(
         intervalSeconds: Long,
         expiresInSeconds: Long,
     ): String =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             require(isConfigured) { "GitHub client ID is not configured" }
             val body =
                 FormBody.Builder()
@@ -116,16 +133,29 @@ class GitHubAuthRepository(
                     .build()
             var delaySeconds = intervalSeconds.coerceAtLeast(1L)
             val deadline = System.currentTimeMillis() + expiresInSeconds.coerceAtLeast(1L) * 1000L
+            var networkFailures = 0
             while (System.currentTimeMillis() < deadline) {
+                awaitForeground()
                 val request =
                     Request.Builder().url(
                         "https://github.com/login/oauth/access_token",
                     ).post(body).header("Accept", "application/json").build()
                 val responseBody =
-                    retryOnUnknownHost { client.newCall(request).execute() }.use { response ->
-                        check(response.isSuccessful) { "GitHub request failed: ${response.code}" }
-                        response.body?.string().orEmpty()
+                    try {
+                        retryOnUnknownHost { client.newCall(request).execute() }.use { response ->
+                            check(response.isSuccessful) { "GitHub request failed: ${response.code}" }
+                            response.body?.string().orEmpty()
+                        }
+                    } catch (failure: IOException) {
+                        // The app can leave the screen between the check above and the request, and
+                        // the first lookup after a blocked one can still fail. Ask again next round;
+                        // only a run of failures with the app on screen means GitHub is unreachable.
+                        networkFailures++
+                        if (networkFailures >= POLL_NETWORK_FAILURE_LIMIT) throw failure
+                        delay(delaySeconds * 1000L)
+                        continue
                     }
+                networkFailures = 0
                 val responseJson = json.parseToJsonElement(responseBody).jsonObject
                 val accessToken = responseJson["access_token"]?.jsonPrimitive?.content
                 if (!accessToken.isNullOrBlank()) {
@@ -147,7 +177,7 @@ class GitHubAuthRepository(
         }
 
     suspend fun listRepos(): List<GitHubRepo> =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val accessToken = token ?: return@withContext emptyList()
             val request =
                 Request.Builder()
@@ -178,7 +208,7 @@ class GitHubAuthRepository(
 
     /** The account [accessToken] belongs to, or null when GitHub refuses it (401). Writes nothing. */
     suspend fun verifyAccount(accessToken: String): GitHubAccount? =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val request =
                 Request.Builder()
                     .url("https://api.github.com/user")

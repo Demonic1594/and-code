@@ -536,7 +536,7 @@
     <string name="github_verification_code">認証コード: %1$s</string>
     <string name="github_waiting_for_authorization">認証を待機中…</string>
     <string name="github_open_verification">GitHubを開く</string>
-    <string name="github_device_flow_instructions">GitHubを開いて、このワンタイムコードを入力すると接続されます:</string>
+    <string name="github_device_flow_instructions">GitHubを開き、このワンタイムコードを入力してから、AndCodeに戻って接続を完了してください：</string>
     <string name="github_copy_code">コピー</string>
     <string name="github_code_copied">コードをクリップボードにコピーしました</string>
     <string name="setup_github_optional_description">ローカルGitで非公開リポジトリを使うにはGitHubへ接続します。スキップして後で設定から接続することもできます。</string>

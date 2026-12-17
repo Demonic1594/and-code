@@ -496,7 +496,7 @@
     <string name="github_verification_code">کد را وارد کنید: %1$s</string>
     <string name="github_waiting_for_authorization">منتظر تمام شدن اجازه…</string>
     <string name="github_open_verification">باز کردن GitHub</string>
-    <string name="github_device_flow_instructions">GitHub را باز کنید و این کد یک‌بار مصرف را برای اتصال وارد کنید:</string>
+    <string name="github_device_flow_instructions">GitHub را باز کنید و این کد یک‌بار مصرف را وارد کنید، سپس برای تکمیل اتصال به AndCode بازگردید:</string>
     <string name="github_copy_code">کپی</string>
     <string name="github_code_copied">کد در کلیپ‌بورد کپی شد</string>
     <string name="setup_github_optional_description">همین حالا به GitHub وصل شوید تا از مخزن‌های خصوصی با Git محلی استفاده کنید. می‌توانید رد کنید و بعداً در تنظیمات وصل شوید.</string>

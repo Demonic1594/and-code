@@ -570,7 +570,7 @@
     <string name="github_verification_code">Введите код: %1$s</string>
     <string name="github_waiting_for_authorization">Ожидание авторизации…</string>
     <string name="github_open_verification">Открыть GitHub</string>
-    <string name="github_device_flow_instructions">Откройте GitHub и введите этот одноразовый код для подключения:</string>
+    <string name="github_device_flow_instructions">Откройте GitHub и введите этот одноразовый код, а затем вернитесь в AndCode, чтобы завершить подключение:</string>
     <string name="github_copy_code">Копировать</string>
     <string name="github_code_copied">Код скопирован в буфер обмена</string>
     <string name="setup_github_optional_description">Подключите GitHub сейчас, чтобы использовать приватные репозитории с локальным Git. Можно пропустить и подключить позже в Настройках.</string>

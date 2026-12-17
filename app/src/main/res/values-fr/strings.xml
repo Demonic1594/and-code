@@ -558,7 +558,7 @@
     <string name="github_verification_code">Saisissez le code : %1$s</string>
     <string name="github_waiting_for_authorization">En attente d\'autorisation…</string>
     <string name="github_open_verification">Ouvrir GitHub</string>
-    <string name="github_device_flow_instructions">Ouvrez GitHub et saisissez ce code à usage unique pour vous connecter :</string>
+    <string name="github_device_flow_instructions">Ouvrez GitHub et saisissez ce code à usage unique, puis revenez sur AndCode pour terminer la connexion :</string>
     <string name="github_copy_code">Copier</string>
     <string name="github_code_copied">Code copié dans le presse-papiers</string>
     <string name="setup_github_optional_description">Connectez GitHub maintenant pour utiliser des dépôts privés avec Git local. Vous pouvez ignorer cette étape et vous connecter plus tard dans les Paramètres.</string>
