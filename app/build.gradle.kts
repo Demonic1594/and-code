@@ -158,7 +158,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 88
-        versionName = "1.2.51"
+        versionName = "1.2.55"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "IS_PLAY_DISTRIBUTION", "false")
 

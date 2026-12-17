@@ -134,10 +134,10 @@ guards among them) and that `AndroidManifest.xml` declares `largeHeap` exactly o
 One exception, by the owner's choice: the release that includes upstream's v1.2.53 is named v1.2.50
 (`versionName` 1.2.50, with v1.2.53's `versionCode` 84, so the next release, with upstream's higher
 `versionCode`, still updates it). It is also the first signed release; v1.2.29 and earlier were
-AndCode LH, which it cannot update. The owner kept that numbering for the next release too: the
-one that includes upstream's v1.2.54 to v1.2.57 is v1.2.51 (`versionName` 1.2.51, with v1.2.57's
-`versionCode` 88). So until the owner says otherwise, a release takes upstream's `versionCode` and
-the fork's own next `versionName`. Upstream has a v1.2.50 tag of its own (versionCode 81). `git fetch upstream main`
+AndCode LH, which it cannot update. The next release, the one that includes upstream's v1.2.54 to
+v1.2.57, was renamed by the owner from v1.2.51 to v1.2.55 before it went out (`versionName` 1.2.55,
+with v1.2.57's `versionCode` 88); no v1.2.51 was ever released. So until the owner says otherwise, a
+release takes upstream's `versionCode` and a `versionName` the owner picks. Upstream has a v1.2.50 tag of its own (versionCode 81). `git fetch upstream main`
 brings no tags, but a plain `git fetch upstream` does, and a clone that holds that tag keeps it when
 it fetches `origin`; `git fetch origin tag v1.2.50` refuses to replace it. So before listing the
 fork's changes since this release, run:
@@ -146,8 +146,8 @@ fork's changes since this release, run:
 git tag -d v1.2.50 && git fetch origin tag v1.2.50
 ```
 
-Upstream's v1.2.51 tag (versionCode 82) clashes with the fork's v1.2.51 the same way; replace it
-with `git tag -d v1.2.51 && git fetch origin tag v1.2.51` before listing changes since that release.
+Upstream's v1.2.55 tag (versionCode 86) clashes with the fork's v1.2.55 the same way; replace it
+with `git tag -d v1.2.55 && git fetch origin tag v1.2.55` before listing changes since that release.
 
 The fork splits upstream's `ChatViewModel` and `ChatHomeScreen` into smaller files (the stream cache,
 the composer, run watch and so on), so upstream's chat changes are ported by hand at each sync.
