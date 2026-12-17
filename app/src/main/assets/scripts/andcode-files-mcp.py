@@ -3710,6 +3710,9 @@ class _Calls:
                 # Another shared call may be able to start beside this one.
                 self.cond.notify_all()
             try:
+                # One call: the language servers it may start are counted from here (see begin_call).
+                if LSP is not None:
+                    LSP.begin_call()
                 reply = handle(msg)
                 with self.cond:
                     dropped = key in self.cancelled
