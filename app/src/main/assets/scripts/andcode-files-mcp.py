@@ -102,12 +102,12 @@ import shutil
 import secrets
 import signal
 import socket
-import stat
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+from stat import S_ISREG
 
 SERVER_NAME = "and-code-files"
 SERVER_VERSION = "1.6.0"
@@ -2018,7 +2018,7 @@ def tool_find(args):
                 info = path.stat()
             except OSError:
                 continue
-            if stat.S_ISREG(info.st_mode):
+            if S_ISREG(info.st_mode):
                 hits.append((_show(path), info, True))
                 if len(hits) >= max_results:
                     break
@@ -2032,7 +2032,7 @@ def tool_find(args):
                 continue
             if age is not None and now - info.st_mtime > age:
                 continue
-            is_file = stat.S_ISREG(info.st_mode)
+            is_file = S_ISREG(info.st_mode)
             if is_file and min_size is not None and info.st_size < min_size:
                 continue
             if is_file and max_size is not None and info.st_size > max_size:
