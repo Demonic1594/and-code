@@ -1262,6 +1262,11 @@ def _defining_line_pattern(name):
     return r"\b(?:" + "|".join(words) + r")\b[^\n]*[^\w$\n]" + re.escape(name) + r"(?:[^\w$]|$)"
 
 
+def _any_case(ch):
+    """[ch] as a glob that matches it in either case."""
+    return f"[{ch.lower()}{ch.upper()}]" if ch.lower() != ch.upper() else ch
+
+
 def _rg_split_candidates(root, name):
     """_defining_candidates' answer from one read of each file, or None without ripgrep.
 
@@ -1284,7 +1289,8 @@ def _rg_split_candidates(root, name):
             return
         # A file type, not --glob: a glob is a whitelist that ripgrep applies over .gitignore and its hidden-file
         # rule, so ignored sources (gen.js, *.min.js) came back that list_files leaves out.
-        kinds = [arg for ext in extensions for spelt in sorted({ext, ext.upper()}) for arg in ("--type-add", f"andcode:*{spelt}")]
+        # Its globs tell case apart, so each letter matches both (`.Js` as list_files takes it).
+        kinds = [arg for ext in extensions for arg in ("--type-add", "andcode:*" + "".join(_any_case(ch) for ch in ext))]
         cmd = _rg_files_cmd(root, needles, True, ["--files-with-matches", "--null", *kinds, "--type", "andcode"], fixed=fixed)
         result = _run(cmd, cwd=str(root)) if cmd is not None else None
         if result is None or result[0] not in (0, 1):
@@ -1297,7 +1303,7 @@ def _rg_split_candidates(root, name):
             if not entry or Path(entry).suffix.lower() not in wanted:
                 continue
             # Outside git a type lets hidden files through as well, which list_files' own walk does not list.
-            if outside_git and any(part.startswith(".") for part in Path(entry).parts):
+            if outside_git and any(part.startswith(".") and part not in SOURCE_DOT_DIRS for part in Path(entry).parts):
                 continue
             hits.add(root / entry)
         found[key] = hits

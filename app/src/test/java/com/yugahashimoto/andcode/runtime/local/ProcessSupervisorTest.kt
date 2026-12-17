@@ -155,6 +155,30 @@ class ProcessSupervisorTest {
         }
 
     @Test
+    fun `a stop while a crashed server waits for its port ends the wait at once`() =
+        runBlocking {
+            val launcher = FakeLauncher()
+            val supervisor =
+                ProcessSupervisor(
+                    launcher = launcher,
+                    logDirectory = temp.newFolder(),
+                    store = MemoryStore(),
+                    runtimeWork = work,
+                    scope = scope,
+                    restartDelayMillis = 1,
+                ).apply { portFree = { false } }
+            supervisor.start(SupervisedProcessSpec("web", "python3 -m http.server 8000", port = 8000))
+
+            launcher.started.first().exit.complete(137)
+            until { supervisor.processes.value.single().status == SupervisedStatus.RESTARTING }
+            assertTrue(supervisor.stop("web"))
+
+            // Well inside the 30 seconds the wait would take: the lease goes as soon as the run is no longer wanted.
+            until { !work.active.value }
+            assertEquals(1, launcher.started.size)
+        }
+
+    @Test
     fun `restarts stop after the limit and the process is reported crashed`() =
         runBlocking {
             val launcher = FakeLauncher()

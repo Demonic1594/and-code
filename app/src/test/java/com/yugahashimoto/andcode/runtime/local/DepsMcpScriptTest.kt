@@ -233,6 +233,16 @@ class DepsMcpScriptTest {
             "packages/reactivity/package.json",
             """{"name": "@demo/reactivity", "dependencies": {"@demo/shared": "workspace:*", "@demo/private": "workspace:^"}}""",
         )
+        // Yarn writes a workspace package into its lockfile as resolved to the folder, at no version of its own.
+        write(
+            "yarn.lock",
+            "__metadata:",
+            "  version: 6",
+            "",
+            "\"@demo/shared@workspace:*, @demo/shared@workspace:packages/shared\":",
+            "  version: 0.0.0-use.local",
+            "  resolution: \"@demo/shared@workspace:packages/shared\"",
+        )
         route("/registry.npmjs.org/-/package/@demo%2Fshared/dist-tags", """{"latest": "3.5.20"}""")
         route("/registry.npmjs.org/@demo%2Fshared/3.5.13", """{"version": "3.5.13"}""")
 

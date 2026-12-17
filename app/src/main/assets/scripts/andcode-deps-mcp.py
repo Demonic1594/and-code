@@ -555,6 +555,10 @@ class Dependencies:
             # gets no exact match takes the first entry under that name.
             for descriptors, version in blocks:
                 for name, spec in descriptors:
+                    # A workspace package resolves to its folder (0.0.0-use.local), as pnpm's link does: the
+                    # package.json that declares it says what it is, so the lockfile's entry is left out.
+                    if spec.startswith("workspace:"):
+                        continue
                     if declared is None or (name, spec) in wanted:
                         chosen.setdefault(name, (version, spec))
                     elif name in declared:
@@ -565,8 +569,8 @@ class Dependencies:
                 alias = _npm_alias(spec, name)
                 self.add("npm", name, version, True, path, (alias[0], spec) if alias else None)
             for descriptors, version in blocks:
-                for name, _ in descriptors:
-                    if name not in chosen:
+                for name, spec in descriptors:
+                    if name not in chosen and not spec.startswith("workspace:"):
                         self.note("npm", name, version, path)
         for path in _walk(r, {"pnpm-lock.yaml"}):
             importers, packages = _pnpm_lock(_read(path))

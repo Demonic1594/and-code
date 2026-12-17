@@ -99,6 +99,13 @@ class FilesToolsReportScriptTest : FilesMcpScriptHarness() {
     }
 
     @Test
+    fun `a definition in a file whose extension mixes case is found`() {
+        write("web/Mixed.Js", "function Bar() {}")
+        val found = tool("files_find_symbol", """{"name": "Bar"}""")
+        assertTrue(found, found.startsWith("1 definition(s) of 'Bar'"))
+    }
+
+    @Test
     fun `a module docstring or a string at the margin holds no Python value`() {
         write("tools/conf.py", "\"\"\"Doc.", "timeout = 30", "\"\"\"", "CONFIG = \"\"\"", "key = value", "\"\"\"", "a, b = 1, 2")
         val names =
