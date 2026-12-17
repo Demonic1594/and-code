@@ -9,6 +9,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeModel
 import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
 import com.yugahashimoto.andcode.core.api.OpenCodeSession
+import com.yugahashimoto.andcode.core.api.PermissionRequest
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.core.api.RunActivity
@@ -17,8 +18,13 @@ import com.yugahashimoto.andcode.core.diagnostics.provesRunProgress
 import com.yugahashimoto.andcode.core.pricing.PriceCatalog
 import com.yugahashimoto.andcode.core.util.safeMessage
 import com.yugahashimoto.andcode.data.repository.PullRequestStatusRepository
+import com.yugahashimoto.andcode.data.repository.RuntimeActivityRepository
+import com.yugahashimoto.andcode.data.settings.ContinuityAttachment
+import com.yugahashimoto.andcode.data.settings.ContinuityMessage
+import com.yugahashimoto.andcode.data.settings.ContinuityRecord
 import com.yugahashimoto.andcode.data.settings.Draft
 import com.yugahashimoto.andcode.data.settings.DraftStore
+import com.yugahashimoto.andcode.data.settings.SessionContinuityStore
 import com.yugahashimoto.andcode.feature.agentchat.AppApprovals
 import com.yugahashimoto.andcode.feature.todooverlay.FloatingTodoChatSnapshot
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreeException
@@ -28,9 +34,13 @@ import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
+import com.yugahashimoto.andcode.runtime.local.CodexTarget
 import com.yugahashimoto.andcode.runtime.local.VideoAttachmentHelper
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,11 +55,15 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.UUID
 
 private const val HEALTH_CHECK_ATTEMPTS = 15
 private const val HEALTH_CHECK_DELAY_MS = 2000L
+
+/** Data URLs longer than this are not copied into persisted continuation history. */
+private const val MAX_CONTINUITY_URL_CHARS = 4096
 
 class ChatViewModel(
     private val backend: OpenCodeBackend? = null,
@@ -227,11 +241,48 @@ class ChatViewModel(
      * kills the process), so that send silently discarded the run the user was watching.
      */
     private val isSessionRunning: (String) -> Boolean = { false },
+    private val shouldAutoAccept: () -> Boolean = { false },
+    private val pendingPermissions: (String) -> List<PermissionRequest> = { emptyList() },
+    /** Prior conversation carried here by an in-session agent switch. */
+    private val continuation: ChatContinuation? = null,
+    /** Keeps the pre-switch transcript attached to the session created on the new agent. */
+    private val continuityStore: SessionContinuityStore? = null,
 ) : ViewModel() {
+    /**
+     * Messages from before the agent switch, kept ahead of everything the new backend returns.
+     * Ids are namespaced so they can never collide with ids minted by the new runtime.
+     */
+    private val continuationMessages: List<ChatMessage> =
+        continuation?.messages.orEmpty().map { message ->
+            message.copy(id = carriedMessageId(message.id), isStreaming = false)
+        }
+    private var transcriptPrefix: List<ChatMessage> = continuationMessages
+    private var continuationSourceLabel: String = continuation?.sourceLabel.orEmpty()
+    private var continuationTitle: String? =
+        continuation?.title?.takeIf { it.isNotBlank() && continuationMessages.isNotEmpty() }
+
+    /** Handoff block waiting to be prefixed to the first prompt sent on the new agent. */
+    private var pendingHandoffContext: String? =
+        continuation
+            ?.takeIf { it.messages.isNotEmpty() }
+            ?.let { buildHandoffContext(continuationMessages, sourceLabel = it.sourceLabel) }
+
+    /**
+     * Incremented when [continueFrom] gives this view model a different carried conversation: a
+     * send already under way for the chat it replaced checks it and stops.
+     */
+    private var continuationEpoch: Long = 0L
+
+    /** Prompt and command jobs launched for the current chat, cancelled when [continueFrom] replaces it. */
+    private val activeTurnJobs = mutableSetOf<Job>()
+
     private val _uiState =
         MutableStateFlow(
             ChatUiState(
                 backendName = backend?.displayName.orEmpty(),
+                sessionTitle = continuationTitle.orEmpty(),
+                messages = continuationMessages,
+                selectedWorkspacePath = continuation?.directory,
                 contextBreakdownAvailable = (backend as? RuntimeTarget)?.capabilities?.contextBreakdown == true,
                 compactAvailable = (backend as? RuntimeTarget)?.capabilities?.compact == true,
                 sideQuestionsAvailable = (backend as? RuntimeTarget)?.capabilities?.sideQuestions == true,
@@ -289,7 +340,15 @@ class ChatViewModel(
     private val previews = ChatPreviews(backend, viewModelScope, _uiState, turnSnapshots, restorePoints)
 
     private val permissions =
-        ChatPermissions(backend, viewModelScope, _uiState, onPermissionResolved, permissionNotAppliedMessage, appApprovals)
+        ChatPermissions(
+            backend,
+            viewModelScope,
+            _uiState,
+            onPermissionResolved,
+            permissionNotAppliedMessage,
+            appApprovals,
+            shouldAutoAccept,
+        )
 
     private val questions =
         ChatQuestions(backend, viewModelScope, _uiState, onQuestionResolved, questionAnswerRequiredMessage, questionFailedMessage)
@@ -415,10 +474,14 @@ class ChatViewModel(
             unrecordedPromptIds = undelivered::pendingIds,
         )
 
+    /** Subagent sessions and their parents, for [handleEvent]'s stall clock. */
+    private val lineage = SessionLineage()
+
     /** This view model's key in the floating todo overlay's registry. */
     private val floatingTodoKey: String = UUID.randomUUID().toString()
 
     init {
+        (backend as? CodexTarget)?.let(contextUsage::trackCodexUsage)
         if (publishFloatingTodoOverlay) {
             // The overlay lives outside this chat screen, so the chats dismissal and the overlay's
             // share one via this flow: a dismissal from either surface lands in
@@ -753,10 +816,6 @@ class ChatViewModel(
      */
     fun setFastMode(enabled: Boolean?) = modelSelection.setFastMode(enabled)
 
-    fun setAutoAcceptPermissions(enabled: Boolean) {
-        _uiState.update { it.copy(autoAcceptPermissions = enabled) }
-    }
-
     fun setSendBehavior(behavior: String) {
         _sendBehavior.value = behavior
     }
@@ -866,6 +925,14 @@ class ChatViewModel(
         lastOpenedParent = parent
         lastOpenedDirectory = directory
         lastOpenedReadOnly = readOnly
+        continuationTitle = null
+        val record = continuityStore?.load(currentBackend.id, sessionId)
+        transcriptPrefix = record?.messages.orEmpty().mapNotNull(::fromContinuityMessage)
+        continuationSourceLabel = record?.sourceLabel.orEmpty()
+        pendingHandoffContext =
+            record
+                ?.takeIf { !it.delivered && transcriptPrefix.isNotEmpty() }
+                ?.let { buildHandoffContext(transcriptPrefix, sourceLabel = it.sourceLabel) }
         // Switching away from whatever chat was previously loaded here must drop its running
         // state too — otherwise the composer opens the new chat already stuck on the stop button
         // because the old chat happened to be mid-turn when the user navigated away.
@@ -902,6 +969,8 @@ class ChatViewModel(
                 // Prompts sent here but not recorded yet would otherwise read as swallowed.
                 unrecordedBubbles = undelivered.bubbles(sessionId),
                 initialDraft = initialDraft,
+                carried = transcriptPrefix,
+                waitingPermissions = pendingPermissions(sessionId),
             )
         }
         if (alreadyRunning) runWatch.recordProgress()
@@ -1065,8 +1134,188 @@ class ChatViewModel(
         turnEnd.forgetInterrupts()
         sideQuestions.dismiss()
         turnEnd.forgetLastSettle()
+        forgetContinuation()
         _uiState.update { it.startingNewChat() }
         checkWorktreeAvailable()
+    }
+
+    /** A new or reopened chat carries nothing from another agent unless its own record says so. */
+    private fun forgetContinuation() {
+        transcriptPrefix = emptyList()
+        continuationSourceLabel = ""
+        continuationTitle = null
+        pendingHandoffContext = null
+    }
+
+    /**
+     * Replaces this runtime's chat with a conversation carried over from another agent: the
+     * transcript stays on screen and the next prompt carries it as context.
+     *
+     * Used instead of creating another keyed view model per switch, so each runtime keeps one
+     * instance with one event subscription and a long session of switching back and forth does
+     * not accumulate abandoned view models.
+     */
+    fun continueFrom(continuation: ChatContinuation) {
+        // Work started for the chat this replaces must not resume later and take this one's
+        // carried context or state.
+        continuationEpoch++
+        cancelActiveTurns()
+        val seedMessages =
+            continuation.messages.map { message ->
+                message.copy(id = carriedMessageId(message.id), isStreaming = false)
+            }
+        transcriptPrefix = seedMessages
+        continuationSourceLabel = continuation.sourceLabel
+        continuationTitle = continuation.title.takeIf { it.isNotBlank() && seedMessages.isNotEmpty() }
+        pendingHandoffContext =
+            continuation
+                .takeIf { it.messages.isNotEmpty() }
+                ?.let { buildHandoffContext(seedMessages, sourceLabel = it.sourceLabel) }
+        lastOpenedSessionId = null
+        lastOpenedTitle = ""
+        lastOpenedParent = null
+        lastOpenedDirectory = null
+        lastOpenedReadOnly = false
+        heldPrompts.dropNewChatPrompts()
+        streamCache.forgetChat(awaitTranscript = false)
+        subagentView.forgetInline()
+        questions.forgetDismissals()
+        pullRequestBadges.forgetDismissals()
+        turnEnd.forgetInterrupts()
+        sideQuestions.dismiss()
+        turnEnd.forgetLastSettle()
+        isForking = false
+        stickySessionError = null
+        _uiState.update {
+            it.startingNewChat().copy(
+                sessionTitle = continuationTitle.orEmpty(),
+                messages = seedMessages,
+                selectedWorkspacePath = continuation.directory,
+                attachments = emptyList(),
+                editDraft = null,
+            )
+        }
+        checkWorktreeAvailable()
+    }
+
+    /** Tracks a prompt or command job so [continueFrom] can cancel work for the replaced chat. */
+    private fun launchTurn(block: suspend CoroutineScope.() -> Unit) {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) { block() }
+        synchronized(activeTurnJobs) { activeTurnJobs += job }
+        job.invokeOnCompletion {
+            synchronized(activeTurnJobs) { activeTurnJobs.remove(job) }
+        }
+        job.start()
+    }
+
+    private fun cancelActiveTurns() {
+        val jobs =
+            synchronized(activeTurnJobs) {
+                activeTurnJobs.toList().also { activeTurnJobs.clear() }
+            }
+        jobs.forEach { it.cancel() }
+    }
+
+    private fun takePendingHandoffContext(): String? {
+        val context = pendingHandoffContext ?: return null
+        pendingHandoffContext = null
+        return context
+    }
+
+    private fun restorePendingHandoffContext(context: String?) {
+        if (context != null && pendingHandoffContext == null) pendingHandoffContext = context
+    }
+
+    /**
+     * Keeps the transcript from before an agent switch attached to the session just created on the
+     * new runtime, so reopening it from the drawer does not show only the post-switch half.
+     */
+    private fun saveContinuationPrefix(
+        sessionId: String,
+        prefix: List<ChatMessage>,
+        sourceLabel: String,
+    ) {
+        val store = continuityStore ?: return
+        val runtimeId = backend?.id ?: return
+        val stored = prefix.mapNotNull(::toContinuityMessage)
+        if (stored.isEmpty()) return
+        store.save(runtimeId, sessionId, ContinuityRecord(messages = stored, sourceLabel = sourceLabel, delivered = false))
+    }
+
+    /** Records that the first prompt carrying the pre-switch context reached the new backend. */
+    private fun markContinuationDelivered(sessionId: String) {
+        val store = continuityStore ?: return
+        val runtimeId = backend?.id ?: return
+        val record = store.load(runtimeId, sessionId) ?: return
+        if (!record.delivered) store.save(runtimeId, sessionId, record.copy(delivered = true))
+    }
+
+    /**
+     * Creates the session a prompt or command is about to use. Null when the chat this send belongs
+     * to has since been replaced by [continueFrom]; a session made meanwhile is deleted again.
+     */
+    private suspend fun createTurnSession(
+        currentBackend: OpenCodeBackend,
+        title: String?,
+        directory: String?,
+        expectedContinuationEpoch: Long,
+    ): OpenCodeSession? {
+        if (continuationEpoch != expectedContinuationEpoch) return null
+        val session = currentBackend.createSession(title = title, directory = directory)
+        if (continuationEpoch != expectedContinuationEpoch) {
+            runCatching { currentBackend.deleteSession(session.id) }
+            return null
+        }
+        return session
+    }
+
+    /** Ties a carried conversation to the session just created for it on this runtime. */
+    private fun adoptContinuation(
+        sessionId: String,
+        prefix: List<ChatMessage>,
+        sourceLabel: String,
+        draftGeneration: Long,
+    ) {
+        saveContinuationPrefix(sessionId, prefix, sourceLabel)
+        if (_uiState.value.chatGeneration == draftGeneration) continuationTitle = null
+    }
+
+    private fun toContinuityMessage(message: ChatMessage): ContinuityMessage? {
+        val attachments =
+            message.attachments.map { attachment ->
+                ContinuityAttachment(
+                    filename = attachment.filename,
+                    mime = attachment.mime,
+                    // A pasted image as a data URL is too large to keep in the preferences.
+                    url = attachment.url.takeUnless { it.startsWith("data:") && it.length > MAX_CONTINUITY_URL_CHARS }.orEmpty(),
+                )
+            }
+        if (message.text.isBlank() && attachments.isEmpty()) return null
+        return ContinuityMessage(
+            id = message.id,
+            isUser = message.isUser,
+            text = message.text,
+            timestamp = message.timestamp,
+            completedAt = message.completedAt,
+            attachments = attachments,
+        )
+    }
+
+    private fun fromContinuityMessage(stored: ContinuityMessage): ChatMessage? {
+        val attachments = stored.attachments.map { PromptAttachment(it.filename, it.mime, it.url) }
+        if (stored.text.isBlank() && attachments.isEmpty()) return null
+        return ChatMessage(
+            id = stored.id,
+            isUser = stored.isUser,
+            parts =
+                stored.text.takeIf { it.isNotBlank() }?.let {
+                    listOf(ChatPart.Text(id = "${stored.id}:text", text = it))
+                }.orEmpty(),
+            attachments = attachments,
+            timestamp = stored.timestamp,
+            completedAt = stored.completedAt,
+            isStreaming = false,
+        )
     }
 
     /** How many of the user's messages went out before the one being sent: its turn number. */
@@ -1154,7 +1403,11 @@ class ChatViewModel(
      * when the runtime drops the rewound messages for good. See
      * [com.yugahashimoto.andcode.runtime.RuntimeCapabilities.checkpoints] for which runtimes can.
      */
-    fun rewindTo(messageId: String) = rewind.rewindTo(messageId)
+    fun rewindTo(messageId: String) {
+        // Messages carried from another agent exist only on this client, not in this session.
+        if (isCarriedMessageId(messageId)) return
+        rewind.rewindTo(messageId)
+    }
 
     /** Takes a rewind back: the files return to how the chat left them, and so do the messages. */
     fun undoRewind() = rewind.undoRewind()
@@ -1176,6 +1429,7 @@ class ChatViewModel(
         val currentBackend = backend ?: return
         val sessionId = _uiState.value.sessionId ?: return
         if (_uiState.value.isRunning || _uiState.value.isReadOnly || isForking) return
+        if (isCarriedMessageId(messageId)) return
         val nativeFork = (currentBackend as? RuntimeTarget)?.capabilities?.forkSessions == true
         val snapshotMessages = _uiState.value.messages
         val generation = _uiState.value.chatGeneration
@@ -1294,7 +1548,10 @@ class ChatViewModel(
     fun editLastUserMessage() = messageEdit.editLastUserMessage()
 
     /** Deletes the user message [messageId] and everything after it; see [ChatMessageEdit.deleteMessagesFrom]. */
-    fun deleteMessagesFrom(messageId: String) = messageEdit.deleteMessagesFrom(messageId)
+    fun deleteMessagesFrom(messageId: String) {
+        if (isCarriedMessageId(messageId)) return
+        messageEdit.deleteMessagesFrom(messageId)
+    }
 
     /** Clears [ChatUiState.editDraft] once the composer has copied it into its own input state. */
     fun consumeEditDraft() {
@@ -1310,6 +1567,22 @@ class ChatViewModel(
      * comments are about the turn's result, so cutting the turn short would review half of it.
      */
     fun sendReview(text: String) = send(text, fromComposer = false)
+
+    /**
+     * Sends the answers from an [AsyncQuestionCard]: an ordinary prompt to [sessionId] that, like a
+     * review, leaves the composer alone and waits for a running turn instead of interrupting it.
+     * False when the card's chat is not the open, writable, connected one.
+     */
+    fun sendAsyncReply(
+        sessionId: String,
+        text: String,
+    ): Boolean {
+        val state = _uiState.value
+        if (state.sessionId != sessionId || state.isReadOnly) return false
+        if (!state.isConnected || text.isBlank()) return false
+        send(text, fromComposer = false)
+        return true
+    }
 
     private fun send(
         text: String,
@@ -1509,19 +1782,29 @@ class ChatViewModel(
         // dispatcher runs it - long enough for another chat to have been started. See
         // SystemPromptDraft.applyDraftSystemPrompt.
         val draftGeneration = _uiState.value.chatGeneration
-        viewModelScope.launch {
+        // What a conversation carried from another agent adds to this send, taken now: the first
+        // prompt after the switch carries it, and a failed send puts it back for the next one.
+        val prefixSnapshot = transcriptPrefix
+        val titleSnapshot = continuationTitle
+        val sourceLabelSnapshot = continuationSourceLabel
+        val continuationEpochSnapshot = continuationEpoch
+        val handoffContextSnapshot = takePendingHandoffContext()
+        launchTurn {
             // Captured once the target session is known so onFailure below can tell whether the
             // failure still concerns the chat currently on screen.
             var capturedSessionId: String? = null
+            var handoffContextSent = false
             runCatching {
                 val existingSessionId = _uiState.value.sessionId
                 val session =
                     if (existingSessionId == null) {
-                        currentBackend.createSession(
-                            // Let OpenCode generate the concise chat summary from the first prompt.
-                            title = null,
+                        createTurnSession(
+                            currentBackend,
+                            // A carried chat keeps its title; otherwise OpenCode names it from the first prompt.
+                            title = titleSnapshot,
                             directory = newChatDirectory(text, draftGeneration),
-                        )
+                            expectedContinuationEpoch = continuationEpochSnapshot,
+                        ) ?: return@runCatching
                     } else {
                         null
                     }
@@ -1529,6 +1812,7 @@ class ChatViewModel(
                 capturedSessionId = targetSessionId
                 if (session != null) {
                     adoptNewSession(session, draftGeneration)
+                    adoptContinuation(session.id, prefixSnapshot, sourceLabelSnapshot, draftGeneration)
                     trackOutgoingPrompt(session.id, userMessage.id, currentBackend as? RuntimeTarget, interrupting)
                 }
                 if (existingSessionId != null && modelSelection.shouldSummarizeBeforePrompt()) {
@@ -1542,11 +1826,12 @@ class ChatViewModel(
                     contextUsage.refresh(targetSessionId)
                 }
                 if (interrupting) sentTurn.interruptRunningTurn(currentBackend, targetSessionId)
+                if (continuationEpoch != continuationEpochSnapshot) return@runCatching
                 restorePoints.recordTurnSnapshot(targetSessionId, turnAtSend, session?.directory)
                 currentBackend.sendMessage(
                     targetSessionId,
                     PromptRequest(
-                        text = outgoingText,
+                        text = handoffContextSnapshot?.let { appendHandoffContext(it, outgoingText) } ?: outgoingText,
                         providerId = providerAtSend,
                         modelId = modelAtSend,
                         agent = agentAtSend,
@@ -1556,6 +1841,9 @@ class ChatViewModel(
                         ultracode = ultracodeAtSend,
                     ),
                 )
+                handoffContextSent = true
+                if (handoffContextSnapshot != null) markContinuationDelivered(targetSessionId)
+                if (continuationEpoch != continuationEpochSnapshot) return@runCatching
                 sentTurn.refreshTitleAfterSend(currentBackend, targetSessionId)
                 if (usesComposer) {
                     _uiState.update {
@@ -1575,6 +1863,13 @@ class ChatViewModel(
                 sentTurn.followTurn(currentBackend, targetSessionId, messageIdsBeforeSend, runGenerationAtSend, pendingPreviewsByFilename)
             }.onFailure { error ->
                 undelivered.forget(userMessage.id)
+                // Cancelled because continueFrom replaced this chat: nothing here is the user's to see. A timeout
+                // inside the backend call is a CancellationException too, but this turn is still live: that one fails
+                // the send like any other error.
+                if (error is CancellationException && !currentCoroutineContext().isActive) throw error
+                if (!handoffContextSent && _uiState.value.chatGeneration == draftGeneration) {
+                    restorePendingHandoffContext(handoffContextSnapshot)
+                }
                 sentTurn.failSend(error, capturedSessionId, draftGeneration)
             }
         }
@@ -1745,44 +2040,62 @@ class ChatViewModel(
 
         // As in sendMessage - which chat asked, so a preset is not applied to a different one.
         val draftGeneration = _uiState.value.chatGeneration
-        viewModelScope.launch {
+        val prefixSnapshot = transcriptPrefix
+        val titleSnapshot = continuationTitle
+        val sourceLabelSnapshot = continuationSourceLabel
+        val continuationEpochSnapshot = continuationEpoch
+        launchTurn {
             var capturedSessionId: String? = null
             runCatching {
                 val existingSessionId = _uiState.value.sessionId
                 val session =
                     if (existingSessionId == null) {
-                        currentBackend.createSession(
-                            title = null,
+                        createTurnSession(
+                            currentBackend,
+                            title = titleSnapshot,
                             directory = newChatDirectory("$command $arguments", draftGeneration),
-                        )
+                            expectedContinuationEpoch = continuationEpochSnapshot,
+                        ) ?: return@runCatching
                     } else {
                         null
                     }
                 val targetSessionId = existingSessionId ?: requireNotNull(session).id
                 capturedSessionId = targetSessionId
-                if (session != null) adoptNewSession(session, draftGeneration)
+                if (session != null) {
+                    adoptNewSession(session, draftGeneration)
+                    adoptContinuation(session.id, prefixSnapshot, sourceLabelSnapshot, draftGeneration)
+                }
 
                 if (interrupting) sentTurn.interruptRunningTurn(currentBackend, targetSessionId)
+                if (continuationEpoch != continuationEpochSnapshot) return@runCatching
                 restorePoints.recordTurnSnapshot(targetSessionId, turnAtSend, session?.directory)
 
+                // Commands run through the runtime's command endpoint without a handoff prefix;
+                // any pending context stays queued for the next plain prompt (the continuity record
+                // remains undelivered until that send succeeds).
                 // The command endpoint on OpenCode runs the whole turn before answering, so it is
                 // fired in its own coroutine: the poll loop below (and the SSE stream) drive the UI
                 // without waiting on an HTTP call that may outlive a long turn.
-                viewModelScope.launch {
+                launch {
                     runCatching {
                         currentBackend.executeCommand(
                             sessionId = targetSessionId,
                             command = command,
                             arguments = arguments,
                         )
-                    }.onFailure { error -> reportError(error) }
+                    }.onFailure { error ->
+                        if (error is CancellationException && !currentCoroutineContext().isActive) throw error
+                        reportError(error)
+                    }
                 }
 
+                if (continuationEpoch != continuationEpochSnapshot) return@runCatching
                 sentTurn.refreshTitleAfterSend(currentBackend, targetSessionId)
                 if (usesComposer) clearDraft(targetSessionId)
                 sentTurn.followTurn(currentBackend, targetSessionId, messageIdsBeforeSend, runGenerationAtSend)
             }.onFailure { error ->
                 undelivered.forget(userMessage.id)
+                if (error is CancellationException && !currentCoroutineContext().isActive) throw error
                 sentTurn.failSend(error, capturedSessionId, draftGeneration)
             }
         }
@@ -1855,10 +2168,16 @@ class ChatViewModel(
      */
     fun checkForStall() = runWatch.checkForStall()
 
+    /** Whether [sessionId] is the open chat, or a subagent it started: progress there is the chat's progress. */
+    private fun isOpenChatOrItsSubagent(
+        sessionId: String?,
+        activeSession: String,
+    ): Boolean = sessionId != null && (sessionId == activeSession || lineage.isDescendantOf(sessionId, activeSession))
+
     private fun handleEvent(event: OpenCodeEvent) {
         runWatch.noteStreamEvent()
         val activeSession = _uiState.value.sessionId
-        if (activeSession != null && event.sessionIdOrNull() == activeSession && event.provesRunProgress()) {
+        if (activeSession != null && event.provesRunProgress() && isOpenChatOrItsSubagent(event.sessionIdOrNull(), activeSession)) {
             runWatch.recordProgress()
         }
         when (event) {
@@ -1887,8 +2206,9 @@ class ChatViewModel(
                 if (streamCache.isUserMessage(messageId)) return
                 val partId = part.id ?: messageId
                 val chatPart = part.toChatPart(messageId) ?: return
+                (chatPart as? ChatPart.Tool)?.subagent?.targetThreadId?.let { lineage.remember(it, activeSession) }
                 if (subagentView.showInlinePart(partId, chatPart)) return
-                streamCache.showPart(messageId, partId, chatPart)
+                streamCache.showPart(messageId, partId, chatPart, event.settled)
             }
             is OpenCodeEvent.MessagePartDelta -> {
                 if (subagentView.isInline) return
@@ -1960,6 +2280,23 @@ class ChatViewModel(
                         error = message,
                     )
                 }
+                val restarted = event.name == RuntimeActivityRepository.RUNTIME_RESTARTED_ERROR_NAME
+                if (restarted && activeSession != null && event.sessionId == activeSession) {
+                    // The restart took its questions and approvals with it; the app's own approvals stay, still answerable.
+                    _uiState.value.pendingQuestions.forEach { onQuestionResolved(it.request.id) }
+                    _uiState.update {
+                        it.copy(
+                            pendingQuestions = emptyList(),
+                            permissions =
+                                it.permissions.filter {
+                                        request ->
+                                    AppApprovals.isAppRaised(request.id)
+                                },
+                        )
+                    }
+                    turnEnd.settleAfterRestart(activeSession)
+                    return
+                }
                 // The failed turn owned the queue's turn-end; without this drain the prompts
                 // behind it sat stranded until some later turn happened to end with an idle.
                 heldPrompts.drain()
@@ -1973,8 +2310,9 @@ class ChatViewModel(
                     transientRecovery.scheduleTransientRecovery()
                 }
             }
-            is OpenCodeEvent.SessionCreated -> Unit
+            is OpenCodeEvent.SessionCreated -> lineage.remember(event.session.id, event.session.parentId)
             is OpenCodeEvent.SessionUpdated -> {
+                lineage.remember(event.session.id, event.session.parentId)
                 // A rewind made permanent, or made or undone elsewhere (another device, the TUI).
                 rewind.onSessionUpdated(event.session)
                 // A title the runtime settles on after the first prompt reaches the header and the drawer.

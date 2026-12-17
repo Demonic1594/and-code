@@ -201,6 +201,8 @@
     <string name="provider_confirmation_code">Código de confirmação</string>
     <string name="provider_auth_in_progress">Conectando…</string>
     <string name="provider_auth_failed">A autenticação do provedor falhou. Tente novamente.</string>
+    <string name="provider_api_key_save_timeout">O salvamento da chave de API expirou. O runtime não respondeu a tempo; verifique se ele está em execução e tente novamente.</string>
+    <string name="provider_api_key_runtime_unavailable">Nenhum runtime está conectado, então a chave não pode ser salva. Conecte um runtime e tente novamente.</string>
     <string name="provider_add_custom">Adicionar provedor personalizado</string>
     <string name="provider_add_custom_title">Adicionar provedor personalizado</string>
     <string name="provider_custom_help">Adicione qualquer API compatível com OpenAI que não esteja na lista de provedores do OpenCode. Em seguida, você será solicitado a informar a chave de API dele.</string>
@@ -511,6 +513,8 @@
     <string name="cd_run_settings">Abrir configurações de execução</string>
     <string name="run_settings_auto_accept_caption">Aprova pedidos de permissão sem perguntar</string>
     <string name="run_settings_model_default">Padrão do modelo</string>
+    <string name="run_settings_default_effort">Padrão do modelo (%1$s)</string>
+    <string name="run_settings_default_effort_short">%1$s (padrão)</string>
     <string name="run_settings_section_agent">Agente</string>
     <string name="run_settings_section_thinking">Nível de raciocínio</string>
     <string name="notification_live_working">Trabalhando…</string>
@@ -655,6 +659,7 @@
     <string name="language_arabic">العربية</string>
     <string name="language_bengali">বাংলা</string>
     <string name="language_persian">فارسی</string>
+    <string name="language_turkish">Türkçe</string>
     <string name="ui_font_size_row">Tamanho da fonte da interface</string>
     <string name="code_font_size_row">Tamanho da fonte do código</string>
     <string name="section_chat_settings">Chat</string>
@@ -969,6 +974,9 @@
     <string name="side_question_needs_chat">Envie uma mensagem primeiro: uma pergunta à parte é sobre o que já está no chat, e este chat ainda não começou.</string>
     <string name="side_question_failed">Sem resposta: %1$s</string>
     <string name="side_question_failed_unknown">%1$s não deu resposta.</string>
+    <string name="slash_help_title">Comandos</string>
+    <string name="slash_help_backend_note">Os comandos do agente conectado também aparecem ao digitar /.</string>
+    <string name="slash_help_close">Fechar</string>
 
     <!-- Chat home -->
     <string name="side_panel_files_title">Arquivos</string>
@@ -1189,7 +1197,6 @@
     <string name="setup_sign_in_description">Conecte as contas que seus agentes vão usar.</string>
     <string name="setup_sign_in_none_installed">Nenhum agente instalado ainda, então não há nada em que fazer login.</string>
     <string name="setup_runtime_shared_note">Os agentes selecionados compartilham um ambiente Linux, então o download acontece apenas uma vez.</string>
-    <string name="local_agent_on_device">%1$s · Local</string>
     <string name="runtime_status_stopped_reason">O ambiente local está parado</string>
     <string name="runtime_status_connecting_reason">Conectando ao ambiente local</string>
     <string name="claude_error_runtime_missing">O ambiente Linux ainda não está instalado</string>
@@ -1905,6 +1912,7 @@
     <string name="file_edit_error_write_failed">Não foi possível salvar o arquivo.</string>
     <string name="file_edit_error_generic">Não foi possível editar o arquivo.</string>
     <string name="usage_title">Uso</string>
+    <string name="usage_codex_note">Só são contados os tokens do Codex registrados neste dispositivo. Os custos não incluem o Codex.</string>
     <string name="usage_kind_input">Entrada</string>
     <string name="usage_kind_output">Saída</string>
     <string name="usage_kind_reasoning">Raciocínio</string>
@@ -1951,9 +1959,9 @@
         <item quantity="other">%d chats não puderam ser lidos; o uso deles não está incluído.</item>
     </plurals>
     <plurals name="usage_untracked">
-        <item quantity="one">%d chat do Codex ou Antigravity não é contado: esses agentes ainda não informam o uso de tokens.</item>
-        <item quantity="many">%d chats do Codex ou Antigravity não são contados: esses agentes ainda não informam o uso de tokens.</item>
-        <item quantity="other">%d chats do Codex ou Antigravity não são contados: esses agentes ainda não informam o uso de tokens.</item>
+        <item quantity="one">Conversas sem registro de uso de tokens: %d</item>
+        <item quantity="many">Conversas sem registro de uso de tokens: %d</item>
+        <item quantity="other">Conversas sem registro de uso de tokens: %d</item>
     </plurals>
     <string name="editor_more">Mais opções</string>
     <string name="cd_previous_match">Ocorrência anterior</string>
@@ -2463,4 +2471,8 @@
     <string name="native_access_add_allow">Permitir</string>
     <string name="native_access_add_deny">Negar</string>
     <string name="native_access_remove">Remover a regra para %1$s</string>
+    <string name="add_to_chat">Adicionar à conversa</string>
+    <string name="remove_chat_quote">Remover citação</string>
+    <string name="picker_continue_caption">Trocar de agente mantém esta conversa aberta e leva o contexto para o novo agente.</string>
+    <string name="chat_error_switch_agent">Trocar de agente</string>
 </resources>

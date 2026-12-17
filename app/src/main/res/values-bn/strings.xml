@@ -136,6 +136,8 @@
     <string name="provider_confirmation_code">নিশ্চিতকরণ কোড</string>
     <string name="provider_auth_in_progress">সংযুক্ত হচ্ছে…</string>
     <string name="provider_auth_failed">প্রোভাইডার প্রমাণীকরণ ব্যর্থ হয়েছে। আবার চেষ্টা করুন।</string>
+    <string name="provider_api_key_save_timeout">API কী সংরক্ষণের সময় শেষ হয়েছে। রানটাইম সময়মতো উত্তর দেয়নি; এটি চলছে কিনা যাচাই করে আবার চেষ্টা করুন।</string>
+    <string name="provider_api_key_runtime_unavailable">কোনো রানটাইম সংযুক্ত নেই, তাই কীটি সংরক্ষণ করা যাচ্ছে না। একটি রানটাইম সংযুক্ত করে আবার চেষ্টা করুন।</string>
     <string name="provider_add_custom">কাস্টম প্রোভাইডার যোগ করুন</string>
     <string name="provider_add_custom_title">কাস্টম প্রোভাইডার যোগ করুন</string>
     <string name="provider_custom_help">OpenCode-এর প্রোভাইডার তালিকায় নেই এমন যেকোনো OpenAI-সামঞ্জস্যপূর্ণ API যোগ করুন। এরপর এর API কী চাওয়া হবে।</string>
@@ -405,6 +407,8 @@
     <string name="run_settings_title">রান সেটিংস</string>
     <string name="run_settings_auto_accept_caption">না জিজ্ঞেস করেই অনুমতির অনুরোধ অনুমোদন করুন</string>
     <string name="run_settings_model_default">মডেল ডিফল্ট</string>
+    <string name="run_settings_default_effort">মডেল ডিফল্ট (%1$s)</string>
+    <string name="run_settings_default_effort_short">%1$s (ডিফল্ট)</string>
     <string name="run_settings_section_thinking">চিন্তার মাত্রা</string>
     <string name="run_settings_section_agent">এজেন্ট</string>
     <string name="cd_run_settings">রান সেটিংস খুলুন</string>
@@ -518,6 +522,7 @@
     <string name="language_arabic">العربية</string>
     <string name="language_bengali">বাংলা</string>
     <string name="language_persian">فارسی</string>
+    <string name="language_turkish">Türkçe</string>
     <string name="ui_font_size_row">UI ফন্ট সাইজ</string>
     <string name="code_font_size_row">কোড ফন্ট সাইজ</string>
     <string name="syntax_theme_row">সিনট্যাক্স থিম</string>
@@ -753,6 +758,9 @@
     <string name="slash_desc_agent">এজেন্ট বদলান</string>
     <string name="slash_desc_attach">ফাইল সংযুক্ত করুন</string>
     <string name="slash_desc_help">সাহায্য দেখান</string>
+    <string name="slash_help_title">কমান্ড</string>
+    <string name="slash_help_backend_note">/ লিখলে সংযুক্ত এজেন্টের কমান্ডও দেখা যায়।</string>
+    <string name="slash_help_close">বন্ধ করুন</string>
     <string name="side_panel_files_title">ফাইল</string>
     <string name="side_panel_files_desc">ফাইল এক্সপ্লোরার</string>
     <string name="action_copy">কপি</string>
@@ -904,7 +912,6 @@
     <string name="setup_sign_in_description">আপনার এজেন্টরা যে অ্যাকাউন্ট ব্যবহার করবে তা সংযুক্ত করুন।</string>
     <string name="setup_sign_in_none_installed">এখনো কোনো এজেন্ট ইনস্টল করা নেই, তাই সাইন ইন করার কিছু নেই।</string>
     <string name="setup_runtime_shared_note">নির্বাচিত এজেন্টরা একটি লিনাক্স এনভায়রনমেন্ট শেয়ার করে, তাই এই ডাউনলোড একবারই হয়।</string>
-    <string name="local_agent_on_device">%1$s · লোকাল</string>
     <string name="runtime_status_stopped_reason">লোকাল রানটাইম থেমে আছে</string>
     <string name="runtime_status_connecting_reason">লোকাল রানটাইমে সংযুক্ত হচ্ছে</string>
     <string name="runtime_connection_unhealthy">লোকাল OpenCode রানটাইম সুস্থ নেই</string>
@@ -1168,7 +1175,8 @@
     <string name="usage_cost">খরচ</string>
     <string name="usage_daily">দৈনিক ব্যবহার</string>
     <string name="usage_daily_average">দিনে গড়ে %1$s</string>
-    <string name="usage_empty_body">OpenCode চ্যাটের জন্য এবং Claude Code চ্যাটের পরের উত্তর থেকে টোকেনের সংখ্যা ও খরচ এখানে দেখা যাবে।</string>
+    <string name="usage_empty_body">সমর্থিত চ্যাটের টোকেন ব্যবহার এবং খরচ জানা থাকলে তা এখানে দেখা যাবে।</string>
+    <string name="usage_codex_note">শুধু এই ডিভাইসে রেকর্ড করা Codex টোকেন গণনা করা হয়। খরচে Codex অন্তর্ভুক্ত নয়।</string>
     <string name="usage_empty_title">এখনো কোনো ব্যবহার নেই</string>
     <string name="usage_kind_cache_read">ক্যাশ পড়া</string>
     <string name="usage_kind_cache_write">ক্যাশ লেখা</string>
@@ -1392,8 +1400,8 @@
         <item quantity="other">%dটি চ্যাট পড়া যায়নি, তাই তাদের ব্যবহারের তথ্য নেই।</item>
     </plurals>
     <plurals name="usage_untracked">
-        <item quantity="one">%dটি Codex বা Antigravity চ্যাট গণনায় নেই: ওই এজেন্টরা এখনো টোকেন ব্যবহার রিপোর্ট করে না।</item>
-        <item quantity="other">%dটি Codex বা Antigravity চ্যাট গণনায় নেই: ওই এজেন্টরা এখনো টোকেন ব্যবহার রিপোর্ট করে না।</item>
+        <item quantity="one">টোকেন ব্যবহারের তথ্য নেই এমন চ্যাট: %d</item>
+        <item quantity="other">টোকেন ব্যবহারের তথ্য নেই এমন চ্যাট: %d</item>
     </plurals>
     <plurals name="message_search_progress">
         <item quantity="one">%2$dটির মধ্যে %1$dটি চ্যাট খোঁজা হয়েছে</item>
@@ -2354,4 +2362,8 @@
     <string name="native_access_add_allow">অনুমতি দিন</string>
     <string name="native_access_add_deny">প্রত্যাখ্যান করুন</string>
     <string name="native_access_remove">%1$s-এর নিয়মটি সরিয়ে ফেলুন</string>
+    <string name="add_to_chat">চ্যাটে যোগ করুন</string>
+    <string name="remove_chat_quote">উদ্ধৃতি সরান</string>
+    <string name="picker_continue_caption">এজেন্ট বদলালেও এই চ্যাট খোলা থাকবে এবং কথোপকথনের প্রসঙ্গ নতুন এজেন্টে চলে যাবে।</string>
+    <string name="chat_error_switch_agent">এজেন্ট বদল করুন</string>
 </resources>

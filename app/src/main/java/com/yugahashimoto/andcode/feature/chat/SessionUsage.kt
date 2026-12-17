@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.feature.chat
 
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
+import com.yugahashimoto.andcode.core.api.OpenCodeSessionTokens
 import com.yugahashimoto.andcode.core.pricing.PriceCatalog
 import java.util.Locale
 
@@ -38,7 +39,6 @@ internal fun summarizeSessionUsage(
 ): SessionUsage? {
     val assistant = messages.filterNot { it.info.role.equals("user", ignoreCase = true) }
     val withTokens = assistant.mapNotNull { it.info.tokens }
-    if (withTokens.isEmpty()) return null
     val costs = assistant.mapNotNull { it.info.cost }
 
     // Turns the runtime priced at nothing or not at all are the ones a catalog estimates.
@@ -58,14 +58,27 @@ internal fun summarizeSessionUsage(
         )
     }
     val estimates = if (catalog == null) emptyList() else assistant.mapNotNull { estimateOf(it.info) }
+    return summarizeTokenUsage(
+        withTokens,
+        costs.takeIf { it.isNotEmpty() }?.sum(),
+        estimates.takeIf { it.isNotEmpty() }?.sum(),
+    )
+}
+
+internal fun summarizeTokenUsage(
+    withTokens: List<OpenCodeSessionTokens>,
+    cost: Double? = null,
+    estimatedCost: Double? = null,
+): SessionUsage? {
+    if (withTokens.isEmpty()) return null
     return SessionUsage(
         inputTokens = withTokens.sumOf { it.input },
         outputTokens = withTokens.sumOf { it.output },
         reasoningTokens = withTokens.sumOf { it.reasoning },
         cacheReadTokens = withTokens.sumOf { it.cache?.read ?: 0L },
         cacheWriteTokens = withTokens.sumOf { it.cache?.write ?: 0L },
-        costUsd = costs.takeIf { it.isNotEmpty() }?.sum(),
-        estimatedCostUsd = estimates.takeIf { it.isNotEmpty() }?.sum(),
+        costUsd = cost,
+        estimatedCostUsd = estimatedCost,
     )
 }
 

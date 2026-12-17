@@ -34,7 +34,9 @@ import kotlinx.serialization.json.jsonObject
  * several parts, the same grouping [ClaudeStreamJsonParser] uses for a Claude Code turn's tool calls
  * and text. A `userMessage` item is its own message instead, keyed by the item's own id.
  */
-class CodexItemParser {
+class CodexItemParser(
+    private val storedMessages: ((String) -> List<OpenCodeMessage>)? = null,
+) {
     data class Parsed(
         val events: List<OpenCodeEvent> = emptyList(),
         val messages: List<OpenCodeMessage> = emptyList(),
@@ -64,6 +66,9 @@ class CodexItemParser {
         params: JsonObject?,
     ): Parsed {
         val body = params ?: return Parsed()
+        if (method == "item/completed" && storedMessages != null) {
+            completedBackgroundCommand(sessionId, body)?.let { return it }
+        }
         return when (method) {
             "item/started", "item/completed" -> withCompaction(sessionId, method, body, handleItem(sessionId, body))
             "item/agentMessage/delta" -> handleAgentMessageDelta(sessionId, body)
@@ -74,20 +79,30 @@ class CodexItemParser {
         }
     }
 
-    /**
-     * A `contextCompaction` item is Codex summarizing the conversation to make room, on its own or
-     * when asked: the chat says so while it runs, as it does for Claude Code's. Its item still becomes
-     * a part like any other.
-     */
-    private fun withCompaction(
+    // A completion after turn/completed must not recreate a one-part turn and overwrite the reply.
+    private fun completedBackgroundCommand(
         sessionId: String,
-        method: String,
         body: JsonObject,
-        parsed: Parsed,
-    ): Parsed {
-        if ((body["item"] as? JsonObject)?.string("type") != COMPACTION_ITEM) return parsed
-        val activity = RunActivity.Compacting.takeIf { method == "item/started" }
-        return parsed.copy(events = parsed.events + OpenCodeEvent.RunActivityChanged(sessionId, activity))
+    ): Parsed? {
+        val turnId = body.string(CODEX_TURN_ID_KEY) ?: return null
+        val item = body["item"] as? JsonObject
+        val id = item?.string("id")
+        if (turnId in turns || id == null || item.string("type") != "commandExecution") return null
+        val prefix = "codex-turn-$turnId"
+        // A turn can contain multiple replies separated by steers. Only update
+        // the stored reply that actually owns this command.
+        val saved =
+            storedMessages?.invoke(sessionId)?.lastOrNull { message ->
+                (message.info.id == prefix || message.info.id.startsWith("$prefix-after-")) &&
+                    message.parts.any { it.id == id }
+            } ?: return null
+        return itemToPart(sessionId, saved.info.id, item)?.let { part ->
+            val parts = saved.parts.map { if (it.id == id) part else it }
+            Parsed(
+                events = listOf(OpenCodeEvent.MessagePartUpdated(part, settled = true)),
+                messages = listOf(saved.copy(parts = parts)),
+            )
+        }
     }
 
     private fun handleTurnCompleted(
@@ -110,7 +125,7 @@ class CodexItemParser {
         sessionId: String,
         body: JsonObject,
     ): Parsed {
-        val turnId = body.string("turnId") ?: return Parsed()
+        val turnId = body.string(CODEX_TURN_ID_KEY) ?: return Parsed()
         // AgentMessageDeltaNotification's schema marks itemId required (no null in its type), so a
         // missing one means a shape this parser does not recognize - dropped rather than defaulted
         // to turnId, which would key this delta's streamed part differently from the "$id-text" id
@@ -162,7 +177,7 @@ class CodexItemParser {
                     ),
             )
         }
-        body.string("turnId")?.let(::forgetTurn)
+        body.string(CODEX_TURN_ID_KEY)?.let(::forgetTurn)
         return Parsed(events = listOf(OpenCodeEvent.SessionError(sessionId, message), OpenCodeEvent.SessionIdle(sessionId)))
     }
 
@@ -179,7 +194,7 @@ class CodexItemParser {
         body: JsonObject,
     ): Parsed {
         val item = body["item"]?.jsonObject ?: return Parsed()
-        val turnId = body.string("turnId") ?: return Parsed()
+        val turnId = body.string(CODEX_TURN_ID_KEY) ?: return Parsed()
         return when (item.string("type")) {
             "userMessage" -> {
                 item.string("id")?.let { turn(turnId).userItem(it) }
@@ -308,6 +323,28 @@ class CodexItemParser {
         return message
     }
 
+    // Only structured questions qualify. Keep the entire fallback text on malformed input.
+    private fun asyncQuestions(item: JsonObject): List<QuestionPrompt> {
+        if (item.string("delivery") != "async") return emptyList()
+        val questions = item["questions"] as? JsonArray ?: return emptyList()
+        return questions.map { asyncPrompt(it as? JsonObject) ?: return emptyList() }
+    }
+
+    private fun asyncPrompt(question: JsonObject?): QuestionPrompt? {
+        val title = (question?.get("title") as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() } ?: return null
+        val options =
+            when (val values = question?.get("options")) {
+                null, kotlinx.serialization.json.JsonNull -> emptyList()
+                is JsonArray ->
+                    values.map { value ->
+                        if (value !is JsonPrimitive || !value.isString || value.content.isBlank()) return null
+                        QuestionOption(value.content)
+                    }
+                else -> return null
+            }
+        return QuestionPrompt(question = title.content, options = options)
+    }
+
     /**
      * One [OpenCodePart] per item type this app already has a part shape for.
      *
@@ -331,6 +368,7 @@ class CodexItemParser {
                     messageId = messageId,
                     type = "text",
                     text = item.string("text").orEmpty(),
+                    asyncQuestions = asyncQuestions(item),
                 )
             "reasoning" ->
                 OpenCodePart(
@@ -605,9 +643,6 @@ class CodexItemParser {
     }
 
     companion object {
-        /** The item Codex adds while it compacts the conversation (`ContextCompactionThreadItem`). */
-        private const val COMPACTION_ITEM = "contextCompaction"
-
         /** Builds the [PermissionRequest] this app's permission UI shows for a command-execution approval. */
         fun commandApprovalToPermissionRequest(
             sessionId: String,
@@ -790,6 +825,7 @@ data class ParsedCodexQuestion(
 /** `2/5` in Codex's `Reconnecting... 2/5`; other retry messages carry no attempt. */
 private val RETRY_ATTEMPT = Regex("(\\d+)\\s*/\\s*\\d+")
 
+internal const val CODEX_TURN_ID_KEY = "turnId"
 internal const val CODEX_SUBAGENT_ACTIVITY_TOOL = "subAgentActivity"
 internal const val CODEX_COLLAB_AGENT_TOOL = "collabAgentToolCall"
 
@@ -800,3 +836,22 @@ internal fun codexAgentBasename(agentPath: String?): String? =
         ?.trimEnd('/')
         ?.substringAfterLast('/')
         ?.takeIf(String::isNotBlank)
+
+/** The item Codex adds while it compacts the conversation (`ContextCompactionThreadItem`). */
+private const val COMPACTION_ITEM = "contextCompaction"
+
+/**
+ * A `contextCompaction` item is Codex summarizing the conversation to make room, on its own or when
+ * asked: the chat says so while it runs, as it does for Claude Code's. Its item still becomes a part
+ * like any other.
+ */
+private fun withCompaction(
+    sessionId: String,
+    method: String,
+    body: JsonObject,
+    parsed: CodexItemParser.Parsed,
+): CodexItemParser.Parsed {
+    if (((body["item"] as? JsonObject)?.get("type") as? JsonPrimitive)?.contentOrNull != COMPACTION_ITEM) return parsed
+    val activity = RunActivity.Compacting.takeIf { method == "item/started" }
+    return parsed.copy(events = parsed.events + OpenCodeEvent.RunActivityChanged(sessionId, activity))
+}

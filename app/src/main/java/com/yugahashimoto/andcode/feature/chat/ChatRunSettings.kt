@@ -67,7 +67,7 @@ internal data class PermissionModeOption(val id: String, val labelRes: Int)
  * runtime offers it, and every change applies at once, the same as the chips did, so the sheet
  * stays open to change several things in a row.
  *
- * Exactly one of the mode sections shows: Claude Code and Antigravity have a single agent and
+ * Codex has a single fixed agent, so it skips the agent picker. Claude Code and Antigravity have a single agent and
  * decide permissions per session, so they get a permission mode, while OpenCode picks a primary
  * agent and can auto-accept permission prompts.
  */
@@ -92,7 +92,15 @@ internal class RunSettings(
     val worktreeEnabled: Boolean = false,
     /** See [ChatUiState.worktreeOnServer]. */
     val worktreeOnServer: Boolean = false,
+    val isCodex: Boolean = false,
+    val defaultEffort: String? = null,
 ) {
+    val modelDefault: String?
+        get() = defaultEffort?.takeIf { isCodex && it in thinkingOptions }
+
+    val showAgentPicker: Boolean
+        get() = !isCodex && permissionMode == null
+
     /**
      * True when a run setting beyond the runtime's plain defaults is in effect - a thinking level,
      * fast mode, ultracode, auto-accept or a system prompt - so the pill can say so. A remembered
@@ -138,27 +146,49 @@ private fun RunSettings.agentLabel(): String =
         ?: agents.defaultAgentName()
         ?: "build"
 
+@Composable
+private fun defaultThinkingLabel(
+    effort: String?,
+    compact: Boolean = false,
+): String {
+    if (effort == null) return stringResource(R.string.run_settings_model_default)
+    val format = if (compact) R.string.run_settings_default_effort_short else R.string.run_settings_default_effort
+    return stringResource(format, thinkingLevelLabel(effort))
+}
+
+/** The pill's text: the agent or mode, then each run setting in effect, or the sheet's title when none is. */
+@Composable
+private fun runSettingsSummary(settings: RunSettings): String {
+    val modeLabel = settings.permissionMode?.let { stringResource(it.selectedLabelRes) } ?: settings.agentLabel()
+    return buildList {
+        if (!settings.isCodex) add(modeLabel)
+        // Only while the model offers levels: a choice left over from another model would
+        // otherwise name a level the sheet has no section to change back.
+        if (settings.thinkingOptions.isNotEmpty()) {
+            val selected = settings.selectedThinking
+            if (selected != null) {
+                add(thinkingLevelLabel(selected))
+            } else if (settings.isCodex) {
+                add(defaultThinkingLabel(settings.modelDefault, compact = true))
+            }
+        }
+        if (settings.fastModeAvailable && settings.fastModeEnabled) add(stringResource(R.string.chat_fast_mode))
+        if (settings.ultracodeAvailable && settings.ultracodeEnabled) add(stringResource(R.string.run_settings_ultracode))
+        // Named rather than shown by colour alone: auto-accept answers permission prompts unasked.
+        if (settings.supportsAutoAccept && settings.permissionMode == null && settings.autoAccept) {
+            add(stringResource(R.string.chat_auto_accept_short))
+        }
+        settings.systemPromptPresets.firstOrNull { it.id == settings.selectedSystemPromptId }?.let { add(systemPromptPresetLabel(it)) }
+    }.joinToString(" · ").ifEmpty { stringResource(R.string.run_settings_title) }
+}
+
 /** The pill under the composer that names the current mode and thinking level and opens the sheet. */
 @Composable
 internal fun RunSettingsChip(
     settings: RunSettings,
     onClick: () -> Unit,
 ) {
-    val modeLabel = settings.permissionMode?.let { stringResource(it.selectedLabelRes) } ?: settings.agentLabel()
-    val summary =
-        buildList {
-            add(modeLabel)
-            // Only while the model offers levels: a choice left over from another model would
-            // otherwise name a level the sheet has no section to change back.
-            settings.selectedThinking?.takeIf { settings.thinkingOptions.isNotEmpty() }?.let { add(thinkingLevelLabel(it)) }
-            if (settings.fastModeAvailable && settings.fastModeEnabled) add(stringResource(R.string.chat_fast_mode))
-            if (settings.ultracodeAvailable && settings.ultracodeEnabled) add(stringResource(R.string.run_settings_ultracode))
-            // Named rather than shown by colour alone: auto-accept answers permission prompts unasked.
-            if (settings.supportsAutoAccept && settings.permissionMode == null && settings.autoAccept) {
-                add(stringResource(R.string.chat_auto_accept_short))
-            }
-            settings.systemPromptPresets.firstOrNull { it.id == settings.selectedSystemPromptId }?.let { add(systemPromptPresetLabel(it)) }
-        }.joinToString(" · ")
+    val summary = runSettingsSummary(settings)
     val highlighted = settings.hasOverrides
     Surface(
         modifier =
@@ -175,7 +205,7 @@ internal fun RunSettingsChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
         ) {
-            if (settings.agentsLoading && settings.permissionMode == null && settings.agents.selectablePrimaryAgents().isEmpty()) {
+            if (settings.agentsLoading && settings.showAgentPicker && settings.agents.selectablePrimaryAgents().isEmpty()) {
                 val loadingDescription = stringResource(R.string.chat_agents_loading)
                 CircularProgressIndicator(
                     modifier = Modifier.size(14.dp).semantics { contentDescription = loadingDescription },
@@ -246,7 +276,7 @@ internal fun RunSettingsSheet(
                     }
                 }
             } else {
-                AgentSection(settings, actions)
+                if (settings.showAgentPicker) AgentSection(settings, actions)
                 // Auto-accept answers permission prompts, so it only means something on a runtime
                 // that asks for permission. Antigravity decides permissions per invocation from its
                 // mode flag and never raises a prompt, which made this a switch that did nothing.
@@ -266,7 +296,7 @@ internal fun RunSettingsSheet(
                 SectionHeader(stringResource(R.string.run_settings_section_thinking))
                 Column(Modifier.selectableGroup()) {
                     ChoiceRow(
-                        label = stringResource(R.string.run_settings_model_default),
+                        label = defaultThinkingLabel(settings.modelDefault),
                         selected = settings.selectedThinking == null,
                         onClick = { actions.onSelectThinking(null) },
                     )

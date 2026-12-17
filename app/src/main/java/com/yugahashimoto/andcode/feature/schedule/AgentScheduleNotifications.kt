@@ -135,7 +135,8 @@ class AgentScheduleNotifications(
     ): String {
         val target = runtimes.target(runtimeId) ?: return runtimeId
         val agent = target.agent ?: return target.displayName
-        return text.getString(R.string.local_agent_on_device, text.getString(agent.displayNameRes))
+        // Local targets are named by their agent alone, as in every picker (see runtimeTargetLabel).
+        return text.getString(agent.displayNameRes)
     }
 
     @SuppressLint("MissingPermission")

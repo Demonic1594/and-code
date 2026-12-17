@@ -92,7 +92,7 @@ class ChatAppApprovalsTest {
         runTest(dispatcher) {
             val backend = FakeBackend()
             val approvals = FakeAppApprovals()
-            val state = MutableStateFlow(ChatUiState(sessionId = "s1", autoAcceptPermissions = true))
+            val state = MutableStateFlow(ChatUiState(sessionId = "s1"))
             val resolved = mutableListOf<String>()
             val permissions =
                 ChatPermissions(
@@ -102,6 +102,7 @@ class ChatAppApprovalsTest {
                     onPermissionResolved = { resolved += it },
                     notAppliedMessage = { "not applied" },
                     appApprovals = approvals,
+                    shouldAutoAccept = { true },
                 )
             val request = PermissionRequest(id = AppApprovals.ID_PREFIX + "1", sessionId = "s1", permission = "Message chat “Docs”")
 
@@ -125,7 +126,7 @@ class ChatAppApprovalsTest {
         runTest(dispatcher) {
             val backend = FakeBackend()
             val approvals = FakeAppApprovals()
-            val state = MutableStateFlow(ChatUiState(sessionId = "s1", autoAcceptPermissions = true))
+            val state = MutableStateFlow(ChatUiState(sessionId = "s1"))
             val permissions =
                 ChatPermissions(
                     backend = backend,
@@ -134,6 +135,7 @@ class ChatAppApprovalsTest {
                     onPermissionResolved = {},
                     notAppliedMessage = { "not applied" },
                     appApprovals = approvals,
+                    shouldAutoAccept = { true },
                 )
             val request = PermissionRequest(id = "perm-7", sessionId = "s1", permission = "bash")
 

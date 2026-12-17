@@ -59,7 +59,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 // The chat screen's route: what it shows from the app's state, the effects that belong to it (a
-// chat or handoff waiting to be opened, pull request badges kept fresh, the repository link) and
+// chat waiting to be opened, pull request badges kept fresh, the repository link) and
 // where its actions lead. AndCodeApp keeps the state and hands it over on each composition.
 @Composable
 internal fun ChatRoute(
@@ -104,17 +104,6 @@ internal fun ChatRoute(
                 ?.directory
         chatViewModel.openSession(pending.first, pending.second, directory = knownDirectory)
         waiting.clearSession()
-    }
-    LaunchedEffect(waiting.handoffPrompt, selectedRuntime?.id, waiting.handoffReady) {
-        val pending = waiting.handoffPrompt
-        if (pending != null && waiting.handoffReady && selectedRuntime?.id == pending.first) {
-            waiting.takeHandoff()
-            // Consumed now, whatever the unlock does: a cancelled unlock drops the
-            // handoff rather than leave it to fire into whichever chat is open the
-            // next time the model sheet closes. Like any send, it asks for the
-            // unlock when the settings say so.
-            sendGate { chatViewModel.sendMessage(pending.second) }
-        }
     }
     // A pull request is usually merged or closed on GitHub, not from here, so the
     // badges are refreshed while the chat is on screen. The repository decides what
@@ -256,14 +245,10 @@ internal fun ChatRoute(
             onSelectAntigravityPermissionMode = { mode ->
                 app.antigravityController.setPermissionMode(mode, chatState.sessionId)
             },
-            onModelPickerClosed = waiting.markHandoffReady,
             onSelectRuntime = { id ->
                 if (id != selectedRuntime?.id) {
-                    if (chatState.messages.isNotEmpty()) {
-                        actions.onHandoff(id)
-                    } else {
-                        app.selectRuntime(id)
-                    }
+                    // The chat stays on screen and moves with the user to the other agent.
+                    actions.onSwitchRuntime(id)
                 } else if (id == LOCAL_RUNTIME_ID) {
                     // A stopped local server is started again by choosing it.
                     app.selectRuntime(id)
@@ -358,6 +343,7 @@ internal fun ChatRoute(
                 actions.onStopVoice()
                 chatViewModel.sendMessage(text)
             },
+            onSendAsyncReply = chatViewModel::sendAsyncReply,
             onSendReview = { review, sent ->
                 sendGate {
                     chatViewModel.sendReview(review)
@@ -539,24 +525,20 @@ internal class ChatRouteState(
 )
 
 /**
- * What waits for the chat screen (a chat to open, a handoff prompt to send once the model sheet
- * closes, text to find) and how the route marks each one done.
+ * What waits for the chat screen (a chat to open, text to find) and how the route marks each one
+ * done.
  */
 internal class ChatRouteWaiting(
     val session: Pair<String, String>?,
-    val handoffPrompt: Pair<String, String>?,
-    val handoffReady: Boolean,
     val findRequest: Pair<String, String>?,
     val clearSession: () -> Unit,
-    /** The handoff is consumed: neither it nor the readiness that sent it stays behind. */
-    val takeHandoff: () -> Unit,
-    val markHandoffReady: () -> Unit,
     val clearFindRequest: () -> Unit,
 )
 
 /** The chat route's actions that stay in AndCodeApp, which holds their launchers and the drawer. */
 internal class ChatRouteActions(
-    val onHandoff: (String) -> Unit,
+    /** Moves the open chat to another runtime, carrying its conversation when it has one. */
+    val onSwitchRuntime: (String) -> Unit,
     val onAttach: () -> Unit,
     val onMic: () -> Unit,
     val onOpenDrawer: () -> Unit,

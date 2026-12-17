@@ -82,11 +82,11 @@ import com.yugahashimoto.andcode.feature.browser.PreviewUiState
 import com.yugahashimoto.andcode.feature.browser.VisibleBrowserRequest
 import com.yugahashimoto.andcode.feature.browser.activeWorkspaceHostDirectory
 import com.yugahashimoto.andcode.feature.browser.findPreviewEntry
+import com.yugahashimoto.andcode.feature.chat.ChatContinuation
 import com.yugahashimoto.andcode.feature.chat.ChatViewModel
 import com.yugahashimoto.andcode.feature.chat.SessionToolsActions
 import com.yugahashimoto.andcode.feature.chat.SessionToolsUiState
 import com.yugahashimoto.andcode.feature.chat.SubagentInfo
-import com.yugahashimoto.andcode.feature.chat.buildHandoffPrompt
 import com.yugahashimoto.andcode.feature.chat.loopbackPreviewTargets
 import com.yugahashimoto.andcode.feature.chat.manageableChatId
 import com.yugahashimoto.andcode.feature.chat.reopenablePreviewTargets
@@ -159,6 +159,12 @@ import kotlinx.coroutines.withContext
 
 private const val NAV_FADE_MS = 180
 
+/** A conversation waiting for the view model keyed to [targetRuntimeId] to pick it up. */
+private data class PendingContinuation(
+    val targetRuntimeId: String,
+    val continuation: ChatContinuation,
+)
+
 @Composable
 fun AndCodeApp(
     onOpenAssistantSettings: () -> Unit,
@@ -182,11 +188,10 @@ fun AndCodeApp(
     // find bar opens with after a result is tapped.
     var pendingSearchQuery by remember { mutableStateOf("") }
     var pendingFindRequest by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var pendingHandoffPrompt by remember { mutableStateOf<Pair<String, String>?>(null) }
-    // A handoff waits for the model sheet to close: the runtime and the model are chosen in the
-    // same sheet, and sending the moment the runtime changes would use whichever model happened
-    // to be selected first.
-    var handoffReady by remember { mutableStateOf(false) }
+    // A chat that moves to another agent mid-session hands its transcript to the target runtime's
+    // single chat view model through this one-shot seed, which is applied by [ChatViewModel.continueFrom].
+    var pendingContinuation by remember { mutableStateOf<PendingContinuation?>(null) }
+    val continuityStore = app.sessionContinuity
     var selectedWorkspace by remember { mutableStateOf<WorkspaceRef?>(null) }
     var notificationsEnabled by remember { mutableStateOf(true) }
     var showCloneDialog by remember { mutableStateOf(false) }
@@ -299,6 +304,8 @@ fun AndCodeApp(
                         customProviderFetchNeedsBaseUrlMessage = context.getString(R.string.provider_custom_fetch_needs_base_url),
                         customProviderFetchEmptyMessage = context.getString(R.string.provider_custom_fetch_empty),
                         customProviderFetchFailedMessage = context.getString(R.string.provider_custom_fetch_failed),
+                        providerApiKeyTimeoutMessage = context.getString(R.string.provider_api_key_save_timeout),
+                        providerApiKeyRuntimeUnavailableMessage = context.getString(R.string.provider_api_key_runtime_unavailable),
                     )
                 },
         )
@@ -334,6 +341,8 @@ fun AndCodeApp(
     // to stay unread, so this is tracked separately from the chat view model's own session.
     val visibleChatSessionId = remember { mutableStateOf<String?>(null) }
 
+    // A retained chat can drain its queue after the user has selected another runtime.
+    val chatRuntimeId = selectedRuntime?.id
     val chatViewModel: ChatViewModel =
         viewModel(
             key = "chat-${selectedRuntime?.id ?: "none"}",
@@ -370,7 +379,10 @@ fun AndCodeApp(
                                 app.preferences.state.value.estimateAtListPrices
                             }
                         },
-                        eventFlow = app.activityRepository.events,
+                        continuityStore = continuityStore,
+                        eventFlow = app.activityRepository.events.forRuntime(chatRuntimeId),
+                        shouldAutoAccept = { app.preferences.state.value.autoAcceptPermissions },
+                        pendingPermissions = { id -> app.activityRepository.state.value.permissionsFor(chatRuntimeId, id) },
                         onPermissionResolved = app.activityRepository::resolvePermission,
                         // Approvals the app raises itself (an agent asking to message another chat) are
                         // not the runtime's to answer. Keep in step with di/ViewModelModule.kt.
@@ -409,7 +421,7 @@ fun AndCodeApp(
                         },
                         onRunStateChanged = { sessionId, running ->
                             if (running) {
-                                app.activityRepository.markSessionRunning(sessionId)
+                                app.activityRepository.markSessionRunning(sessionId, chatRuntimeId)
                             } else {
                                 // A chat the user is not currently looking at stays unread; the one
                                 // on screen has just been read by definition.
@@ -476,6 +488,15 @@ fun AndCodeApp(
     LaunchedEffect(chatViewModel, preferences.sendBehavior) {
         chatViewModel.setSendBehavior(preferences.sendBehavior)
     }
+    // The target runtime already owns its chat view model (or just created a blank one). Hand the
+    // carried conversation to it in place, then clear the seed so later selections do not replay it.
+    LaunchedEffect(selectedRuntime?.id, pendingContinuation) {
+        val pending = pendingContinuation ?: return@LaunchedEffect
+        if (pending.targetRuntimeId != selectedRuntime?.id) return@LaunchedEffect
+        chatViewModel.continueFrom(pending.continuation)
+        pendingContinuation = null
+    }
+
     // Not keyed on the runtime: actions exist only for the local one, and a run in progress must not
     // lose its output sheet because the user glanced at another runtime.
     val projectActionsViewModel: ProjectActionsViewModel =
@@ -883,10 +904,6 @@ fun AndCodeApp(
         preferences.modelId?.takeIf { activeProvider?.models?.containsKey(it) == true }
             ?: settingsState.providers.firstOrNull { it.id == fallbackProviderId }?.models?.keys?.firstOrNull()
 
-    LaunchedEffect(preferences.autoAcceptPermissions) {
-        chatViewModel.setAutoAcceptPermissions(preferences.autoAcceptPermissions)
-    }
-
     LaunchedEffect(
         selectedRuntime?.id,
         workspaceState.workspaces,
@@ -1004,11 +1021,39 @@ fun AndCodeApp(
             }
         }
 
-    val onHandoff: (String) -> Unit = { targetRuntimeId ->
-        val prompt = buildHandoffPrompt(chatState.messages)
-        pendingHandoffPrompt = targetRuntimeId to prompt
-        handoffReady = false
-        app.selectRuntime(targetRuntimeId)
+    // Choosing another agent in the chat keeps the conversation on screen: the target runtime's chat
+    // view model picks it up (see pendingContinuation) and the next prompt carries it as context.
+    val switchChatRuntime: (String) -> Unit = { id ->
+        if (chatState.messages.isNotEmpty()) {
+            if (chatState.isRunning) chatViewModel.abort()
+            val sourceLabel =
+                selectedRuntime?.let { target ->
+                    target.agent?.let { agent -> context.getString(agent.displayNameRes) } ?: target.displayName
+                }.orEmpty()
+            val target = runtimeTargets.firstOrNull { it.id == id }
+            // Local agents share the Android workspace paths, so carrying the folder keeps the same
+            // project. A remote runtime may use different paths, so it falls back to its own catalogue.
+            val carriedDirectory =
+                if (selectedRuntime?.kind == BackendKind.LOCAL && target?.kind == BackendKind.LOCAL) {
+                    chatState.sessionDirectory ?: chatState.selectedWorkspacePath
+                } else {
+                    null
+                }
+            pendingContinuation =
+                PendingContinuation(
+                    targetRuntimeId = id,
+                    continuation =
+                        ChatContinuation(
+                            messages = chatState.messages,
+                            sourceLabel = sourceLabel,
+                            title = chatState.sessionTitle,
+                            directory = carriedDirectory,
+                        ),
+                )
+        } else {
+            pendingContinuation = null
+        }
+        app.selectRuntime(id)
     }
 
     val startDestination = remember { if (app.settings.onboardingCompleted) ROUTE_CHAT else ROUTE_ONBOARDING }
@@ -1127,6 +1172,12 @@ fun AndCodeApp(
 
     LaunchedEffect(currentRoute, chatState.sessionId) {
         visibleChatSessionId.value = chatState.sessionId?.takeIf { currentRoute == ROUTE_CHAT }
+    }
+
+    // Only a chat actually on screen while the app is in front counts as being seen; a run
+    // finishing behind a backgrounded app still belongs in the inbox.
+    LaunchedEffect(visibleChatSessionId.value, appForeground) {
+        inboxViewModel.setVisibleSession(visibleChatSessionId.value.takeIf { appForeground })
     }
 
     // Opening a chat and watching it finish counts as reading it.
@@ -1561,20 +1612,13 @@ fun AndCodeApp(
                                 waiting =
                                     ChatRouteWaiting(
                                         session = pendingSession,
-                                        handoffPrompt = pendingHandoffPrompt,
-                                        handoffReady = handoffReady,
                                         findRequest = pendingFindRequest,
                                         clearSession = { pendingSession = null },
-                                        takeHandoff = {
-                                            handoffReady = false
-                                            pendingHandoffPrompt = null
-                                        },
-                                        markHandoffReady = { handoffReady = true },
                                         clearFindRequest = { pendingFindRequest = null },
                                     ),
                                 actions =
                                     ChatRouteActions(
-                                        onHandoff = onHandoff,
+                                        onSwitchRuntime = switchChatRuntime,
                                         onAttach = { attachmentLauncher.launch("*/*") },
                                         onMic = requestVoiceInput,
                                         onOpenDrawer = { openDrawer() },

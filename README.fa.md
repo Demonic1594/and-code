@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> | <a href="README.ja.md">日本語</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.es.md">Español</a> | <a href="README.fr.md">Français</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.ru.md">Русский</a> | <a href="README.ar.md">العربية</a> | <a href="README.bn.md">বাংলা</a> | <a href="README.fa.md">فارسی</a>
+  <a href="README.md">English</a> | <a href="README.ja.md">日本語</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.es.md">Español</a> | <a href="README.fr.md">Français</a> | <a href="README.pt-BR.md">Português (Brasil)</a> | <a href="README.ru.md">Русский</a> | <a href="README.ar.md">العربية</a> | <a href="README.bn.md">বাংলা</a> | <a href="README.fa.md">فارسی</a> | <a href="README.tr.md">Türkçe</a>
 </p>
 
 > کلاینتی مستقل و محلی‌محور با مجوز MIT که با حساب یا کلید API خودتان کار می‌کند. این پروژه وابسته به OpenCode، Anthropic، Google یا OpenAI نیست. پرامپت‌ها و توکن‌های شما از سرور AndCode عبور نمی‌کنند. [ملاحظات حقوقی و نرم‌افزارهای شخص ثالث](#ملاحظات-حقوقی-و-نرم‌افزارهای-شخص-ثالث) را ببینید.
@@ -241,7 +241,7 @@ npx qrcode "opencode://connect?name=Mac%20mini&url=http%3A%2F%2F192.168.1.10%3A4
 
 ## ادامهٔ گفتگو در محیط اجرای دیگر
 
-در منوی بالای گفتگو گزینهٔ **ادامه در محیط اجرای دیگر** را انتخاب کنید. برنامه پرامپتی از خلاصهٔ گفتگو می‌سازد و آن را به محیط اجرای مقصد می‌فرستد تا از همان نقطه ادامه دهید. برای نمونه، می‌توانید در راه روی گوشی شروع کنید و در خانه روی رایانه ادامه دهید.
+در گفتگو انتخاب‌گر مدل و محیط اجرا را باز کنید و عامل دیگری را برگزینید — صفحه روی همان گفتگو می‌ماند و پیام بعدی زمینهٔ گفتگو را به عامل جدید منتقل می‌کند. همین تغییر در کارت‌های خطای محدودیت استفاده، منطقه و احراز هویت نیز ارائه می‌شود تا بدون توضیح دوباره روی ارائه‌دهنده یا دستگاه دیگری ادامه دهید (برای نمونه، در راه روی گوشی شروع کنید و در خانه روی رایانه ادامه دهید). گفتگوی منتقل‌شده هنگام بازکردن دوبارهٔ نشست جدید از منوی کناری نیز حفظ می‌شود.
 
 ## اتصال به OpenCode Desktop
 

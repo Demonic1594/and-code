@@ -189,13 +189,6 @@ fun ChatHomeScreen(
     /** The same, for Antigravity: non-null only while that runtime is the selected one. */
     antigravityPermissionMode: AntigravityPermissionMode? = null,
     onSelectAntigravityPermissionMode: (AntigravityPermissionMode) -> Unit = {},
-    /**
-     * Called once the model and runtime sheet closes.
-     *
-     * Switching runtime and picking a model happen in the same sheet, so anything that reacts to a
-     * switch has to wait for the sheet to close or it acts on a half-made choice.
-     */
-    onModelPickerClosed: () -> Unit = {},
     onSelectQuestionAnswer: (String, Int, String) -> Unit,
     onSubmitQuestion: (String) -> Unit,
     onCancelQuestion: (String) -> Unit = {},
@@ -221,6 +214,8 @@ fun ChatHomeScreen(
     onSendMessage: (String) -> Unit,
     /** Sends the diff review's comments without the composer's draft or attachments. */
     onSendReview: (review: String, sent: () -> Unit) -> Unit = { _, _ -> },
+    /** Sends an [AsyncQuestionCard]'s answers to the chat (session id, text); false when it cannot. */
+    onSendAsyncReply: ((String, String) -> Boolean)? = null,
     /**
      * False for a runtime that cannot delete a message server-side, so "Edit & resend" and
      * "Delete from here" are hidden.
@@ -378,6 +373,7 @@ fun ChatHomeScreen(
     val runtimeNotReady = errorKind == ChatErrorKind.RUNTIME_NOT_READY && state.messages.isEmpty()
     val isAtBottom = remember { mutableStateOf(true) }
     var scrollAnchor by remember { mutableStateOf(ChatScrollAnchor()) }
+    val runningNow by rememberUpdatedState(state.isRunning)
     var programmaticScroll by remember { mutableStateOf(false) }
     LaunchedEffect(state.sessionId) { scrollAnchor = ChatScrollAnchor() }
     var showActionSheet by remember { mutableStateOf<MessageActionTarget?>(null) }
@@ -446,6 +442,7 @@ fun ChatHomeScreen(
     val clipboardManager = LocalClipboardManager.current
     val coroutineScope = rememberCoroutineScope()
     var showSlashCommands by remember { mutableStateOf(false) }
+    var showSlashHelp by remember { mutableStateOf(false) }
     LaunchedEffect(showSlashCommands) {
         if (showSlashCommands) onRefreshRepoPrompts()
     }
@@ -600,19 +597,29 @@ fun ChatHomeScreen(
     // latest bubble is never left clipped under the composer, without fighting a scroll upward.
     LaunchedEffect(listState) {
         snapshotFlow {
+            // The last row's size is in the key: a streaming reply grows while the row count and
+            // the at-bottom flag both stay the same, and following it needs a new emission.
             val info = listState.layoutInfo
-            val atBottom = info.toChatListViewport().isAtBottom()
-            val userScrolling = listState.isScrollInProgress && !programmaticScroll
-            Triple(atBottom, userScrolling, info.viewportSize.height to info.totalItemsCount)
-        }.collect { (atBottom, userScrolling, layoutMetrics) ->
+            ChatScrollSnapshot(
+                viewport = info.toChatListViewport(),
+                lastVisibleSizePx = info.visibleItemsInfo.lastOrNull()?.size,
+                viewportHeightPx = info.viewportSize.height,
+                scrolling = listState.isScrollInProgress,
+                programmatic = programmaticScroll,
+                running = runningNow,
+            )
+        }.collect { snapshot ->
+            if (snapshot.programmatic) return@collect
+            val atBottom = snapshot.viewport.isAtBottom()
+            val userScrolling = snapshot.scrolling
             isAtBottom.value = atBottom
-            val (viewportHeightPx, totalItemsCount) = layoutMetrics
             val afterScroll = scrollAnchor.onUserScrollChanged(isUserScrolling = userScrolling, isAtBottom = atBottom)
             val decision =
                 afterScroll.onLayoutChanged(
-                    viewportHeightPx = viewportHeightPx,
-                    totalItemsCount = totalItemsCount,
+                    viewportHeightPx = snapshot.viewportHeightPx,
+                    totalItemsCount = snapshot.viewport.totalItemsCount,
                     isAtBottom = atBottom,
+                    isRunning = snapshot.running,
                 )
             scrollAnchor = decision.anchor
             // Reading further up pins the window where it starts; back at the bottom it follows the
@@ -1031,23 +1038,33 @@ fun ChatHomeScreen(
                                 }
                                 itemsIndexed(windowEntries, key = { _, entry -> entry.id }) { windowIndex, entry ->
                                     val index = windowStart + windowIndex
+                                    val asyncSessionId = state.sessionId?.takeUnless { state.isReadOnly }
+                                    val asyncBody = (entry as? TimelineEntry.Body)?.part?.takeIf { it.asyncQuestions.isNotEmpty() }
+                                    if (asyncBody != null && asyncSessionId != null && onSendAsyncReply != null) {
+                                        AsyncQuestionCard(asyncSessionId, asyncBody, state.isConnected) { reply ->
+                                            onSendAsyncReply(asyncSessionId, reply)
+                                        }
+                                        return@itemsIndexed
+                                    }
                                     val copyable =
                                         when (entry) {
-                                            is TimelineEntry.UserMessage ->
+                                            is TimelineEntry.UserMessage -> {
+                                                val carried = isCarriedMessageId(entry.message.id)
                                                 MessageActionTarget(
                                                     id = entry.message.id,
                                                     text = entry.message.text,
                                                     canEdit =
-                                                        canEditMessages && !state.isRunning && state.rewoundFrom == null &&
+                                                        canEditMessages && !state.isRunning && state.rewoundFrom == null && !carried &&
                                                             entry.message.id == lastUserMessageId,
-                                                    canRewind = canRewind && !state.isRunning && !state.isRewinding,
+                                                    canRewind = canRewind && !state.isRunning && !state.isRewinding && !carried,
                                                     canDelete =
                                                         canEditMessages && !state.isRunning && !state.isRewinding &&
-                                                            state.rewoundFrom == null,
+                                                            state.rewoundFrom == null && !carried,
                                                     canRestoreFiles =
                                                         !canRewind && !state.isRunning && !state.isRestoringFiles &&
                                                             canRestoreFiles(entry.message.id),
                                                 )
+                                            }
                                             is TimelineEntry.Body ->
                                                 MessageActionTarget(entry.messageId, entry.part.text, canEdit = false)
                                             is TimelineEntry.Image -> null
@@ -1067,6 +1084,22 @@ fun ChatHomeScreen(
                                     Box(modifier = Modifier.background(findTint, RoundedCornerShape(12.dp))) {
                                         MessageActions(
                                             selectable = entry is TimelineEntry.Body,
+                                            // "Add to chat" on selected reply text quotes just that text in the composer.
+                                            onQuote =
+                                                if (state.isReadOnly) {
+                                                    null
+                                                } else {
+                                                    { selected ->
+                                                        inputValue =
+                                                            editedInput(
+                                                                inputValue,
+                                                                replyQuote(listOf(selected)),
+                                                                joins = true,
+                                                                rewound = false,
+                                                            )
+                                                        selectionReset.reset()
+                                                    }
+                                                },
                                             clearSelection = selectionReset::reset,
                                             onOpen = copyable?.let { target -> { showActionSheet = target } },
                                         ) {
@@ -1230,6 +1263,18 @@ fun ChatHomeScreen(
                                             onOpenLocalSetup = onOpenLocalSetup,
                                             onOpenRemoteSetup = onOpenRemoteSetup,
                                             onOpenProviderSettings = onOpenProviderSettings,
+                                            onSwitchAgent =
+                                                if (errorKind == ChatErrorKind.RATE_LIMITED ||
+                                                    errorKind == ChatErrorKind.MODEL_REGION_LOCKED ||
+                                                    errorKind == ChatErrorKind.AUTH_ERROR
+                                                ) {
+                                                    {
+                                                        onRefreshCatalog()
+                                                        showModelPicker = true
+                                                    }
+                                                } else {
+                                                    null
+                                                },
                                         )
                                     }
                                 }
@@ -1253,6 +1298,8 @@ fun ChatHomeScreen(
                                     programmaticScroll = true
                                     try {
                                         listState.scrollToBottomOfList(animate = true)
+                                        // The reply may have grown while the jump was animating.
+                                        listState.scrollToBottomOfList(animate = false)
                                     } finally {
                                         programmaticScroll = false
                                     }
@@ -1388,6 +1435,13 @@ fun ChatHomeScreen(
                         onSelectAgent = onSelectAgent,
                         onRefreshAgents = onRefreshAgents,
                         agentsLoading = agentsLoading,
+                        // Codex has one fixed agent, and names the effort a model runs at by default.
+                        isCodex = selectedRuntimeId == LocalAgent.CODEX.targetId,
+                        defaultEffort =
+                            providers
+                                .firstOrNull { it.id == selectedProviderId }
+                                ?.models?.get(selectedModelId)
+                                ?.codexDefaultEffort,
                         // On one scale for every agent, weakest first, whatever order the server listed.
                         thinkingOptions =
                             orderThinkingLevels(
@@ -1440,7 +1494,23 @@ fun ChatHomeScreen(
                                 backendCommands = state.slashCommands,
                                 savedPrompts = offeredPrompts,
                             ),
-                        onSlashCommandSelect = { suggestion ->
+                        onSlashCommandSelect = select@{ suggestion ->
+                            val appAction = (suggestion as? SlashSuggestion.App)?.command?.action
+                            if (appAction != null && appAction != SlashAction.SIDE_QUESTION) {
+                                showSlashCommands = false
+                                inputValue = TextFieldValue("")
+                                when (appAction) {
+                                    SlashAction.NEW_CHAT, SlashAction.CLEAR -> onNewChat()
+                                    SlashAction.MODEL -> {
+                                        onRefreshCatalog()
+                                        showModelPicker = true
+                                    }
+                                    SlashAction.HELP -> showSlashHelp = true
+                                    // The composer opens these pickers itself.
+                                    SlashAction.AGENT, SlashAction.ATTACH, SlashAction.SIDE_QUESTION -> Unit
+                                }
+                                return@select
+                            }
                             // A saved prompt expands to its text, left in the composer to send or tweak.
                             // One that takes arguments ($ARGUMENTS, $1...) completes to its command instead,
                             // so the user types the arguments and sending fills them in. Everything else
@@ -1576,6 +1646,9 @@ fun ChatHomeScreen(
         )
     }
 
+    if (showSlashHelp) {
+        SlashHelpDialog(onDismiss = { showSlashHelp = false })
+    }
     if (showModelPicker) {
         ModelAndRuntimePickerSheet(
             runtimeTargets = runtimeTargets,
@@ -1587,24 +1660,20 @@ fun ChatHomeScreen(
             onSelectModel = { providerId, modelId ->
                 onSelectModel(providerId, modelId)
                 showModelPicker = false
-                onModelPickerClosed()
             },
             favoriteModelKeys = favoriteModelKeys,
             recentModelKeys = recentModelKeys,
             hiddenModelKeys = hiddenModelKeys,
             onToggleFavorite = onToggleFavorite,
+            midConversation = state.messages.isNotEmpty(),
             onConnectProvider =
                 onOpenProviderSettings?.let { open ->
                     {
                         showModelPicker = false
-                        onModelPickerClosed()
                         open()
                     }
                 },
-            onDismiss = {
-                showModelPicker = false
-                onModelPickerClosed()
-            },
+            onDismiss = { showModelPicker = false },
         )
     }
 
@@ -1736,6 +1805,9 @@ fun ChatHomeScreen(
     }
 
     showActionSheet?.let { target ->
+        val forkAllowed = canForkSessions && !state.isReadOnly
+        val forkIdle = forkAllowed && !state.isRunning
+        val forkCarried = isCarriedMessageId(target.id)
         ModalBottomSheet(onDismissRequest = { showActionSheet = null }) {
             Column(modifier = Modifier.padding(bottom = 32.dp)) {
                 DropdownMenuItem(
@@ -1752,7 +1824,7 @@ fun ChatHomeScreen(
                         showActionSheet = null
                     },
                 )
-                if (canForkSessions && !state.isReadOnly && !state.isRunning) {
+                if (forkIdle && !forkCarried) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.action_fork_session)) },
                         onClick = {

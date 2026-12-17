@@ -52,6 +52,7 @@ internal fun MarkdownTableView(
     table: MarkdownBlock.Table,
     linkColor: Color,
     codeInlineBackground: Color,
+    onImageClick: (ChatImageSource) -> Unit,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -71,6 +72,7 @@ internal fun MarkdownTableView(
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                         linkColor = linkColor,
                         codeBackground = codeInlineBackground,
+                        onImageClick = onImageClick,
                     )
                 }
             }
@@ -87,6 +89,7 @@ internal fun MarkdownTableView(
                             style = MaterialTheme.typography.bodyMedium,
                             linkColor = linkColor,
                             codeBackground = codeInlineBackground,
+                            onImageClick = onImageClick,
                         )
                     }
                 }

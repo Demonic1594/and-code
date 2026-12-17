@@ -187,6 +187,8 @@
     <string name="provider_confirmation_code">確認コード</string>
     <string name="provider_auth_in_progress">接続中…</string>
     <string name="provider_auth_failed">プロバイダー認証に失敗しました。もう一度お試しください。</string>
+    <string name="provider_api_key_save_timeout">API キーの保存がタイムアウトしました。ランタイムが時間内に回答しませんでした。起動しているか確認して、もう一度お試しください。</string>
+    <string name="provider_api_key_runtime_unavailable">接続中のランタイムがないため、キーを保存できません。ランタイムを接続してからもう一度お試しください。</string>
     <string name="provider_add_custom">カスタムプロバイダーを追加</string>
     <string name="provider_add_custom_title">カスタムプロバイダーを追加</string>
     <string name="provider_custom_help">OpenCodeのプロバイダー一覧にないOpenAI互換APIを追加します。次にAPIキーの入力を求められます。</string>
@@ -489,6 +491,8 @@
     <string name="cd_run_settings">実行設定を開く</string>
     <string name="run_settings_auto_accept_caption">権限リクエストを確認なしで承認します</string>
     <string name="run_settings_model_default">モデルの既定値</string>
+    <string name="run_settings_default_effort">モデルの既定値（%1$s）</string>
+    <string name="run_settings_default_effort_short">%1$s（既定）</string>
     <string name="run_settings_section_agent">エージェント</string>
     <string name="run_settings_section_thinking">思考レベル</string>
     <string name="notification_live_working">作業中…</string>
@@ -643,6 +647,7 @@
     <string name="language_arabic">العربية</string>
     <string name="language_bengali">বাংলা</string>
     <string name="language_persian">فارسی</string>
+    <string name="language_turkish">Türkçe</string>
     <string name="ui_font_size_row">UIフォントサイズ</string>
     <string name="code_font_size_row">コードフォントサイズ</string>
     <string name="section_chat_settings">チャット</string>
@@ -949,6 +954,9 @@
     <string name="side_question_needs_chat">先にメッセージを送ってください。ちょっとした質問はこれまでのチャットについて尋ねるもので、このチャットはまだ始まっていません。</string>
     <string name="side_question_failed">回答できませんでした: %1$s</string>
     <string name="side_question_failed_unknown">%1$s から回答がありませんでした。</string>
+    <string name="slash_help_title">コマンド</string>
+    <string name="slash_help_backend_note">/ を入力すると、接続中のエージェントのコマンドも表示されます。</string>
+    <string name="slash_help_close">閉じる</string>
 
     <!-- Chat home -->
     <string name="side_panel_files_title">ファイル</string>
@@ -1168,7 +1176,6 @@
     <string name="setup_sign_in_description">エージェントが使用するアカウントを接続します。</string>
     <string name="setup_sign_in_none_installed">インストール済みのエージェントがないため、サインインする対象がありません。</string>
     <string name="setup_runtime_shared_note">選んだエージェントは1つのLinux環境を共有するため、このダウンロードは一度だけです。</string>
-    <string name="local_agent_on_device">%1$s・ローカル</string>
     <string name="runtime_status_stopped_reason">ローカルランタイムは停止しています</string>
     <string name="runtime_status_connecting_reason">ローカルランタイムへ接続しています</string>
     <string name="runtime_connection_unhealthy">ローカルOpenCodeが正常に動作していません</string>
@@ -1887,6 +1894,7 @@
     <string name="file_edit_error_write_failed">ファイルを保存できませんでした。</string>
     <string name="file_edit_error_generic">ファイルを編集できませんでした。</string>
     <string name="usage_title">使用量</string>
+    <string name="usage_codex_note">Codex はこの端末で記録したトークンのみを集計し、費用には含めません。</string>
     <string name="usage_kind_input">入力</string>
     <string name="usage_kind_output">出力</string>
     <string name="usage_kind_reasoning">推論</string>
@@ -1927,7 +1935,7 @@
         <item quantity="other">%d 件のチャットを読み込めなかったため、その使用量は含まれていません。</item>
     </plurals>
     <plurals name="usage_untracked">
-        <item quantity="other">Codex と Antigravity のチャット %d 件は含まれていません。これらのエージェントはまだトークン使用量を報告しません。</item>
+        <item quantity="other">トークン使用量の記録がないチャット：%d 件</item>
     </plurals>
     <string name="editor_more">その他のオプション</string>
     <string name="cd_previous_match">前の一致</string>
@@ -2401,4 +2409,8 @@
     <string name="native_access_add_allow">許可</string>
     <string name="native_access_add_deny">拒否</string>
     <string name="native_access_remove">%1$s に関するルールを削除</string>
+    <string name="add_to_chat">チャットに追加</string>
+    <string name="remove_chat_quote">引用を削除</string>
+    <string name="picker_continue_caption">エージェントを切り替えても、このチャットと会話の文脈はそのまま引き継がれます。</string>
+    <string name="chat_error_switch_agent">別のエージェントに切り替え</string>
 </resources>

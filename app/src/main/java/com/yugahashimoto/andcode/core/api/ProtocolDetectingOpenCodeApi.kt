@@ -94,6 +94,11 @@ class ProtocolDetectingOpenCodeApi(
 
     override suspend fun unrevertSession(sessionId: String) = current().unrevertSession(sessionId)
 
+    override suspend fun deleteMessagesFrom(
+        sessionId: String,
+        messageId: String,
+    ): Boolean = current().deleteMessagesFrom(sessionId, messageId)
+
     override suspend fun forkSession(
         sessionId: String,
         messageId: String?,

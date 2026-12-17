@@ -207,6 +207,8 @@
     <string name="provider_confirmation_code">Код подтверждения</string>
     <string name="provider_auth_in_progress">Подключение…</string>
     <string name="provider_auth_failed">Аутентификация провайдера не удалась. Попробуйте снова.</string>
+    <string name="provider_api_key_save_timeout">Время сохранения ключа API истекло. Среда выполнения не ответила вовремя; проверьте, что она запущена, и повторите попытку.</string>
+    <string name="provider_api_key_runtime_unavailable">Среда выполнения не подключена, поэтому ключ нельзя сохранить. Подключите среду выполнения и повторите попытку.</string>
     <string name="provider_add_custom">Добавить пользовательского провайдера</string>
     <string name="provider_add_custom_title">Добавить пользовательского провайдера</string>
     <string name="provider_custom_help">Добавьте любой совместимый с OpenAI API, которого нет в списке провайдеров OpenCode. Затем у вас запросят его API-ключ.</string>
@@ -522,6 +524,8 @@
     <string name="cd_run_settings">Открыть параметры запуска</string>
     <string name="run_settings_auto_accept_caption">Одобрять запросы разрешений без вопросов</string>
     <string name="run_settings_model_default">По умолчанию для модели</string>
+    <string name="run_settings_default_effort">По умолчанию для модели (%1$s)</string>
+    <string name="run_settings_default_effort_short">%1$s (по умолчанию)</string>
     <string name="run_settings_section_agent">Агент</string>
     <string name="run_settings_section_thinking">Уровень размышлений</string>
     <string name="chat_suggest_tests">Напиши тесты для кода, который я изменил</string>
@@ -667,6 +671,7 @@
     <string name="language_arabic">العربية</string>
     <string name="language_bengali">বাংলা</string>
     <string name="language_persian">فارسی</string>
+    <string name="language_turkish">Türkçe</string>
     <string name="ui_font_size_row">Размер шрифта интерфейса</string>
     <string name="code_font_size_row">Размер шрифта кода</string>
     <string name="section_chat_settings">Чат</string>
@@ -985,6 +990,9 @@
     <string name="side_question_needs_chat">Сначала отправьте сообщение: вопрос в сторону задаётся о том, что уже есть в чате, а этот чат ещё не начат.</string>
     <string name="side_question_failed">Нет ответа: %1$s</string>
     <string name="side_question_failed_unknown">%1$s не дал ответа.</string>
+    <string name="slash_help_title">Команды</string>
+    <string name="slash_help_backend_note">При вводе / также показываются команды подключённого агента.</string>
+    <string name="slash_help_close">Закрыть</string>
 
     <!-- Chat home -->
     <string name="side_panel_files_title">Файлы</string>
@@ -1205,7 +1213,6 @@
     <string name="setup_sign_in_description">Подключите учётные записи для ваших агентов.</string>
     <string name="setup_sign_in_none_installed">Ни один агент ещё не установлен, поэтому входить некуда.</string>
     <string name="setup_runtime_shared_note">Выбранные агенты используют одну среду Linux, поэтому загрузка выполняется один раз.</string>
-    <string name="local_agent_on_device">%1$s · Локально</string>
     <string name="runtime_status_stopped_reason">Локальная среда остановлена</string>
     <string name="runtime_status_connecting_reason">Подключение к локальной среде</string>
     <string name="claude_error_runtime_missing">Среда Linux ещё не установлена</string>
@@ -1933,6 +1940,7 @@
     <string name="file_edit_error_write_failed">Не удалось сохранить файл.</string>
     <string name="file_edit_error_generic">Не удалось отредактировать файл.</string>
     <string name="usage_title">Использование</string>
+    <string name="usage_codex_note">Для Codex учитываются только токены, записанные на этом устройстве. Стоимость не включает Codex.</string>
     <string name="usage_kind_input">Ввод</string>
     <string name="usage_kind_output">Вывод</string>
     <string name="usage_kind_reasoning">Рассуждение</string>
@@ -1982,10 +1990,10 @@
         <item quantity="other">Не удалось прочитать %d чата; их данные не учтены.</item>
     </plurals>
     <plurals name="usage_untracked">
-        <item quantity="one">%d чат Codex или Antigravity не учтён: эти агенты пока не сообщают расход токенов.</item>
-        <item quantity="few">%d чата Codex или Antigravity не учтены: эти агенты пока не сообщают расход токенов.</item>
-        <item quantity="many">%d чатов Codex или Antigravity не учтены: эти агенты пока не сообщают расход токенов.</item>
-        <item quantity="other">%d чата Codex или Antigravity не учтены: эти агенты пока не сообщают расход токенов.</item>
+        <item quantity="one">Чаты без данных о расходе токенов: %d</item>
+        <item quantity="few">Чаты без данных о расходе токенов: %d</item>
+        <item quantity="many">Чаты без данных о расходе токенов: %d</item>
+        <item quantity="other">Чаты без данных о расходе токенов: %d</item>
     </plurals>
     <string name="editor_more">Ещё</string>
     <string name="cd_previous_match">Предыдущее совпадение</string>
@@ -2507,4 +2515,8 @@
     <string name="native_access_add_allow">Разрешить</string>
     <string name="native_access_add_deny">Запретить</string>
     <string name="native_access_remove">Удалить правило для %1$s</string>
+    <string name="add_to_chat">Добавить в чат</string>
+    <string name="remove_chat_quote">Убрать цитату</string>
+    <string name="picker_continue_caption">При смене агента этот чат остаётся открытым, а контекст беседы передаётся новому агенту.</string>
+    <string name="chat_error_switch_agent">Сменить агента</string>
 </resources>

@@ -23,7 +23,7 @@
 [ドキュメント](#ドキュメント) ·
 [問題を報告する](https://github.com/Demonic1594/and-code/issues)
 
-[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md)
+[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md)
 
 <sub>日本語以外の翻訳はアップストリームからのものであり、このフォークで追加された内容は含まれていません。</sub>
 
@@ -281,7 +281,7 @@ npx qrcode "opencode://connect?name=Mac%20mini&url=http%3A%2F%2F192.168.1.10%3A4
 
 ### スマートフォンとパソコン間で会話を移動する
 
-チャット中に、モデルおよびランタイムピッカーから別のランタイムを選択してください。AndCodeは会話の要約を選択したランタイムに送信するため、スマートフォンで開始した会話をデスクで続けたり、その逆も可能です。
+チャット中に、モデルおよびランタイムピッカーから別のエージェントを選択してください。画面は同じ会話画面のままとなり、次のメッセージにはその会話履歴が引き継がれて選択したエージェントに送信されるため、スマートフォンで会話を始めてデスクで続けたり、その逆の順序で進めたりすることができます。レート制限、リージョンロック、ログイン失敗時のエラーカードでも同様の切り替えが可能で、ドロワーからチャットを再開した際も、引き継がれた会話履歴は保持されます。
 
 ## 各エージェントに関する注記
 

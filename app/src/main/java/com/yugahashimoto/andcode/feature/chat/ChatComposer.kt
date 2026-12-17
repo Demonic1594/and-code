@@ -118,6 +118,8 @@ internal fun ChatComposer(
     onSelectAgent: (String) -> Unit,
     onRefreshAgents: () -> Unit,
     agentsLoading: Boolean = false,
+    isCodex: Boolean = false,
+    defaultEffort: String? = null,
     thinkingOptions: List<String>,
     selectedVariant: String?,
     onSelectVariant: (String?) -> Unit,
@@ -217,6 +219,32 @@ internal fun ChatComposer(
             )
         }
     var showRunSettings by remember { mutableStateOf(false) }
+    val openRunSettings = {
+        showRunSettings = true
+        // Opening the sheet on an OpenCode runtime whose agents never loaded retries the load, as
+        // tapping the old mode chip did.
+        // Codex, Claude Code and Antigravity show no agents there.
+        val showsAgents = !isCodex && claudePermissionMode == null && antigravityPermissionMode == null
+        if (showsAgents && agents.selectablePrimaryAgents().isEmpty() && !agentsLoading) onRefreshAgents()
+    }
+    // App commands run in the app instead of reaching the agent (upstream #758). The agent and
+    // attach pickers live in this composer, so it opens them; the caller clears the input and runs the rest.
+    val selectSlashSuggestion: (SlashSuggestion) -> Unit = { suggestion ->
+        when ((suggestion as? SlashSuggestion.App)?.command?.action) {
+            SlashAction.AGENT -> openRunSettings()
+            SlashAction.ATTACH -> showAttachMenu = true
+            else -> Unit
+        }
+        onSlashCommandSelect(suggestion)
+    }
+    // Sending a bare app command typed in full runs it, as picking it from the popup does. A side
+    // question (/btw) is the send path's own.
+    val sendOrRunSlashCommand: () -> Unit = {
+        val appCommand =
+            SlashCommandRegistry.appCommandFor(inputValue.text, slashCommands, slashSkills)
+                ?.takeIf { it.action != SlashAction.SIDE_QUESTION }
+        if (appCommand != null) selectSlashSuggestion(SlashSuggestion.App(appCommand)) else onSend()
+    }
 
     Column(
         modifier =
@@ -265,7 +293,7 @@ internal fun ChatComposer(
                                         )
                                     }
                                 },
-                                onClick = { onSlashCommandSelect(suggestion) },
+                                onClick = { selectSlashSuggestion(suggestion) },
                             )
                         }
                     }
@@ -409,7 +437,7 @@ internal fun ChatComposer(
                                 KeyboardActions(
                                     onSend = {
                                         if (enterToSend) {
-                                            onSend()
+                                            sendOrRunSlashCommand()
                                         }
                                     },
                                 ),
@@ -577,7 +605,7 @@ internal fun ChatComposer(
                                 }
                             }
                             FilledIconButton(
-                                onClick = onSend,
+                                onClick = sendOrRunSlashCommand,
                                 enabled = input.isNotBlank() || attachments.isNotEmpty(),
                                 modifier = Modifier.size(38.dp),
                             ) {
@@ -593,7 +621,7 @@ internal fun ChatComposer(
                         }
                     } else {
                         FilledIconButton(
-                            onClick = onSend,
+                            onClick = sendOrRunSlashCommand,
                             enabled = input.isNotBlank() || attachments.isNotEmpty(),
                             modifier = Modifier.size(38.dp),
                         ) {
@@ -637,6 +665,8 @@ internal fun ChatComposer(
                 supportsAutoAccept = supportsPermissions,
                 autoAccept = autoAcceptPermissions,
                 thinkingOptions = thinkingOptions,
+                isCodex = isCodex,
+                defaultEffort = defaultEffort,
                 selectedThinking = selectedVariant,
                 fastModeAvailable = fastModeAvailable,
                 fastModeEnabled = fastModeEnabled,
@@ -686,12 +716,7 @@ internal fun ChatComposer(
             ) {
                 RunSettingsChip(
                     settings = runSettings,
-                    onClick = {
-                        showRunSettings = true
-                        // Opening the sheet on an OpenCode runtime whose agents never loaded retries
-                        // the load, as tapping the old mode chip did.
-                        if (runSettings.permissionMode == null && agents.selectablePrimaryAgents().isEmpty() && !agentsLoading) onRefreshAgents()
-                    },
+                    onClick = openRunSettings,
                 )
                 if (contextLimit > 0L) {
                     CompactContextMeter(

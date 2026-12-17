@@ -173,6 +173,8 @@
     <string name="provider_confirmation_code">کد تأیید</string>
     <string name="provider_auth_in_progress">در حال اتصال…</string>
     <string name="provider_auth_failed">ورود به ارائه‌دهنده نشد. دوباره امتحان کنید.</string>
+    <string name="provider_api_key_save_timeout">ذخیرهٔ کلید API زمانش تمام شد. زمان اجرا به‌موقع پاسخ نداد؛ بررسی کنید که در حال اجرا است و دوباره تلاش کنید.</string>
+    <string name="provider_api_key_runtime_unavailable">هیچ زمان اجرایی متصل نیست، پس کلید ذخیره نمی‌شود. یک زمان اجرا متصل کنید و دوباره تلاش کنید.</string>
     <string name="provider_add_custom">افزودن ارائه‌دهنده سفارشی</string>
     <string name="provider_add_custom_title">افزودن ارائه‌دهنده سفارشی</string>
     <string name="provider_custom_help">هر API(رابط برنامه‌نویسی) سازگار با OpenAI که در فهرست OpenCode نیست را اضافه کنید. در مرحله بعد کلید API(رابط برنامه‌نویسی) آن را می‌پرسیم.</string>
@@ -478,6 +480,8 @@
     <string name="run_settings_title">تنظیمات اجرا</string>
     <string name="run_settings_auto_accept_caption">تأیید درخواست‌های مجوز بدون پرسیدن</string>
     <string name="run_settings_model_default">پیش‌فرض مدل</string>
+    <string name="run_settings_default_effort">پیش‌فرض مدل (%1$s)</string>
+    <string name="run_settings_default_effort_short">%1$s (پیش‌فرض)</string>
     <string name="run_settings_section_thinking">سطح فکر کردن</string>
     <string name="run_settings_section_agent">عامل</string>
     <string name="cd_run_settings">باز کردن تنظیمات اجرا</string>
@@ -606,6 +610,7 @@
     <string name="language_arabic">العربية(عربی)</string>
     <string name="language_bengali">বাংলা(بنگالی)</string>
     <string name="language_persian">فارسی</string>
+    <string name="language_turkish">Türkçe</string>
     <string name="ui_font_size_row">اندازه فونت رابط کاربری</string>
     <string name="code_font_size_row">اندازه فونت کد</string>
     <string name="syntax_theme_row">پوسته نحو</string>
@@ -885,6 +890,9 @@
     <string name="slash_desc_agent">عوض کردن عامل</string>
     <string name="slash_desc_attach">پیوست یک فایل</string>
     <string name="slash_desc_help">نمایش راهنما</string>
+    <string name="slash_help_title">فرمان‌ها</string>
+    <string name="slash_help_backend_note">با تایپ / فرمان‌های عامل متصل هم نمایش داده می‌شوند.</string>
+    <string name="slash_help_close">بستن</string>
 
     <!-- Chat home -->
     <string name="side_panel_files_title">فایل‌ها</string>
@@ -1047,7 +1055,6 @@
     <string name="setup_sign_in_description">حساب‌هایی که عامل‌ها استفاده می‌کنند را وصل کنید.</string>
     <string name="setup_sign_in_none_installed">هنوز هیچ عاملی نصب نشده، برای همین چیزی برای ورود وجود ندارد.</string>
     <string name="setup_runtime_shared_note">عامل‌های انتخاب‌شده یک محیط Linux(لینوکس) مشترک دارند، برای همین این دانلود فقط یک‌بار انجام می‌شود.</string>
-    <string name="local_agent_on_device">%1$s · محلی</string>
     <string name="runtime_status_stopped_reason">runtime(محیط اجرا) محلی خاموش است</string>
     <string name="runtime_status_connecting_reason">در حال اتصال به runtime(محیط اجرا) محلی</string>
     <string name="runtime_connection_unhealthy">runtime(محیط اجرا) OpenCode محلی ناسالم است</string>
@@ -1328,7 +1335,8 @@
     <string name="usage_cost">هزینه</string>
     <string name="usage_daily">مصرف روزانه</string>
     <string name="usage_daily_average">میانگین %1$s در روز</string>
-    <string name="usage_empty_body">تعداد توکن و هزینه برای گفتگوهای OpenCode و برای گفتگوهای Claude Code از جواب بعدی‌شان به بعد اینجا ظاهر می‌شود.</string>
+    <string name="usage_empty_body">مصرف توکن گفتگوهای پشتیبانی‌شده و هزینه در صورت دسترسی اینجا نمایش داده می‌شود.</string>
+    <string name="usage_codex_note">برای Codex فقط توکن‌های ثبت‌شده در این دستگاه شمرده می‌شوند. هزینه شامل Codex نیست.</string>
     <string name="usage_empty_title">هنوز مصرفی نیست</string>
     <string name="usage_kind_cache_read">خواندن از حافظه پنهان</string>
     <string name="usage_kind_cache_write">نوشتن در حافظه پنهان</string>
@@ -1361,8 +1369,8 @@
     </plurals>
     <string name="usage_untitled">گفتگوی بی‌عنوان</string>
     <plurals name="usage_untracked">
-        <item quantity="one">%d گفتگوی Codex یا Antigravity شمرده نمی‌شود: آن عامل‌ها هنوز مصرف توکن را گزارش نمی‌دهند.</item>
-        <item quantity="other">%d گفتگوی Codex یا Antigravity شمرده نمی‌شود: آن عامل‌ها هنوز مصرف توکن را گزارش نمی‌دهند.</item>
+        <item quantity="one">گفتگوهای بدون سابقهٔ مصرف توکن: %d</item>
+        <item quantity="other">گفتگوهای بدون سابقهٔ مصرف توکن: %d</item>
     </plurals>
     <string name="side_panel_preview_not_running">سرور روشن نیست</string>
     <string name="side_panel_terminal_title">ترمینال</string>
@@ -2449,4 +2457,8 @@
     <string name="native_access_add_allow">اجازه بده</string>
     <string name="native_access_add_deny">رد کن</string>
     <string name="native_access_remove">قانون مربوط به %1$s را حذف کنید.</string>
+    <string name="add_to_chat">افزودن به گفتگو</string>
+    <string name="remove_chat_quote">حذف نقل‌قول</string>
+    <string name="picker_continue_caption">با تغییر عامل، این گفتگو باز می‌ماند و زمینه آن به عامل جدید منتقل می‌شود.</string>
+    <string name="chat_error_switch_agent">تغییر عامل</string>
 </resources>

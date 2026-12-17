@@ -270,8 +270,7 @@ class LocalOpenCodeAcpRuntime(
             if (activeTurns.remove(sessionId, turn)) {
                 turn.job.cancel()
                 settleInterruptedTurn(sessionId, turn.liveMessage, clearTranslator = true)
-                events.tryEmit(OpenCodeEvent.SessionIdle(sessionId))
-                events.tryEmit(OpenCodeEvent.SessionStatusChanged(sessionId = sessionId, status = STATUS_IDLE))
+                events.tryEmit(runtimeRestarted(sessionId))
             }
         }
         refreshForegroundNeed()
@@ -368,17 +367,14 @@ class LocalOpenCodeAcpRuntime(
             if (activeTurns.remove(sessionId, turn)) {
                 turn.job.cancel()
                 settleInterruptedTurn(sessionId, turn.liveMessage, clearTranslator = true)
-                events.tryEmit(
-                    OpenCodeEvent.SessionError(
-                        sessionId = sessionId,
-                        message = cause?.message ?: "Local OpenCode ACP process exited",
-                    ),
-                )
-                events.tryEmit(OpenCodeEvent.SessionIdle(sessionId))
-                events.tryEmit(OpenCodeEvent.SessionStatusChanged(sessionId = sessionId, status = STATUS_IDLE))
+                events.tryEmit(runtimeRestarted(sessionId))
             }
         }
         refreshForegroundNeed()
+    }
+
+    private fun expirePendingRequests(sessionId: String) {
+        translator.clearPendingForSession(sessionId).forEach { events.tryEmit(it) }
     }
 
     private fun settleInterruptedTurn(
@@ -392,7 +388,7 @@ class LocalOpenCodeAcpRuntime(
         }
         if (clearTranslator) {
             messageStore.settleRunningTools(sessionId, "Local OpenCode ACP process exited")
-            translator.clearPendingForSession(sessionId)
+            expirePendingRequests(sessionId)
         }
     }
 
@@ -501,7 +497,11 @@ class LocalOpenCodeAcpRuntime(
             if (!messageId.isNullOrBlank()) {
                 val forked =
                     ephemeralHttp.withClient { api ->
-                        val remoteId = resolveOpenCodeMessageId(api, sessionId, messageId) ?: messageId
+                        val remote = api.messages(sessionId)
+                        val boundary = resolveRemoteBoundaryIndex(remote, messageStore.list(sessionId), messageId)
+                        // Past the end, the whole history comes along. An id neither side knows is
+                        // passed through so the server decides, as before.
+                        val remoteId = if (boundary == null) messageId else remote.getOrNull(boundary)?.info?.id
                         api.forkSession(sessionId, remoteId)
                     }
                 val resolvedDir = forked.directory?.takeIf(String::isNotBlank) ?: resolveSessionCwd(sessionId)
@@ -541,10 +541,20 @@ class LocalOpenCodeAcpRuntime(
         messageId: String,
     ): Boolean =
         withContext(Dispatchers.IO) {
+            // The chat only ever deletes its tail, newest first, so each call truncates OpenCode's
+            // copy from the start of the tapped message's part of the turn. OpenCode can split one
+            // reply into several assistant messages, so mapping one local message to one remote
+            // message would leave the rest of the reply behind (or delete the wrong one).
             val deleted =
                 ephemeralHttp.withClient { api ->
-                    val remoteId = resolveOpenCodeMessageId(api, sessionId, messageId) ?: return@withClient false
-                    api.deleteMessage(sessionId, remoteId)
+                    val remote = api.messages(sessionId)
+                    val local = messageStore.list(sessionId)
+                    val boundary = resolveRemoteBoundaryIndex(remote, local, messageId) ?: return@withClient false
+                    val start = remote.getOrNull(boundary) ?: return@withClient true
+                    val targetIsUser = local.firstOrNull { it.info.id == messageId }?.info?.role == ROLE_USER
+                    // A reply with no remote counterpart left: the later turn at the boundary is not its to delete.
+                    if (!targetIsUser && start.info.role == ROLE_USER) return@withClient true
+                    api.deleteMessagesFrom(sessionId, start.info.id)
                 }
             if (deleted) {
                 messageStore.removeMessage(sessionId, messageId)
@@ -613,7 +623,7 @@ class LocalOpenCodeAcpRuntime(
             }
             val existing = messageStore.list(sessionId)
             if (existing.isNotEmpty() && sessionId in attachedSessions) {
-                return@withContext existing
+                return@withContext withSessionModel(sessionId, existing)
             }
             // Serialize replay per session: two overlapping `session/load` calls would overwrite
             // replayCollectors[sessionId] and split the streamed chunks between the two callers.
@@ -623,13 +633,18 @@ class LocalOpenCodeAcpRuntime(
                 }
                 val cached = messageStore.list(sessionId)
                 if (cached.isNotEmpty() && sessionId in attachedSessions) {
-                    return@withContext cached
+                    return@withContext withSessionModel(sessionId, cached)
                 }
                 // Replay persisted history from OpenCode via ACP `session/load`. This works for both
                 // sessions created by ACP and pre-existing sessions created by `opencode serve`.
                 val replayed = loadSessionHistory(sessionId)
-                if (replayed.isEmpty()) return@withContext cached
-                val merged = carryAssistantInfo(mergePreservedAttachments(replayed, cached), cached)
+                if (replayed.isEmpty()) return@withContext withSessionModel(sessionId, cached)
+                val merged =
+                    mergePreservedModels(
+                        replayed = carryAssistantInfo(mergePreservedAttachments(replayed, cached), cached),
+                        existing = cached,
+                        fallbackModel = sessionModels[sessionId],
+                    )
                 messageStore.remove(sessionId)
                 merged.forEach { messageStore.upsert(sessionId, it) }
                 messageStore.flush()
@@ -647,12 +662,50 @@ class LocalOpenCodeAcpRuntime(
             liveAssistantMessages[sessionId]
                 ?.toOpenCodeMessage(completedAt = null)
                 ?.takeIf { it.parts.isNotEmpty() }
-        val stored = messageStore.list(sessionId)
+        val stored = withSessionModel(sessionId, messageStore.list(sessionId))
         if (live == null || stored.any { it.info.id == live.info.id }) return stored
         return stored + live
     }
 
-    fun storedMessages(sessionId: String): List<OpenCodeMessage> = messageStore.list(sessionId)
+    /**
+     * Usage scans read this without attaching sessions. Chats from before models were recorded get
+     * the session's model once they are attached or opened; a model learned at that point is also
+     * written back to the store.
+     */
+    fun storedMessages(sessionId: String): List<OpenCodeMessage> = withSessionModel(sessionId, messageStore.list(sessionId))
+
+    private fun rememberSessionModel(
+        sessionId: String,
+        options: List<AcpConfigOption>,
+    ) {
+        modelReferenceFrom(options)?.let { rememberSessionModel(sessionId, it) }
+    }
+
+    private fun rememberSessionModel(
+        sessionId: String,
+        model: OpenCodeModelReference,
+    ) {
+        if (model.providerId.isBlank() || model.modelId.isBlank()) return
+        sessionModels[sessionId] = model
+        messageStore.backfillAssistantModel(sessionId, model)
+    }
+
+    /** Names assistant messages that carry no model with the session's remembered model. */
+    private fun withSessionModel(
+        sessionId: String,
+        messages: List<OpenCodeMessage>,
+    ): List<OpenCodeMessage> {
+        val model = sessionModels[sessionId] ?: return messages
+        return messages.map { message ->
+            val hasModel =
+                message.info.effectiveModel?.let { it.providerId.isNotBlank() && it.modelId.isNotBlank() } == true
+            if (message.info.role == ROLE_ASSISTANT && !hasModel) {
+                message.copy(info = message.info.copy(model = model))
+            } else {
+                message
+            }
+        }
+    }
 
     private suspend fun loadSessionHistory(sessionId: String): List<OpenCodeMessage> {
         val client = ensureClient()
@@ -729,7 +782,7 @@ class LocalOpenCodeAcpRuntime(
                         settleInterruptedTurn(sessionId, previous.liveMessage, clearTranslator = true)
                     }
 
-                    applySessionConfigForPrompt(client, sessionId, request)
+                    val model = applySessionConfigForPrompt(client, sessionId, request)
                     recordUserPromptMessage(sessionId, request)
 
                     val blocks = buildPromptBlocks(request)
@@ -742,7 +795,8 @@ class LocalOpenCodeAcpRuntime(
                             messageId = assistantMsgId,
                             sessionId = sessionId,
                             createdAt = nowMillis(),
-                            model = promptModel(sessionId, request),
+                            agent = request.agent?.takeIf(String::isNotBlank),
+                            initialModel = model,
                         )
                     liveAssistantMessages[sessionId] = liveMessage
                     beginEvents.forEach { events.tryEmit(it) }
@@ -831,6 +885,7 @@ class LocalOpenCodeAcpRuntime(
             }
             if (ownsTurn) {
                 if (response.stopReason == STOP_REASON_CANCELLED) {
+                    expirePendingRequests(sessionId)
                     events.tryEmit(
                         OpenCodeEvent.SessionError(
                             sessionId = sessionId,
@@ -852,7 +907,16 @@ class LocalOpenCodeAcpRuntime(
                 }
                 throw error
             }
-            handlePromptTurnError(sessionId, turnId, liveMessage, error)
+            // EOF fails pending requests before the reader's completion callback can claim the turn.
+            if (client.isClosed) {
+                val turn = activeTurns[sessionId]
+                if (turn != null && turn.turnId == turnId && activeTurns.remove(sessionId, turn)) {
+                    settleInterruptedTurn(sessionId, liveMessage, clearTranslator = true)
+                    events.tryEmit(runtimeRestarted(sessionId))
+                }
+            } else {
+                handlePromptTurnError(sessionId, turnId, liveMessage, error)
+            }
         } finally {
             activeTurns[sessionId]
                 ?.takeIf { it.turnId == turnId && it.job === coroutineContext[Job] }
@@ -885,27 +949,11 @@ class LocalOpenCodeAcpRuntime(
             events.tryEmit(OpenCodeEvent.MessageUpdated(failed.info))
         }
         if (ownsTurn) {
-            translator.clearPendingForSession(sessionId)
+            expirePendingRequests(sessionId)
             events.tryEmit(OpenCodeEvent.SessionError(sessionId = sessionId, message = message, name = errorName))
             events.tryEmit(OpenCodeEvent.SessionIdle(sessionId))
             events.tryEmit(OpenCodeEvent.SessionStatusChanged(sessionId = sessionId, status = STATUS_IDLE))
         }
-    }
-
-    /**
-     * The model this prompt runs on: the one the request names, else the one OpenCode last reported
-     * for this session. Saved on the reply so the Usage screen can name it. Replies from a
-     * notification or the inbox, slash commands and some schedules name no model, and by then
-     * another chat may have changed the process's latest config options, so those are not used.
-     */
-    private fun promptModel(
-        sessionId: String,
-        request: PromptRequest,
-    ): OpenCodeModelReference? {
-        val providerId = request.providerId?.takeIf(String::isNotBlank)
-        val modelId = request.modelId?.takeIf(String::isNotBlank)
-        if (providerId != null && modelId != null) return OpenCodeModelReference(providerId, modelId)
-        return sessionModels[sessionId]
     }
 
     /**
@@ -918,22 +966,28 @@ class LocalOpenCodeAcpRuntime(
     ) {
         if (options.isEmpty()) return
         latestConfigOptions = options
-        modelReferenceOf(options.firstOrNull { it.id == KEY_MODEL }?.currentValue)?.let { sessionModels[sessionId] = it }
+        rememberSessionModel(sessionId, options)
     }
 
     private suspend fun applySessionConfigForPrompt(
         client: AcpStdioClient,
         sessionId: String,
         request: PromptRequest,
-    ) {
-        if (!request.providerId.isNullOrBlank() && !request.modelId.isNullOrBlank()) {
-            val baseModel = "${request.providerId}/${request.modelId}"
+    ): OpenCodeModelReference? {
+        var selected = sessionModels[sessionId]
+        val providerId = request.providerId?.takeIf(String::isNotBlank)
+        val modelId = request.modelId?.takeIf(String::isNotBlank)
+        if (providerId != null && modelId != null) {
+            val baseModel = "$providerId/$modelId"
             // A missing/renamed model must fail the turn instead of silently prompting with the
             // session's previous model while the picker keeps showing the requested one.
             val result = client.setConfigOption(sessionId, KEY_MODEL, baseModel)
-            // The session now runs on it, also when the answer carries no config options to say so.
-            sessionModels[sessionId] = OpenCodeModelReference(request.providerId, request.modelId)
             rememberConfigOptions(sessionId, result.configOptions)
+            // The session now runs on it, also when the answer carries no config options to say so.
+            selected =
+                modelReferenceFrom(result.configOptions)
+                    ?: OpenCodeModelReference(providerId = providerId, modelId = modelId)
+            rememberSessionModel(sessionId, selected)
         }
         val variant = request.variant?.takeIf(String::isNotBlank)
         if (variant != null) {
@@ -943,6 +997,7 @@ class LocalOpenCodeAcpRuntime(
         if (agent != null) {
             runCatching { client.setMode(sessionId, agent) }
         }
+        return selected
     }
 
     suspend fun abortSession(sessionId: String): Boolean =
@@ -980,6 +1035,7 @@ class LocalOpenCodeAcpRuntime(
             attachedSessions.remove(sessionId)
             sessionDirectories.remove(sessionId)
             sessionTitles.remove(sessionId)
+            sessionModels.remove(sessionId)
             sessionTitleStore.remove(sessionId)
             archivedSessionStore.unarchive(sessionId)
             messageStore.remove(sessionId)
@@ -1210,6 +1266,16 @@ class LocalOpenCodeAcpRuntime(
                     ?.map { option -> OpenCodeAgent(name = option.value, description = option.name, mode = AGENT_MODE_PRIMARY) }
                     .orEmpty()
             if (fromAcp.isNotEmpty()) return@withContext fromAcp
+            // OpenCode 2.x has no `agent list` command (it prints usage and fails), so ask its server.
+            if (isOpenCodeTwo()) {
+                // A cancelled read must stop here, not fall through to the CLI below.
+                val fromHttp =
+                    runCatching { ephemeralHttp.withClient { it.agents() } }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrNull()
+                        .orEmpty()
+                if (fromHttp.isNotEmpty()) return@withContext fromHttp
+            }
 
             val cliResult = runCatching { commandRunner("/usr/local/bin/opencode agent list", 20L, null) }.getOrNull()
             val fromCli =
@@ -1396,6 +1462,8 @@ class LocalOpenCodeAcpRuntime(
         when (update) {
             is AcpSessionUpdate.ConfigOptionUpdate -> {
                 rememberConfigOptions(update.sessionId, update.configOptions)
+                // A model changed mid-turn is the one the reply ran on.
+                modelReferenceFrom(update.configOptions)?.let { model -> liveAssistantMessages[update.sessionId]?.setModel(model) }
                 return
             }
             is AcpSessionUpdate.AvailableCommandsUpdate -> {
@@ -1431,7 +1499,7 @@ class LocalOpenCodeAcpRuntime(
                 is OpenCodeEvent.SessionUpdated -> {
                     val customTitle = sessionTitleStore.get(event.session.id)?.takeIf(String::isNotBlank)
                     if (customTitle != null) {
-                        outbound = OpenCodeEvent.SessionUpdated(event.session.copy(title = customTitle))
+                        outbound = event.copy(session = event.session.copy(title = customTitle))
                     } else if (event.session.title.isNotBlank()) {
                         sessionTitles[event.session.id] = event.session.title
                     }
@@ -1487,7 +1555,8 @@ class LocalOpenCodeAcpRuntime(
         requestId: JsonPrimitive,
         params: JsonObject?,
     ) {
-        translator.translatePermissionRequest(requestId, params)?.let { events.tryEmit(it) }
+        // JSON-RPC ids are only unique within one process. Notifications outlive runtime switches.
+        translator.translatePermissionRequest(requestId, params, UUID.randomUUID().toString())?.let { events.tryEmit(it) }
     }
 
     private fun handleElicitationRequest(
@@ -1634,14 +1703,22 @@ class LocalOpenCodeAcpRuntime(
         val messageId: String,
         val sessionId: String,
         val createdAt: Long,
-        val model: OpenCodeModelReference? = null,
+        val agent: String? = null,
+        initialModel: OpenCodeModelReference? = null,
     ) {
         private val partsById = linkedMapOf<String, OpenCodePart>()
+
+        @Volatile private var model: OpenCodeModelReference? = initialModel
 
         @Synchronized
         fun upsertPart(part: OpenCodePart) {
             val key = part.id ?: "${part.type}:${partsById.size}"
             partsById[key] = part
+        }
+
+        @Synchronized
+        fun setModel(model: OpenCodeModelReference) {
+            this.model = model
         }
 
         @Synchronized
@@ -1657,7 +1734,8 @@ class LocalOpenCodeAcpRuntime(
                         sessionId = sessionId,
                         role = ROLE_ASSISTANT,
                         time = OpenCodeTime(created = createdAt, completed = completedAt),
-                        model = model,
+                        agent = agent,
+                        model = this.model,
                         tokens = tokens,
                         error = error,
                         inFlight = completedAt == null && error == null,
@@ -1819,12 +1897,12 @@ class LocalOpenCodeAcpRuntime(
                                 text = part.builder.toString(),
                             )
                         is MutablePart.Tool -> {
+                            // Replay builds completed messages only. A tool left pending by a dead
+                            // process cannot resume here. Active turns use messagesWithLiveAssistant.
                             val normalizedStatus =
                                 when (part.status.lowercase()) {
-                                    "in_progress", "running" -> "running"
                                     STATUS_COMPLETED, "done" -> STATUS_COMPLETED
-                                    "failed", "error", STOP_REASON_CANCELLED -> "error"
-                                    else -> "pending"
+                                    else -> "error"
                                 }
                             val state =
                                 buildMap<String, JsonElement> {
@@ -2027,6 +2105,66 @@ class LocalOpenCodeAcpRuntime(
         fun normalizeGuestCwd(directory: String?): String {
             val trimmed = directory?.trim().orEmpty()
             return if (trimmed.startsWith("/")) trimmed else WORKSPACE_ROOT
+        }
+
+        /**
+         * Keeps each cached assistant turn's model across an ACP `session/load` replay, which
+         * carries no model. Turns pair through the user prompt before them rather than by position,
+         * so a turn the server never received (for example a failed send) cannot shift every later
+         * model. Error replies are skipped, and an unmatched turn falls back to [fallbackModel].
+         */
+        internal fun mergePreservedModels(
+            replayed: List<OpenCodeMessage>,
+            existing: List<OpenCodeMessage>,
+            fallbackModel: OpenCodeModelReference?,
+        ): List<OpenCodeMessage> {
+            val cachedTurns = mutableListOf<Pair<String, OpenCodeModelReference?>>()
+            val cachedUsers = existing.withIndex().filter { it.value.info.role == ROLE_USER }
+            cachedUsers.forEachIndexed { userIdx, (messageIdx, user) ->
+                val nextUserIdx = cachedUsers.getOrNull(userIdx + 1)?.index ?: existing.size
+                val replies =
+                    existing.subList(messageIdx + 1, nextUserIdx)
+                        .filter { it.info.role == ROLE_ASSISTANT && it.info.error == null }
+                if (replies.isNotEmpty()) {
+                    val model =
+                        replies.firstNotNullOfOrNull { reply ->
+                            reply.info.effectiveModel?.takeIf { it.providerId.isNotBlank() && it.modelId.isNotBlank() }
+                        }
+                    cachedTurns += user.text to model
+                }
+            }
+
+            val result = ArrayList<OpenCodeMessage>(replayed.size)
+            var currentUserText: String? = null
+            replayed.forEach { message ->
+                when (message.info.role) {
+                    ROLE_USER -> {
+                        currentUserText = message.text
+                        result += message
+                    }
+                    ROLE_ASSISTANT -> {
+                        val cachedIndex =
+                            currentUserText?.let { text -> cachedTurns.indexOfFirst { it.first == text } } ?: -1
+                        val cachedModel =
+                            if (cachedIndex >= 0) {
+                                cachedTurns.removeAt(cachedIndex).second
+                            } else {
+                                null
+                            }
+                        val replayedModel =
+                            message.info.effectiveModel?.takeIf { it.providerId.isNotBlank() && it.modelId.isNotBlank() }
+                        val model = cachedModel ?: replayedModel ?: fallbackModel
+                        result +=
+                            if (model == null || model == message.info.model) {
+                                message
+                            } else {
+                                message.copy(info = message.info.copy(model = model))
+                            }
+                    }
+                    else -> result += message
+                }
+            }
+            return result
         }
 
         /**
@@ -2245,6 +2383,49 @@ class LocalOpenCodeAcpRuntime(
             return answers.map { (reply, answered) -> ReplyAt(reply.position, reply.message, keys[answered.position], answered) }
         }
 
+        /**
+         * Where OpenCode's copy of a session starts at the local message [localMessageId], as an
+         * index into [remote]. `remote.size` means the message is past OpenCode's end (nothing of it
+         * is stored there); null means [localMessageId] is in neither list.
+         *
+         * Local and remote transcripts line up by user turn, not by message: ACP replays and live
+         * turns give local messages their own ids and fold a turn's reply into one assistant
+         * message, while OpenCode may store the reply as several. So a user message maps to the
+         * matching remote user message (same text, nearest by turn, else the same turn number), and
+         * an assistant message maps to the first non-user message after its turn's user message.
+         */
+        internal fun resolveRemoteBoundaryIndex(
+            remote: List<OpenCodeMessage>,
+            local: List<OpenCodeMessage>,
+            localMessageId: String,
+        ): Int? {
+            val direct = remote.indexOfFirst { it.info.id == localMessageId }
+            val targetIndex = local.indexOfFirst { it.info.id == localMessageId }
+            if (direct >= 0 || targetIndex < 0) return direct.takeIf { it >= 0 }
+
+            val remoteUsers = remote.indices.filter { remote[it].info.role == ROLE_USER }
+            val localUsers = local.indices.filter { local[it].info.role == ROLE_USER }
+            val turn = localUsers.count { it <= targetIndex } - 1
+            // The remote index of the target's user turn: -1 before the first turn, null when OpenCode
+            // has no such turn. Same text wins, nearest by turn number; otherwise the same turn number.
+            val anchor =
+                if (turn < 0) {
+                    -1
+                } else {
+                    val text = messageText(local[localUsers[turn]])
+                    remoteUsers
+                        .withIndex()
+                        .filter { (_, idx) -> text.isNotEmpty() && messageText(remote[idx]) == text }
+                        .minByOrNull { (ordinal, _) -> abs(ordinal - turn) }
+                        ?.value
+                        ?: remoteUsers.getOrNull(turn)
+                } ?: return remote.size
+            if (local[targetIndex].info.role == ROLE_USER) return anchor
+
+            val turnEnd = remoteUsers.firstOrNull { it > anchor } ?: remote.size
+            return ((anchor + 1) until turnEnd).firstOrNull { remote[it].info.role != ROLE_USER } ?: turnEnd
+        }
+
         private fun userMessageText(message: OpenCodeMessage): String = messageText(message)
 
         private fun messageText(message: OpenCodeMessage): String =
@@ -2332,6 +2513,18 @@ class LocalOpenCodeAcpRuntime(
             val data = url.substring(comma + 1)
             return mime to data
         }
+
+        internal fun parseModelReference(value: String?): OpenCodeModelReference? {
+            val slash = value?.indexOf('/') ?: return null
+            if (slash <= 0 || slash >= value.lastIndex) return null
+            return OpenCodeModelReference(
+                providerId = value.substring(0, slash),
+                modelId = value.substring(slash + 1),
+            )
+        }
+
+        internal fun modelReferenceFrom(options: List<AcpConfigOption>): OpenCodeModelReference? =
+            options.firstOrNull { it.id == KEY_MODEL }?.currentValue?.let(::parseModelReference)
 
         internal fun parseModelsFromConfigOptions(options: List<AcpConfigOption>): Map<String, Pair<String, Map<String, OpenCodeModel>>> {
             val modelOption = options.firstOrNull { it.id == KEY_MODEL } ?: return emptyMap()
@@ -2507,3 +2700,6 @@ class JvmAcpProcessHandle(
         onDestroy()
     }
 }
+
+// The manager reports its exit after stop returns. An idle here would complete the turn first.
+private fun runtimeRestarted(sessionId: String) = OpenCodeEvent.SessionError(sessionId, message = null, name = "RuntimeRestarted")

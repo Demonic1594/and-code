@@ -33,6 +33,8 @@ internal class ChatMessageEdit(
         val messages = uiState.value.messages
         val lastUserIndex = messages.indexOfLast { it.isUser }
         if (lastUserIndex < 0) return
+        // Messages carried from another agent exist only on this client, not in this session.
+        if (isCarriedMessageId(messages[lastUserIndex].id)) return
         val toRemove = messages.subList(lastUserIndex, messages.size).toList()
         val originalText = messages[lastUserIndex].text
         val idsToRemove = toRemove.map { it.id }.toSet()

@@ -29,6 +29,8 @@ internal class ChatPermissions(
      * runtime knows about. Null leaves every approval to [backend], as in tests.
      */
     private val appApprovals: AppApprovals? = null,
+    /** The user's auto-accept setting, read as each request arrives so a change applies at once. */
+    private val shouldAutoAccept: () -> Boolean = { false },
 ) {
     /** Drops the card of a permission answered from the notification or the activity screen. */
     fun followResolvedElsewhere(flow: Flow<String>) {
@@ -87,7 +89,7 @@ internal class ChatPermissions(
         val request = event.request
         // Never auto-accepted: auto-accept is for this chat's own tool calls, and this one sends a
         // message to another chat, which the user hears about wherever they are.
-        if (uiState.value.autoAcceptPermissions && appApprovals?.owns(request.id) != true) {
+        if (shouldAutoAccept() && appApprovals?.owns(request.id) != true) {
             val autoBackend = backend ?: return
             scope.launch {
                 runCatching {

@@ -221,6 +221,8 @@
     <string name="provider_confirmation_code">رمز التأكيد</string>
     <string name="provider_auth_in_progress">جارٍ الاتصال…</string>
     <string name="provider_auth_failed">فشلت مصادقة الموفر. حاول مرة أخرى.</string>
+    <string name="provider_api_key_save_timeout">انتهت مهلة حفظ مفتاح API. لم يرد وقت التشغيل في الوقت المناسب؛ تحقق من أنه قيد التشغيل ثم حاول مرة أخرى.</string>
+    <string name="provider_api_key_runtime_unavailable">لا يوجد وقت تشغيل متصل، لذلك لا يمكن حفظ المفتاح. قم بتوصيل وقت تشغيل وحاول مرة أخرى.</string>
     <string name="provider_add_custom">إضافة موفر مخصص</string>
     <string name="provider_add_custom_title">إضافة موفر مخصص</string>
     <string name="provider_custom_help">أضف أي واجهة برمجة تطبيقات متوافقة مع OpenAI غير موجودة في قائمة موفري OpenCode. سيُطلب منك مفتاح API الخاص بها بعد ذلك.</string>
@@ -546,6 +548,8 @@
     <string name="cd_run_settings">فتح إعدادات التشغيل</string>
     <string name="run_settings_auto_accept_caption">الموافقة على طلبات الإذن دون سؤال</string>
     <string name="run_settings_model_default">الافتراضي للنموذج</string>
+    <string name="run_settings_default_effort">الافتراضي للنموذج (%1$s)</string>
+    <string name="run_settings_default_effort_short">%1$s (افتراضي)</string>
     <string name="run_settings_section_agent">الوكيل</string>
     <string name="run_settings_section_thinking">مستوى التفكير</string>
     <string name="chat_suggest_review">راجع تغييراتي غير المحفوظة</string>
@@ -691,6 +695,7 @@
     <string name="language_arabic">العربية</string>
     <string name="language_bengali">বাংলা</string>
     <string name="language_persian">فارسی</string>
+    <string name="language_turkish">Türkçe</string>
     <string name="ui_font_size_row">حجم خط الواجهة</string>
     <string name="code_font_size_row">حجم خط الكود</string>
     <string name="section_chat_settings">الدردشة</string>
@@ -1017,6 +1022,9 @@
     <string name="side_question_needs_chat">أرسل رسالة أولًا: السؤال الجانبي يتعلق بما في المحادثة حتى الآن، وهذه المحادثة لم تبدأ بعد.</string>
     <string name="side_question_failed">لا توجد إجابة: %1$s</string>
     <string name="side_question_failed_unknown">لم يقدّم %1$s أي إجابة.</string>
+    <string name="slash_help_title">الأوامر</string>
+    <string name="slash_help_backend_note">تظهر أيضًا أوامر الوكيل المتصل عند كتابة /.</string>
+    <string name="slash_help_close">إغلاق</string>
 
     <!-- Chat home -->
     <string name="side_panel_files_title">الملفات</string>
@@ -1237,7 +1245,6 @@
     <string name="setup_sign_in_description">اربط الحسابات التي سيستخدمها وكلاؤك.</string>
     <string name="setup_sign_in_none_installed">لا يوجد وكيل مثبّت بعد، لذا لا يوجد ما يمكن تسجيل الدخول إليه.</string>
     <string name="setup_runtime_shared_note">يتشارك الوكلاء المحددون بيئة Linux واحدة، لذا تتم عملية التنزيل مرة واحدة فقط.</string>
-    <string name="local_agent_on_device">%1$s · محلي</string>
     <string name="runtime_status_stopped_reason">بيئة التشغيل المحلية متوقفة</string>
     <string name="runtime_status_connecting_reason">جارٍ الاتصال ببيئة التشغيل المحلية</string>
     <string name="claude_error_runtime_missing">لم يتم تثبيت بيئة Linux بعد</string>
@@ -1989,6 +1996,7 @@
     <string name="file_edit_error_write_failed">تعذر حفظ الملف.</string>
     <string name="file_edit_error_generic">تعذر تحرير الملف.</string>
     <string name="usage_title">الاستخدام</string>
+    <string name="usage_codex_note">يُحتسب فقط استهلاك رموز Codex المسجّل على هذا الجهاز. لا تشمل التكلفة Codex.</string>
     <string name="usage_kind_input">الإدخال</string>
     <string name="usage_kind_output">الإخراج</string>
     <string name="usage_kind_reasoning">الاستدلال</string>
@@ -2044,12 +2052,12 @@
         <item quantity="other">تعذّرت قراءة %d محادثة، لذا استخدامها غير مُدرج.</item>
     </plurals>
     <plurals name="usage_untracked">
-        <item quantity="zero">لم تُحتسب %d محادثة من Codex أو Antigravity: لا يبلّغ هذان الوكيلان عن استخدام الرموز بعد.</item>
-        <item quantity="one">لم تُحتسب محادثة واحدة من Codex أو Antigravity: لا يبلّغ هذان الوكيلان عن استخدام الرموز بعد.</item>
-        <item quantity="two">لم تُحتسب محادثتان من Codex أو Antigravity: لا يبلّغ هذان الوكيلان عن استخدام الرموز بعد.</item>
-        <item quantity="few">لم تُحتسب %d محادثات من Codex أو Antigravity: لا يبلّغ هذان الوكيلان عن استخدام الرموز بعد.</item>
-        <item quantity="many">لم تُحتسب %d محادثة من Codex أو Antigravity: لا يبلّغ هذان الوكيلان عن استخدام الرموز بعد.</item>
-        <item quantity="other">لم تُحتسب %d محادثة من Codex أو Antigravity: لا يبلّغ هذان الوكيلان عن استخدام الرموز بعد.</item>
+        <item quantity="zero">المحادثات التي لا تتوفر لها بيانات استهلاك الرموز: %d</item>
+        <item quantity="one">المحادثات التي لا تتوفر لها بيانات استهلاك الرموز: %d</item>
+        <item quantity="two">المحادثات التي لا تتوفر لها بيانات استهلاك الرموز: %d</item>
+        <item quantity="few">المحادثات التي لا تتوفر لها بيانات استهلاك الرموز: %d</item>
+        <item quantity="many">المحادثات التي لا تتوفر لها بيانات استهلاك الرموز: %d</item>
+        <item quantity="other">المحادثات التي لا تتوفر لها بيانات استهلاك الرموز: %d</item>
     </plurals>
     <string name="editor_more">مزيد من الخيارات</string>
     <string name="cd_previous_match">التطابق السابق</string>
@@ -2591,4 +2599,8 @@
     <string name="native_access_add_allow">السماح</string>
     <string name="native_access_add_deny">رفض</string>
     <string name="native_access_remove">إزالة القاعدة الخاصة بـ %1$s</string>
+    <string name="add_to_chat">إضافة إلى المحادثة</string>
+    <string name="remove_chat_quote">إزالة الاقتباس</string>
+    <string name="picker_continue_caption">يُبقي تبديل الوكيل هذه المحادثة مفتوحة وينقل سياقها إلى الوكيل الجديد.</string>
+    <string name="chat_error_switch_agent">تبديل الوكيل</string>
 </resources>
