@@ -24,9 +24,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -2712,6 +2714,43 @@ class LocalOpenCodeBackendTest {
                 assertFalse(process.isAlive)
                 val log = File(runtimeDir, "logs/opencode-ephemeral.log").readText()
                 assertTrue(log, log.contains("[AndCode] opencode serve did not start after"))
+            } finally {
+                bridge.close()
+                server.shutdown()
+            }
+        }
+
+    /** A start given up by its caller still ends the process, and is not logged as a failed start. */
+    @Test
+    fun `DefaultEphemeralOpenCodeHttpBridge ends a cancelled start without logging it as failed`() =
+        runBlocking {
+            val server = MockWebServer()
+            server.dispatcher =
+                object : okhttp3.mockwebserver.Dispatcher() {
+                    override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) = MockResponse().setResponseCode(503)
+                }
+            server.start()
+            val runtimeDir = temporaryFolder.newFolder("bridge-start-cancel")
+            val installed = createFakeInstalledRuntime(runtimeDir)
+            val process = FakeBridgeProcess()
+            val bridge =
+                DefaultEphemeralOpenCodeHttpBridge(
+                    runtimeDirectory = runtimeDir,
+                    installedRuntimeProvider = { installed },
+                    httpClient = OkHttpClient.Builder().build(),
+                    portProvider = { server.port },
+                    processStarter = { process },
+                    startupTimeoutMillis = 60_000L,
+                )
+            try {
+                val call = launch(Dispatchers.IO) { bridge.withClient { it.health() } }
+                withTimeout(5_000) { while (server.requestCount == 0) delay(10) }
+                call.cancelAndJoin()
+
+                assertFalse(process.isAlive)
+                val logFile = File(runtimeDir, "logs/opencode-ephemeral.log")
+                val log = if (logFile.exists()) logFile.readText() else ""
+                assertFalse(log, log.contains("did not start"))
             } finally {
                 bridge.close()
                 server.shutdown()

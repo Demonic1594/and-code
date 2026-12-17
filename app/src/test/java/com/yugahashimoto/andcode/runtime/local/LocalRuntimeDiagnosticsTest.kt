@@ -104,6 +104,36 @@ class LocalRuntimeDiagnosticsTest {
             assertTrue(afterInstall.tools.size > first.tools.size)
         }
 
+    /** The newest log goes last, so a big install log written earlier cannot push it out of the tail. */
+    @Test
+    fun `log tail ends with the most recently written log`() {
+        val runtime = temporaryFolder.newFolder("runtime-log-order")
+        val logs = runtime.resolve("logs").apply { mkdirs() }
+        logs.resolve("tool-install.log").apply {
+            writeText("install output\n".repeat(50))
+            setLastModified(1_000_000L)
+        }
+        logs.resolve("opencode-ephemeral.log").apply {
+            writeText("[AndCode] opencode serve answered after 41000 ms\n")
+            setLastModified(2_000_000L)
+        }
+        val collector =
+            LocalRuntimeDiagnosticsCollector(
+                runtimeDirectory = runtime,
+                abi = TEST_RUNTIME_ABI,
+                statusProvider = { LocalRuntimeStatus.Ready("1.19.6") },
+                freeBytesProvider = { 500L },
+                processMetricsProvider = { null },
+                commandExecutor = { LocalRuntimeCommandResult(0, "") },
+                nowMillis = { 10_000L },
+                maxLogCharacters = 80,
+            )
+
+        val tail = collector.collect().logTail
+
+        assertTrue(tail, tail.endsWith("[AndCode] opencode serve answered after 41000 ms\n"))
+    }
+
     @Test
     fun `collects storage process logs and required tool checks`() {
         val runtime = temporaryFolder.newFolder("runtime")
