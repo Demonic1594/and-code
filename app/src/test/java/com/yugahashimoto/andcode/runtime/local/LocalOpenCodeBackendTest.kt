@@ -24,9 +24,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -2654,6 +2656,107 @@ class LocalOpenCodeBackendTest {
             }
         }
 
+    /** Diagnostics shows this log: it has to say how long the server took to start. */
+    @Test
+    fun `DefaultEphemeralOpenCodeHttpBridge notes in its log how long the server took to answer`() =
+        runBlocking {
+            val server = MockWebServer()
+            server.start()
+            val runtimeDir = temporaryFolder.newFolder("bridge-start-log")
+            val installed = createFakeInstalledRuntime(runtimeDir)
+            val bridge =
+                DefaultEphemeralOpenCodeHttpBridge(
+                    runtimeDirectory = runtimeDir,
+                    installedRuntimeProvider = { installed },
+                    httpClient = OkHttpClient.Builder().build(),
+                    portProvider = { server.port },
+                    processStarter = { FakeBridgeProcess() },
+                )
+            try {
+                enqueueLegacyHealth(server)
+                enqueueLegacyHealth(server)
+
+                assertTrue(bridge.withClient { it.health().healthy })
+                val log = File(runtimeDir, EPHEMERAL_LOG_PATH).readText()
+                assertTrue(log, Regex("""\[AndCode] opencode serve answered after \d+ ms""").containsMatchIn(log))
+            } finally {
+                bridge.close()
+                server.shutdown()
+            }
+        }
+
+    /** A start that never answers says so in the log, instead of leaving the provider list short with no reason. */
+    @Test
+    fun `DefaultEphemeralOpenCodeHttpBridge notes in its log a server that never answered`() =
+        runBlocking {
+            val server = MockWebServer()
+            server.dispatcher =
+                object : okhttp3.mockwebserver.Dispatcher() {
+                    override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) = MockResponse().setResponseCode(503)
+                }
+            server.start()
+            val runtimeDir = temporaryFolder.newFolder("bridge-start-timeout")
+            val installed = createFakeInstalledRuntime(runtimeDir)
+            val process = FakeBridgeProcess()
+            val bridge =
+                DefaultEphemeralOpenCodeHttpBridge(
+                    runtimeDirectory = runtimeDir,
+                    installedRuntimeProvider = { installed },
+                    httpClient = OkHttpClient.Builder().build(),
+                    portProvider = { server.port },
+                    processStarter = { process },
+                    startupTimeoutMillis = 300L,
+                )
+            try {
+                val failure = runCatching { bridge.withClient { it.health() } }.exceptionOrNull()
+
+                assertTrue(failure?.message.orEmpty(), failure?.message.orEmpty().contains("Timed out"))
+                assertFalse(process.isAlive)
+                val log = File(runtimeDir, EPHEMERAL_LOG_PATH).readText()
+                assertTrue(log, log.contains("[AndCode] opencode serve did not start after"))
+            } finally {
+                bridge.close()
+                server.shutdown()
+            }
+        }
+
+    /** A start given up by its caller still ends the process, and is not logged as a failed start. */
+    @Test
+    fun `DefaultEphemeralOpenCodeHttpBridge ends a cancelled start without logging it as failed`() =
+        runBlocking {
+            val server = MockWebServer()
+            server.dispatcher =
+                object : okhttp3.mockwebserver.Dispatcher() {
+                    override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) = MockResponse().setResponseCode(503)
+                }
+            server.start()
+            val runtimeDir = temporaryFolder.newFolder("bridge-start-cancel")
+            val installed = createFakeInstalledRuntime(runtimeDir)
+            val process = FakeBridgeProcess()
+            val bridge =
+                DefaultEphemeralOpenCodeHttpBridge(
+                    runtimeDirectory = runtimeDir,
+                    installedRuntimeProvider = { installed },
+                    httpClient = OkHttpClient.Builder().build(),
+                    portProvider = { server.port },
+                    processStarter = { process },
+                    startupTimeoutMillis = 60_000L,
+                )
+            try {
+                val call = launch(Dispatchers.IO) { bridge.withClient { it.health() } }
+                withTimeout(5_000) { while (server.requestCount == 0) delay(10) }
+                call.cancelAndJoin()
+
+                assertFalse(process.isAlive)
+                val logFile = File(runtimeDir, EPHEMERAL_LOG_PATH)
+                val log = if (logFile.exists()) logFile.readText() else ""
+                assertFalse(log, log.contains("did not start"))
+            } finally {
+                bridge.close()
+                server.shutdown()
+            }
+        }
+
     @Test
     fun `DefaultEphemeralOpenCodeHttpBridge close destroys active auth server, shuts down shared OkHttpClient, and rejects new calls`() =
         runBlocking {
@@ -3532,6 +3635,7 @@ class LocalOpenCodeBackendTest {
 }
 
 private const val ROLE_USER_NAME = "user"
+private const val EPHEMERAL_LOG_PATH = "logs/opencode-ephemeral.log"
 private const val MODEL_CONFIG_ID = "model"
 private const val SET_CONFIG_OPTION = "session/set_config_option"
 private const val ROLE_ASSISTANT_NAME = "assistant"

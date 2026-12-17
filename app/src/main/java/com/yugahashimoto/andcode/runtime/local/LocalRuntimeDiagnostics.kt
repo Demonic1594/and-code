@@ -230,7 +230,9 @@ class LocalRuntimeDiagnosticsCollector(
                 .orEmpty()
                 .asSequence()
                 .filter { it.isFile && it.extension.equals("log", ignoreCase = true) }
-                .sortedBy { it.name }
+                // Most recently written last, so what happened just now stays in the tail that is
+                // kept. By name, a large tool-install.log pushed a fresh opencode-ephemeral.log out.
+                .sortedWith(compareBy<File>({ it.lastModified() }, { it.name }))
                 .joinToString(separator = "\n") { file -> readFileTail(file) }
         return combined.takeLast(maxLogCharacters)
     }
