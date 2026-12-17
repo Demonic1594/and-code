@@ -157,8 +157,8 @@ android {
         applicationId = "com.yugahashimoto.andcode"
         minSdk = 26
         targetSdk = 35
-        versionCode = 88
-        versionName = "1.2.55"
+        versionCode = 89
+        versionName = "1.2.56"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "IS_PLAY_DISTRIBUTION", "false")
 

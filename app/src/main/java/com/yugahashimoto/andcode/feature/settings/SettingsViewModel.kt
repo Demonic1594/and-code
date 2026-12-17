@@ -387,6 +387,12 @@ class SettingsViewModel(
         modelId: String,
     ) = preferences.toggleModelVisibility(providerId, modelId)
 
+    fun setModelsVisible(
+        providerId: String,
+        modelIds: Collection<String>,
+        visible: Boolean,
+    ) = preferences.setModelsVisible(providerId, modelIds, visible)
+
     fun beginGitHubDeviceFlow() {
         if (githubJob?.isActive == true) return
         githubJob =

@@ -332,14 +332,32 @@ class ChatViewModel(
             onSettled = { heldPrompts.drainHeld() },
         )
 
-    private val streamCache = ChatStreamCache(_uiState, isDiscarded = rewind::isDiscarded)
+    /**
+     * What the transcript does not record about a chat's running turn: when the local queue sent its
+     * prompt, and which prompts were steered into it. Kept while the user is in another chat, so the
+     * processing row times the turn from its start when they come back.
+     */
+    private data class RunningChat(
+        val startedAt: Long?,
+        val steeredIds: Set<String>,
+    )
+
+    private val runningChats = mutableMapOf<String, RunningChat>()
+
+    private val streamCache =
+        ChatStreamCache(
+            _uiState,
+            isDiscarded = rewind::isDiscarded,
+            isSteered = { sessionId, messageId -> messageId in runningChats[sessionId]?.steeredIds.orEmpty() },
+            now = now,
+        )
 
     private val messageEdit =
         ChatMessageEdit(backend, viewModelScope, _uiState, toUiMessage = streamCache::toUiMessage, reportError = { reportError(it) })
 
     private val previews = ChatPreviews(backend, viewModelScope, _uiState, turnSnapshots, restorePoints)
 
-    private val permissions =
+    private val permissions: ChatPermissions =
         ChatPermissions(
             backend,
             viewModelScope,
@@ -348,10 +366,19 @@ class ChatViewModel(
             permissionNotAppliedMessage,
             appApprovals,
             shouldAutoAccept,
+            onProgress = { runWatch.recordProgress() },
         )
 
-    private val questions =
-        ChatQuestions(backend, viewModelScope, _uiState, onQuestionResolved, questionAnswerRequiredMessage, questionFailedMessage)
+    private val questions: ChatQuestions =
+        ChatQuestions(
+            backend,
+            viewModelScope,
+            _uiState,
+            onQuestionResolved,
+            questionAnswerRequiredMessage,
+            questionFailedMessage,
+            onProgress = { runWatch.recordProgress() },
+        )
 
     private val modelSelection =
         ModelSelection(
@@ -382,6 +409,8 @@ class ChatViewModel(
             defaultTitle = subagentDefaultTitle,
             openSession = ::openSession,
             settleIdle = { turnEnd.settleIdle(it) },
+            rememberRunningChat = ::rememberRunningChat,
+            runningStartedAt = { runningChats[it]?.startedAt },
         )
 
     private val turnEnd =
@@ -463,7 +492,7 @@ class ChatViewModel(
             isMeteredNetwork = isMeteredNetwork,
         )
 
-    private val runWatch =
+    private val runWatch: ChatRunWatch =
         ChatRunWatch(
             backend = backend,
             scope = viewModelScope,
@@ -645,10 +674,10 @@ class ChatViewModel(
                     .distinctUntilChanged()
                     .collectLatest { running ->
                         if (!running) {
-                            // Whatever the run was doing, it is not doing it any more.
-                            if (_uiState.value.stall != null || _uiState.value.retry != null || _uiState.value.runActivity != null) {
-                                _uiState.update { it.copy(stall = null, retry = null, runActivity = null) }
-                            }
+                            // Whatever the run was doing, it is not doing it any more. A question
+                            // hidden during it no longer holds the turn up either.
+                            if (!subagentView.isInline) questions.forgetDismissals()
+                            _uiState.update { it.copy(stall = null, retry = null, runActivity = null, processingStartedAt = null) }
                             // Most replies stream for under the rate window; without this flush
                             // their chunks sat unpublished until some LATER turn's first delta.
                             connectionMonitor.flushStreamRate()
@@ -936,6 +965,7 @@ class ChatViewModel(
             newSession()
             return
         }
+        rememberRunningChat()
         lastOpenedSessionId = sessionId
         lastOpenedTitle = title
         lastOpenedParent = parent
@@ -987,6 +1017,7 @@ class ChatViewModel(
                 initialDraft = initialDraft,
                 carried = transcriptPrefix,
                 waitingPermissions = pendingPermissions(sessionId),
+                runningStartedAt = runningChats[sessionId]?.startedAt,
             )
         }
         if (alreadyRunning) runWatch.recordProgress()
@@ -1135,6 +1166,7 @@ class ChatViewModel(
     fun selectSystemPrompt(presetId: String?) = systemPrompt.selectSystemPrompt(presetId)
 
     fun newSession() {
+        rememberRunningChat()
         // A fresh chat has no failed load to retry: forget the last open so a later generic
         // error cannot resurrect its retry button or reopen the session that failed (#652).
         lastOpenedSessionId = null
@@ -1155,6 +1187,37 @@ class ChatViewModel(
         checkWorktreeAvailable()
     }
 
+    /**
+     * Keeps the open chat's run clock and steered prompts before the view moves to another chat (or
+     * an inline subagent), and drops those of chats no longer running.
+     */
+    private fun rememberRunningChat() {
+        val state = _uiState.value
+        runningChats.keys.removeAll { it != state.sessionId && !isSessionRunning(it) }
+        val sessionId = state.sessionId ?: return
+        if (state.inlineSubagentCallId != null) return
+        if (!state.isRunning) {
+            runningChats.remove(sessionId)
+            return
+        }
+        if (state.isLoadingHistory) return
+        val ids = state.messages.filter { it.steered }.mapTo(mutableSetOf()) { it.id }
+        runningChats[sessionId] = RunningChat(state.processingStartedAt, ids)
+    }
+
+    /**
+     * How long [sessionId]'s running turn has shown nothing new, for the processing row. Null when
+     * the chat is not the one open, nothing runs, or the turn waits on the user (a card, or a
+     * question they hid) rather than being quiet. Reads the clock only: probes nothing.
+     */
+    internal fun quietDurationMs(sessionId: String?): Long? {
+        val state = _uiState.value
+        if (sessionId == null || sessionId != state.sessionId || !state.isRunning) return null
+        if (state.permissions.isNotEmpty() || state.pendingQuestions.isNotEmpty()) return null
+        if (questions.hasDismissals) return null
+        return runWatch.quietForMs()
+    }
+
     /** A new or reopened chat carries nothing from another agent unless its own record says so. */
     private fun forgetContinuation() {
         transcriptPrefix = emptyList()
@@ -1172,6 +1235,7 @@ class ChatViewModel(
      * not accumulate abandoned view models.
      */
     fun continueFrom(continuation: ChatContinuation) {
+        rememberRunningChat()
         // Work started for the chat this replaces must not resume later and take this one's
         // carried context or state.
         continuationEpoch++
@@ -1710,6 +1774,7 @@ class ChatViewModel(
                     imagePreviews = pendingPreviews,
                     model = promptModel,
                     agent = agentAtSend,
+                    queuedOffline = true,
                 )
             restorePoints.markOffline(userMessage.id)
             _uiState.update {
@@ -1763,6 +1828,8 @@ class ChatViewModel(
         val interrupting = _uiState.value.isRunning
         // The position this message takes among the user's messages, which names its snapshot.
         val turnAtSend = sentTurns()
+        questions.forgetDismissals()
+        val startedAt = now()
 
         val userMessage =
             ChatMessage(
@@ -1784,6 +1851,7 @@ class ChatViewModel(
                 // Undoing a restore after the agent has worked again would throw that work away.
                 fileRestore = null,
                 isRunning = true,
+                processingStartedAt = startedAt,
                 isThinking = true,
                 retry = null,
                 runActivity = null,
@@ -1928,6 +1996,7 @@ class ChatViewModel(
                     }.orEmpty(),
                 attachments = pendingAttachments,
                 imagePreviews = pendingPreviews,
+                steered = true,
             )
         _uiState.update {
             it.copy(
@@ -1998,6 +2067,7 @@ class ChatViewModel(
                 ChatMessage(
                     isUser = true,
                     parts = listOf(ChatPart.Text(id = UUID.randomUUID().toString(), text = displayText)),
+                    queuedOffline = true,
                 )
             restorePoints.markOffline(userMessage.id)
             _uiState.update {
@@ -2035,6 +2105,8 @@ class ChatViewModel(
         // A command is a turn like any message: without its own snapshot, the turn before it would
         // count the command's changes as its own.
         val turnAtSend = sentTurns()
+        questions.forgetDismissals()
+        val startedAt = now()
 
         _uiState.update {
             it.copy(
@@ -2043,6 +2115,7 @@ class ChatViewModel(
                 // A command changes files like any message: an Undo offered past it would undo its work.
                 fileRestore = null,
                 isRunning = true,
+                processingStartedAt = startedAt,
                 isThinking = true,
                 retry = null,
                 runActivity = null,
@@ -2242,6 +2315,7 @@ class ChatViewModel(
             is OpenCodeEvent.QuestionReplied -> questions.onQuestionReplied(event, activeSession)
             is OpenCodeEvent.PermissionReplied -> permissions.onPermissionReplied(event, activeSession)
             is OpenCodeEvent.SessionStatusChanged -> {
+                if (event.status == "idle" && !turnEnd.isInterrupting(event.sessionId)) runningChats.remove(event.sessionId)
                 // session.idle is deprecated in favour of session.status; treat idle the same way,
                 // and let a busy status pick up a run that was started from another client.
                 if (event.sessionId != activeSession) return
@@ -2250,7 +2324,7 @@ class ChatViewModel(
                     "busy", "retry" -> {
                         turnEnd.closeInterruptWindow(event.sessionId)
                         if (!_uiState.value.isRunning) {
-                            _uiState.update { it.copy(isRunning = true) }
+                            _uiState.update { it.copy(isRunning = true, processingStartedAt = now()) }
                         }
                         // Kept through the busy that starts each new attempt and only cleared by
                         // output or the end of the run, so the card does not flicker back to
@@ -2274,11 +2348,15 @@ class ChatViewModel(
                 }
             }
             is OpenCodeEvent.SessionIdle -> {
+                if (!turnEnd.isInterrupting(event.sessionId)) runningChats.remove(event.sessionId)
                 if (event.sessionId != activeSession) return
                 if (subagentView.holdParentIdle()) return
                 turnEnd.settleIdle(event.sessionId)
             }
             is OpenCodeEvent.SessionError -> {
+                // A background abort may be the only end signal. A foreground interrupt, however,
+                // can be the acknowledgement of a turn already replaced.
+                if (!event.isAbort || event.sessionId != activeSession) event.sessionId?.let(runningChats::remove)
                 if (event.sessionId != null && event.sessionId != activeSession) return
                 // Stopping a run on purpose - the stop button, or a replacement prompt sent
                 // mid-turn - makes the runtime emit this same event carrying an abort error.
@@ -2462,6 +2540,7 @@ class ChatViewModel(
                         if (!_uiState.value.isRunning) streamCache.clearStreamed()
                         streamCache.nextTranscript()
                         val retainUserIds = undelivered.pendingIds(session)
+                        val shownBefore = _uiState.value.messages
                         _uiState.update {
                             if (it.sessionId != session) return@update it
                             it.copy(
@@ -2475,6 +2554,8 @@ class ChatViewModel(
                                     ),
                             )
                         }
+                        // Output the runtime wrote while unreachable is progress, as on a resync.
+                        if (_uiState.value.sessionId == session) runWatch.noteRefreshedOutput(shownBefore, _uiState.value.messages)
                     }
                     .isSuccess
             } else {

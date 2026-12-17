@@ -31,15 +31,13 @@ internal class ChatPermissions(
     private val appApprovals: AppApprovals? = null,
     /** The user's auto-accept setting, read as each request arrives so a change applies at once. */
     private val shouldAutoAccept: () -> Boolean = { false },
+    /** Notes that the running turn moved on, for the processing row's quiet clock. */
+    private val onProgress: () -> Unit = {},
 ) {
     /** Drops the card of a permission answered from the notification or the activity screen. */
     fun followResolvedElsewhere(flow: Flow<String>) {
         scope.launch {
-            flow.collect { permissionId ->
-                uiState.update { state ->
-                    state.copy(permissions = state.permissions.filterNot { it.id == permissionId })
-                }
-            }
+            flow.collect { removeAnsweredPermission(it) }
         }
     }
 
@@ -67,9 +65,7 @@ internal class ChatPermissions(
         scope.launch {
             runCatching { answer(currentBackend, permission) }.onSuccess { accepted ->
                 if (accepted) {
-                    uiState.update { state ->
-                        state.copy(permissions = state.permissions.filterNot { it.id == permissionId })
-                    }
+                    removeAnsweredPermission(permissionId)
                     onPermissionResolved(permissionId)
                 } else {
                     val message = notAppliedMessage()
@@ -78,6 +74,15 @@ internal class ChatPermissions(
             }.onFailure { error ->
                 uiState.update { it.copy(error = error.safeMessage("OpenCode operation failed")) }
             }
+        }
+    }
+
+    /** Drops an answered card; the turn the card held up goes on, so that counts as progress. */
+    private fun removeAnsweredPermission(permissionId: String) {
+        if (uiState.value.permissions.none { it.id == permissionId }) return
+        onProgress()
+        uiState.update { state ->
+            state.copy(permissions = state.permissions.filterNot { it.id == permissionId })
         }
     }
 

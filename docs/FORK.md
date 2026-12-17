@@ -137,7 +137,8 @@ One exception, by the owner's choice: the release that includes upstream's v1.2.
 AndCode LH, which it cannot update. The next release, the one that includes upstream's v1.2.54 to
 v1.2.57, was renamed by the owner from v1.2.51 to v1.2.55 before it went out (`versionName` 1.2.55,
 with v1.2.57's `versionCode` 88); no v1.2.51 was ever released. So until the owner says otherwise, a
-release takes upstream's `versionCode` and a `versionName` the owner picks. Upstream has a v1.2.50 tag of its own (versionCode 81). `git fetch upstream main`
+release takes upstream's `versionCode` and a `versionName` the owner picks. The release after it,
+v1.2.56, includes upstream's v1.2.58 (`versionName` 1.2.56, with v1.2.58's `versionCode` 89). Upstream has a v1.2.50 tag of its own (versionCode 81). `git fetch upstream main`
 brings no tags, but a plain `git fetch upstream` does, and a clone that holds that tag keeps it when
 it fetches `origin`; `git fetch origin tag v1.2.50` refuses to replace it. So before listing the
 fork's changes since this release, run:
@@ -148,6 +149,7 @@ git tag -d v1.2.50 && git fetch origin tag v1.2.50
 
 Upstream's v1.2.55 tag (versionCode 86) clashes with the fork's v1.2.55 the same way; replace it
 with `git tag -d v1.2.55 && git fetch origin tag v1.2.55` before listing changes since that release.
+Upstream's v1.2.56 tag (versionCode 87) does too: `git tag -d v1.2.56 && git fetch origin tag v1.2.56`.
 
 The fork splits upstream's `ChatViewModel` and `ChatHomeScreen` into smaller files (the stream cache,
 the composer, run watch and so on), so upstream's chat changes are ported by hand at each sync.
@@ -166,6 +168,13 @@ At the v1.2.57 sync, upstream #783 and #784 (a tool still running keeps the turn
 `turnFinished` in `ChatSentTurn.kt`; the fork has no `turnIsOver`, since its post-poll settle uses
 `turnFinished` too. For upstream #785, the fork's provider-key functions still save the key locally
 before calling OpenCode 2.x's server, and skip that call for a provider defined in `opencode.json`.
+
+At the v1.2.58 sync, upstream #780 (elapsed and quiet time in the processing row) was ported across
+the fork's chat files: the run clock lives in `ChatRunWatch` (`quietForMs`, `noteRefreshedOutput`),
+the kept start times and steered prompts in `ChatViewModel.rememberRunningChat`, the inline subagent id
+in `ChatUiState`, and an answered card counts as progress in `ChatPermissions` and `ChatQuestions`.
+The fork had dropped upstream's `ChatMessage.steered`; it is back, set by the fork's own
+`steerIntoRunningTurn`.
 
 The fork maintains only `README.md` and `README.ja.md`. The other translations come from upstream
 and follow it, so the "update every translation" rule in [`docs/TRANSLATION.md`](TRANSLATION.md)

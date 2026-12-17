@@ -176,6 +176,7 @@ internal class ChatSentTurn(
                         retainMissingAssistant = true,
                     )
                 if (uiMessages.isNotEmpty() && uiMessages != uiState.value.messages) {
+                    runWatch.noteRefreshedOutput(uiState.value.messages, uiMessages, messageIdsBeforeSend)
                     uiState.update { it.copy(messages = uiMessages) }
                 }
                 // Completion is read off the transcript. A session object

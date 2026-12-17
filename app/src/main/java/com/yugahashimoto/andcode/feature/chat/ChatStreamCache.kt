@@ -16,6 +16,10 @@ internal class ChatStreamCache(
     private val uiState: MutableStateFlow<ChatUiState>,
     /** Whether a rewind dropped the message for good, so a transcript read leaves it out. */
     private val isDiscarded: (messageId: String) -> Boolean,
+    /** Whether a prompt was steered into its session's running turn, which the transcript does not record. */
+    private val isSteered: (sessionId: String, messageId: String) -> Boolean = { _, _ -> false },
+    /** The clock that times a turn the stream starts without a busy event. */
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val streamedParts = mutableMapOf<String, LinkedHashMap<String, ChatPart>>()
 
@@ -166,7 +170,8 @@ internal class ChatStreamCache(
     fun toUiMessage(message: OpenCodeMessage): ChatMessage? {
         if (isDiscarded(message.info.id)) return null
         messageRoles[message.info.id] = message.info.role
-        return toChatMessage(message)
+        val shown = toChatMessage(message) ?: return null
+        return if (shown.isUser && isSteered(message.info.sessionId, message.info.id)) shown.copy(steered = true) else shown
     }
 
     /**
@@ -199,6 +204,6 @@ internal class ChatStreamCache(
         messageId: String,
         parts: List<ChatPart>,
     ) {
-        uiState.update { state -> withStreamedParts(state, messageId, parts) }
+        uiState.update { state -> withStreamedParts(state, messageId, parts, now) }
     }
 }

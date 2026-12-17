@@ -31,12 +31,17 @@ internal class ChatSubagentView(
         readOnly: Boolean,
     ) -> Unit,
     private val settleIdle: (sessionId: String) -> Unit,
+    /** Keeps the open chat's run clock and steered prompts before the view changes. */
+    private val rememberRunningChat: () -> Unit = {},
+    /** When a chat's running turn started, as [rememberRunningChat] kept it. */
+    private val runningStartedAt: (sessionId: String) -> Long? = { null },
 ) {
     /**
      * Tool call id of the Claude subagent currently shown inline in read-only mode, or null when
-     * viewing a normal session or an external Codex subagent thread.
+     * viewing a normal session or an external Codex subagent thread. Kept in the state, which the
+     * processing row reads to tell an inline run from the parent's.
      */
-    private var inlineSubagentCallId: String? = null
+    private val inlineSubagentCallId: String? get() = uiState.value.inlineSubagentCallId
 
     /**
      * The parent chat's run state while a Claude subagent is shown inline: whether it was running
@@ -52,7 +57,7 @@ internal class ChatSubagentView(
 
     /** Leaves the inline view without returning to the parent: another chat is being opened. */
     fun forgetInline() {
-        inlineSubagentCallId = null
+        if (inlineSubagentCallId != null) uiState.update { it.copy(inlineSubagentCallId = null) }
     }
 
     /** Opens a subagent session started by the open chat, remembering the session to return to. */
@@ -93,6 +98,7 @@ internal class ChatSubagentView(
      * events arrive on the parent session stream.
      */
     fun openInlineSubagent(meta: SubagentMeta.ClaudeRun) {
+        rememberRunningChat()
         val current = uiState.value
         val parent =
             current.parentSession
@@ -101,12 +107,12 @@ internal class ChatSubagentView(
             parentRunStateBeforeInline = current.isRunning to current.isThinking
             parentIdledWhileInline = false
         }
-        inlineSubagentCallId = meta.callId
         uiState.update {
             it.copy(
                 sessionTitle = meta.displayTitle ?: meta.subagentType ?: defaultTitle,
                 parentSession = parent,
                 isReadOnly = true,
+                inlineSubagentCallId = meta.callId,
                 isLoadingHistory = false,
                 messages = meta.toChatMessages(),
                 isRunning = meta.state == SubagentState.STARTED,
@@ -120,18 +126,26 @@ internal class ChatSubagentView(
     fun openParentSession() {
         val parent = uiState.value.parentSession ?: return
         val wasInline = inlineSubagentCallId != null
-        inlineSubagentCallId = null
         val savedRunState = parentRunStateBeforeInline
         val idled = parentIdledWhileInline
         parentRunStateBeforeInline = null
         parentIdledWhileInline = false
+        // Left in the state until the parent opens, so the open does not keep the inline view's run
+        // state as the parent's (see ChatViewModel.rememberRunningChat).
         openSession(parent.id, parent.title, null, parent.directory, false)
+        forgetInline()
         if (!wasInline) return
         if (idled) {
             settleIdle(parent.id)
         } else if (savedRunState != null) {
             // Reopening the same session keeps the subagent view's run state; put the parent's back.
-            uiState.update { it.copy(isRunning = savedRunState.first, isThinking = savedRunState.second) }
+            uiState.update {
+                it.copy(
+                    isRunning = savedRunState.first,
+                    isThinking = savedRunState.second,
+                    processingStartedAt = runningStartedAt(parent.id),
+                )
+            }
         }
     }
 
