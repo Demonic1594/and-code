@@ -392,7 +392,7 @@ fun String.toToolCategory(): ToolCategory =
         "bash", "shell" -> ToolCategory.COMMAND
         "read", "glob", "grep", "list", "webfetch" -> ToolCategory.READ
         "edit", "write", "patch", "multiedit" -> ToolCategory.EDIT
-        "task", "agent", "subagentactivity", "collabagenttoolcall", "invoke_subagent" -> ToolCategory.SUBAGENT
+        "task", "subagent", "agent", "subagentactivity", "collabagenttoolcall", "invoke_subagent" -> ToolCategory.SUBAGENT
         else -> ToolCategory.OTHER
     }
 

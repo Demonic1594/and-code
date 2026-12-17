@@ -90,6 +90,42 @@ class SubagentCardTest {
     }
 
     @Test
+    fun `OpenCode 2's subagent tool opens its child session and reads as started while it runs`() {
+        val part =
+            OpenCodePart(
+                id = "oc2-sub-1",
+                sessionId = "parent-1",
+                messageId = "m-1",
+                type = "tool",
+                tool = "subagent",
+                callID = "oc2-sub-1",
+                state =
+                    mapOf(
+                        "status" to JsonPrimitive("completed"),
+                        "input" to
+                            buildJsonObject {
+                                put("agent", JsonPrimitive("general"))
+                                put("description", JsonPrimitive("Digest notes lines 1-450"))
+                                put("prompt", JsonPrimitive("You are digesting part of a log"))
+                            },
+                        "output" to JsonPrimitive("The subagent is working in the background (sessionID: ses_child1)."),
+                        "metadata" to
+                            buildJsonObject {
+                                put("sessionID", JsonPrimitive("ses_child1"))
+                                put("status", JsonPrimitive("running"))
+                            },
+                    ),
+            ).toChatPart("m-1") as ChatPart.Tool
+
+        val meta = part.subagent as SubagentMeta.CodexActivity
+        assertEquals("Digest notes lines 1-450", meta.agentName)
+        assertEquals("ses_child1", meta.targetThreadId)
+        assertEquals(SubagentState.STARTED, meta.state)
+        assertTrue(meta.canOpen)
+        assertEquals(ToolCategory.SUBAGENT, part.name.toToolCategory())
+    }
+
+    @Test
     fun `parseSubagentMeta falls back to legacy raw input JSON for older Codex transcripts`() {
         val rawActivity =
             buildJsonObject {
