@@ -295,7 +295,7 @@ class DefaultEphemeralOpenCodeHttpBridge(
             destroyProcess(process)
             throw cancel
         } catch (error: Throwable) {
-            noteStartup(logFile, "did not start after ${nowMillis() - startedAt} ms: ${error.message}")
+            noteStartup(logFile, "did not start after ${nowMillis() - startedAt} ms: ${error.message ?: error.javaClass.simpleName}")
             destroyProcess(process)
             throw error
         }

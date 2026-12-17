@@ -2677,7 +2677,7 @@ class LocalOpenCodeBackendTest {
                 enqueueLegacyHealth(server)
 
                 assertTrue(bridge.withClient { it.health().healthy })
-                val log = File(runtimeDir, "logs/opencode-ephemeral.log").readText()
+                val log = File(runtimeDir, EPHEMERAL_LOG_PATH).readText()
                 assertTrue(log, Regex("""\[AndCode] opencode serve answered after \d+ ms""").containsMatchIn(log))
             } finally {
                 bridge.close()
@@ -2712,7 +2712,7 @@ class LocalOpenCodeBackendTest {
 
                 assertTrue(failure?.message.orEmpty(), failure?.message.orEmpty().contains("Timed out"))
                 assertFalse(process.isAlive)
-                val log = File(runtimeDir, "logs/opencode-ephemeral.log").readText()
+                val log = File(runtimeDir, EPHEMERAL_LOG_PATH).readText()
                 assertTrue(log, log.contains("[AndCode] opencode serve did not start after"))
             } finally {
                 bridge.close()
@@ -2748,7 +2748,7 @@ class LocalOpenCodeBackendTest {
                 call.cancelAndJoin()
 
                 assertFalse(process.isAlive)
-                val logFile = File(runtimeDir, "logs/opencode-ephemeral.log")
+                val logFile = File(runtimeDir, EPHEMERAL_LOG_PATH)
                 val log = if (logFile.exists()) logFile.readText() else ""
                 assertFalse(log, log.contains("did not start"))
             } finally {
@@ -3635,6 +3635,7 @@ class LocalOpenCodeBackendTest {
 }
 
 private const val ROLE_USER_NAME = "user"
+private const val EPHEMERAL_LOG_PATH = "logs/opencode-ephemeral.log"
 private const val MODEL_CONFIG_ID = "model"
 private const val SET_CONFIG_OPTION = "session/set_config_option"
 private const val ROLE_ASSISTANT_NAME = "assistant"
