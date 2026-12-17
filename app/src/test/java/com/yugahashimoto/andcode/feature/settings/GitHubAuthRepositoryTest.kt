@@ -20,6 +20,12 @@ import org.junit.Test
 import java.io.IOException
 import java.net.UnknownHostException
 
+private const val DEVICE_CODE = "device"
+private const val DEVICE_FLOW_TOKEN = "gho_token"
+private const val TOKEN_RESPONSE = """{"access_token":"$DEVICE_FLOW_TOKEN"}"""
+private const val DNS_FAILURE = "Unable to resolve host \"github.com\""
+private const val PENDING_RESPONSE = """{"error":"authorization_pending"}"""
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class GitHubAuthRepositoryTest {
     @Test
@@ -41,7 +47,7 @@ class GitHubAuthRepositoryTest {
             val result =
                 retryOnUnknownHost(attempts = 3, delayMillis = 10) {
                     attempts++
-                    if (attempts < 3) throw UnknownHostException("Unable to resolve host \"github.com\"")
+                    if (attempts < 3) throw UnknownHostException(DNS_FAILURE)
                     "connected"
                 }
 
@@ -58,7 +64,7 @@ class GitHubAuthRepositoryTest {
                 kotlinx.coroutines.runBlocking {
                     retryOnUnknownHost(attempts = 3, delayMillis = 10) {
                         attempts++
-                        throw UnknownHostException("Unable to resolve host \"github.com\"")
+                        throw UnknownHostException(DNS_FAILURE)
                     }
                 }
             }
@@ -162,16 +168,16 @@ class GitHubAuthRepositoryTest {
             val client =
                 scriptedClient {
                     requests++
-                    respond("""{"access_token":"gho_token"}""")
+                    respond(TOKEN_RESPONSE)
                 }
             val repo = deviceFlowRepo(client, awaitForeground = { onScreen.await() })
 
-            val token = async { repo.pollToken("device", intervalSeconds = 5, expiresInSeconds = 900) }
+            val token = async { repo.pollToken(DEVICE_CODE, intervalSeconds = 5, expiresInSeconds = 900) }
             advanceTimeBy(60_000)
             assertEquals(0, requests)
 
             onScreen.complete(Unit)
-            assertEquals("gho_token", token.await())
+            assertEquals(DEVICE_FLOW_TOKEN, token.await())
             assertEquals(1, requests)
         }
 
@@ -187,11 +193,11 @@ class GitHubAuthRepositoryTest {
             val client =
                 scriptedClient {
                     requests++
-                    if (requests <= 6) throw UnknownHostException("Unable to resolve host \"github.com\"")
-                    respond("""{"access_token":"gho_token"}""")
+                    if (requests <= 6) throw UnknownHostException(DNS_FAILURE)
+                    respond(TOKEN_RESPONSE)
                 }
 
-            assertEquals("gho_token", deviceFlowRepo(client).pollToken("device", 5, 900))
+            assertEquals(DEVICE_FLOW_TOKEN, deviceFlowRepo(client).pollToken(DEVICE_CODE, 5, 900))
             assertEquals(7, requests)
         }
 
@@ -203,10 +209,10 @@ class GitHubAuthRepositoryTest {
             val client =
                 scriptedClient {
                     requests++
-                    if (requests < 3) respond("""{"error":"authorization_pending"}""") else respond("""{"access_token":"gho_token"}""")
+                    if (requests < 3) respond(PENDING_RESPONSE) else respond(TOKEN_RESPONSE)
                 }
 
-            assertEquals("gho_token", deviceFlowRepo(client, awaitForeground = { waits++ }).pollToken("device", 5, 900))
+            assertEquals(DEVICE_FLOW_TOKEN, deviceFlowRepo(client, awaitForeground = { waits++ }).pollToken(DEVICE_CODE, 5, 900))
             assertEquals(3, requests)
             assertEquals(3, waits)
         }
@@ -222,7 +228,7 @@ class GitHubAuthRepositoryTest {
                     throw IOException("connection reset")
                 }
 
-            val failure = runCatching { deviceFlowRepo(client).pollToken("device", 5, 900) }.exceptionOrNull()
+            val failure = runCatching { deviceFlowRepo(client).pollToken(DEVICE_CODE, 5, 900) }.exceptionOrNull()
             assertTrue(failure is IOException)
             // Five checks, not one: a single failure no longer ends sign-in.
             assertEquals(5, requests)
@@ -233,7 +239,7 @@ class GitHubAuthRepositoryTest {
         runTest {
             val client = scriptedClient { respond("""{"error":"access_denied"}""") }
 
-            val failure = runCatching { deviceFlowRepo(client).pollToken("device", 5, 900) }.exceptionOrNull()
+            val failure = runCatching { deviceFlowRepo(client).pollToken(DEVICE_CODE, 5, 900) }.exceptionOrNull()
             assertEquals("GitHub authorization was denied", failure?.message)
         }
 
