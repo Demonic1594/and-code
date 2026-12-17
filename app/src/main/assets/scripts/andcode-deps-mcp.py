@@ -1601,6 +1601,12 @@ def tool_lookup(args):
     return _clip("\n".join(lines), max_chars)
 
 
+def _osv_batch(batch):
+    """osv.dev's answer for up to 1000 pinned packages, each asked about as the package it really is."""
+    body = {"queries": [{"version": v, "package": _osv_package(n, e)} for e, n, v, _, _, _ in batch]}
+    return _json("https://api.osv.dev/v1/querybatch", body=body)
+
+
 def tool_audit(args):
     deps = Dependencies(_root(args)).scan()
     only = _ecosystem(args.get("ecosystem"))
@@ -1625,11 +1631,13 @@ def tool_audit(args):
     loose = sum(1 for eco in ECOSYSTEMS for v in deps.found[eco].values() if not (v[1] and v[2]) and (not only or eco == only))
     if not pinned:
         return "No pinned dependency versions found (lockfiles or exact pins)." + (f" {loose} dependencies use ranges; commit a lockfile or pass name and version." if loose else "")
+    # The batches go out together: a large project has three or four, and one after the other they were a
+    # third of the audit's time. They come back in the order they were asked in.
+    batches = [pinned[start:start + 1000] for start in range(0, len(pinned), 1000)]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        answers = list(pool.map(_osv_batch, batches))
     results = []
-    for start in range(0, len(pinned), 1000):
-        batch = pinned[start:start + 1000]
-        body = {"queries": [{"version": v, "package": _osv_package(n, e)} for e, n, v, _, _, _ in batch]}
-        data = _json("https://api.osv.dev/v1/querybatch", body=body)
+    for batch, data in zip(batches, answers):
         results.extend(data.get("results") or [{}] * len(batch))
     hits = [(dep, [v["id"] for v in (res or {}).get("vulns") or []]) for dep, res in zip(pinned, results)]
     hits = [(dep, ids) for dep, ids in hits if ids]

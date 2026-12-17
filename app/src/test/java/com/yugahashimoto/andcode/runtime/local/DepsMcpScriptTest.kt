@@ -301,7 +301,30 @@ class DepsMcpScriptTest {
         assertTrue(text, text.startsWith("Checked 4 pinned dependencies against osv.dev: 1 with known vulnerabilities.\n"))
         assertTrue(text, text.contains("1 more use version ranges and weren't checked."))
         assertTrue(text, text.contains("lodash 4.17.20 (npm, package-lock.json): 1; upgrade to 4.17.21"))
-        assertEquals(4, posted.single().getJSONArray("queries").length())
+        assertEquals(4, posted.single().getJSONArray(QUERIES).length())
+    }
+
+    @Test
+    fun `an audit of more than a thousand pinned dependencies keeps each answer with its batch`() {
+        // osv.dev takes at most 1,000 in one request, so this makes two. They are sent together, and each
+        // answer has to be read with the batch it was asked for.
+        route("/api.osv.dev/v1/vulns/GHSA-35jh-r3h4-6jhm", LODASH_VULN)
+        val packages =
+            JSONObject().put("", JSONObject())
+                .put("node_modules/lodash", JSONObject().put("version", "4.17.20"))
+                .put("node_modules/left-pad", JSONObject().put("version", "1.3.0"))
+        for (index in 1..1001) {
+            packages.put("node_modules/p$index", JSONObject().put("version", "1.0.0"))
+        }
+        write("package-lock.json", JSONObject().put("lockfileVersion", 3).put("packages", packages).toString())
+        val text = lookup("""{"audit": true}""")
+
+        assertEquals(listOf(1000, 5), posted.map { it.getJSONArray(QUERIES).length() }.sortedDescending())
+        assertTrue(
+            text,
+            text.startsWith("Checked 1005 pinned dependencies against osv.dev: 1 with known vulnerabilities.\n"),
+        )
+        assertTrue(text, text.contains("lodash 4.17.20 (npm, package-lock.json): 1; upgrade to 4.17.21"))
     }
 
     @Test
@@ -475,7 +498,7 @@ class DepsMcpScriptTest {
                 200 to if (vulnerable) """{"vulns": [$LODASH_VULN]}""" else "{}"
             }
             "/api.osv.dev/v1/querybatch" -> {
-                val queries = request.getJSONArray("queries")
+                val queries = request.getJSONArray(QUERIES)
                 val results =
                     (0 until queries.length()).map {
                         val query = queries.getJSONObject(it)
@@ -572,6 +595,9 @@ class DepsMcpScriptTest {
 
     private companion object {
         const val YARN_LOCK = "yarn.lock"
+
+        // The array osv.dev answers a batch of queries with.
+        const val QUERIES = "queries"
 
         val script: File =
             listOf("src/main/assets/scripts/andcode-deps-mcp.py", "app/src/main/assets/scripts/andcode-deps-mcp.py")
