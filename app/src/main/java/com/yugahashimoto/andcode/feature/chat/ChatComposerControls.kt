@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
@@ -218,7 +219,7 @@ internal fun CompactContextMeter(
                     },
                 ).padding(horizontal = Spacing.xs),
     ) {
-        // The count above the bar, the bar as wide as the count, so the two read as one gauge.
+        // The count above a fixed-width bar, so the two read as one gauge.
         Text(
             text = "${formatTokenCount(displayedTokens)}/${formatTokenCount(contextLimit)}",
             style = MaterialTheme.typography.labelSmall,
@@ -229,7 +230,9 @@ internal fun CompactContextMeter(
             modifier =
                 Modifier
                     .width(CONTEXT_BAR_WIDTH)
-                    .height(CONTEXT_BAR_HEIGHT),
+                    .height(CONTEXT_BAR_HEIGHT)
+                    // What the progress indicator it replaced told accessibility services.
+                    .progressSemantics(fraction),
         ) {
             val radius = CornerRadius(size.height / 2, size.height / 2)
             drawRoundRect(color = trackColor, cornerRadius = radius)

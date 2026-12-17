@@ -613,7 +613,8 @@ private fun writtenEdits(
         OpenCodeFileChange(
             file = path,
             patch = patch,
-            added = patch.lineSequence().count { it.startsWith('+') && !it.startsWith("+++") },
+            // The content's own lines: counting the patch's `+` lines would skip one starting `++`.
+            added = content.removeSuffix("\n").split('\n').size,
             status = if (created) "added" else WRITTEN_WHOLE,
         ),
     )

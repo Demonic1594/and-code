@@ -122,24 +122,34 @@ fun AssistantActivityRow(
                 )
             }
             if (running != null) {
-                // Weighted, so a long name (an agent may name a shell step by its whole command)
-                // cannot take the row and squeeze the status chip into a tall column of letters.
-                Text(
-                    text = running.name,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Text(
-                    text = toolCardSubtitle(running).orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                // The names take all the width the chip and chevron leave, so those two sit at the
+                // right edge. Inside, each name is weighted without filling: a long one (an agent may
+                // name a shell step by its whole command) shrinks instead of squeezing the chip into
+                // a tall column of letters, and the width neither uses stays here, not after the chevron.
+                Row(
                     modifier = Modifier.weight(1f),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = running.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    toolCardSubtitle(running)?.let { subtitle ->
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                }
                 ToolStatusChip(running.status)
             } else {
                 ActivityCounts(summary, accent, Modifier.weight(1f))
