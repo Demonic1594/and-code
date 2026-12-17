@@ -239,7 +239,11 @@ class DepsMcpScriptTest {
             "__metadata:",
             "  version: 6",
             "",
-            "\"@demo/shared@workspace:*, @demo/shared@workspace:packages/shared\":",
+            // A dependency of some other package takes the published one: not what the workspace declares.
+            "\"@demo/shared@npm:^3.0.0\":",
+            "  version: 3.0.7",
+            "",
+            "\"@demo/shared@npm:^3.5.0, @demo/shared@workspace:*, @demo/shared@workspace:packages/shared\":",
             "  version: 0.0.0-use.local",
             "  resolution: \"@demo/shared@workspace:packages/shared\"",
         )

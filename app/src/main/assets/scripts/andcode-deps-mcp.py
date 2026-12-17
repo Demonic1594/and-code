@@ -549,19 +549,23 @@ class Dependencies:
                     declared.setdefault(name, spec)
             # Yarn writes a plain range as npm:range; either spelling is the spec the manifest declares.
             wanted = declared and set(declared.items()) | {(n, f"npm:{s}") for n, s in declared.items()}
-            blocks = _yarn_blocks(_read(path))
+            # A block that resolves to a workspace (version 0.0.0-use.local, under a workspace: descriptor or, with
+            # transparent workspaces, a plain range) is the project's own package, as pnpm's links are: the
+            # package.json that declares it says what it is, so the lockfile's entry is left out.
+            blocks = [
+                (descriptors, version)
+                for descriptors, version in _yarn_blocks(_read(path))
+                if version != "0.0.0-use.local" and not any(spec.startswith("workspace:") for _, spec in descriptors)
+            ]
             chosen, by_name = {}, {}
             # A catalog or a resolutions field rewrites the spec on its way into the lockfile: a declared name that
             # gets no exact match takes the first entry under that name.
             for descriptors, version in blocks:
                 for name, spec in descriptors:
-                    # A workspace package resolves to its folder (0.0.0-use.local), as pnpm's link does: the
-                    # package.json that declares it says what it is, so the lockfile's entry is left out.
-                    if spec.startswith("workspace:"):
-                        continue
                     if declared is None or (name, spec) in wanted:
                         chosen.setdefault(name, (version, spec))
-                    elif name in declared:
+                    # Not for a workspace: declaration: another package's npm: range of that name is no stand-in.
+                    elif name in declared and not declared[name].startswith("workspace:"):
                         by_name.setdefault(name, (version, spec))
             for name, entry in by_name.items():
                 chosen.setdefault(name, entry)
@@ -569,8 +573,8 @@ class Dependencies:
                 alias = _npm_alias(spec, name)
                 self.add("npm", name, version, True, path, (alias[0], spec) if alias else None)
             for descriptors, version in blocks:
-                for name, spec in descriptors:
-                    if name not in chosen and not spec.startswith("workspace:"):
+                for name, _ in descriptors:
+                    if name not in chosen:
                         self.note("npm", name, version, path)
         for path in _walk(r, {"pnpm-lock.yaml"}):
             importers, packages = _pnpm_lock(_read(path))
