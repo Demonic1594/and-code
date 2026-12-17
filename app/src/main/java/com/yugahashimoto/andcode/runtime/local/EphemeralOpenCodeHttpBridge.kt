@@ -80,6 +80,7 @@ class DefaultEphemeralOpenCodeHttpBridge(
     private val httpClient: OkHttpClient = OpenCodeApiClient.defaultHttpClient(),
     private val portProvider: () -> Int = { ServerSocket(0).use { it.localPort } },
     private val processStarter: (ProcessBuilder) -> Process = { it.start() },
+    private val startupTimeoutMillis: Long = STARTUP_TIMEOUT_MS,
 ) : EphemeralOpenCodeHttpBridge {
     private val authLock = Mutex()
     private val timeoutScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -285,10 +286,15 @@ class DefaultEphemeralOpenCodeHttpBridge(
             } else {
                 OpenCodeApiClient(profile = profile, httpClient = httpClient, json = json)
             }
+        val startedAt = nowMillis()
         return try {
             awaitHealth(process, api)
+            noteStartup(logFile, "answered after ${nowMillis() - startedAt} ms")
             EphemeralServer(process = process, api = api)
         } catch (error: Throwable) {
+            if (error !is CancellationException) {
+                noteStartup(logFile, "did not start after ${nowMillis() - startedAt} ms: ${error.message}")
+            }
             destroyProcess(process)
             throw error
         }
@@ -298,7 +304,7 @@ class DefaultEphemeralOpenCodeHttpBridge(
         process: Process,
         api: OpenCodeApi,
     ) {
-        val deadline = nowMillis() + STARTUP_TIMEOUT_MS
+        val deadline = nowMillis() + startupTimeoutMillis
         while (nowMillis() < deadline && !closed.get()) {
             if (!process.isAlive) {
                 val code = runCatching { process.exitValue() }.getOrNull()
@@ -315,6 +321,18 @@ class DefaultEphemeralOpenCodeHttpBridge(
         }
         check(!closed.get()) { "Ephemeral HTTP bridge is closed" }
         error("Timed out waiting for ephemeral opencode serve health")
+    }
+
+    /**
+     * One line in the server's own log, which Diagnostics shows, saying how long the start took or
+     * why it failed. A failed start leaves the provider settings with only the connected providers,
+     * and without this nothing on the phone said why.
+     */
+    private fun noteStartup(
+        logFile: File,
+        outcome: String,
+    ) {
+        runCatching { logFile.appendText("[AndCode] opencode serve $outcome\n") }
     }
 
     private fun destroyServer(server: EphemeralServer) {
@@ -342,7 +360,14 @@ class DefaultEphemeralOpenCodeHttpBridge(
         private const val ENV_SERVER_USERNAME = "OPENCODE_SERVER_USERNAME"
         private const val DEFAULT_USERNAME = "opencode"
         private const val MAX_EPHEMERAL_LOG_BYTES = 262_144L
-        private const val STARTUP_TIMEOUT_MS = 20_000L
+
+        /**
+         * The first start after an install can take far longer than later ones: the Linux
+         * environment is cold, and setup may still be installing packages beside it. With 20 s
+         * the first starts were killed before they answered, and the provider list showed only
+         * the connected providers. A server that answers sooner is used as soon as it does.
+         */
+        private const val STARTUP_TIMEOUT_MS = 60_000L
         private const val POLL_INTERVAL_MS = 150L
         private const val DEFAULT_AUTH_TIMEOUT_MS = 10 * 60_000L
     }

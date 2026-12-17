@@ -2654,6 +2654,70 @@ class LocalOpenCodeBackendTest {
             }
         }
 
+    /** Diagnostics shows this log: it has to say how long the server took to start. */
+    @Test
+    fun `DefaultEphemeralOpenCodeHttpBridge notes in its log how long the server took to answer`() =
+        runBlocking {
+            val server = MockWebServer()
+            server.start()
+            val runtimeDir = temporaryFolder.newFolder("bridge-start-log")
+            val installed = createFakeInstalledRuntime(runtimeDir)
+            val bridge =
+                DefaultEphemeralOpenCodeHttpBridge(
+                    runtimeDirectory = runtimeDir,
+                    installedRuntimeProvider = { installed },
+                    httpClient = OkHttpClient.Builder().build(),
+                    portProvider = { server.port },
+                    processStarter = { FakeBridgeProcess() },
+                )
+            try {
+                enqueueLegacyHealth(server)
+                enqueueLegacyHealth(server)
+
+                assertTrue(bridge.withClient { it.health().healthy })
+                val log = File(runtimeDir, "logs/opencode-ephemeral.log").readText()
+                assertTrue(log, Regex("""\[AndCode] opencode serve answered after \d+ ms""").containsMatchIn(log))
+            } finally {
+                bridge.close()
+                server.shutdown()
+            }
+        }
+
+    /** A start that never answers says so in the log, instead of leaving the provider list short with no reason. */
+    @Test
+    fun `DefaultEphemeralOpenCodeHttpBridge notes in its log a server that never answered`() =
+        runBlocking {
+            val server = MockWebServer()
+            server.dispatcher =
+                object : okhttp3.mockwebserver.Dispatcher() {
+                    override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) = MockResponse().setResponseCode(503)
+                }
+            server.start()
+            val runtimeDir = temporaryFolder.newFolder("bridge-start-timeout")
+            val installed = createFakeInstalledRuntime(runtimeDir)
+            val process = FakeBridgeProcess()
+            val bridge =
+                DefaultEphemeralOpenCodeHttpBridge(
+                    runtimeDirectory = runtimeDir,
+                    installedRuntimeProvider = { installed },
+                    httpClient = OkHttpClient.Builder().build(),
+                    portProvider = { server.port },
+                    processStarter = { process },
+                    startupTimeoutMillis = 300L,
+                )
+            try {
+                val failure = runCatching { bridge.withClient { it.health() } }.exceptionOrNull()
+
+                assertTrue(failure?.message.orEmpty(), failure?.message.orEmpty().contains("Timed out"))
+                assertFalse(process.isAlive)
+                val log = File(runtimeDir, "logs/opencode-ephemeral.log").readText()
+                assertTrue(log, log.contains("[AndCode] opencode serve did not start after"))
+            } finally {
+                bridge.close()
+                server.shutdown()
+            }
+        }
+
     @Test
     fun `DefaultEphemeralOpenCodeHttpBridge close destroys active auth server, shuts down shared OkHttpClient, and rejects new calls`() =
         runBlocking {
