@@ -56,7 +56,8 @@ data class InboxContent(
  * catalog or, for one spawned since the catalog last refreshed, from the event stream ([parentOf]). A chat waiting on an
  * approval is listed once, under approvals, not again as running. Finished chats the catalog no
  * longer has (deleted, or [hidden] while a delete can still be undone) are left out; the unread
- * set outlives them.
+ * set outlives them. The chat currently on screen ([visibleSessionId]) is left out entirely: its
+ * run and approvals are already in front of the user, and watching it finish is not news.
  */
 fun buildInbox(
     sessions: List<RuntimeSessionRef>,
@@ -64,6 +65,7 @@ fun buildInbox(
     selectedRuntimeId: String?,
     parentOf: (String) -> String? = { null },
     hidden: Set<String> = emptySet(),
+    visibleSessionId: String? = null,
 ): InboxContent {
     val byId = sessions.associateBy { it.session.id }
 
@@ -93,22 +95,28 @@ fun buildInbox(
 
     fun isRoot(sessionId: String): Boolean = rootOf(sessionId) == sessionId
 
-    // A runtime's permissions only ever come from the selected runtime's stream; the app's own (an
-    // agent asking to reach another chat) name a chat of any runtime, or none, which falls back to the selected one.
+    // A runtime's permission names the runtime that raised it; the app's own (an agent asking to reach
+    // another chat) name a chat of any runtime, or none, which falls back to the selected one.
+    // A visible subagent hides the chat that started it too: that is the row the inbox would show.
+    val excluded = visibleSessionId?.let { hidden + rootOf(it) } ?: hidden
+
     val approvals =
         activity.permissions
-            .filter { rootOf(it.sessionId) !in hidden }
-            .map { request -> InboxApproval(chat(rootOf(request.sessionId), selectedRuntimeId), request) }
+            .filter { rootOf(it.sessionId) !in excluded }
+            .map { request ->
+                val owner = activity.permissionOwners[request.id] ?: selectedRuntimeId
+                InboxApproval(chat(rootOf(request.sessionId), owner), request)
+            }
     val waiting = approvals.map { it.chat.sessionId }.toSet()
 
     val running =
         activity.activeSessionIds
-            .filter { isRoot(it) && it !in waiting && it !in hidden }
+            .filter { isRoot(it) && it !in waiting && it !in excluded }
             .map { id -> InboxRun(chat(id, selectedRuntimeId), activity.currentSteps[id]) }
             .sortedByDescending { it.chat.updatedAt }
 
     val finished =
-        (activity.completedSessionIds - activity.activeSessionIds - waiting - hidden)
+        (activity.completedSessionIds - activity.activeSessionIds - waiting - excluded)
             .filter { it in byId && isRoot(it) }
             .map { id -> chat(id, null) }
             .sortedByDescending { it.updatedAt }

@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.feature.chat
 
 import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
+import com.yugahashimoto.andcode.core.api.PermissionRequest
 import com.yugahashimoto.andcode.core.util.safeMessage
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import kotlinx.coroutines.CancellationException
@@ -37,6 +38,10 @@ internal fun ChatUiState.openingChat(
     unrecordedBubbles: List<ChatMessage> = emptyList(),
     /** Put in the composer in place of what it holds, as a fork's context does. */
     initialDraft: String? = null,
+    /** The conversation carried in from another agent before this chat began, shown ahead of it. */
+    carried: List<ChatMessage> = emptyList(),
+    /** The approvals this chat's runtime is already waiting on for it. */
+    waitingPermissions: List<PermissionRequest> = emptyList(),
 ): ChatUiState {
     val state = this
     return copy(
@@ -52,14 +57,14 @@ internal fun ChatUiState.openingChat(
         // runtime's stored transcript can lag behind a reply still being written.
         messages =
             if (switchingSession) {
-                unrecordedBubbles
+                carried + unrecordedBubbles
             } else {
                 val shown = state.messages.mapTo(mutableSetOf()) { it.id }
                 state.messages + unrecordedBubbles.filter { it.id !in shown }
             },
         editDraft = initialDraft ?: if (switchingSession) null else state.editDraft,
         editDraftJoinsInput = if (initialDraft != null || switchingSession) false else state.editDraftJoinsInput,
-        permissions = emptyList(),
+        permissions = waitingPermissions,
         pendingQuestions = emptyList(),
         sessionDirectory = directory?.takeIf { dir -> dir.isNotBlank() },
         rewoundFrom = if (switchingSession) null else state.rewoundFrom,

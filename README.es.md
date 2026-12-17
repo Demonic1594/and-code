@@ -17,7 +17,7 @@ AndCode es una app Android nativa con GUI que lleva los agentes de programación
 
 [Releases](https://github.com/yuga-hashimoto/and-code/releases/latest)
 
-[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md)
+[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md)
 
 > [!IMPORTANT]
 > AndCode es una interfaz gráfica independiente y local-first que instala o inicia herramientas de línea de comandos de terceros compatibles en el propio dispositivo Android del usuario. AndCode no proporciona ni revende los servicios de IA subyacentes, suscripciones, acceso a modelos ni derechos de cuenta. La autenticación, el acceso a modelos, la inferencia y la comunicación con los proveedores los gestiona la CLI oficial correspondiente o el proveedor configurado por el usuario. AndCode no está afiliado, respaldado, patrocinado ni soportado oficialmente por OpenCode, Anthropic, Google ni OpenAI. Consulta [Legal y software de terceros](#legal-y-software-de-terceros) más abajo.
@@ -211,7 +211,7 @@ Versiones fijadas (actualizables mediante releases de la app sin cambios en el a
 
 ## Handoff (cambio de runtime a mitad de conversación)
 
-Desde el menú de la cabecera del chat → **Continuar en otro runtime** — la app genera un prompt de resumen de la conversación y lo envía al runtime seleccionado, permitiéndote retomar donde lo dejaste (por ejemplo, empezar en el dispositivo mientras viajas y continuar en tu PC al llegar a casa).
+Abre el selector de modelo y runtime en un chat y elige otro agente: la pantalla sigue en la misma conversación y el siguiente mensaje lleva el contexto del historial al nuevo agente. El mismo cambio se ofrece en las tarjetas de error por límite de uso, región o autenticación, para continuar en otro proveedor o dispositivo sin volver a explicarlo todo (por ejemplo, empezar en el dispositivo mientras viajas y continuar en tu PC al llegar a casa). El historial transferido también se conserva al reabrir la nueva sesión desde el panel lateral.
 
 ## Conexión con OpenCode Desktop
 

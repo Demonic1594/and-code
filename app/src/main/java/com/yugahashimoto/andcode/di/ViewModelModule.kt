@@ -6,6 +6,7 @@ import com.yugahashimoto.andcode.core.util.isActiveNetworkMetered
 import com.yugahashimoto.andcode.data.connection.SecureSettingsRepository
 import com.yugahashimoto.andcode.data.repository.PriceCatalogRepository
 import com.yugahashimoto.andcode.data.settings.AppPreferencesRepository
+import com.yugahashimoto.andcode.data.settings.SessionContinuityRepository
 import com.yugahashimoto.andcode.feature.activity.ActivityViewModel
 import com.yugahashimoto.andcode.feature.chat.ChatViewModel
 import com.yugahashimoto.andcode.feature.chat.runtimeModelCatalogue
@@ -35,6 +36,7 @@ val viewModelModule =
                     }
                 },
                 draftRepo = get(),
+                continuityStore = SessionContinuityRepository(androidContext()),
                 pullRequestStatuses = get(),
                 // Approvals the app raises itself (an agent asking to message another chat) are answered by
                 // the service behind them, not by the runtime. Same wiring as the factory in ui/AndCodeApp.kt.

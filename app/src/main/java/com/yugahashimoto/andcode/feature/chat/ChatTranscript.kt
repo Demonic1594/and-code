@@ -159,6 +159,32 @@ internal fun mergeReloadedMessages(
      */
     retainMissingAssistant: Boolean = false,
 ): List<ChatMessage> {
+    // Messages carried from another agent (an in-chat agent switch) exist only on this client and
+    // stay ahead of everything the new runtime's transcript holds.
+    val carried = existing.filter { isCarriedMessageId(it.id) }
+    if (reloaded.isEmpty() || carried.isEmpty()) {
+        return mergeTranscript(reloaded, existing, previewsByFilename, retainIds, retainUserIds, retainMissingAssistant)
+    }
+    val rest = existing.filterNot { isCarriedMessageId(it.id) }
+    return carried + mergeTranscript(reloaded, rest, previewsByFilename, retainIds, retainUserIds, retainMissingAssistant)
+}
+
+@Suppress("LongParameterList")
+private fun mergeTranscript(
+    reloaded: List<ChatMessage>,
+    existing: List<ChatMessage>,
+    previewsByFilename: Map<String, Bitmap> = emptyMap(),
+    retainIds: Set<String> = emptySet(),
+    retainUserIds: Set<String> = emptySet(),
+    /**
+     * When true, assistant messages already on screen survive a reload that does not carry them,
+     * not only those named in [retainIds]. Mid-turn polls and reconnect refetches can read a
+     * transcript the runtime is still writing, where a non-empty-but-partial read would otherwise
+     * drop bubbles the user has already seen until the next clean load (#652). Reconciling reloads
+     * that exist to drop what the backend rejected keep the default false.
+     */
+    retainMissingAssistant: Boolean = false,
+): List<ChatMessage> {
     // Nothing persisted yet means nothing to reconcile against: keeping what is on screen is both
     // correct and what callers did with an empty result before this could ever retain anything.
     if (reloaded.isEmpty()) return existing
@@ -319,7 +345,8 @@ internal fun OpenCodePart.toChatPart(messageId: String): ChatPart? {
     val partId = id ?: return null
     val stateMap = state.orEmpty()
     return when (type) {
-        "text" -> ChatPart.Text(partId, text.orEmpty(), asyncQuestions)
+        // The first prompt after an agent switch also carries the handoff block; the bubble shows the words only.
+        "text" -> ChatPart.Text(partId, stripHandoffContext(text.orEmpty()), asyncQuestions)
         "reasoning" -> ChatPart.Reasoning(partId, extractReasoningText(text, stateMap))
         "file", "image" -> {
             val partUrl = url.orEmpty()

@@ -17,7 +17,7 @@ AndCode 是一款原生 Android 图形界面应用，将 AI 编程智能体带�
 
 [Releases](https://github.com/yuga-hashimoto/and-code/releases/latest)
 
-[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md)
+[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md)
 
 > [!IMPORTANT]
 > AndCode 是一个独立的本地优先图形界面，可在用户自己的 Android 设备上安装或启动受支持的第三方命令行工具。AndCode 本身不提供或转售底层 AI 服务、订阅、模型访问权限或账户权益。身份验证、模型访问、推理以及与提供商的通信均由相应的官方 CLI 或用户配置的提供商处理。AndCode 与 OpenCode、Anthropic、Google 或 OpenAI 无关联，也未获得其认可、赞助或官方支持。详见下方[法律与第三方软件](#法律与第三方软件)。
@@ -211,7 +211,7 @@ npx qrcode "opencode://connect?name=Mac%20mini&url=http%3A%2F%2F192.168.1.10%3A4
 
 ## 交接（对话中途切换运行时）
 
-从对话标题栏菜单 → **在其他运行时继续**——应用会生成对话摘要提示词并发送到所选运行时，让你从上次中断处继续（例如通勤时在设备上开始，回家后在 PC 上继续）。
+在对话中打开模型与运行时选择器并选择另一个智能体——界面会留在同一段对话，下一条消息会把之前的对话上下文传给新的智能体。使用限制、地区限制和身份验证错误卡片中也会提供同样的切换入口，让你不用重新说明就能在另一个提供商或设备上继续（例如通勤时在设备上开始，回家后在 PC 上继续）。从侧边栏重新打开新会话时，转移过来的对话记录也会保留。
 
 ## 连接 OpenCode Desktop
 
