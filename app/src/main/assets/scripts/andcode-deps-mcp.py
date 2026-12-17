@@ -382,53 +382,54 @@ def _pnpm_entry(name, specifier, version):
 
 
 def _pnpm_importers(block):
-    """The ``.`` importer's dependencies in one ``importers:`` block: name -> [specifier, version].
+    """{importer: {name: [specifier, version]}} for the ``importers:`` of one block.
 
     ``.`` is the project holding the lockfile; the importers after it are its workspace packages.
     """
-    entries, section, name, in_root = {}, None, None, False
+    importers, entries, section, name = {}, None, None, None
     for line in block.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
         indent = len(line) - len(line.lstrip(" "))
         if indent == 2:
-            if in_root:
-                break
-            in_root = stripped.split(":", 1)[0].strip() == "."
-        elif in_root and indent == 4:
+            entries = importers.setdefault(_unquote(stripped.split(":", 1)[0]), {})
+            section = name = None
+        elif entries is None:
+            continue
+        elif indent == 4:
             section, name = stripped.rstrip(":"), None
-        elif in_root and indent == 6 and section in PNPM_IMPORTER_SECTIONS:
+        elif indent == 6 and section in PNPM_IMPORTER_SECTIONS:
             name, _, value = stripped.partition(":")
             name = _unquote(name)
             entry = entries.setdefault(name, [None, None])
             # Lockfiles before v6 put the version (or, under specifiers, the spec) on the name's line.
             if value.strip():
                 entry[section != "specifiers"] = _unquote(value)
-        elif in_root and indent == 8 and name:
+        elif indent == 8 and name:
             key, _, value = stripped.partition(":")
             if key in ("specifier", "version"):
                 entries[name][key == "version"] = _unquote(value)
-    return entries
+    return importers
 
 
 def _pnpm_lock(text):
-    """A pnpm lockfile -> (the root importers' entries {name: [specifier, version]}, [(name, version)] of its packages).
+    """A pnpm lockfile -> ({importer: {name: [specifier, version]}}, [(name, version)] of its packages).
 
     The packages are every key under ``packages:`` and ``snapshots:``: the root's, other workspaces' and transitive
     ones alike. A file of several documents (pnpm keeps the package manager's own in a first one) has each block
     more than once.
     """
-    entries, packages = {}, []
+    importers, packages = {}, []
     # The top-level keys bound the blocks: a regex over each beats a loop over every line of the file.
     tops = [(m.group(0).rstrip("\r").rstrip(":"), m.end(), m.start()) for m in re.finditer(r"^\S.*", text, re.MULTILINE)]
     for index, (key, body, _) in enumerate(tops):
         end = tops[index + 1][2] if index + 1 < len(tops) else len(text)
         if key == "importers":
-            entries.update(_pnpm_importers(text[body + 1 : end]))
+            importers.update(_pnpm_importers(text[body + 1 : end]))
         elif key in ("packages", "snapshots"):
             packages.extend((m.group(1), m.group(2)) for m in _PNPM_PACKAGE.finditer(text, body + 1, end))
-    return entries, packages
+    return importers, packages
 
 
 def _yarn_blocks(text):
@@ -469,10 +470,14 @@ class Dependencies:
             self.found[ecosystem][key] = (name, version, exact, self._rel(source), alias)
 
     def note(self, ecosystem, name, version, source):
-        """A lockfile resolves ``name`` to ``version`` without the project declaring it itself."""
+        """A lockfile resolves ``name`` to ``version`` without the project declaring it itself.
+
+        Kept as (name, version, file): it is installed all the same, so it is audited, and a lookup of that name
+        can check the version that is installed.
+        """
         if name and version:
             key = (ecosystem, normalize(name, ecosystem))
-            self.transitive.setdefault(key, []).append((str(version), self._rel(source)))
+            self.transitive.setdefault(key, []).append((name, str(version), self._rel(source)))
 
     def _rel(self, path):
         # A lockfile is the source of thousands of entries: its path is made relative once.
@@ -495,7 +500,7 @@ class Dependencies:
         return matches[0] if len(matches) == 1 else None
 
     def seen_elsewhere(self, name, ecosystem):
-        """[(version, file)] the npm lockfiles hold for ``name`` when nothing in the project declares it, else []."""
+        """[(name, version, file)] the npm lockfiles hold for ``name`` when nothing in the project declares it, else []."""
         key = normalize(name, ecosystem)
         return [] if key in self.found[ecosystem] else self.transitive.get((ecosystem, key), [])
 
@@ -511,8 +516,20 @@ class Dependencies:
         for path in _walk(r, {"package-lock.json", "npm-shrinkwrap.json"}):
             data = _load_json(path)
             packages = data.get("packages") or {}
-            # npm hoists other packages' dependencies into node_modules/ as well: what the root declares is its own.
-            declared = _declared(packages.get("") or {}) or _declared(_load_json(path.parent / "package.json"))
+            # npm hoists other packages' dependencies into node_modules/ as well: what the project declares is its own,
+            # and so is what a workspace package declares where its folder lies inside what is scanned.
+            declared = _declared(packages.get("") or {}) or _declared(_load_json(path.parent / "package.json")) or None
+            for key, meta in packages.items():
+                if (
+                    key
+                    and not key.startswith("node_modules/")
+                    and "/node_modules/" not in key
+                    and isinstance(meta, dict)
+                    and (path.parent / key / "package.json").is_file()
+                ):
+                    declared = declared or {}
+                    for name, spec in (_declared(meta) or {}).items():
+                        declared.setdefault(name, spec)
             for key, meta in packages.items():
                 if key.startswith("node_modules/") and "/node_modules/" not in key and isinstance(meta, dict):
                     self._npm_lock(key[len("node_modules/"):], meta, path, declared)
@@ -520,8 +537,13 @@ class Dependencies:
                 if isinstance(meta, dict):
                     self._npm_lock(name, meta, path, declared)
         for path in _walk(r, {"yarn.lock"}):
-            # yarn.lock has no root of its own: an entry is the root's when its key is a name@spec its manifest declares.
-            declared = _declared(_load_json(path.parent / "package.json"))
+            # yarn.lock has no root of its own: an entry is the project's when its key is a name@spec that a
+            # package.json beside the lockfile or in a folder below it declares (a workspace package's).
+            declared = None
+            for manifest in sorted(_walk(path.parent, {"package.json"}), key=lambda p: (p.parent != path.parent, str(p))):
+                for name, spec in (_declared(_load_json(manifest)) or {}).items():
+                    declared = declared or {}
+                    declared.setdefault(name, spec)
             # Yarn writes a plain range as npm:range; either spelling is the spec the manifest declares.
             wanted = declared and {(n, s) for n, s in declared.items()} | {(n, f"npm:{s}") for n, s in declared.items()}
             blocks = _yarn_blocks(_read(path))
@@ -544,11 +566,17 @@ class Dependencies:
                     if name not in chosen:
                         self.note("npm", name, version, path)
         for path in _walk(r, {"pnpm-lock.yaml"}):
-            entries, packages = _pnpm_lock(_read(path))
-            for name, (specifier, version) in entries.items():
-                version, alias = _pnpm_entry(name, specifier, version)
-                if version:
-                    self.add("npm", name, version, True, path, alias)
+            importers, packages = _pnpm_lock(_read(path))
+            for where, entries in importers.items():
+                # The root's own dependencies, and those of a workspace package that lies inside what is scanned.
+                own = where in (".", "") or (path.parent / where / "package.json").is_file()
+                for name, (specifier, version) in entries.items():
+                    version, alias = _pnpm_entry(name, specifier, version)
+                    if version:
+                        if own:
+                            self.add("npm", name, version, True, path, alias)
+                        else:
+                            self.note("npm", name, version, path)
             for name, version in packages:
                 self.note("npm", name, version, path)
         for path in _walk(r, {"package.json"}):
@@ -1344,9 +1372,9 @@ def _clip(text, limit):
 
 def _not_declared(name, seen):
     """The 'In use' line for a package only a lockfile holds, resolved for another package or workspace."""
-    versions = [f"{name}@{version}" for version in dict.fromkeys(version for version, _ in seen)]
+    versions = [f"{name}@{version}" for version in dict.fromkeys(version for _, version, _ in seen)]
     listed = ", ".join(versions[:4]) + (f" and {len(versions) - 4} more" if len(versions) > 4 else "")
-    sources = ", ".join(dict.fromkeys(source for _, source in seen))
+    sources = ", ".join(dict.fromkeys(source for _, _, source in seen))
     packages = "transitive or other-workspace packages" if len(versions) > 1 else "a transitive or other-workspace package"
     return f"In use: not a direct dependency of this project ({listed} in {sources}: {packages})"
 
@@ -1369,6 +1397,7 @@ def tool_lookup(args):
         name = hit[0] if hit and ":" not in name else resolve_maven(name)
     used, source, exact, alias = (str(args.get("version")).strip().lstrip("=") if args.get("version") else None), "given", True, None
     hit = None
+    elsewhere = []
     if not used:
         hit = deps.lookup(name, ecosystem)
         if hit:
@@ -1376,6 +1405,12 @@ def tool_lookup(args):
             # Asked for the package an alias stands for: that name stays, hit[0] is the alias.
             if ecosystem != "maven" and not (alias and alias[0] == name):
                 name = hit[0]
+        else:
+            elsewhere = deps.seen_elsewhere(name, ecosystem)
+            locked = list(dict.fromkeys(version for _, version, _ in elsewhere))
+            # Only a lockfile holds it, at this one version: that is what is installed, so what there is to check.
+            if len(locked) == 1:
+                used = locked[0]
     target = alias[0] if alias else None
 
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -1401,12 +1436,15 @@ def tool_lookup(args):
 
         lines = [f"{name} ({ecosystem})"]
         if used:
-            note = "" if exact else " (lowest version the range allows; the lockfile may pin another)"
-            if alias and alias[0] == name:
-                installed = f"{used} as the alias `{hit[0]}` (`{alias[1]}`)"
+            if elsewhere:
+                lines.append(_not_declared(name, elsewhere))
             else:
-                installed = f"{used} as {target} (alias `{alias[1]}`)" if alias else used
-            lines.append(f"In use: {installed} from {source}{note}" if source != "given" else f"In use: {installed}")
+                note = "" if exact else " (lowest version the range allows; the lockfile may pin another)"
+                if alias and alias[0] == name:
+                    installed = f"{used} as the alias `{hit[0]}` (`{alias[1]}`)"
+                else:
+                    installed = f"{used} as {target} (alias `{alias[1]}`)" if alias else used
+                lines.append(f"In use: {installed} from {source}{note}" if source != "given" else f"In use: {installed}")
             if info.get("unknown_used"):
                 lines.append(f"  {used} isn't a published version of {target or name}.")
             if info.get("deprecated"):
@@ -1493,14 +1531,24 @@ def tool_audit(args):
         for name, version, exact, source, alias in deps.found[eco].values():
             if version and exact:
                 # An alias is checked as the package it really is; the line still names it as it is declared.
-                pinned.append((eco, alias[0] if alias else name, version, source, name))
+                pinned.append((eco, alias[0] if alias else name, version, source, name, False))
+    # What the npm lockfiles resolve for other packages is installed all the same, and is audited too: once
+    # per ecosystem, package and version, since a pnpm lockfile lists each package under two keys.
+    seen = {(eco, name, version) for eco, name, version, _, _, _ in pinned}
+    for (eco, _), entries in sorted(deps.transitive.items()):
+        if only and eco != only:
+            continue
+        for name, version, source in entries:
+            if (eco, name, version) not in seen:
+                seen.add((eco, name, version))
+                pinned.append((eco, name, version, source, name, True))
     loose = sum(1 for eco in ECOSYSTEMS for v in deps.found[eco].values() if not (v[1] and v[2]) and (not only or eco == only))
     if not pinned:
         return "No pinned dependency versions found (lockfiles or exact pins)." + (f" {loose} dependencies use ranges; commit a lockfile or pass name and version." if loose else "")
     results = []
     for start in range(0, len(pinned), 1000):
         batch = pinned[start:start + 1000]
-        body = {"queries": [{"version": v, "package": _osv_package(n, e)} for e, n, v, _, _ in batch]}
+        body = {"queries": [{"version": v, "package": _osv_package(n, e)} for e, n, v, _, _, _ in batch]}
         data = _json("https://api.osv.dev/v1/querybatch", body=body)
         results.extend(data.get("results") or [{}] * len(batch))
     hits = [(dep, [v["id"] for v in (res or {}).get("vulns") or []]) for dep, res in zip(pinned, results)]
@@ -1511,7 +1559,10 @@ def tool_audit(args):
     ids = list(dict.fromkeys(i for _, vid in hits for i in vid))[:MAX_AUDIT_DETAILS]
     with ThreadPoolExecutor(max_workers=6) as pool:
         details = dict(zip(ids, pool.map(lambda i: _safe(lambda: _json(f"https://api.osv.dev/v1/vulns/{_q(i)}")), ids)))
-    for (eco, name, version, source, declared), vuln_ids in sorted(hits, key=lambda h: -len(h[1])):
+    for (eco, name, version, source, declared, elsewhere), vuln_ids in sorted(
+        hits,
+        key=lambda h: (-len(h[1]), h[0][5], h[0][0], h[0][1], h[0][2]),
+    ):
         fixes, described = [], []
         for vid in vuln_ids:
             vuln = details.get(vid)
@@ -1523,7 +1574,8 @@ def tool_audit(args):
                 described.append(f"  - {vid}")
                 fixes.append(None)
         fix = f"; upgrade to {max(fixes, key=version_key)}" if fixes and all(fixes) else ""
-        lines.append(f"{declared} {version}{' as ' + name if name != declared else ''} ({eco}, {source}): {len(vuln_ids)}{fix}")
+        whose = ", a dependency of another package and not declared by this project" if elsewhere else ""
+        lines.append(f"{declared} {version}{' as ' + name if name != declared else ''} ({eco}, {source}{whose}): {len(vuln_ids)}{fix}")
         lines.extend(described[:6])
         if len(described) > 6:
             lines.append(f"  - … and {len(described) - 6} more")

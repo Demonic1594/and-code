@@ -119,12 +119,51 @@ class DepsMcpAliasScriptTest {
     fun `a package that is only transitive, or another workspace's, is not reported as in use`() {
         writePnpmProject()
         routeRegistries()
+        advisories["some-build-tool" to "1.0.0"] = TOOL_VULN
+        route("/api.osv.dev/v1/vulns/GHSA-some-tool", TOOL_VULN)
 
         val transitive = lookup("""{"name": "some-build-tool", "path": "pnpm"}""")
         assertTrue(transitive, transitive.contains(notDeclared("some-build-tool", "1.0.0", "pnpm-lock.yaml") + "\n"))
-        assertTrue(transitive, transitive.contains("Vulnerabilities in 1.1.0 (osv.dev): none known"))
+        // Checked at the version the lockfile holds, the one that is installed: the latest has no advisory here.
+        assertTrue(transitive, transitive.contains("Vulnerabilities in 1.0.0 (osv.dev): 1"))
+        assertTrue(transitive, transitive.contains("- GHSA-some-tool HIGH: Made up for the test. Fixed in 1.0.1."))
+        assertEquals("1.0.0", posted.single().getString("version"))
         val workspace = lookup("""{"name": "marked", "path": "pnpm", "include": ["versions"]}""")
         assertTrue(workspace, workspace.contains(notDeclared("marked", "15.0.0", "pnpm-lock.yaml")))
+    }
+
+    @Test
+    fun `audit checks what the lockfile resolves for other packages, and says which those are`() {
+        writePnpmProject()
+        routeRegistries()
+        advisories["some-build-tool" to "1.0.0"] = TOOL_VULN
+        route("/api.osv.dev/v1/vulns/GHSA-alias-ts6", VULN)
+        route("/api.osv.dev/v1/vulns/GHSA-some-tool", TOOL_VULN)
+
+        val text = lookup("""{"audit": true, "path": "pnpm"}""")
+
+        // The root's two, and what the lockfile holds for others: marked, some-build-tool and typescript twice.
+        assertTrue(text, text.startsWith("Checked 6 pinned dependencies against osv.dev: 2 with known vulnerabilities.\n"))
+        assertTrue(text, text.contains("typescript 6.0.2 as @typescript/typescript6 (npm, pnpm-lock.yaml): 1; upgrade to 6.0.3"))
+        assertTrue(
+            text,
+            text.contains(
+                "some-build-tool 1.0.0 (npm, pnpm-lock.yaml, a dependency of another package and not declared by this project): " +
+                    "1; upgrade to 1.0.1",
+            ),
+        )
+        assertEquals(6, posted.single().getJSONArray("queries").length())
+    }
+
+    @Test
+    fun `a dependency of a workspace package inside the scanned tree is the project's own`() {
+        writePnpmProject()
+        write("pnpm/build/package.json", """{"name": "build", "dependencies": {"marked": "^15.0.0"}}""")
+        routeRegistries()
+
+        val marked = lookup("""{"name": "marked", "path": "pnpm"}""")
+
+        assertTrue(marked, marked.startsWith("marked (npm)\nIn use: 15.0.0 from pnpm-lock.yaml\n"))
     }
 
     @Test
@@ -277,17 +316,38 @@ class DepsMcpAliasScriptTest {
         route("/registry.npmjs.org/-/package/@babel%2Fcore/dist-tags", """{"latest": "7.25.0"}""")
         route("/registry.npmjs.org/-/package/marked/dist-tags", """{"latest": "15.0.1"}""")
         route("/registry.npmjs.org/-/package/some-build-tool/dist-tags", """{"latest": "1.1.0"}""")
+        route("/registry.npmjs.org/some-build-tool/1.0.0", """{"version": "1.0.0"}""")
     }
 
-    /** One made-up advisory, for the package behind the alias only. */
+    /** Made-up advisories by (package, version): the one for the package behind the alias, and what a test adds. */
+    private val advisories = mutableMapOf((TARGET to "6.0.2") to VULN)
+
+    /** The answers of osv.dev: one query, or the batch an audit sends. */
     private fun osv(
         path: String,
         request: JSONObject,
     ): Pair<Int, String> {
+        fun advisory(query: JSONObject): String? =
+            advisories[query.getJSONObject("package").getString("name") to query.getString("version")]
+
+        if (path == "/api.osv.dev/v1/querybatch") {
+            val queries = request.getJSONArray("queries")
+            val results =
+                (0 until queries.length()).map { index ->
+                    val vuln = advisory(queries.getJSONObject(index))
+                    if (vuln == null) {
+                        "{}"
+                    } else {
+                        """{"vulns": [{"id": "${JSONObject(
+                            vuln,
+                        ).getString("id")}", "modified": "2026-01-01T00:00:00Z"}]}"""
+                    }
+                }
+            return 200 to """{"results": [${results.joinToString(",")}]}"""
+        }
         if (path != "/api.osv.dev/v1/query") return 404 to "{}"
-        val name = request.getJSONObject("package").getString("name")
-        val hit = name == TARGET && request.getString("version") == "6.0.2"
-        return 200 to if (hit) """{"vulns": [$VULN]}""" else "{}"
+        val vuln = advisory(request)
+        return 200 to if (vuln == null) "{}" else """{"vulns": [$vuln]}"""
     }
 
     /** The head of a reply when [alias] is installed as [target] through npm's [spec] in [lockfile]. */
@@ -384,5 +444,9 @@ class DepsMcpAliasScriptTest {
             """{"id": "GHSA-alias-ts6", "summary": "Made up for the test", "database_specific": {"severity": "HIGH"},
                 "affected": [{"package": {"ecosystem": "npm", "name": "@typescript/typescript6"},
                   "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "6.0.3"}]}]}]}"""
+        const val TOOL_VULN =
+            """{"id": "GHSA-some-tool", "summary": "Made up for the test", "database_specific": {"severity": "HIGH"},
+                "affected": [{"package": {"ecosystem": "npm", "name": "some-build-tool"},
+                  "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "1.0.1"}]}]}]}"""
     }
 }
