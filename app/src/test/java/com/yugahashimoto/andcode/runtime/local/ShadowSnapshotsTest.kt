@@ -264,6 +264,29 @@ class ShadowSnapshotsTest {
         }
 
     @Test
+    fun `what the app writes in the workspace and-code folder never enters a snapshot, what the project keeps there does`() =
+        runBlocking {
+            val (snapshots, workspace) = fixture()
+            val before = requireNotNull(snapshots.snapshot(workspace.path))
+            listOf("shell", "watch-bridge", "sessions-bridge", "android-bridge", "agent-display").forEach {
+                File(workspace, ".and-code/$it/1.log").apply {
+                    parentFile!!.mkdirs()
+                    writeText("written by the app\n")
+                }
+            }
+            val actionsFile = ".and-code/actions.json"
+            File(workspace, actionsFile).writeText("{\"actions\":[]}\n")
+            val after = requireNotNull(snapshots.snapshot(workspace.path))
+
+            val changes = requireNotNull(snapshots.diff(workspace.path, before, after))
+            assertNotNull(snapshots.restore(workspace.path, before))
+
+            assertEquals(listOf(actionsFile), changes.map { it.displayPath })
+            assertFalse(File(workspace, actionsFile).exists())
+            assertEquals("excluded folders are left alone", "written by the app\n", File(workspace, ".and-code/shell/1.log").readText())
+        }
+
+    @Test
     fun `ids that are not snapshot hashes are refused before reaching the shell`() =
         runBlocking {
             val (snapshots, workspace) = fixture()

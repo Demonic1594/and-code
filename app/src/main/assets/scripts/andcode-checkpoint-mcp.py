@@ -51,6 +51,14 @@ EXCLUDED = [
     ".nuxt/",
     ".cache/",
     ".andcode-attachments/",
+    # What the app writes in the workspace's .and-code folder: the whole output of what the run tools ran,
+    # the request queues of its bridges, and the helper APK it stages there. What a project keeps there
+    # itself (actions.json, startup-commands.json) is the project's own, and is kept.
+    ".and-code/shell/",
+    ".and-code/watch-bridge/",
+    ".and-code/sessions-bridge/",
+    ".and-code/android-bridge/",
+    ".and-code/agent-display/",
     "*.andcode-save",
 ]
 # The file in each history naming its workspace (ShadowSnapshots.WORKSPACE_FILE).

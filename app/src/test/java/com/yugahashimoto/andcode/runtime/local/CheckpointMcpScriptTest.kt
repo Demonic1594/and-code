@@ -479,6 +479,29 @@ class CheckpointMcpScriptTest {
     }
 
     @Test
+    fun `what the app writes in the workspace and-code folder is left out of checkpoints, what the project keeps there is not`() {
+        File(workspace, "a.txt").writeText("one\n")
+        val saved = call("checkpoint_save", "{'label': 'before'}").getString("id")
+        listOf("shell", "watch-bridge", "sessions-bridge", "android-bridge", "agent-display").forEach {
+            File(workspace, ".and-code/$it/1.log").apply {
+                parentFile!!.mkdirs()
+                writeText("written by the app\n")
+            }
+        }
+        File(workspace, ".and-code/actions.json").writeText("{\"actions\":[]}\n")
+        File(workspace, "a.txt").writeText("edited\n")
+
+        val diff = call("checkpoint_diff", "{'id': '$saved'}")
+
+        assertTrue(diff.getString("summary"), diff.getString("summary").contains("actions.json"))
+        assertFalse(diff.getString("summary"), diff.getString("summary").contains("1.log"))
+        assertTrue(call("checkpoint_restore", "{'id': '$saved'}").has("undo"))
+        assertEquals("one\n", File(workspace, "a.txt").readText())
+        assertFalse(File(workspace, ".and-code/actions.json").exists())
+        assertEquals("written by the app\n", File(workspace, ".and-code/shell/1.log").readText())
+    }
+
+    @Test
     fun `the script leaves out the same folders as the app's snapshots`() {
         val text = script.readText()
         ShadowSnapshots.EXCLUDED.forEach { assertTrue("$it is missing", text.contains("\"$it\",")) }
