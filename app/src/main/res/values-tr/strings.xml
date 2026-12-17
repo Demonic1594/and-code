@@ -476,7 +476,7 @@
     <string name="github_verification_code">Kodu girin: %1$s</string>
     <string name="github_waiting_for_authorization">Yetki bekleniyor…</string>
     <string name="github_open_verification">GitHub\'ı aç</string>
-    <string name="github_device_flow_instructions">GitHub\'yi açın ve bağlanmak için bu tek seferlik kodu girin:</string>
+    <string name="github_device_flow_instructions">GitHub\'ı açın ve bu tek kullanımlık kodu girin, ardından bağlantıyı tamamlamak için AndCode\'a geri dönün:</string>
     <string name="github_copy_code">Kopyala</string>
     <string name="github_code_copied">Kod panoya kopyalandı</string>
     <string name="setup_github_optional_description">Yerel Git ile özel depoları kullanmak için şimdi GitHub bağlanın. Bunu atlayıp daha sonra Ayarlar\'dan bağlanabilirsiniz.</string>

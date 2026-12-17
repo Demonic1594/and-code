@@ -1,6 +1,11 @@
 package com.yugahashimoto.andcode.feature.settings
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -14,6 +19,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.net.UnknownHostException
+
+private const val DEVICE_CODE = "device"
+private const val DEVICE_FLOW_TOKEN = "gho_token"
+private const val TOKEN_RESPONSE = """{"access_token":"$DEVICE_FLOW_TOKEN"}"""
+private const val DNS_FAILURE = "Unable to resolve host \"github.com\""
+private const val PENDING_RESPONSE = """{"error":"authorization_pending"}"""
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class GitHubAuthRepositoryTest {
@@ -36,7 +47,7 @@ class GitHubAuthRepositoryTest {
             val result =
                 retryOnUnknownHost(attempts = 3, delayMillis = 10) {
                     attempts++
-                    if (attempts < 3) throw UnknownHostException("Unable to resolve host \"github.com\"")
+                    if (attempts < 3) throw UnknownHostException(DNS_FAILURE)
                     "connected"
                 }
 
@@ -53,7 +64,7 @@ class GitHubAuthRepositoryTest {
                 kotlinx.coroutines.runBlocking {
                     retryOnUnknownHost(attempts = 3, delayMillis = 10) {
                         attempts++
-                        throw UnknownHostException("Unable to resolve host \"github.com\"")
+                        throw UnknownHostException(DNS_FAILURE)
                     }
                 }
             }
@@ -143,6 +154,105 @@ class GitHubAuthRepositoryTest {
             assertEquals(null, store.githubToken)
             assertEquals(null, store.githubLogin)
         }
+
+    /**
+     * Android 15+ cuts a backgrounded app's network, and the device flow runs while the user is in
+     * the browser. Polling there failed with "Unable to resolve host github.com" and ended sign-in;
+     * it must wait until AndCode is on screen again before it asks GitHub.
+     */
+    @Test
+    fun `device flow asks GitHub only once the app is back on screen`() =
+        runTest {
+            val onScreen = CompletableDeferred<Unit>()
+            var requests = 0
+            val client =
+                scriptedClient {
+                    requests++
+                    respond(TOKEN_RESPONSE)
+                }
+            val repo = deviceFlowRepo(client, awaitForeground = { onScreen.await() })
+
+            val token = async { repo.pollToken(DEVICE_CODE, intervalSeconds = 5, expiresInSeconds = 900) }
+            advanceTimeBy(60_000)
+            assertEquals(0, requests)
+
+            onScreen.complete(Unit)
+            assertEquals(DEVICE_FLOW_TOKEN, token.await())
+            assertEquals(1, requests)
+        }
+
+    /**
+     * A check that lands just as the app leaves the screen, or a stale lookup after one, is asked
+     * again. Each check already tries three lookups, so six failures are two failed checks; the
+     * third check signs in.
+     */
+    @Test
+    fun `device flow survives a blocked network and signs in on a later check`() =
+        runTest {
+            var requests = 0
+            val client =
+                scriptedClient {
+                    requests++
+                    if (requests <= 6) throw UnknownHostException(DNS_FAILURE)
+                    respond(TOKEN_RESPONSE)
+                }
+
+            assertEquals(DEVICE_FLOW_TOKEN, deviceFlowRepo(client).pollToken(DEVICE_CODE, 5, 900))
+            assertEquals(7, requests)
+        }
+
+    @Test
+    fun `device flow waits for the screen before every check while the user has not approved yet`() =
+        runTest {
+            var requests = 0
+            var waits = 0
+            val client =
+                scriptedClient {
+                    requests++
+                    if (requests < 3) respond(PENDING_RESPONSE) else respond(TOKEN_RESPONSE)
+                }
+
+            assertEquals(DEVICE_FLOW_TOKEN, deviceFlowRepo(client, awaitForeground = { waits++ }).pollToken(DEVICE_CODE, 5, 900))
+            assertEquals(3, requests)
+            assertEquals(3, waits)
+        }
+
+    /** With the app on screen and GitHub still unreachable, sign-in says so instead of waiting out the code. */
+    @Test
+    fun `device flow gives up after repeated network failures on screen`() =
+        runTest {
+            var requests = 0
+            val client =
+                scriptedClient {
+                    requests++
+                    throw IOException("connection reset")
+                }
+
+            val failure = runCatching { deviceFlowRepo(client).pollToken(DEVICE_CODE, 5, 900) }.exceptionOrNull()
+            assertTrue(failure is IOException)
+            // Five checks, not one: a single failure no longer ends sign-in.
+            assertEquals(5, requests)
+        }
+
+    @Test
+    fun `device flow still stops when the user denies access`() =
+        runTest {
+            val client = scriptedClient { respond("""{"error":"access_denied"}""") }
+
+            val failure = runCatching { deviceFlowRepo(client).pollToken(DEVICE_CODE, 5, 900) }.exceptionOrNull()
+            assertEquals("GitHub authorization was denied", failure?.message)
+        }
+
+    private fun TestScope.deviceFlowRepo(
+        client: OkHttpClient,
+        awaitForeground: suspend () -> Unit = {},
+    ) = GitHubAuthRepository(
+        FakeAccountStore(),
+        client,
+        clientId = "client-id",
+        awaitForeground = awaitForeground,
+        ioDispatcher = StandardTestDispatcher(testScheduler),
+    )
 }
 
 private class FakeAccountStore : GitHubAccountStore {
@@ -172,3 +282,16 @@ private fun stubClient(
 private object GitHubAuthRepositoryTestProbe {
     fun isConfigured(clientId: String) = clientId.isNotBlank()
 }
+
+/** A client whose every answer comes from [answer], which may throw to fail the call. */
+private fun scriptedClient(answer: (okhttp3.Request) -> Response) =
+    OkHttpClient.Builder().addInterceptor { chain -> answer(chain.request()) }.build()
+
+private fun respond(body: String) =
+    Response.Builder()
+        .request(okhttp3.Request.Builder().url("https://github.com/login/oauth/access_token").build())
+        .protocol(Protocol.HTTP_1_1)
+        .code(200)
+        .message("stub")
+        .body(body.toResponseBody("application/json".toMediaType()))
+        .build()

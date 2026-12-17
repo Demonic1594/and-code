@@ -534,7 +534,7 @@
     <string name="github_verification_code">输入代码：%1$s</string>
     <string name="github_waiting_for_authorization">等待授权…</string>
     <string name="github_open_verification">打开 GitHub</string>
-    <string name="github_device_flow_instructions">打开 GitHub 并输入此一次性代码以连接：</string>
+    <string name="github_device_flow_instructions">打开 GitHub 并输入此一次性验证码，然后返回 AndCode 完成连接：</string>
     <string name="github_copy_code">复制</string>
     <string name="github_code_copied">代码已复制到剪贴板</string>
     <string name="setup_github_optional_description">现在连接 GitHub 以将私有仓库与本地 Git 一起使用。您可以跳过此步骤，稍后在设置中连接。</string>

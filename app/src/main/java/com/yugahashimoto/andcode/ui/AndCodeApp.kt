@@ -306,6 +306,7 @@ fun AndCodeApp(
                         customProviderFetchFailedMessage = context.getString(R.string.provider_custom_fetch_failed),
                         providerApiKeyTimeoutMessage = context.getString(R.string.provider_api_key_save_timeout),
                         providerApiKeyRuntimeUnavailableMessage = context.getString(R.string.provider_api_key_runtime_unavailable),
+                        awaitForeground = { app.appForeground.foreground.first { visible -> visible } },
                     )
                 },
         )

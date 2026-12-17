@@ -138,6 +138,8 @@ class SettingsViewModel(
     private val providerApiKeyRuntimeUnavailableMessage: String =
         "No runtime is connected, so the key cannot be saved. Connect a runtime and try again.",
     private val providerApiKeyTimeoutMillis: Long = DEFAULT_PROVIDER_API_KEY_TIMEOUT_MILLIS,
+    /** Suspends until the app is on screen; the GitHub device flow waits on it before each check. */
+    awaitForeground: suspend () -> Unit = {},
 ) : ViewModel() {
     private val settingsTick = MutableStateFlow(0)
     private val oauthState = MutableStateFlow(OAuthState())
@@ -165,6 +167,7 @@ class SettingsViewModel(
         githubAuthOverride ?: GitHubAuthRepository(
             settings = settings,
             clientId = com.yugahashimoto.andcode.BuildConfig.GITHUB_CLIENT_ID,
+            awaitForeground = awaitForeground,
         )
 
     /** The sign-in in progress, device flow or token; one at a time. */

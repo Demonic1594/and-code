@@ -594,7 +594,7 @@
     <string name="github_verification_code">أدخل الرمز: %1$s</string>
     <string name="github_waiting_for_authorization">في انتظار التفويض…</string>
     <string name="github_open_verification">فتح GitHub</string>
-    <string name="github_device_flow_instructions">افتح GitHub وأدخل هذا الرمز لمرة واحدة للاتصال:</string>
+    <string name="github_device_flow_instructions">افتح GitHub وأدخل هذا الرمز الذي يُستخدم لمرة واحدة، ثم عد إلى AndCode لإكمال عملية الاتصال:</string>
     <string name="github_copy_code">نسخ</string>
     <string name="github_code_copied">تم نسخ الرمز إلى الحافظة</string>
     <string name="setup_github_optional_description">اتصل بـ GitHub الآن لاستخدام المستودعات الخاصة مع Git المحلي. يمكنك تخطي هذا والاتصال لاحقًا في الإعدادات.</string>
