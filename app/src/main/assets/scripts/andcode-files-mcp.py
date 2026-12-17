@@ -241,7 +241,7 @@ def _resolve(path):
 # Where the folders this call has already resolved lead, keyed by an absolute path's components. Under PRoot
 # every component of a path costs a system call, and one call resolves thousands of files: then the first
 # file of a folder pays for the way there and the others ask about their own name alone.
-_RESOLVED = {}
+_RESOLVED: dict = {}
 MAX_RESOLVED = 8192
 
 
