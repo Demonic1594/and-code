@@ -201,6 +201,63 @@ class LocalRuntimeReleaseClientTest {
         }
 
     @Test
+    fun `skips a package release, a draft and a prerelease to find the CLI release`() =
+        runTest {
+            val cliAsset = asset("opencode-linux-arm64-musl.tar.gz", "f".repeat(64))
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    listOf(
+                        // What anomalyco/opencode marked "latest" on 11 Dec: a release of one of its packages.
+                        release(tag = "process-daemon-v0.6.1", assets = listOf(asset("opencode-pty-linux-arm64.tar.gz", "a".repeat(64)))),
+                        release(tag = "v1.21.0", assets = listOf(cliAsset), draft = true),
+                        release(tag = "v1.20.0", assets = listOf(cliAsset), prerelease = true),
+                        release(tag = "v1.19.7", notes = "cli notes", assets = listOf(cliAsset)),
+                        release(tag = "v1.19.6", assets = listOf(cliAsset)),
+                    ).joinToString(",", "[", "]"),
+                ),
+            )
+
+            val result = client().check("1.19.6", "arm64-v8a") as LocalRuntimeUpdateCheck.Available
+
+            assertEquals("1.19.7", result.release.version)
+            assertEquals("cli notes", result.release.releaseNotes)
+            assertEquals("/repos/anomalyco/opencode/releases?per_page=30", server.takeRequest().path)
+        }
+
+    @Test
+    fun `takes the highest CLI version even when an older line was released later`() =
+        runTest {
+            val cliAsset = asset("opencode-linux-arm64-musl.tar.gz", "f".repeat(64))
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    listOf(
+                        release(tag = "v1.19.8", assets = listOf(cliAsset)),
+                        release(tag = "v2.0.0", notes = "two", assets = listOf(cliAsset)),
+                    ).joinToString(",", "[", "]"),
+                ),
+            )
+
+            val result = client().check("1.19.6", "arm64-v8a") as LocalRuntimeUpdateCheck.Available
+
+            assertEquals("2.0.0", result.release.version)
+            assertEquals("two", result.release.releaseNotes)
+        }
+
+    @Test
+    fun `fails clearly when no listed release is the CLI's`() =
+        runTest {
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    "[${release(tag = "process-daemon-v0.6.1", assets = emptyList())}]",
+                ),
+            )
+
+            val error = runCatching { client().check("1.19.6", "arm64-v8a") }.exceptionOrNull()
+
+            assertTrue(error?.message.orEmpty(), error?.message.orEmpty().contains("No OpenCode release found"))
+        }
+
+    @Test
     fun `rejects unsupported ABI before network request`() =
         runTest {
             val error = runCatching { client().check("1.18.3", "armeabi-v7a") }.exceptionOrNull()
@@ -245,20 +302,31 @@ class LocalRuntimeReleaseClientTest {
         token: String? = null,
     ) = LocalRuntimeReleaseClient(
         httpClient = OkHttpClient(),
-        endpoint = server.url("/repos/anomalyco/opencode/releases/latest"),
+        endpoint = server.url("/repos/anomalyco/opencode/releases?per_page=30"),
         maxReleaseNotesCharacters = maxReleaseNotesCharacters,
         tokenProvider = { token },
     )
 
+    /** The release list GitHub answers with, holding just this one release. */
     private fun releaseJson(
         tag: String,
         notes: String = "notes",
         assets: List<String>,
+    ): String = "[${release(tag, notes, assets)}]"
+
+    private fun release(
+        tag: String,
+        notes: String = "notes",
+        assets: List<String>,
+        draft: Boolean = false,
+        prerelease: Boolean = false,
     ): String =
         """
         {
           "tag_name": "$tag",
           "body": ${jsonString(notes)},
+          "draft": $draft,
+          "prerelease": $prerelease,
           "assets": [${assets.joinToString(",")}]
         }
         """.trimIndent()

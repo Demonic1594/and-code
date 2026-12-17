@@ -77,10 +77,22 @@ class LocalRuntimeReleaseClient(
             // often has used up, so send the user's GitHub token when they saved one.
             val token = tokenProvider()?.trim()?.takeIf { it.isNotEmpty() && sendsTokenTo(endpoint) }
             // A revoked or expired token must not break a check that works anonymously.
-            val releaseDto =
-                fetchRelease(token)
-                    ?: fetchRelease(null)
+            val releases =
+                fetchReleases(token)
+                    ?: fetchReleases(null)
                     ?: error("OpenCode release check failed with HTTP 401")
+            // The repository also publishes releases of its own packages (process-daemon-v0.6.1 and
+            // the like), and GitHub can mark one of those "latest", so the CLI's release is picked
+            // from the list by its plain version tag instead of trusting /releases/latest. The highest
+            // version wins, not the newest entry: a fix to an older line can be published later.
+            val releaseDto =
+                requireNotNull(
+                    releases.filter(::isCliRelease).maxWithOrNull { left, right ->
+                        compareRuntimeVersions(left.tagName, right.tagName)
+                    },
+                ) {
+                    "No OpenCode release found among the latest ${releases.size} releases"
+                }
             val latestVersion = normalizeRuntimeVersion(releaseDto.tagName)
             val assetDto =
                 requireNotNull(releaseDto.assets.firstOrNull { it.name == assetName }) {
@@ -113,8 +125,11 @@ class LocalRuntimeReleaseClient(
             }
         }
 
+    private fun isCliRelease(release: GitHubReleaseDto): Boolean =
+        !release.draft && !release.prerelease && CLI_RELEASE_TAG.matches(release.tagName)
+
     /** Returns null when the server rejected [token] as unauthorized. */
-    private fun fetchRelease(token: String?): GitHubReleaseDto? {
+    private fun fetchReleases(token: String?): List<GitHubReleaseDto>? {
         val request =
             Request.Builder()
                 .url(endpoint)
@@ -132,7 +147,7 @@ class LocalRuntimeReleaseClient(
                 requireNotNull(response.body) {
                     "OpenCode release response had no body"
                 }
-            json.decodeFromString<GitHubReleaseDto>(body.string())
+            json.decodeFromString<List<GitHubReleaseDto>>(body.string())
         }
     }
 
@@ -143,6 +158,8 @@ class LocalRuntimeReleaseClient(
         @SerialName("tag_name") val tagName: String,
         @SerialName("body") val body: String?,
         @SerialName("assets") val assets: List<GitHubReleaseAssetDto> = emptyList(),
+        @SerialName("draft") val draft: Boolean = false,
+        @SerialName("prerelease") val prerelease: Boolean = false,
     )
 
     @Serializable
@@ -155,13 +172,16 @@ class LocalRuntimeReleaseClient(
 
     companion object {
         const val OFFICIAL_RELEASE_ENDPOINT =
-            "https://api.github.com/repos/anomalyco/opencode/releases/latest"
+            "https://api.github.com/repos/anomalyco/opencode/releases?per_page=30"
         private const val GITHUB_ACCEPT = "application/vnd.github+json"
         private const val USER_AGENT = "AndCode"
         private const val GITHUB_API_HOST = "api.github.com"
         private const val HTTP_UNAUTHORIZED = 401
         private const val SHA256_PREFIX = "sha256:"
         private val SHA256_DIGEST = Regex("^sha256:[a-f0-9]{64}$")
+
+        /** The CLI's own tags, like v1.19.6; a package release carries its name (process-daemon-v0.6.1). */
+        private val CLI_RELEASE_TAG = Regex("^v?[0-9]+\\.[0-9]+\\.[0-9]+$")
         private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "::1")
         private val ASSET_NAME_BY_ABI =
             mapOf(
