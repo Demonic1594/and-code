@@ -85,8 +85,12 @@ import kotlinx.coroutines.delay
 
 private const val TOTAL_STEPS = 5
 
-/** Fetches of the provider list during setup, until it holds providers to connect. */
-private const val PROVIDER_LIST_ATTEMPTS = 5
+/**
+ * Fetches of the provider list during setup, until it holds providers to connect: about three
+ * minutes. Five (under a minute) gave up while the first server start on a fresh install was still
+ * under way, and the list stayed on the connected providers until the user left setup.
+ */
+private const val PROVIDER_LIST_ATTEMPTS = 18
 private const val PROVIDER_LIST_FIRST_DELAY_MS = 2_000L
 
 /** Room for a fetch to finish: it starts a short-lived `opencode serve` and runs `opencode models`. */
