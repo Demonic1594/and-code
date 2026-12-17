@@ -108,7 +108,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from stat import S_ISDIR, S_ISREG
+from stat import S_ISDIR, S_ISLNK, S_ISREG
 
 SERVER_NAME = "and-code-files"
 SERVER_VERSION = "1.6.0"
@@ -2123,22 +2123,25 @@ def _human_size(size):
 
 
 def _entry_stat(path):
-    """[path]'s stat and, for a symlink, where it points. A broken link is listed by its own stat, not dropped."""
-    link = None
-    if os.path.islink(path):
-        try:
-            link = os.readlink(path)
-        except OSError:
-            link = "?"
+    """
+    [path]'s stat and, for a symlink, where it points. A broken link is listed by its own stat, not dropped.
+    One lstat tells a link; only a link is asked about again, for what it points to. A plain entry used to
+    cost two system calls, and under PRoot a files_find over vscode made the second call 21,000 times.
+    """
     try:
-        return path.stat(), link
+        info = os.lstat(path)
     except OSError:
-        if link is None:
-            return None, None
-        try:
-            return path.lstat(), link + " (broken)"
-        except OSError:
-            return None, None
+        return None, None
+    if not S_ISLNK(info.st_mode):
+        return info, None
+    try:
+        link = os.readlink(path)
+    except OSError:
+        link = "?"
+    try:
+        return os.stat(path), link
+    except OSError:
+        return info, link + " (broken)"
 
 
 def _show_entry(path):
