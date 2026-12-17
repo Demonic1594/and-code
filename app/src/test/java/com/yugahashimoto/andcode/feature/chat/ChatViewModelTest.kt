@@ -3332,6 +3332,26 @@ class ChatViewModelTest {
             assertEquals("Service temporarily overloaded", viewModel.uiState.value.error)
         }
 
+    /** A backend call that times out throws a CancellationException too; the turn is still live, so the send fails. */
+    @Test
+    fun `a send that times out in the backend fails instead of hanging`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            backend.sendFailure =
+                kotlinx.coroutines.runBlocking {
+                    runCatching { kotlinx.coroutines.withTimeout(1) { kotlinx.coroutines.delay(1_000) } }.exceptionOrNull()!!
+                }
+
+            viewModel.sendMessage("Hello")
+            runCurrent()
+
+            // Checked before the reconnect loop a timeout starts can clear the card.
+            assertFalse(viewModel.uiState.value.isRunning)
+            assertEquals("Timed out waiting for 1 ms", viewModel.uiState.value.error)
+        }
+
     /**
      * The bubble of a turn interrupted mid-stream must survive the transcript reloads that start
      * with the replacement prompt. The interrupted turn is finalized asynchronously and some

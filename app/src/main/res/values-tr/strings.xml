@@ -2082,7 +2082,7 @@
     <string name="artifact_source">Kaynak</string>
     <string name="artifact_unavailable">Bu dosya görüntülenemedi.</string>
     <string name="artifact_share">Dosyayı paylaş</string>
-    <string name="code_discard_confirm">Vazgeç</string>
+    <string name="code_discard_confirm">Sil</string>
     <string name="file_edit_error_line_too_long">Bu dosyanın bir satırı, düzenlenemeyecek kadar uzun (sınır: %1$d bayt).</string>
     <string name="code_line_truncated">Satır kesildi (%1$d karakter; görüntülenemeyecek kadar uzun) …</string>
     <string name="code_line_truncated_at_match">Satır kesildi (%1$d karakter, görüntülenemeyecek kadar uzun); eşleşmenin çevresindeki kısım gösteriliyor …</string>

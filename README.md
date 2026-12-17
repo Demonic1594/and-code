@@ -24,7 +24,7 @@ touch-first app. No computer and no terminal needed.
 [Documentation](#documentation) ·
 [Report a problem](https://github.com/Demonic1594/and-code/issues)
 
-[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md)
+[English](README.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Français](README.fr.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [العربية](README.ar.md) | [বাংলা](README.bn.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md)
 
 <sub>The translations other than Japanese come from upstream and do not cover this fork's additions.</sub>
 

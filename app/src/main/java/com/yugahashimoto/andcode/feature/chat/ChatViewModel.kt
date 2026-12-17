@@ -40,6 +40,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +55,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -1861,8 +1863,10 @@ class ChatViewModel(
                 sentTurn.followTurn(currentBackend, targetSessionId, messageIdsBeforeSend, runGenerationAtSend, pendingPreviewsByFilename)
             }.onFailure { error ->
                 undelivered.forget(userMessage.id)
-                // Cancelled because continueFrom replaced this chat: nothing here is the user's to see.
-                if (error is CancellationException) throw error
+                // Cancelled because continueFrom replaced this chat: nothing here is the user's to see. A timeout
+                // inside the backend call is a CancellationException too, but this turn is still live: that one fails
+                // the send like any other error.
+                if (error is CancellationException && !currentCoroutineContext().isActive) throw error
                 if (!handoffContextSent && _uiState.value.chatGeneration == draftGeneration) {
                     restorePendingHandoffContext(handoffContextSnapshot)
                 }
@@ -2080,7 +2084,7 @@ class ChatViewModel(
                             arguments = arguments,
                         )
                     }.onFailure { error ->
-                        if (error is CancellationException) throw error
+                        if (error is CancellationException && !currentCoroutineContext().isActive) throw error
                         reportError(error)
                     }
                 }
@@ -2091,7 +2095,7 @@ class ChatViewModel(
                 sentTurn.followTurn(currentBackend, targetSessionId, messageIdsBeforeSend, runGenerationAtSend)
             }.onFailure { error ->
                 undelivered.forget(userMessage.id)
-                if (error is CancellationException) throw error
+                if (error is CancellationException && !currentCoroutineContext().isActive) throw error
                 sentTurn.failSend(error, capturedSessionId, draftGeneration)
             }
         }
@@ -2278,9 +2282,18 @@ class ChatViewModel(
                 }
                 val restarted = event.name == RuntimeActivityRepository.RUNTIME_RESTARTED_ERROR_NAME
                 if (restarted && activeSession != null && event.sessionId == activeSession) {
-                    // The restart took its questions and approvals with it.
+                    // The restart took its questions and approvals with it; the app's own approvals stay, still answerable.
                     _uiState.value.pendingQuestions.forEach { onQuestionResolved(it.request.id) }
-                    _uiState.update { it.copy(pendingQuestions = emptyList(), permissions = emptyList()) }
+                    _uiState.update {
+                        it.copy(
+                            pendingQuestions = emptyList(),
+                            permissions =
+                                it.permissions.filter {
+                                        request ->
+                                    AppApprovals.isAppRaised(request.id)
+                                },
+                        )
+                    }
                     turnEnd.settleAfterRestart(activeSession)
                     return
                 }
