@@ -44,6 +44,7 @@ class CustomProviderStore(
     private val saveSyncedIds: (Set<String>) -> Unit = {},
     private val loadSyncedModelIds: () -> Map<String, Set<String>> = { emptyMap() },
     private val saveSyncedModelIds: (Map<String, Set<String>>) -> Unit = {},
+    private val loadApiKeys: () -> Map<String, String> = { emptyMap() },
     private val json: Json = defaultJson,
 ) {
     constructor(settings: SecureSettingsRepository, json: Json = defaultJson) : this(
@@ -53,10 +54,13 @@ class CustomProviderStore(
         saveSyncedIds = { settings.syncedCustomProviderIds = it },
         loadSyncedModelIds = { settings.syncedCustomProviderModelIds },
         saveSyncedModelIds = { settings.syncedCustomProviderModelIds = it },
+        loadApiKeys = { settings.providerApiKeys() },
         json = json,
     )
 
     fun definitions(): List<CustomProviderDefinition> = load()
+
+    fun isCustom(providerId: String): Boolean = definitions().any { it.id == providerId.trim() }
 
     fun upsert(definition: CustomProviderDefinition) {
         val normalized = definition.normalized()
@@ -79,7 +83,11 @@ class CustomProviderStore(
      *
      * Through [GuestFiles], so a guest that made the file or a folder above it a link to one of
      * this app's own files gets a refusal (like an invalid file) instead of a merge into that file.
+     *
+     * Synchronized because a runtime start and a key change can both sync at once; each run reads
+     * the stored keys inside the lock, so the last write always carries the newest key.
      */
+    @Synchronized
     fun syncToRuntime(rootfs: File): File {
         val configFile = File(rootfs, OPENCODE_CONFIG_PATH)
         val existingRoot = readExistingPayload(rootfs)
@@ -89,9 +97,12 @@ class CustomProviderStore(
         val currentIds = current.map { it.id }.toSet()
         val previousSyncedModels = loadSyncedModelIds()
         val nextSyncedModels = mutableMapOf<String, Set<String>>()
+        val apiKeys = loadApiKeys()
         (loadSyncedIds() - currentIds).forEach(providers::remove)
         current.forEach { definition ->
-            val configured = definition.toProviderConfig()
+            // OpenCode 2.x has no integration for a provider defined in opencode.json, so its key
+            // cannot go through the integration API; the provider's own options carry it instead.
+            val configured = definition.toProviderConfig(apiKeys[definition.id]?.trim())
             val configuredModels = (configured["models"] as? JsonObject).orEmpty()
             val existingModels = (providers[definition.id] as? JsonObject)?.get("models") as? JsonObject
             val currentModelIds = definition.models.toSet()
@@ -180,11 +191,17 @@ class CustomProviderStore(
 }
 
 /** The OpenCode `provider.<id>` config shape for this definition, using its OpenAI-compatible AI SDK adapter. */
-internal fun CustomProviderDefinition.toProviderConfig(): JsonObject =
+internal fun CustomProviderDefinition.toProviderConfig(apiKey: String? = null): JsonObject =
     buildJsonObject {
         put("npm", "@ai-sdk/openai-compatible")
         put("name", name)
-        put("options", buildJsonObject { put("baseURL", baseUrl) })
+        put(
+            "options",
+            buildJsonObject {
+                put("baseURL", baseUrl)
+                if (!apiKey.isNullOrBlank()) put("apiKey", apiKey)
+            },
+        )
         put(
             "models",
             buildJsonObject {
