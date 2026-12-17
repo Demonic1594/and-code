@@ -18,11 +18,15 @@ class FilesFindLazyStatScriptTest : FilesMcpScriptHarness() {
         val asked =
             python(
                 "import json, pathlib",
+                "root = pathlib.Path(r'''${project.canonicalPath}''')",
                 "real = pathlib.Path.stat",
                 "count = [0]",
                 "",
                 "def counting(self, *args, **kwargs):",
-                "    count[0] += 1",
+                // Only the questions about a file: whether Path.exists and Path.is_dir ask through Path.stat
+                // depends on the Python version, and they ask about the folder, not about a file.
+                "    if self != root and '.git' not in self.parts:",
+                "        count[0] += 1",
                 "    return real(self, *args, **kwargs)",
                 "",
                 "pathlib.Path.stat = counting",
