@@ -399,14 +399,7 @@ internal fun OpenCodePart.toChatPart(messageId: String): ChatPart? {
                 todos = parsedTodos,
                 filePaths = writtenFiles,
                 subagent = subagent,
-                edits =
-                    if (status == ToolStatus.ERROR) {
-                        emptyList()
-                    } else {
-                        contentEdits(stateMap["metadata"]).ifEmpty {
-                            if (status == ToolStatus.COMPLETED) writtenEdits(toolName, stateMap["input"], rawOutput) else emptyList()
-                        }
-                    },
+                edits = toolEdits(status, toolName, stateMap, rawOutput),
             )
         }
         "patch" -> ChatPart.Patch(partId, extractPatchFiles(stateMap), messageId)
@@ -584,6 +577,19 @@ internal fun toChatMessage(message: OpenCodeMessage): ChatMessage? {
     )
 }
 
+/** The edits a tool made: those it reported, else for a finished write the file it wrote. None for a failed tool. */
+private fun toolEdits(
+    status: ToolStatus,
+    toolName: String,
+    state: Map<String, JsonElement>,
+    output: String?,
+): List<OpenCodeFileChange> =
+    when (status) {
+        ToolStatus.ERROR -> emptyList()
+        ToolStatus.COMPLETED -> contentEdits(state["metadata"]).ifEmpty { writtenEdits(toolName, state["input"], output) }
+        else -> contentEdits(state["metadata"])
+    }
+
 /**
  * The file a write tool made, as a patch built from its input, for a write that reported no diff:
  * OpenCode 2.x sends none for its `write` tool. A file the tool says it created is all new lines.
@@ -595,11 +601,11 @@ private fun writtenEdits(
     input: JsonElement?,
     output: String?,
 ): List<OpenCodeFileChange> {
-    if (toolName.lowercase() !in WRITING_TOOLS) return emptyList()
-    val args = input as? JsonObject ?: return emptyList()
-    val content = (args["content"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return emptyList()
-    val path = toolFilePaths(args).singleOrNull() ?: return emptyList()
-    val patch = UnifiedDiff.of(path, null, content) ?: return emptyList()
+    val args = (input as? JsonObject)?.takeIf { toolName.lowercase() in WRITING_TOOLS }
+    val content = (args?.get("content") as? JsonPrimitive)?.takeIf { it.isString }?.content
+    val path = args?.let { toolFilePaths(it).singleOrNull() }
+    val patch = if (content != null && path != null) UnifiedDiff.of(path, null, content) else null
+    if (patch == null) return emptyList()
     // OpenCode says "Created file successfully", Claude Code "File created successfully".
     val said = output?.trimStart().orEmpty()
     val created = said.startsWith("Created file") || said.startsWith("File created")
