@@ -267,6 +267,25 @@ class DepsMcpScriptTest {
     }
 
     @Test
+    fun `a range yarn answers from the workspace takes no other package's version of that name`() {
+        write("packages/shared/package.json", """{"name": "@demo/shared", "version": "3.5.13"}""")
+        write("packages/r/package.json", """{"name": "@demo/r", "dependencies": {"@demo/shared": "^3.5.0"}}""")
+        write(
+            "yarn.lock",
+            "\"@demo/shared@npm:^2.0.0\":",
+            "  version: 2.1.0",
+            "",
+            "\"@demo/shared@npm:^3.5.0, @demo/shared@workspace:packages/shared\":",
+            "  version: 0.0.0-use.local",
+        )
+        route("/registry.npmjs.org/-/package/@demo%2Fshared/dist-tags", """{"latest": "3.5.20"}""")
+
+        val reply = lookup("""{"name": "@demo/shared", "include": ["versions"]}""")
+        assertTrue(reply, reply.contains("In use: 3.5.0 from packages/r/package.json"))
+        assertFalse(reply, reply.contains("2.1.0"))
+    }
+
+    @Test
     fun `a given version wins over the project's`() {
         val text = lookup("""{"name": "lodash", "version": "4.17.21"}""")
         assertTrue(text, text.contains("In use: 4.17.21\n"))

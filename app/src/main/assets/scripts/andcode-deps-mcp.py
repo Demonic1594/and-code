@@ -542,30 +542,33 @@ class Dependencies:
         for path in _walk(r, {"yarn.lock"}):
             # yarn.lock has no root of its own: an entry is the project's when its key is a name@spec that a
             # package.json beside the lockfile or in a folder below it declares (a workspace package's).
+            # Every spec each name is declared with, whatever the folders' order: one package may take a name from
+            # the workspace and another from the registry.
             declared = None
             for manifest in sorted(_walk(path.parent, {"package.json"}), key=lambda p, beside=path.parent: (p.parent != beside, str(p))):
                 for name, spec in (_declared(_load_json(manifest)) or {}).items():
                     declared = declared or {}
-                    declared.setdefault(name, spec)
+                    declared.setdefault(name, set()).add(spec)
             # Yarn writes a plain range as npm:range; either spelling is the spec the manifest declares.
-            wanted = declared and set(declared.items()) | {(n, f"npm:{s}") for n, s in declared.items()}
+            wanted = declared and {pair for n, specs in declared.items() for s in specs for pair in ((n, s), (n, f"npm:{s}"))}
             # A block that resolves to a workspace (version 0.0.0-use.local, under a workspace: descriptor or, with
             # transparent workspaces, a plain range) is the project's own package, as pnpm's links are: the
-            # package.json that declares it says what it is, so the lockfile's entry is left out.
-            blocks = [
-                (descriptors, version)
-                for descriptors, version in _yarn_blocks(_read(path))
-                if version != "0.0.0-use.local" and not any(spec.startswith("workspace:") for _, spec in descriptors)
-            ]
+            # package.json that declares it says what it is, so the lockfile's entry is left out, and so is any
+            # stand-in for a declaration it answered.
+            blocks, own = [], set()
+            for descriptors, version in _yarn_blocks(_read(path)):
+                if version == "0.0.0-use.local" or any(spec.startswith("workspace:") for _, spec in descriptors):
+                    own.update(name for name, spec in descriptors if wanted and (name, spec) in wanted)
+                else:
+                    blocks.append((descriptors, version))
             chosen, by_name = {}, {}
             # A catalog or a resolutions field rewrites the spec on its way into the lockfile: a declared name that
-            # gets no exact match takes the first entry under that name.
+            # gets no exact match takes the first entry under that name, unless the workspace answered it.
             for descriptors, version in blocks:
                 for name, spec in descriptors:
                     if declared is None or (name, spec) in wanted:
                         chosen.setdefault(name, (version, spec))
-                    # Not for a workspace: declaration: another package's npm: range of that name is no stand-in.
-                    elif name in declared and not declared[name].startswith("workspace:"):
+                    elif name in declared and name not in own and not all(s.startswith("workspace:") for s in declared[name]):
                         by_name.setdefault(name, (version, spec))
             for name, entry in by_name.items():
                 chosen.setdefault(name, entry)
