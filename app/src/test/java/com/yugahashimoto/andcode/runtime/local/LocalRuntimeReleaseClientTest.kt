@@ -225,6 +225,25 @@ class LocalRuntimeReleaseClientTest {
         }
 
     @Test
+    fun `takes the highest CLI version even when an older line was released later`() =
+        runTest {
+            val cliAsset = asset("opencode-linux-arm64-musl.tar.gz", "f".repeat(64))
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    listOf(
+                        release(tag = "v1.19.8", assets = listOf(cliAsset)),
+                        release(tag = "v2.0.0", notes = "two", assets = listOf(cliAsset)),
+                    ).joinToString(",", "[", "]"),
+                ),
+            )
+
+            val result = client().check("1.19.6", "arm64-v8a") as LocalRuntimeUpdateCheck.Available
+
+            assertEquals("2.0.0", result.release.version)
+            assertEquals("two", result.release.releaseNotes)
+        }
+
+    @Test
     fun `fails clearly when no listed release is the CLI's`() =
         runTest {
             server.enqueue(

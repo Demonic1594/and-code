@@ -83,9 +83,14 @@ class LocalRuntimeReleaseClient(
                     ?: error("OpenCode release check failed with HTTP 401")
             // The repository also publishes releases of its own packages (process-daemon-v0.6.1 and
             // the like), and GitHub can mark one of those "latest", so the CLI's release is picked
-            // from the list by its plain version tag instead of trusting /releases/latest.
+            // from the list by its plain version tag instead of trusting /releases/latest. The highest
+            // version wins, not the newest entry: a fix to an older line can be published later.
             val releaseDto =
-                requireNotNull(releases.firstOrNull(::isCliRelease)) {
+                requireNotNull(
+                    releases.filter(::isCliRelease).maxWithOrNull { left, right ->
+                        compareRuntimeVersions(left.tagName, right.tagName)
+                    },
+                ) {
                     "No OpenCode release found among the latest ${releases.size} releases"
                 }
             val latestVersion = normalizeRuntimeVersion(releaseDto.tagName)
