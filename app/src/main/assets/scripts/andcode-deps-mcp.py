@@ -540,12 +540,12 @@ class Dependencies:
             # yarn.lock has no root of its own: an entry is the project's when its key is a name@spec that a
             # package.json beside the lockfile or in a folder below it declares (a workspace package's).
             declared = None
-            for manifest in sorted(_walk(path.parent, {"package.json"}), key=lambda p: (p.parent != path.parent, str(p))):
+            for manifest in sorted(_walk(path.parent, {"package.json"}), key=lambda p, beside=path.parent: (p.parent != beside, str(p))):
                 for name, spec in (_declared(_load_json(manifest)) or {}).items():
                     declared = declared or {}
                     declared.setdefault(name, spec)
             # Yarn writes a plain range as npm:range; either spelling is the spec the manifest declares.
-            wanted = declared and {(n, s) for n, s in declared.items()} | {(n, f"npm:{s}") for n, s in declared.items()}
+            wanted = declared and set(declared.items()) | {(n, f"npm:{s}") for n, s in declared.items()}
             blocks = _yarn_blocks(_read(path))
             chosen, by_name = {}, {}
             # A catalog or a resolutions field rewrites the spec on its way into the lockfile: a declared name that

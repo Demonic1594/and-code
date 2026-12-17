@@ -1328,9 +1328,8 @@ def classify(model, path, number, text, name, column):
     dotted = _QUALIFIED.search(pre)
     if dotted and dotted.group(1).count(".") > 1:
         qualified = dotted.group(1)
-    site = {"path": path, "line": number, "text": text, "kind": kind, "receiver": receiver, "qualified": qualified}
-    site["own"] = own  # the receiver is reached through this or self
-    return site
+    # own: the receiver is reached through this or self
+    return {"path": path, "line": number, "text": text, "kind": kind, "receiver": receiver, "qualified": qualified, "own": own}
 
 
 # ----------------------------------------------------------------------------- graph walk
@@ -1777,7 +1776,7 @@ def reference_labels(simple, qualifier, base, matches):
     A definition and every other line keep no label.
     """
     try:
-        real_path = S._canonical  # the server's own way, which asks about a folder once per call
+        real_path = getattr(S, "_canonical")  # the server's own way, which asks about a folder once per call
     except (AttributeError, KeyError):
         real_path = Path.resolve
     real = {}

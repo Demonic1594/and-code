@@ -1098,7 +1098,7 @@ class Client:
 
 _CLIENTS = OrderedDict()  # (family, root) -> Client
 _FAILED = {}  # (family, root) -> (time, reason): not retried for a minute
-_DEAD = {}  # (family, root) -> (time, exits in a row): not started again for a while after each
+_DEAD: dict = {}  # (family, root) -> (time, exits in a row): not started again for a while after each
 _LOCK = threading.RLock()
 # Guards each Client.users count alone: a call that has its answer gives its server back without
 # waiting while _LOCK is held to start or stop a server.
