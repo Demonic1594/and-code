@@ -443,6 +443,109 @@ class DepsMcpScriptTest {
     }
 
     @Test
+    fun `pnpm lockfiles before v6 name a package name slash version, and one project's dependencies sit at the top`() {
+        // pnpm 5, 6 and 7 write /name/version, with _peer@version after the version of a package resolved with
+        // peers, and a project that is not a workspace has no importers. An alias is its package's key. None of
+        // it was read: such a lockfile gave no package at all, or in a monorepo a few dozen under wrong names.
+        write(
+            "pnpm-lock.yaml",
+            "lockfileVersion: 5.4",
+            "",
+            "specifiers:",
+            "  lodash: ^4.17.21",
+            "  bundle-require: ^4.0.0",
+            "  vite: ^2.8.6",
+            "  slash3: npm:slash@^3.0.0",
+            "",
+            "dependencies:",
+            "  lodash: 4.17.21",
+            "  bundle-require: 4.0.0_esbuild@0.17.6",
+            "",
+            "devDependencies:",
+            "  vite: 2.8.6",
+            "  slash3: /slash/3.0.0",
+            "",
+            "packages:",
+            "",
+            "  /lodash/4.17.21:",
+            "    resolution: {integrity: sha512-aaa}",
+            "    dev: false",
+            "",
+            "  /@babel/helper-compilation-targets/7.20.7_@babel+core@7.20.12:",
+            "    resolution: {integrity: sha512-ccc}",
+            "",
+            "  /@types/babel__generator/7.6.8:",
+            "    resolution: {integrity: sha512-ddd}",
+            "",
+            "  /bundle-require/4.0.0_esbuild@0.17.6:",
+            "    resolution: {integrity: sha512-eee}",
+            "",
+            "  /esbuild/0.17.6:",
+            "    resolution: {integrity: sha512-fff}",
+            "",
+            "  /vite/2.8.6_@types+node@17.0.21:",
+            "    resolution: {integrity: sha512-ggg}",
+            "",
+            "  /slash/3.0.0:",
+            "    resolution: {integrity: sha512-hhh}",
+        )
+        val lockfile = File(project, "pnpm-lock.yaml").canonicalPath
+        val read =
+            python(
+                "importers, packages = m._pnpm_lock(open(r'$lockfile').read())",
+                "entries = [m._pnpm_entry(name, *pair) for name, pair in importers['.'].items()]",
+                "print(json.dumps(importers))",
+                "print(json.dumps(packages))",
+                "print(json.dumps(entries))",
+            ).lines()
+
+        assertEquals(
+            """{".": {"lodash": ["^4.17.21", "4.17.21"], "bundle-require": ["^4.0.0", "4.0.0_esbuild@0.17.6"], """ +
+                """"vite": ["^2.8.6", "2.8.6"], "slash3": ["npm:slash@^3.0.0", "/slash/3.0.0"]}}""",
+            read[0],
+        )
+        assertEquals(
+            """[["lodash", "4.17.21"], ["@babel/helper-compilation-targets", "7.20.7"], ["@types/babel__generator", "7.6.8"], """ +
+                """["bundle-require", "4.0.0"], ["esbuild", "0.17.6"], ["vite", "2.8.6"], ["slash", "3.0.0"]]""",
+            read[1],
+        )
+        // What the project depends on itself, without the peers, and an alias under its real name.
+        assertEquals("""[["4.17.21", null], ["4.0.0", null], ["2.8.6", null], ["3.0.0", ["slash", "npm:slash@^3.0.0"]]]""", read[2])
+    }
+
+    @Test
+    fun `what pnpm 5 to 7 append after an underscore is left off a version, as peers in parentheses are`() {
+        // pnpm 5 to 7 write 1.0.0_peer@1.0.0 where pnpm 8 and 9 write 1.0.0(peer@1.0.0), and put the hash of a
+        // patch after an underscore too, as rollup-plugin-dts has in tsup at v6.7.0 (shortened here). The version
+        // used to end at the last @ of the value, a peer's: 0.28.4_terser@5.16.0 read as 5.16.0, a hash stayed on.
+        assertEquals(
+            """[["0.28.4", null], ["2.8.6", null], ["1.0.0", null], ["1.0.0-beta.1", null], ["5.3.0", null], [null, null]]""",
+            python(
+                "print(json.dumps([m._pnpm_entry('vitest', '^0.28.4', '0.28.4_terser@5.16.0'), " +
+                    "m._pnpm_entry('vite', '^2.8.6', '2.8.6(@types/node@17.0.21)'), " +
+                    "m._pnpm_entry('a', None, '1.0.0_b@1.0.0_@types+node@17.0.21'), " +
+                    "m._pnpm_entry('a', None, '1.0.0-beta.1_b@1.0.0'), m._pnpm_entry('dts', '5.3.0', '5.3.0_w45x5te3rgj5s4rm'), " +
+                    "m._pnpm_entry('a', None, 'link:../packages/my_pkg')]))",
+            ),
+        )
+    }
+
+    @Test
+    fun `an alias is read from the package key pnpm wrote for it, as pnpm 8's key already was`() {
+        // pnpm 5 to 7 write /lodash/4.17.21 where pnpm 8 writes /lodash@4.17.21. The first was taken for a link.
+        assertEquals(
+            """[["3.0.0", ["slash", "npm:slash@^3.0.0"]], ["0.0.0", ["@pnpm/extensions", "npm:@pnpm/extensions@0.0.0"]], """ +
+                """["0.1.2", ["safe-execa", "npm:safe-execa@0.1.2"]], ["0.28.1", ["@pnpm/ramda", "npm:@pnpm/ramda@0.28.1"]]]""",
+            python(
+                "print(json.dumps([m._pnpm_entry('slash3', 'npm:slash@^3.0.0', '/slash/3.0.0'), " +
+                    "m._pnpm_entry('ext', 'npm:@pnpm/extensions@0.0.0', '/@pnpm/extensions/0.0.0_@yarnpkg+core@3.2.0-rc.9'), " +
+                    "m._pnpm_entry('execa', 'npm:safe-execa@0.1.2', '/safe-execa@0.1.2'), " +
+                    "m._pnpm_entry('ramda', 'npm:@pnpm/ramda@0.28.1', '/@pnpm/ramda@0.28.1')]))",
+            ),
+        )
+    }
+
+    @Test
     fun `reStructuredText and setext headings become sections`() {
         val rst = "Title\\n=====\\n\\nIntro.\\n\\nUsage\\n-----\\n\\nCall it."
         assertEquals(
