@@ -78,6 +78,40 @@ class FilesToolsReportScriptTest : FilesMcpScriptHarness() {
     }
 
     @Test
+    fun `find_symbol leaves out what list_files leaves out, an ignored source and a hidden one outside git`() {
+        write("src/real.js", "function Foo() {}")
+        write(".eslintrc.js", "function Foo() {}")
+        write("vendor/a.min.js", "function Foo() {}")
+        val outside = tool("files_find_symbol", """{"name": "Foo"}""")
+        assertTrue(outside, outside.startsWith("2 definition(s) of 'Foo'"))
+        assertFalse(outside, outside.contains(".eslintrc.js"))
+
+        write(".gitignore", "*.min.js")
+        git("init", "-q")
+        git("add", "-A")
+        listOf(false, true).forEach { bare ->
+            val inside = tool("files_find_symbol", """{"name": "Foo"}""", bare)
+            // In git, list_files lists the tracked hidden file and not the ignored one.
+            assertTrue(inside, inside.startsWith("2 definition(s) of 'Foo'"))
+            assertTrue(inside, inside.contains(".eslintrc.js"))
+            assertFalse(inside, inside.contains("a.min.js"))
+        }
+    }
+
+    @Test
+    fun `a module docstring or a string at the margin holds no Python value`() {
+        write("tools/conf.py", "\"\"\"Doc.", "timeout = 30", "\"\"\"", "CONFIG = \"\"\"", "key = value", "\"\"\"", "a, b = 1, 2")
+        val names =
+            listOf("timeout", "key", "CONFIG", "b").map { name ->
+                tool("files_find_symbol", """{"name": "$name", "path": "tools"}""").lineSequence().first()
+            }
+        assertEquals(
+            listOf("No definition of 'timeout'", "No definition of 'key'", "1 definition(s) of 'CONFIG'", "1 definition(s) of 'b'"),
+            names.map { it.substringBefore(" found").substringBefore(" under") },
+        )
+    }
+
+    @Test
     fun `picking tests asks a language server only when one is running`() {
         write("svc/main.go", "package svc", "", "func Run() {}")
         val asked =

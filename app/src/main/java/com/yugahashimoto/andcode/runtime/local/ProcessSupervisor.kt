@@ -427,7 +427,7 @@ class ProcessSupervisor(
                 // A server killed with connections open leaves them closing for a while: started at once, the
                 // next one failed with "Address in use" twice in a row and used up its restarts.
                 mutableProcesses.value.firstOrNull { it.spec.name == name }?.let { it.port ?: it.spec.port }?.let { port ->
-                    awaitPortFree(port, portFree, clock, ioDispatcher)
+                    awaitPortFree(port, portFree, clock, ioDispatcher) { synchronized(lock) { isCurrent(run) } }
                 }
                 handle = relaunch(run, restarts) ?: return
                 startedAt = clock()
@@ -637,23 +637,28 @@ private const val PORT_FREE_WAIT_MILLIS = 30_000L
 private const val PORT_POLL_MILLIS = 250L
 private const val MIN_UNPRIVILEGED_PORT = 1024
 
-/** Waits, up to [PORT_FREE_WAIT_MILLIS], until [free] says [port] can be listened on again. */
+/**
+ * Waits, up to [PORT_FREE_WAIT_MILLIS], until [free] says [port] can be listened on again, or [wanted] says the
+ * process is no longer to be started (stopped, or replaced by a new run that holds the port itself).
+ */
 internal suspend fun awaitPortFree(
     port: Int,
     free: (Int) -> Boolean,
     clock: () -> Long,
     ioDispatcher: CoroutineDispatcher,
+    wanted: () -> Boolean,
 ) {
     if (port < MIN_UNPRIVILEGED_PORT) return
     val until = clock() + PORT_FREE_WAIT_MILLIS
-    while (!runInterruptible(ioDispatcher) { free(port) } && clock() < until) {
+    while (wanted() && !runInterruptible(ioDispatcher) { free(port) } && clock() < until) {
         delay(PORT_POLL_MILLIS)
     }
 }
 
 /**
  * Whether a server could listen on [port] now. Without SO_REUSEADDR, as a server that does not ask for it
- * binds: one that does would get the port sooner, and waiting for the stricter answer costs it little.
+ * binds: one that does could take the port sooner, so it may wait for the closing connections it would not
+ * have needed to (at most [PORT_FREE_WAIT_MILLIS]) instead of failing to start.
  */
 internal fun canBind(port: Int): Boolean =
     runCatching {

@@ -592,7 +592,7 @@ class Dependencies:
             for name, spec in (_declared(data) or {}).items():
                 if spec.startswith("workspace:"):
                     folder, version = local.get(name, (None, None))
-                    self.workspace.setdefault(normalize(name, "npm"), (spec, self._rel(folder) if folder else None, version))
+                    self.workspace.setdefault(normalize(name, "npm"), (spec, self._rel(folder) if folder else None, version, self._rel(path)))
                     self.add("npm", name, version, bool(version), path)
                     continue
                 alias = _npm_alias(spec, name)
@@ -1425,6 +1425,9 @@ def tool_lookup(args):
                 used = locked[0]
     target = alias[0] if alias else None
     local = deps.workspace.get(normalize(name, "npm")) if ecosystem == "npm" and hit else None
+    # Only where what was found is that declaration, or holds no version (an npm lockfile's link to the folder):
+    # another manifest may take the same name from the registry at a version of its own.
+    local = local if local and (local[3] == hit[3] or not hit[1]) else None
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         # An alias is really another package: the registry and osv.dev are asked about that one, never the alias name.
@@ -1454,10 +1457,10 @@ def tool_lookup(args):
 
         lines = [f"{name} ({ecosystem})"]
         if local:
-            spec, folder, version = local
+            spec, folder, version, declared_in = local
             where = f" in {folder}" if folder else " (its folder wasn't found under the project)"
             at = f", version {version}" if version else ""
-            lines.append(f"In use: this project's own workspace package{where}{at}, declared `{spec}` in {source}")
+            lines.append(f"In use: this project's own workspace package{where}{at}, declared `{spec}` in {declared_in}")
         elif hit and not used:
             lines.append(f"In use: declared in {source} without a version to compare")
         elif used:

@@ -96,6 +96,7 @@ import functools
 import hashlib
 import importlib.util
 import json
+import marshal
 import os
 import re
 import shutil
@@ -557,7 +558,9 @@ def _python_symbols_by_line(text, error=None):
     return found
 
 
-def _python_symbols(text):
+def _python_symbols(text, values=None):
+    """The classes and functions of [text]; with [values], a list, the module's own assignments (name, line) are
+    added to it too, from the same parse, and it is left untouched where the file does not parse."""
     try:
         tree = ast.parse(text)
     except SyntaxError as error:
@@ -565,6 +568,14 @@ def _python_symbols(text):
     except ValueError:
         return _python_symbols_by_line(text)
     found = []
+    if values is not None:
+        values.append(None)  # parsed: what follows comes from the tree, not from the lines' look
+        for statement in tree.body:
+            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target] if isinstance(statement, ast.AnnAssign) else []
+            for target in targets:
+                for node in target.elts if isinstance(target, ast.Tuple) else [target]:
+                    if isinstance(node, ast.Name):
+                        values.append((node.id, node.lineno))
 
     def visit(node, scope):
         for child in ast.iter_child_nodes(node):
@@ -736,24 +747,33 @@ _MODULE_VALUES = {
     "python": re.compile(r"^([A-Za-z_]\w*)[ \t]*(?::[^=\n]+)?=(?!=)", re.M),
 }
 _MODULE_VALUES["typescript"] = _MODULE_VALUES["javascript"]
+# Words the Python pattern could take for a name when the file does not parse (`print = ...` is Python 2 only).
 PYTHON_NOT_VALUES = {"if", "elif", "else", "for", "while", "with", "try", "except", "finally", "return", "assert", "del", "print"}
 # Line breaks str.splitlines() honours besides \n, by which symbol lines are numbered.
 _ODD_BREAKS = re.compile("[\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
 
 
-def _module_values(text, language, symbols):
-    """[symbols] with the top-level values of [text] added, each once, after them."""
+def _module_values(text, language, symbols, parsed=None):
+    """[symbols] with the top-level values of [text] added, each once, after them. For Python, [parsed] is what
+    _python_symbols put in its values list: from the tree when the file parsed, so a line of a docstring or of a
+    string written at the margin (`key = value` in an embedded INI file) is no value."""
     pattern = _MODULE_VALUES.get(language)
     if pattern is None:
         return symbols
     taken = {symbol["line"] for symbol in symbols}
     added = []
+    skipped = PYTHON_NOT_VALUES if language == "python" else ()
+    seen = set()
 
     def add(name, number):
-        if number not in taken and name not in PYTHON_NOT_VALUES:
+        if number not in taken and name not in skipped and (name, number) not in seen:
+            seen.add((name, number))
             added.append({"name": name, "kind": "variable", "line": number, "end": None, "scope": "", "signature": ""})
 
-    if _ODD_BREAKS.search(text):
+    if parsed:
+        for name, number in parsed[1:]:
+            add(name, number)
+    elif _ODD_BREAKS.search(text):
         for number, line in enumerate(text.splitlines(), start=1):
             match = pattern.match(line)
             if match is not None:
@@ -784,8 +804,9 @@ def symbols_for(files):
         text = _read_text(path)
         if text is None:
             continue
-        symbols = _python_symbols(text) if language == "python" else _regex_symbols(text, language)
-        symbols = _module_values(text, language, symbols)
+        parsed = []
+        symbols = _python_symbols(text, parsed) if language == "python" else _regex_symbols(text, language)
+        symbols = _module_values(text, language, symbols, parsed)
         if symbols:
             result[str(_canonical(path))] = symbols
     for key, symbols in (_ctags_symbols(for_ctags) or {}).items():
@@ -937,7 +958,7 @@ def _js_import(text, name):
     if named is not None:
         for item in named.group(1).split(","):
             # `import { type Link }`: the inline modifier is no part of the name.
-            item = re.sub(r"^type\s+(?=[\w$'\"])", "", item.strip())
+            item = re.sub(r"^type\s+(?!as\b)(?=[\w$'\"])", "", item.strip())
             parts = [part.strip() for part in re.split(r"\s+as\s+", item)]
             if parts[-1] == name:
                 return parts[0].strip(_QUOTED_NAME), module.group(1)
@@ -1255,20 +1276,31 @@ def _rg_split_candidates(root, name):
     gated = sorted(ext for ext, language in SOURCE_EXTENSIONS.items() if language in _SYMBOL_GATES)
     others = sorted(ext for ext, language in SOURCE_EXTENSIONS.items() if language not in _SYMBOL_GATES)
     found = {}
+    outside_git = _git_dot(root) is None
 
     def search(key, needles, fixed, extensions):
         if not extensions:
             found[key] = set()
             return
-        globs = [arg for ext in extensions for arg in ("--iglob", f"*{ext}")]
-        cmd = _rg_files_cmd(root, needles, True, ["--files-with-matches", "--null", *globs], fixed=fixed)
+        # A file type, not --glob: a glob is a whitelist that ripgrep applies over .gitignore and its hidden-file
+        # rule, so ignored sources (gen.js, *.min.js) came back that list_files leaves out.
+        kinds = [arg for ext in extensions for spelt in sorted({ext, ext.upper()}) for arg in ("--type-add", f"andcode:*{spelt}")]
+        cmd = _rg_files_cmd(root, needles, True, ["--files-with-matches", "--null", *kinds, "--type", "andcode"], fixed=fixed)
         result = _run(cmd, cwd=str(root)) if cmd is not None else None
         if result is None or result[0] not in (0, 1):
             found[key] = None
             return
         wanted = set(extensions)
-        # Files named on the command line (tracked ones a .gitignore matches) are searched whatever the globs.
-        found[key] = {root / entry for entry in result[1].split("\0") if entry and Path(entry).suffix.lower() in wanted}
+        hits = set()
+        for entry in result[1].split("\0"):
+            # Files named on the command line (tracked ones a .gitignore matches) are searched whatever the type.
+            if not entry or Path(entry).suffix.lower() not in wanted:
+                continue
+            # Outside git a type lets hidden files through as well, which list_files' own walk does not list.
+            if outside_git and any(part.startswith(".") for part in Path(entry).parts):
+                continue
+            hits.add(root / entry)
+        found[key] = hits
 
     workers = [
         threading.Thread(target=search, args=("defining", [_defining_line_pattern(name)], False, gated), daemon=True),
@@ -3371,20 +3403,48 @@ def _load_module(file_name, module_name):
     return module
 
 
-# Compiled helper modules are kept here and not beside the scripts: no __pycache__ in /usr/local/bin (or in
-# the app's assets under test). Python checks each against its source's time and size, so an update of the
-# app compiles them again. Without it every new server compiled some ten thousand lines before its first answer.
+# The helper modules' compiled code is kept here and not beside the scripts: no __pycache__ in /usr/local/bin (or
+# in the app's assets under test). An entry is keyed by the source's path, time and size and by the Python that
+# compiled it, so an update of the app compiles them again. Without it every new server compiled some ten
+# thousand lines before its first answer. Nothing is written when bytecode is off (python3 -B, as under test).
 PYCACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "and-code", "pycache")
 
 
-def _exec_cached(spec, module):
-    """Runs [module] from [spec], its bytecode read from and written to PYCACHE_DIR."""
-    writes_bytecode, prefix = sys.dont_write_bytecode, sys.pycache_prefix
-    sys.dont_write_bytecode, sys.pycache_prefix = False, PYCACHE_DIR
+def _cached_code(path):
+    """The code object of the source at [path], from PYCACHE_DIR when an entry fits, else compiled (and kept)."""
+    info = os.stat(path)
+    key = hashlib.sha256(f"{path}\0{info.st_mtime_ns}\0{info.st_size}".encode("utf-8", "surrogateescape")).hexdigest()
+    entry = os.path.join(PYCACHE_DIR, f"{key[:32]}.{sys.implementation.cache_tag}.bin")
+    magic = importlib.util.MAGIC_NUMBER
     try:
+        with open(entry, "rb") as handle:
+            if handle.read(len(magic)) == magic:
+                return marshal.load(handle)
+    except (OSError, EOFError, ValueError, TypeError):
+        pass
+    with open(path, "rb") as handle:
+        code = compile(handle.read(), path, "exec", dont_inherit=True)
+    if not sys.dont_write_bytecode:
+        try:
+            os.makedirs(PYCACHE_DIR, mode=0o700, exist_ok=True)
+            temp = f"{entry}.{os.getpid()}.{threading.get_ident()}.tmp"
+            with open(temp, "wb") as handle:
+                handle.write(magic)
+                marshal.dump(code, handle)
+            os.replace(temp, entry)
+        except OSError:
+            pass
+    return code
+
+
+def _exec_cached(spec, module):
+    """Runs [module] from [spec] with its code from _cached_code; as the loader would where that cannot be read."""
+    try:
+        code = _cached_code(spec.origin)
+    except OSError:
         spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode, sys.pycache_prefix = writes_bytecode, prefix
+        return
+    exec(code, module.__dict__)  # noqa: S102 - the helper module beside this script, as exec_module runs it
 
 
 
