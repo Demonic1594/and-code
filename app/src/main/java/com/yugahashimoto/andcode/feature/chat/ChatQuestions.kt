@@ -56,6 +56,8 @@ internal class ChatQuestions(
     private val answerRequiredMessage: () -> String,
     /** Shown on a card whose answer or decline the runtime refused; read when it is shown. */
     private val failedMessage: () -> String,
+    /** Notes that the running turn moved on, for the processing row's quiet clock. */
+    private val onProgress: () -> Unit = {},
 ) {
     /**
      * Questions the user hid with [dismissQuestion]. A recovery fetch must not resurrect them:
@@ -138,7 +140,10 @@ internal class ChatQuestions(
                     directory = pendingQuestion.workspaceDirectory(),
                 )
             }.onSuccess { accepted ->
-                if (accepted) onQuestionResolved(questionId)
+                if (accepted) {
+                    if (uiState.value.pendingQuestions.any { it.request.id == questionId }) onProgress()
+                    onQuestionResolved(questionId)
+                }
                 val message = if (accepted) null else failedMessage()
                 uiState.update { state ->
                     if (accepted) {
@@ -320,13 +325,23 @@ internal class ChatQuestions(
         activeSession: String?,
     ) {
         if (event.sessionId != activeSession) return
+        dismissedQuestionIds.remove(event.requestId)
         onQuestionResolved(event.requestId)
         uiState.update { state ->
             state.copy(pendingQuestions = state.pendingQuestions.filterNot { it.request.id == event.requestId })
         }
     }
 
-    /** The composer moved to another chat, whose questions are all offered again. */
+    /**
+     * Whether the user hid a question the agent may still be waiting on. The processing row then
+     * shows no quiet time, since the turn may be blocked on that question rather than silent.
+     */
+    val hasDismissals: Boolean get() = dismissedQuestionIds.isNotEmpty()
+
+    /**
+     * The composer moved to another chat, or a new turn or the end of one made the hidden
+     * questions moot: they are all offered again.
+     */
     fun forgetDismissals() {
         dismissedQuestionIds.clear()
     }

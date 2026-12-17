@@ -35,6 +35,9 @@
     <string name="chat_suggest_tests">Escribe pruebas para el código que cambié</string>
     <string name="chat_suggest_review">Revisa mis cambios sin confirmar</string>
     <string name="processing">Procesando…</string>
+    <string name="chat_processing_quiet_seconds">Sin novedades durante %1$d s</string>
+    <string name="model">Modelo</string>
+    <string name="agent">Agente</string>
     <string name="mcp_boolean_yes">Sí</string>
     <string name="mcp_boolean_no">No</string>
     <string name="permission_required">Se requiere aprobación</string>
@@ -822,6 +825,7 @@
     <string name="model_visibility_row">Modelos visibles</string>
     <string name="model_visibility_title">Modelos visibles</string>
     <string name="model_visibility_caption">Desmarca los modelos para ocultarlos del selector de modelos.</string>
+    <string name="model_visibility_toggle_all">Mostrar u ocultar todos los modelos de %1$s</string>
 
     <!-- Subagent sessions -->
     <string name="subagent_session_label">Sesión de subagente</string>

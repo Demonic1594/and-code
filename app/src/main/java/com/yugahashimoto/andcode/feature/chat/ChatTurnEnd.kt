@@ -72,6 +72,9 @@ internal class ChatTurnEnd(
         pendingInterrupts -= sessionId
     }
 
+    /** Whether [sessionId]'s idles belong to a run this chat interrupted, not to the one after it. */
+    fun isInterrupting(sessionId: String): Boolean = sessionId in pendingInterrupts
+
     /** Forgets the interrupts in flight: they belong to the chat being left. */
     fun forgetInterrupts() = pendingInterrupts.clear()
 

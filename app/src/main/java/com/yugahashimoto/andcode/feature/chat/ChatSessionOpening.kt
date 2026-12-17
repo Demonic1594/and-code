@@ -42,6 +42,8 @@ internal fun ChatUiState.openingChat(
     carried: List<ChatMessage> = emptyList(),
     /** The approvals this chat's runtime is already waiting on for it. */
     waitingPermissions: List<PermissionRequest> = emptyList(),
+    /** When the opened chat's running turn started, if it was kept as the user left it. */
+    runningStartedAt: Long? = null,
 ): ChatUiState {
     val state = this
     return copy(
@@ -50,6 +52,9 @@ internal fun ChatUiState.openingChat(
         sessionUsage = if (state.sessionId == sessionId) state.sessionUsage else null,
         parentSession = parent,
         isReadOnly = readOnly,
+        inlineSubagentCallId = null,
+        // A retry notice is about the chat it was raised in.
+        retry = if (switchingSession) null else state.retry,
         isLoadingHistory = true,
         historyLoadFailed = false,
         // The chat on screen opened again (from the drawer, say) keeps what it shows, its live reply
@@ -74,6 +79,7 @@ internal fun ChatUiState.openingChat(
         fileRestore = if (switchingSession) null else state.fileRestore,
         isRestoringFiles = if (switchingSession) false else state.isRestoringFiles,
         isRunning = if (switchingSession) alreadyRunning else state.isRunning,
+        processingStartedAt = if (switchingSession) runningStartedAt else state.processingStartedAt,
         isThinking = if (switchingSession) alreadyRunning else state.isThinking,
         // The opened chat's usage is unknown until its first refresh lands; keeping the
         // previous chat's number here let a >=90% reading fire summarizeSession on a
@@ -97,6 +103,7 @@ internal fun ChatUiState.startingNewChat(): ChatUiState =
         sessionUsage = null,
         parentSession = null,
         isReadOnly = false,
+        inlineSubagentCallId = null,
         // A history load still in flight for the chat being left must not park the new
         // chat on its spinner: the stale guard drops that load's apply entirely.
         isLoadingHistory = false,
@@ -106,6 +113,7 @@ internal fun ChatUiState.startingNewChat(): ChatUiState =
         pendingQuestions = emptyList(),
         sessionDirectory = null,
         isRunning = false,
+        processingStartedAt = null,
         isThinking = false,
         isListening = false,
         isSpeechProcessing = false,

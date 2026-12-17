@@ -34,6 +34,9 @@
     <string name="chat_suggest_fix">ابحث عن خطأ وأصلحه</string>
     <string name="chat_suggest_tests">اكتب اختبارات للشيفرة التي غيّرتها</string>
     <string name="processing">جارٍ المعالجة…</string>
+    <string name="chat_processing_quiet_seconds">لا تحديثات منذ %1$d ث</string>
+    <string name="model">النموذج</string>
+    <string name="agent">الوكيل</string>
     <string name="mcp_boolean_yes">نعم</string>
     <string name="mcp_boolean_no">لا</string>
     <string name="permission_required">الموافقة مطلوبة</string>
@@ -870,6 +873,7 @@
     <string name="model_visibility_row">النماذج المرئية</string>
     <string name="model_visibility_title">النماذج المرئية</string>
     <string name="model_visibility_caption">أزل التحديد عن النماذج لإخفائها من قائمة اختيار النموذج.</string>
+    <string name="model_visibility_toggle_all">إظهار أو إخفاء كل نماذج %1$s</string>
 
     <!-- Subagent sessions -->
     <string name="subagent_session_label">جلسة الوكيل الفرعي</string>

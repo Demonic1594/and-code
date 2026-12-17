@@ -65,7 +65,11 @@ internal fun withStreamedParts(
     state: ChatUiState,
     messageId: String,
     parts: List<ChatPart>,
+    now: () -> Long = System::currentTimeMillis,
 ): ChatUiState {
+    // Some remote runs first announce themselves with output, without a busy event. The last user
+    // bubble still belongs to the previous turn then, so the turn is timed from here.
+    val startedAt = if (state.isRunning) state.processingStartedAt else now()
     val index = state.messages.indexOfFirst { it.id == messageId }
     if (index >= 0) {
         val existing = state.messages[index]
@@ -80,6 +84,7 @@ internal fun withStreamedParts(
         return state.copy(
             messages = updated,
             isRunning = true,
+            processingStartedAt = startedAt,
             isThinking = false,
             retry = null,
             runActivity = state.runActivity.takeUnless { it == RunActivity.Compacting },
@@ -106,6 +111,7 @@ internal fun withStreamedParts(
                     isStreaming = true,
                 ),
         isRunning = true,
+        processingStartedAt = startedAt,
         isThinking = false,
         retry = null,
         runActivity = state.runActivity.takeUnless { it == RunActivity.Compacting },

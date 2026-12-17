@@ -35,6 +35,9 @@
     <string name="chat_suggest_tests">Değiştirdiğim kod için testler yazın</string>
     <string name="chat_suggest_review">Commit edilmemiş değişikliklerimi incele</string>
     <string name="processing">İşleniyor…</string>
+    <string name="chat_processing_quiet_seconds">%1$d saniyedir güncelleme yok</string>
+    <string name="model">Model</string>
+    <string name="agent">Ajan</string>
     <string name="mcp_boolean_yes">Evet</string>
     <string name="mcp_boolean_no">Hayır</string>
     <string name="permission_required">Onay gerekli</string>
@@ -496,6 +499,7 @@
     <string name="model_visibility_row">Görünür modeller</string>
     <string name="model_visibility_title">Görünür modeller</string>
     <string name="model_visibility_caption">Model seçiciden gizlemek için modelleri işaretini kaldırın.</string>
+    <string name="model_visibility_toggle_all">Tüm %1$s modellerini göster veya gizle</string>
 
     <!-- Redesign: onboarding -->
     <string name="onboarding_welcome_title">%1$s\'a hoş geldiniz</string>

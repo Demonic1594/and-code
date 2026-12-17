@@ -35,6 +35,9 @@
     <string name="chat_suggest_tests">変更したコードのテストを書いて</string>
     <string name="chat_suggest_review">コミットしていない変更をレビューして</string>
     <string name="processing">処理中…</string>
+    <string name="chat_processing_quiet_seconds">%1$d秒間更新なし</string>
+    <string name="model">モデル</string>
+    <string name="agent">エージェント</string>
     <string name="mcp_boolean_yes">はい</string>
     <string name="mcp_boolean_no">いいえ</string>
     <string name="permission_required">操作の承認が必要です</string>
@@ -556,6 +559,7 @@
     <string name="model_visibility_row">表示するモデル</string>
     <string name="model_visibility_title">表示するモデル</string>
     <string name="model_visibility_caption">チェックを外したモデルはモデル一覧から非表示になります。</string>
+    <string name="model_visibility_toggle_all">%1$s のモデルをすべて表示または非表示にする</string>
 
     <!-- Redesign: onboarding -->
     <string name="onboarding_welcome_title">%1$sへようこそ</string>

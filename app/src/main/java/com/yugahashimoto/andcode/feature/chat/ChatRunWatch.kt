@@ -153,6 +153,7 @@ internal class ChatRunWatch(
         val latestPrompt = uiState.value.messages.lastOrNull { it.isUser }?.text
         val hasLatestPrompt = latestPrompt != null && reloaded.lastOrNull { it.isUser }?.text == latestPrompt
         val retainUserIds = unrecordedPromptIds(session)
+        val shownBefore = uiState.value.messages
         uiState.update { state ->
             val onScreen = state.messages.associateBy { it.id }
             val merged =
@@ -169,6 +170,7 @@ internal class ChatRunWatch(
                     }
             state.copy(messages = merged)
         }
+        noteRefreshedOutput(shownBefore, uiState.value.messages)
         if (!uiState.value.isRunning) return
         // The stream cache now matches the screen, so the next delta extends what is shown.
         streamCache.adoptTranscript(uiState.value.messages, running = true, unrecorded = retainUserIds)
@@ -207,6 +209,31 @@ internal class ChatRunWatch(
         lastProgressAt = now()
         catchUpIntervalMs = CATCH_UP_INTERVAL_MS
         if (uiState.value.stall != null) uiState.update { it.copy(stall = null) }
+    }
+
+    /** How long the running turn has produced nothing the chat could see. */
+    fun quietForMs(): Long = (now() - lastProgressAt).coerceAtLeast(0L)
+
+    /**
+     * Records progress when a transcript read shows the agent's output that [shown] lacked.
+     * Reconnecting can reveal output before the stream does; content is compared, not metadata such
+     * as streaming flags, so the stall and quiet clocks agree. Messages in [idsBeforeSend] were on
+     * screen before the turn began and are not its output.
+     */
+    fun noteRefreshedOutput(
+        shown: List<ChatMessage>,
+        refreshed: List<ChatMessage>,
+        idsBeforeSend: Set<String> = emptySet(),
+    ) {
+        if (!uiState.value.isRunning || refreshed == shown) return
+        val previous = shown.associateBy { it.id }
+        val hasOutput =
+            refreshed.any { message ->
+                val old = previous[message.id]
+                !message.isUser && message.id !in idsBeforeSend &&
+                    (old == null || message.parts != old.parts || message.attachments != old.attachments)
+            }
+        if (hasOutput) recordProgress()
     }
 
     /** The watchdog's tick: probes a quiet run, spacing the probes once a warning is already up. */

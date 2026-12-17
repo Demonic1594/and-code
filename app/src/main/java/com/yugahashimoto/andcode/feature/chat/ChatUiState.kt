@@ -108,6 +108,10 @@ data class ChatMessage(
     val timestamp: Long = System.currentTimeMillis(),
     val completedAt: Long? = null,
     val isStreaming: Boolean = false,
+    /** A prompt added to a running turn rather than starting one. */
+    val steered: Boolean = false,
+    /** This optimistic bubble was drawn while offline. Its timestamp measures time in the queue. */
+    val queuedOffline: Boolean = false,
     /** The model that wrote it, or for a prompt the one it was sent to, when the runtime says. */
     val model: OpenCodeModelReference? = null,
     /** The agent that wrote it, or for a prompt the one it was sent to, when the runtime says. */
@@ -197,11 +201,14 @@ data class ChatUiState(
      * lifecycle is owned by its parent agent). Hides the composer and rejects sends/edits.
      */
     val isReadOnly: Boolean = false,
+    /** An inline Claude run shares its session and event stream with the parent. */
+    val inlineSubagentCallId: String? = null,
     val messages: List<ChatMessage> = emptyList(),
     val permissions: List<PermissionRequest> = emptyList(),
     val pendingQuestions: List<PendingQuestionUi> = emptyList(),
     val isConnected: Boolean = false,
     val isRunning: Boolean = false,
+    val processingStartedAt: Long? = null,
     val isLoadingHistory: Boolean = false,
     /** The initial transcript read failed or timed out, so the error card offers a retry (#652). */
     val historyLoadFailed: Boolean = false,

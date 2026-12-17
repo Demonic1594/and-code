@@ -1,0 +1,4 @@
+- GitHub one-tap sign-in finishes when you come back to AndCode, instead of failing with "Unable to resolve host github.com" on Android 15 and later.
+- The provider list now appears on a fresh install: AndCode waits longer for OpenCode's first start, and setup keeps trying until the list arrives.
+- The OpenCode update check finds the newest release.
+- Includes upstream AndCode v1.2.58: while a chat is working, the processing row shows how long it has been running and how long it has been quiet; Settings > Visible Models folds each provider, counts its shown models and shows or hides them all at once.
