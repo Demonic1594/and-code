@@ -1,6 +1,8 @@
 package com.yugahashimoto.andcode.feature.chat
 
 import android.graphics.Bitmap
+import com.yugahashimoto.andcode.core.acp.AcpProtocolCodec
+import com.yugahashimoto.andcode.core.api.OpenCodeFileChange
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageError
 import com.yugahashimoto.andcode.core.api.OpenCodePart
@@ -391,6 +393,7 @@ internal fun OpenCodePart.toChatPart(messageId: String): ChatPart? {
                 todos = parsedTodos,
                 filePaths = writtenFiles,
                 subagent = subagent,
+                edits = if (status != ToolStatus.ERROR) contentEdits(stateMap["metadata"]) else emptyList(),
             )
         }
         "patch" -> ChatPart.Patch(partId, extractPatchFiles(stateMap), messageId)
@@ -567,3 +570,18 @@ internal fun toChatMessage(message: OpenCodeMessage): ChatMessage? {
         costUsd = message.info.cost,
     )
 }
+
+/** The edits a tool's metadata carries as patches (see [AcpProtocolCodec.KEY_CONTENT_DIFFS]). */
+private fun contentEdits(metadata: JsonElement?): List<OpenCodeFileChange> =
+    ((metadata as? JsonObject)?.get(AcpProtocolCodec.KEY_CONTENT_DIFFS) as? JsonArray).orEmpty().mapNotNull { item ->
+        val edit = item as? JsonObject ?: return@mapNotNull null
+        val path = (edit["path"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+        val patch = (edit["patch"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+        val lines = patch.lineSequence().filterNot { it.startsWith("+++") || it.startsWith("---") }.toList()
+        OpenCodeFileChange(
+            file = path,
+            patch = patch,
+            added = lines.count { it.startsWith('+') },
+            removed = lines.count { it.startsWith('-') },
+        )
+    }

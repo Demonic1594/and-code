@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.core.acp
 
+import com.yugahashimoto.andcode.core.util.UnifiedDiff
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -347,7 +348,7 @@ class AcpProtocolCodec(
             rawInput = extractToolInput(update),
             rawOutput = extractToolOutput(update),
             name = update.string("name")?.takeIf(String::isNotBlank),
-            metadata = raw?.get("metadata") as? JsonObject,
+            metadata = withContentDiffs(raw?.get("metadata") as? JsonObject, update),
             error = raw?.string("error"),
         )
     }
@@ -366,7 +367,7 @@ class AcpProtocolCodec(
             rawInput = extractToolInput(update),
             rawOutput = extractToolOutput(update),
             kind = update.string("kind"),
-            metadata = raw?.get("metadata") as? JsonObject,
+            metadata = withContentDiffs(raw?.get("metadata") as? JsonObject, update),
             error = raw?.string("error"),
         )
     }
@@ -421,6 +422,29 @@ class AcpProtocolCodec(
         val size = (update["size"] as? JsonPrimitive)?.longOrNull ?: 0L
         val costUsd = ((update["cost"] as? JsonObject)?.get("amount") as? JsonPrimitive)?.doubleOrNull
         return AcpSessionUpdate.UsageUpdate(sessionId = sessionId, used = used, size = size, costUsd = costUsd)
+    }
+
+    /**
+     * [metadata] with the edits the update's `content` carries as `diff` blocks (OpenCode 2.x
+     * sends each edited file's text before and after) added under [KEY_CONTENT_DIFFS], as one
+     * unified patch per file. The review screen reads them where no git repository or snapshot
+     * has the change.
+     */
+    private fun withContentDiffs(
+        metadata: JsonObject?,
+        update: JsonObject,
+    ): JsonObject? {
+        val diffs =
+            (update[KEY_CONTENT] as? JsonArray).orEmpty().mapNotNull { item ->
+                val block = item as? JsonObject ?: return@mapNotNull null
+                if (block.string("type") != "diff") return@mapNotNull null
+                val path = block.string("path")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val after = block.string("newText") ?: return@mapNotNull null
+                val patch = UnifiedDiff.of(path, block.string("oldText"), after) ?: return@mapNotNull null
+                JsonObject(mapOf("path" to JsonPrimitive(path), "patch" to JsonPrimitive(patch)))
+            }
+        if (diffs.isEmpty()) return metadata
+        return JsonObject(metadata.orEmpty() + (KEY_CONTENT_DIFFS to JsonArray(diffs)))
     }
 
     private fun extractToolInput(update: JsonObject): JsonElement? =
@@ -523,6 +547,9 @@ class AcpProtocolCodec(
         private const val KEY_RESULT = "result"
         private const val KEY_TITLE = "title"
         private const val KEY_CONTENT = "content"
+
+        /** Where [withContentDiffs] puts a tool's edits in its metadata: `[{path, patch}]`. */
+        const val KEY_CONTENT_DIFFS = "andcodeContentDiffs"
         private const val KEY_TEXT = "text"
     }
 }

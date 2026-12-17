@@ -1,7 +1,9 @@
 package com.yugahashimoto.andcode.core.acp
 
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -183,5 +185,33 @@ class AcpOpenCodeShapesTest {
         val first = translator.translateUpdate(AcpSessionUpdate.ChildSession("d", "p"))
         assertTrue(first[0] is OpenCodeEvent.SessionCreated)
         assertEquals(OpenCodeEvent.SessionStatusChanged("d", "busy"), first[1])
+    }
+
+    @Test
+    fun `an edit's before and after texts become a patch in the tool's metadata`() {
+        val done =
+            update(
+                "s1",
+                """{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed",
+                "content":[{"type":"diff","path":"/tmp/a.txt","oldText":"one\ntwo\nthree\n","newText":"one\n2\nthree\n"}],
+                "rawOutput":{"metadata":{"exit":0}}}""",
+            ) as AcpSessionUpdate.ToolCallUpdate
+        val metadata = done.metadata!!
+        assertEquals("0", metadata["exit"]?.jsonPrimitive?.content)
+        val edit = (metadata[AcpProtocolCodec.KEY_CONTENT_DIFFS] as JsonArray).single().jsonObject
+        assertEquals("/tmp/a.txt", edit["path"]?.jsonPrimitive?.content)
+        val patch = edit["patch"]!!.jsonPrimitive.content
+        assertTrue(patch.contains("-two\n+2\n"))
+    }
+
+    @Test
+    fun `the prompt answer's cache and reasoning tokens are read`() {
+        val usage =
+            json.decodeFromString<AcpPromptUsage>(
+                """{"inputTokens":10,"outputTokens":5,"totalTokens":60,"thoughtTokens":3,"cachedReadTokens":40,"cachedWriteTokens":2}""",
+            )
+        assertEquals(3L, usage.thoughtTokens)
+        assertEquals(40L, usage.cachedReadTokens)
+        assertEquals(2L, usage.cachedWriteTokens)
     }
 }

@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.runtime.local
 import com.yugahashimoto.andcode.core.acp.AcpAvailableCommand
 import com.yugahashimoto.andcode.core.acp.AcpConfigOption
 import com.yugahashimoto.andcode.core.acp.AcpEventTranslator
+import com.yugahashimoto.andcode.core.acp.AcpPromptUsage
 import com.yugahashimoto.andcode.core.acp.AcpProtocolCodec
 import com.yugahashimoto.andcode.core.acp.AcpRpcException
 import com.yugahashimoto.andcode.core.acp.AcpSessionInfo
@@ -10,6 +11,7 @@ import com.yugahashimoto.andcode.core.acp.AcpSessionUpdate
 import com.yugahashimoto.andcode.core.acp.AcpStdioClient
 import com.yugahashimoto.andcode.core.acp.acpToolNameOfKind
 import com.yugahashimoto.andcode.core.api.ConfiguredProvider
+import com.yugahashimoto.andcode.core.api.ContextUsage
 import com.yugahashimoto.andcode.core.api.McpAuthRemoval
 import com.yugahashimoto.andcode.core.api.McpAuthStart
 import com.yugahashimoto.andcode.core.api.McpAuthStatus
@@ -17,6 +19,7 @@ import com.yugahashimoto.andcode.core.api.McpServer
 import com.yugahashimoto.andcode.core.api.OpenCodeAgent
 import com.yugahashimoto.andcode.core.api.OpenCodeApi
 import com.yugahashimoto.andcode.core.api.OpenCodeApiException
+import com.yugahashimoto.andcode.core.api.OpenCodeCacheTokens
 import com.yugahashimoto.andcode.core.api.OpenCodeCommand
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeFileChange
@@ -40,6 +43,7 @@ import com.yugahashimoto.andcode.core.api.ProviderAuthAuthorization
 import com.yugahashimoto.andcode.core.api.ProviderAuthMethod
 import com.yugahashimoto.andcode.core.api.ProviderCatalog
 import com.yugahashimoto.andcode.core.api.QuestionRequest
+import com.yugahashimoto.andcode.core.api.hasConnectedModels
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -47,6 +51,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,6 +116,8 @@ class LocalOpenCodeAcpRuntime(
             installedRuntimeProvider = installedRuntimeProvider,
         ),
     private val beforeLaunch: suspend () -> Unit = {},
+    /** How long a just-started `opencode serve` gets to list a connected model before its catalog is taken as it is. */
+    private val providerCatalogReadyTimeoutMillis: Long = PROVIDER_CATALOG_READY_TIMEOUT_MS,
 ) {
     interface AcpProcessHandle {
         val stdin: OutputStream
@@ -145,6 +152,22 @@ class LocalOpenCodeAcpRuntime(
     private val liveAssistantMessages = ConcurrentHashMap<String, LiveAssistantMessage>()
     private val todosBySession = ConcurrentHashMap<String, List<OpenCodeTodo>>()
 
+    /**
+     * Each session's last `usage_update`: the tokens in its context window, the window's size and
+     * what the session has cost so far (OpenCode 2.x sends one as each turn settles).
+     */
+    private val usageBySession = ConcurrentHashMap<String, AcpSessionUpdate.UsageUpdate>()
+
+    /**
+     * What each session's turn in flight cost, worked out as its `usage_update` arrived (it comes
+     * just before the prompt's answer). Taken by the reply that answer finishes; a turn that failed
+     * before OpenCode reported usage leaves none, so its reply has no cost rather than zero.
+     */
+    private val pendingTurnCost = ConcurrentHashMap<String, Double>()
+
+    /** Sessions whose turn in flight has had its `usage_update`, so its window reading is this turn's. */
+    private val usageThisTurn = ConcurrentHashMap.newKeySet<String>()
+
     @Volatile private var latestConfigOptions: List<AcpConfigOption> = emptyList()
 
     /** The model each session runs on, from the config options OpenCode last returned for it. */
@@ -162,6 +185,19 @@ class LocalOpenCodeAcpRuntime(
      * Lets the provider settings screen keep its list when a later fetch cannot start the server.
      */
     @Volatile private var lastProviderDirectory: ProviderCatalog? = null
+
+    /**
+     * OpenCode 2.x's own catalog (`/api/model`, with each model's context limit and thinking
+     * variants), with when it was read. `opencode models --standalone` names models only, so
+     * without this the composer had no context window to measure against and the run settings no
+     * thinking levels. Reading it starts `opencode serve`, so one reading serves every caller for
+     * [HTTP_CATALOG_FRESH_MS], and [httpCatalogLock] lets callers asking at once share one start.
+     */
+    @Volatile private var lastHttpCatalog: Pair<Long, ProviderCatalog>? = null
+
+    /** Bumped by [forgetHttpCatalog], so a reading started before a key changed is not kept after it. */
+    private val httpCatalogGeneration = java.util.concurrent.atomic.AtomicLong()
+    private val httpCatalogLock = Mutex()
 
     /**
      * Auth methods read in the same server start as [lastProviderDirectory], with when they were
@@ -799,6 +835,9 @@ class LocalOpenCodeAcpRuntime(
                             initialModel = model,
                         )
                     liveAssistantMessages[sessionId] = liveMessage
+                    // A report left over from a turn that never got its answer is not this turn's.
+                    usageThisTurn.remove(sessionId)
+                    pendingTurnCost.remove(sessionId)
                     beginEvents.forEach { events.tryEmit(it) }
                     events.tryEmit(OpenCodeEvent.SessionStatusChanged(sessionId = sessionId, status = STATUS_BUSY))
 
@@ -872,13 +911,21 @@ class LocalOpenCodeAcpRuntime(
         try {
             val response = client.promptBlocks(sessionId = sessionId, blocks = blocks)
             val finishedAt = nowMillis()
+            val reportedNow = usageThisTurn.remove(sessionId)
             val tokens =
-                response.usage?.let { usage ->
-                    OpenCodeSessionTokens(input = usage.inputTokens, output = usage.outputTokens)
+                response.usage?.toSessionTokens()?.let { counted ->
+                    // The window's fill as OpenCode measured it, kept so the meter reads it after a restart too.
+                    counted.copy(reportedContext = usageBySession[sessionId]?.used?.takeIf { reportedNow })
                 }
+            val cost = pendingTurnCost.remove(sessionId)
             val ownsTurn = activeTurns[sessionId]?.turnId == turnId
             if (liveAssistantMessages.remove(sessionId, liveMessage)) {
-                val finalized = liveMessage.toOpenCodeMessage(completedAt = finishedAt, tokens = tokens)
+                val finalized =
+                    liveMessage.toOpenCodeMessage(
+                        completedAt = finishedAt,
+                        tokens = tokens,
+                        cost = cost,
+                    )
                 messageStore.upsert(sessionId, finalized)
                 messageStore.flush()
                 events.tryEmit(OpenCodeEvent.MessageUpdated(finalized.info))
@@ -1150,13 +1197,20 @@ class LocalOpenCodeAcpRuntime(
             val connectedFromAuth = readConnectedProviderIds(rootfs)
             val customDefs = customProviders?.definitions().orEmpty()
             val openCodeTwo = isOpenCodeTwo()
+            // 2.x's HTTP catalog carries what 1.x's `models --verbose` did: context limits and variants.
+            val httpCatalog = if (openCodeTwo) httpProviderCatalog()?.let(::trimDirectory) else null
 
             // Prefer official CLI `opencode models` (1.x `--verbose` adds rich model metadata such as
             // context limits). Fall back to the last good CLI listing, then to ACP configOptions.
-            // A brand-new chat has no ACP session yet, so the CLI is the only source there.
+            // A brand-new chat has no ACP session yet, so the CLI is the only source there. On 2.x
+            // the CLI names models only, so it is asked only when the HTTP catalog could not be read.
             val cliResult =
-                runCatching { commandRunner(modelsCommand(openCodeTwo), MODELS_CLI_TIMEOUT_SECONDS, null) }
-                    .getOrNull()
+                if (httpCatalog?.hasConnectedModels() == true) {
+                    null
+                } else {
+                    runCatching { commandRunner(modelsCommand(openCodeTwo), MODELS_CLI_TIMEOUT_SECONDS, null) }
+                        .getOrNull()
+                }
             val parsedCli =
                 if (cliResult != null && cliResult.exitCode == 0) {
                     parseModelsVerboseOutput(cliResult.output)
@@ -1164,42 +1218,17 @@ class LocalOpenCodeAcpRuntime(
                     emptyMap()
                 }
             val fromCli =
-                if (parsedCli.isNotEmpty()) {
-                    lastCliModels = parsedCli
-                    parsedCli
-                } else {
-                    lastCliModels
+                when {
+                    parsedCli.isNotEmpty() -> {
+                        lastCliModels = parsedCli
+                        parsedCli
+                    }
+                    // The catalog answered, so an older CLI listing would only bring back stale models.
+                    httpCatalog?.hasConnectedModels() == true -> emptyMap()
+                    else -> lastCliModels
                 }
 
-            val fromAcp = parseModelsFromConfigOptions(latestConfigOptions)
-            val mergedProviders = linkedMapOf<String, MutableMap<String, OpenCodeModel>>()
-            val providerNames = linkedMapOf<String, String>()
-
-            fromCli.forEach { (providerId, models) ->
-                mergedProviders.getOrPut(providerId) { linkedMapOf() }.putAll(models)
-            }
-            fromAcp.forEach { (providerId, pair) ->
-                val (displayName, models) = pair
-                if (displayName.isNotBlank()) providerNames[providerId] = displayName
-                val bucket = mergedProviders.getOrPut(providerId) { linkedMapOf() }
-                models.forEach { (modelId, model) -> bucket.putIfAbsent(modelId, model) }
-            }
-            customDefs.forEach { def ->
-                providerNames[def.id] = def.name
-                val bucket = mergedProviders.getOrPut(def.id) { linkedMapOf() }
-                def.models.forEach { modelId ->
-                    bucket.putIfAbsent(modelId, OpenCodeModel(id = modelId, providerId = def.id, name = modelId))
-                }
-            }
-
-            val allProviders =
-                mergedProviders.entries.map { (providerId, models) ->
-                    OpenCodeProvider(
-                        id = providerId,
-                        name = providerNames[providerId] ?: defaultProviderDisplayName(providerId),
-                        models = models,
-                    )
-                }
+            val allProviders = mergeModelSources(httpCatalog, fromCli, parseModelsFromConfigOptions(latestConfigOptions), customDefs)
             val connected =
                 buildSet {
                     addAll(connectedFromAuth)
@@ -1207,7 +1236,8 @@ class LocalOpenCodeAcpRuntime(
                     // connected, including ones connected by OAuth, which 2.x keeps out of auth.json.
                     // Only this call's answer counts: an older one may name a provider since disconnected.
                     if (openCodeTwo) addAll(parsedCli.keys)
-                    if ("opencode" in mergedProviders) add("opencode")
+                    httpCatalog?.let { addAll(it.connected) }
+                    if (allProviders.any { it.id == "opencode" }) add("opencode")
                     customDefs.forEach { def -> if (providerCredentials?.hasCredential(def.id) == true) add(def.id) }
                 }.toList()
 
@@ -1221,10 +1251,135 @@ class LocalOpenCodeAcpRuntime(
                         val modelId = value.substringAfter('/')
                         mapOf(providerId to modelId)
                     }
-                    .orEmpty()
+                    ?: httpCatalog?.default.orEmpty()
 
             ProviderCatalog(all = allProviders, default = defaults, connected = connected)
         }
+
+    /**
+     * One provider list from every source, in order of trust: the 2.x server's catalog (with
+     * limits and variants), the CLI listing, the ACP session's config options, then the custom
+     * providers. A later source adds only models an earlier one lacks.
+     */
+    private fun mergeModelSources(
+        httpCatalog: ProviderCatalog?,
+        fromCli: Map<String, Map<String, OpenCodeModel>>,
+        fromAcp: Map<String, Pair<String, Map<String, OpenCodeModel>>>,
+        customDefs: List<CustomProviderDefinition>,
+    ): List<OpenCodeProvider> {
+        val mergedProviders = linkedMapOf<String, MutableMap<String, OpenCodeModel>>()
+        val providerNames = linkedMapOf<String, String>()
+        httpCatalog?.all?.forEach { provider ->
+            if (provider.models.isEmpty()) return@forEach
+            if (provider.name.isNotBlank()) providerNames.putIfAbsent(provider.id, provider.name)
+            mergedProviders.getOrPut(provider.id) { linkedMapOf() }.putAll(provider.models)
+        }
+        fromCli.forEach { (providerId, models) ->
+            val bucket = mergedProviders.getOrPut(providerId) { linkedMapOf() }
+            models.forEach { (modelId, model) -> bucket.putIfAbsent(modelId, model) }
+        }
+        fromAcp.forEach { (providerId, pair) ->
+            val (displayName, models) = pair
+            if (displayName.isNotBlank()) providerNames[providerId] = displayName
+            val bucket = mergedProviders.getOrPut(providerId) { linkedMapOf() }
+            models.forEach { (modelId, model) -> bucket.putIfAbsent(modelId, model) }
+        }
+        customDefs.forEach { def ->
+            providerNames[def.id] = def.name
+            val bucket = mergedProviders.getOrPut(def.id) { linkedMapOf() }
+            def.models.forEach { modelId ->
+                bucket.putIfAbsent(modelId, OpenCodeModel(id = modelId, providerId = def.id, name = modelId))
+            }
+        }
+        return mergedProviders.entries.map { (providerId, models) ->
+            OpenCodeProvider(
+                id = providerId,
+                name = providerNames[providerId] ?: defaultProviderDisplayName(providerId),
+                models = models,
+            )
+        }
+    }
+
+    /**
+     * Asks a just-started server for its catalog until it lists a connected model or
+     * [providerCatalogReadyTimeoutMillis] passes: right after start it can answer with providers
+     * still loading. Returns the last answer, or null when it never answered.
+     */
+    private suspend fun providerCatalogWhenReady(api: OpenCodeApi): ProviderCatalog? {
+        val deadline = nowMillis() + providerCatalogReadyTimeoutMillis
+        // Bounded by tries as well as by the clock, so a clock that does not move cannot spin it forever.
+        var triesLeft = providerCatalogReadyTimeoutMillis / PROVIDER_CATALOG_POLL_INTERVAL_MS
+        var latest: ProviderCatalog? = null
+        while (true) {
+            try {
+                latest = api.providers()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // Not up yet; the same budget covers a passing failure.
+            }
+            if (latest?.hasConnectedModels() == true || nowMillis() >= deadline || triesLeft-- <= 0) return latest
+            delay(PROVIDER_CATALOG_POLL_INTERVAL_MS)
+        }
+    }
+
+    /**
+     * OpenCode 2.x's catalog over HTTP, reused while fresh. A failed or partial reading never
+     * replaces a usable one: the last good catalog is returned instead.
+     */
+    private suspend fun httpProviderCatalog(): ProviderCatalog? {
+        freshHttpCatalog()?.let { return it }
+        return httpCatalogLock.withLock {
+            // Another caller may have read it while this one waited.
+            freshHttpCatalog()?.let { return@withLock it }
+            val generation = httpCatalogGeneration.get()
+            val fresh =
+                try {
+                    ephemeralHttp.withClient { api -> providerCatalogWhenReady(api) }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
+                }
+            val last = lastHttpCatalog?.second
+            when {
+                // The connected providers changed while it was read: it may be the old list.
+                generation != httpCatalogGeneration.get() -> fresh
+                fresh == null -> last
+                // A catalog with nothing connected may still be loading: a usable one is kept over it.
+                !fresh.hasConnectedModels() && last?.hasConnectedModels() == true -> last
+                else -> {
+                    lastHttpCatalog = nowMillis() to fresh
+                    fresh
+                }
+            }
+        }
+    }
+
+    /** Keeps [catalog] as the 2.x catalog, unless it has nothing connected and the one kept does. */
+    private fun rememberHttpCatalog(catalog: ProviderCatalog) {
+        if (!catalog.hasConnectedModels() && lastHttpCatalog?.second?.hasConnectedModels() == true) return
+        lastHttpCatalog = nowMillis() to catalog
+    }
+
+    /**
+     * The remembered catalog while it is fresh. One with nothing connected (a fresh install, or a
+     * server that answered before loading) is reused only briefly, so a later start can fill it in.
+     */
+    private fun freshHttpCatalog(): ProviderCatalog? {
+        val (readAt, catalog) = lastHttpCatalog ?: return null
+        val freshFor = if (catalog.hasConnectedModels()) HTTP_CATALOG_FRESH_MS else HTTP_CATALOG_EMPTY_FRESH_MS
+        return catalog.takeIf { nowMillis() - readAt in 0L..freshFor }
+    }
+
+    /**
+     * Drops the remembered 2.x catalog once the connected providers change: the next listing has
+     * to show a provider just connected, and stop showing one just removed.
+     */
+    private fun forgetHttpCatalog() {
+        httpCatalogGeneration.incrementAndGet()
+        lastHttpCatalog = null
+    }
 
     /**
      * Every provider OpenCode knows, connected or not, for the provider settings screen.
@@ -1240,10 +1395,13 @@ class LocalOpenCodeAcpRuntime(
     suspend fun providerDirectory(): ProviderCatalog =
         withContext(Dispatchers.IO) {
             val openCodeTwo = isOpenCodeTwo()
+            val generation = httpCatalogGeneration.get()
             val fetched =
                 runCatching {
                     ephemeralHttp.withClient { api ->
-                        val catalog = api.providers()
+                        // A 2.x server that has just started can answer before it has loaded the
+                        // providers, and that empty answer emptied the list the settings showed.
+                        val catalog = (if (openCodeTwo) providerCatalogWhenReady(api) else null) ?: api.providers()
                         // Read before keys are handed over: on 2.x it also tells the client each key's form.
                         val methods = runCatching { api.providerAuthMethods() }.getOrNull()
                         val carried = if (openCodeTwo) carryKeysOver(api, catalog.connected.toSet()) else 0
@@ -1252,6 +1410,9 @@ class LocalOpenCodeAcpRuntime(
                 }.getOrNull()
             fetched?.second?.takeIf { it.isNotEmpty() }?.let { methods -> directoryAuthMethods = nowMillis() to methods }
             fetched?.first?.takeIf { it.all.isNotEmpty() }?.let { catalog -> lastProviderDirectory = trimDirectory(catalog) }
+            // The same start answers the model picker's catalog, so [listProviders] below needs no second one.
+            fetched?.first?.takeIf { openCodeTwo && it.all.isNotEmpty() && generation == httpCatalogGeneration.get() }
+                ?.let(::rememberHttpCatalog)
             val local = runCatching { listProviders() }.getOrDefault(ProviderCatalog())
             val directory = lastProviderDirectory ?: return@withContext local
             mergeProviderDirectory(directory, local)
@@ -1328,6 +1489,7 @@ class LocalOpenCodeAcpRuntime(
     ): Boolean =
         withContext(Dispatchers.IO) {
             val ok = ephemeralHttp.finishAuthSession { it.completeProviderOAuth(providerId, methodIndex, code) }
+            if (ok) forgetHttpCatalog()
             if (ok) stopIfIdle()
             ok
         }
@@ -1356,6 +1518,7 @@ class LocalOpenCodeAcpRuntime(
                             api.setProviderApiKey(providerId, apiKey, metadata)
                         }
                     }.getOrDefault(false)
+            forgetHttpCatalog()
             stopIfIdle()
             saved
         }
@@ -1368,6 +1531,7 @@ class LocalOpenCodeAcpRuntime(
             val removed =
                 !isOpenCodeTwo() ||
                     runCatching { ephemeralHttp.withClient { api -> api.removeProviderAuth(providerId) } }.getOrDefault(false)
+            forgetHttpCatalog()
             stopIfIdle()
             removed
         }
@@ -1458,29 +1622,67 @@ class LocalOpenCodeAcpRuntime(
             removed
         }
 
-    private fun handleSessionUpdate(update: AcpSessionUpdate) {
+    /** How full [sessionId]'s context window is, as OpenCode last reported it, or null before it has. */
+    fun contextUsage(sessionId: String): ContextUsage? =
+        usageBySession[sessionId]?.let { ContextUsage(usedTokens = it.used, windowTokens = it.size) }
+
+    /**
+     * Records [update] and what the turn it settles cost: the session's total less the total the
+     * last report gave. With no earlier report in this process, less what the session's saved
+     * replies cost, if each of them says; otherwise the turn's cost is unknown. A background
+     * subagent's spend after a turn shows in the next turn's.
+     */
+    private fun recordUsage(update: AcpSessionUpdate.UsageUpdate) {
+        if (update.size <= 0L) return
+        val previous = usageBySession.put(update.sessionId, update)
+        usageThisTurn += update.sessionId
+        val total = update.costUsd
+        val before =
+            previous?.costUsd ?: run {
+                val replies =
+                    messageStore.list(update.sessionId).filter { it.info.role == ROLE_ASSISTANT && it.info.time.completed != null }
+                if (replies.all { it.info.cost != null }) replies.sumOf { it.info.cost ?: 0.0 } else null
+            }
+        if (total != null && before != null) {
+            pendingTurnCost[update.sessionId] = (total - before).coerceAtLeast(0.0)
+        } else {
+            pendingTurnCost.remove(update.sessionId)
+        }
+    }
+
+    /**
+     * Keeps what [update] says about the session rather than its transcript (config options,
+     * commands, usage, the plan). Returns true when that is all it carries.
+     */
+    private fun recordSessionState(update: AcpSessionUpdate): Boolean {
         when (update) {
             is AcpSessionUpdate.ConfigOptionUpdate -> {
                 rememberConfigOptions(update.sessionId, update.configOptions)
                 // A model changed mid-turn is the one the reply ran on.
                 modelReferenceFrom(update.configOptions)?.let { model -> liveAssistantMessages[update.sessionId]?.setModel(model) }
-                return
             }
-            is AcpSessionUpdate.AvailableCommandsUpdate -> {
-                latestCommands = update.commands
-                return
-            }
-            is AcpSessionUpdate.Plan -> {
+            is AcpSessionUpdate.AvailableCommandsUpdate -> latestCommands = update.commands
+            is AcpSessionUpdate.UsageUpdate -> recordUsage(update)
+            is AcpSessionUpdate.Plan ->
                 todosBySession[update.sessionId] =
                     update.entries.map { entry ->
                         OpenCodeTodo(content = entry.content, status = entry.status, priority = entry.priority)
                     }
-                return
+            is AcpSessionUpdate.ToolCall -> {
+                recordTodosFromToolUpdate(update.sessionId, update.title, update.rawInput)
+                return false
             }
-            is AcpSessionUpdate.ToolCall -> recordTodosFromToolUpdate(update.sessionId, update.title, update.rawInput)
-            is AcpSessionUpdate.ToolCallUpdate -> recordTodosFromToolUpdate(update.sessionId, update.title, update.rawInput)
-            else -> Unit
+            is AcpSessionUpdate.ToolCallUpdate -> {
+                recordTodosFromToolUpdate(update.sessionId, update.title, update.rawInput)
+                return false
+            }
+            else -> return false
         }
+        return true
+    }
+
+    private fun handleSessionUpdate(update: AcpSessionUpdate) {
+        if (recordSessionState(update)) return
 
         // If `session/load` is currently replaying history for this session, route updates to the
         // replay collector instead of emitting live turn events.
@@ -1726,6 +1928,7 @@ class LocalOpenCodeAcpRuntime(
             completedAt: Long?,
             tokens: OpenCodeSessionTokens? = null,
             error: OpenCodeMessageError? = null,
+            cost: Double? = null,
         ): OpenCodeMessage =
             OpenCodeMessage(
                 info =
@@ -1737,6 +1940,7 @@ class LocalOpenCodeAcpRuntime(
                         agent = agent,
                         model = this.model,
                         tokens = tokens,
+                        cost = cost,
                         error = error,
                         inFlight = completedAt == null && error == null,
                     ),
@@ -2023,6 +2227,14 @@ class LocalOpenCodeAcpRuntime(
         private const val KEY_TEXT = "text"
         private const val KEY_MODEL = "model"
         private const val MODELS_CLI_TIMEOUT_SECONDS = 45L
+        private const val PROVIDER_CATALOG_READY_TIMEOUT_MS = 5_000L
+        private const val PROVIDER_CATALOG_POLL_INTERVAL_MS = 500L
+
+        /** How long a 2.x catalog read over HTTP is reused before `opencode serve` is started again. */
+        private const val HTTP_CATALOG_FRESH_MS = 10 * 60_000L
+
+        /** How long a 2.x catalog with no connected model is reused: long enough for one screen's calls. */
+        private const val HTTP_CATALOG_EMPTY_FRESH_MS = 60_000L
 
         /**
          * `opencode models` as each major release takes it. 1.x prints each model's JSON with
@@ -2700,6 +2912,20 @@ class JvmAcpProcessHandle(
         onDestroy()
     }
 }
+
+/** The turn's tokens as OpenCode's own messages record them, cache and reasoning included. */
+private fun AcpPromptUsage.toSessionTokens(): OpenCodeSessionTokens =
+    OpenCodeSessionTokens(
+        input = inputTokens,
+        output = outputTokens,
+        reasoning = thoughtTokens,
+        cache =
+            if (cachedReadTokens > 0L || cachedWriteTokens > 0L) {
+                OpenCodeCacheTokens(read = cachedReadTokens, write = cachedWriteTokens)
+            } else {
+                null
+            },
+    )
 
 // The manager reports its exit after stop returns. An idle here would complete the turn first.
 private fun runtimeRestarted(sessionId: String) = OpenCodeEvent.SessionError(sessionId, message = null, name = "RuntimeRestarted")

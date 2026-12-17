@@ -10,7 +10,6 @@ import androidx.compose.foundation.content.MediaType
 import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -704,32 +702,35 @@ internal fun ChatComposer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
-                // Still scrollable: the run-settings chip names the mode and thinking level, and with
-                // the context meter and token speed beside it a narrow phone can run out of width.
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            // The run settings on the left; how fast the reply streams and how full the window is
+            // on the right, as "150 tok/s · 33k/1.0M ▬", so the two read as one gauge.
+            // The chip's box takes all the width the gauge leaves, so the chip is cut short only
+            // when the row is really full, and the gauge stays at the right edge.
+            Box(modifier = Modifier.weight(1f)) {
                 RunSettingsChip(
                     settings = runSettings,
                     onClick = openRunSettings,
                 )
-                if (contextLimit > 0L) {
-                    CompactContextMeter(
-                        tokensUsed = contextTokensUsed,
-                        contextLimit = contextLimit,
-                        onClick = onOpenContextBreakdown,
+            }
+            val showSpeed = isRunning && tokensPerSecond >= 0.05
+            if (showSpeed) {
+                CompactTokenSpeed(tokensPerSecond)
+            }
+            if (contextLimit > 0L) {
+                if (showSpeed) {
+                    Text(
+                        text = "·",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (isRunning && tokensPerSecond >= 0.05) {
-                    CompactTokenSpeed(tokensPerSecond)
-                }
+                CompactContextMeter(
+                    tokensUsed = contextTokensUsed,
+                    contextLimit = contextLimit,
+                    onClick = onOpenContextBreakdown,
+                )
             }
-            // Outside the scrolling row, so the quota stays in view however many chips there are.
+            // Last, so the quota stays at the edge.
             if (supportsRateLimits) {
                 SubscriptionRateLimitRing(
                     rateLimit = rateLimit,

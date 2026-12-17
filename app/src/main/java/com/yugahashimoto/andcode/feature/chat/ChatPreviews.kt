@@ -27,7 +27,18 @@ internal class ChatPreviews(
         val runtime = currentBackend as? RuntimeTarget
         val diffCapable = runtime?.capabilities?.diffCapable == true
         if (sessionId == null || (!diffCapable && turnSnapshots == null)) {
-            uiState.update { it.copy(patchDiff = PatchDiffState.Unavailable(patch.id, patch.files)) }
+            // With nothing to ask, the edits the agent reported are all there is.
+            val reported = reportedEdits(patch)
+            uiState.update {
+                it.copy(
+                    patchDiff =
+                        if (reported.isEmpty()) {
+                            PatchDiffState.Unavailable(patch.id, patch.files)
+                        } else {
+                            PatchDiffState.Loaded(patch.id, patch.files, reported)
+                        },
+                )
+            }
             return
         }
         val directory = uiState.value.sessionDirectory
@@ -40,10 +51,25 @@ internal class ChatPreviews(
                 } else {
                     emptyList()
                 }
+            val recorded = fromRuntime.ifEmpty { restorePoints.snapshotChanges(sessionId, patch) }
+            // Files neither had (outside any repository, or in a folder no snapshot covers) come
+            // from the edits the agent reported itself, then from the git repository each is in.
+            val withReported = recorded + missingFrom(recorded, reportedEdits(patch), patch.files)
             val changes =
-                fromRuntime
-                    .ifEmpty { restorePoints.snapshotChanges(sessionId, patch) }
-                    .ifEmpty { currentBackend?.let { repositoryChanges(it, patch.files) }.orEmpty() }
+                withReported +
+                    missingFrom(
+                        withReported,
+                        if (coversAll(
+                                withReported,
+                                patch.files,
+                            )
+                        ) {
+                            emptyList()
+                        } else {
+                            currentBackend?.let { repositoryChanges(it, patch.files) }.orEmpty()
+                        },
+                        patch.files,
+                    )
             // A dialog dismissed and reopened on a different patch while this fetch was still in
             // flight must not have its answer land on the wrong card.
             uiState.update {
@@ -58,6 +84,44 @@ internal class ChatPreviews(
                 )
             }
         }
+    }
+
+    /**
+     * The edits the agent reported for [patch]'s turn (OpenCode 2.x sends each edited file's text
+     * before and after), one change per file: a file edited more than once shows every edit's hunks
+     * in order.
+     */
+    private fun reportedEdits(patch: ChatPart.Patch): List<OpenCodeFileChange> {
+        val messages = uiState.value.messages
+        val start = messages.indexOfFirst { it.id == patch.messageId }
+        if (start < 0) return emptyList()
+        val byFile = linkedMapOf<String, OpenCodeFileChange>()
+        messages
+            .drop(start)
+            .takeWhile { !it.isUser }
+            .flatMap { it.parts }
+            .filterIsInstance<ChatPart.Tool>()
+            .flatMap { it.edits }
+            .forEach { edit ->
+                val earlier = byFile[edit.displayPath]
+                byFile[edit.displayPath] =
+                    if (earlier == null) {
+                        edit
+                    } else {
+                        earlier.copy(
+                            patch =
+                                earlier.patch.orEmpty() +
+                                    edit.patch.orEmpty().lineSequence().dropWhile {
+                                        !it.startsWith(
+                                            "@@",
+                                        )
+                                    }.joinToString("\n"),
+                            added = earlier.added + edit.added,
+                            removed = earlier.removed + edit.removed,
+                        )
+                    }
+            }
+        return changesForPatch(byFile.values.toList(), patch.files)
     }
 
     /**
@@ -135,3 +199,21 @@ internal class ChatPreviews(
 
 /** At most this many folders of a changes card are asked for their repository's diff: one git call each. */
 private const val MAX_REPOSITORY_LOOKUPS = 8
+
+/** Whether [changes] has a change for every one of [files]. */
+private fun coversAll(
+    changes: List<OpenCodeFileChange>,
+    files: List<String>,
+): Boolean = files.isNotEmpty() && files.all { file -> changesForPatch(changes, listOf(file)).isNotEmpty() }
+
+/** The changes in [more] for files of [files] that [have] has none for. */
+private fun missingFrom(
+    have: List<OpenCodeFileChange>,
+    more: List<OpenCodeFileChange>,
+    files: List<String>,
+): List<OpenCodeFileChange> {
+    if (more.isEmpty()) return emptyList()
+    val missing = files.filter { file -> changesForPatch(have, listOf(file)).isEmpty() }
+    val known = have.map { it.displayPath }.toSet()
+    return if (files.isEmpty()) more.filter { it.displayPath !in known } else changesForPatch(more, missing)
+}

@@ -17,14 +17,16 @@ internal class TimelineGrouper {
     private class Turn(
         val messages: List<ChatMessage>,
         val closed: Boolean,
+        val running: Boolean,
         val rows: List<TimelineEntry>,
     ) {
         fun holds(
             transcript: List<ChatMessage>,
             from: Int,
             to: Int,
+            running: Boolean,
         ): Boolean {
-            if (messages.size != to - from || closed != to < transcript.size) return false
+            if (messages.size != to - from || closed != to < transcript.size || this.running != running) return false
             for (index in messages.indices) {
                 if (messages[index] !== transcript[from + index]) return false
             }
@@ -43,7 +45,11 @@ internal class TimelineGrouper {
     var regroupedTurns: Int = 0
         private set
 
-    fun group(messages: List<ChatMessage>): List<TimelineEntry> {
+    /** [running]: whether the chat's last turn is still running, so its changes card waits. */
+    fun group(
+        messages: List<ChatMessage>,
+        running: Boolean = false,
+    ): List<TimelineEntry> {
         val ranges = transcriptTurns(messages)
         val previous = turns
         val next = ArrayList<Turn>(ranges.size)
@@ -51,15 +57,16 @@ internal class TimelineGrouper {
         regroupedTurns = 0
         ranges.forEachIndexed { index, (from, to) ->
             val old = previous.getOrNull(index)
+            val turnRunning = running && index == ranges.lastIndex
             val turn =
-                if (old != null && old.holds(messages, from, to)) {
+                if (old != null && old.holds(messages, from, to, turnRunning)) {
                     old
                 } else {
                     if (firstChanged == ranges.size) firstChanged = index
                     regroupedTurns++
                     val slice = ArrayList(messages.subList(from, to))
                     val closed = to < messages.size
-                    Turn(slice, closed, groupTurn(slice, closed))
+                    Turn(slice, closed, turnRunning, groupTurn(slice, closed, turnRunning))
                 }
             next += turn
         }

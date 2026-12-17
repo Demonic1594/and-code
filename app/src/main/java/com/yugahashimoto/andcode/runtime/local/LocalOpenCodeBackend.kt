@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.runtime.local
 
 import com.yugahashimoto.andcode.core.api.ConfiguredProvider
+import com.yugahashimoto.andcode.core.api.ContextUsage
 import com.yugahashimoto.andcode.core.api.McpAuthRemoval
 import com.yugahashimoto.andcode.core.api.McpAuthStart
 import com.yugahashimoto.andcode.core.api.McpAuthStatus
@@ -86,6 +87,8 @@ class LocalOpenCodeBackend(
     ): Boolean = acpRuntime.deleteMessage(sessionId, messageId)
 
     override suspend fun listProviders(): ProviderCatalog = acpRuntime.listProviders()
+
+    override suspend fun contextUsage(sessionId: String): ContextUsage? = acpRuntime.contextUsage(sessionId)
 
     override suspend fun providerDirectory(): ProviderCatalog = acpRuntime.providerDirectory()
 

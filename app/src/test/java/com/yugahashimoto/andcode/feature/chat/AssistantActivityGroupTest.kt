@@ -504,6 +504,30 @@ class AssistantActivityGroupTest {
     }
 
     @Test
+    fun `a running turn whose last step finished still waits for its changes card`() {
+        // Between two steps the last message is done, but the turn is not: the card came up and
+        // then went away again when the next step started.
+        val betweenSteps =
+            listOf(
+                ChatMessage(id = "u1", isUser = true, parts = listOf(ChatPart.Text("t0", "fix it"))),
+                assistant("a1", tool("e1", "edit"), ChatPart.Patch("p1", listOf("app/Login.kt"), "a1")).copy(completedAt = 2_000L),
+            )
+        assertTrue(groupTurn(betweenSteps, closedByNextPrompt = false, running = true).none { it is TimelineEntry.Changes })
+        assertEquals(1, groupTurn(betweenSteps, closedByNextPrompt = false).count { it is TimelineEntry.Changes })
+
+        val grouper = TimelineGrouper()
+        assertTrue(grouper.group(betweenSteps, running = true).none { it is TimelineEntry.Changes })
+        // The same messages regroup once the run ends.
+        assertEquals(1, grouper.group(betweenSteps, running = false).count { it is TimelineEntry.Changes })
+    }
+
+    @Test
+    fun `a tool card drops a title that only repeats its name`() {
+        assertEquals(null, toolCardSubtitle(ChatPart.Tool("t1", "edit", ToolStatus.RUNNING, title = "Edit ")))
+        assertEquals("src/A.kt", toolCardSubtitle(ChatPart.Tool("t1", "edit", ToolStatus.RUNNING, title = "src/A.kt")))
+    }
+
+    @Test
     fun `a running turn shows no changes card until it finishes`() {
         val running =
             listOf(

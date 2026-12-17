@@ -54,6 +54,8 @@ sealed interface ChatPart {
         val filePaths: List<String> = emptyList(),
         /** Set when this tool call ran a subagent, so the transcript draws it as a subagent card. */
         val subagent: SubagentMeta? = null,
+        /** What the tool changed, as patches, when the agent reported its edits itself (OpenCode 2.x). */
+        val edits: List<OpenCodeFileChange> = emptyList(),
     ) : ChatPart
 
     data class Patch(override val id: String, val files: List<String>, val messageId: String) : ChatPart

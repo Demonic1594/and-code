@@ -401,7 +401,8 @@ fun ChatHomeScreen(
     val shownMessages = state.visibleMessages
     // Regroups only the turn a streamed token lands in, not the whole chat.
     val timelineGrouper = remember(state.sessionId) { TimelineGrouper() }
-    val timelineEntries = remember(shownMessages, timelineGrouper) { timelineGrouper.group(shownMessages) }
+    val timelineEntries =
+        remember(shownMessages, timelineGrouper, state.isRunning) { timelineGrouper.group(shownMessages, state.isRunning) }
     // A long chat shows its newest rows and loads older ones as the list nears the top. While the
     // user reads further up, the window is pinned to the row it starts at, so new output arriving at
     // the bottom does not slide what they are reading away; back at the bottom it follows again.
