@@ -36,8 +36,8 @@ jobs:
           INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
           TAG="${INPUT_TAG:-$(tr -d '[:space:]' < .release-version)}"
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "Tag '$TAG' is not of the form vX.Y.Z" >&2
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "Tag '$TAG' is not of the form vX.Y.Z or vX.Y.Z.N" >&2
             exit 1
           fi
           if ! grep -qF "versionName = \"${TAG#v}\"" app/build.gradle.kts; then

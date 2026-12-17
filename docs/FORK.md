@@ -138,7 +138,10 @@ AndCode LH, which it cannot update. The next release, the one that includes upst
 v1.2.57, was renamed by the owner from v1.2.51 to v1.2.55 before it went out (`versionName` 1.2.55,
 with v1.2.57's `versionCode` 88); no v1.2.51 was ever released. So until the owner says otherwise, a
 release takes upstream's `versionCode` and a `versionName` the owner picks. The release after it,
-v1.2.56, includes upstream's v1.2.58 (`versionName` 1.2.56, with v1.2.58's `versionCode` 89). Upstream has a v1.2.50 tag of its own (versionCode 81). `git fetch upstream main`
+v1.2.56, includes upstream's v1.2.58 (`versionName` 1.2.56, with v1.2.58's `versionCode` 89). v1.2.56.1 is a fork-only fix release with no upstream sync:
+`versionName` 1.2.56.1 and `versionCode` 90, one above upstream's, so the next release that syncs
+upstream needs a `versionCode` above 90 even if upstream's is not (Fork release accepts a fourth
+number, `vX.Y.Z.N`, for such releases). Upstream has a v1.2.50 tag of its own (versionCode 81). `git fetch upstream main`
 brings no tags, but a plain `git fetch upstream` does, and a clone that holds that tag keeps it when
 it fetches `origin`; `git fetch origin tag v1.2.50` refuses to replace it. So before listing the
 fork's changes since this release, run:
