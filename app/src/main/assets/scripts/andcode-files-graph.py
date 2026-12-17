@@ -1784,8 +1784,9 @@ def reference_labels(simple, qualifier, base, matches):
     A definition and every other line keep no label.
     """
     try:
-        real_path = getattr(S, "_canonical")  # the server's own way, which asks about a folder once per call
-    except (AttributeError, KeyError):
+        # The server's own way, which asks about a folder once per call; pathlib's where the server has none.
+        real_path = getattr(S, "_canonical", Path.resolve)
+    except KeyError:
         real_path = Path.resolve
     real = {}
 

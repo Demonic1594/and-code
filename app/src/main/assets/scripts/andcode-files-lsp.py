@@ -585,6 +585,7 @@ class Client:
         self.last_used = time.monotonic()
         # Calls handed this client by client_for and not yet done with it; only an unused one is stopped.
         self.users = 0
+        self.key = None  # (family, root) it is kept under, set by client_for
         self.answered = False
         self.loaded = False  # a non-empty answer came back, so the project has loaded
         self.load_s = None  # how long the project took to load, once it has
