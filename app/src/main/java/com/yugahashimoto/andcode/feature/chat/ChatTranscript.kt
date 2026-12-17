@@ -7,6 +7,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageError
 import com.yugahashimoto.andcode.core.api.OpenCodePart
 import com.yugahashimoto.andcode.core.api.PromptAttachment
+import com.yugahashimoto.andcode.core.util.UnifiedDiff
 import com.yugahashimoto.andcode.runtime.local.AgentMessages
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -398,7 +399,7 @@ internal fun OpenCodePart.toChatPart(messageId: String): ChatPart? {
                 todos = parsedTodos,
                 filePaths = writtenFiles,
                 subagent = subagent,
-                edits = if (status != ToolStatus.ERROR) contentEdits(stateMap["metadata"]) else emptyList(),
+                edits = toolEdits(status, toolName, stateMap, rawOutput),
             )
         }
         "patch" -> ChatPart.Patch(partId, extractPatchFiles(stateMap), messageId)
@@ -575,6 +576,52 @@ internal fun toChatMessage(message: OpenCodeMessage): ChatMessage? {
         costUsd = message.info.cost,
     )
 }
+
+/** The edits a tool made: those it reported, else for a finished write the file it wrote. None for a failed tool. */
+private fun toolEdits(
+    status: ToolStatus,
+    toolName: String,
+    state: Map<String, JsonElement>,
+    output: String?,
+): List<OpenCodeFileChange> =
+    when (status) {
+        ToolStatus.ERROR -> emptyList()
+        ToolStatus.COMPLETED -> contentEdits(state["metadata"]).ifEmpty { writtenEdits(toolName, state["input"], output) }
+        else -> contentEdits(state["metadata"])
+    }
+
+/**
+ * The file a write tool made, as a patch built from its input, for a write that reported no diff:
+ * OpenCode 2.x sends none for its `write` tool. A file the tool says it created is all new lines.
+ * One it overwrote is the file as written, all lines added, since the input has no earlier text;
+ * it is marked [WRITTEN_WHOLE] so the review screen takes it only when nothing else has the file.
+ */
+private fun writtenEdits(
+    toolName: String,
+    input: JsonElement?,
+    output: String?,
+): List<OpenCodeFileChange> {
+    val args = (input as? JsonObject)?.takeIf { toolName.lowercase() in WRITING_TOOLS }
+    val content = (args?.get("content") as? JsonPrimitive)?.takeIf { it.isString }?.content
+    val path = args?.let { toolFilePaths(it).singleOrNull() }
+    val patch = if (content != null && path != null) UnifiedDiff.of(path, null, content) else null
+    if (patch == null) return emptyList()
+    // OpenCode says "Created file successfully", Claude Code "File created successfully".
+    val said = output?.trimStart().orEmpty()
+    val created = said.startsWith("Created file") || said.startsWith("File created")
+    return listOf(
+        OpenCodeFileChange(
+            file = path,
+            patch = patch,
+            // The content's own lines: counting the patch's `+` lines would skip one starting `++`.
+            added = content.orEmpty().removeSuffix("\n").split('\n').size,
+            status = if (created) "added" else WRITTEN_WHOLE,
+        ),
+    )
+}
+
+/** The status of a change [writtenEdits] made from an overwrite: the file as written, not a diff. */
+internal const val WRITTEN_WHOLE = "andcode-written-whole"
 
 /** The edits a tool's metadata carries as patches (see [AcpProtocolCodec.KEY_CONTENT_DIFFS]). */
 private fun contentEdits(metadata: JsonElement?): List<OpenCodeFileChange> =

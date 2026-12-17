@@ -192,12 +192,15 @@ internal fun parseSubagentMeta(
         // Antigravity maps onto the Claude run: it likewise groups the child's parts under the card.
         ClaudeStreamJsonParser.isSubagentToolName(toolName) || toolName == ANTIGRAVITY_SUBAGENT_TOOL ->
             parseClaudeRunMeta(partId, state, status, output, error)
-        toolName == OPENCODE_TASK_TOOL && openCodeTaskSessionId(state) != null -> parseOpenCodeTaskMeta(state, status)
+        toolName in OPENCODE_TASK_TOOLS && openCodeTaskSessionId(state) != null -> parseOpenCodeTaskMeta(state, status)
         else -> null
     }
 
-/** OpenCode's subagent tool. Its metadata names the subagent's own session once it started. */
-private const val OPENCODE_TASK_TOOL = "task"
+/**
+ * OpenCode's subagent tool: `task` up to 1.x, `subagent` from 2.x, which runs the child in the
+ * background. Its metadata names the subagent's own session once it started.
+ */
+private val OPENCODE_TASK_TOOLS = setOf("task", "subagent")
 
 private fun openCodeTaskSessionId(state: Map<String, JsonElement>): String? {
     val metadata = state["metadata"] as? JsonObject ?: return null
@@ -205,7 +208,7 @@ private fun openCodeTaskSessionId(state: Map<String, JsonElement>): String? {
 }
 
 /**
- * An OpenCode `task` card, opened like a Codex subagent: its session is a real OpenCode session,
+ * An OpenCode `task` or `subagent` card, opened like a Codex subagent: its session is a real OpenCode session,
  * so the chat loads it by id, read-only, with the way back to the parent.
  */
 private fun parseOpenCodeTaskMeta(
@@ -214,13 +217,19 @@ private fun parseOpenCodeTaskMeta(
 ): SubagentMeta.CodexActivity {
     val input = state["input"] as? JsonObject
     return SubagentMeta.CodexActivity(
-        agentName = input?.string("description")?.takeIf(String::isNotBlank) ?: input?.string("subagent_type"),
+        // 1.x names the agent in `subagent_type`, 2.x in `agent`.
+        agentName =
+            input?.string("description")?.takeIf(String::isNotBlank)
+                ?: input?.string("subagent_type")
+                ?: input?.string("agent"),
         agentPath = null,
         kind = null,
         state =
-            when (status) {
-                ToolStatus.COMPLETED -> SubagentState.FINISHED
-                ToolStatus.ERROR -> SubagentState.FAILED
+            when {
+                status == ToolStatus.ERROR -> SubagentState.FAILED
+                // 2.x's call returns as soon as the child starts, which keeps working in the background.
+                (state["metadata"] as? JsonObject)?.string("status") == "running" -> SubagentState.STARTED
+                status == ToolStatus.COMPLETED -> SubagentState.FINISHED
                 else -> SubagentState.STARTED
             },
         model = null,

@@ -174,6 +174,83 @@ class ChatViewModelPatchDiffTest {
         }
 
     @Test
+    fun `a file OpenCode's write tool created shows as all new lines`() =
+        runTest(dispatcher) {
+            // OpenCode 2.x's write tool reports no diff, so a file it made outside any repository
+            // left the review with "Diff unavailable".
+            val backend = FakeTarget(diffCapable = false)
+            val viewModel = ChatViewModel(backend = backend, eventFlow = backend.events).also { advanceUntilIdle() }
+            viewModel.sendMessage("Hello")
+            advanceUntilIdle()
+            emitWrite(backend, "/scratch/q.graphql", "type Query {\n  a: Int\n}\n", "Created file successfully: /scratch/q.graphql")
+
+            viewModel.openPatchDiff(ChatPart.Patch("p1", listOf("/scratch/q.graphql"), "m1"))
+            advanceUntilIdle()
+
+            val change = (viewModel.uiState.value.patchDiff as PatchDiffState.Loaded).changes.single()
+            assertEquals("/scratch/q.graphql", change.displayPath)
+            assertEquals(3, change.added)
+            assertEquals("added", change.status)
+            assertTrue(change.patch.orEmpty().startsWith("--- /dev/null\n+++ b//scratch/q.graphql\n@@ -0,0 +1,3 @@"))
+        }
+
+    @Test
+    fun `an overwrite gives way to a real diff and fills in only where none is found`() =
+        runTest(dispatcher) {
+            val backend = FakeTarget(diffCapable = true)
+            val viewModel = ChatViewModel(backend = backend, eventFlow = backend.events).also { advanceUntilIdle() }
+            viewModel.sendMessage("Hello")
+            advanceUntilIdle()
+            emitWrite(backend, "/scratch/a.txt", "new\n", "Wrote file successfully: /scratch/a.txt")
+
+            // The runtime has the file's real before and after: the overwrite's text is not shown.
+            val real = OpenCodeFileChange(file = "/scratch/a.txt", patch = "@@ -1 +1 @@\n-old\n+new", added = 1, removed = 1)
+            backend.diffResult = listOf(real)
+            viewModel.openPatchDiff(ChatPart.Patch("p1", listOf("/scratch/a.txt"), "m1"))
+            advanceUntilIdle()
+            assertEquals(listOf(real), (viewModel.uiState.value.patchDiff as PatchDiffState.Loaded).changes)
+
+            // Nothing else has it: the file as written is better than no diff at all.
+            backend.diffResult = emptyList()
+            viewModel.openPatchDiff(ChatPart.Patch("p2", listOf("/scratch/a.txt"), "m1"))
+            advanceUntilIdle()
+            val change = (viewModel.uiState.value.patchDiff as PatchDiffState.Loaded).changes.single()
+            assertEquals(WRITTEN_WHOLE, change.status)
+            assertEquals(1, change.added)
+        }
+
+    private suspend fun emitWrite(
+        backend: FakeTarget,
+        path: String,
+        content: String,
+        output: String,
+    ) {
+        backend.events.emit(OpenCodeEvent.MessageUpdated(OpenCodeMessageInfo(id = "m1", sessionId = "s1", role = "assistant")))
+        backend.events.emit(
+            OpenCodeEvent.MessagePartUpdated(
+                OpenCodePart(
+                    id = "m1:tool:w1",
+                    sessionId = "s1",
+                    messageId = "m1",
+                    type = "tool",
+                    tool = "write",
+                    state =
+                        mapOf(
+                            "status" to JsonPrimitive("completed"),
+                            "input" to
+                                buildJsonObject {
+                                    put("path", path)
+                                    put("content", content)
+                                },
+                            "output" to JsonPrimitive(output),
+                        ),
+                ),
+            ),
+        )
+        dispatcher.scheduler.advanceUntilIdle()
+    }
+
+    @Test
     fun `dismissing clears the dialog`() =
         runTest(dispatcher) {
             val backend = FakeTarget(diffCapable = false)

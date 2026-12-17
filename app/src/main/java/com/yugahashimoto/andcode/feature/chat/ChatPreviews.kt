@@ -53,9 +53,11 @@ internal class ChatPreviews(
                 }
             val recorded = fromRuntime.ifEmpty { restorePoints.snapshotChanges(sessionId, patch) }
             // Files neither had (outside any repository, or in a folder no snapshot covers) come
-            // from the edits the agent reported itself, then from the git repository each is in.
-            val withReported = recorded + missingFrom(recorded, reportedEdits(patch), patch.files)
-            val changes =
+            // from the edits the agent reported itself, then from the git repository each is in,
+            // and last from what an overwrite wrote, which shows the file but not what it replaced.
+            val (whole, reported) = reportedEdits(patch).partition { it.status == WRITTEN_WHOLE }
+            val withReported = recorded + missingFrom(recorded, reported, patch.files)
+            val withRepository =
                 withReported +
                     missingFrom(
                         withReported,
@@ -70,6 +72,7 @@ internal class ChatPreviews(
                         },
                         patch.files,
                     )
+            val changes = withRepository + missingFrom(withRepository, whole, patch.files)
             // A dialog dismissed and reopened on a different patch while this fetch was still in
             // flight must not have its answer land on the wrong card.
             uiState.update {
@@ -89,7 +92,7 @@ internal class ChatPreviews(
     /**
      * The edits the agent reported for [patch]'s turn (OpenCode 2.x sends each edited file's text
      * before and after), one change per file: a file edited more than once shows every edit's hunks
-     * in order.
+     * in order, from the last overwrite on.
      */
     private fun reportedEdits(patch: ChatPart.Patch): List<OpenCodeFileChange> {
         val messages = uiState.value.messages
@@ -105,7 +108,8 @@ internal class ChatPreviews(
             .forEach { edit ->
                 val earlier = byFile[edit.displayPath]
                 byFile[edit.displayPath] =
-                    if (earlier == null) {
+                    // An overwrite replaces whatever the file had, earlier edits included.
+                    if (earlier == null || edit.status == WRITTEN_WHOLE) {
                         edit
                     } else {
                         earlier.copy(
@@ -215,5 +219,10 @@ private fun missingFrom(
     if (more.isEmpty()) return emptyList()
     val missing = files.filter { file -> changesForPatch(have, listOf(file)).isEmpty() }
     val known = have.map { it.displayPath }.toSet()
-    return if (files.isEmpty()) more.filter { it.displayPath !in known } else changesForPatch(more, missing)
+    return when {
+        files.isEmpty() -> more.filter { it.displayPath !in known }
+        // Every file is had: an empty list would read as "no filter" and let all of [more] in.
+        missing.isEmpty() -> emptyList()
+        else -> changesForPatch(more, missing)
+    }
 }
