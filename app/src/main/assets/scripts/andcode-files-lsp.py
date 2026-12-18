@@ -23,7 +23,10 @@ does only once the user has agreed, or ANDCODE_LSP_BUILD=1 is set. Off by defaul
 it on, and ANDCODE_LSP=1 or 0 overrides that file. A server starts on its first use,
 for one project root, and stops after IDLE seconds without a request (5 minutes by
 default, longer for a server that was slow to load its project), when the files server
-exits, or when a third one would start, so it costs no memory unless it is used. Reading
+exits, or when a third one would start, so it costs no memory unless it is used. One tool
+call starts at most MAX_STARTS_PER_CALL servers: a call that would need one for each of
+many folders (a call graph through every package of a monorepo) would spend its time
+starting and stopping them, so the folders past that are matched by name. Reading
 or editing a file starts its server in the background when that server only parses the
 project (see warm), so a project that takes a minute to load has usually loaded by the time an agent
 asks for references. Every answer falls back to the name-based one when no
@@ -90,6 +93,9 @@ LOAD_WAIT_S = 10
 # A later call, while the load an earlier one saw goes on, waits only this long before falling back.
 LOAD_RECHECK_S = 3
 MAX_SERVERS = 2
+# The most servers one tool call starts (see begin_call): the two slots, filled once. A call that would
+# start a third has no slot for it without stopping one it just started, only to start that again later.
+MAX_STARTS_PER_CALL = MAX_SERVERS
 # The work-done token this client sends with each of its own requests begins with this. A server then
 # reports that request's own work (pyright's "Finding references") under it, apart from loading the project.
 OWN_PROGRESS = "andcode/"
@@ -291,8 +297,16 @@ def enabled():
     return _config().get("enabled") is True
 
 
-# Whether the tool call on this thread passed allow_build (see allowing_builds).
+# Whether the tool call on this thread passed allow_build (see allowing_builds), and how many language
+# servers the call has started (see begin_call).
 _CALL = threading.local()
+
+
+def begin_call():
+    """Marks this thread as running one tool call: the servers it starts are counted from here, against
+    MAX_STARTS_PER_CALL. The files server calls it where a call starts, on the call's own thread; code that
+    asks for a server outside a call (a warm-up, a test) starts as many as the slots allow."""
+    _CALL.starts = 0
 
 
 class allowing_builds:
@@ -1173,6 +1187,8 @@ def client_for(path, project_root, evict=True, may_start=None):
     counts as in use until [release]: it is not stopped to make room for another server meanwhile. With
     [evict] false, no idle server is stopped to make room: none is started when every slot is taken. With
     [may_start], a server is started only when may_start(argv, root) is true for the command chosen now.
+    A call that began with begin_call starts at most MAX_STARTS_PER_CALL servers: past that it gets (None,
+    why not), and no server is stopped for it.
     """
     if not enabled():
         return None, None
@@ -1182,13 +1198,17 @@ def client_for(path, project_root, evict=True, may_start=None):
     root = workspace_root(path, project_root)
     key = (spec["family"], str(root))
     with _LOCK:
+        # Counted from here, so that a call past its count stops no server to make room for one it may not start.
+        starts = getattr(_CALL, "starts", None)
+        at_count = starts is not None and starts >= MAX_STARTS_PER_CALL
         builds = builds_allowed()
         client = _CLIENTS.get(key)
         if client is not None and client.alive() and builds and not client.builds and spec["family"] in OFFLINE_FAMILIES:
             # Started offline by an earlier call; this one may build, so it starts again with its downloads on.
             with _USERS_LOCK:
                 unused = client.users == 0
-            if unused:
+            # Not when this call may start no more: the offline one serves it, and a later call starts it afresh.
+            if unused and not at_count:
                 _CLIENTS.pop(key).stop()
                 _FAILED.pop(key, None)
                 client = None
@@ -1238,6 +1258,11 @@ def client_for(path, project_root, evict=True, may_start=None):
             return None, f"not enough time left in this call to start {Path(argv[0]).name}"
         if not evict and len(_CLIENTS) >= MAX_SERVERS:
             return None, f"the {MAX_SERVERS} language servers that can run at once are running"
+        if at_count:
+            return None, (
+                f"this call already started {MAX_STARTS_PER_CALL} language server(s), the most for one answer, "
+                f"so {Path(argv[0]).name} is not started for {root}"
+            )
         while len(_CLIENTS) >= MAX_SERVERS:
             # The least recently used server that no call is using; stopping one in use would cut that
             # call's answer short. With every one busy, this call answers by name like any other refusal.
@@ -1257,6 +1282,8 @@ def client_for(path, project_root, evict=True, may_start=None):
             client.users += 1
         _CLIENTS[key] = client
         client.key = key
+        if starts is not None:
+            _CALL.starts = starts + 1
         if _REAPER["thread"] is None:
             _REAPER["thread"] = threading.Thread(target=_reap_idle, name="lsp-reaper", daemon=True)
             _REAPER["thread"].start()

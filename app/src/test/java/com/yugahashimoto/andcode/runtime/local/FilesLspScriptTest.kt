@@ -37,7 +37,7 @@ class FilesLspScriptTest {
         bin = folder.newFolder("bin")
         log = File(folder.root, "lsp.log")
         answers = File(folder.root, "answers.json")
-        write("pyproject.toml", "[project]", "name = \"demo\"")
+        write(PYPROJECT, "[project]", "name = \"demo\"")
         write("pkg/__init__.py")
         write(
             "pkg/a.py",
@@ -271,9 +271,9 @@ class FilesLspScriptTest {
     @Test
     fun `a server another call is using is not stopped to make room for another`() {
         val other = folder.newFolder("other")
-        File(other, "pyproject.toml").writeText("[project]\nname = \"other\"\n")
-        File(other, "x.py").writeText("def render(z):\n    return z\n")
-        val x = File(other, "x.py").canonicalPath
+        File(other, PYPROJECT).writeText("[project]\nname = \"other\"\n")
+        File(other, X_PY).writeText("def render(z):\n    return z\n")
+        val x = File(other, X_PY).canonicalPath
         val root = other.canonicalPath
         val reply =
             tool(
@@ -281,12 +281,12 @@ class FilesLspScriptTest {
                 """{"name": "render", "file": "pkg/a.py"}""",
                 after =
                     listOf(
-                        "L = m.LSP",
+                        HOLD_A_CLIENT,
                         "L.MAX_SERVERS = 1",
-                        "first, _ = L.client_for(os.path.abspath('pkg/a.py'), os.getcwd())",
+                        CLIENT_OF_THE_PROJECT,
                         "second, why = L.client_for(r'$x', r'$root')",
                         "print('BUSY=' + str(second is None) + ' ALIVE=' + str(first.alive()) + ' WHY=' + str(why))",
-                        "L.release(first)",
+                        RELEASE_THE_CLIENT,
                         "second, why = L.client_for(r'$x', r'$root')",
                         "print('FREED=' + str(second is not None) + ' ALIVE=' + str(first.alive()))",
                         "L.release(second)",
@@ -295,6 +295,91 @@ class FilesLspScriptTest {
 
         assertTrue(reply, reply.contains("BUSY=True ALIVE=True WHY=the 1 language servers that can run at once are busy with other calls"))
         assertTrue(reply, reply.contains("FREED=True ALIVE=False"))
+    }
+
+    /**
+     * A call that would need a server for each of many folders (a call graph through every package of a
+     * monorepo) would spend its time starting and stopping them: two slots, each refilled from the next
+     * folder. So one call starts at most MAX_STARTS_PER_CALL, and the folders past that are matched by name.
+     */
+    @Test
+    fun `one tool call starts at most two language servers, and stops none to make room for a third`() {
+        // Canonical, as the client resolves a root: on some systems the temporary folder is behind a link.
+        val others =
+            (2..4).map { number ->
+                folder.newFolder("project$number").also { other ->
+                    File(other, PYPROJECT).writeText("[project]\nname = \"other$number\"\n")
+                    File(other, X_PY).writeText("def render(z):\n    return z\n")
+                }.canonicalPath
+            }
+        val reply =
+            tool(
+                "files_find_references",
+                """{"name": "render", "file": "pkg/a.py"}""",
+                after =
+                    listOf(
+                        HOLD_A_CLIENT,
+                        // The call above left the fixture's server running: the first lookup reuses it.
+                        "L.begin_call()",
+                        CLIENT_OF_THE_PROJECT,
+                        "second, _ = L.client_for(r'${others[0]}/x.py', r'${others[0]}')",
+                        RELEASE_THE_CLIENT,
+                        "L.release(second)",
+                        "third, _ = L.client_for(r'${others[1]}/x.py', r'${others[1]}')",
+                        "L.release(third)",
+                        "fourth, why = L.client_for(r'${others[2]}/x.py', r'${others[2]}')",
+                        "print('FOURTH=' + str(fourth is None) + ' WHY=' + str(why))",
+                        "print('ALIVE=' + json.dumps(sorted(c.alive() for c in L._CLIENTS.values())))",
+                        "L.begin_call()",
+                        "fifth, _ = L.client_for(r'${others[2]}/x.py', r'${others[2]}')",
+                        "print('FIFTH=' + str(fifth is not None))",
+                        "L.release(fifth)",
+                        "L.stop_all()",
+                    ),
+            )
+
+        assertTrue(reply, reply.contains("FOURTH=True WHY=this call already started 2 language server(s), the most for one answer"))
+        assertTrue(reply, reply.contains("so pyright-langserver is not started for ${others[2]}"))
+        assertTrue(reply, reply.contains("ALIVE=[true, true]"))
+        assertTrue(reply, reply.contains("FIFTH=True"))
+    }
+
+    @Test
+    fun `past the count, a call that may build keeps the offline server instead of stopping it`() {
+        File(bin, "rust-analyzer").apply {
+            writeText(fakeServer.readText())
+            setExecutable(true)
+        }
+        write("Cargo.toml", "[package]", "name = \"demo\"")
+        write("src/lib.rs", "pub fn render() {}")
+        val reply =
+            tool(
+                "files_find_references",
+                """{"name": "render", "file": "pkg/a.py"}""",
+                after =
+                    listOf(
+                        HOLD_A_CLIENT,
+                        "path, root = os.path.abspath('src/lib.rs'), os.getcwd()",
+                        "offline, _ = L.client_for(path, root)",
+                        "print('OFFLINE=' + str(offline is not None) + ' BUILDS=' + str(offline.builds))",
+                        "L.release(offline)",
+                        "with L.allowing_builds(True):",
+                        "    L.begin_call()",
+                        "    L._CALL.starts = 2",
+                        "    kept, _ = L.client_for(path, root)",
+                        "    print('KEPT=' + str(kept is offline) + ' BUILDS=' + str(kept.builds))",
+                        "    L.release(kept)",
+                        "    L._CALL.starts = 0",
+                        "    afresh, _ = L.client_for(path, root)",
+                        "    print('AFRESH=' + str(afresh is not offline) + ' BUILDS=' + str(afresh.builds))",
+                        "    L.release(afresh)",
+                        "L.stop_all()",
+                    ),
+            )
+
+        assertTrue(reply, reply.contains("OFFLINE=True BUILDS=False"))
+        assertTrue(reply, reply.contains("KEPT=True BUILDS=False"))
+        assertTrue(reply, reply.contains("AFRESH=True BUILDS=True"))
     }
 
     @Test
@@ -306,15 +391,15 @@ class FilesLspScriptTest {
                 after =
                     listOf(
                         "import threading, time",
-                        "L = m.LSP",
-                        "first, _ = L.client_for(os.path.abspath('pkg/a.py'), os.getcwd())",
+                        HOLD_A_CLIENT,
+                        CLIENT_OF_THE_PROJECT,
                         "held = threading.Event()",
                         // Holds the servers' lock for 2 s, as starting a server does.
                         "starting = threading.Thread(target=lambda: (L._LOCK.acquire(), held.set(), time.sleep(2), L._LOCK.release()))",
                         "starting.start()",
                         "held.wait()",
                         "began = time.monotonic()",
-                        "L.release(first)",
+                        RELEASE_THE_CLIENT,
                         "print('WAITED=' + str(time.monotonic() - began > 1) + ' USERS=' + str(first.users))",
                         "starting.join()",
                     ),
@@ -482,6 +567,13 @@ class FilesLspScriptTest {
         }.getOrDefault(false)
 
     private companion object {
+        // Lines of the Python driver, and file names, that appear more than twice in this file.
+        const val HOLD_A_CLIENT = "L = m.LSP"
+        const val CLIENT_OF_THE_PROJECT = "first, _ = L.client_for(os.path.abspath('pkg/a.py'), os.getcwd())"
+        const val RELEASE_THE_CLIENT = "L.release(first)"
+        const val PYPROJECT = "pyproject.toml"
+        const val X_PY = "x.py"
+
         val script: File =
             listOf("src/main/assets/scripts/andcode-files-mcp.py", "app/src/main/assets/scripts/andcode-files-mcp.py")
                 .map(::File)
