@@ -185,6 +185,11 @@ the next sync. It differs in two points: the early return is a `return` from `on
 is its own function in the fork, and it leaves out the `@Suppress("LargeClass")` upstream adds, as
 the class is in the detekt baseline here.
 
+Upstream #793 (deleting a chat falls back to HTTP when the on-device OpenCode lacks
+`session/delete`) was ported ahead of its merge upstream, at the owner's request; compare it with
+upstream's final version at the next sync. It is upstream's change with one line fewer, the import
+of `OpenCodeApiException`, which the fork already had.
+
 The fork maintains only `README.md` and `README.ja.md`. The other translations come from upstream
 and follow it, so the "update every translation" rule in [`docs/TRANSLATION.md`](TRANSLATION.md)
 does not apply to fork-only README changes. The note after the language links in the two READMEs
