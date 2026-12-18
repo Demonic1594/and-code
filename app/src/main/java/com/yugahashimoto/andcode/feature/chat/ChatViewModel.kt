@@ -37,6 +37,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.local.CodexTarget
 import com.yugahashimoto.andcode.runtime.local.VideoAttachmentHelper
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -110,6 +111,15 @@ class ChatViewModel(
     private val streamErrorFlow: Flow<String?>? = null,
     /** Wall clock, replaced in tests by the virtual one the watchdog is advanced against. */
     private val now: () -> Long = System::currentTimeMillis,
+    /**
+     * Where a transcript is converted for the screen. A chat reads its whole transcript when it
+     * opens, at each poll of a running turn and at a turn's end, and converting it on the main
+     * thread froze the app on a long chat until the system offered to close it. So the app passes
+     * `Dispatchers.Default` (see [ChatStreamCache.readTranscript]). The default keeps the conversion
+     * on the caller's dispatcher, which tests that drive the view model on a virtual clock need:
+     * they do not wait for another thread.
+     */
+    private val transcriptDispatcher: CoroutineDispatcher? = null,
     /**
      * Suspends until the app is back in the foreground. Gates the connection probe and the stall
      * watchdog, both of which poll on a fixed interval for as long as a chat is open; without this
@@ -350,10 +360,11 @@ class ChatViewModel(
             isDiscarded = rewind::isDiscarded,
             isSteered = { sessionId, messageId -> messageId in runningChats[sessionId]?.steeredIds.orEmpty() },
             now = now,
+            transcriptDispatcher = transcriptDispatcher,
         )
 
     private val messageEdit =
-        ChatMessageEdit(backend, viewModelScope, _uiState, toUiMessage = streamCache::toUiMessage, reportError = { reportError(it) })
+        ChatMessageEdit(backend, viewModelScope, _uiState, streamCache, reportError = { reportError(it) })
 
     private val previews = ChatPreviews(backend, viewModelScope, _uiState, turnSnapshots, restorePoints)
 
@@ -2495,6 +2506,10 @@ class ChatViewModel(
                 messages = emptyList(),
                 attachments = emptyList(),
                 imagePreviews = emptyList(),
+                // The transcript may still be loading, and the release above drops a conversion
+                // under way ([TranscriptBubbles.forget]): nothing is left to clear this, and the
+                // chat would come back on its spinner for good.
+                isLoadingHistory = false,
             )
         }
     }
@@ -2529,8 +2544,8 @@ class ChatViewModel(
         val generation = _uiState.value.chatGeneration
         val refreshed =
             if (session != null) {
-                runCatching { currentBackend.listMessages(session) }
-                    .onSuccess { messages ->
+                streamCache.readTranscript(currentBackend, session)
+                    .onSuccess { read ->
                         if (_uiState.value.chatGeneration != generation) return@onSuccess
                         val retainedIds = streamCache.streamedIds
                         // Recovery runs while a turn may still be streaming on the server;
@@ -2546,7 +2561,7 @@ class ChatViewModel(
                             it.copy(
                                 messages =
                                     mergeReloadedMessages(
-                                        messages.mapNotNull(streamCache::toUiMessage),
+                                        streamCache.shown(read),
                                         it.messages,
                                         retainIds = retainedIds,
                                         retainUserIds = retainUserIds,
