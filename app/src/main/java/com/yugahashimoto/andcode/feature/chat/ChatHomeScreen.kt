@@ -833,13 +833,13 @@ fun ChatHomeScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { showSidePanel = true }) {
-                            Icon(Icons.Default.Tune, contentDescription = stringResource(R.string.side_panel_tools_title))
-                        }
+                        // Left to right: a new chat, find in this one, the tools panel, then the menu. Find and the
+                        // menu need messages to act on, so they come and go together around the tools button.
+                        val hasMessages = state.messages.isNotEmpty()
                         IconButton(onClick = onNewChat) {
                             Icon(Icons.Default.Add, contentDescription = stringResource(R.string.new_chat))
                         }
-                        if (state.messages.isNotEmpty()) {
+                        if (hasMessages) {
                             IconButton(onClick = {
                                 findActive = true
                                 findSessionId = state.sessionId
@@ -847,6 +847,11 @@ fun ChatHomeScreen(
                             }) {
                                 Icon(Icons.Default.Search, contentDescription = stringResource(R.string.chat_find_open))
                             }
+                        }
+                        IconButton(onClick = { showSidePanel = true }) {
+                            Icon(Icons.Default.Tune, contentDescription = stringResource(R.string.side_panel_tools_title))
+                        }
+                        if (hasMessages) {
                             Box {
                                 IconButton(onClick = { showChatMenu = true }) {
                                     Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.chat_menu_more))
