@@ -120,6 +120,25 @@ class StorageAreasTest {
     }
 
     @Test
+    fun `the uv cache counts with the caches, and only uv may empty it`() {
+        val wheel = write(files, "runtime/environment/rootfs/root/.cache/uv/archive-v0/one/wheel.pyd", 600)
+        write(files, "runtime/environment/rootfs/root/.cache/uv/environments-v2/tool/bin", 20)
+        val scan = scan()
+
+        val usage = areas.breakdown(scan).associate { it.area to it.bytes }
+
+        // With the caches, not in the Linux environment's remainder, and still counted once.
+        assertEquals(8_040L + 620L, usage[StorageArea.CACHES])
+        assertEquals(5_000L, usage[StorageArea.LINUX])
+        assertEquals(scan.bytes, usage.values.sum())
+        val caches = areas.cleanups(scan()).single { it.area == StorageArea.CACHES }
+        assertFalse(caches.folders.any { it.name == "uv" })
+        assertFalse("nor one by one from the browser", areas.deletable(wheel))
+        areas.clean(caches)
+        assertTrue(wheel.exists())
+    }
+
+    @Test
     fun `deleting from the browser keeps hard-link data too`() {
         val data = write(files, "runtime/environment/rootfs/root/.cache/pip/http/.l2s.wheel0001", 500)
         write(files, "runtime/environment/rootfs/root/.cache/pip/http/wheel", 200)

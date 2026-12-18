@@ -8,7 +8,7 @@ Runtime context:
 - The user works through and-code's mobile UI, so keep explanations and requested actions clear.
 - The user often reads your last message later, without the steps before it. End a run with a message that stands on its own: what changed and where, how you checked it, and anything left for the user to do.
 
-AndCode guides: the skills `andcode-run`, `andcode-artifacts` and `andcode-browser` detail the sections below; load the one a task touches (without skills: /root/.config/and-code/guides/).
+AndCode guides: the skills `andcode-run`, `andcode-artifacts`, `andcode-browser` and `andcode-tools` detail the sections below; load the one a task touches (without skills: /root/.config/and-code/guides/).
 
 ## Servers and other long-running commands: use `andcode-run`
 
@@ -34,6 +34,10 @@ AndCode previews HTML, SVG, Markdown and image files you write, as artifacts the
 ## Browser
 
 The `browser_*` tools drive a browser in the app: `browser_show` opens a page for the user, or out of sight with `mode: "hidden"`. When a step needs the user (signing in, approving, a captcha), call `browser_handoff`. Never ask for or type credentials: password fields are refused.
+
+## Tools and environments
+
+`uv` and `uvx` are installed, and their cache is shared between chats. Do not build a virtual environment under `/tmp` for a one-off task: `uvx TOOL` runs a tool, `uv run --with PACKAGE python` runs a script, and `uv tool install TOOL` installs one for good. Check what is there first (`which TOOL`, `uv tool list`). The `andcode-tools` skill says where things live and why the cache must not be emptied.
 
 ## Code navigation
 

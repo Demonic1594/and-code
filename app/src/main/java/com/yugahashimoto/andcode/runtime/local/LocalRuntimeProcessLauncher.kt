@@ -333,7 +333,7 @@ internal fun localRuntimeEnvironment(
         put("SHELL", "/bin/bash")
         // Which AndCode the agent runs in, for a bug report or a check that a fix has shipped.
         put("ANDCODE_VERSION", BuildConfig.VERSION_NAME)
-        put("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin")
+        put("PATH", GUEST_AGENT_PATH)
         put("JAVA_HOME", "/usr/lib/jvm/java-17-openjdk")
         put("TMPDIR", "/tmp")
         put("XDG_CONFIG_HOME", "/root/.config")

@@ -136,7 +136,6 @@ object AntigravitySandboxLauncher {
     ): Map<String, String> =
         localRuntimeEnvironment(runtime.commandSuite.environment(), tmp) +
             mapOf(
-                "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin",
                 "HOME" to "/root",
                 "TERM" to "xterm-256color",
                 "AGY_CLI_DISABLE_AUTO_UPDATE" to "1",
