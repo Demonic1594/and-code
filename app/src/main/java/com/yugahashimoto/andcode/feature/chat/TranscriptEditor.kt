@@ -1,5 +1,14 @@
 package com.yugahashimoto.andcode.feature.chat
 
+import android.graphics.Typeface
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,13 +18,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -23,13 +32,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.yugahashimoto.andcode.R
@@ -140,14 +153,83 @@ internal fun TranscriptEditorDialog(
                 if (draft == null) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 } else {
-                    OutlinedTextField(
-                        value = text,
+                    TranscriptTextField(
+                        text = text,
                         onValueChange = { text = it },
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         modifier = Modifier.fillMaxSize().padding(12.dp).testTag("transcript-editor-text"),
                     )
                 }
             }
         }
     }
+}
+
+/**
+ * The transcript's text, editable. A platform [EditText] and not a Compose text field: a transcript holds
+ * every tool call and its result, so a long chat is thousands of lines, and a Compose field walks all of
+ * them on every scroll frame. This one lays the text out once and draws only the lines in view, however
+ * long the chat is. It keeps its default key handling, so arrow keys still move the caret.
+ */
+@Composable
+private fun TranscriptTextField(
+    text: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val inset = with(density) { 12.dp.roundToPx() }
+    val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
+    val selectionColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f).toArgb()
+    val textSize = MaterialTheme.typography.bodySmall.fontSize.value
+    // Read when a change arrives, not when the field was made: the field is made once, while each recomposition
+    // brings a new [onValueChange], bound to the text state of that composition.
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    AndroidView(
+        modifier =
+            modifier
+                .clip(RoundedCornerShape(4.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(4.dp)),
+        factory = { context ->
+            EditText(context).apply {
+                background = null
+                gravity = Gravity.TOP or Gravity.START
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN
+                typeface = Typeface.MONOSPACE
+                isVerticalScrollBarEnabled = true
+                setLineSpacing(0f, 1.15f)
+                setPadding(inset, inset, inset, inset)
+
+                addTextChangedListener(
+                    object : TextWatcher {
+                        override fun beforeTextChanged(
+                            s: CharSequence?,
+                            start: Int,
+                            count: Int,
+                            after: Int,
+                        ) = Unit
+
+                        override fun onTextChanged(
+                            s: CharSequence?,
+                            start: Int,
+                            before: Int,
+                            count: Int,
+                        ) = Unit
+
+                        override fun afterTextChanged(editable: Editable?) {
+                            // The text set from [text] is reported here too, but that is the text the caller already
+                            // holds, so nothing is composed again for it.
+                            latestOnValueChange(editable?.toString().orEmpty())
+                        }
+                    },
+                )
+            }
+        },
+        update = { view ->
+            view.setTextColor(textColor)
+            view.highlightColor = selectionColor
+            view.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSize)
+            if (view.text.toString() != text) view.setText(text)
+        },
+    )
 }
