@@ -334,6 +334,13 @@ PNPM_IMPORTER_SECTIONS = (
 _NPM_NAME = r"(?:@[^/@\s]+/)?[^/@\s]+"
 _NPM_DESCRIPTOR = re.compile(rf"({_NPM_NAME})@(.+)")
 _PNPM_PACKAGE = re.compile(r"^\s{2}'?/?(@?[^@\s'/][^@\s']*)@(\d[^:(\s']*)", re.MULTILINE)
+# /name/version, as pnpm 5, 6 and 7 write a package key (lockfileVersion 5.x), with _peer@version after the version
+# of a package resolved with peers. The pattern above reads such a key only where a peer's @ follows the version,
+# and then takes the peer's version for the package's own.
+_PNPM_PACKAGE_V5 = re.compile(r"^\s{2}'?/?((?:@[^/\s']+/)?[^/\s'@]+)/(\d[^_\s:(']*)", re.MULTILINE)
+# A dependency of a project that is an alias, as pnpm 5 to 7 and pnpm 8 write its package's key.
+_PNPM_KEY_V5 = re.compile(r"((?:@[^/\s']+/)?[^/\s'@']+)/(\d[^_\s(']*)")
+_PNPM_KEY = re.compile(r"(@?[^@\s'/][^@\s']*)@(\d[^:(\s']*)")
 _YARN_KEY = re.compile(r'^"?(.+)"?:$')
 _YARN_VERSION = re.compile(r'^\s+version:?\s+"?([^"\s]+)', re.MULTILINE)
 
@@ -392,10 +399,17 @@ def _npm_locked(name, meta, spec):
 
 
 def _without_peers(version):
-    """A pnpm version without the peer packages appended in parentheses, nested ones too: '1.0.0(a@1(b@2))' -> '1.0.0'."""
+    """
+    A pnpm version without what pnpm 5 to 7 append to it after an underscore: the peers of a package resolved
+    with them ('1.0.0_a@1_b@2' -> '1.0.0') or the hash of a patch ('1.0.0_w45x5te3rgj5s4rm' -> '1.0.0'). pnpm 8
+    and 9 put the peers in parentheses instead ('1.0.0(a@1(b@2))' -> '1.0.0'). No version holds an underscore.
+    """
     start = version.find("(")
     if start < 0:
-        return version
+        # A version starts with a digit, and a package's key with a slash. A link or a file ('link:../pkg_my_pkg')
+        # starts with a letter and is left as it is.
+        head, underscore, _ = version.partition("_")
+        return head if underscore and version[:1] in "/0123456789" else version
     depth = 0
     for index in range(start, len(version)):
         depth += 1 if version[index] == "(" else -1 if version[index] == ")" else 0
@@ -407,6 +421,12 @@ def _without_peers(version):
 def _pnpm_entry(name, specifier, version):
     """A root importer's (specifier, version) for ``name`` -> (version, alias or None); (None, None) for a link or a file."""
     version = _without_peers(_unquote(version))
+    # Before pnpm 9 an alias is written as its package's key: '/lodash/4.17.21' up to pnpm 7, '/@pnpm/ramda@0.28.1' in pnpm 8.
+    if version.startswith("/"):
+        key = _PNPM_KEY_V5.fullmatch(version[1:]) or _PNPM_KEY.fullmatch(version[1:])
+        if not key:
+            return None, None
+        version = f"{key.group(1)}@{key.group(2)}"
     real, _, number = version.rpartition("@")
     version = number if real not in ("", name) else version
     # 'pkg@1.2.3': an alias, resolved under the package's real name.
@@ -449,6 +469,18 @@ def _pnpm_importers(block):
     return importers
 
 
+def _pnpm_packages(text, start, end):
+    """
+    [(name, version)] of the package keys between [start] and [end] of a pnpm lockfile, in file order. Where a
+    key is /name/version, only that reading counts: the other pattern would take the last @ in the key, and so
+    a peer's version for the package's, or find no version at all.
+    """
+    slashed = {match.start(): match for match in _PNPM_PACKAGE_V5.finditer(text, start, end)}
+    found = [(at, match.groups()) for at, match in slashed.items()]
+    found += [(match.start(), match.groups()) for match in _PNPM_PACKAGE.finditer(text, start, end) if match.start() not in slashed]
+    return [package for _, package in sorted(found)]
+
+
 def _pnpm_lock(text):
     """A pnpm lockfile -> ({importer: {name: [specifier, version]}}, [(name, version)] of its packages).
 
@@ -464,7 +496,12 @@ def _pnpm_lock(text):
         if key == "importers":
             importers.update(_pnpm_importers(text[body + 1 : end]))
         elif key in ("packages", "snapshots"):
-            packages.extend((m.group(1), m.group(2)) for m in _PNPM_PACKAGE.finditer(text, body + 1, end))
+            packages.extend(_pnpm_packages(text, body + 1, end))
+        elif key in PNPM_IMPORTER_SECTIONS:
+            # Before v6 a lockfile of one project has no importers: what the project depends on is at the top.
+            root = importers.setdefault(".", {})
+            for entry in re.finditer(r"^  ('?[^:\s']+?): (\S.*?)\s*$", text[body + 1 : end], re.MULTILINE):
+                root.setdefault(_unquote(entry.group(1)), [None, None])[key != "specifiers"] = _unquote(entry.group(2))
     return importers, packages
 
 
