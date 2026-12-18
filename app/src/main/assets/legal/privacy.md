@@ -364,6 +364,10 @@ of it:
   `curl` inside the on-device sandbox downloads the release of `microsoft/tgrep` pinned in the app
   from GitHub (`github.com` and the download host it redirects to) and checks it against the
   SHA-256 digest pinned in the app.
+- **`uv`** (the Python package manager, for the Python environments agents create; installed when
+  the runtime is set up): `curl` inside the on-device sandbox downloads the release of
+  `astral-sh/uv` pinned in the app from GitHub (`github.com` and the download host it redirects to)
+  and checks it against the SHA-256 digest pinned in the app.
 - **Language servers** (behind the files server's code navigation; downloaded when you choose them in
   **Settings → Local runtime** or the first-run guide, and again whenever the sandbox is rebuilt for
   a runtime that has them): `apk` inside the on-device sandbox
@@ -375,9 +379,10 @@ of it:
   against the SHA-256 digest pinned in the app.
 - **Missing runtime tools:** when the app starts on a network that is not metered, an existing
   runtime that lacks a package or tool this app version installs (for example `fd`,
-  universal-ctags, `ast-grep` or `tgrep`) gets it in the background: `apk` or `apt-get` inside the
-  sandbox download packages from the Alpine or Debian repositories the sandbox is set up with, and
-  `ast-grep` and `tgrep` come from the sources above. A failed attempt is not repeated for a day.
+  universal-ctags, `ast-grep`, `tgrep` or `uv`) gets it in the background: `apk` or `apt-get` inside
+  the sandbox download packages from the Alpine or Debian repositories the sandbox is set up with,
+  and `ast-grep`, `tgrep` and `uv` come from the sources above. A failed attempt is not repeated
+  for a day.
 
 What is sent: unauthenticated HTTPS requests. The lookups AndCode's own HTTP client makes, and the
 Codex download, carry `User-Agent: AndCode`; the OpenCode, Antigravity and `cloudflared` downloads
@@ -387,8 +392,10 @@ may have connected in **Settings → GitHub** is not attached. As with any HTTPS
 destination's operator sees your IP address, the time of the request, and which release was
 requested. None of these requests go to a server AndCode operates.
 
-When: when you install or update the agent in question, when you install the language servers or
-rebuild a sandbox that has them, and the first time you share a dev server (for `cloudflared`, which is not updated after that),
+When: when you install or update the agent in question, when the local runtime is set up (for
+`tgrep` and `uv`) or with the development tools (for `ast-grep`), when you install the language
+servers or rebuild a sandbox that has them, at app start while an existing runtime still lacks one
+of them (see "Missing runtime tools" above), and the first time you share a dev server (for `cloudflared`, which is not updated after that),
 plus — for OpenCode — when you open
 **Settings → Agents → OpenCode** (and again each time a runtime install, start, update or rollback
 finishes while that screen is open, unless a check is already running) or tap its update check,

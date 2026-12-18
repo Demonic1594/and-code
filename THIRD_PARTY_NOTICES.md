@@ -110,6 +110,16 @@ digest are pinned in [`GuestLanguageServers.kt`](app/src/main/java/com/yugahashi
 
 The Alpine packages come from `dl-cdn.alpinelinux.org`, as the root filesystem above does.
 
+## Python package manager (downloaded at runtime, not bundled)
+
+Not part of the APK. Installed into the guest at setup, and again by the start-up check for an
+environment set up before it joined the install. The version and the digests are pinned in
+[`GuestSearchTools.kt`](app/src/main/java/com/yugahashimoto/andcode/runtime/local/GuestSearchTools.kt).
+
+| Component | Source | License |
+|---|---|---|
+| `uv` and `uvx` | Release 0.14.0 archives from `github.com/astral-sh/uv/releases`: the musl build on Alpine, the glibc build on Debian, each checked against the SHA-256 digest pinned in the app | MIT OR Apache-2.0 |
+
 ## Gradle / Android dependencies
 
 The `githubReleaseRuntimeClasspath` Gradle configuration (the github flavor: the fdroid one plus
