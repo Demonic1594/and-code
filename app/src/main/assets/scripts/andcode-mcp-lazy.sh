@@ -4,10 +4,12 @@
 # Every agent starts every registered MCP server for every chat, and each built-in server is its own
 # python3 interpreter, so a phone pays for about seven interpreters per chat even when most of their
 # tools are never used. This stand-in answers the start of the conversation itself, from a cache
-# keyed by the checksum of the server's scripts: `initialize`, `tools/list` and `ping`, and the list calls
-# the servers don't support. The first other request (normally the first tools/call) replaces this
-# shell with the real server, which gets that request first and then reads the client's stdin as
-# usual, so after the hand-off nothing sits between the agent and the server.
+# keyed by the checksum of the server's scripts: `initialize`, `tools/list` and `ping`, and the calls
+# the servers don't support (`prompts/list`, `resources/list`, `resources/templates/list`, and
+# `server/discover`, which OpenCode sends before `initialize`). The first other request (normally the
+# first tools/call) replaces this shell with the real server, which gets that request first and then
+# reads the client's stdin as usual, so after the hand-off nothing sits between the agent and the
+# server.
 #
 # Adapted from mcp-later by Jason Miller (MIT; https://github.com/developit/mcp-later, see
 # THIRD_PARTY_NOTICES.md). Differences: a cache keyed by the scripts' checksum instead of a time to
@@ -147,7 +149,10 @@ while IFS= read -r line || [ -n "$line" ]; do
     ping)
       printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
       ;;
-    prompts/list | resources/list | resources/templates/list)
+    # server/discover: OpenCode sends it as a probe, the first request of every connection, before
+    # initialize, and no built-in server has it. Handed over, it started the server on every
+    # connection, which is what this stand-in is here to spare.
+    prompts/list | resources/list | resources/templates/list | server/discover)
       printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found: %s"}}\n' "$id" "$method"
       ;;
     *)

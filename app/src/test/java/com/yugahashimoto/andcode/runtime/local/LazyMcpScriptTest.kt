@@ -39,7 +39,8 @@ class LazyMcpScriptTest {
 
     @Test
     fun `the opening requests get the server's own answers without keeping a server running`() {
-        val opening = listOf(INITIALIZE, INITIALIZED, TOOLS_LIST, PING, RESOURCES_LIST)
+        // OpenCode's probe comes first, as it does on every connection.
+        val opening = listOf(SERVER_DISCOVER, INITIALIZE, INITIALIZED, TOOLS_LIST, PING, RESOURCES_LIST)
         val direct = serve(listOf("python3", "-I", chatServer.absolutePath), opening)
         // Once to learn the answers; afterwards from the cache, with no server at all.
         listOf(1, 1).forEach { expectedStarts ->
@@ -48,6 +49,19 @@ class LazyMcpScriptTest {
             direct.zip(lazy).forEach { (server, stub) -> assertEquals(plain(JSONObject(server)), plain(JSONObject(stub))) }
             assertEquals(expectedStarts, starts.readLines().size)
         }
+    }
+
+    @Test
+    fun `the server discover probe is answered without starting the server`() {
+        // OpenCode 2.6 sends it as the first request of each connection, before initialize, to learn what the
+        // server supports. No built-in server has the method: each answers "method not found". Handed over, it
+        // started the server for every built-in server on every connection.
+        val direct = serve(listOf("python3", "-I", chatServer.absolutePath), listOf(SERVER_DISCOVER))
+        val lazy = serve(lazyCommand(), listOf(SERVER_DISCOVER))
+
+        assertEquals(direct.size, lazy.size)
+        direct.zip(lazy).forEach { (server, stub) -> assertEquals(plain(JSONObject(server)), plain(JSONObject(stub))) }
+        assertEquals(0, starts.readLines().size)
     }
 
     @Test
@@ -131,6 +145,11 @@ class LazyMcpScriptTest {
         const val TOOLS_LIST = """{"jsonrpc":"2.0","id":2,"method":"tools/list"}"""
         const val PING = """{"jsonrpc":"2.0","id":9,"method":"ping"}"""
         const val RESOURCES_LIST = """{"jsonrpc":"2.0","id":3,"method":"resources/list"}"""
+
+        // OpenCode 2.6's probe, with the string id it uses, shortened.
+        const val SERVER_DISCOVER =
+            """{"jsonrpc":"2.0","id":"server-discover-probe-1","method":"server/discover",""" +
+                """"params":{"_meta":{"io.modelcontextprotocol/clientInfo":{"name":"opencode","version":"2.6.1"}}}}"""
 
         fun call(id: String): String =
             """{"jsonrpc":"2.0","id":$id,"method":"tools/call","params":{"name":"andcode_message_user",""" +
