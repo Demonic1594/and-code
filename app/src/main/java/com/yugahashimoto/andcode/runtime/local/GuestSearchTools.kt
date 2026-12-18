@@ -1,7 +1,7 @@
 package com.yugahashimoto.andcode.runtime.local
 
 /**
- * The search tools the guest gets beyond its package manager's.
+ * The tools the guest gets beyond its package manager's.
  *
  * - ast-grep, for syntax-aware search (the and-code-files MCP server's `files_structural_search`).
  *   Alpine's own ast-grep package is old and not confirmed for every architecture, and Debian
@@ -11,6 +11,10 @@ package com.yugahashimoto.andcode.runtime.local
  *   `files_find_references` (ripgrep stays the fallback). No distribution packages it, so the
  *   official static musl release is downloaded and checked against the SHA-256 pinned here; the
  *   same binary runs on Alpine and Debian.
+ * - uv, Astral's Python package manager. Its environments share one package cache, so agents stop
+ *   building a private virtual environment for each task. No distribution package is pinned by
+ *   version this way, so the official release is downloaded and checked against the SHA-256 pinned
+ *   here: the musl build on Alpine, which is statically linked, and the glibc build on Debian.
  */
 internal object GuestSearchTools {
     /** Pinned so every install gets the same ast-grep. */
@@ -35,30 +39,110 @@ internal object GuestSearchTools {
     /** Pinned so every install gets the same tgrep; bump the version and both digests together. */
     const val TGREP_VERSION = "v1.3.0"
 
+    /** The two machines tgrep and uv are published for, by the name `uname -m` gives them. */
+    private const val AARCH64 = "aarch64"
+    private const val X86_64 = "x86_64"
+
     /** SHA-256 of each release archive, from the release's own checksums.txt. */
     val TGREP_SHA256 =
         mapOf(
-            "aarch64" to "4d1cf675791e6ed7352c88b99c36bb99552e8551ad5be2e0b84f42f14f7df68c",
-            "x86_64" to "9d6966e6234243f9afc05d8e9c6644acbcc4c8f8b0d910c378adacc5921803b1",
+            AARCH64 to "4d1cf675791e6ed7352c88b99c36bb99552e8551ad5be2e0b84f42f14f7df68c",
+            X86_64 to "9d6966e6234243f9afc05d8e9c6644acbcc4c8f8b0d910c378adacc5921803b1",
         )
 
+    /**
+     * What both download steps open and close with. The machine is asked for and its digest chosen
+     * in a `case`; the download goes to a folder made for it; and whatever happened inside, the
+     * command ends well and the folder is gone.
+     */
+    private const val BY_MACHINE = " && { a=\$(uname -m); s=; case \"\$a\" in "
+    private const val AFTER_THE_DIGEST = " esac; d=; "
+    private const val TO_A_FRESH_FOLDER = "[ -n \"\$s\" ] && d=\$(mktemp -d) && "
+    private const val ENDING_WELL = "[ -n \"\$d\" ] && rm -rf \"\$d\"; true; }"
+
     private const val TGREP_INSTALL_TIMEOUT_SECONDS = 300
+
+    /**
+     * curl's own limits for the steps that download a release: the seconds it may take to open a
+     * connection, and the speed in bytes per second it may not stay under for 30 seconds. They
+     * come after the output file, so a stub in a test still finds it as curl's third argument.
+     */
+    private const val DOWNLOAD_GUARDS = "--connect-timeout 15 --speed-limit 1024 --speed-time 30"
 
     /**
      * The shell step appended to a package install that installs tgrep into /usr/local/bin for the
      * guest's architecture. Best effort like [astGrepStep]: an unknown architecture, no network or a
      * digest mismatch skips it, and the files server then searches with ripgrep.
+     *
+     * It prints nothing, and an installer that sees no output for ten minutes gives up, so a
+     * connection that stalls costs it half a minute, not its timeout; see [DOWNLOAD_GUARDS].
      */
     fun tgrepStep(): String {
-        val digests = TGREP_SHA256.entries.joinToString(" ") { (arch, sha) -> "$arch) s=$sha;;" }
+        val digests = digestArms(TGREP_SHA256)
         val url =
             "https://github.com/microsoft/tgrep/releases/download/$TGREP_VERSION/" +
                 "tgrep-$TGREP_VERSION-\$a-unknown-linux-musl.tar.gz"
-        return " && { a=\$(uname -m); s=; case \"\$a\" in $digests esac; d=; " +
-            "[ -n \"\$s\" ] && d=\$(mktemp -d) && " +
-            "timeout $TGREP_INSTALL_TIMEOUT_SECONDS curl -fsSL -o \"\$d/tgrep.tar.gz\" \"$url\" && " +
+        return BY_MACHINE + digests + AFTER_THE_DIGEST +
+            TO_A_FRESH_FOLDER +
+            "timeout $TGREP_INSTALL_TIMEOUT_SECONDS curl -fsSL -o \"\$d/tgrep.tar.gz\" $DOWNLOAD_GUARDS \"$url\" && " +
             "echo \"\$s  \$d/tgrep.tar.gz\" | sha256sum -c - >/dev/null 2>&1 && " +
             "tar -xzf \"\$d/tgrep.tar.gz\" -C \"\$d\" && install -m 755 \"\$d/tgrep\" /usr/local/bin/tgrep; " +
-            "[ -n \"\$d\" ] && rm -rf \"\$d\"; true; }"
+            ENDING_WELL
+    }
+
+    /** Each machine's digest as the arm of a `case` that chooses by `uname -m`. */
+    private fun digestArms(digests: Map<String, String>): String = digests.entries.joinToString(" ") { (arch, sha) -> "$arch) s=$sha;;" }
+
+    /** Pinned so every install gets the same uv; bump the version and all four digests together. */
+    const val UV_VERSION = "0.14.0"
+
+    /** SHA-256 of each Alpine release archive, the musl build, from the release's own .sha256 files. */
+    val UV_SHA256_MUSL =
+        mapOf(
+            AARCH64 to "b2e6fd5c9810c7a510850c23d53b673c46c38cbdf88c20c20a4e2f2fcc6c699c",
+            X86_64 to "faea6f7a44be208b108a0356a889cad02491e558920276c8622cf8c9d2caca08",
+        )
+
+    /** SHA-256 of each Debian release archive, the glibc build, from the release's own .sha256 files. */
+    val UV_SHA256_GNU =
+        mapOf(
+            AARCH64 to "8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef",
+            X86_64 to "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
+        )
+
+    private const val UV_INSTALL_TIMEOUT_SECONDS = 240
+
+    /** The digests of the uv archives built for [flavor]'s C library. */
+    fun uvSha256(flavor: GuestToolUpdate.Flavor): Map<String, String> =
+        when (flavor) {
+            GuestToolUpdate.Flavor.ALPINE -> UV_SHA256_MUSL
+            GuestToolUpdate.Flavor.DEBIAN -> UV_SHA256_GNU
+        }
+
+    /**
+     * The shell step appended to a package install that installs uv and uvx into /usr/local/bin for
+     * the guest's machine, from the release built for [flavor]'s C library. Best effort like
+     * [tgrepStep]: an unknown machine, no network, a host that refuses the address or a digest
+     * mismatch skips it, and the start-up check installs uv on a later day.
+     *
+     * The step prints nothing, and an installer that sees no output for ten minutes gives up on the
+     * whole install, so neither download may fall silent for long: with [DOWNLOAD_GUARDS], curl
+     * gives up on a connection it cannot open in 15 seconds and on a transfer that stays under
+     * 1 KB/s for 30. The download as a whole has [UV_INSTALL_TIMEOUT_SECONDS], so that this step at
+     * its slowest and tgrep's before it, 240 and 300, stay under that limit.
+     */
+    fun uvStep(flavor: GuestToolUpdate.Flavor): String {
+        val libc = if (flavor == GuestToolUpdate.Flavor.ALPINE) "musl" else "gnu"
+        val digests = digestArms(uvSha256(flavor))
+        val url = "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$UV_VERSION-\$a-unknown-linux-$libc.tar.gz"
+        val unpacked = "\$d/uv-\$a-unknown-linux-$libc"
+        return BY_MACHINE + digests + AFTER_THE_DIGEST +
+            TO_A_FRESH_FOLDER +
+            "timeout $UV_INSTALL_TIMEOUT_SECONDS curl -fsSL -o \"\$d/uv.tar.gz\" $DOWNLOAD_GUARDS \"$url\" && " +
+            "echo \"\$s  \$d/uv.tar.gz\" | sha256sum -c - >/dev/null 2>&1 && " +
+            "tar -xzf \"\$d/uv.tar.gz\" -C \"\$d\" && " +
+            "install -m 755 \"$unpacked/uv\" /usr/local/bin/uv && " +
+            "install -m 755 \"$unpacked/uvx\" /usr/local/bin/uvx; " +
+            ENDING_WELL
     }
 }

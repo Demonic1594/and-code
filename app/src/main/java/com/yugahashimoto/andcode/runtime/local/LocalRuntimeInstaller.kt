@@ -670,7 +670,10 @@ class LocalRuntimeInstaller(
                 suite,
                 "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin " +
                     "/sbin/apk --cache-dir /var/cache/apk add ${packages.joinToString(" ")} && " +
-                    "/usr/sbin/update-ca-certificates" + GuestSearchTools.astGrepStep(packages) + GuestSearchTools.tgrepStep(),
+                    "/usr/sbin/update-ca-certificates" +
+                    GuestSearchTools.astGrepStep(packages) +
+                    GuestSearchTools.tgrepStep() +
+                    GuestSearchTools.uvStep(GuestToolUpdate.Flavor.ALPINE),
                 installLog,
             )
         val completed = process.waitFor(15, java.util.concurrent.TimeUnit.MINUTES)
@@ -819,7 +822,7 @@ class LocalRuntimeInstaller(
 
     /**
      * Installs into an existing environment the tools this app version expects and an older one did
-     * not install (fd, universal-ctags, tgrep, ast-grep, or any newer required package): see
+     * not install (fd, universal-ctags, tgrep, uv, ast-grep, or any newer required package): see
      * [GuestToolUpdate]. Meant for app start, in the background.
      *
      * Cheap when nothing is missing: a few file reads, no guest process. When something is, the

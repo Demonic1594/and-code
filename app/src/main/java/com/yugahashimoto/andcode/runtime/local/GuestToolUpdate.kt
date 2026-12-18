@@ -18,9 +18,9 @@ import java.nio.file.LinkOption
  *   apk module reads the same file for `state: present`).
  * - Debian: dpkg's per-package file list under `/var/lib/dpkg/info`, which exists exactly while a
  *   package is unpacked, without reading the whole status database.
- * - tgrep and ast-grep do not come from the package manager, so their programs are looked for.
+ * - tgrep, ast-grep and uv do not come from the package manager, so their programs are looked for.
  *   ast-grep counts only where npm is installed (the full development toolchain), as on a new
- *   install, and tgrep only on the architectures it is published for.
+ *   install, and tgrep and uv only on the architectures they are published for.
  *
  * Only [LocalRuntimeInstaller.REQUIRED_RUNTIME_PACKAGES] and its Debian counterpart are checked: the
  * optional toolchain is hundreds of megabytes, and legacy environments are flagged as having it.
@@ -33,19 +33,23 @@ internal object GuestToolUpdate {
         val packages: List<String>,
         val astGrep: Boolean,
         val tgrep: Boolean,
+        val uv: Boolean = false,
     ) {
-        val isEmpty: Boolean get() = packages.isEmpty() && !astGrep && !tgrep
+        val isEmpty: Boolean get() = packages.isEmpty() && !astGrep && !tgrep && !uv
 
         /** A stable description, so a retry is skipped only while the same things are missing. */
-        fun describe(): String = (packages.sorted() + listOfNotNull(AST_GREP.takeIf { astGrep }, TGREP.takeIf { tgrep })).joinToString(",")
+        fun describe(): String =
+            (packages.sorted() + listOfNotNull(AST_GREP.takeIf { astGrep }, TGREP.takeIf { tgrep }, UV.takeIf { uv })).joinToString(",")
     }
 
     private const val AST_GREP = "ast-grep"
     private const val TGREP = "tgrep"
+    private const val UV = "uv"
 
-    /** Where npm and the tgrep step put their programs. */
+    /** Where npm and the tgrep and uv steps put their programs. */
     private val AST_GREP_PATHS = listOf("usr/local/bin/ast-grep", "usr/bin/ast-grep")
     private val TGREP_PATHS = listOf("usr/local/bin/tgrep")
+    private val UV_PATHS = listOf("usr/local/bin/uv")
 
     /** How long a failed or skipped attempt waits before the next app start tries again. */
     const val RETRY_AFTER_MILLIS: Long = 24L * 60 * 60 * 1000
@@ -87,6 +91,7 @@ internal object GuestToolUpdate {
             packages = requiredPackages(flavor).filterNot(installed),
             astGrep = installed("npm") && AST_GREP_PATHS.none { exists(rootfs, it) },
             tgrep = tgrepArchitecture(abi) != null && TGREP_PATHS.none { exists(rootfs, it) },
+            uv = uvTarget(flavor, abi) != null && UV_PATHS.none { exists(rootfs, it) },
         )
     }
 
@@ -114,7 +119,8 @@ internal object GuestToolUpdate {
             }
         return environment + "true" + install +
             (if (missing.astGrep) GuestSearchTools.astGrepStep(listOf("npm")) else "") +
-            (if (missing.tgrep) GuestSearchTools.tgrepStep() else "")
+            (if (missing.tgrep) GuestSearchTools.tgrepStep() else "") +
+            (if (missing.uv) GuestSearchTools.uvStep(flavor) else "")
     }
 
     /** Debian's name for [abi], as in dpkg's multi-arch file names. */
@@ -126,12 +132,26 @@ internal object GuestToolUpdate {
         }
 
     /** The `uname -m` tgrep is published for on [abi]. */
-    fun tgrepArchitecture(abi: String): String? =
+    fun tgrepArchitecture(abi: String): String? = machine(abi)?.takeIf { it in GuestSearchTools.TGREP_SHA256 }
+
+    /** The uv release target for [flavor] on [abi] (`aarch64-unknown-linux-musl`), or null where none is published. */
+    fun uvTarget(
+        flavor: Flavor,
+        abi: String,
+    ): String? {
+        val arch = machine(abi) ?: return null
+        if (arch !in GuestSearchTools.uvSha256(flavor)) return null
+        val libc = if (flavor == Flavor.ALPINE) "musl" else "gnu"
+        return "$arch-unknown-linux-$libc"
+    }
+
+    /** The `uname -m` name of [abi], where tgrep and uv are published. */
+    private fun machine(abi: String): String? =
         when (abi) {
             "arm64-v8a" -> "aarch64"
             "x86_64" -> "x86_64"
             else -> null
-        }?.takeIf { it in GuestSearchTools.TGREP_SHA256 }
+        }
 
     /** Package names in `/etc/apk/world`, without version or repository constraints (`fd>=9`, `foo@edge`). */
     internal fun alpineWorld(rootfs: File): Set<String>? {
