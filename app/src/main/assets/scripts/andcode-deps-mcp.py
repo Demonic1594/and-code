@@ -36,11 +36,13 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
+import weakref
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -251,17 +253,51 @@ def _clean_version(spec):
 # ----------------------------------------------------------------------------- project manifests
 
 
-def _walk(root, names, max_depth=4):
-    """Files under root named in ``names`` (or matching a callable), shallow first."""
-    found = []
+_SCAN = threading.local()  # kept: a weak reference to the Dependencies being scanned, whose walks share its listings
+
+
+def _list_tree(root, max_depth=4):
+    """
+    Every file under root that a walk can reach, shallow first, from one walk of the tree. scan() asks for
+    two dozen manifest names: a walk of the tree for each was most of a dependency lookup on a phone, where a
+    project of vscode's size takes a third of a second to walk once and seven to walk 22 times.
+    """
+    listed = []
     root = Path(root)
+    depth_of = len(root.parts)
     for current, dirs, files in os.walk(root):
-        depth = len(Path(current).relative_to(root).parts)
+        depth = len(Path(current).parts) - depth_of
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")) if depth < max_depth else []
         for name in sorted(files):
-            if (names(name) if callable(names) else name in names):
-                found.append(Path(current) / name)
-    return found
+            listed.append(Path(current) / name)
+    return listed
+
+
+def _pick(listed, names):
+    """Of [listed] (what _list_tree gives), the files named in ``names`` (or matching a callable)."""
+    return [path for path in listed if (names(path.name) if callable(names) else path.name in names)]
+
+
+def _listed(root, max_depth):
+    """What _list_tree gives for root: the listing the scan going on made of it already, or a new one."""
+    scan = getattr(_SCAN, "kept", None)
+    scan = scan() if scan is not None else None
+    if scan is None:
+        return _list_tree(root, max_depth)
+    listing = scan.listings
+    if (root, max_depth) not in listing:
+        listing[(root, max_depth)] = _list_tree(root, max_depth)
+    return listing[(root, max_depth)]
+
+
+def _walk(root, names, max_depth=4):
+    """
+    Files under root named in ``names`` (or matching a callable), shallow first.
+
+    The walks of one scan share a listing of each tree (see _listed): a scan walks its project 23 times, once
+    per kind of manifest and once more beside each yarn.lock.
+    """
+    return _pick(_listed(root, max_depth), names)
 
 
 def _read(path, limit=4_000_000):
@@ -455,6 +491,9 @@ class Dependencies:
 
     def __init__(self, root):
         self.root = Path(root)
+        # The walks of this scan share one listing of each tree (see _walk), kept here, so they last as long as it.
+        self.listings = {}
+        _SCAN.kept = weakref.ref(self)
         self.found = {eco: {} for eco in ECOSYSTEMS}
         self.manifests = {eco: [] for eco in ECOSYSTEMS}
         self.transitive = {}

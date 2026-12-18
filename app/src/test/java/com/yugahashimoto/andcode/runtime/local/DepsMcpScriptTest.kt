@@ -235,7 +235,7 @@ class DepsMcpScriptTest {
         )
         // Yarn writes a workspace package into its lockfile as resolved to the folder, at no version of its own.
         write(
-            "yarn.lock",
+            YARN_LOCK,
             "__metadata:",
             "  version: 6",
             "",
@@ -271,7 +271,7 @@ class DepsMcpScriptTest {
         write("packages/shared/package.json", """{"name": "@demo/shared", "version": "3.5.13"}""")
         write("packages/r/package.json", """{"name": "@demo/r", "dependencies": {"@demo/shared": "^3.5.0"}}""")
         write(
-            "yarn.lock",
+            YARN_LOCK,
             "\"@demo/shared@npm:^2.0.0\":",
             "  version: 2.1.0",
             "",
@@ -350,6 +350,73 @@ class DepsMcpScriptTest {
                     "'https://evil.example/github.com/a/b', 'https://notgithub.com/a/b']]))",
             ),
         )
+    }
+
+    @Test
+    fun `one scan walks the project once and finds what a walk per manifest name found`() {
+        // Each ecosystem used to walk the tree for its own manifest names: on a phone that was most of a lookup.
+        write("deep/a/b/c/Cargo.toml", "[package]")
+        write("deep/a/b/c/d/go.mod", "")
+        write("deep/a/requirements-dev.in", "requests==2.0.0")
+        write("deep/a/b/Directory.Packages.props", "<Project />")
+        write("App.fsproj", "<Project />")
+        write("deep/z.versions.toml", "[versions]")
+        write("node_modules/left-pad/package.json", "{}")
+        write(".hidden/pyproject.toml", "[project]")
+
+        fun walks(): String =
+            python(
+                "import os",
+                "walked = []",
+                "real = os.walk",
+                "def counted(top, *args, **kwargs):",
+                "    walked.append(str(top))",
+                "    return real(top, *args, **kwargs)",
+                "os.walk = counted",
+                "m.Dependencies(r'${project.canonicalPath}').scan()",
+                "print(len(walked))",
+            )
+
+        // While a scan is on, _walk answers from the listing the scan made: it gives what a walk of its own gives.
+        val same =
+            python(
+                "import os",
+                "from pathlib import Path",
+                "def walked(root, names, max_depth=4):",
+                "    found = []",
+                "    root = Path(root)",
+                "    for current, dirs, files in os.walk(root):",
+                "        depth = len(Path(current).relative_to(root).parts)",
+                "        dirs[:] = sorted(d for d in dirs if d not in m.SKIP_DIRS and not d.startswith('.')) if depth < max_depth else []",
+                "        for name in sorted(files):",
+                "            if names(name) if callable(names) else name in names:",
+                "                found.append(Path(current) / name)",
+                "    return found",
+                "root = Path(r'${project.canonicalPath}')",
+                "names = [",
+                "    {'package-lock.json', 'npm-shrinkwrap.json'}, {'yarn.lock'}, {'pnpm-lock.yaml'}, {'package.json'},",
+                "    {'poetry.lock', 'uv.lock', 'pdm.lock'}, {'Pipfile.lock'}, {'pyproject.toml'}, {'pom.xml'},",
+                "    {'Cargo.lock'}, {'Cargo.toml'}, {'go.mod'}, {'Gemfile.lock'}, {'Gemfile'}, {'composer.lock'},",
+                "    {'composer.json'}, {'packages.lock.json'}, {'pubspec.lock'}, {'pubspec.yaml'},",
+                "    lambda n: n.startswith('requirements') and n.endswith(('.txt', '.in')),",
+                "    lambda n: n.endswith('.versions.toml'),",
+                "    lambda n: n in ('build.gradle', 'build.gradle.kts'),",
+                "    lambda n: n.endswith(('.csproj', '.fsproj', '.vbproj')) or n == 'Directory.Packages.props',",
+                "]",
+                "scan = m.Dependencies(root)",
+                "same = all([m._walk(root, s) == walked(root, s) for s in names])",
+                "print(same)",
+            )
+
+        // The fixture has no yarn.lock, so the walk beside one is not taken.
+        assertEquals("1", walks())
+        // A yarn.lock in the root has its package.json files in the listing already.
+        write(YARN_LOCK, "lodash@^4.17.0:", "  version 4.17.20")
+        assertEquals("1", walks())
+        // One in a folder below the root has its own root and depth, so its walk stays.
+        write("deep/yarn.lock", "lodash@^4.17.0:", "  version 4.17.20")
+        assertEquals("2", walks())
+        assertEquals("True", same)
     }
 
     @Test
@@ -504,6 +571,8 @@ class DepsMcpScriptTest {
         }.getOrDefault(false)
 
     private companion object {
+        const val YARN_LOCK = "yarn.lock"
+
         val script: File =
             listOf("src/main/assets/scripts/andcode-deps-mcp.py", "app/src/main/assets/scripts/andcode-deps-mcp.py")
                 .map(::File)
