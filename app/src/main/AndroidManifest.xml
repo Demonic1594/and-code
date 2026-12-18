@@ -235,6 +235,15 @@
             android:name=".core.notification.NotificationActionReceiver"
             android:exported="false" />
 
+        <!-- Where a notice's Open link button lands: it opens the link and finishes. Its own task, so
+             the locked app is never brought forward behind the browser. -->
+        <activity
+            android:name=".core.notification.OpenLinkActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <receiver
             android:name=".feature.schedule.ScheduleAlarmReceiver"
             android:exported="false">
