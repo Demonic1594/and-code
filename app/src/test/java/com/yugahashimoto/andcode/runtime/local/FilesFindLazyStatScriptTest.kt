@@ -17,27 +17,60 @@ class FilesFindLazyStatScriptTest : FilesMcpScriptHarness() {
         repeat(30) { write("gen/File%03d.ts".format(it), "export const v = $it") }
         val asked =
             python(
-                "import json, pathlib",
-                "root = pathlib.Path(r'''${project.canonicalPath}''')",
-                "real = pathlib.Path.stat",
+                "import json",
+                "real = m._entry_stat",
                 "count = [0]",
                 "",
-                "def counting(self, *args, **kwargs):",
-                // Only the questions about a file: whether Path.exists and Path.is_dir ask through Path.stat
-                // depends on the Python version, and they ask about the folder, not about a file.
-                "    if self != root and '.git' not in self.parts:",
-                "        count[0] += 1",
-                "    return real(self, *args, **kwargs)",
+                "def counting(path):",
+                "    count[0] += 1",
+                "    return real(path)",
                 "",
-                "pathlib.Path.stat = counting",
+                "m._entry_stat = counting",
                 "listed = m.tool_find({'path': r'''${project.canonicalPath}''', 'max_results': 5})",
                 "few = count[0]",
                 "dated = m.tool_find({'path': r'''${project.canonicalPath}''', 'max_results': 5, 'changed_within': '1h'})",
-                "pathlib.Path.stat = real",
+                "m._entry_stat = real",
                 "print(json.dumps([listed.splitlines()[0][-15:], few, count[0] - few, dated.splitlines()[0][-15:]]))",
             )
-        // 35 files match and 5 are listed: 5 are asked about, where every one of the 35 cost two questions before.
+        // 35 files match and 5 are listed: 5 are asked for their size and time, where all 35 used to be.
         assertEquals("[\", first 5 shown\", 5, 35, \", first 5 shown\"]", asked)
+    }
+
+    @Test
+    fun `a plain entry costs one question of the file system, a link three`() {
+        val outside = folder.newFolder("outside")
+        runCatching {
+            Files.createSymbolicLink(File(project, "link.md").toPath(), File("notes.md").toPath())
+            Files.createSymbolicLink(File(project, "folder-link").toPath(), File("../${outside.name}").toPath())
+            Files.createSymbolicLink(File(project, "broken").toPath(), File("missing.txt").toPath())
+        }.getOrElse { assumeTrue("needs symbolic links", false) }
+        val asked =
+            python(
+                "import json, os, pathlib",
+                "real = {name: getattr(os, name) for name in ('lstat', 'stat', 'readlink')}",
+                "calls = []",
+                "",
+                "def counting(name):",
+                "    def asked(path, *args, **kwargs):",
+                "        calls.append(name)",
+                "        return real[name](path, *args, **kwargs)",
+                "    return asked",
+                "",
+                "for name in real:",
+                "    setattr(os, name, counting(name))",
+                "",
+                "def entry(name):",
+                "    del calls[:]",
+                "    info, link = m._entry_stat(pathlib.Path(r'''${project.canonicalPath}''') / name)",
+                "    return [len(calls), info is not None, link]",
+                "",
+                "names = ('notes.md', 'app', 'missing.txt', 'link.md', 'folder-link', 'broken')",
+                "print(json.dumps([entry(name) for name in names[:3]]))",
+                "print(json.dumps([entry(name) for name in names[3:]]))",
+            ).lines()
+        // A broken link is still listed by its own stat. Each of the first three used to cost two questions.
+        assertEquals("[[1, true, null], [1, true, null], [1, false, null]]", asked[0])
+        assertEquals("[[3, true, \"notes.md\"], [3, true, \"../outside\"], [3, true, \"missing.txt (broken)\"]]", asked[1])
     }
 
     @Test
