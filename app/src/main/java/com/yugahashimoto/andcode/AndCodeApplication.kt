@@ -162,6 +162,7 @@ import com.yugahashimoto.andcode.runtime.local.isActive
 import com.yugahashimoto.andcode.startup.CatalogReconcileInitializer
 import com.yugahashimoto.andcode.startup.RuntimeAutoStartInitializer
 import com.yugahashimoto.andcode.startup.selectRuntimeExplicitly
+import com.yugahashimoto.andcode.ui.lock.AppLockKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -1237,7 +1238,11 @@ class AndCodeApplication : Application() {
         // show the chats for a moment before locking them.
         appLock.setEnabled(preferences.state.value.biometricLockEnabled)
         applicationScope.launch {
-            preferences.state.map { it.biometricLockEnabled }.distinctUntilChanged().collect(appLock::setEnabled)
+            preferences.state.map { it.biometricLockEnabled }.distinctUntilChanged().collect { enabled ->
+                appLock.setEnabled(enabled)
+                // Turning the lock off and on again gives a phone that could not show the bound prompt another try.
+                if (!enabled) AppLockKey.startOver(this@AndCodeApplication)
+            }
         }
         // On the main thread, at once: the lock must be decided in the same pass that brings the app
         // back, before its first frame, or the chats would show for a moment.
