@@ -117,10 +117,23 @@ class AgentWatches(
     }
 
     /**
-     * A chat finished a turn. Returns true when it belongs to an autopilot run, whose turns are steps
-     * of the run, so the usual "finished" notice should be left out.
+     * A chat finished a turn. What was held for it while it was busy is sent at once rather than
+     * left to the rounds: a round would bring it only every few seconds while one runs at all, and
+     * once no agent is working the rounds stop, so only the slow alarm would. Returns true when the
+     * chat belongs to an autopilot run, whose turns are steps of the run, so the usual "finished"
+     * notice should be left out.
      */
-    fun onSessionIdle(sessionId: String): Boolean = runCatching { autopilot.onSessionIdle(sessionId) }.getOrDefault(false)
+    fun onSessionIdle(sessionId: String): Boolean {
+        scope.launch {
+            runCatching {
+                round.withLock {
+                    delivery.deliverPending(sessionId)
+                    armAlarm()
+                }
+            }
+        }
+        return runCatching { autopilot.onSessionIdle(sessionId) }.getOrDefault(false)
+    }
 
     /** GitHub said these watches' pull request changed: check them now instead of at their next turn. */
     private suspend fun checkSoon(ids: Set<String>) {
@@ -193,7 +206,8 @@ class AgentWatches(
 class ChatWaker(
     private val backendFor: (String?) -> OpenCodeBackend?,
     private val busySessions: () -> Set<String>,
-    private val markRunning: (String) -> Unit,
+    /** Records that the chat runs a turn, on the chat's own runtime, so the app follows the right one. */
+    private val markRunning: (String, String?) -> Unit,
 ) : WatchWaker {
     override suspend fun wake(
         session: WatchSession,
@@ -204,7 +218,7 @@ class ChatWaker(
         val sent =
             withTimeoutOrNull(WAKE_TIMEOUT_MILLIS) {
                 backend.sendMessage(session.sessionId, followUpPrompt(backend, session.sessionId, prompt))
-                markRunning(session.sessionId)
+                markRunning(session.sessionId, session.runtimeId)
                 true
             }
         return if (sent == true) WakeResult.SENT else WakeResult.BUSY

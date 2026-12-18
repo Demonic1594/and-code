@@ -425,6 +425,8 @@ class AndCodeApplication : Application() {
         super.attachBaseContext(AppLanguage.applyTo(newBase))
     }
 
+    // onCreate wires the whole app together, so DeepSource's complexity check fires on it whenever a
+    // change lands inside; splitting it into steps is a change of its own. skipcq: KT-R1006
     override fun onCreate() {
         super.onCreate()
         // First, so a crash in the rest of this method is recorded too.
@@ -993,7 +995,7 @@ class AndCodeApplication : Application() {
         chatLifecycle =
             ChatLifecycleRepository(
                 targets = { runtimeRegistry.targets.value },
-                ownerOf = { id -> catalogRepository.allSessions.value.firstOrNull { it.session.id == id }?.runtimeId },
+                ownerOf = ::runtimeOf,
                 scope = applicationScope,
                 forgetLocally = { id, folder ->
                     preferences.forgetSession(id)
@@ -1125,13 +1127,15 @@ class AndCodeApplication : Application() {
                 sessions =
                     ActiveSessionResolver(
                         activeSessionIds = { activityRepository.state.value.activeSessionIds },
-                        runtimeId = { runtimeRegistry.selected.value?.id },
+                        // The chat's own runtime; the selected one only for a chat the catalog does not list.
+                        runtimeOf = { id -> runtimeOf(id) ?: runtimeRegistry.selected.value?.id },
+                        parentOf = activityRepository::parentOf,
                     ),
                 waker =
                     ChatWaker(
                         backendFor = { runtimeId -> runtimeId?.let(runtimeRegistry::target) ?: runtimeRegistry.selected.value },
                         busySessions = { activityRepository.state.value.activeSessionIds },
-                        markRunning = { activityRepository.markSessionRunning(it) },
+                        markRunning = { sessionId, runtimeId -> activityRepository.markSessionRunning(sessionId, runtimeId) },
                     ),
                 appLocked = { preferences.state.value.biometricLockEnabled },
                 outside = OutsideFiles(nativeAccess, guestHostFile),
@@ -1230,6 +1234,10 @@ class AndCodeApplication : Application() {
         observeForegroundForRuntimeRestart()
         scheduleDeferredInitialization()
     }
+
+    /** The runtime that runs a chat, as the catalog lists it; null for a chat it does not list. */
+    private fun runtimeOf(sessionId: String): String? =
+        catalogRepository.allSessions.value.firstOrNull { it.session.id == sessionId }?.runtimeId
 
     /** Keeps [appLock] in step with the setting and with the app leaving and returning. */
     private fun observeAppLock() {

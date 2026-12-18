@@ -180,7 +180,7 @@ class WatchBridgeTest {
     }
 
     @Test
-    fun `wake goes to the claimed chat only when it is working, or to the one working chat`() {
+    fun `wake goes to the claimed chat only when it is working, and never to a guess`() {
         val claimed = create("kind" to "url", "url" to "https://a.example", "wake" to true, "claimedSessionId" to "ses_1")
         assertTrue(claimed.getJSONObject("data").getJSONObject("watch").getBoolean("wakesChat"))
         assertEquals(WatchSession("ses_1", "local"), store.all().single().session)
@@ -190,11 +190,27 @@ class WatchBridgeTest {
         val stranger = create("kind" to "url", "url" to "https://b.example", "wake" to true, "claimedSessionId" to "ses_9")
         val data = stranger.getJSONObject("data")
         assertFalse(data.getJSONObject("watch").getBoolean("wakesChat"))
-        assertTrue(data.getJSONArray("notes").getString(0).contains("Several chats are working"))
+        assertTrue(data.getJSONArray("notes").getString(0).contains("is not working right now"))
 
+        // The one chat working did not ask for it: the watch is nobody's rather than that chat's.
         active = setOf("ses_2")
-        create("kind" to "url", "url" to "https://c.example", "wake" to true)
-        assertEquals("ses_2", store.all().last().session!!.sessionId)
+        val nameless = create("kind" to "url", "url" to "https://c.example", "wake" to true)
+        assertNull(store.all().last().session)
+        assertTrue(nameless.getJSONObject("data").getJSONArray("notes").getString(0).contains("could not tell which chat"))
+    }
+
+    @Test
+    fun `a call that names an agent instead of a chat gets that agent's one working chat`() {
+        active = setOf("ses_1")
+        val owned = create("kind" to "url", "url" to "https://d.example", "wake" to true, "fromRuntime" to "local")
+        assertTrue(owned.getJSONObject("data").getJSONObject("watch").getBoolean("wakesChat"))
+        assertEquals(WatchSession("ses_1", "local"), store.all().single().session)
+
+        active = setOf("ses_1", "ses_2")
+        val several = create("kind" to "url", "url" to "https://e.example", "wake" to true, "fromRuntime" to "local")
+        assertFalse(several.getJSONObject("data").getJSONObject("watch").getBoolean("wakesChat"))
+        assertNull(store.all().last().session)
+        assertTrue(several.getJSONObject("data").getJSONArray("notes").getString(0).contains("Several chats of this agent"))
     }
 
     @Test

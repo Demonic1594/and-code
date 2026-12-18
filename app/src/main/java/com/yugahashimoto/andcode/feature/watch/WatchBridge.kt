@@ -17,12 +17,17 @@ data class SessionResolution(
 )
 
 /**
- * Finds the chat that asked for a watch. [claimedSessionId] is what the agent's process says its
- * chat is (Claude Code puts it in the environment of its tools); it is a claim, so the app only
- * takes it for a chat that is working right now.
+ * Finds the chat that asked for a watch. [claimedSessionId] is what the agent's tools say their
+ * chat is, when they can tell: OpenCode and Codex put it in each call, Claude Code in the
+ * environment of the process it starts. It is a claim, so the app only takes it for a chat that
+ * is working right now. [fromRuntime] is the agent whose tools made the request, for an agent
+ * whose tools cannot tell their chats apart (Antigravity): AndCode sets it in the tools' environment.
  */
 fun interface WatchSessionResolver {
-    fun resolve(claimedSessionId: String?): SessionResolution
+    fun resolve(
+        claimedSessionId: String?,
+        fromRuntime: String?,
+    ): SessionResolution
 }
 
 /**
@@ -144,7 +149,12 @@ class WatchBridge(
         val interval = interval(kind, unauthenticated, optionalLong(args, "intervalSeconds"))
         val timeout = (optionalLong(args, "timeoutMinutes")?.times(60_000) ?: DEFAULT_TIMEOUT_MILLIS).coerceIn(60_000L, MAX_TIMEOUT_MILLIS)
         val wake = args.optBoolean("wake", false)
-        val resolution = if (wake) sessions.resolve(optionalString(args, "claimedSessionId")) else SessionResolution(null)
+        val resolution =
+            if (wake) {
+                sessions.resolve(optionalString(args, "claimedSessionId"), optionalString(args, "fromRuntime"))
+            } else {
+                SessionResolution(null)
+            }
         if (wake && resolution.session == null) {
             notes += resolution.note ?: "AndCode could not tell which chat set up this watch, so it will not send the chat a message"
         }
@@ -178,7 +188,7 @@ class WatchBridge(
         val loop = autopilot()
         val repo = repo(args)
         val number = positiveNumber(args, "number").toInt()
-        val resolution = sessions.resolve(optionalString(args, "claimedSessionId"))
+        val resolution = sessions.resolve(optionalString(args, "claimedSessionId"), optionalString(args, "fromRuntime"))
         // The loop works by sending fix requests to the chat, so it cannot start without one.
         val session =
             requireNotNull(resolution.session) {
