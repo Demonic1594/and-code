@@ -15,7 +15,8 @@ more) instead of relying on name matching alone:
 
 Nothing is downloaded or installed here, and a lookup does not make a server download or build either:
 rust-analyzer starts with Cargo kept offline and without build scripts, proc macros or check-on-save,
-gopls with the module proxy and toolchain downloads off, and the servers that run the project's build as
+gopls with the module proxy and toolchain downloads off, typescript-language-server without its own fetching
+of type packages, and the servers that run the project's build as
 they load it (kotlin-language-server's Gradle, ruby-lsp's Bundler, zls's build.zig, sourcekit-lsp's
 SwiftPM) do not start at all, until a call passes allow_build (see allowing_builds), which an agent
 does only once the user has agreed, or ANDCODE_LSP_BUILD=1 is set. Off by default: the app writes
@@ -26,7 +27,9 @@ default, longer for a server that was slow to load its project), when the files 
 exits, or when a third one would start, so it costs no memory unless it is used. One tool
 call starts at most MAX_STARTS_PER_CALL servers: a call that would need one for each of
 many folders (a call graph through every package of a monorepo) would spend its time
-starting and stopping them, so the folders past that are matched by name. Reading
+starting and stopping them, so the folders past that are matched by name; and once all of
+them together hold more memory than the cap (MEMORY_CAP_MB, for one files server and so for
+one chat), the largest is stopped and not started again at once. Reading
 or editing a file starts its server in the background when that server only parses the
 project (see warm), so a project that takes a minute to load has usually loaded by the time an agent
 asks for references. Every answer falls back to the name-based one when no
@@ -62,6 +65,13 @@ DEFAULT_IDLE_S = 300
 # when set, is used as it is.
 LOAD_IDLE_FACTOR = 20
 MAX_IDLE_S = 1800
+# The largest server is stopped once all of them together hold more resident memory than this, children
+# included (ANDCODE_LSP_MEMORY_MB overrides it; 0 turns it off). A project of the size agents usually work
+# on loads in well under it. One too big for the phone is stopped before the system kills the app over it,
+# and the tool answers by name and says so. Checked every MEMORY_POLL_S seconds.
+MEMORY_ENV = "ANDCODE_LSP_MEMORY_MB"
+MEMORY_CAP_MB = 1536
+MEMORY_POLL_S = 2.0
 # A progress report that has had no update for this long is taken as ended: a server that sends "begin"
 # and never "end" would otherwise read as loading until it stopped, and no answer of it would be used.
 PROGRESS_STALE_S = 600
@@ -573,15 +583,19 @@ def _initialization_options(family, argv, root, builds=False):
     if family == "rust":
         return _settings(family, builds)
     if family == "js" and Path(argv[0]).name == "typescript-language-server":
+        # Left to itself it fetches @types packages for imports it cannot resolve, with npm: a download on a
+        # tool call, and memory to load them. A project without node_modules leaves many; one with it needs none.
+        options = {"disableAutomaticTypingAcquisition": True}
         # It needs TypeScript itself: the project's own, else one installed beside the server (npm i -g puts both there).
         if Path(root, "node_modules/typescript/lib/tsserver.js").is_file():
-            return None
+            return options
         for folder in Path(argv[0]).resolve().parents:
             tsserver = folder / "node_modules/typescript/lib/tsserver.js"
             if folder.name == "node_modules":
                 tsserver = folder / "typescript/lib/tsserver.js"
             if tsserver.is_file():
-                return {"tsserver": {"path": str(tsserver)}}
+                return dict(options, tsserver={"path": str(tsserver)})
+        return options
     return None
 
 
@@ -1133,7 +1147,7 @@ class Client:
 
 _CLIENTS = OrderedDict()  # (family, root) -> Client
 _FAILED = {}  # (family, root) -> (time, reason): not retried for a minute
-_DEAD: dict = {}  # (family, root) -> (time, exits in a row): not started again for a while after each
+_DEAD: dict = {}  # (family, root) -> (time, exits in a row[, reason]): not started again for a while after each
 _LOCK = threading.RLock()
 # Guards each Client.users count alone: a call that has its answer gives its server back without
 # waiting while _LOCK is held to start or stop a server.
@@ -1163,6 +1177,102 @@ def _reap_idle():
                         _DEAD[key] = (time.monotonic(), (_DEAD.get(key) or (0, 0))[1] + 1)
             for key in stale:
                 _CLIENTS.pop(key).stop()
+
+
+_WATCHDOG = {"thread": None}
+_PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
+
+
+def _memory_cap_mb():
+    """The memory cap for all the language servers together, in MB; 0 for none (see MEMORY_ENV)."""
+    try:
+        return max(0, int(os.environ.get(MEMORY_ENV, MEMORY_CAP_MB)))
+    except ValueError:
+        return MEMORY_CAP_MB
+
+
+def _process_parents():
+    """
+    {pid: parent pid} of every process, from /proc; empty where it cannot be read, and then the watchdog
+    stops nothing, as a memory it cannot measure is no reason to stop a server.
+    """
+    parents = {}
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return parents
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/stat") as handle:
+                fields = handle.read().rpartition(")")[2].split()
+            parents[int(entry)] = int(fields[1])
+        except (OSError, IndexError, ValueError):
+            continue
+    return parents
+
+
+def _tree_pids(pid, parents=None):
+    """[pid] and the pid of every process below it: a server keeps most of its memory in children
+    (typescript-language-server in tsserver, pyright in node). [parents] is _process_parents() when the caller
+    read it already, so that one reading of /proc serves every server."""
+    parents = _process_parents() if parents is None else parents
+    tree = {pid}
+    while True:
+        below = {child for child, parent in parents.items() if parent in tree} - tree
+        if not below:
+            return list(tree)
+        tree |= below
+
+
+def _tree_mb(pid, parents=None):
+    """Resident memory of process [pid] and all below it, in MB."""
+    total = 0
+    for member in _tree_pids(pid, parents):
+        try:
+            with open(f"/proc/{member}/statm") as handle:
+                total += int(handle.read().split()[1]) * _PAGE_SIZE
+        except (OSError, IndexError, ValueError):
+            continue
+    return total // 1048576
+
+
+def _watch_memory():
+    """
+    Stops a language server once all of them together hold more resident memory than the cap (see
+    _memory_cap_mb): the largest one no call is using, or else the largest, since the system kills the whole
+    app over memory and not just a server. A call waiting on it gets its exit and answers by name, and the
+    server is not started again for a while (DEAD_WAIT_S), with the reason in place of "exited on its own".
+    """
+    while True:
+        time.sleep(MEMORY_POLL_S)
+        cap = _memory_cap_mb()
+        if cap <= 0:
+            continue
+        if not _CLIENTS:
+            continue  # nothing runs: /proc is not read, as a full scan of it costs under PRoot
+        parents = _process_parents()  # one reading of /proc for every server, and for the stop
+        with _LOCK:
+            alive = [(key, client, _tree_mb(client.proc.pid, parents)) for key, client in _CLIENTS.items() if client.alive()]
+            held = sum(mb for _, _, mb in alive)
+            if held <= cap:
+                continue
+            key, victim, _ = max(alive, key=lambda item: (item[1].users == 0, item[2]))
+            _CLIENTS.pop(key)
+            reason = f"{victim.name} was stopped over the memory cap ({held} MB of {cap} MB in language servers)"
+            victim.dead = reason
+            for member in _tree_pids(victim.proc.pid, parents):
+                try:
+                    os.kill(member, signal.SIGKILL)
+                except OSError:
+                    pass
+            try:
+                # Reaped here and now, not when a later server start happens to collect it.
+                victim.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+            _DEAD[key] = (time.monotonic(), (_DEAD.get(key) or (0, 0))[1] + 1, reason)
 
 
 def stop_all():
@@ -1241,10 +1351,9 @@ def client_for(path, project_root, evict=True, may_start=None):
             wait = DEAD_WAIT_S[min(len(DEAD_WAIT_S), dead[1]) - 1]
             left = wait - (time.monotonic() - dead[0])
             if left > 0:
-                return None, (
-                    f"{Path(argv[0]).name} exited on its own {dead[1]} time(s) in a row, so it is not started again "
-                    f"for {round(left)} s"
-                )
+                # One stopped over the memory cap says so in place of this; it is counted like an exit.
+                why = dead[2] if len(dead) > 2 else f"{Path(argv[0]).name} exited on its own {dead[1]} time(s) in a row"
+                return None, f"{why}, so it is not started again for {round(left)} s"
         if may_start is not None and not may_start(argv, root):
             return None, f"{Path(argv[0]).name} is not started from here"
         what = BUILDING_SERVERS.get(Path(argv[0]).name)
@@ -1284,6 +1393,9 @@ def client_for(path, project_root, evict=True, may_start=None):
         client.key = key
         if starts is not None:
             _CALL.starts = starts + 1
+        if _WATCHDOG["thread"] is None:
+            _WATCHDOG["thread"] = threading.Thread(target=_watch_memory, name="lsp-memory", daemon=True)
+            _WATCHDOG["thread"].start()
         if _REAPER["thread"] is None:
             _REAPER["thread"] = threading.Thread(target=_reap_idle, name="lsp-reaper", daemon=True)
             _REAPER["thread"].start()

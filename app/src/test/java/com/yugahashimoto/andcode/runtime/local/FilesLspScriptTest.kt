@@ -53,8 +53,8 @@ class FilesLspScriptTest {
         write("pkg/c.py", "from pkg.a import render as draw", "", "", "def main():", "    return draw(1)")
         answers.writeText(
             JSONObject()
-                .put("references", JSONArray("""[["pkg/a.py", 0, 4], ["pkg/a.py", 6, 11], ["pkg/c.py", 0, 18], ["pkg/c.py", 4, 11]]"""))
-                .put("definition", JSONArray("""[["pkg/a.py", 0, 4]]"""))
+                .put(REFERENCES, JSONArray("""[["pkg/a.py", 0, 4], ["pkg/a.py", 6, 11], ["pkg/c.py", 0, 18], ["pkg/c.py", 4, 11]]"""))
+                .put(DEFINITION, JSONArray("""[["pkg/a.py", 0, 4]]"""))
                 .toString(),
         )
         File(bin, "pyright-langserver").apply {
@@ -181,14 +181,14 @@ class FilesLspScriptTest {
         write("web/package.json", "{}")
         write("web/a.js", "function render(x) {", "  return x;", "}", "module.exports = { render };")
         write("web/c.js", "const { render } = require('./a');", "render(1);")
-        File(bin, "typescript-language-server").apply {
+        File(bin, TYPESCRIPT_SERVER).apply {
             writeText(fakeServer.readText())
             setExecutable(true)
         }
         answers.writeText(
             JSONObject()
-                .put("references", JSONArray("""[["a.js", 0, 9], ["c.js", 0, 8], ["c.js", 1, 0]]"""))
-                .put("definition", JSONArray("""[["a.js", 0, 9]]"""))
+                .put(REFERENCES, JSONArray("""[["a.js", 0, 9], ["c.js", 0, 8], ["c.js", 1, 0]]"""))
+                .put(DEFINITION, JSONArray("""[["a.js", 0, 9]]"""))
                 .toString(),
         )
         val find = """{"name": "render", "file": "web/a.js"}"""
@@ -258,7 +258,7 @@ class FilesLspScriptTest {
             tool(
                 "files_find_references",
                 """{"name": "render", "file": "pkg/a.py"}""",
-                after = listOf("import time", "time.sleep(3)", "print('RUNNING=' + json.dumps(m.LSP.running()))"),
+                after = listOf(IMPORT_TIME, SLEEP_3, "print('RUNNING=' + json.dumps(m.LSP.running()))"),
                 idleSeconds = 1,
             )
         assertTrue(reply, reply.contains("RUNNING=[]"))
@@ -380,6 +380,84 @@ class FilesLspScriptTest {
         assertTrue(reply, reply.contains("OFFLINE=True BUILDS=False"))
         assertTrue(reply, reply.contains("KEPT=True BUILDS=False"))
         assertTrue(reply, reply.contains("AFRESH=True BUILDS=True"))
+    }
+
+    @Test
+    fun `the TypeScript server is told not to fetch type packages`() {
+        File(bin, TYPESCRIPT_SERVER).apply {
+            writeText(fakeServer.readText())
+            setExecutable(true)
+        }
+        write("web/package.json", "{}")
+        write("web/a.js", "function render(x) {", "  return x;", "}", "module.exports = { render };")
+        // A use in another file too: an answer with the definition alone reads as thin, and is asked again.
+        write("web/c.js", "const { render } = require('./a');", "render(1);")
+        answers.writeText(
+            JSONObject()
+                .put(REFERENCES, JSONArray("""[["a.js", 0, 9], ["c.js", 0, 8], ["c.js", 1, 0]]"""))
+                .put(DEFINITION, JSONArray("""[["a.js", 0, 9]]"""))
+                .put("log_init", true)
+                .toString(),
+        )
+        val server = File(bin, TYPESCRIPT_SERVER).canonicalPath
+        val options =
+            python(
+                listOf(
+                    "import json, os",
+                    "print(json.dumps(m.LSP._initialization_options('js', [r'$server'], os.getcwd())))",
+                ),
+            )
+
+        // Left to itself the server runs npm for @types packages it lacks: a download on a tool call.
+        assertTrue(options, options.contains("\"disableAutomaticTypingAcquisition\": true"))
+        tool("files_find_references", """{"name": "render", "file": "web/a.js"}""")
+        val logged = log.readLines().first { it.startsWith("init:") }
+        assertTrue(logged, logged.contains("\"options\": {\"disableAutomaticTypingAcquisition\": true}"))
+    }
+
+    @Test
+    fun `a server past the memory cap is stopped, and not started again at once`() {
+        val reply =
+            tool(
+                "files_find_references",
+                """{"name": "render", "file": "pkg/a.py"}""",
+                after =
+                    listOf(
+                        IMPORT_TIME,
+                        HOLD_A_CLIENT,
+                        // The server holds a few MB, so a cap of 1 MB is over the moment the watchdog looks.
+                        "L.MEMORY_CAP_MB = 1",
+                        "L.MEMORY_POLL_S = 0.2",
+                        SLEEP_3,
+                        "print('RUNNING=' + json.dumps(L.running()))",
+                        "client, why = L.client_for(os.path.abspath('pkg/a.py'), os.getcwd())",
+                        "print('WHY=' + str(why))",
+                    ),
+            )
+
+        assertTrue(reply, reply.contains("RUNNING=[]"))
+        assertTrue(reply, reply.contains("pyright-langserver was stopped over the memory cap"))
+        assertTrue(reply, reply.contains("so it is not started again for"))
+    }
+
+    @Test
+    fun `with the memory cap at 0 nothing is stopped for memory`() {
+        val reply =
+            tool(
+                "files_find_references",
+                """{"name": "render", "file": "pkg/a.py"}""",
+                after =
+                    listOf(
+                        IMPORT_TIME,
+                        HOLD_A_CLIENT,
+                        "L.MEMORY_CAP_MB = 0",
+                        "L.MEMORY_POLL_S = 0.2",
+                        SLEEP_3,
+                        "print('RUNNING=' + json.dumps(L.running()))",
+                    ),
+            )
+
+        assertTrue(reply, reply.contains("RUNNING=[["))
     }
 
     @Test
@@ -567,12 +645,17 @@ class FilesLspScriptTest {
         }.getOrDefault(false)
 
     private companion object {
-        // Lines of the Python driver, and file names, that appear more than twice in this file.
+        // Lines of the Python driver, and names, that appear more than twice in this file.
         const val HOLD_A_CLIENT = "L = m.LSP"
         const val CLIENT_OF_THE_PROJECT = "first, _ = L.client_for(os.path.abspath('pkg/a.py'), os.getcwd())"
         const val RELEASE_THE_CLIENT = "L.release(first)"
         const val PYPROJECT = "pyproject.toml"
         const val X_PY = "x.py"
+        const val REFERENCES = "references"
+        const val DEFINITION = "definition"
+        const val IMPORT_TIME = "import time"
+        const val SLEEP_3 = "time.sleep(3)"
+        const val TYPESCRIPT_SERVER = "typescript-language-server"
 
         val script: File =
             listOf("src/main/assets/scripts/andcode-files-mcp.py", "app/src/main/assets/scripts/andcode-files-mcp.py")
