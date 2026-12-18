@@ -179,6 +179,12 @@ in `ChatUiState`, and an answered card counts as progress in `ChatPermissions` a
 The fork had dropped upstream's `ChatMessage.steered`; it is back, set by the fork's own
 `steerIntoRunningTurn`.
 
+Upstream #791 (the stall watchdog judges only the selected runtime's own sessions) was ported
+ahead of its merge upstream, at the owner's request; compare it with upstream's final version at
+the next sync. It differs in two points: the early return is a `return` from `onStreamEvent`, which
+is its own function in the fork, and it leaves out the `@Suppress("LargeClass")` upstream adds, as
+the class is in the detekt baseline here.
+
 The fork maintains only `README.md` and `README.ja.md`. The other translations come from upstream
 and follow it, so the "update every translation" rule in [`docs/TRANSLATION.md`](TRANSLATION.md)
 does not apply to fork-only README changes. The note after the language links in the two READMEs

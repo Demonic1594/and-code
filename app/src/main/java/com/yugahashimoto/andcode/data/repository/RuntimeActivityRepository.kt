@@ -495,7 +495,13 @@ class RuntimeActivityRepository(
         } else {
             val id = event.sessionIdOrNull() ?: return
             val owner = synchronized(activityLock) { sessionTargets[id] }
-            if (!event.tracksBackgroundRun(id, owner, target.id, mutableState.value)) return
+            if (!event.tracksBackgroundRun(id, owner, target.id, mutableState.value)) {
+                // A background turn still makes progress while its runtime is unselected. Its
+                // events are not forwarded to the foreground chat, but they must keep the
+                // owning session's stall clock fresh for when the user switches back.
+                if (owner == target.id && event.provesRunProgress()) recordActivity(id)
+                return
+            }
         }
         if (target.agent == LocalAgent.OPEN_CODE && event.isRuntimeRestart()) {
             // Only this session's snapshot is durable. Process exit remains the all-session fallback.
@@ -541,12 +547,16 @@ class RuntimeActivityRepository(
                 while (true) {
                     delay(stallCheckIntervalMillis)
                     val active = mutableState.value.activeSessionIds
+                    val ownActive =
+                        synchronized(activityLock) {
+                            sessionsOwnedBy(active, sessionTargets, target.id, registry.selected.value === target)
+                        }
                     synchronized(activityLock) {
                         reportedStalls.retainAll(active)
                         lastActivityAt.keys.retainAll(active)
                         stallDetectedAt.keys.retainAll(active)
                     }
-                    for (sessionId in active) {
+                    for (sessionId in ownActive) {
                         val lastActivity = synchronized(activityLock) { lastActivityAt.getOrPut(sessionId) { now() } }
                         if (now() - lastActivity < stallThresholdMillis) continue
                         // Already diagnosed and not yet worth a re-probe: the settle grace is
@@ -1360,6 +1370,18 @@ internal fun agentMessage(part: OpenCodePart): String? {
     if (status == "error") return null
     return AgentMessages.messageText(part.tool, state["input"])
 }
+
+// Never diagnose a background session against a different runtime.
+private fun sessionsOwnedBy(
+    active: Set<String>,
+    owners: Map<String, String>,
+    targetId: String,
+    selected: Boolean,
+): Set<String> =
+    active.filterTo(mutableSetOf()) { id ->
+        val owner = owners[id]
+        owner == targetId || (owner == null && selected)
+    }
 
 // A queued prompt or automatic retry can start another turn while a different runtime is
 // selected. An error clears the owner, so allow busy to reclaim a settled session in that case.
