@@ -342,6 +342,9 @@ internal fun localRuntimeEnvironment(
         put("XDG_STATE_HOME", "/root/.local/state")
         put("OPENCODE_CONFIG_DIR", "/root/.config/opencode")
         put("OPENCODE_CONFIG_CONTENT", AND_CODE_OPENCODE_CONFIG_CONTENT)
+        // Where Gradle, Cargo, npm, pip and the Android SDK keep what is theirs: under /root, which
+        // an update carries over, and the same for every agent, the terminal and a login shell.
+        putAll(GUEST_TOOL_FOLDERS)
         put("OPENCODE_DISABLE_AUTOUPDATE", "true")
         // OpenCode 2.x ships its todowrite tool behind an opt-in flag; 1.x had it on and the chat's
         // todo panel is built on it. 1.x ignores the variable.
