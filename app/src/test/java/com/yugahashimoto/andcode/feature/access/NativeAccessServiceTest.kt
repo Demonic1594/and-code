@@ -50,7 +50,10 @@ class NativeAccessServiceTest {
 
         override fun isRunning(sessionId: String) = false
 
-        override fun markRunning(sessionId: String) = Unit
+        override fun markRunning(
+            sessionId: String,
+            runtimeId: String?,
+        ) = Unit
 
         override fun markFinished(
             sessionId: String,

@@ -2564,6 +2564,7 @@
     <string name="agent_chat_approval_title">العنوان: %1$s</string>
     <string name="agent_chat_approval_first_message">الرسالة الأولى:</string>
     <string name="agent_chat_approval_no_asking">قد ينفّذ %1$s ما يُرسل إليه دون طلب موافقة.</string>
+    <string name="agent_chat_approval_will_wait">%1$s منشغل بتنفيذ دور، لذا سينتظر AndCode الرسالة ويرسلها عندما يخلو الدردشة.</string>
 
     <!-- Agent messaging: how far agents answering each other may go; added in the fork and not yet reviewed by a speaker of this language. -->
     <string name="agent_chat_max_hops_row">الرسائل بين الوكلاء</string>

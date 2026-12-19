@@ -2327,6 +2327,7 @@
     <string name="agent_chat_approval_title">শিরোনাম: %1$s</string>
     <string name="agent_chat_approval_first_message">প্রথম বার্তা:</string>
     <string name="agent_chat_approval_no_asking">%1$s অনুমোদন না নিয়েই পাঠানো বিষয়টি চালাতে পারে।</string>
+    <string name="agent_chat_approval_will_wait">%1$s একটি টার্ন নিয়ে কাজ করছে, তাই বার্তাটি অপেক্ষা করবে এবং চ্যাট খালি হলে পাঠানো হবে।</string>
 
     <!-- Agent messaging: how far agents answering each other may go; added in the fork and not yet reviewed by a speaker of this language. -->
     <string name="agent_chat_max_hops_row">এজেন্টদের মধ্যে বার্তা</string>

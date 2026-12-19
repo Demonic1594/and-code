@@ -20,6 +20,7 @@ import com.yugahashimoto.andcode.data.settings.AgentChatGrants
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.PermissionResponse
+import com.yugahashimoto.andcode.runtime.RuntimeCapabilities
 import com.yugahashimoto.andcode.runtime.RuntimeConnectionStore
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeState
@@ -27,6 +28,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.SessionApproval
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -148,12 +150,14 @@ internal class AgentChatFixture(
         text: String = "Which file holds the parser?",
         waitForReply: Boolean? = null,
         timeoutSeconds: Int? = null,
-    ): JSONObject = call("send", sendArgs(text, waitForReply, timeoutSeconds))
+        whenBusy: String? = null,
+    ): JSONObject = call("send", sendArgs(text, waitForReply, timeoutSeconds, whenBusy))
 
     fun sendArgs(
         text: String = "Which file holds the parser?",
         waitForReply: Boolean? = null,
         timeoutSeconds: Int? = null,
+        whenBusy: String? = null,
     ): JSONObject =
         JSONObject()
             .put("runtimeId", "claude-code-local")
@@ -162,6 +166,7 @@ internal class AgentChatFixture(
             .apply {
                 if (waitForReply != null) put("waitForReply", waitForReply)
                 if (timeoutSeconds != null) put("timeoutSeconds", timeoutSeconds)
+                if (whenBusy != null) put("whenBusy", whenBusy)
             }
 
     fun waitFor(sessionId: String): JSONObject =
@@ -246,6 +251,9 @@ internal class FakeActivity : AgentChatActivity {
     val running = mutableSetOf<String>()
     val finished = mutableListOf<Pair<String, Boolean>>()
 
+    /** Each turn recorded as running, with the runtime it was recorded on. */
+    val runningOn = mutableListOf<Pair<String, String?>>()
+
     override suspend fun raisePermission(
         request: PermissionRequest,
         title: String?,
@@ -261,8 +269,12 @@ internal class FakeActivity : AgentChatActivity {
 
     override fun isRunning(sessionId: String): Boolean = sessionId in running
 
-    override fun markRunning(sessionId: String) {
+    override fun markRunning(
+        sessionId: String,
+        runtimeId: String?,
+    ) {
         running += sessionId
+        runningOn += sessionId to runtimeId
     }
 
     override fun markFinished(
@@ -323,6 +335,7 @@ internal class FakeTarget(
     override val kind: BackendKind = BackendKind.LOCAL
     override val state = MutableStateFlow<RuntimeState>(RuntimeState.Connected("1.0"))
     override var sessionApproval: SessionApproval = SessionApproval.ASKS
+    override var capabilities: RuntimeCapabilities = RuntimeCapabilities()
 
     val events = MutableSharedFlow<OpenCodeEvent>(extraBufferCapacity = 64)
     val prompts = mutableListOf<Pair<String, PromptRequest>>()
@@ -330,6 +343,12 @@ internal class FakeTarget(
     var messages: List<OpenCodeMessage> = emptyList()
     var busy: Set<String>? = null
     var failSends = false
+
+    /** A send cancelled from within the runtime's call, as a call's timeout does; the watcher that sent it lives on. */
+    var cancelSends = false
+
+    /** Called each time the runtime is asked which of its chats are running, as the app reads whether a chat is free. */
+    var onBusyRead: () -> Unit = {}
 
     override suspend fun connect(): Result<OpenCodeHealth> = Result.success(OpenCodeHealth(true, "1.0"))
 
@@ -361,7 +380,16 @@ internal class FakeTarget(
     ) {
         prompts += sessionId to request
         if (failSends) error("send failed")
+        if (cancelSends) throw CancellationException("the call timed out")
     }
+
+    /** Whether a running turn takes a steered message now; false stands for the moment such a turn is ending. */
+    var takesSteers = true
+
+    override fun prepareSteer(
+        sessionId: String,
+        request: PromptRequest,
+    ): (suspend () -> Unit)? = if (takesSteers) super.prepareSteer(sessionId, request) else null
 
     override suspend fun abortSession(sessionId: String): Boolean = true
 
@@ -372,7 +400,10 @@ internal class FakeTarget(
         remember: Boolean,
     ): Boolean = true
 
-    override suspend fun busySessionIds(directory: String?): Set<String>? = busy
+    override suspend fun busySessionIds(directory: String?): Set<String>? {
+        onBusyRead()
+        return busy
+    }
 
     override fun events(): Flow<OpenCodeEvent> = events
 }

@@ -2374,6 +2374,7 @@
     <string name="agent_chat_approval_title">タイトル: %1$s</string>
     <string name="agent_chat_approval_first_message">最初のメッセージ:</string>
     <string name="agent_chat_approval_no_asking">%1$sは、送られた内容を承認なしで実行する場合があります。</string>
+    <string name="agent_chat_approval_will_wait">%1$sはターンの実行中です。メッセージはいったん待機し、チャットが空き次第送信されます。</string>
 
     <!-- Agent messaging: how far agents answering each other may go; added in the fork and not yet reviewed by a speaker of this language. -->
     <string name="agent_chat_max_hops_row">エージェント間のメッセージ数</string>

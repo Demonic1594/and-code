@@ -2480,6 +2480,7 @@
     <string name="agent_chat_approval_title">Название: %1$s</string>
     <string name="agent_chat_approval_first_message">Первое сообщение:</string>
     <string name="agent_chat_approval_no_asking">%1$s может выполнить отправленное без запроса разрешения.</string>
+    <string name="agent_chat_approval_will_wait">%1$s выполняет ход, поэтому сообщение подождёт и будет отправлено, когда чат освободится.</string>
 
     <!-- Agent messaging: how far agents answering each other may go; added in the fork and not yet reviewed by a speaker of this language. -->
     <string name="agent_chat_max_hops_row">Сообщения между агентами</string>

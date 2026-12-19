@@ -47,6 +47,26 @@ class SessionsMcpScriptTest {
         }
         val required = tool(tools, AgentChatTools.SEND).getJSONObject("inputSchema").getJSONArray("required")
         assertEquals(listOf("runtimeId", "sessionId", "message"), (0 until required.length()).map(required::getString))
+        // What a send does with a busy chat is named on the tool, so an agent can choose before it calls.
+        val whenBusy = tool(tools, AgentChatTools.SEND).getJSONObject("inputSchema").getJSONObject("properties").getJSONObject("whenBusy")
+        assertEquals(
+            listOf("hold", "steer", "refuse"),
+            (0 until whenBusy.getJSONArray("enum").length()).map(whenBusy.getJSONArray("enum")::getString),
+        )
+    }
+
+    @Test
+    fun `what to do with a busy chat is checked here and passed on as the agent said it`() {
+        val steer =
+            """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_send",""" +
+                """"arguments":{"runtimeId":"local-android","sessionId":"ses_1","message":"hi","whenBusy":" Steer "}}}"""
+        val requests = JSONArray(drive(false, listOf(INITIALIZE, SEND_WITH_CODEX_CHAT, steer)).requests.readText())
+
+        // Said by nobody, it is the default; said, it goes on in its lowercase form.
+        assertEquals(
+            listOf("hold", "steer"),
+            (0 until requests.length()).map { requests.getJSONObject(it).getJSONObject("args").getString("whenBusy") },
+        )
     }
 
     @Test
@@ -58,6 +78,7 @@ class SessionsMcpScriptTest {
                         """{"runtimeId":"a","sessionId":"b","message":"   "}""",
                         """{"runtimeId":"a","sessionId":"b","message":"hi","timeoutSeconds":999}""",
                         """{"runtimeId":"a","sessionId":"b","message":"hi","waitForReply":"yes"}""",
+                        """{"runtimeId":"a","sessionId":"b","message":"hi","whenBusy":"interrupt"}""",
                         """{"sessionId":"b","message":"hi"}""",
                     ),
                 AgentChatTools.READ to listOf("""{"runtimeId":"a"}""", """{"sessionId":"b"}"""),
