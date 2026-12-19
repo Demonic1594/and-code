@@ -784,11 +784,11 @@ class LocalRuntimeInstaller(
 
     /**
      * Re-seeds the guest MCP servers (browser, schedule, settings, Android, files, checkpoints, deps, run,
-     * watch) and agent registrations, and brings the profile of a login shell up to the current PATH,
-     * on runtimes that were installed before the provisioning existed. Idempotent and safe to call on
-     * every start. Called on app start as well as on the OpenCode start, because a runtime without
-     * OpenCode never starts the latter (#609). Synchronized so the two calls never interleave their
-     * read-modify-write of the same config file.
+     * watch) and agent registrations, and brings the profile of a login shell up to the current PATH
+     * and to the folders the build tools keep, on runtimes that were installed before the
+     * provisioning existed. Idempotent and safe to call on every start. Called on app start as well
+     * as on the OpenCode start, because a runtime without OpenCode never starts the latter (#609).
+     * Synchronized so the two calls never interleave their read-modify-write of the same config file.
      */
     @Synchronized
     fun provisionGuestCapabilitiesForExistingInstall() {
@@ -1250,7 +1250,8 @@ internal fun configureBaseRootfsLayout(
                 "export TMPDIR=/tmp\n" +
                 "export PATH=$GUEST_AGENT_PATH\n" +
                 "export JAVA_HOME=/usr/lib/jvm/java-17-openjdk\n" +
-                "export OPENCODE_CONFIG_DIR=/root/.config/opencode\n",
+                "export OPENCODE_CONFIG_DIR=/root/.config/opencode\n" +
+                GUEST_TOOL_FOLDERS.entries.joinToString("") { "${guestExport(it.key, it.value)}\n" },
         )
     }
     File(rootfs, "root/.config/opencode").mkdirs()

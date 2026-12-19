@@ -74,6 +74,13 @@ class StorageAreas(
             StoragePlace(StorageArea.AGENTS, "$ROOTFS/usr/local/bin/codex*"),
             StoragePlace(StorageArea.AGENTS, "$ROOTFS/usr/local/bin/opencode*"),
             StoragePlace(StorageArea.AGENTS, "$ROOTFS/usr/local/lib/node_modules"),
+            // Tools installed for good with uv, and the Pythons they run on.
+            StoragePlace(StorageArea.AGENTS, "$ROOTFS/root/.local/share/uv/tools"),
+            StoragePlace(StorageArea.AGENTS, "$ROOTFS/root/.local/share/uv/python"),
+            // The Android SDK: `android-build-setup` seeds this folder and the first Android build
+            // fills it. Measured, never emptied: getting it back means accepting the licence and
+            // downloading it again.
+            StoragePlace(StorageArea.AGENTS, "$ROOTFS/root/android-sdk"),
             StoragePlace(StorageArea.AGENTS, "runtime/environment/antigravity-rootfs"),
             StoragePlace(StorageArea.AGENTS, "runtime/command-suite"),
             StoragePlace(StorageArea.AGENT_DATA, "$ROOTFS/root/.claude"),
@@ -90,6 +97,13 @@ class StorageAreas(
             // a link is a pointer (PRoot's link2symlink): removing the cache, or the linked files in
             // it, left an installed tool unable to start, `uv cache clean` included.
             StoragePlace(StorageArea.CACHES, "$ROOTFS/root/.cache/uv"),
+            // Copied out of, never linked into: emptied on this device, a program built before went
+            // on working and a build after fetched again (Gradle 8.14.4, Cargo 1.96.1).
+            StoragePlace(StorageArea.CACHES, "$ROOTFS/root/.gradle/caches", cleanable = true),
+            StoragePlace(StorageArea.CACHES, "$ROOTFS/root/.cargo/registry", cleanable = true),
+            // Gradle's own distributions, one per version a project's wrapper names. Measured, never
+            // emptied: each would be downloaded again, and none was checked on a device.
+            StoragePlace(StorageArea.CACHES, "$ROOTFS/root/.gradle/wrapper"),
             StoragePlace(StorageArea.CACHES, "catalog-cache", cleanable = true),
             StoragePlace(StorageArea.CACHES, CACHE_DIR, cleanable = true),
             StoragePlace(StorageArea.LOGS, "runtime/logs", cleanable = true),
