@@ -834,6 +834,8 @@
     <string name="cd_worktree">Worktree</string>
     <string name="cd_expand_dropdown">Ouvrir le menu déroulant</string>
     <string name="cd_expand_collapse">Développer ou réduire</string>
+    <string name="state_expanded">Développé</string>
+    <string name="state_collapsed">Réduit</string>
     <string name="cd_search">Rechercher</string>
     <string name="cd_app_logo">AndCode</string>
     <string name="cd_permission">Autorisation</string>

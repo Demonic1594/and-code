@@ -179,16 +179,48 @@ in `ChatUiState`, and an answered card counts as progress in `ChatPermissions` a
 The fork had dropped upstream's `ChatMessage.steered`; it is back, set by the fork's own
 `steerIntoRunningTurn`.
 
+At the v1.2.60 sync, upstream #794 (display equations) was ported onto the fork's CommonMark parser
+rather than merged. Upstream's rule for a formula (a `$$` or `\[` line, one line of formula, the
+matching `$$` or `\]` two lines below, and the renderer can draw it) is the fork's rule too. Since
+CommonMark has no math, each such block is replaced by a stand-in line before the parser sees the
+source and swapped for the formula after parsing, wherever the parser put it: a formula stays inside
+its list item, and a link reference or a footnote defined across a formula still counts. A stand-in
+the parser does not keep as a block of its own (an HTML block open above it takes the line in, and so
+does a code fence the look over the lines did not see) is put back as the three lines it replaced,
+so nothing of the mechanism can show. Three things differ from upstream's line parser on purpose: an
+opening delimiter must stand at the left edge or within three spaces (further in it is code, where
+upstream took any indentation); nothing from a code fence to its close is looked at, at any
+indentation; and a `$$` that stands where no formula could start is not remembered as an opener.
+Upstream's ten tests and six of the fork's are in `MarkdownDisplayMathTest.kt`; upstream keeps its ten in `MarkdownLiteTest.kt`, so a change to
+them upstream shows at the next sync in that file. Three of the ten were adapted because CommonMark
+reads a formula the renderer cannot draw with its brackets' backslashes gone, and one because a table
+cannot begin inside a list item without a blank line before it. Upstream #796 and #797 (a provider's
+models fold away in the model picker) merged as they were, with one line of the fork's beside them:
+`// skipcq: KT-R1006` at the end of the `fun ModelAndRuntimePickerSheet(` line, and a note on it in
+the doc comment. The function's complexity is upstream's, and DeepSource reports it as new on a pull
+request that moves its lines; the skip stays when the file merges again. Upstream #781 (each chat keeps its own
+reasoning effort) is not in the fork: it is written against upstream's single `ChatViewModel`, and
+the fork selects models and sends turns in files of its own (`ChatModelSelection.kt`,
+`ChatSentTurn.kt`), so it is ported in a change of its own. That sync brought no release: by the
+owner's choice the fork stays at v1.2.56.1. Upstream's notes for its v1.2.60 sit in `91.txt` as
+upstream wrote them, to be replaced before a fork release with that version code; upstream's notes
+for its v1.2.59 are not in the tree at all, since the fork's own `90.txt` holds that version code.
+The fork's notes for its next release name both upstream releases.
+
 Upstream #791 (the stall watchdog judges only the selected runtime's own sessions) was ported
 ahead of its merge upstream, at the owner's request; compare it with upstream's final version at
-the next sync. It differs in two points: the early return is a `return` from `onStreamEvent`, which
-is its own function in the fork, and it leaves out the `@Suppress("LargeClass")` upstream adds, as
-the class is in the detekt baseline here.
+the next sync. It differed in two points when it was ported: the early return is a `return`
+from `onStreamEvent`, which is its own function in the fork, and the port left out the
+`@Suppress("LargeClass")` upstream adds, as the class is in the detekt baseline here. Compared at the
+v1.2.60 sync: the logic is upstream's, line for line, and its two tests are the fork's already. One
+point is left, the `return`: the suppression comes from upstream as well now
+(`@Suppress("LongParameterList", "LargeClass")`), beside the baseline's entry.
 
 Upstream #793 (deleting a chat falls back to HTTP when the on-device OpenCode lacks
 `session/delete`) was ported ahead of its merge upstream, at the owner's request; compare it with
 upstream's final version at the next sync. It is upstream's change with one line fewer, the import
-of `OpenCodeApiException`, which the fork already had.
+of `OpenCodeApiException`, which the fork already had. Compared at the v1.2.60 sync: nothing differs
+in what it does.
 
 The fork maintains only `README.md` and `README.ja.md`. The other translations come from upstream
 and follow it, so the "update every translation" rule in [`docs/TRANSLATION.md`](TRANSLATION.md)

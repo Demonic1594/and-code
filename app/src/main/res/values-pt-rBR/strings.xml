@@ -834,6 +834,8 @@
     <string name="cd_worktree">Worktree</string>
     <string name="cd_expand_dropdown">Abrir o menu suspenso</string>
     <string name="cd_expand_collapse">Expandir ou recolher</string>
+    <string name="state_expanded">Expandido</string>
+    <string name="state_collapsed">Recolhido</string>
     <string name="cd_search">Pesquisar</string>
     <string name="cd_app_logo">AndCode</string>
     <string name="cd_permission">Permissão</string>

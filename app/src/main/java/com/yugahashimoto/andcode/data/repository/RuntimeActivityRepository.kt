@@ -141,7 +141,7 @@ class RuntimeEventStream {
     ) = mutableEvents.emit(runtimeId to event)
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LargeClass")
 class RuntimeActivityRepository(
     private val registry: RuntimeRegistry,
     scope: CoroutineScope,
