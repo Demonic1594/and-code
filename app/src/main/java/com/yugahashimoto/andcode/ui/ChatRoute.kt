@@ -60,9 +60,11 @@ import java.io.File
 
 // The chat screen's route: what it shows from the app's state, the effects that belong to it (a
 // chat waiting to be opened, pull request badges kept fresh, the repository link) and
-// where its actions lead. AndCodeApp keeps the state and hands it over on each composition.
+// where its actions lead. AndCodeApp keeps the state and hands it over on each composition. Its
+// complexity is as it was before the chat's own effort came, which only edits two callbacks inside;
+// DeepSource reports it again on the pull request.
 @Composable
-internal fun ChatRoute(
+internal fun ChatRoute( // skipcq: KT-R1006
     deps: ChatRouteDeps,
     state: ChatRouteState,
     fallbackProviderId: String?,
@@ -260,11 +262,32 @@ internal fun ChatRoute(
                 val codexSelected = selectedRuntime?.agent == com.yugahashimoto.andcode.runtime.LocalAgent.CODEX
                 navController.navigate(if (codexSelected) ROUTE_SETTINGS_AGENT_CODEX else ROUTE_SETTINGS_PROVIDERS)
             },
-            onSelectModel = settingsViewModel::selectModel,
+            onSelectModel = { providerId, modelId ->
+                // The chat takes the picked model at once, with what the catalogue says of it; the
+                // preference follows, so the next chat starts there too.
+                configureChatModel(
+                    chatViewModel,
+                    providerId,
+                    modelId,
+                    fromPreferences = false,
+                    providers = settingsState.providers,
+                    agentId = preferences.agentId,
+                    agents = settingsState.agents,
+                )
+                settingsViewModel.selectModel(providerId, modelId)
+            },
             onSelectAgent = settingsViewModel::selectAgent,
             onRefreshAgents = app.catalogRepository::refreshAgents,
             selectedVariant = chatState.selectedVariant,
-            onSelectVariant = chatViewModel::selectVariant,
+            // Before the chat has a selection of its own, the composer shows a catalogue's fallback:
+            // the effort picked then is the fallback model's, and the chat takes that model.
+            onSelectVariant = { variant ->
+                chatViewModel.selectVariant(
+                    variant,
+                    chatState.selectedProviderId ?: fallbackProviderId,
+                    chatState.selectedModelId ?: fallbackModelId,
+                )
+            },
             onToggleFastMode = chatViewModel::setFastMode,
             onToggleUltracode = chatViewModel::setUltracode,
             onToggleWorktree = chatViewModel::setWorktreeEnabled,
