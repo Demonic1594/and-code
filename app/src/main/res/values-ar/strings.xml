@@ -2535,9 +2535,9 @@
     <string name="diagnostics_share_subject">تشخيص AndCode</string>
     <!-- Agents messaging other chats (the and-code-sessions MCP server): added in the fork and not yet reviewed by a speaker of this language; corrections are welcome. -->
     <string name="agent_chat_setting_title">السماح للوكلاء بإرسال رسائل إلى محادثات أخرى</string>
-    <string name="agent_chat_setting_subtitle">يشغّل خادم and-code-sessions المدمج (MCP): يمكن للوكيل سرد المحادثات على هذا الجهاز وقراءتها وإرسال رسائل إليها أو بدء محادثة جديدة، لدى أي وكيل. توافق على كل محادثة حتى تسمح بها، وبدء محادثة جديدة يطلب موافقتك دائمًا. متوقف افتراضيًا.</string>
+    <string name="agent_chat_setting_subtitle">يشغّل خادم and-code-sessions المدمج (MCP): يمكن للوكيل سرد المحادثات على هذا الجهاز وقراءتها وإرسال رسائل إليها أو طرح سؤال على وكيلها من دون إضافته إلى المحادثة أو بدء محادثة جديدة، لدى أي وكيل. توافق على كل محادثة حتى تسمح بها، وبدء محادثة جديدة يطلب موافقتك دائمًا. متوقف افتراضيًا.</string>
     <string name="mcp_opt_in_agent_chat_title">السماح للوكلاء بتبادل الرسائل فيما بينهم؟</string>
-    <string name="mcp_opt_in_agent_chat_description">يتضمن AndCode خادم and-code-sessions الاختياري (MCP) ليتمكن الوكيل من قراءة محادثات أخرى على هذا الجهاز وإرسال الرسائل إليها وبدء محادثات جديدة. توافق على كل محادثة حتى تسمح بها، وبدء محادثة يطلب موافقتك دائمًا. هو متوقف افتراضيًا ويمكنك تغييره في أي وقت من الإعدادات.</string>
+    <string name="mcp_opt_in_agent_chat_description">يتضمن AndCode خادم and-code-sessions الاختياري (MCP) ليتمكن الوكيل من قراءة محادثات أخرى على هذا الجهاز وإرسال الرسائل إليها وطرح أسئلة على وكلائها من دون إضافتها إلى المحادثة وبدء محادثات جديدة. توافق على كل محادثة حتى تسمح بها، وبدء محادثة يطلب موافقتك دائمًا. هو متوقف افتراضيًا ويمكنك تغييره في أي وقت من الإعدادات.</string>
     <string name="agent_chat_access_title">رسائل من الوكلاء</string>
     <string name="agent_chat_access_off">متوقف. شغّله من الإعدادات › النظام</string>
     <string name="agent_chat_access_ask">يسألك في كل مرة</string>
@@ -2553,6 +2553,7 @@
     <string name="agent_chat_access_option_block_desc">لا يمكن لأي وكيل قراءة هذه المحادثة أو إرسال الرسائل إليها.</string>
     <string name="agent_chat_approval_target">«%1$s» (%2$s)</string>
     <string name="agent_chat_approval_read">قراءة المحادثة %1$s</string>
+    <string name="agent_chat_approval_ask">سؤال المحادثة %1$s</string>
     <string name="agent_chat_approval_send">إرسال رسالة إلى المحادثة %1$s</string>
     <string name="agent_chat_approval_create">محادثة جديدة على %1$s</string>
     <string name="agent_chat_chat_label">%1$s · «%2$s»</string>

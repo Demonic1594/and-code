@@ -151,15 +151,19 @@ any page you open would; AndCode does not relay them.
   (jsDelivr or GitHub). With `audit: true` it sends the names and versions of the project's pinned
   dependencies to OSV. No code, prompt, account or token is sent, and answers are cached in the
   runtime for an hour.
-- **Agents messaging other chats.** The `and-code-sessions` server is registered with every
-  agent on the device (for Codex, on its command line), but does nothing until you turn on **Let
-  agents message other chats** (the settings server cannot change it). While it is on, an agent can
-  list your chats on this device, read a chat's recent messages (yours and the agent's), send a
-  message to a chat (that chat's agent then runs a turn), and start a new chat. Listing your chats
-  needs no approval. Each chat asks before it is read or messaged until you allow that for it, and
-  every new chat asks; the approval names both chats and shows the message. An agent whose message
-  you approved gets a ticket with which it can fetch that message's reply once, without a further
-  approval. Nothing leaves the device through this server; it moves text between the app and the
+- **Agents messaging other chats.** The `and-code-sessions` server is registered with every agent
+  on the device (for Codex, on its command line), but does nothing until you turn on **Let agents
+  message other chats** (the settings server cannot change it). While it is on, an agent can list
+  your chats on this device, read a chat's recent messages (yours and the agent's), send a message
+  to a chat (that chat's agent then runs a turn), ask a chat's agent a question beside the chat
+  (the chat is copied, the copy is asked on the chat's model and the copy is deleted: nothing is
+  added to the chat), and start a new chat. Listing your chats needs no approval. Each chat asks
+  before it is read, asked or messaged until you allow that for it (a question beside a chat is
+  approved like a read, and its Always allow is the chat's allow to read), and every new chat
+  asks; the approval names both chats and shows the message or the question. An agent whose
+  message you approved gets a ticket with which it can fetch that message's reply once, without a
+  further approval; one whose question you approved gets a ticket that brings the answer for ten
+  minutes. Nothing leaves the device through this server; it moves text between the app and the
   agents you already use.
 - **Other MCP servers.** If you add an MCP server (local command or remote URL) in **Settings →
   Agents → (agent) → MCP servers**, the agent CLI or OpenCode server it is added to starts or

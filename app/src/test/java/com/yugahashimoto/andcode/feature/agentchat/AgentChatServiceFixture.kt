@@ -29,6 +29,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeType
 import com.yugahashimoto.andcode.runtime.SessionApproval
 import com.yugahashimoto.andcode.runtime.WorkspaceRef
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -171,6 +172,22 @@ internal class AgentChatFixture(
 
     fun waitFor(sessionId: String): JSONObject =
         call("wait", JSONObject().put("runtimeId", "claude-code-local").put("sessionId", sessionId))
+
+    /** `session_ask`, about Claude Code's chat `c1` unless [args] says another chat ([askArgs]). */
+    fun ask(
+        question: String = "Where is the parser?",
+        args: JSONObject = askArgs(question),
+    ): JSONObject = call("ask", args.put("timeoutSeconds", 5))
+
+    fun askArgs(
+        question: String,
+        on: String = "claude-code-local",
+        chat: String = "c1",
+    ): JSONObject =
+        JSONObject()
+            .put("runtimeId", on)
+            .put("sessionId", chat)
+            .put("question", question)
 
     fun waitForApproval(approvalId: String): JSONObject = call("wait", JSONObject().put("approvalId", approvalId))
 
@@ -350,13 +367,41 @@ internal class FakeTarget(
     /** Called each time the runtime is asked which of its chats are running, as the app reads whether a chat is free. */
     var onBusyRead: () -> Unit = {}
 
-    override suspend fun connect(): Result<OpenCodeHealth> = Result.success(OpenCodeHealth(true, "1.0"))
+    /** What a side question about a session answers; a gate holds the answer, as one still coming would. */
+    var asideAnswer = "The parser is in Parser.kt"
+    var asideFailure: Exception? = null
+    var asideGate: CompletableDeferred<Unit>? = null
+    val asides = mutableListOf<Pair<String, String>>()
+
+    /** What connecting ends in where it fails; success otherwise. */
+    var connectionFailure: Exception? = null
+
+    override suspend fun connect(): Result<OpenCodeHealth> =
+        connectionFailure?.let { Result.failure(it) } ?: Result.success(OpenCodeHealth(true, "1.0"))
 
     override fun disconnect() = Unit
 
     override suspend fun health(): OpenCodeHealth = OpenCodeHealth(true, "1.0")
 
-    override suspend fun listSessions(directory: String?): List<OpenCodeSession> = emptyList()
+    /** As the on-device OpenCode: says it can be asked beside a chat only once a listing has brought it up. */
+    var asksAsideOnceListed = false
+
+    /** What a listing ends in where it fails, as one does of an agent that is not there. */
+    var listingFailure: Exception? = null
+
+    /** Where set, a listing waits for it, as one does of an agent that is still starting. */
+    var listingGate: CompletableDeferred<Unit>? = null
+
+    /** How many times the app asked it for its chats. */
+    var listings = 0
+
+    override suspend fun listSessions(directory: String?): List<OpenCodeSession> {
+        listings += 1
+        listingFailure?.let { throw it }
+        listingGate?.await()
+        if (asksAsideOnceListed) capabilities = capabilities.copy(sideQuestions = true)
+        return emptyList()
+    }
 
     override suspend fun createSession(
         title: String?,
@@ -390,6 +435,16 @@ internal class FakeTarget(
         sessionId: String,
         request: PromptRequest,
     ): (suspend () -> Unit)? = if (takesSteers) super.prepareSteer(sessionId, request) else null
+
+    override suspend fun askAside(
+        sessionId: String,
+        question: String,
+    ): String {
+        asides += sessionId to question
+        asideGate?.await()
+        asideFailure?.let { throw it }
+        return asideAnswer
+    }
 
     override suspend fun abortSession(sessionId: String): Boolean = true
 

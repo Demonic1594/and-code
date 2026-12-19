@@ -16,6 +16,9 @@ import org.json.JSONObject
 private const val STATUS = "status"
 private const val TICKET = "replyTicket"
 private const val HELD = "held"
+private const val RUNNING = "running"
+private const val ASK_RUNNING_HINT =
+    "The chat's agent is still thinking. Call session_wait again with the replyTicket; nothing else is needed."
 private const val HELD_HINT =
     "The chat is working on a turn, so the message waits in AndCode and goes in when the chat is free," +
         " for up to 30 minutes. Call session_wait with the replyTicket: it waits for the message to be" +
@@ -48,6 +51,13 @@ internal fun stillHeldResult(
     ref: RuntimeSessionRef,
     ticket: String,
 ): JSONObject = runs.resultOf(ref).statused(HELD, ticket).put("hint", HELD_HINT)
+
+/** `session_wait` for an answer still coming to a question asked beside the chat: the ticket brings it. */
+internal fun stillComingResult(
+    runs: AgentChatRuns,
+    ref: RuntimeSessionRef,
+    ticket: String,
+): JSONObject = runs.resultOf(ref).statused(RUNNING, ticket).put("hint", ASK_RUNNING_HINT)
 
 /** `session_wait` for a message that was kept and then not sent; its sender is told why. */
 internal fun droppedResult(

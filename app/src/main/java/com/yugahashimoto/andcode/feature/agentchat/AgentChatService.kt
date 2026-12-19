@@ -1,8 +1,8 @@
 package com.yugahashimoto.andcode.feature.agentchat
 
-import com.yugahashimoto.andcode.core.api.PermissionRequest
 import com.yugahashimoto.andcode.data.repository.RuntimeSessionRef
 import com.yugahashimoto.andcode.data.settings.AgentChatGrant
+import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import com.yugahashimoto.andcode.runtime.RuntimeRegistry
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
@@ -20,9 +20,9 @@ import java.util.UUID
  * [AgentChatBridge].
  *
  * Nothing here trusts the caller. The feature is off until the user turns it on
- * ([AgentChatAccessStore.enabled]); a chat the user blocked is not listed, read or messaged; and
- * each chat asks before it is read or messaged until the user allows that for it, through "Always
- * allow" on an approval or the Tools panel. Starting a new chat always asks.
+ * ([AgentChatAccessStore.enabled]); a chat the user blocked is not listed, read, asked or messaged;
+ * and each chat asks before it is read, asked or messaged until the user allows that for it, through
+ * "Always allow" on an approval or the Tools panel. Starting a new chat always asks.
  *
  * What an agent says of itself (the request's `chat`, and the `caller` word its MCP server makes up)
  * is only that, a claim: it names the sender to the user, decides where the card shows, and tells
@@ -49,6 +49,7 @@ class AgentChatService internal constructor(
     private val chats = AgentChats(registry, catalog, access, activity, agentText, timing.now)
     private val runs = AgentChatRuns(chats, registry, activity, notifier, scope)
     private val holds = AgentChatHolds(chats, runs, scope, timing)
+    private val asks = AgentChatAsks(runs, scope, timing.now)
     private val approvals = AgentChatApprovals(scope, activity, access, timing)
 
     /** Answers one request of the guest's `and-code-sessions` server; see the `session_*` tools there. */
@@ -66,6 +67,7 @@ class AgentChatService internal constructor(
             "send" -> send(args, sender, deadline)
             "wait" -> wait(args, deadline)
             "create" -> create(args, sender, deadline)
+            "ask" -> ask(args, sender, deadline)
             else -> throw AgentChatRefused("unknown operation")
         }
     }
@@ -121,7 +123,7 @@ class AgentChatService internal constructor(
             chat = ref,
             anchor = anchor,
             card = { id ->
-                request(
+                approvals.request(
                     approvalId = id,
                     risk = "READ_ONLY",
                     tag = card.read(card.target(title, agent)),
@@ -152,7 +154,7 @@ class AgentChatService internal constructor(
         }
         val hop = chats.nextHop(target, ref, sender)
         chats.admit(ref)
-        val note = agentText.deliveryNote(agentNameOf(sender), titleOf(sender))
+        val note = deliveryNoteFor(sender)
         val outgoing =
             Outgoing(
                 target,
@@ -176,7 +178,7 @@ class AgentChatService internal constructor(
             chat = ref,
             anchor = anchor,
             card = { id ->
-                request(
+                approvals.request(
                     approvalId = id,
                     risk = "EXECUTING",
                     tag = card.send(card.target(title, agent)),
@@ -348,27 +350,133 @@ class AgentChatService internal constructor(
         chats.refuseBlocked(ref)
         val grants = access.grants(ref.runtimeId, ref.session.id)
         // The answer to a message the user let through goes back to whoever holds the ticket the
-        // app gave for it; anything else is a read. A message still waiting for its chat has one too.
+        // app gave for it; anything else is a read. A message kept for a busy chat has one too, and
+        // so has a question asked beside the chat: that one brings its answer, not a turn.
         val ticket = args.textOf("ticket").trim()
         val held = holds.find(ref.session.id, ticket)
+        val asked = asks.knows(ref.session.id, ticket)
         val mayRead = grants.allows(AgentChatGrant.READ) || grants.allows(AgentChatGrant.SEND)
+        val ownTicket = chats.holdsTicket(ref.session.id, ticket) || held != null || asked
         // A ticket nobody knows is not the same as no right to read: held messages live in memory, and
         // an answer is fetched once. Said plainly, so the agent does not pass the same ticket again.
-        if (!mayRead && !chats.holdsTicket(ref.session.id, ticket) && held == null) {
-            throw AgentChatRefused(if (ticket.isEmpty()) WAIT_REFUSED_HINT else UNKNOWN_TICKET_HINT)
-        }
+        if (!mayRead && !ownTicket) throw AgentChatRefused(if (ticket.isEmpty()) WAIT_REFUSED_HINT else UNKNOWN_TICKET_HINT)
         chats.connect(target)
-        if (held != null && !held.awaitRelease(minOf(timeoutMillis, deadline.remainingMillis()))) {
-            return stillHeldResult(runs, ref, ticket)
-        }
-        held?.dropped?.let { why ->
-            holds.told(held)
-            return droppedResult(runs, ref, ticket, why)
-        }
-        val result = runs.awaitChat(target, ref, minOf(timeoutMillis, deadline.remainingMillis()))
+        val waitMillis = minOf(timeoutMillis, deadline.remainingMillis())
+        val settled =
+            when {
+                asked -> asks.await(ref.session.id, ticket, waitMillis) ?: stillComingResult(runs, ref, ticket)
+                held != null -> keptMessageOutcome(held, ref, ticket, waitMillis)
+                else -> null
+            }
+        if (settled != null) return settled
+        val result = runs.awaitChat(target, ref, waitMillis)
         // While the turn runs the ticket keeps waiting with its holder; once it fetched the reply it is spent.
         if (result.getString("status") != "running") chats.useTicket(ref.session.id, ticket)
         return result
+    }
+
+    /**
+     * What `session_wait` answers for a message that was kept for a busy chat ([HeldMessage]): how it
+     * stands while it is not in yet, and why it never went in if so. Null once it went in: the turn
+     * it started is what is waited for then.
+     */
+    private suspend fun keptMessageOutcome(
+        held: HeldMessage,
+        ref: RuntimeSessionRef,
+        ticket: String,
+        waitMillis: Long,
+    ): JSONObject? {
+        if (!held.awaitRelease(waitMillis)) return stillHeldResult(runs, ref, ticket)
+        val why = held.dropped ?: return null
+        holds.told(held)
+        return droppedResult(runs, ref, ticket, why)
+    }
+
+    /**
+     * Asks [ref]'s agent [question] beside the chat, on a copy of it that is deleted after
+     * (`askAside`): the chat itself is not touched and need not be free. Approved like a read, since
+     * nothing is changed and nothing is added to any chat. The answer comes back within the time
+     * the agent asked for; past that the call says it is still coming and the ticket brings it.
+     */
+    private suspend fun ask(
+        args: JSONObject,
+        sender: AgentChatSender,
+        deadline: AgentChatDeadline,
+    ): JSONObject {
+        val target = chats.target(required(args, "runtimeId"))
+        val ref = chats.chat(target, required(args, "sessionId"))
+        val question = message(args, key = "question")
+        chats.refuseBlocked(ref)
+        if (!answersAside(target)) {
+            throw AgentChatRefused(
+                "${target.displayName} does not answer questions beside a chat; send it as a message with session_send instead",
+            )
+        }
+        chats.connect(target)
+        val timeoutMillis = replyTimeoutMillis(args)
+        val anchor = chats.anchorFor(sender, ref, target.id)
+        val title = chats.chatTitle(ref)
+        val agent = agentText.agentName(ref.agent)
+        val from = fromLabel(sender)
+        val asked: suspend (Long) -> JSONObject = { waitMillis ->
+            val ticket = asks.start(ref) { target.askAside(ref.session.id, question) }
+            asks.await(ref.session.id, ticket, waitMillis) ?: stillComingResult(runs, ref, ticket)
+        }
+        if (access.grants(
+                ref.runtimeId,
+                ref.session.id,
+            ).allows(AgentChatGrant.READ)
+        ) {
+            return asked(minOf(timeoutMillis, deadline.remainingMillis()))
+        }
+        return approvals.approved(
+            action = AgentChatAction.READ,
+            dedupe = "ask|${ref.runtimeId}|${ref.session.id}|$from|${question.hashCode()}",
+            chat = ref,
+            anchor = anchor,
+            card = { id ->
+                approvals.request(
+                    approvalId = id,
+                    risk = "READ_ONLY",
+                    tag = card.ask(card.target(title, agent)),
+                    details = listOfNotNull(from, card.to(card.chatLabel(agent, title)), question),
+                    anchor = anchor,
+                    canAlwaysAllow = true,
+                )
+            },
+            deadline = deadline,
+            run = { asked(timeoutMillis) },
+        )
+    }
+
+    /**
+     * Whether [target]'s agent answers questions beside a chat. The on-device OpenCode says only
+     * once it is up, and nothing else brings it up for a question: a listing does, as the chat
+     * screen's does at the start, so one is asked for first where it has not said yet. Where that
+     * fails, the agent is reached for as any call reaches one, which says why it could not be; where
+     * it does not end in time, the agent is said to be still starting.
+     */
+    private suspend fun answersAside(target: RuntimeTarget): Boolean {
+        val said = target.capabilities.sideQuestions
+        // Any other agent says now, once and for all: no listing is spent on one that answers none.
+        if (said || target.agent != LocalAgent.OPEN_CODE) return said
+        // A failure here is the agent not up, or not there. A cancellation passes on.
+        val listed =
+            runCatching {
+                withTimeoutOrNull(
+                    AgentChatLimits.CONNECT_TIMEOUT_MILLIS,
+                ) { target.listSessions(null) }
+            }
+        val failure = listed.exceptionOrNull()
+        if (failure is CancellationException) throw failure
+        when {
+            // Reached for as any call reaches an agent, which says why it could not be.
+            failure != null -> chats.connect(target)
+            // Not up in the time a listing is given: said so, rather than sent to session_send, which would wait as long.
+            listed.getOrNull() == null ->
+                throw AgentChatRefused("${target.displayName} is still starting; call session_ask again in a moment")
+        }
+        return target.capabilities.sideQuestions
     }
 
     private suspend fun create(
@@ -392,14 +500,14 @@ class AgentChatService internal constructor(
         val anchor = chats.anchorFor(sender, null, target.id)
         val agent = agentText.agentName(target.agent)
         val from = fromLabel(sender)
-        val note = agentText.deliveryNote(agentNameOf(sender), titleOf(sender))
+        val note = deliveryNoteFor(sender)
         return approvals.approved(
             action = AgentChatAction.CREATE,
             dedupe = "create|${target.id}|$directory|$title|$text|$from",
             chat = null,
             anchor = anchor,
             card = { id ->
-                request(
+                approvals.request(
                     approvalId = id,
                     risk = "EXECUTING",
                     tag = card.create(agent),
@@ -491,27 +599,22 @@ class AgentChatService internal constructor(
     private fun fromLabel(sender: AgentChatSender): String =
         sender.ref?.let { card.from(card.chatLabel(agentText.agentName(it.agent), chats.chatTitle(it))) } ?: card.fromUnknown
 
-    private fun agentNameOf(sender: AgentChatSender): String? = sender.ref?.let { agentText.agentName(it.agent) }
-
-    private fun titleOf(sender: AgentChatSender): String? = sender.ref?.let(chats::chatTitle)
+    /** The sentence put before a delivered message, naming the sender's chat and agent where the app knows them. */
+    private fun deliveryNoteFor(sender: AgentChatSender): String =
+        agentText.deliveryNote(sender.ref?.let { agentText.agentName(it.agent) }, sender.ref?.let(chats::chatTitle))
 
     /** The sender's chat as the delivered message may name, or null when the app does not know it. */
     private fun senderId(sender: AgentChatSender): String? = markableId(sender.ref?.session?.id)
 
-    private fun request(
-        approvalId: String,
-        risk: String,
-        tag: String,
-        details: List<String>,
-        anchor: AgentChatAnchor,
-        canAlwaysAllow: Boolean,
-    ): PermissionRequest = approvals.request(approvalId, risk, tag, details, anchor, canAlwaysAllow)
-
-    private fun message(args: JSONObject): String {
-        val text = args.textOf("message").trim()
-        if (text.isEmpty()) throw AgentChatRefused("message is required")
+    /** The words an agent sends, under [key]: a message's length is a question's too. */
+    private fun message(
+        args: JSONObject,
+        key: String = "message",
+    ): String {
+        val text = args.textOf(key).trim()
+        if (text.isEmpty()) throw AgentChatRefused("$key is required")
         if (text.length > MAX_MESSAGE_CHARS) {
-            throw AgentChatRefused("message is ${text.length} characters; keep it to $MAX_MESSAGE_CHARS")
+            throw AgentChatRefused("$key is ${text.length} characters; keep it to $MAX_MESSAGE_CHARS")
         }
         return text
     }
@@ -535,10 +638,10 @@ class AgentChatService internal constructor(
         const val OFF_HINT = "Agent-to-agent messaging is off. The user can turn it on in AndCode under Settings > Agents & runtime."
         const val UNKNOWN_TICKET_HINT =
             "No message of yours is known here by that replyTicket: AndCode restarted, or its answer was already fetched," +
-                " or it has expired. Send the message again."
+                " or it has expired. Send the message again, or ask the question again with session_ask."
         const val WAIT_REFUSED_HINT =
             "the chat's reply is not open to agents until the user allows reading it. Your own message's" +
-                " answer is yours: pass the replyTicket that session_send or session_create returned, or use" +
-                " session_send with waitForReply."
+                " answer is yours: pass the replyTicket that session_send, session_create or session_ask" +
+                " returned, or use session_send with waitForReply."
     }
 }
