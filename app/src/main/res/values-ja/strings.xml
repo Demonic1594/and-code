@@ -2345,9 +2345,9 @@
     <string name="diagnostics_share_subject">AndCode の診断情報</string>
     <!-- Agents messaging other chats (the and-code-sessions MCP server): added in the fork and not yet reviewed by a speaker of this language; corrections are welcome. -->
     <string name="agent_chat_setting_title">エージェントに他のチャットへのメッセージを許可</string>
-    <string name="agent_chat_setting_subtitle">組み込みのand-code-sessions MCPサーバーを有効にします。エージェントは、この端末上のどのエージェントのチャットでも、一覧の取得、読み取り、メッセージの送信、新規チャットの開始ができます。あなたが許可するまでチャットごとに承認を求め、新しいチャットの開始は毎回承認を求めます。既定はオフです。</string>
+    <string name="agent_chat_setting_subtitle">組み込みのand-code-sessions MCPサーバーを有効にします。エージェントは、この端末上のどのエージェントのチャットでも、一覧の取得、読み取り、メッセージの送信、チャットに加えずにそのエージェントへの質問、新規チャットの開始ができます。あなたが許可するまでチャットごとに承認を求め、新しいチャットの開始は毎回承認を求めます。既定はオフです。</string>
     <string name="mcp_opt_in_agent_chat_title">エージェント同士でメッセージをやり取りさせますか？</string>
-    <string name="mcp_opt_in_agent_chat_description">AndCodeには省略可能なand-code-sessions MCPサーバーが含まれており、エージェントはこの端末上の他のチャットの読み取り、メッセージの送信、新しいチャットの開始ができます。あなたが許可するまでチャットごとに承認を求め、チャットの開始は毎回承認を求めます。既定はオフで、設定からいつでも変更できます。</string>
+    <string name="mcp_opt_in_agent_chat_description">AndCodeには省略可能なand-code-sessions MCPサーバーが含まれており、エージェントはこの端末上の他のチャットの読み取り、メッセージの送信、チャットに加えずにそのエージェントへの質問、新しいチャットの開始ができます。あなたが許可するまでチャットごとに承認を求め、チャットの開始は毎回承認を求めます。既定はオフで、設定からいつでも変更できます。</string>
     <string name="agent_chat_access_title">エージェントからのメッセージ</string>
     <string name="agent_chat_access_off">オフ。設定 › システムでオンにします</string>
     <string name="agent_chat_access_ask">毎回確認します</string>
@@ -2363,6 +2363,7 @@
     <string name="agent_chat_access_option_block_desc">どのエージェントもこのチャットの読み取りもメッセージの送信もできません。</string>
     <string name="agent_chat_approval_target">「%1$s」（%2$s）</string>
     <string name="agent_chat_approval_read">チャットを読み取り: %1$s</string>
+    <string name="agent_chat_approval_ask">チャットに質問: %1$s</string>
     <string name="agent_chat_approval_send">チャットにメッセージを送信: %1$s</string>
     <string name="agent_chat_approval_create">%1$sで新しいチャット</string>
     <string name="agent_chat_chat_label">%1$s · 「%2$s」</string>
@@ -2374,6 +2375,7 @@
     <string name="agent_chat_approval_title">タイトル: %1$s</string>
     <string name="agent_chat_approval_first_message">最初のメッセージ:</string>
     <string name="agent_chat_approval_no_asking">%1$sは、送られた内容を承認なしで実行する場合があります。</string>
+    <string name="agent_chat_approval_will_wait">%1$sはターンの実行中です。メッセージはいったん待機し、チャットが空き次第送信されます。</string>
 
     <!-- Agent messaging: how far agents answering each other may go; added in the fork and not yet reviewed by a speaker of this language. -->
     <string name="agent_chat_max_hops_row">エージェント間のメッセージ数</string>

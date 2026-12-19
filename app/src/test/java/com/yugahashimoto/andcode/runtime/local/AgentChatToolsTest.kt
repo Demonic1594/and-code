@@ -15,6 +15,7 @@ class AgentChatToolsTest {
                 "mcp__and-code-sessions__session_send",
                 "mcp__and-code-sessions__session_wait",
                 "mcp__and-code-sessions__session_create",
+                "mcp__and-code-sessions__session_ask",
             ),
             AgentChatTools.CLAUDE_TOOL_NAMES,
         )
@@ -24,9 +25,11 @@ class AgentChatToolsTest {
         ClaudePermissionMode.entries.filter { it != ClaudePermissionMode.PLAN }.forEach { mode ->
             assertTrue(mode.name, mode.sessionAllowedTools.containsAll(AgentChatTools.CLAUDE_TOOL_NAMES))
         }
-        // A session that only plans does not start a turn in another chat.
+        // A session that only plans does not start a turn in another chat. A question asked beside
+        // one starts none: it is answered on a copy that is deleted after.
         val plan = ClaudePermissionMode.PLAN.sessionAllowedTools
         assertTrue(plan.containsAll(AgentChatTools.CLAUDE_READ_ONLY_TOOL_NAMES))
+        assertTrue(plan.contains("mcp__and-code-sessions__session_ask"))
         assertFalse(plan.contains("mcp__and-code-sessions__session_send"))
         assertFalse(plan.contains("mcp__and-code-sessions__session_create"))
     }

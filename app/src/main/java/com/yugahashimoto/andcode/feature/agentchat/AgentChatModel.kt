@@ -5,7 +5,7 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 /** What an agent asked for that cannot be done, with the reason it is told. */
-internal class AgentChatRefused(
+internal open class AgentChatRefused(
     message: String,
 ) : IllegalArgumentException(message)
 
@@ -14,6 +14,21 @@ internal enum class AgentChatAction {
     READ,
     SEND,
     CREATE,
+}
+
+/**
+ * What an agent wants done with a message for a chat that is running a turn: the `whenBusy` of
+ * `session_send`. An agent never interrupts: stopping a turn is the user's call, from that chat.
+ */
+internal enum class AgentChatWhenBusy {
+    /** Keep the message in the app and send it when the chat is free. The default. */
+    HOLD,
+
+    /** Hand it to the running turn, where the agent can take one; keep it where it cannot. */
+    STEER,
+
+    /** Answer "busy" and send nothing, for an agent that would rather try later itself. */
+    REFUSE,
 }
 
 /** The chat an approval shows in, and what names it in the notification. */
@@ -90,6 +105,18 @@ internal object AgentChatLimits {
 
     const val MAX_PENDING_APPROVALS = 5
 
+    /** How many messages from agents may wait for one chat; a further one is refused. */
+    const val HELD_PER_CHAT = 3
+
+    /** How long a held message waits for its chat. Past it the message is dropped and its sender told. */
+    const val HOLD_MAX_MILLIS = 30 * 60_000L
+
+    /**
+     * How long a held message waits after its chat's turn ended before it goes in. The chat screen
+     * sends what the user queued on that same signal, and theirs goes first.
+     */
+    const val HOLD_SETTLE_MILLIS = 2_000L
+
     /**
      * How many messages may pass back and forth between agents answering each other before the next
      * is refused, until the user steps in: the default, and the most the user can set in Settings.
@@ -111,6 +138,7 @@ internal data class AgentChatTiming(
     val now: () -> Long = System::currentTimeMillis,
     val callBudgetMillis: Long = AgentChatLimits.CALL_BUDGET_MILLIS,
     val approvalTtlMillis: Long = AgentChatLimits.APPROVAL_TTL_MILLIS,
+    val holdSettleMillis: Long = AgentChatLimits.HOLD_SETTLE_MILLIS,
 )
 
 internal fun described(failure: Throwable): String = failure.message?.takeIf(String::isNotBlank) ?: failure.javaClass.simpleName

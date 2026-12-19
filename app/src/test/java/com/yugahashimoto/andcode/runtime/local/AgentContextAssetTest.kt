@@ -112,7 +112,16 @@ class AgentContextAssetTest {
 
     @Test
     fun `the tools that reach other chats are named`() {
-        listOf("and-code-sessions", "sessions_list", "session_read", "session_send", "session_wait", "session_create").forEach { tool ->
+        listOf(
+            "and-code-sessions",
+            "sessions_list",
+            "session_read",
+            "session_send",
+            "session_wait",
+            "session_create",
+            "session_ask",
+        ).forEach {
+                tool ->
             assertTrue("missing: $tool", text.contains(tool))
         }
     }

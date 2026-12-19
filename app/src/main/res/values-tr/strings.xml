@@ -2376,9 +2376,9 @@
     <string name="diagnostics_send_done">Gönderildi. Teşekkürler!</string>
     <string name="diagnostics_send_failed">Rapor gönderilemedi. İnternet bağlantınızı kontrol edin ve tekrar deneyin.</string>
     <string name="agent_chat_setting_title">Ajanların diğer sohbetlere mesaj göndermesine izin ver</string>
-    <string name="agent_chat_setting_subtitle">Yerleşik \"and-code-sessions\" MCP sunucusunu etkinleştirir: Bir ajan, herhangi bir ajanın cihazından bu cihazdaki sohbetleri listeleyebilir, bir sohbeti okuyabilir, mesaj gönderebilir veya yeni bir sohbet başlatabilir. Her sohbeti, siz onay verene kadar onaylamanız gerekir ve yeni bir sohbet başlatıldığında her zaman onay istenir. Varsayılan olarak kapalıdır.</string>
+    <string name="agent_chat_setting_subtitle">Yerleşik \"and-code-sessions\" MCP sunucusunu etkinleştirir: Bir ajan, herhangi bir ajanın cihazından bu cihazdaki sohbetleri listeleyebilir, bir sohbeti okuyabilir, mesaj gönderebilir, sohbete eklemeden aracısına soru sorabilir veya yeni bir sohbet başlatabilir. Her sohbeti, siz onay verene kadar onaylamanız gerekir ve yeni bir sohbet başlatıldığında her zaman onay istenir. Varsayılan olarak kapalıdır.</string>
     <string name="mcp_opt_in_agent_chat_title">Ajanların birbirlerine mesaj göndermelerine izin verelim mi?</string>
-    <string name="mcp_opt_in_agent_chat_description">AndCode, isteğe bağlı and-code-sessions MCP sunucusunu içerir; böylece bir ajan bu cihazdaki diğer sohbetleri okuyabilir, onlara mesaj gönderebilir ve yeni sohbetler başlatabilir. Her sohbeti siz onaylayana kadar izin verilmez ve bir sohbet başlatıldığında her zaman onay istenir. Bu özellik varsayılan olarak kapalıdır ve bunu Ayarlar\'dan istediğiniz zaman değiştirebilirsiniz.</string>
+    <string name="mcp_opt_in_agent_chat_description">AndCode, isteğe bağlı and-code-sessions MCP sunucusunu içerir; böylece bir ajan bu cihazdaki diğer sohbetleri okuyabilir, onlara mesaj gönderebilir, sohbete eklemeden aracılarına soru sorabilir ve yeni sohbetler başlatabilir. Her sohbeti siz onaylayana kadar izin verilmez ve bir sohbet başlatıldığında her zaman onay istenir. Bu özellik varsayılan olarak kapalıdır ve bunu Ayarlar\'dan istediğiniz zaman değiştirebilirsiniz.</string>
     <string name="agent_chat_access_title">Ajanlardan gelen mesajlar</string>
     <string name="agent_chat_access_off">Kapalı. Ayarlar › Sistem bölümünden açın</string>
     <string name="agent_chat_access_ask">Her seferinde sorar</string>
@@ -2394,6 +2394,7 @@
     <string name="agent_chat_access_option_block_desc">Hiçbir ajan bu sohbeti okuyamaz veya bu sohbete mesaj gönderemez.</string>
     <string name="agent_chat_approval_target">“%1$s” (%2$s)</string>
     <string name="agent_chat_approval_read">%1$s sohbetini oku</string>
+    <string name="agent_chat_approval_ask">%1$s sohbetine sor</string>
     <string name="agent_chat_approval_send">%1$s sohbetine mesaj gönder</string>
     <string name="agent_chat_approval_create">%1$s\'de yeni sohbet</string>
     <string name="agent_chat_chat_label">%1$s · “%2$s”</string>
@@ -2405,6 +2406,7 @@
     <string name="agent_chat_approval_title">Başlık: %1$s</string>
     <string name="agent_chat_approval_first_message">İlk mesaj:</string>
     <string name="agent_chat_approval_no_asking">%1$s, onay istemeden kendisine gönderilenleri çalıştırabilir.</string>
+    <string name="agent_chat_approval_will_wait">%1$s bir tur üzerinde çalışıyor; bu yüzden mesaj bekleyecek ve sohbet boşalınca gönderilecek.</string>
     <string name="agent_chat_max_hops_row">Ajanlar arasındaki mesajlar</string>
     <string name="agent_chat_max_hops_value">En fazla %1$d</string>
     <string name="agent_chat_max_hops_dialog_title">Ajanlar arasındaki mesajlar</string>

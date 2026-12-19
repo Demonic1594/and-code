@@ -319,7 +319,7 @@ npx qrcode "opencode://connect?name=Mac%20mini&url=http%3A%2F%2F192.168.1.10%3A4
 <details>
 <summary><strong>OpenCode</strong></summary>
 
-- スマートフォン上では、Agent Client Protocol（ACP）を介して動作します。AndCodeは必要に応じてこれを起動し、サーバーを常時稼働させることなく直接通信を行います。プロバイダーへのサインインやその他のいくつかの操作を行う際のみ、短時間だけ `opencode serve` が起動されます。チャットの巻き戻しや進行中のターンの操作は、現時点ではACPでは利用できません。
+- スマートフォン上では、Agent Client Protocol（ACP）を介して動作します。AndCodeは必要に応じてこれを起動し、サーバーを常時稼働させることなく直接通信を行います。プロバイダーへのサインインやその他のいくつかの操作を行う際のみ、短時間だけ `opencode serve` が起動されます。チャットの巻き戻しや進行中のターンの操作は、現時点ではACPでは利用できません。サイドクエスチョン（`/btw`）はチャットのフォーク上で回答され、回答後に削除されます。
 - コンピュータ上では `opencode serve` として実行され、ローカルネットワークまたはTailscale経由でアクセスできます。
 - OpenCodeがサポートするすべてのプロバイダーに対応しており、OllamaおよびLM Studioにはローカルモデル用のプリセットが用意されています。
 

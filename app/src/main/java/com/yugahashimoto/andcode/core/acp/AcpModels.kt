@@ -74,15 +74,25 @@ data class AcpInitializeResult(
      * - `null`: the server did not advertise `sessionCapabilities`, so support is unknown.
      */
     val supportsSessionDelete: Boolean?
-        get() {
-            val sessionCaps = agentCapabilities?.get("sessionCapabilities") as? JsonObject ?: return null
-            val deleteCap = sessionCaps["delete"] ?: return false
-            return when (deleteCap) {
-                is JsonObject -> true
-                is JsonPrimitive -> deleteCap.contentOrNull?.equals("true", ignoreCase = true) == true
-                else -> false
-            }
+        get() = advertises("delete")
+
+    /**
+     * Whether the agent advertised `sessionCapabilities.fork` during `initialize`, read the same
+     * way: a side question is answered on a fork of the chat, so `/btw` is offered only with it.
+     */
+    val supportsSessionFork: Boolean?
+        get() = advertises("fork")
+
+    /** Whether `sessionCapabilities` has [capability]: an object or `true`; null when the whole block was omitted. */
+    private fun advertises(capability: String): Boolean? {
+        val sessionCaps = agentCapabilities?.get("sessionCapabilities") as? JsonObject ?: return null
+        val cap = sessionCaps[capability] ?: return false
+        return when (cap) {
+            is JsonObject -> true
+            is JsonPrimitive -> cap.contentOrNull?.equals("true", ignoreCase = true) == true
+            else -> false
         }
+    }
 }
 
 @Serializable
