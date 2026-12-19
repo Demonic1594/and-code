@@ -2405,6 +2405,7 @@
     <string name="agent_chat_approval_title">Başlık: %1$s</string>
     <string name="agent_chat_approval_first_message">İlk mesaj:</string>
     <string name="agent_chat_approval_no_asking">%1$s, onay istemeden kendisine gönderilenleri çalıştırabilir.</string>
+    <string name="agent_chat_approval_will_wait">%1$s bir tur üzerinde çalışıyor; bu yüzden mesaj bekleyecek ve sohbet boşalınca gönderilecek.</string>
     <string name="agent_chat_max_hops_row">Ajanlar arasındaki mesajlar</string>
     <string name="agent_chat_max_hops_value">En fazla %1$d</string>
     <string name="agent_chat_max_hops_dialog_title">Ajanlar arasındaki mesajlar</string>

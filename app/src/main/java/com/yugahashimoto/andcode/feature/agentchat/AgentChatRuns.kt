@@ -20,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.util.UUID
 
 /** How the turn a delivered message started came to an end. */
 private sealed interface TurnEnd {
@@ -67,6 +68,8 @@ internal class AgentChatRuns(
      *
      * When the caller is still on the line ([callDeadline]) the wait for the reply is cut to what
      * is left of its call, so the agent hears `running` from the app, not a timeout from the guest.
+     * A message that waited for the chat ([AgentChatHolds]) comes with the [heldTicket] its sender
+     * was already given, so that is the one its reply is fetched with.
      */
     suspend fun deliver(
         target: RuntimeTarget,
@@ -76,6 +79,7 @@ internal class AgentChatRuns(
         waitForReply: Boolean,
         replyTimeoutMillis: Long,
         callDeadline: AgentChatDeadline?,
+        heldTicket: String? = null,
     ): JSONObject {
         // It may have started a turn while the user thought about the approval.
         chats.ensureIdle(target, ref)
@@ -84,7 +88,7 @@ internal class AgentChatRuns(
             attempted("the chat's last settings could not be read, so nothing was sent") {
                 if (carrySettings) followUpPrompt(target, ref.session.id, text) else PromptRequest(text = text)
             }
-        activity.markRunning(ref.session.id)
+        markRunning(ref)
         // Subscribed before sending: a fast chat can end its turn inside sendMessage itself.
         val watcher = scope.async(start = CoroutineStart.UNDISPATCHED) { awaitTurnEnd(target, ref) }
         try {
@@ -96,7 +100,7 @@ internal class AgentChatRuns(
             abandon(ref, watcher)
             throw AgentChatRefused("the message could not be sent: ${described(failure)}")
         }
-        val ticket = chats.noteDelivered(ref.session.id)
+        val ticket = chats.noteDelivered(ref.session.id, heldTicket ?: UUID.randomUUID().toString())
         if (!waitForReply) {
             settleLater(target, ref, watcher)
             return resultOf(ref).put("status", "sent").put("replyTicket", ticket)
@@ -110,6 +114,11 @@ internal class AgentChatRuns(
         }
         settleRun(target, ref, end)
         return replyJson(ref, end, target, status = "replied")
+    }
+
+    /** Records the turn on the chat's own runtime, so the app follows that agent's stream for its end. */
+    private fun markRunning(ref: RuntimeSessionRef) {
+        activity.markRunning(ref.session.id, ref.runtimeId)
     }
 
     /** The message never went, or its caller was cancelled: nothing is left watching, and the chat is not running. */
@@ -170,6 +179,18 @@ internal class AgentChatRuns(
     ) {
         if (target.id == registry.selected.value?.id) return
         activity.markFinished(ref.session.id, unread = false)
+    }
+
+    /**
+     * Waits for the turn in [ref]'s chat to end, for a caller that started no turn of its own and
+     * only needs to know when it is over ([AgentChatHolds]): a chat it kept a message for is free
+     * once the turn someone else started has ended.
+     */
+    suspend fun awaitOthersTurn(
+        target: RuntimeTarget,
+        ref: RuntimeSessionRef,
+    ) {
+        awaitTurnEnd(target, ref)
     }
 
     /**

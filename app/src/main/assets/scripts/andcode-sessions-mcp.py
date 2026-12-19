@@ -47,6 +47,10 @@ DEFAULT_TIMEOUT_S = 60
 DEFAULT_READ_LIMIT = 20
 MAX_READ_LIMIT = 100
 
+# What session_send does with a message for a chat that is running a turn.
+WHEN_BUSY_VALUES = ("hold", "steer", "refuse")
+DEFAULT_WHEN_BUSY = "hold"
+
 # How each agent tells the server which chat a call comes from. The app treats it as a claim: it
 # names the sender on the approval and nowhere else.
 CLAUDE_SESSION_ENV = "ANDCODE_ANDROID_SESSION_ID"
@@ -66,8 +70,11 @@ APPROVAL_NOTE = (
     " and session_wait with that approvalId waits for the user's answer."
 )
 BUSY_NOTE = (
-    " Nothing is queued: a chat that is already running a turn answers \"busy\", so wait with"
-    " session_wait and send again."
+    " A chat that is already running a turn keeps the message by default (whenBusy \"hold\"): the call"
+    " returns status \"held\" at once with a replyTicket, and the message goes in when the chat is free,"
+    " for up to 30 minutes. whenBusy \"steer\" hands it to the running turn where the agent can take one"
+    " (Claude Code, Codex, an OpenCode server on its newer protocol) and answers \"steered\"; where it"
+    " cannot, the message is held instead. whenBusy \"refuse\" answers \"busy\" and sends nothing."
 )
 
 
@@ -158,6 +165,15 @@ def _timeout(args: dict) -> int:
     return seconds
 
 
+def _when_busy(args: dict) -> str:
+    value = args.get("whenBusy")
+    if value is None:
+        return DEFAULT_WHEN_BUSY
+    if not isinstance(value, str) or value.strip().lower() not in WHEN_BUSY_VALUES:
+        raise ValueError(f"whenBusy must be one of {', '.join(WHEN_BUSY_VALUES)}")
+    return value.strip().lower()
+
+
 def _limit(args: dict) -> Optional[int]:
     value = args.get("limit")
     if value is None:
@@ -192,6 +208,7 @@ def tool_send(args: dict, chat: Optional[str] = None) -> str:
             "runtimeId": _required_string(args, "runtimeId"),
             "sessionId": _required_string(args, "sessionId"),
             "message": message,
+            "whenBusy": _when_busy(args),
             "waitForReply": _optional_bool(args, "waitForReply"),
             "timeoutSeconds": _timeout(args),
         },
@@ -290,7 +307,7 @@ TOOLS = [
             + " With waitForReply the call waits for the answer, up to timeoutSeconds, and returns it;"
             " status \"running\" means it is still working (session_wait returns the reply later)."
             " The result carries a replyTicket: pass it to session_wait to fetch the answer when the"
-            " user has not allowed reading that chat." + BUSY_NOTE
+            " user has not allowed reading that chat, and to wait for a held message to be sent." + BUSY_NOTE
         ),
         "inputSchema": {
             "type": "object",
@@ -299,6 +316,15 @@ TOOLS = [
                 "message": {
                     "type": "string",
                     "description": f"What to say, in Markdown. At most {MAX_MESSAGE_CHARS} characters.",
+                },
+                "whenBusy": {
+                    "type": "string",
+                    "enum": list(WHEN_BUSY_VALUES),
+                    "description": (
+                        f"What to do when the chat is running a turn: \"{WHEN_BUSY_VALUES[0]}\" (default) keeps the"
+                        f" message until the chat is free; \"{WHEN_BUSY_VALUES[1]}\" hands it to the running turn where"
+                        f" the agent can take one; \"{WHEN_BUSY_VALUES[2]}\" answers \"busy\" and sends nothing."
+                    ),
                 },
                 "waitForReply": {
                     "type": "boolean",
@@ -317,7 +343,9 @@ TOOLS = [
             " the chat is idle. With approvalId (from a call that answered \"pending_approval\") it"
             " waits for the user's answer to that call instead and returns what it did. Reading a"
             " chat's reply needs the user's allow; the replyTicket that session_send or session_create"
-            " returned lets the call that sent the message fetch its own answer."
+            " returned lets the call that sent the message fetch its own answer, and, for a message that"
+            " was held, wait until it was sent and answered (status \"held\" while it still waits,"
+            " \"dropped\", with the reason, if it never went in)."
         ),
         "inputSchema": {
             "type": "object",
