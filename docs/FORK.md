@@ -195,7 +195,10 @@ Upstream's ten tests and six of the fork's are in `MarkdownDisplayMathTest.kt`; 
 them upstream shows at the next sync in that file. Three of the ten were adapted because CommonMark
 reads a formula the renderer cannot draw with its brackets' backslashes gone, and one because a table
 cannot begin inside a list item without a blank line before it. Upstream #796 and #797 (a provider's
-models fold away in the model picker) merged as they were. Upstream #781 (each chat keeps its own
+models fold away in the model picker) merged as they were, with one line of the fork's beside them:
+`// skipcq: KT-R1006` at the end of the `fun ModelAndRuntimePickerSheet(` line, and a note on it in
+the doc comment. The function's complexity is upstream's, and DeepSource reports it as new on a pull
+request that moves its lines; the skip stays when the file merges again. Upstream #781 (each chat keeps its own
 reasoning effort) is not in the fork: it is written against upstream's single `ChatViewModel`, and
 the fork selects models and sends turns in files of its own (`ChatModelSelection.kt`,
 `ChatSentTurn.kt`), so it is ported in a change of its own. That sync brought no release: by the
