@@ -95,12 +95,13 @@ internal fun List<String>.toggleCollapsedProvider(providerId: String): List<Stri
 /**
  * Bottom sheet opened from the chat screen's model chip. Lets the user pick both
  * the execution target (this Android device or a registered remote runtime) and
- * the model to use from the currently selected provider's catalog.
+ * the model to use from the currently selected provider's catalog. Its complexity is upstream's as
+ * of v1.2.60: a merge moves its lines, so DeepSource reports it again.
  */
 @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ModelAndRuntimePickerSheet(
+fun ModelAndRuntimePickerSheet( // skipcq: KT-R1006
     runtimeTargets: List<RuntimeTarget>,
     selectedRuntimeId: String?,
     onSelectRuntime: (String) -> Unit,
