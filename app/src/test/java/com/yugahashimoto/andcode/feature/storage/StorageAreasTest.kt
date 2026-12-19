@@ -17,13 +17,28 @@ class StorageAreasTest {
     private lateinit var cache: File
     private lateinit var areas: StorageAreas
 
+    /** What the tools keep under the guest's home, made in [setUp]: null before that. */
+    private data class ToolFiles(
+        val gradleCache: File,
+        val gradleDistributions: File,
+        val gradleProperties: File,
+        val cargoRegistry: File,
+        val cargoTool: File,
+        val sdkJar: File,
+        val uvTool: File,
+    )
+
+    private var tools: ToolFiles? = null
+
+    private val toolFiles: ToolFiles get() = requireNotNull(tools)
+
     private fun write(
         base: File,
         path: String,
         bytes: Int,
     ): File =
         File(base, path).apply {
-            parentFile!!.mkdirs()
+            parentFile?.mkdirs()
             writeBytes(ByteArray(bytes))
         }
 
@@ -36,6 +51,16 @@ class StorageAreasTest {
         write(files, "runtime/workspace/.andcode-attachments/s1/shot.png", 300)
         write(files, "runtime/environment/rootfs/usr/bin/bash", 5_000)
         write(files, "runtime/environment/rootfs/root/.npm/_cacache/blob", 2_000)
+        tools =
+            ToolFiles(
+                gradleCache = write(files, "runtime/environment/rootfs/root/.gradle/caches/modules-2/blob", 1_100),
+                gradleDistributions = write(files, "runtime/environment/rootfs/root/.gradle/wrapper/dists/gradle-8.14.4-bin.zip", 2_100),
+                gradleProperties = write(files, "runtime/environment/rootfs/root/.gradle/gradle.properties", 30),
+                cargoRegistry = write(files, "runtime/environment/rootfs/root/.cargo/registry/src/lib.rs", 400),
+                cargoTool = write(files, "runtime/environment/rootfs/root/.cargo/bin/a-tool", 60),
+                sdkJar = write(files, "runtime/environment/rootfs/root/android-sdk/platforms/android-35/android.jar", 4_000),
+                uvTool = write(files, "runtime/environment/rootfs/root/.local/share/uv/tools/ruff/bin/ruff", 500),
+            )
         write(files, "runtime/environment/rootfs/root/.claude/projects/x.jsonl", 400)
         write(files, "runtime/environment/rootfs/root/.local/share/claude/versions/2.1", 3_000)
         write(files, "runtime/environment/rootfs/usr/local/bin/codex", 700)
@@ -58,10 +83,10 @@ class StorageAreasTest {
 
         assertEquals(1_000L, usage[StorageArea.PROJECTS])
         assertEquals(300L, usage[StorageArea.ATTACHMENTS])
-        assertEquals(3_700L, usage[StorageArea.AGENTS])
+        assertEquals(8_200L, usage[StorageArea.AGENTS])
         assertEquals(520L, usage[StorageArea.AGENT_DATA])
-        assertEquals(8_040L, usage[StorageArea.CACHES])
-        assertEquals(5_000L, usage[StorageArea.LINUX])
+        assertEquals(11_640L, usage[StorageArea.CACHES])
+        assertEquals(5_090L, usage[StorageArea.LINUX])
         assertEquals(800L, usage[StorageArea.LEFTOVERS])
         assertEquals(900L, usage[StorageArea.BACKUP])
         assertEquals(1_500L, usage[StorageArea.VOICE])
@@ -76,8 +101,10 @@ class StorageAreasTest {
 
         val freed = cleanups.values.sumOf { areas.clean(it) }
 
-        assertEquals(8_040L + 800L + 50L, freed)
+        assertEquals(9_540L + 800L + 50L, freed)
         assertTrue("cache folders stay for the app to reuse", File(files, "runtime/cache").isDirectory)
+        assertFalse(toolFiles.gradleCache.exists())
+        assertFalse(toolFiles.cargoRegistry.exists())
         assertFalse(File(files, "runtime/update-staging-1.2.3").exists())
         assertTrue(File(files, "runtime/environment.rollback/rootfs/b").exists())
         assertTrue(File(files, "runtime/workspace/app/src/main.kt").exists())
@@ -92,6 +119,10 @@ class StorageAreasTest {
         assertFalse(areas.deletable(File(files, "runtime/environment/rootfs/usr/bin/bash")))
         assertFalse(areas.deletable(File(files, "runtime/environment.rollback")))
         assertFalse(areas.deletable(File(files, "runtime/environment/rootfs/root/.claude")))
+        assertTrue(areas.deletable(toolFiles.gradleCache.parentFile))
+        assertFalse("Gradle's distributions are managed", areas.deletable(toolFiles.gradleDistributions))
+        assertFalse("and so is what a setup wrote into Gradle's home", areas.deletable(toolFiles.gradleProperties))
+        assertFalse("the Android SDK too", areas.deletable(toolFiles.sdkJar))
         assertFalse(areas.deletable(File(files, "runtime/workspace/../environment/rootfs")))
     }
 
@@ -120,6 +151,46 @@ class StorageAreasTest {
     }
 
     @Test
+    fun `the uv cache counts with the caches, and only uv may empty it`() {
+        val wheel = write(files, "runtime/environment/rootfs/root/.cache/uv/archive-v0/one/wheel.pyd", 600)
+        write(files, "runtime/environment/rootfs/root/.cache/uv/environments-v2/tool/bin", 20)
+        val scan = scan()
+
+        val usage = areas.breakdown(scan).associate { it.area to it.bytes }
+
+        // With the caches, not in the Linux environment's remainder, and still counted once.
+        assertEquals(11_640L + 620L, usage[StorageArea.CACHES])
+        assertEquals(5_090L, usage[StorageArea.LINUX])
+        assertEquals(scan.bytes, usage.values.sum())
+        val caches = areas.cleanups(scan()).single { it.area == StorageArea.CACHES }
+        assertFalse(caches.folders.any { it.name == "uv" })
+        assertFalse("nor one by one from the browser", areas.deletable(wheel))
+        areas.clean(caches)
+        assertTrue(wheel.exists())
+    }
+
+    @Test
+    fun `Gradle's and Cargo's caches go with the caches, and the SDK, the tools and Gradle's distributions stay`() {
+        val scan = scan()
+        val usage = areas.breakdown(scan).associate { it.area to it.bytes }
+
+        // Each with its own area, out of the Linux environment's remainder, and counted once.
+        assertEquals(11_640L, usage[StorageArea.CACHES])
+        assertEquals(8_200L, usage[StorageArea.AGENTS])
+        assertEquals(scan.bytes, usage.values.sum())
+
+        areas.cleanups(scan()).filter { it.area == StorageArea.CACHES }.forEach { areas.clean(it) }
+
+        assertFalse("Gradle's dependencies are fetched again", toolFiles.gradleCache.exists())
+        assertFalse("and so are Cargo's crates", toolFiles.cargoRegistry.exists())
+        assertTrue("Gradle's distributions stay", toolFiles.gradleDistributions.exists())
+        assertTrue("and so does what a setup wrote into Gradle's home", toolFiles.gradleProperties.exists())
+        assertTrue("and a tool cargo installed for good", toolFiles.cargoTool.exists())
+        assertTrue("The Android SDK stays", toolFiles.sdkJar.exists())
+        assertTrue("and a tool uv installed for good", toolFiles.uvTool.exists())
+    }
+
+    @Test
     fun `deleting from the browser keeps hard-link data too`() {
         val data = write(files, "runtime/environment/rootfs/root/.cache/pip/http/.l2s.wheel0001", 500)
         write(files, "runtime/environment/rootfs/root/.cache/pip/http/wheel", 200)
@@ -132,7 +203,7 @@ class StorageAreasTest {
 
     @Test
     fun `a cache folder that is a link is left alone, and so is what it points at`() {
-        val project = write(files, "runtime/workspace/app/keep.txt", 100).parentFile!!
+        val project = requireNotNull(write(files, "runtime/workspace/app/keep.txt", 100).parentFile)
         val logs = File(files, "runtime/logs")
         logs.deleteRecursively()
         Files.createSymbolicLink(logs.toPath(), project.toPath())
@@ -169,6 +240,6 @@ class StorageAreasTest {
     @Test
     fun `the largest files come first`() {
         val largest = scan().largest.take(3).map { it.file.name to it.bytes }
-        assertEquals(listOf("debian.tar.gz" to 6_000L, "bash" to 5_000L, "2.1" to 3_000L), largest)
+        assertEquals(listOf("debian.tar.gz" to 6_000L, "bash" to 5_000L, "android.jar" to 4_000L), largest)
     }
 }

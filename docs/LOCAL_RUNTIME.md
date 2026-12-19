@@ -390,6 +390,17 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 - **既知の制限**: 全角文字（CJK）も1セルとして数えるため、日本語を入力中のreadlineの行編集（`\b` などで戻る位置の計算）や、日本語を含む行の上書きで表示がずれることがある。OSC/DCS文字列は `BEL`・`ESC`・`CAN`・`SUB` でしか終わらないので、バイナリを `cat` すると次の `ESC` まで出力が欠ける。異なるSGRスタイルは4,096種類までしか保持せず、それを超えた分は既定スタイルで描く。CSIの数値パラメータは9,999に丸める（信頼できない出力でオーバーフローさせないため）
 - **対応しない前提**: PRoot環境はJVMを実行できない（下記「Android上の制約」）。Gradleの実行を目的にしたものではなく、対話シェルを提供するだけである
 
+## エージェントが共有するツールとキャッシュ
+
+- `localRuntimeEnvironment()`がエージェント、組み込みターミナル、コマンド実行に与えるPATHは`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin:/root/.local/bin`（`GuestProfile.kt`の`GUEST_AGENT_PATH`。Antigravityも同じ値。ログインシェルが読む`/etc/profile.d/android-code.sh`も同じ値で、古い値を書かれたプロファイルはアプリの起動時に`updateGuestProfile()`が更新する。インストーラー自身のスクリプト、ツール更新、言語サーバーは意図的に狭いPATHを使う）。最後の`/root/.local/bin`は`uv tool install`や`pip install --user`がコマンドを置く場所。システムのプログラムを差し替えないよう末尾に置く。`/usr/local/bin`は環境の更新で置き換わるが、`/root`は引き継がれるので、導入済みツールのコマンドは更新後も残る。
+- uvのキャッシュは`/root/.cache/uv`（`uvx`が作る環境もここ）、恒久導入したツールは`/root/.local/share/uv/tools`、導入したPythonは`/root/.local/share/uv/python`。変数では固定しておらず、`localRuntimeEnvironment()`が設定する`XDG_CACHE_HOME`と`XDG_DATA_HOME`に従うuvの既定値。
+- ストレージ画面は`/root/.cache/uv`をキャッシュとして計上するが、空にはしない。PRootの`--link2symlink`により、uvが導入したものはキャッシュへのリンクになる。`uv cache clean`もフォルダーの削除も、1つのツールで確認した範囲では、`uv tool install`で導入済みのツールを起動できなくした（uv 0.14.0。`uv tool install --reinstall TOOL`で復旧）。`uvx`で実行したツールは次回に再取得されるだけ。
+- Antigravityは独自のDebian環境で動くため、その`/root`とキャッシュ（`antigravity-rootfs/root/.cache/uv`）は別物で、ストレージ画面では環境と合わせて計上される。
+- `localRuntimeEnvironment()`は、ログインシェルのプロファイルと同じく、ビルドツールの置き場所も変数で固定する（`GuestProfile.kt`の`GUEST_TOOL_FOLDERS`）。`GRADLE_USER_HOME=/root/.gradle`、`CARGO_HOME=/root/.cargo`、`npm_config_cache=/root/.npm`、`PIP_CACHE_DIR=/root/.cache/pip`、`ANDROID_HOME`と`ANDROID_SDK_ROOT`は`/root/android-sdk`。前の4つは`HOME=/root`なら各ツールの既定と同じ場所だが、ツールが既定を変えても、プロジェクトが別の`HOME`を渡しても、`/root`（更新で引き継がれる。`/usr`は置き換わる）を出ないように名指しする。Android SDKはそれまで`android-build-setup`の中でしか場所が決まっておらず、変数があれば`local.properties`は要らない（`--sdk-dir`で別の場所に入れたときは、プロジェクトごとに`ANDROID_HOME`をexportする）。古い環境のプロファイルは、アプリの起動時に`updateGuestProfile()`が足りない行だけを末尾に書き足す。既に書いてある変数は、誰が書いた行でもそのまま残す（書いてあるとは、インデントの後に`export NAME=`で始まる行があること）。
+- ストレージ画面は`/root/.gradle/caches`と`/root/.cargo/registry`をキャッシュとして計上し、キャッシュのクリーンアップで空にする。PRootの`--link2symlink`の下でも、この2つはキャッシュからコピーするだけでリンクは張らない。空にしたあと、前にビルドしたものはそのまま動き、次のビルドは取り直す（Gradle 8.14.4とCargo 1.96.1で、依存関係を1つ持つ素のGradleプロジェクト（AGPを使わないJavaプロジェクト）とCargoプロジェクトを1つずつビルドして確認。Androidビルド（AGP）が作るキャッシュと、動いているGradleデーモンの下でのクリーンは未確認）。`/root/.gradle/wrapper`（ラッパーが落とすGradle本体。バージョンごと）は計上のみで空にはしない。`~/.gradle/gradle.properties`（`android-build-setup`が`android.aapt2FromMavenOverride`を書き込む）と`/root/.cargo/bin`（`cargo install`の導入先）は環境の残りとして計上され、画面のどこからも消せない。
+- Android SDK（`/root/android-sdk`）とuvのツールとPython（`/root/.local/share/uv/tools`、`/root/.local/share/uv/python`）は「エージェント」として計上する。空にはしない。
+- エージェントへの指示は`andcode-tools`スキルと、エージェントコンテキストの「Tools and environments」節。`/tmp`に1回限りの仮想環境を作らず、`uvx TOOL`、`uv run --with PACKAGE python`、`uv tool install TOOL`を使う。ビルドツールについても同じスキル（「Build tools」節）に、キャッシュをプロジェクトや`/tmp`に移さないこと、Androidは`android-build-setup --accept-licenses`を、ユーザーが同意したあとに一度だけ実行することを書いてある。
+
 ## Android上の制約
 
 Androidローカル実行はPCの完全な代替ではない。

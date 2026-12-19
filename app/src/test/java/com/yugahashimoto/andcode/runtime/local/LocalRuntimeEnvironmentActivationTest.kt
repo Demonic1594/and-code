@@ -317,6 +317,32 @@ class LocalRuntimeEnvironmentActivationTest {
     }
 
     @Test
+    fun `a fresh environment's login profile gives a login shell the PATH everything else is started with`() {
+        val rootfs = temporaryFolder.newFolder("fresh-profile")
+
+        configureBaseRootfsLayout(rootfs) { _, _ -> }
+
+        val profile = File(rootfs, "etc/profile.d/android-code.sh").readText()
+        assertEquals(listOf("export PATH=$GUEST_AGENT_PATH"), profile.lineSequence().filter { it.startsWith("export PATH=") }.toList())
+        assertEquals(profile, withGuestAgentPath(profile))
+    }
+
+    @Test
+    fun `a fresh environment's login profile exports each folder the tools keep, once and in order`() {
+        val rootfs = temporaryFolder.newFolder("fresh-profile-tools")
+
+        configureBaseRootfsLayout(rootfs) { _, _ -> }
+
+        val exported =
+            File(rootfs, "etc/profile.d/android-code.sh")
+                .readLines()
+                .map(String::trimStart)
+                .filter { it.startsWith("export ") }
+                .map { it.substringAfter("export ").substringBefore('=') }
+        assertEquals(GUEST_TOOL_FOLDERS.keys.toList(), exported.filter { it in GUEST_TOOL_FOLDERS.keys })
+    }
+
+    @Test
     fun `activation creates missing rootfs tmp and sets mode 01777 on guest rootfs directories`() {
         val root = temporaryFolder.newFolder("runtime-tmp-sticky")
         val active = root.resolve("environment")

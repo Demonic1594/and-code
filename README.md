@@ -107,6 +107,9 @@ features in full: where to find it and exactly how it behaves.
 - **Talk to a running turn.** Steer it with a new message (Claude Code, Codex, OpenCode on its newer
   protocol), hold prompts until it ends with **Send now**, **Edit** and **Remove**, or ask a `/btw`
   side question that does not interrupt it (Claude Code, Codex).
+- **Share the tools.** `uv` and `uvx` are installed in the Linux environment and its agents share one
+  package cache: a tool installed for good is on every agent's PATH there, and agents run a one-off
+  with `uvx` rather than build a private virtual environment under `/tmp`.
 - **Act on any reply.** An action row under each answer copies, retries, reads aloud, shares, quotes
   or shows details; the same actions open from the text selection toolbar. Edit and resend a
   message, or delete it and everything after it.

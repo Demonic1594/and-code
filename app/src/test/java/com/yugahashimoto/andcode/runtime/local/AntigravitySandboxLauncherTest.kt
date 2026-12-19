@@ -195,6 +195,18 @@ class AntigravitySandboxLauncherTest {
     }
 
     @Test
+    fun `agy gets the same PATH as every other agent`() {
+        val rootfs = Files.createTempDirectory("antigravity-path").toFile()
+        try {
+            val environment = AntigravitySandboxLauncher.environment(mockRuntime(rootfs), rootfs)
+
+            assertEquals(GUEST_AGENT_PATH, environment["PATH"])
+        } finally {
+            rootfs.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `shell command mounts the workspace and runs the script with sh`() {
         val rootfs = Files.createTempDirectory("antigravity-shell-command").toFile()
         try {

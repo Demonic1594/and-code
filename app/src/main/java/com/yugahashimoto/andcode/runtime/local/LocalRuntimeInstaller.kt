@@ -784,11 +784,11 @@ class LocalRuntimeInstaller(
 
     /**
      * Re-seeds the guest MCP servers (browser, schedule, settings, Android, files, checkpoints, deps, run,
-     * watch) and agent registrations on
-     * runtimes that were installed before the provisioning existed. Idempotent and safe to call on
-     * every start. Called on app start as well as on the OpenCode start, because a runtime without
-     * OpenCode never starts the latter (#609). Synchronized so the two calls never interleave their
-     * read-modify-write of the same config file.
+     * watch) and agent registrations, and brings the profile of a login shell up to the current PATH
+     * and to the folders the build tools keep, on runtimes that were installed before the
+     * provisioning existed. Idempotent and safe to call on every start. Called on app start as well
+     * as on the OpenCode start, because a runtime without OpenCode never starts the latter (#609).
+     * Synchronized so the two calls never interleave their read-modify-write of the same config file.
      */
     @Synchronized
     fun provisionGuestCapabilitiesForExistingInstall() {
@@ -800,6 +800,7 @@ class LocalRuntimeInstaller(
                 // must not keep the others, or the other rootfs, from being provisioned.
                 runCatching { ensureGuestTmpDirectory(rootfs, chmod) }
                 runCatching { installAndroidHelperScripts(rootfs) }
+                runCatching { updateGuestProfile(rootfs) }
                 BUILT_IN_MCPS.forEach { runCatching { provisionBuiltInMcp(rootfs, it.name, it.bin, it.timeoutMillis) } }
                 provisionClaudePermissionHook(rootfs)
             }
@@ -1242,14 +1243,15 @@ internal fun configureBaseRootfsLayout(
         writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
     }
     File(rootfs, "etc/hosts").writeText("127.0.0.1 localhost\n::1 localhost\n")
-    File(rootfs, "etc/profile.d/android-code.sh").apply {
+    File(rootfs, LOGIN_PROFILE).apply {
         parentFile?.mkdirs()
         writeText(
             "export HOME=/root\n" +
                 "export TMPDIR=/tmp\n" +
-                "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin\n" +
+                "export PATH=$GUEST_AGENT_PATH\n" +
                 "export JAVA_HOME=/usr/lib/jvm/java-17-openjdk\n" +
-                "export OPENCODE_CONFIG_DIR=/root/.config/opencode\n",
+                "export OPENCODE_CONFIG_DIR=/root/.config/opencode\n" +
+                GUEST_TOOL_FOLDERS.entries.joinToString("") { "${guestExport(it.key, it.value)}\n" },
         )
     }
     File(rootfs, "root/.config/opencode").mkdirs()

@@ -33,6 +33,37 @@ class LocalRuntimeProcessLauncherTest {
     }
 
     @Test
+    fun `a tool installed for good is found, and nothing of the user's replaces a system program`() {
+        val environment = localRuntimeEnvironment(suiteEnvironment = emptyMap(), prootTmp = File("/android/proot-tmp"))
+        val path = environment["PATH"].orEmpty().split(':')
+
+        assertEquals("/usr/local/sbin", path.first())
+        assertEquals("/root/.local/bin", path.last())
+    }
+
+    @Test
+    fun `an older environment's login profile is brought to the current PATH, and nothing else changes`() {
+        val legacy =
+            "export HOME=/root\n" +
+                "export PATH=$LEGACY_GUEST_AGENT_PATH\n" +
+                "export TMPDIR=/tmp\n"
+
+        assertEquals(
+            "export HOME=/root\nexport PATH=$GUEST_AGENT_PATH\nexport TMPDIR=/tmp\n",
+            withGuestAgentPath(legacy),
+        )
+        val current = withGuestAgentPath(legacy)
+        assertEquals(current, withGuestAgentPath(current))
+    }
+
+    @Test
+    fun `a PATH the user wrote into the login profile is left alone`() {
+        val own = "export PATH=/opt/mine/bin:/usr/local/bin:/usr/bin:/bin\n"
+
+        assertEquals(own, withGuestAgentPath(own))
+    }
+
+    @Test
     fun `guest environment exposes Alpine tools and root home`() {
         val environment =
             localRuntimeEnvironment(
@@ -47,7 +78,8 @@ class LocalRuntimeProcessLauncherTest {
 
         assertEquals("/root", environment["HOME"])
         assertEquals(
-            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin",
+            // Last: nothing a user or an agent installs for good can stand in for a system program.
+            "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin:/root/.local/bin",
             environment["PATH"],
         )
         assertEquals("/usr/lib/jvm/java-17-openjdk", environment["JAVA_HOME"])
@@ -55,6 +87,18 @@ class LocalRuntimeProcessLauncherTest {
         assertEquals("/root/.config", environment["XDG_CONFIG_HOME"])
         assertEquals("/android/proot-tmp", environment["PROOT_TMP_DIR"])
         assertEquals("/native/lib", environment["LD_LIBRARY_PATH"])
+        // Where the tools that build keep what is theirs: the same for every agent and terminal.
+        assertEquals(
+            mapOf(
+                "GRADLE_USER_HOME" to "/root/.gradle",
+                "CARGO_HOME" to "/root/.cargo",
+                "npm_config_cache" to "/root/.npm",
+                "PIP_CACHE_DIR" to "/root/.cache/pip",
+                "ANDROID_HOME" to "/root/android-sdk",
+                "ANDROID_SDK_ROOT" to "/root/android-sdk",
+            ),
+            environment.filterKeys { it in GUEST_TOOL_FOLDERS.keys },
+        )
         assertTrue(environment["OPENCODE_DISABLE_AUTOUPDATE"] == "true")
         // Off by default (Wi-Fi), so OpenCode still refreshes its model catalog.
         assertFalse(environment.containsKey("OPENCODE_DISABLE_MODELS_FETCH"))
@@ -431,8 +475,7 @@ class LocalRuntimeProcessLauncherTest {
                 prootTmp = File("/android/proot-tmp"),
             )
 
-        val path = environment["PATH"]!!
-        val entries = path.split(":")
+        val entries = environment["PATH"].orEmpty().split(":")
         assertTrue("PATH must contain /system/bin", "/system/bin" in entries)
         assertTrue("PATH must contain /system/xbin", "/system/xbin" in entries)
         assertTrue(

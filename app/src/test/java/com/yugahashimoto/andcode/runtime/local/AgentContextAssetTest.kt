@@ -99,6 +99,36 @@ class AgentContextAssetTest {
     }
 
     @Test
+    fun `the tool rules are all there`() {
+        listOf(
+            "Do not build a virtual environment under `/tmp`",
+            "`uvx TOOL`",
+            "`uv run --with PACKAGE python`",
+            "`uv tool install TOOL`",
+            "`uv tool list`",
+        ).forEach { wanted ->
+            assertTrue("missing: $wanted", text.contains(wanted))
+        }
+    }
+
+    @Test
+    fun `the tools skill says where things live and why the cache stays`() {
+        listOf(
+            "/root/.cache/uv",
+            "/root/.local/share/uv/tools",
+            "/root/.local/bin",
+            "uv tool install --reinstall",
+            "uv cache clean",
+            "The Storage screen",
+            "/root/.gradle/caches",
+            "/root/.cargo/registry",
+            "android-build-setup --accept-licenses",
+        ).forEach { wanted ->
+            assertTrue("missing: $wanted", skillText("andcode-tools").contains(wanted))
+        }
+    }
+
+    @Test
     fun `the sidecar has room for every bundled skill`() {
         assertTrue(bundledSkills.size * PATHS_PER_SKILL <= MAX_SKILL_ROWS)
     }
@@ -119,13 +149,14 @@ class AgentContextAssetTest {
 
     @Test
     fun `the text stays within its length budget`() {
-        // About 1,000 tokens at four characters a token; the details live in the skills. Growing past
-        // this is a decision, not an accident.
+        // About 1,250 tokens at four characters a token; the details live in the skills. Growing past
+        // this is a decision, not an accident: the last one was the rules on tools, which every agent
+        // needs before its first install.
         assertTrue("agent context is ${text.length} characters", text.length <= MAX_CHARACTERS)
     }
 
     private companion object {
-        const val MAX_CHARACTERS = 4_500
+        const val MAX_CHARACTERS = 5_000
 
         /** The most the Agent Skills format allows. */
         const val MAX_DESCRIPTION = 1_024

@@ -333,7 +333,7 @@ internal fun localRuntimeEnvironment(
         put("SHELL", "/bin/bash")
         // Which AndCode the agent runs in, for a bug report or a check that a fix has shipped.
         put("ANDCODE_VERSION", BuildConfig.VERSION_NAME)
-        put("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin")
+        put("PATH", GUEST_AGENT_PATH)
         put("JAVA_HOME", "/usr/lib/jvm/java-17-openjdk")
         put("TMPDIR", "/tmp")
         put("XDG_CONFIG_HOME", "/root/.config")
@@ -342,6 +342,9 @@ internal fun localRuntimeEnvironment(
         put("XDG_STATE_HOME", "/root/.local/state")
         put("OPENCODE_CONFIG_DIR", "/root/.config/opencode")
         put("OPENCODE_CONFIG_CONTENT", AND_CODE_OPENCODE_CONFIG_CONTENT)
+        // Where Gradle, Cargo, npm, pip and the Android SDK keep what is theirs: under /root, which
+        // an update carries over, and the same for every agent, the terminal and a login shell.
+        putAll(GUEST_TOOL_FOLDERS)
         put("OPENCODE_DISABLE_AUTOUPDATE", "true")
         // OpenCode 2.x ships its todowrite tool behind an opt-in flag; 1.x had it on and the chat's
         // todo panel is built on it. 1.x ignores the variable.
