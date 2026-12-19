@@ -301,6 +301,7 @@ private fun blockText(
     when (block) {
         is MarkdownBlock.Heading -> inlinesText(block.inlines)
         is MarkdownBlock.Paragraph -> inlinesText(block.inlines)
+        is MarkdownBlock.DisplayMath -> block.formula.text
         is MarkdownBlock.CodeBlock -> codeOmitted ?: block.code.trimEnd('\n')
         is MarkdownBlock.BulletList -> block.items.joinToString("\n") { listItemText("• ", it, codeOmitted) }
         is MarkdownBlock.OrderedList ->
