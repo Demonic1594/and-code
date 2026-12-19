@@ -152,14 +152,16 @@ internal class ChatTurnEnd(
         val retainUserIds = unrecordedPromptIds(sessionId)
         scope.launch {
             runCatching {
-                if (afterRestart && currentBackend is RuntimeTarget) {
-                    currentBackend.listMessagesForScan(sessionId).orEmpty()
-                } else {
-                    currentBackend.listMessages(sessionId)
-                }
-            }.onSuccess { messages ->
+                val server =
+                    if (afterRestart && currentBackend is RuntimeTarget) {
+                        currentBackend.listMessagesForScan(sessionId).orEmpty()
+                    } else {
+                        currentBackend.listMessages(sessionId)
+                    }
+                streamCache.converted(server)
+            }.onSuccess { read ->
                 if (uiState.value.chatGeneration != generation) return@onSuccess
-                val reloaded = messages.mapNotNull(streamCache::toUiMessage)
+                val reloaded = streamCache.shown(read)
                 uiState.update { state ->
                     if (state.sessionId != sessionId) return@update state
                     val uiMessages =

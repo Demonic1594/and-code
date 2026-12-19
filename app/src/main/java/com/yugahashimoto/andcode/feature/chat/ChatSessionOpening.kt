@@ -159,15 +159,20 @@ internal class ChatHistory(
     ) {
         scope.launch {
             runCatching {
-                withTimeoutOrNull(HISTORY_LOAD_TIMEOUT_MS) { backend.listMessages(sessionId) }
-                    ?: throw IllegalStateException(historyLoadTimeoutMessage)
+                val messages =
+                    withTimeoutOrNull(HISTORY_LOAD_TIMEOUT_MS) { backend.listMessages(sessionId) }
+                        ?: throw IllegalStateException(historyLoadTimeoutMessage)
+                // Only the read is timed: a conversion that is slow is no hung runtime, is not cut
+                // short, and a chat that huge should still open rather than be told to try again.
+                streamCache.converted(messages)
             }
-                .onSuccess { messages ->
+                .onSuccess { read ->
                     if (uiState.value.sessionId != sessionId) return@onSuccess
+                    val messages = read.server
                     val selectedModel =
                         messages.asReversed()
                             .firstNotNullOfOrNull { it.info.effectiveModel }
-                    val reloaded = messages.mapNotNull(streamCache::toUiMessage)
+                    val reloaded = streamCache.shown(read)
                     // Restored bubbles of prompts recorded meanwhile are left out of the merge.
                     undelivered?.pruneRecordedIn(sessionId, reloaded)
                     val stillWaitingIds = undelivered?.bubbles(sessionId).orEmpty().mapTo(mutableSetOf()) { it.id }

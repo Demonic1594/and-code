@@ -4,10 +4,17 @@ import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
 import com.yugahashimoto.andcode.core.api.OpenCodePart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -194,6 +201,71 @@ class ChatStreamCacheTest {
         assertEquals(emptySet<String>(), cache.streamedIds)
         assertFalse(cache.isUserMessage("u1"))
         assertEquals(generation, cache.transcriptGeneration)
+    }
+
+    @Test
+    fun `the bubbles of a read drop what a rewind dropped, learn their roles and mark a steered prompt`() =
+        runTest {
+            val steered = mutableSetOf<String>()
+            val cache = ChatStreamCache(uiState, isDiscarded = { it in discarded }, isSteered = { _, id -> id in steered })
+            discarded += "gone"
+            steered += STEERED_PROMPT
+            val read =
+                cache.converted(
+                    listOf(
+                        message(STEERED_PROMPT, "user"),
+                        message("gone", ASSISTANT),
+                        message(KEPT_REPLY, ASSISTANT),
+                        message("bare", ASSISTANT).copy(parts = emptyList()),
+                    ),
+                )
+
+            val shown = cache.shown(read)
+
+            assertEquals(listOf(STEERED_PROMPT, KEPT_REPLY), shown.map { it.id })
+            assertTrue(shown.first().steered)
+            assertTrue(cache.isUserMessage(STEERED_PROMPT))
+            assertFalse("a dropped message's role is not learned", cache.isUserMessage("gone"))
+            assertFalse(cache.isUserMessage(KEPT_REPLY))
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a transcript is converted where the cache's dispatcher says, and only once that runs`() =
+        runTest {
+            val beside = HeldDispatcher()
+            val cache = ChatStreamCache(uiState, isDiscarded = { false }, transcriptDispatcher = beside)
+            var read: TranscriptRead? = null
+            launch { read = cache.converted(listOf(message("a", ASSISTANT))) }
+
+            runCurrent()
+            assertNull("the conversion waits for its dispatcher", read)
+
+            beside.runHeld()
+            assertNull("and comes back to the caller on the caller's own dispatcher", read)
+
+            advanceUntilIdle()
+            assertEquals("hi", read?.bubbles?.single()?.text)
+        }
+
+    @Test
+    fun `leaving a chat forgets what its transcript had been converted to`() =
+        runTest {
+            val transcript = listOf(message("a", ASSISTANT))
+            val first = cache.converted(transcript)
+
+            val again = cache.converted(transcript)
+            cache.forgetChat()
+            val afterLeaving = cache.converted(transcript)
+
+            assertSame(first.bubbles.single(), again.bubbles.single())
+            assertNotSame(first.bubbles.single(), afterLeaving.bubbles.single())
+        }
+
+    private companion object {
+        const val ASSISTANT = "assistant"
+        const val STEERED_PROMPT = "asked"
+        const val KEPT_REPLY = "answer"
     }
 
     private fun delta(text: String) =

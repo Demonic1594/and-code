@@ -153,10 +153,14 @@ class OpenCodeV2ApiClient(
         return postData<V2SessionInfo>("$SESSIONS_PATH/${encodePath(sessionId)}/fork", body).toSession()
     }
 
+    // Built on the IO thread too: a chat's whole transcript is turned into messages here, and
+    // when the chat reads it that is otherwise done on the main thread, message by message.
     override suspend fun messages(sessionId: String): List<OpenCodeMessage> =
-        messagePages(sessionId)
-            .mapNotNull { it as? JsonObject }
-            .flatMap { it.toMessages(sessionId, json) }
+        withContext(Dispatchers.IO) {
+            messagePages(sessionId)
+                .mapNotNull { it as? JsonObject }
+                .flatMap { it.toMessages(sessionId, json) }
+        }
 
     /**
      * V2 has no single-message delete; [deleteMessagesFrom] truncates the session instead. Remote V2
@@ -215,7 +219,10 @@ class OpenCodeV2ApiClient(
                 getOptionalData<V2Model>("api/model/default")
             } catch (error: OpenCodeApiException) {
                 null
+                // skipcq: KT-W1064
             } catch (error: SerializationException) {
+                // A default model the server sends in a shape this does not decode: parseResponse
+                // lets a body's decoding failure through. DeepSource reports the block as unreachable.
                 null
             }
 
@@ -1072,8 +1079,11 @@ class OpenCodeV2ApiClient(
                     pluginsListed(remaining)
                 } catch (cancel: CancellationException) {
                     throw cancel
+                    // skipcq: KT-W1064
                 } catch (error: OpenCodeApiException) {
-                    // An older 2.x without the endpoint has nothing to wait for.
+                    // An older 2.x without the endpoint answers 404, which parseResponse throws as
+                    // this exception: there is nothing to wait for. DeepSource reports the block as
+                    // unreachable.
                     error.statusCode == HTTP_NOT_FOUND
                 } catch (_: Exception) {
                     false

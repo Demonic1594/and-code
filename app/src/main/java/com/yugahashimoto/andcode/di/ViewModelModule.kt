@@ -13,6 +13,7 @@ import com.yugahashimoto.andcode.feature.chat.runtimeModelCatalogue
 import com.yugahashimoto.andcode.feature.settings.SettingsViewModel
 import com.yugahashimoto.andcode.feature.workspace.WorkspaceViewModel
 import com.yugahashimoto.andcode.runtime.local.CustomProviderModelFetcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -29,6 +30,9 @@ val viewModelModule =
             val preferences: AppPreferencesRepository = get()
             val settings: SecureSettingsRepository = get()
             ChatViewModel(
+                // A chat's transcript is converted beside the main thread, which a long one froze.
+                // Same wiring as the factory in ui/AndCodeApp.kt; keep the two in step.
+                transcriptDispatcher = Dispatchers.Default,
                 // Same toggle gate as the factory in ui/AndCodeApp.kt; keep the two in step.
                 priceCatalog = {
                     get<PriceCatalogRepository>().catalog.value.takeIf {
