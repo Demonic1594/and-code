@@ -86,6 +86,14 @@ class LocalOpenCodeBackend(
         messageId: String,
     ): Boolean = acpRuntime.deleteMessage(sessionId, messageId)
 
+    override suspend fun askAside(
+        sessionId: String,
+        question: String,
+    ): String = acpRuntime.askAside(sessionId, question)
+
+    /** Whether the running agent said it can fork a session, which is what a side question is answered on. */
+    fun supportsSideQuestions(): Boolean = acpRuntime.supportsSideQuestions()
+
     override suspend fun listProviders(): ProviderCatalog = acpRuntime.listProviders()
 
     override suspend fun contextUsage(sessionId: String): ContextUsage? = acpRuntime.contextUsage(sessionId)

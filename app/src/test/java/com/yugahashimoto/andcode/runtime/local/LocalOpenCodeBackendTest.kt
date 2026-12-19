@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import com.yugahashimoto.andcode.core.acp.AcpProtocolCodec
 import com.yugahashimoto.andcode.core.acp.AcpRpcException
 import com.yugahashimoto.andcode.core.api.ContextUsage
 import com.yugahashimoto.andcode.core.api.OpenCodeApi
@@ -16,6 +17,7 @@ import com.yugahashimoto.andcode.core.api.OpenCodeTodo
 import com.yugahashimoto.andcode.core.api.OpenCodeV2ApiClient
 import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.PromptRequest
+import com.yugahashimoto.andcode.core.api.sessionIdOrNull
 import com.yugahashimoto.andcode.core.diagnostics.inspectRun
 import com.yugahashimoto.andcode.data.connection.ConnectionProfile
 import com.yugahashimoto.andcode.data.repository.transportResumePlan
@@ -34,6 +36,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -3564,6 +3567,139 @@ class LocalOpenCodeBackendTest {
             assertTrue(failure is AcpRpcException)
         }
 
+    @Test
+    fun `a side question runs on a fork in plan mode, keeps the fork and its asking out of the chat, and deletes the fork`() =
+        runBlocking {
+            val runtimeDir = temporaryFolder.newFolder()
+            // A fork a killed app left behind: the next start deletes it, and crosses it out though the agent
+            // says it never knew it.
+            File(runtimeDir, SIDE_FORKS_FILE).writeText("""["ses_leftover"]""")
+            // The agent says it can fork, and not that it can delete over ACP: both forks are deleted
+            // through the short-lived server instead, which knows the one and not the other.
+            val server = MockWebServer()
+            server.start()
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("true"))
+            val calls = CopyOnWriteArrayList<String>()
+            val answersToAsking = CopyOnWriteArrayList<JsonObject>()
+            val endTheTurn = AtomicReference<(() -> Unit)?>(null)
+            val (backend, runtime) =
+                createBackendWithRuntime(
+                    runtimeDir = runtimeDir,
+                    ephemeralHttp = mockBridge(server),
+                    onClientResponse = { answersToAsking += it },
+                    handler = sideQuestionAgent(calls, endTheTurn),
+                )
+            try {
+                // Offered only once the agent has said it can fork.
+                assertFalse(runtime.supportsSideQuestions())
+                val seen = CopyOnWriteArrayList<OpenCodeEvent>()
+                val watching = launch(Dispatchers.IO) { backend.events().collect { seen += it } }
+                backend.listSessions()
+                assertTrue(runtime.supportsSideQuestions())
+                // The fork left behind is deleted first, and crossed out though the agent says it never knew it.
+                awaitSideForksFile(runtimeDir)
+
+                val asking = async { backend.askAside("ses_orig", "Why?") }
+                withTimeout(5_000) { while (endTheTurn.get() == null) delay(20) }
+                // The fork exists and the agent lists it: the chat list does not have it.
+                assertEquals(listOf("ses_orig"), backend.listSessions().map { it.id })
+                endTheTurn.get()?.invoke()
+
+                assertEquals("It depends.", asking.await())
+                assertEquals(listOf("fork:ses_orig", "mode:$FORK:plan", "prompt:$FORK"), calls)
+                // Both forks, the one left behind and the one just made, are deleted and crossed out.
+                val deleted =
+                    List(2) {
+                        withTimeout(5_000) { async(Dispatchers.IO) { server.takeRequest() }.await() }?.requestUrl?.encodedPath
+                    }
+                assertEquals(setOf("/session/ses_leftover", "/session/$FORK"), deleted.toSet())
+                awaitSideForksFile(runtimeDir)
+                // Nothing of the fork, nor of its subagent, reached the chat's events; their asking was answered no.
+                assertTrue(seen.toString(), seen.none { it.sessionIdOrNull() == FORK || it.sessionIdOrNull() == CHILD })
+                val answering = setOf(ASKING_TO_RUN, ASKING_FOR_CHILD, ASKING_THE_USER)
+                withTimeout(5_000) {
+                    while (answering.any { wanted -> answersToAsking.none { it.text("id") == wanted } }) delay(20)
+                }
+                val toPermission = answersToAsking.first { it.text("id") == ASKING_TO_RUN }
+                val toSubagent = answersToAsking.first { it.text("id") == ASKING_FOR_CHILD }
+                val toQuestion = answersToAsking.first { it.text("id") == ASKING_THE_USER }
+                assertTrue(toPermission.toString(), toPermission.toString().contains("deny"))
+                assertTrue(toSubagent.toString(), toSubagent.toString().contains("deny"))
+                assertTrue(toQuestion.toString(), toQuestion.toString().contains("decline"))
+                watching.cancelAndJoin()
+            } finally {
+                server.shutdown()
+            }
+        }
+
+    /** Waits until no fork is written down as left over in [runtimeDir]: each was deleted, or crossed out. */
+    private suspend fun awaitSideForksFile(runtimeDir: File) {
+        withTimeout(5_000) { while (File(runtimeDir, SIDE_FORKS_FILE).readText() != "[]") delay(20) }
+    }
+
+    /**
+     * The agent the side question test talks to: it says it can fork and not that it can delete over ACP,
+     * lists the fork once it has made it, has the fork start a subagent and ask for things, and ends the
+     * fork's turn when [endTheTurn] is set to.
+     */
+    private fun sideQuestionAgent(
+        calls: MutableList<String>,
+        endTheTurn: AtomicReference<(() -> Unit)?>,
+    ): (String, JsonPrimitive?, JsonObject?, (JsonObject) -> Unit) -> Unit {
+        var forked = false
+        return { method, id, params, send ->
+            when (method) {
+                "initialize" ->
+                    send(
+                        rpcResult(
+                            id,
+                            buildJsonObject {
+                                put("protocolVersion", 1)
+                                putJsonObject("agentCapabilities") {
+                                    putJsonObject("sessionCapabilities") { putJsonObject("fork") {} }
+                                }
+                            },
+                        ),
+                    )
+                "session/fork" -> {
+                    forked = true
+                    calls += "fork:${params.text("sessionId")}"
+                    send(rpcResult(id, buildJsonObject { put("sessionId", FORK) }))
+                }
+                "session/set_mode" -> {
+                    calls += "mode:${params.text("sessionId")}:${params.text("modeId")}"
+                    send(rpcResult(id, buildJsonObject {}))
+                }
+                "session/prompt" -> {
+                    calls += "prompt:${params.text("sessionId")}"
+                    // The fork starts a subagent: its session, what it says, and its asking to run a tool.
+                    send(childUpdate("status", status = "running"))
+                    send(childUpdate("update", text = "Looking into it."))
+                    send(permissionRequest(CHILD, ASKING_FOR_CHILD))
+                    send(childUpdate("status", status = "completed"))
+                    send(sessionUpdateText(FORK, "agent_message_chunk", "It depends."))
+                    // The fork asks to run a tool, and asks the user something: neither reaches anyone.
+                    send(permissionRequest(FORK))
+                    send(elicitationRequest(ASKING_THE_USER, FORK, "target", "Which file?"))
+                    endTheTurn.set { send(rpcResult(id, buildJsonObject { put("stopReason", "end_turn") })) }
+                }
+                "session/list" ->
+                    send(
+                        rpcResult(
+                            id,
+                            buildJsonObject {
+                                putJsonArray("sessions") {
+                                    add(buildJsonObject { put("sessionId", "ses_orig") })
+                                    if (forked) add(buildJsonObject { put("sessionId", FORK) })
+                                }
+                            },
+                        ),
+                    )
+            }
+        }
+    }
+
     private fun createBackend(
         onClientResponse: (JsonObject) -> Unit = {},
         onStdinLine: (String) -> Unit = {},
@@ -3846,7 +3982,81 @@ class LocalOpenCodeBackendTest {
             }
         }
 
+    /** An `opencode/session/child_update` notification: the subagent's status, or a chunk of what it said. */
+    private fun childUpdate(
+        type: String,
+        status: String? = null,
+        text: String? = null,
+    ): JsonObject =
+        buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("method", AcpProtocolCodec.METHOD_CHILD_UPDATE)
+            putJsonObject("params") {
+                put("childSessionId", CHILD)
+                put("parentSessionId", FORK)
+                put("type", type)
+                status?.let { put("status", it) }
+                text?.let {
+                    putJsonObject("update") {
+                        put("sessionUpdate", "agent_message_chunk")
+                        putJsonObject("content") {
+                            put("type", "text")
+                            put("text", it)
+                        }
+                    }
+                }
+            }
+        }
+
+    /** A tool's request to run on the side question's fork, as ACP asks: with the options the agent offers for it. */
+    private fun permissionRequest(
+        sessionId: String,
+        id: String = ASKING_TO_RUN,
+    ): JsonObject =
+        buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", id)
+            put("method", AcpProtocolCodec.METHOD_SESSION_REQUEST_PERMISSION)
+            putJsonObject("params") {
+                put("sessionId", sessionId)
+                putJsonObject("toolCall") {
+                    put("toolCallId", "call-1")
+                    put("title", "Read Parser.kt")
+                    put("kind", "read")
+                }
+                putJsonArray("options") {
+                    add(
+                        buildJsonObject {
+                            put(OPTION_ID, "allow")
+                            put("name", "Allow")
+                            put("kind", "allow_once")
+                        },
+                    )
+                    add(
+                        buildJsonObject {
+                            put(OPTION_ID, "deny")
+                            put("name", "Deny")
+                            put("kind", "reject_once")
+                        },
+                    )
+                }
+            }
+        }
+
+    /** What a request's [params] say under [key], or empty. */
+    private fun JsonObject?.text(key: String): String = (this?.get(key)?.jsonPrimitive?.contentOrNull).orEmpty()
+
     private companion object {
+        /** The fork a side question of the scripted tests runs on, the subagent it starts, and the file its forks are written to. */
+        const val FORK = "ses_fork"
+        const val CHILD = "ses_child"
+        const val SIDE_FORKS_FILE = "opencode-side-forks.json"
+
+        /** The ids of the requests the fork and its subagent make: to run a tool, twice, and to ask the user. */
+        const val ASKING_TO_RUN = "fork-asks-to-run"
+        const val ASKING_FOR_CHILD = "child-asks-to-run"
+        const val ASKING_THE_USER = "fork-asks-the-user"
+        const val OPTION_ID = "optionId"
         const val PROMPT_USAGE = """{"inputTokens":1200,"outputTokens":300,"thoughtTokens":40,"cachedReadTokens":7800}"""
 
         /** The OpenCode the app bundles; the in-app updater can move a device to 2.x. */

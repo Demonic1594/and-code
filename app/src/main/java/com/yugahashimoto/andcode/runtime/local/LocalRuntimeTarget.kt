@@ -86,6 +86,8 @@ class LocalRuntimeTarget(
                 fileEditing = files != null,
                 // The ACP runtime marks each turn's end itself: its idle events are the settle signal.
                 reliableIdleEvents = true,
+                // Once the agent has said it can fork a session: a side question is answered on a fork.
+                sideQuestions = backend.supportsSideQuestions(),
             )
 
     private val mutableState = MutableStateFlow(mapStatus(runtimeManager.status()))
@@ -186,6 +188,11 @@ class LocalRuntimeTarget(
         sessionId: String,
         messageId: String,
     ): Boolean = backend.deleteMessage(sessionId, messageId)
+
+    override suspend fun askAside(
+        sessionId: String,
+        question: String,
+    ): String = backend.askAside(sessionId, question)
 
     override suspend fun listProviders(): ProviderCatalog = backend.listProviders()
 
