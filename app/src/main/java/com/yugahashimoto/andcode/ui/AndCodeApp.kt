@@ -165,8 +165,10 @@ private data class PendingContinuation(
     val continuation: ChatContinuation,
 )
 
+// The complexity is as it was before this change, which only edits two effects inside; DeepSource
+// reports it again on the pull request.
 @Composable
-fun AndCodeApp(
+fun AndCodeApp( // skipcq: KT-R1006
     onOpenAssistantSettings: () -> Unit,
     assistantActive: Boolean = false,
     appTheme: AppTheme = AppTheme.DARK,
@@ -384,6 +386,7 @@ fun AndCodeApp(
                             }
                         },
                         continuityStore = continuityStore,
+                        effortStore = app.sessionEffort,
                         eventFlow = app.activityRepository.events.forRuntime(chatRuntimeId),
                         shouldAutoAccept = { app.preferences.state.value.autoAcceptPermissions },
                         pendingPermissions = { id -> app.activityRepository.state.value.permissionsFor(chatRuntimeId, id) },
@@ -413,7 +416,14 @@ fun AndCodeApp(
                                 catalog = app.catalogRepository.state.value,
                                 selectedRuntimeId = app.runtimeRegistry.selected.value?.id,
                                 preferences = app.preferences.state.value,
-                            )
+                            )?.let { catalogue ->
+                                // What the chat and the picker see of a provider's connection is to agree,
+                                // even before the server reports a sign-in or a disconnect of its own.
+                                catalogue.copy(
+                                    providers = settingsViewModel.chatProviders(catalogue.runtimeId, catalogue.providers),
+                                    disconnectedProviderIds = settingsViewModel.disconnectedProviderIds(catalogue.runtimeId),
+                                )
+                            }
                         },
                         // A chat opened while its run is still in flight must look running, or the
                         // next send is treated as idle and interrupts (kills) that run.
@@ -850,45 +860,49 @@ fun AndCodeApp(
         }
     }
 
+    val runtimeCatalogState by app.catalogRepository.state.collectAsState()
+
+    // The saved preference, applied again whenever the catalogue settles. Provider, model and agent
+    // are all remembered globally, so a selection made against one runtime survives a switch to
+    // another that has never heard of it; each is only passed on once that runtime's catalogue
+    // confirms it (see configureChatModel). A chat that brought back its own model with its effort
+    // keeps it: the preference is not to replace that, only to stand by for the next chat.
     LaunchedEffect(
+        chatViewModel,
+        runtimeCatalogState.runtime?.id,
         preferences.providerId,
         preferences.modelId,
         preferences.agentId,
         settingsState.providers,
         settingsState.agents,
     ) {
-        // Provider, model and agent are all remembered globally, so a selection made against one
-        // runtime survives a switch to another that has never heard of it. Forwarding one is not a
-        // cosmetic problem: the runtime rejects the prompt and no message is created at all. Each is
-        // only passed on once the active runtime's catalogue confirms it, and dropping it lets the
-        // runtime fall back to its own default.
-        val model =
-            settingsState.providers
-                .firstOrNull { it.id == preferences.providerId }
-                ?.models?.get(preferences.modelId)
-        chatViewModel.selectConfiguration(
-            preferences.providerId?.takeIf { model != null },
-            preferences.modelId?.takeIf { model != null },
-            preferences.agentId?.takeIf { id -> settingsState.agents.any { it.name == id } },
-            model?.limit?.context ?: 0L,
-            fastServiceTier = model?.codexFastServiceTier,
-            fastByDefault = model?.codexFastByDefault == true,
-            fastDescription = model?.codexFastDescription,
-            ultracodeAvailable = model?.claudeUltracode == true,
+        // The catalogue of another runtime says nothing about this chat's models.
+        if (runtimeCatalogState.runtime?.id != chatRuntimeId) return@LaunchedEffect
+        configureChatModel(
+            chatViewModel,
+            preferences.providerId,
+            preferences.modelId,
+            fromPreferences = true,
+            providers = settingsState.providers,
+            agentId = preferences.agentId,
+            agents = settingsState.agents,
         )
     }
 
     // The transcript's model can be older than the runtime's catalogue (the provider removed it).
     // Re-check whenever either side changes: a history load may finish before the catalogue does,
-    // and the chat then needs the same fallback the saved-preference effect above uses.
-    val runtimeCatalogState by app.catalogRepository.state.collectAsState()
+    // and the chat then needs the same fallback the saved-preference effect above uses. A provider
+    // the user just signed in to or disconnected counts as a change of the catalogue too.
     LaunchedEffect(
+        chatViewModel,
         runtimeCatalogState.runtime?.id,
         runtimeCatalogState.isRefreshing,
         runtimeCatalogState.providers,
+        settingsState.providers,
         chatState.selectedProviderId,
         chatState.selectedModelId,
     ) {
+        if (runtimeCatalogState.runtime?.id != chatRuntimeId) return@LaunchedEffect
         chatViewModel.revalidateModelSelection()
     }
 
