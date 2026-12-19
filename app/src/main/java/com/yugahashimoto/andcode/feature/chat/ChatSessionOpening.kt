@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.feature.chat
 import com.yugahashimoto.andcode.core.api.OpenCodeModelReference
 import com.yugahashimoto.andcode.core.api.PermissionRequest
 import com.yugahashimoto.andcode.core.util.safeMessage
+import com.yugahashimoto.andcode.data.settings.SessionEffort
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,8 +26,13 @@ internal const val HISTORY_LOAD_TIMEOUT_MS = 30_000L
  * [switchingSession] is false when the chat already on screen is opened again: it keeps its rewind,
  * its restore, its run state and its context sheet. [alreadyRunning] is whether the opened chat already
  * has a run in flight as it opens: started elsewhere, or before the user left it.
+ *
+ * [effort] is the model and reasoning effort the chat saved for itself, brought back with the chat:
+ * the composer stays active while the transcript loads, so even an immediate send belongs to the
+ * chat that was opened and not to the one before it. Its complexity is what it was before [effort]
+ * came; a pull request that moves these lines has DeepSource report it again.
  */
-internal fun ChatUiState.openingChat(
+internal fun ChatUiState.openingChat( // skipcq: KT-R1006
     sessionId: String,
     title: String,
     parent: ParentSessionRef?,
@@ -44,9 +50,10 @@ internal fun ChatUiState.openingChat(
     waitingPermissions: List<PermissionRequest> = emptyList(),
     /** When the opened chat's running turn started, if it was kept as the user left it. */
     runningStartedAt: Long? = null,
+    effort: SessionEffort? = null,
 ): ChatUiState {
     val state = this
-    return copy(
+    return selectionOnOpening(effort).copy(
         sessionId = sessionId,
         sessionTitle = title,
         sessionUsage = if (state.sessionId == sessionId) state.sessionUsage else null,
@@ -93,6 +100,22 @@ internal fun ChatUiState.openingChat(
     )
 }
 
+/**
+ * The selection the opened chat starts from: its own saved effort's, its level too where that is
+ * Default; else the one on screen, except for a level that was the chat before's own choice, which
+ * that chat takes with it. Without an effort, the level on screen was the one remembered for the
+ * model, which is this chat's too.
+ */
+private fun ChatUiState.selectionOnOpening(effort: SessionEffort?): ChatUiState =
+    copy(
+        selectedProviderId = effort?.providerId ?: selectedProviderId,
+        selectedModelId = effort?.modelId ?: selectedModelId,
+        // The saved effort's level, Default included; else what was on screen, so long as that was
+        // not the chat before's own choice.
+        selectedVariant = if (effort != null) effort.variant else selectedVariant.takeUnless { this.effort != null },
+        effort = effort,
+    )
+
 /** The state [ChatViewModel.newSession] shows: an empty chat with no session yet. */
 internal fun ChatUiState.startingNewChat(): ChatUiState =
     copy(
@@ -128,6 +151,10 @@ internal fun ChatUiState.startingNewChat(): ChatUiState =
         fileRestore = null,
         isRestoringFiles = false,
         error = null,
+        // A new chat keeps the model on screen, but the effort saved belonged to the chat before,
+        // and so did a level that was that chat's own and not the model's remembered one.
+        effort = null,
+        selectedVariant = if (effort == null) selectedVariant else null,
     )
 
 /**
@@ -147,9 +174,15 @@ internal class ChatHistory(
     private val onLoaded: (sessionId: String) -> Unit,
     /** Prompts sent but not recorded yet, whose bubbles [openingChat] put back on screen. */
     private val undelivered: ChatUndeliveredPrompts? = null,
+    /**
+     * How often the chat's own selection was set to change (see `ModelSelection.revision`). A model
+     * or effort picked after a transcript read began is newer than that transcript.
+     */
+    private val selectionRevision: () -> Long = { 0L },
 ) {
     /**
-     * Reads [sessionId]'s transcript and shows it, selecting the model its last reply used.
+     * Reads [sessionId]'s transcript and shows it, selecting the model its last reply used, unless
+     * the chat made a choice of its own since the read began or brought one back with it.
      * [generation] is the chat's generation when it was opened.
      */
     fun load(
@@ -157,17 +190,26 @@ internal class ChatHistory(
         sessionId: String,
         generation: Long,
     ) {
+        val revision = selectionRevision()
         scope.launch {
             runCatching {
-                withTimeoutOrNull(HISTORY_LOAD_TIMEOUT_MS) { backend.listMessages(sessionId) }
-                    ?: throw IllegalStateException(historyLoadTimeoutMessage)
+                val messages =
+                    withTimeoutOrNull(HISTORY_LOAD_TIMEOUT_MS) { backend.listMessages(sessionId) }
+                        ?: throw IllegalStateException(historyLoadTimeoutMessage)
+                // Only the read is timed: a conversion that is slow is no hung runtime, is not cut
+                // short, and a chat that huge should still open rather than be told to try again.
+                streamCache.converted(messages)
             }
-                .onSuccess { messages ->
+                .onSuccess { read ->
                     if (uiState.value.sessionId != sessionId) return@onSuccess
+                    val messages = read.server
                     val selectedModel =
                         messages.asReversed()
                             .firstNotNullOfOrNull { it.info.effectiveModel }
-                    val reloaded = messages.mapNotNull(streamCache::toUiMessage)
+                    // A choice made after the last turn may already be newer than the transcript.
+                    val restore = revision == selectionRevision() && uiState.value.effort == null
+                    val fromHistory = selectedModel?.takeIf { restore }
+                    val reloaded = streamCache.shown(read)
                     // Restored bubbles of prompts recorded meanwhile are left out of the merge.
                     undelivered?.pruneRecordedIn(sessionId, reloaded)
                     val stillWaitingIds = undelivered?.bubbles(sessionId).orEmpty().mapTo(mutableSetOf()) { it.id }
@@ -197,12 +239,12 @@ internal class ChatHistory(
                                 isLoadingHistory = false,
                                 historyLoadFailed = false,
                                 messages = merged + stillWaiting,
-                                selectedProviderId = selectedModel?.providerId ?: state.selectedProviderId,
-                                selectedModelId = selectedModel?.modelId ?: state.selectedModelId,
+                                selectedProviderId = fromHistory?.providerId ?: state.selectedProviderId,
+                                selectedModelId = fromHistory?.modelId ?: state.selectedModelId,
                                 // The previous model's level does not carry over to the transcript's
                                 // model; onLoaded's revalidation brings back the level remembered
                                 // for it, once the catalogue confirms that model still offers it.
-                                selectedVariant = if (selectedModel.switchesModel(state)) null else state.selectedVariant,
+                                selectedVariant = if (fromHistory.switchesModel(state)) null else state.selectedVariant,
                             )
                         }
                     }

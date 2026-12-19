@@ -7,12 +7,14 @@ import com.yugahashimoto.andcode.data.connection.SecureSettingsRepository
 import com.yugahashimoto.andcode.data.repository.PriceCatalogRepository
 import com.yugahashimoto.andcode.data.settings.AppPreferencesRepository
 import com.yugahashimoto.andcode.data.settings.SessionContinuityRepository
+import com.yugahashimoto.andcode.data.settings.SessionEffortRepository
 import com.yugahashimoto.andcode.feature.activity.ActivityViewModel
 import com.yugahashimoto.andcode.feature.chat.ChatViewModel
 import com.yugahashimoto.andcode.feature.chat.runtimeModelCatalogue
 import com.yugahashimoto.andcode.feature.settings.SettingsViewModel
 import com.yugahashimoto.andcode.feature.workspace.WorkspaceViewModel
 import com.yugahashimoto.andcode.runtime.local.CustomProviderModelFetcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -29,6 +31,9 @@ val viewModelModule =
             val preferences: AppPreferencesRepository = get()
             val settings: SecureSettingsRepository = get()
             ChatViewModel(
+                // A chat's transcript is converted beside the main thread, which a long one froze.
+                // Same wiring as the factory in ui/AndCodeApp.kt; keep the two in step.
+                transcriptDispatcher = Dispatchers.Default,
                 // Same toggle gate as the factory in ui/AndCodeApp.kt; keep the two in step.
                 priceCatalog = {
                     get<PriceCatalogRepository>().catalog.value.takeIf {
@@ -37,6 +42,7 @@ val viewModelModule =
                 },
                 draftRepo = get(),
                 continuityStore = SessionContinuityRepository(androidContext()),
+                effortStore = SessionEffortRepository(androidContext()),
                 pullRequestStatuses = get(),
                 // Approvals the app raises itself (an agent asking to message another chat) are answered by
                 // the service behind them, not by the runtime. Same wiring as the factory in ui/AndCodeApp.kt.

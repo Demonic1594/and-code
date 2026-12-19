@@ -92,6 +92,7 @@ import com.yugahashimoto.andcode.core.api.PromptAttachment
 import com.yugahashimoto.andcode.core.api.orderThinkingLevels
 import com.yugahashimoto.andcode.data.settings.RepoPrompts
 import com.yugahashimoto.andcode.data.settings.SavedPrompt
+import com.yugahashimoto.andcode.data.settings.SessionEffort
 import com.yugahashimoto.andcode.feature.assistant.SpeechTranscriptAccumulator
 import com.yugahashimoto.andcode.feature.browser.AgentBrowsingBanner
 import com.yugahashimoto.andcode.feature.browser.LocalAgentBrowsing
@@ -1990,6 +1991,12 @@ private fun ChatHomeScreenEmptyPreview() {
     }
 }
 
+// The model and level the Codex previews show, named once: DeepSource reports a string literal that
+// occurs three times in one file.
+private const val PREVIEW_CODEX_PROVIDER = "openai"
+private const val PREVIEW_CODEX_MODEL = "gpt-6-astra"
+private const val PREVIEW_CODEX_LEVEL = "ultra"
+
 /**
  * A Codex model with the full effort range and its fast tier switched on, at phone width, to check
  * that the effort and Fast chips sit side by side and the row still fits.
@@ -2004,7 +2011,10 @@ private fun ChatHomeScreenCodexFastPreview() {
                 ChatUiState(
                     backendName = "Codex",
                     isConnected = true,
-                    selectedVariant = "ultra",
+                    selectedProviderId = PREVIEW_CODEX_PROVIDER,
+                    selectedModelId = PREVIEW_CODEX_MODEL,
+                    selectedVariant = PREVIEW_CODEX_LEVEL,
+                    effort = SessionEffort(PREVIEW_CODEX_PROVIDER, PREVIEW_CODEX_MODEL, PREVIEW_CODEX_LEVEL),
                     fastModeAvailable = true,
                     fastModeEnabled = true,
                     fastModeDescription = "1.5x speed, increased usage",
@@ -2012,14 +2022,14 @@ private fun ChatHomeScreenCodexFastPreview() {
             providers =
                 listOf(
                     OpenCodeProvider(
-                        id = "openai",
+                        id = PREVIEW_CODEX_PROVIDER,
                         name = "OpenAI (Codex)",
                         models =
                             mapOf(
-                                "gpt-6-astra" to
+                                PREVIEW_CODEX_MODEL to
                                     OpenCodeModel(
-                                        id = "gpt-6-astra",
-                                        providerId = "openai",
+                                        id = PREVIEW_CODEX_MODEL,
+                                        providerId = PREVIEW_CODEX_PROVIDER,
                                         name = "GPT-6-Astra",
                                         variants = efforts.associateWith { JsonPrimitive(it) },
                                     ),
@@ -2027,8 +2037,8 @@ private fun ChatHomeScreenCodexFastPreview() {
                     ),
                 ),
             agents = emptyList(),
-            selectedProviderId = "openai",
-            selectedModelId = "gpt-6-astra",
+            selectedProviderId = PREVIEW_CODEX_PROVIDER,
+            selectedModelId = PREVIEW_CODEX_MODEL,
             selectedAgentId = null,
             runtimeTargets = emptyList(),
             selectedRuntimeId = null,

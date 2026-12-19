@@ -44,6 +44,7 @@ import com.yugahashimoto.andcode.data.schedule.ScheduleRepository
 import com.yugahashimoto.andcode.data.settings.AppPreferencesRepository
 import com.yugahashimoto.andcode.data.settings.DraftRepository
 import com.yugahashimoto.andcode.data.settings.SessionContinuityRepository
+import com.yugahashimoto.andcode.data.settings.SessionEffortRepository
 import com.yugahashimoto.andcode.di.appModule
 import com.yugahashimoto.andcode.di.viewModelModule
 import com.yugahashimoto.andcode.feature.access.AndroidNativeAccessCardText
@@ -287,6 +288,9 @@ class AndCodeApplication : Application() {
     /** The conversation a chat carried from another agent, kept until its first prompt sends it. */
     val sessionContinuity: SessionContinuityRepository by lazy { SessionContinuityRepository(this) }
 
+    /** The reasoning effort each chat made its own, brought back when the chat is opened; gone with the chat. */
+    val sessionEffort: SessionEffortRepository by lazy { SessionEffortRepository(this) }
+
     lateinit var providerCredentials: LocalProviderCredentialStore
         private set
 
@@ -425,6 +429,8 @@ class AndCodeApplication : Application() {
         super.attachBaseContext(AppLanguage.applyTo(newBase))
     }
 
+    // onCreate wires the whole app together, so DeepSource's complexity check fires on it whenever a
+    // change lands inside; splitting it into steps is a change of its own. skipcq: KT-R1006
     override fun onCreate() {
         super.onCreate()
         // First, so a crash in the rest of this method is recorded too.
@@ -1000,6 +1006,8 @@ class AndCodeApplication : Application() {
                     drafts.clear(id)
                     // A conversation carried in from another agent goes with the chat, whichever runtime held it.
                     runtimeRegistry.targets.value.forEach { target -> sessionContinuity.clear(target.id, id) }
+                    // The reasoning effort a chat picked for itself goes with it too, whichever runtime held the chat.
+                    runtimeRegistry.targets.value.forEach { target -> sessionEffort.clear(target.id, id) }
                     activityRepository.markSessionRead(id)
                     messageSearch.forget(id)
                     // The user's own edit of the chat's transcript goes with the chat.

@@ -19,12 +19,15 @@ import com.yugahashimoto.andcode.core.pricing.PriceCatalog
 import com.yugahashimoto.andcode.core.util.safeMessage
 import com.yugahashimoto.andcode.data.repository.PullRequestStatusRepository
 import com.yugahashimoto.andcode.data.repository.RuntimeActivityRepository
+import com.yugahashimoto.andcode.data.security.InMemorySharedPreferences
 import com.yugahashimoto.andcode.data.settings.ContinuityAttachment
 import com.yugahashimoto.andcode.data.settings.ContinuityMessage
 import com.yugahashimoto.andcode.data.settings.ContinuityRecord
 import com.yugahashimoto.andcode.data.settings.Draft
 import com.yugahashimoto.andcode.data.settings.DraftStore
 import com.yugahashimoto.andcode.data.settings.SessionContinuityStore
+import com.yugahashimoto.andcode.data.settings.SessionEffort
+import com.yugahashimoto.andcode.data.settings.SessionEffortRepository
 import com.yugahashimoto.andcode.feature.agentchat.AppApprovals
 import com.yugahashimoto.andcode.feature.todooverlay.FloatingTodoChatSnapshot
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktreeException
@@ -37,6 +40,7 @@ import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.local.CodexTarget
 import com.yugahashimoto.andcode.runtime.local.VideoAttachmentHelper
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -110,6 +114,20 @@ class ChatViewModel(
     private val streamErrorFlow: Flow<String?>? = null,
     /** Wall clock, replaced in tests by the virtual one the watchdog is advanced against. */
     private val now: () -> Long = System::currentTimeMillis,
+    /**
+     * Where a transcript is converted for the screen. A chat reads its whole transcript when it
+     * opens, at each poll of a running turn and at a turn's end, and converting it on the main
+     * thread froze the app on a long chat until the system offered to close it. So the app passes
+     * `Dispatchers.Default` (see [ChatStreamCache.readTranscript]). The default keeps the conversion
+     * on the caller's dispatcher, which tests that drive the view model on a virtual clock need:
+     * they do not wait for another thread.
+     */
+    private val transcriptDispatcher: CoroutineDispatcher? = null,
+    /**
+     * Where each chat keeps the reasoning effort it made its own, so that opening the chat again
+     * brings it back; see [SessionEffortRepository]. Tests leave the default, which keeps it in memory.
+     */
+    private val effortStore: SessionEffortRepository = SessionEffortRepository(InMemorySharedPreferences()),
     /**
      * Suspends until the app is back in the foreground. Gates the connection probe and the stall
      * watchdog, both of which poll on a fixed interval for as long as a chat is open; without this
@@ -350,10 +368,11 @@ class ChatViewModel(
             isDiscarded = rewind::isDiscarded,
             isSteered = { sessionId, messageId -> messageId in runningChats[sessionId]?.steeredIds.orEmpty() },
             now = now,
+            transcriptDispatcher = transcriptDispatcher,
         )
 
     private val messageEdit =
-        ChatMessageEdit(backend, viewModelScope, _uiState, toUiMessage = streamCache::toUiMessage, reportError = { reportError(it) })
+        ChatMessageEdit(backend, viewModelScope, _uiState, streamCache, reportError = { reportError(it) })
 
     private val previews = ChatPreviews(backend, viewModelScope, _uiState, turnSnapshots, restorePoints)
 
@@ -399,6 +418,14 @@ class ChatViewModel(
                     ?.variants
                     ?.keys
             },
+            hooks =
+                SelectionHooks(
+                    isCodex = { (backend as? RuntimeTarget)?.agent == LocalAgent.CODEX },
+                    hasCatalogue = { runtimeCatalogue() != null },
+                    forgetEffort = { clearSessionEffort(it) },
+                    pickEffort = { sessionId, effort -> saveEffort(sessionId, effort) },
+                    revalidate = { revalidateModelSelection() },
+                ),
         )
 
     private val subagentView =
@@ -454,6 +481,7 @@ class ChatViewModel(
             uiState = _uiState,
             streamCache = streamCache,
             historyLoadTimeoutMessage = historyLoadTimeoutMessage,
+            selectionRevision = { modelSelection.revision },
             onLoaded = { sessionId ->
                 // A transcript can name a model its provider no longer offers.
                 revalidateModelSelection()
@@ -842,6 +870,7 @@ class ChatViewModel(
         fastByDefault: Boolean = false,
         fastDescription: String? = null,
         ultracodeAvailable: Boolean = false,
+        fromPreferences: Boolean = false,
     ) = modelSelection.selectConfiguration(
         providerId,
         modelId,
@@ -851,6 +880,7 @@ class ChatViewModel(
         fastByDefault,
         fastDescription,
         ultracodeAvailable,
+        fromPreferences,
     )
 
     /** Sets the Claude Code ultracode choice and persists it. It takes effect from the next message. */
@@ -892,8 +922,27 @@ class ChatViewModel(
         draftRepo?.clear(sessionId)
     }
 
-    /** Selects the thinking level for the next prompt and remembers it for the selected model. */
-    fun selectVariant(variant: String?) = modelSelection.selectThinkingLevel(variant)
+    /**
+     * Selects the thinking level for the next prompt, as this chat's own effort, and remembers it for
+     * the selected model. [providerId] and [modelId] name the model when the chat has none of its
+     * own yet, as before a preference has been applied; the chat takes them as its selection.
+     */
+    fun selectVariant(
+        variant: String?,
+        providerId: String? = null,
+        modelId: String? = null,
+    ) = modelSelection.selectThinkingLevel(variant, providerId, modelId)
+
+    private fun saveEffort(
+        sessionId: String,
+        effort: SessionEffort,
+    ) {
+        backend?.let { effortStore.save(it.id, sessionId, effort) }
+    }
+
+    private fun clearSessionEffort(sessionId: String) {
+        backend?.let { effortStore.clear(it.id, sessionId) }
+    }
 
     fun addAttachment(attachment: PromptAttachment) {
         _uiState.update { it.copy(attachments = it.attachments + attachment) }
@@ -965,7 +1014,10 @@ class ChatViewModel(
             newSession()
             return
         }
-        rememberRunningChat()
+        leaveChat()
+        // The model and effort this chat made its own, restored with it: the composer stays active
+        // while the transcript loads, so even an immediate send belongs to the chat that was opened.
+        val saved = effortStore.load(currentBackend.id, sessionId)
         lastOpenedSessionId = sessionId
         lastOpenedTitle = title
         lastOpenedParent = parent
@@ -1018,8 +1070,12 @@ class ChatViewModel(
                 carried = transcriptPrefix,
                 waitingPermissions = pendingPermissions(sessionId),
                 runningStartedAt = runningChats[sessionId]?.startedAt,
+                effort = saved,
             )
         }
+        // A chat that brought its own model back has what follows from it applied anew; one that did
+        // not may show the level remembered for its model, now that the chat before's own is gone.
+        if (saved != null) revalidateModelSelection() else modelSelection.restoreThinkingLevel()
         if (alreadyRunning) runWatch.recordProgress()
         refreshBackendName()
         if (parent == null) subagentView.resolveParentSession(sessionId)
@@ -1091,45 +1147,80 @@ class ChatViewModel(
     }
 
     /**
-     * Replaces a selection the runtime's catalogue no longer lists. A history load can race the
-     * catalogue, so this runs after the load and again from the UI when the catalogue settles. Only
-     * a catalogue that belongs to this runtime and is not refreshing proves a model is gone.
+     * Looks at the chat's selection again. A history load can restore a model before its catalogue
+     * arrives, and a catalogue change can drop a model, or a model's level, that the chat still
+     * holds; so this runs after a load and from the UI whenever the catalogue or the selection
+     * changes. Only a catalogue that belongs to this runtime and is not refreshing proves a model
+     * gone. It is also what the level remembered for the chat's model needs to come back: either
+     * can be what finally confirms the model still offers it.
      */
     fun revalidateModelSelection() {
-        // Runs whenever the catalogue changes or a transcript picks the chat's model: either can be
-        // what finally confirms the model still offers the level remembered for it.
-        modelSelection.restoreThinkingLevel()
+        refreshRestoredModel()
+        validateCatalogueSelection()
+    }
+
+    /**
+     * Brings back what follows from the chat's own selection. A transcript can restore a different
+     * model before its catalogue arrives: until then nothing of the previous model's fast tier or
+     * context limit is borrowed for it.
+     */
+    private fun refreshRestoredModel() {
+        modelSelection.refreshRestoredModel(::applyCatalogueModel)
+    }
+
+    /** The selection as given, with what the catalogue says of that model, and nothing of it where the catalogue cannot say. */
+    private fun applyCatalogueModel(
+        providerId: String?,
+        modelId: String?,
+    ) {
+        val model = catalogueModel(providerId, modelId)
+        modelSelection.applyConfiguration(
+            providerId,
+            modelId,
+            _uiState.value.selectedAgentId,
+            contextLimit = model?.limit?.context ?: 0L,
+            fastServiceTier = model?.codexFastServiceTier,
+            fastByDefault = model?.codexFastByDefault == true,
+            fastDescription = model?.codexFastDescription,
+            ultracodeAvailable = model?.claudeUltracode == true,
+        )
+    }
+
+    private fun validateCatalogueSelection() {
         val state = _uiState.value
         val catalogue = runtimeCatalogue() ?: return
+        // The effort saved for the chat goes back to the model's default when the model no longer
+        // offers its level; a catalogue from another runtime, or one still loading, proves nothing.
+        val validated = state.effort?.validated(backend?.id, catalogue)
+        if (validated != null && validated != state.effort) {
+            _uiState.update {
+                it.copy(
+                    effort = validated,
+                    selectedVariant =
+                        if (validated.matches(
+                                it.selectedProviderId,
+                                it.selectedModelId,
+                            )
+                        ) {
+                            validated.variant
+                        } else {
+                            it.selectedVariant
+                        },
+                )
+            }
+            if (!state.isReadOnly) state.sessionId?.let { saveEffort(it, validated) }
+        }
         val corrected =
             selectionAfterCatalogueValidation(
                 selection = ProviderModelSelection(state.selectedProviderId, state.selectedModelId),
                 runtimeId = backend?.id,
-                isOpenCodeRuntime = supportsCatalogueModelValidation(),
+                agent = (backend as? RuntimeTarget)?.agent,
                 catalogue = catalogue,
             ) ?: return
-        val model =
-            catalogue.providers.all
-                .firstOrNull { it.id == corrected.providerId }
-                ?.models
-                ?.get(corrected.modelId)
-        // Through selectConfiguration so the old model's reasoning variant and context limit go too.
-        selectConfiguration(
-            corrected.providerId,
-            corrected.modelId,
-            state.selectedAgentId,
-            contextLimit = model?.limit?.context ?: 0L,
-        )
-    }
-
-    /**
-     * OpenCode is the runtime whose catalogue lists every model it accepts. Claude Code, Codex and
-     * Antigravity have their own fixed selections, and a plain test/remote backend has no target to
-     * ask, so it counts as remote OpenCode.
-     */
-    private fun supportsCatalogueModelValidation(): Boolean {
-        val target = backend as? RuntimeTarget ?: return true
-        return target.agent == null || target.agent == LocalAgent.OPEN_CODE
+        modelSelection.noteSelectionReplaced()
+        if (!state.isReadOnly) state.sessionId?.let(::clearSessionEffort)
+        // A fallback belongs to this chat. Keep the global preference unchanged.
+        applyCatalogueModel(corrected.providerId, corrected.modelId)
     }
 
     /** Opens a subagent session started by the open chat, remembering the session to return to. */
@@ -1166,7 +1257,7 @@ class ChatViewModel(
     fun selectSystemPrompt(presetId: String?) = systemPrompt.selectSystemPrompt(presetId)
 
     fun newSession() {
-        rememberRunningChat()
+        leaveChat()
         // A fresh chat has no failed load to retry: forget the last open so a later generic
         // error cannot resurrect its retry button or reopen the session that failed (#652).
         lastOpenedSessionId = null
@@ -1184,7 +1275,25 @@ class ChatViewModel(
         turnEnd.forgetLastSettle()
         forgetContinuation()
         _uiState.update { it.startingNewChat() }
+        // The chat just left may have put its own transcript model in place of the user's pick.
+        modelSelection.applyPreferred()
         checkWorktreeAvailable()
+    }
+
+    // A createSession call may outlive its draft: the view can move to another chat before the
+    // session of the one the prompt was typed in exists. Each turn keeps its own reference to the
+    // draft's effort, so even several creations finishing out of order cannot read a later chat's.
+    private class DraftEffort {
+        var onLeave: SessionEffort? = null
+    }
+
+    private var draftEffort = DraftEffort()
+
+    /** What [rememberRunningChat] keeps, and the effort of the chat being left for the session it may still get. */
+    private fun leaveChat() {
+        rememberRunningChat()
+        draftEffort.onLeave = _uiState.value.effort
+        draftEffort = DraftEffort()
     }
 
     /**
@@ -1235,7 +1344,7 @@ class ChatViewModel(
      * not accumulate abandoned view models.
      */
     fun continueFrom(continuation: ChatContinuation) {
-        rememberRunningChat()
+        leaveChat()
         // Work started for the chat this replaces must not resume later and take this one's
         // carried context or state.
         continuationEpoch++
@@ -1275,6 +1384,8 @@ class ChatViewModel(
                 editDraft = null,
             )
         }
+        // As for a new chat: the user's pick, not the model of the chat this replaces.
+        modelSelection.applyPreferred()
         checkWorktreeAvailable()
     }
 
@@ -1680,6 +1791,9 @@ class ChatViewModel(
         if (_uiState.value.isRewinding || restorePoints.inFlight) return
         // A subagent's read-only thread takes no prompts; its parent chat does.
         if (_uiState.value.isReadOnly) return
+        // A send can come before the effect that looks at the selection over again after a catalogue
+        // change: a model the catalogue no longer lists is not sent.
+        validateCatalogueSelection()
         // A side question goes to the agent beside the chat, never into it: it neither waits for a
         // running turn nor interrupts one, and it takes nothing else from the composer.
         if (fromComposer && held == null && sideQuestions.ask(text)) return
@@ -1700,7 +1814,12 @@ class ChatViewModel(
         val modelAtSend = heldModel?.modelId ?: _uiState.value.selectedModelId
         val agentAtSend = held?.agent ?: _uiState.value.selectedAgentId
         val pickerModel = providerAtSend == _uiState.value.selectedProviderId && modelAtSend == _uiState.value.selectedModelId
-        val variantAtSend = _uiState.value.selectedVariant.takeIf { pickerModel }
+        // A level is not sent while the catalogue knows the model and lists no level for it: a
+        // cold start can name a model before it can say which levels it has.
+        val variantAtSend =
+            _uiState.value.selectedVariant.takeIf { pickerModel }.takeUnless {
+                catalogueModel(_uiState.value.selectedProviderId, _uiState.value.selectedModelId)?.variants?.isEmpty() == true
+            }
         // Like the variant, ultracode and the service tier are settings of the picker's model.
         val ultracodeAtSend = pickerModel && modelSelection.ultracodeForPrompt
         val serviceTierAtSend = modelSelection.serviceTierForPrompt().takeIf { pickerModel }
@@ -1866,6 +1985,7 @@ class ChatViewModel(
         // dispatcher runs it - long enough for another chat to have been started. See
         // SystemPromptDraft.applyDraftSystemPrompt.
         val draftGeneration = _uiState.value.chatGeneration
+        val draft = draftEffort
         // What a conversation carried from another agent adds to this send, taken now: the first
         // prompt after the switch carries it, and a failed send puts it back for the next one.
         val prefixSnapshot = transcriptPrefix
@@ -1895,7 +2015,7 @@ class ChatViewModel(
                 val targetSessionId = existingSessionId ?: requireNotNull(session).id
                 capturedSessionId = targetSessionId
                 if (session != null) {
-                    adoptNewSession(session, draftGeneration)
+                    adoptNewSession(session, draftGeneration, draft)
                     adoptContinuation(session.id, prefixSnapshot, sourceLabelSnapshot, draftGeneration)
                     trackOutgoingPrompt(session.id, userMessage.id, currentBackend as? RuntimeTarget, interrupting)
                 }
@@ -2051,6 +2171,9 @@ class ChatViewModel(
     ) {
         if (_uiState.value.isRewinding || restorePoints.inFlight) return
         if (_uiState.value.isReadOnly) return
+        // A send can come before the effect that looks at the selection over again after a catalogue
+        // change: a model the catalogue no longer lists is not sent.
+        validateCatalogueSelection()
         val currentBackend = backend
         if (currentBackend == null) {
             _uiState.update { it.copy(error = "OpenCode connection is not configured") }
@@ -2129,6 +2252,7 @@ class ChatViewModel(
 
         // As in sendMessage - which chat asked, so a preset is not applied to a different one.
         val draftGeneration = _uiState.value.chatGeneration
+        val draft = draftEffort
         val prefixSnapshot = transcriptPrefix
         val titleSnapshot = continuationTitle
         val sourceLabelSnapshot = continuationSourceLabel
@@ -2151,7 +2275,7 @@ class ChatViewModel(
                 val targetSessionId = existingSessionId ?: requireNotNull(session).id
                 capturedSessionId = targetSessionId
                 if (session != null) {
-                    adoptNewSession(session, draftGeneration)
+                    adoptNewSession(session, draftGeneration, draft)
                     adoptContinuation(session.id, prefixSnapshot, sourceLabelSnapshot, draftGeneration)
                 }
 
@@ -2451,7 +2575,13 @@ class ChatViewModel(
     private fun adoptNewSession(
         session: OpenCodeSession,
         draftGeneration: Long,
+        draft: DraftEffort,
     ) {
+        // The effort picked in the chat this session was made for belongs to it, whether or not that
+        // chat is still on screen.
+        val state = _uiState.value
+        val latest = if (state.chatGeneration == draftGeneration) state.effort else draft.onLeave
+        latest?.let { saveEffort(session.id, it) }
         systemPrompt.applyDraftSystemPrompt(session.id, draftGeneration)
         if (_uiState.value.chatGeneration == draftGeneration) {
             _uiState.update {
@@ -2495,6 +2625,10 @@ class ChatViewModel(
                 messages = emptyList(),
                 attachments = emptyList(),
                 imagePreviews = emptyList(),
+                // The transcript may still be loading, and the release above drops a conversion
+                // under way ([TranscriptBubbles.forget]): nothing is left to clear this, and the
+                // chat would come back on its spinner for good.
+                isLoadingHistory = false,
             )
         }
     }
@@ -2529,8 +2663,8 @@ class ChatViewModel(
         val generation = _uiState.value.chatGeneration
         val refreshed =
             if (session != null) {
-                runCatching { currentBackend.listMessages(session) }
-                    .onSuccess { messages ->
+                streamCache.readTranscript(currentBackend, session)
+                    .onSuccess { read ->
                         if (_uiState.value.chatGeneration != generation) return@onSuccess
                         val retainedIds = streamCache.streamedIds
                         // Recovery runs while a turn may still be streaming on the server;
@@ -2546,7 +2680,7 @@ class ChatViewModel(
                             it.copy(
                                 messages =
                                     mergeReloadedMessages(
-                                        messages.mapNotNull(streamCache::toUiMessage),
+                                        streamCache.shown(read),
                                         it.messages,
                                         retainIds = retainedIds,
                                         retainUserIds = retainUserIds,

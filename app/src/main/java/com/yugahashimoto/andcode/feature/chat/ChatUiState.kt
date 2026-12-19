@@ -15,6 +15,7 @@ import com.yugahashimoto.andcode.core.api.RunRetry
 import com.yugahashimoto.andcode.core.diagnostics.StallDiagnosis
 import com.yugahashimoto.andcode.data.settings.RepoPrompts
 import com.yugahashimoto.andcode.data.settings.SavedPrompt
+import com.yugahashimoto.andcode.data.settings.SessionEffort
 import com.yugahashimoto.andcode.runtime.local.StagedSystemPrompt
 import java.util.UUID
 
@@ -226,6 +227,12 @@ data class ChatUiState(
     /** What this chat has used so far; null until a turn reports tokens. */
     val sessionUsage: SessionUsage? = null,
     val selectedVariant: String? = null,
+    /**
+     * The reasoning effort this chat has made its own: the one saved for its session and brought
+     * back when it is opened, or the one the user picked in it. Null while the chat runs on the level
+     * remembered for its model, which belongs to the model and not to the chat.
+     */
+    val effort: SessionEffort? = null,
     /**
      * Whether the selected model offers Codex's fast service tier. Only Codex sets this, and only
      * for a model that lists the tier, so the toggle is hidden everywhere else.
