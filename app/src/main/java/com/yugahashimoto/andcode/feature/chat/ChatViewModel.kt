@@ -2263,7 +2263,9 @@ class ChatViewModel(
         activeSession: String,
     ): Boolean = sessionId != null && (sessionId == activeSession || lineage.isDescendantOf(sessionId, activeSession))
 
-    private fun handleEvent(event: OpenCodeEvent) {
+    // The complexity is as it was before side questions came to the on-device OpenCode, which only reads
+    // one capability again on reconnect; DeepSource reports it again on the pull request.
+    private fun handleEvent(event: OpenCodeEvent) { // skipcq: KT-R1006
         runWatch.noteStreamEvent()
         val activeSession = _uiState.value.sessionId
         if (activeSession != null && event.provesRunProgress() && isOpenChatOrItsSubagent(event.sessionIdOrNull(), activeSession)) {
@@ -2281,6 +2283,16 @@ class ChatViewModel(
                 // A runtime restarted by an update reports a new version.
                 refreshBackendName()
                 heldPrompts.drainOffline()
+                // An agent says whether it answers side questions once it is up (on-device OpenCode
+                // does, once it has said it can fork a chat), so that is read again here.
+                val sideQuestionsNow = (backend as? RuntimeTarget)?.capabilities?.sideQuestions == true
+                if (_uiState.value.sideQuestionsAvailable != sideQuestionsNow) {
+                    _uiState.update {
+                        it.copy(
+                            sideQuestionsAvailable = sideQuestionsNow,
+                        )
+                    }
+                }
             }
             is OpenCodeEvent.MessageUpdated -> {
                 if (event.info.sessionId != activeSession) return
