@@ -13,6 +13,7 @@ import com.yugahashimoto.andcode.MainActivity
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.locale.AppLanguage
 import com.yugahashimoto.andcode.core.notification.AppNotificationChannels
+import com.yugahashimoto.andcode.core.notification.OpenLinkActivity
 import com.yugahashimoto.andcode.core.notification.RuntimeNotificationHelper
 
 /**
@@ -120,6 +121,7 @@ class WatchNotifications(
         )
     }
 
+    /** The link is opened by the app, not handed to the system in the intent; see [OpenLinkActivity]. */
     private fun viewIntent(
         watchId: String,
         link: Uri,
@@ -127,7 +129,7 @@ class WatchNotifications(
         PendingIntent.getActivity(
             context,
             requestCode(watchId) + 1,
-            Intent(Intent.ACTION_VIEW, link).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) },
+            OpenLinkActivity.intent(context, link),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
