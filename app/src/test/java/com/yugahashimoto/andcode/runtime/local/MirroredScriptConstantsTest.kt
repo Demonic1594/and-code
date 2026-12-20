@@ -49,6 +49,7 @@ class MirroredScriptConstantsTest {
     @Test
     fun `the bridge module names the chat the way the app reads it`() {
         assertEquals(BridgeChat.SESSION_ENV, constant(BRIDGE_MODULE, "SESSION_ENV"))
+        assertEquals(BridgeChat.AGENT_ENV, constant(BRIDGE_MODULE, "AGENT_ENV"))
         assertEquals(BridgeChat.MAX_LENGTH.toString(), constant(BRIDGE_MODULE, "MAX_CHAT_LENGTH"))
         assertTrue(source(BRIDGE_MODULE).contains("payload[\"${BridgeChat.KEY}\"] = chat"))
     }

@@ -301,9 +301,9 @@ OpenCodeがOAuthの `auto` 方式を返した場合、Androidはブラウザを�
 - アプリが前面にあるか作業中の間、PRの`checks`／`merged`／`closed`／`review`監視はGitHub Event Streams（`gh event listen`の裏側のプレビュー機能。アカウントで有効化が必要）も使う（`GitHubEventStreams`、`OkHttpEventStreamTransport`）。アプリが`POST /event-subscriptions`で購読を作り、SSEを直接受ける（ゲストに`gh`もトークンも渡さない）。イベントは確認のきっかけにだけ使い、接続中はポーリングを5分ごとの予備に落とす。接続が開いたときと切れたときにも1回確認する（GitHubは取りこぼしを再送しないため）。`github.stream.end`の`reconnect`は同じ購読へ再接続、`subscription_ended`と404は作り直し、403（未有効）は6時間ポーリングだけに戻る。アプリが前面から外れると接続を閉じて購読を削除する。会話タブのコメントはイベントが無いので`comment`は従来どおりポーリング
 - アプリが前面にあるか作業中の間は5秒ごとのループで確認し、それ以外は`setAndAllowWhileIdle`の非厳密アラーム（`WatchAlarmReceiver`）で1回ずつ確認する。監視のためにウェイクロックやフォアグラウンドサービスは使わない
 - GitHubへのリクエストは`api.github.com`だけで、リダイレクトはたどらない。URL監視はトークンもCookieも付けない。イベントの要約はAndCodeが選んだ項目（状態、チェック名、ログイン名）だけから作り、コメント本文などの第三者の文章は含めない
-- 終了すると専用チャンネル「エージェントの監視」に通知する。`wake`なら、監視を作ったチャットがアイドルになったときに続きのメッセージを送る（Claude Codeは`ANDCODE_ANDROID_SESSION_ID`で自分のチャットを名乗れる。ほかのエージェントは作業中のチャットが1つだけのときに限る）
+- 終了すると専用チャンネル「エージェントの監視」に通知する。`wake`なら、監視を作ったチャットがアイドルになったときに続きのメッセージを送る。チャットは、OpenCodeとCodexは呼び出しのメタデータで、Claude Codeは`ANDCODE_ANDROID_SESSION_ID`で名乗る。Antigravityは1つのプロセスを全チャットで共有するため名乗れず、代わりに登録時に`ANDCODE_AGENT`を環境変数で渡し、作業中のそのエージェントのチャットが1つだけならそのチャットのものとする。それ以外は続きのメッセージを送らず、ツールの応答でその旨を伝える。どのチャットかを推測して別のチャットに送ることはない
 - 提供ツール: `watch_create` / `watch_wait`（最長50秒、繰り返し呼ぶ）/ `watch_list` / `watch_cancel`
-- Codexには`and-code-files`と同じく`-c mcp_servers.and-code-watch.*`のコマンドライン上書きで渡す（`CodexMcp.BUILT_IN_OVERRIDES`）。同じrootfsと`/workspace`を使うのでブリッジもそのまま動く。Codexは自分のチャットを名乗れないため、`wake`は作業中のチャットが1つだけのときに限る
+- Codexには`and-code-files`と同じく`-c mcp_servers.and-code-watch.*`のコマンドライン上書きで渡す（`CodexMcp.BUILT_IN_OVERRIDES`）。同じrootfsと`/workspace`を使うのでブリッジもそのまま動く。Codexは呼び出しの`_meta`の`x-codex-turn-metadata`で自分のチャットを名乗る
 
 ### オートパイロット（PRをバックグラウンドでグリーンまで）
 

@@ -27,7 +27,9 @@ fun interface WatchWaker {
  *
  * A chat that is busy is tried again on the next call, for up to [giveUpAfterMillis] after the
  * watch ended; after that, or when the chat is gone, the outcome is left to the notification and
- * `watch_list`. Either way the watch is marked delivered, so it is never sent twice.
+ * `watch_list`. Either way the watch is marked delivered, so it is never sent twice. Rounds call
+ * this for every chat, and a chat that has just finished a turn gets a call of its own, so that
+ * what was held for it does not wait for the next round or for the alarm.
  */
 class WatchDelivery(
     private val store: WatchStore,
@@ -35,10 +37,14 @@ class WatchDelivery(
     private val clock: () -> Long = System::currentTimeMillis,
     private val giveUpAfterMillis: Long = GIVE_UP_AFTER_MILLIS,
 ) {
-    /** Tries every watch whose outcome still has to reach its chat; returns those sent now. */
-    suspend fun deliverPending(): List<AgentWatch> {
+    /**
+     * Tries every watch whose outcome still has to reach its chat, or only those of the chat
+     * [only]; returns those sent now.
+     */
+    suspend fun deliverPending(only: String? = null): List<AgentWatch> {
         val sent = mutableListOf<AgentWatch>()
-        for (watch in store.all().filter(AgentWatch::awaitsDelivery)) {
+        val due = store.all().filter { it.awaitsDelivery && (only == null || it.session?.sessionId == only) }
+        for (watch in due) {
             val session = watch.session ?: continue
             val result =
                 try {

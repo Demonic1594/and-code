@@ -15,7 +15,11 @@ guess when several chats share one server process:
 - OpenCode puts its session id in a tool call's ``_meta`` as ``ai.opencode/sessionID``.
 - Codex puts ``x-codex-turn-metadata`` (an object, or the same as a JSON string) whose
   ``session_id`` is the thread id AndCode uses as the chat id.
-- Claude Code and Antigravity start one process per chat with ``ANDCODE_ANDROID_SESSION_ID`` set.
+- Claude Code starts one process per chat with ``ANDCODE_ANDROID_SESSION_ID`` set.
+- Antigravity passes nothing along: one process serves all its chats. A server AndCode registers
+  for it that needs the chat is told which agent it serves by ``ANDCODE_AGENT`` in its environment
+  (keep in step with ``AGENT_ENV`` in the app's ``BridgeChat.kt``); it passes that on, and the app
+  then takes the one chat of that agent that is working to be the one that asked.
 """
 
 import json
@@ -28,6 +32,7 @@ from pathlib import Path
 # Keep in step with AgentBridgeRoot.GUEST_ROOT in the app.
 ROOT = Path("/root/.local/share/and-code")
 SESSION_ENV = "ANDCODE_ANDROID_SESSION_ID"
+AGENT_ENV = "ANDCODE_AGENT"
 OPENCODE_META_KEY = "ai.opencode/sessionID"
 CODEX_META_KEY = "x-codex-turn-metadata"
 # Keep in step with BridgeChat.MAX_LENGTH in the app.

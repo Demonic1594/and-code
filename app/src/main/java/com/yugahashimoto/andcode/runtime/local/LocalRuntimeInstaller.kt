@@ -15,7 +15,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -980,45 +979,20 @@ class LocalRuntimeInstaller(
     ) {
         mergeGuestJsonConfig(rootfs, "root/.config/opencode/opencode.json") { root ->
             val mcp = root.optJSONObject("mcp") ?: JSONObject()
-            mcp.put(name, builtInMcpEntry("opencode", bin, timeoutMillis))
+            mcp.put(name, builtInMcpEntry("opencode", name, bin, timeoutMillis))
             root.put("mcp", mcp)
         }
         mergeGuestJsonConfig(rootfs, "root/.claude.json") { root ->
             val servers = root.optJSONObject("mcpServers") ?: JSONObject()
-            servers.put(name, builtInMcpEntry("claude", bin, timeoutMillis))
+            servers.put(name, builtInMcpEntry("claude", name, bin, timeoutMillis))
             root.put("mcpServers", servers)
         }
         mergeGuestJsonConfig(rootfs, "root/.gemini/config/mcp_config.json") { root ->
             val servers = root.optJSONObject("mcpServers") ?: JSONObject()
-            servers.put(name, builtInMcpEntry("antigravity", bin, timeoutMillis))
+            servers.put(name, builtInMcpEntry("antigravity", name, bin, timeoutMillis))
             root.put("mcpServers", servers)
         }
     }
-
-    /**
-     * Every built-in server is registered through [LAZY_MCP_BIN], which answers `initialize` and
-     * `tools/list` from a cache and starts the Python server only when a tool is first called, so the
-     * servers an agent never uses in a chat cost a small shell each instead of a Python interpreter.
-     */
-    private fun builtInMcpEntry(
-        agent: String,
-        bin: String,
-        timeoutMillis: Int,
-    ): JSONObject =
-        when (agent) {
-            "claude" ->
-                JSONObject()
-                    .put("type", "stdio")
-                    .put("command", LAZY_MCP_BIN)
-                    .put("args", JSONArray(listOf(bin)))
-            "antigravity" -> JSONObject().put("command", LAZY_MCP_BIN).put("args", JSONArray(listOf(bin)))
-            else ->
-                JSONObject()
-                    .put("type", "local")
-                    .put("command", JSONArray(listOf(LAZY_MCP_BIN, bin)))
-                    .put("enabled", true)
-                    .put("timeout", timeoutMillis)
-        }
 
     private fun installAndroidHelperScripts(rootfs: File) {
         GuestFiles.delete(rootfs, "usr/local/bin/android-ui")

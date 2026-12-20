@@ -34,6 +34,10 @@ import time
 import uuid
 from pathlib import Path
 
+# The shared bridge module is installed next to this script; -I leaves the script's folder off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import andcode_bridge  # noqa: E402
+
 BRIDGE_ROOT = Path(os.environ.get("ANDCODE_WATCH_BRIDGE", "/workspace/.and-code/watch-bridge"))
 PENDING_DIR = BRIDGE_ROOT / "pending"
 RESPONSES_DIR = BRIDGE_ROOT / "responses"
@@ -46,9 +50,12 @@ DEFAULT_WAIT_S = 45
 MAX_WAIT_S = 50
 WAIT_POLL_S = 2.0
 
-# Claude Code tells the tools it starts which chat they belong to; other agents share one server
-# between chats, and the app then falls back to the only chat that is working.
-SESSION_ENV = "ANDCODE_ANDROID_SESSION_ID"
+# Each call names the chat it comes from when its agent passes it along, as the other servers
+# do: OpenCode and Codex in the call's metadata, Claude Code in this process's environment. The
+# app takes the claim only for a chat that is working. Antigravity passes nothing along, so its
+# server is told which agent it serves (ANDCODE_AGENT) and passes that on instead: the app then
+# takes the one chat of that agent that is working. A call with neither gets no owner, and the
+# app says so in its reply.
 
 
 class BridgeError(RuntimeError):
@@ -92,24 +99,29 @@ def _text(data) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2)
 
 
-def tool_create(args: dict) -> str:
+def _with_owner(args: dict) -> dict:
+    """The arguments with the chat the call names and, when set, the agent its server serves; neither
+    is taken from the arguments, so an agent cannot say which chat or agent it is."""
     args = dict(args)
-    claimed = os.environ.get(SESSION_ENV, "").strip()
+    claimed = andcode_bridge.current_chat()
     if claimed:
         args["claimedSessionId"] = claimed
     else:
         args.pop("claimedSessionId", None)
-    return _text(_call("create", args))
+    agent = os.environ.get(andcode_bridge.AGENT_ENV, "").strip()
+    if agent:
+        args["fromRuntime"] = agent
+    else:
+        args.pop("fromRuntime", None)
+    return args
+
+
+def tool_create(args: dict) -> str:
+    return _text(_call("create", _with_owner(args)))
 
 
 def tool_autopilot_start(args: dict) -> str:
-    args = dict(args)
-    claimed = os.environ.get(SESSION_ENV, "").strip()
-    if claimed:
-        args["claimedSessionId"] = claimed
-    else:
-        args.pop("claimedSessionId", None)
-    return _text(_call("autopilotStart", args))
+    return _text(_call("autopilotStart", _with_owner(args)))
 
 
 def tool_autopilot_report(args: dict) -> str:
@@ -372,6 +384,7 @@ def main() -> None:
             respond({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
         elif method == "tools/call":
             params = msg.get("params", {}) or {}
+            andcode_bridge.note_call(params)
             name = params.get("name")
             args = params.get("arguments", {}) or {}
             try:
