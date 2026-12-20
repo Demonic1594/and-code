@@ -14,10 +14,11 @@ Loaded by ``andcode-files-mcp.py`` from the same folder. It adds:
 Both answer what an agent would otherwise get by reading whole files one call
 at a time, at a fraction of the tokens and turns:
 
-- No index and no tree-sitter. Definitions and where each one ends come from the
-  call graph's per-file models (cached in the runtime, reused until a file
-  changes) when andcode-files-graph.py is installed, else from the server's own
-  symbol finder.
+- No index of its own. Definitions and where each one ends come from the call
+  graph's per-file models (cached in the runtime, reused until a file changes)
+  when andcode-files-graph.py is installed, else from the server's own symbol
+  finder; where the guest has tree-sitter and the language's grammar, both
+  read the file's syntax tree.
 - One reply budget (max_chars) is shared fairly: a short piece keeps all of
   itself, and what it leaves goes to the long ones. A piece that is cut says
   which lines are left and how to ask for them.
@@ -197,7 +198,8 @@ def _models(paths):
     graph = _graph()
     if graph is not None:
         try:
-            return graph.models_for(paths)
+            # The graph keeps properties and values apart from what it walks; a reader looks for both.
+            return {path: dict(model, syms=model["syms"] + model.get("vals", [])) for path, model in graph.models_for(paths).items()}
         except Exception:  # noqa: BLE001 - fall back to the server's own symbol finder
             pass
     tagged = S.symbols_for([Path(p) for p in paths])
@@ -208,7 +210,7 @@ def _models(paths):
         if not symbols or text is None:
             continue
         lang = S.SOURCE_EXTENSIONS.get(Path(path).suffix.lower(), "")
-        syms = [{"n": s["name"], "k": s["kind"], "s": s["line"], "e": s.get("end"), "sc": s.get("scope") or ""} for s in symbols]
+        syms = [{"n": s["name"], "k": s["kind"], "s": s["line"], "e": s.get("end"), "sc": s.get("scope") or "", "cp": s.get("companion")} for s in symbols]
         _fill_ends(syms, text.splitlines(), lang)
         models[str(path)] = {"lang": lang, "syms": syms}
     return models
@@ -264,7 +266,7 @@ def _parse_name(text):
         index = int(match.group(1))
         text = text[: match.start()].strip()
     absolute = text.startswith("/")
-    parts = [part for part in re.split(r"::|[./#\\]", text) if part]
+    parts = S.name_parts(text, r"::|[./#\\]")
     return parts, absolute, index
 
 
@@ -273,9 +275,12 @@ def _chain(symbol):
 
 
 def _matches_name(symbol, path, parts, absolute):
-    chains = [_chain(symbol)]
-    # A file's own name may lead the path, as in Python's module.function: greeter.main.
-    chains.append([Path(path).stem] + chains[0])
+    chains = []
+    for scope in S.scope_variants(symbol["sc"], symbol.get("cp")):
+        chain = scope + [symbol["n"]]
+        chains.append(chain)
+        # A file's own name may lead the path, as in Python's module.function: greeter.main.
+        chains.append([Path(path).stem] + chain)
     for chain in chains:
         if absolute and chain == parts:
             return True

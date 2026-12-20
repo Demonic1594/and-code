@@ -787,25 +787,50 @@ def _module_values(text, language, symbols, parsed=None):
     return symbols + added if added else symbols
 
 
+def name_parts(text, separators):
+    """[text] split at [separators] into the parts of a qualified name, each as plain_name reads it."""
+    return [part for part in (plain_name(piece) for piece in re.split(separators, text)) if part]
+
+
+def file_symbols(text, language, parsed=None, tree_until=None):
+    """
+    (symbols, how they were read) for one file's [text] in [language]: by Python's own parser ("ast"),
+    by a syntax tree ("tree") or by the line patterns ("pattern"); (None, "ctags") for a language only
+    ctags reads. Python's module-level assignments go to [parsed], a list, as _python_symbols takes it.
+    A tree is read only while [tree_until] (time.monotonic()) lies ahead, where it is given: past it the
+    patterns answer, which is no worse than where no tree is installed.
+    """
+    if language == "python":
+        return _python_symbols(text, parsed), "ast"
+    if language in TREE_LANGUAGES and (tree_until is None or time.monotonic() < tree_until):
+        symbols = SYNTAX.definitions(language, text, lambda: _regex_symbols(text, language))
+        if symbols is not None:
+            return symbols, "tree"
+    if language in REGEX_SYMBOLS:
+        return _regex_symbols(text, language), "pattern"
+    return None, "ctags"
+
+
 def symbols_for(files):
     """
-    Maps each source file's resolved path to its symbols. Python's own parser and the line patterns
-    above cover the common languages and stay fast on a phone (universal-ctags' Kotlin parser takes
-    seconds on a large module); ctags covers the rest (C, C++, C#, Scala, Dart...).
+    Maps each source file's resolved path to its symbols. Python's own parser, a syntax tree where the
+    guest has tree-sitter and the language's grammar (TREE_LANGUAGES), and the line patterns above cover
+    the common languages and stay fast on a phone (universal-ctags' Kotlin parser takes seconds on a
+    large module); ctags covers the rest (C, C++, C#, Scala, Dart...).
     """
     sources = [f for f in files if f.suffix.lower() in SOURCE_EXTENSIONS]
     result = {}
     for_ctags = []
     for path in sources:
         language = SOURCE_EXTENSIONS[path.suffix.lower()]
-        if language != "python" and language not in REGEX_SYMBOLS:
+        if language != "python" and language not in REGEX_SYMBOLS and language not in TREE_LANGUAGES:
             for_ctags.append(path)
             continue
         text = _read_text(path)
         if text is None:
             continue
         parsed = []
-        symbols = _python_symbols(text, parsed) if language == "python" else _regex_symbols(text, language)
+        symbols, _ = file_symbols(text, language, parsed)
         symbols = _module_values(text, language, symbols, parsed)
         if symbols:
             result[str(_canonical(path))] = symbols
@@ -850,6 +875,7 @@ def _shorten(text, limit=140):
 # ----------------------------------------------------------------------------- tools
 
 
+# What a folder's map holds, a file at a time; its complexity predates the syntax trees. skipcq: PY-R1000
 def tool_project_map(args):
     root = _resolve(args.get("path"))
     if root.is_file():
@@ -866,7 +892,8 @@ def tool_project_map(args):
     cache = {}
     out = [f"{len(files)} source files under {_show(root)}" + (f" (first {max_files} shown)" if len(files) > max_files else "")]
     for path in shown:
-        entries = [s for s in symbols.get(str(path.resolve()), []) if s["scope"].count(".") < 1]
+        # A class's properties are left to the file's own outline: across many files they would cost the lines of others.
+        entries = [s for s in symbols.get(str(path.resolve()), []) if s["scope"].count(".") < 1 and s["kind"] != "property"]
         note = _unparsed_note(entries)
         out.append(_show(path) + ("" if entries else " (no symbols found)") + (f" ({note})" if note else ""))
         for symbol in entries:
@@ -1089,7 +1116,22 @@ def _definition_at(name, at, project):
     return "\n".join(out), None
 
 
-def _qualifier_chains(scope, key, folder):
+def plain_name(name):
+    """A name as the tools take it: one Kotlin writes in backticks (`a test`) is taken without them, as the
+    syntax tree lists it."""
+    return name[1:-1] if len(name) > 2 and name.startswith("`") and name.endswith("`") else name
+
+
+def scope_variants(scope, companion=None):
+    """[scope] as the chains of names a qualifier may match at their end. For a member of a Kotlin companion
+    object, [companion] is the object's name as the syntax tree gave it, and the chain without that link is
+    there too: Kotlin reaches the member as Outer.member (andcode-files-syntax.py)."""
+    if SYNTAX is None or not companion:
+        return (scope.split(".") if scope else [],)
+    return SYNTAX.scope_variants(scope, companion)
+
+
+def _qualifier_chains(scope, key, folder, companion=None):
     """
     The chains of names a qualifier may match at their end, for a symbol of scope [scope] defined in
     [key] under [folder], as the call graph reads them too: the scope alone (`Report.render`), the
@@ -1103,10 +1145,13 @@ def _qualifier_chains(scope, key, folder):
         module = []
     if module and module[-1] in ("__init__", "index", "mod"):
         module.pop()
-    scope = scope.split(".") if scope else []
-    return (scope, module[:-1] + scope, module + scope)
+    chains = []
+    for names in scope_variants(scope, companion):
+        chains += (names, module[:-1] + names, module + names)
+    return tuple(chains)
 
 
+# Every way of asking for a definition, each with its rules; the complexity predates the syntax trees. skipcq: PY-R1000
 def tool_find_symbol(args):
     name = str(args.get("name") or "").strip()
     if not name:
@@ -1122,7 +1167,7 @@ def tool_find_symbol(args):
     max_results = _int(args, "max_results", 50, high=1000)
     # Report.render and tools.report.render name one method of one class, as they do for
     # files_impact, files_callees and files_rename_symbol.
-    parts = [part for part in re.split(r"\.|::", name) if part]
+    parts = name_parts(name, r"\.|::")
     if not parts:
         raise ToolError("name is required")
     member, qualifier = parts[-1], parts[:-1]
@@ -1135,7 +1180,7 @@ def tool_find_symbol(args):
         for symbol in symbols:
             matched = symbol["name"] == member if exact else member.lower() in symbol["name"].lower()
             if qualifier:
-                chains = _qualifier_chains(symbol["scope"], key, folder)
+                chains = _qualifier_chains(symbol["scope"], key, folder, symbol.get("companion"))
                 matched = matched and any(chain[-len(qualifier) :] == qualifier for chain in chains)
             if matched and (not kind or symbol["kind"] == kind):
                 hits.append((Path(key), symbol))
@@ -1846,7 +1891,7 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
         for symbol in symbols:
             if symbol["name"] != simple:
                 continue
-            if qualifier and not any(chain[-len(qualifier) :] == qualifier for chain in _qualifier_chains(symbol["scope"], key, base)):
+            if qualifier and not any(chain[-len(qualifier) :] == qualifier for chain in _qualifier_chains(symbol["scope"], key, base, symbol.get("companion"))):
                 continue
             if line is not None and not (symbol["line"] <= line <= (symbol["end"] or symbol["line"])):
                 continue
@@ -1944,6 +1989,7 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
         out.append("Not from a language server: " + "; ".join(reasons[:2]) + ".")
     return "\n".join(out), None
 
+# Every way of asking for uses, each with its rules; the complexity predates the syntax trees. skipcq: PY-R1000
 def tool_find_references(args):
     name = str(args.get("name") or "").strip()
     if not name:
@@ -1953,7 +1999,7 @@ def tool_find_references(args):
     base = root if root.is_dir() else root.parent
     # Report.render is written report.render(1) where it is used: the last part is matched as a word, and
     # the symbol index says which definition each line is or calls.
-    parts = [part for part in re.split(r"\.|::", name) if part]
+    parts = name_parts(name, r"\.|::")
     if not parts:
         raise ToolError("name is required")
     simple, qualifier = parts[-1], parts[:-1]
@@ -3460,6 +3506,16 @@ def _exec_cached(spec, module):
 # The language-server client (no tools of its own); None on an older guest without the file.
 LSP = _load_module("andcode-files-lsp.py", "andcode_files_lsp")
 
+# Syntax trees (no tools of its own): None without the file, and no language read by tree where the guest's
+# Python lacks tree-sitter or a grammar. Every such language answers by line pattern, as it always did.
+SYNTAX = _load_module("andcode-files-syntax.py", "andcode_files_syntax")
+TREE_LANGUAGES = SYNTAX.languages() if SYNTAX is not None else ()
+if "kotlin" in TREE_LANGUAGES:
+    # A parse also finds a property of a class and a value of a file, so a line may define a name after
+    # val or var: the line patterns alone never can, and the gate stays as it was where there is no tree.
+    _SYMBOL_WORDS["kotlin"] += ("val", "var")
+    _SYMBOL_GATES["kotlin"] = re.compile(r"\b(?:" + "|".join(_SYMBOL_WORDS["kotlin"]) + r")\b").search
+
 
 # Tool modules beside this script, each loaded when it is there: the call graph, then targeted
 # reading, which takes each definition's extent from the call graph's per-file models, then compact
@@ -3566,8 +3622,12 @@ WARM_TOOLS = {"files_read_symbol", "files_read_slices", "files_edit", "files_pro
 
 
 def _builds_for(args):
-    """The language-server build permission for one call: its allow_build, which an agent passes only
-    once the user has agreed to a download and a compile (see andcode-files-lsp.py allowing_builds)."""
+    """What one tool call starts with: the syntax trees it may read are bounded from here (see the call graph's
+    begin_call), and it has the language-server build permission for one call: its allow_build, which an agent
+    passes only once the user has agreed to a download and a compile (see andcode-files-lsp.py allowing_builds)."""
+    graph = MODULES.get("andcode_files_graph")
+    if graph is not None:
+        graph.begin_call()
     allowed = isinstance(args, dict) and args.get("allow_build") is True
     if LSP is None:
         return contextlib.nullcontext()

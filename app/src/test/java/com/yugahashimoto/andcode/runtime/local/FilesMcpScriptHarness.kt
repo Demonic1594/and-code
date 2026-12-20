@@ -94,8 +94,9 @@ abstract class FilesMcpScriptHarness {
         withoutPrograms: Boolean = false,
         path: String? = null,
         setup: String = "",
+        environment: Map<String, String> = emptyMap(),
     ): String {
-        val reply = JSONObject(callTool(name, arguments, withoutPrograms, path, setup))
+        val reply = JSONObject(callTool(name, arguments, withoutPrograms, path, setup, environment))
         check(!reply.optBoolean("isError")) { reply.toString() }
         return reply.getJSONArray("content").getJSONObject(0).getString("text")
     }
@@ -113,6 +114,7 @@ abstract class FilesMcpScriptHarness {
         withoutPrograms: Boolean,
         path: String? = null,
         setup: String = "",
+        environment: Map<String, String> = emptyMap(),
     ): String {
         val request = JSONObject().put("name", name).put("arguments", JSONObject(arguments))
         return python(
@@ -125,6 +127,7 @@ abstract class FilesMcpScriptHarness {
             "request = json.loads(r'''$request''')",
             "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})",
             "print(json.dumps(reply['result']))",
+            environment = environment,
         )
     }
 
@@ -143,7 +146,10 @@ abstract class FilesMcpScriptHarness {
     }
 
     /** Loads the script as module `m` and runs [lines], returning what they printed. */
-    protected fun python(vararg lines: String): String {
+    protected fun python(
+        vararg lines: String,
+        environment: Map<String, String> = emptyMap(),
+    ): String {
         val driver =
             folder.newFile().apply {
                 writeText(
@@ -158,7 +164,11 @@ abstract class FilesMcpScriptHarness {
                 )
             }
         // -B: loading the script must not leave a __pycache__ beside it in the assets.
-        val process = ProcessBuilder("python3", "-I", "-B", driver.absolutePath).redirectErrorStream(true).start()
+        val process =
+            ProcessBuilder("python3", "-I", "-B", driver.absolutePath)
+                .apply { environment().putAll(environment) }
+                .redirectErrorStream(true)
+                .start()
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor(60, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
         return output.trim()

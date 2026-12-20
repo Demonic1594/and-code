@@ -39,6 +39,9 @@ class FilesMcpScriptTest : FilesMcpScriptHarness() {
 
     @Test
     fun `the map of one file nests members under their class and gives line ranges`() {
+        // As the line patterns read the file, which is also how every host without tree-sitter reads it; the
+        // syntax tree's reading, which lists the constructor's property as well, is in FilesSyntaxTreeScriptTest.
+        val withoutTrees = mapOf("ANDCODE_SYNTAX" to "off")
         assertEquals(
             listOf(
                 "app/Greeter.kt (6 symbols)",
@@ -49,7 +52,7 @@ class FilesMcpScriptTest : FilesMcpScriptHarness() {
                 "  method shout  [10-10]  private fun shout() = text().uppercase()",
                 "function main  [13-15]  fun main() {",
             ).joinToString("\n"),
-            tool("files_project_map", """{"path": "app/Greeter.kt"}"""),
+            tool("files_project_map", """{"path": "app/Greeter.kt"}""", environment = withoutTrees),
         )
         assertEquals(
             listOf(
