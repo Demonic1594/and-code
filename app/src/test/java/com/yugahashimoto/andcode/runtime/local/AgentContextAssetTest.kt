@@ -120,6 +120,9 @@ class AgentContextAssetTest {
             "uv tool install --reinstall",
             "uv cache clean",
             "The Storage screen",
+            "/root/.gradle/caches",
+            "/root/.cargo/registry",
+            "android-build-setup --accept-licenses",
         ).forEach { wanted ->
             assertTrue("missing: $wanted", skillText("andcode-tools").contains(wanted))
         }

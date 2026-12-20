@@ -13,10 +13,13 @@
 #     Gradle at it through android.aapt2FromMavenOverride in ~/.gradle/gradle.properties.
 #
 # JDK 17 is the one that runs Gradle here: openjdk21 does not start in this runtime, and the
-# runtime already exports JAVA_HOME=/usr/lib/jvm/java-17-openjdk.
+# runtime already exports JAVA_HOME=/usr/lib/jvm/java-17-openjdk. It exports ANDROID_HOME too, to
+# this script's default, so a project needs no local.properties; a folder chosen with --sdk-dir is
+# the one case where a project has to be told where the SDK is.
 set -e
 
 SDK_DIR="${ANDROID_HOME:-/root/android-sdk}"
+CHOSEN=0
 ACCEPT=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -24,6 +27,7 @@ while [ "$#" -gt 0 ]; do
         --sdk-dir)
             [ -n "${2:-}" ] || { echo "usage: android-build-setup --accept-licenses [--sdk-dir <dir>]" >&2; exit 2; }
             SDK_DIR="$2"
+            CHOSEN=1
             shift
             ;;
         *) echo "usage: android-build-setup --accept-licenses [--sdk-dir <dir>]" >&2; exit 2 ;;
@@ -88,11 +92,22 @@ case "$(uname -m)" in
         ;;
 esac
 
-cat <<EOF
+if [ "$CHOSEN" -eq 1 ]; then
+    cat <<EOF
 
-Done. In a project:
+Done. The SDK is in a folder of your choosing, so each project has to be told. In one:
   export ANDROID_HOME=$SDK_DIR
-  echo "sdk.dir=\$ANDROID_HOME" > local.properties
+  echo "sdk.dir=$SDK_DIR" > local.properties
   ./gradlew :app:assembleDebug
+EOF
+else
+    cat <<EOF
+
+Done. ANDROID_HOME is already $SDK_DIR for every agent and the terminal, so a project needs
+nothing more than:
+  ./gradlew :app:assembleDebug
+EOF
+fi
+cat <<EOF
 Native (NDK) projects are not supported on arm64: Google ships no arm64 Linux NDK.
 EOF

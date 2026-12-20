@@ -1,6 +1,6 @@
 ---
 name: andcode-tools
-description: How to run a Python tool or script for one task, and to install a tool for good, in AndCode with uv, so the agents that share one Linux environment, and every chat among them, share one package cache instead of building a private virtual environment under /tmp. Also where the cache, the tools and the Pythons live, and why the cache must not be emptied. Load before installing a Python package or tool, creating a virtual environment, or clearing a cache.
+description: How to run a Python tool or script for one task, and to install a tool for good, in AndCode with uv, so the agents that share one Linux environment, and every chat among them, share one package cache instead of building a private virtual environment under /tmp. Also where Gradle, Cargo, npm, pip and the Android SDK keep what is theirs in that environment, and which of those the Storage screen may empty. Load before installing a Python package or tool, creating a virtual environment, setting up an Android or Rust build, moving or clearing a cache.
 ---
 
 # Tools and environments in AndCode: `uv`
@@ -38,9 +38,35 @@ stays there until the temporary folder is cleared.
 | Tools installed for good | `/root/.local/share/uv/tools`; their commands are links in `/root/.local/bin` |
 | Pythons uv installed | `/root/.local/share/uv/python` |
 | What `npx` keeps | `/root/.npm/_cacache` |
+| What Gradle fetches and derives: dependencies, transformed artifacts | `/root/.gradle/caches` |
+| The Gradle versions that projects' wrappers download | `/root/.gradle/wrapper` |
+| What Cargo fetches: crates and the index | `/root/.cargo/registry`; what `cargo install` installs goes to `/root/.cargo/bin`, which is on no agent's PATH unless the user adds it |
+| What pip fetches | `/root/.cache/pip` |
+| The Android SDK: the licence `android-build-setup` writes, then what the first build downloads | `/root/android-sdk` |
 
-These follow the XDG folders AndCode sets for everything it starts in the environment, so they are
-the same for every agent in it.
+AndCode names these folders to every agent, to the built-in terminal and to the commands it runs
+(`GRADLE_USER_HOME`, `CARGO_HOME`, `npm_config_cache`, `PIP_CACHE_DIR`, `ANDROID_HOME`), and a login
+shell's profile exports them, so they are the same for every agent in the environment. They are under
+`/root`, which an environment update carries over; `/usr` is replaced by one.
+
+## Build tools
+
+- Do not move a cache into a project or under `/tmp` by setting these variables in a project's files
+  or in a command: one cache under `/root` serves every chat.
+- For an Android build, `android-build-setup --accept-licenses` has to run once, and only after the
+  user agreed to it: the flag accepts the Android SDK License for them, and without it the script
+  does nothing. The script writes the licence into `~/android-sdk` (on arm64 an `aapt2` as well); the
+  SDK itself is downloaded by the first build. `ANDROID_HOME` is already set for every shell, so a project needs
+  no `local.properties` for the SDK.
+- A project's own output (`build/`, `target/`, `node_modules/`) belongs to the project. Remove it
+  there when the user wants space back and it can be built again.
+- When the user asks to free space, the Storage screen's **Caches** is the safe way. It empties what
+  Gradle, Cargo, npm and pip fetched, because each copies out of its cache rather than linking into
+  it (checked on this device with one build each). What is built keeps working, and a later build
+  fetches again, so say that before emptying. It leaves uv's cache (below), Gradle's downloaded
+  versions and the Android SDK alone. Not checked, so say so: the caches an Android build (AGP)
+  makes, which go with the rest of `/root/.gradle/caches`, and emptying them under
+  a Gradle daemon that is still running. Empty them when no Gradle daemon is running.
 
 ## The cache is not to be emptied
 
@@ -65,6 +91,7 @@ uvx ruff check .                                      # a tool once, from the sh
 uv run --with httpx python script.py                  # a script with one package
 uv tool install ruff && ruff --version                 # for good, on every agent's PATH in that environment
 uv python install 3.12 && uv run --python 3.12 python script.py
+android-build-setup --accept-licenses   # once for Android, and only after the user agreed to the licence
 ```
 
 ## When a tool is missing
