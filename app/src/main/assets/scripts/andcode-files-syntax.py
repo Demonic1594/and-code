@@ -1,10 +1,10 @@
-"""Syntax trees for the and-code-files MCP server (needs two packages the guest does not install by default).
+"""Syntax trees for the and-code-files MCP server (the tree-sitter package and a grammar).
 
 Loaded by ``andcode-files-mcp.py`` from the same folder, like the language-server client. It adds
-no tools. Where the guest's Python has the ``tree-sitter`` package and the grammar package of a
-language (``tree_sitter_kotlin`` reads Kotlin), that language's definitions come from a real parse
-rather than from the line patterns, and every tool that lists, finds or reads a definition gets
-what the parse says:
+no tools. Where the guest's Python can import the ``tree-sitter`` package and the grammar package
+of a language (``tree_sitter_kotlin`` reads Kotlin), that language's definitions come from a real
+parse rather than from the line patterns, and every tool that lists, finds or reads a definition
+gets what the parse says:
 
 - what a line pattern cannot see: a test function named in backticks, a ``companion object`` and
   the members declared in it, a property of a class or a value at the top of a file, a function
@@ -24,7 +24,11 @@ Kept small for a phone:
   is left to the patterns altogether.
 - ``ANDCODE_SYNTAX=off`` turns it off.
 
-Without either package nothing changes: the server answers as it did before.
+AndCode installs both packages at setup into ``/usr/local/lib/andcode/syntax``, built by its own
+CI for the guest; where the Python has no ``tree_sitter`` of its own, they are read from there
+(``ANDCODE_SYNTAX_HOME`` names another folder). Without either package, on a guest set up before
+they joined the install or where their download was skipped, nothing changes: the server answers
+as it did before, by line patterns.
 """
 
 import collections
@@ -32,6 +36,7 @@ import hashlib
 import importlib
 import os
 import re
+import sys
 import threading
 
 SYNTAX_ENV = "ANDCODE_SYNTAX"
@@ -64,6 +69,9 @@ _QUERIES = {
 """,
 }
 
+BUNDLE_ENV = "ANDCODE_SYNTAX_HOME"
+BUNDLE = "/usr/local/lib/andcode/syntax"  # where AndCode unpacks the packages it builds for the guest
+
 _LOCK = threading.Lock()  # one grammar load at a time, and the cache
 _LOADED: dict = {}  # language -> (tree_sitter, Language, Query), or False once found missing or unusable
 _CACHE: dict = collections.OrderedDict()  # (language, digest of the file) -> the definitions the parse gave
@@ -73,6 +81,18 @@ def _off():
     return os.environ.get(SYNTAX_ENV, "").strip().lower() in ("off", "0", "false", "none")
 
 
+def _from_bundle():
+    """Puts the packages AndCode installed for this CPython on the path, where Python has no tree_sitter
+    of its own: the binding sits under the tag it was built for, the grammar beside it."""
+    try:
+        importlib.import_module("tree_sitter")
+    except ImportError:
+        home = os.environ.get(BUNDLE_ENV) or BUNDLE
+        for folder in (os.path.join(home, f"cp{sys.version_info[0]}{sys.version_info[1]}"), home):
+            if os.path.isdir(folder) and folder not in sys.path:
+                sys.path.insert(0, folder)
+
+
 def _load(language):
     """(tree_sitter, Language, Query) for [language], or None where the package or its grammar is missing."""
     with _LOCK:
@@ -80,6 +100,7 @@ def _load(language):
             loaded = False
             try:
                 if not _off():
+                    _from_bundle()
                     core = importlib.import_module("tree_sitter")
                     grammar = importlib.import_module(GRAMMARS[language])
                     parsed = core.Language(grammar.language())

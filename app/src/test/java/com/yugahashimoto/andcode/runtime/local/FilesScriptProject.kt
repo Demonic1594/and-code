@@ -94,11 +94,19 @@ open class FilesScriptProject {
 
     /**
      * Loads the files server, which loads the graph and edit scripts beside it, as module `m` and runs
-     * [lines], with [environment] set before the server is loaded.
+     * [lines], with [environment] set and [before] run before the server is loaded.
      */
     protected fun python(
         vararg lines: String,
         environment: Map<String, String> = emptyMap(),
+        before: List<String> = emptyList(),
+    ): String = python(lines.toList(), environment, before)
+
+    /** The same with the lines held in a list. */
+    protected fun python(
+        lines: List<String>,
+        environment: Map<String, String> = emptyMap(),
+        before: List<String> = emptyList(),
     ): String {
         val driver =
             folder.newFile().apply {
@@ -111,7 +119,7 @@ open class FilesScriptProject {
                             // and no profile is kept in the host's own store.
                             "os.environ['ANDCODE_LSP'] = '0'",
                             "os.environ['ANDCODE_REPO_PROFILES'] = r'''${folder.root.canonicalPath}/profiles'''",
-                        ) + environment.map { (key, value) -> "os.environ['$key'] = r'''$value'''" } +
+                        ) + environment.map { (key, value) -> "os.environ['$key'] = r'''$value'''" } + before +
                             listOf(
                                 "os.chdir(r'''${project.canonicalPath}''')",
                                 "spec = importlib.util.spec_from_file_location('m', r'''${script.absolutePath}''')",

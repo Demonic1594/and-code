@@ -156,7 +156,8 @@ class DebianRootfsInstaller(
                     APT_LISTS_CLEANUP +
                     GuestSearchTools.astGrepStep(packages) +
                     GuestSearchTools.tgrepStep() +
-                    GuestSearchTools.uvStep(GuestToolUpdate.Flavor.DEBIAN),
+                    GuestSearchTools.uvStep(GuestToolUpdate.Flavor.DEBIAN) +
+                    GuestSearchTools.syntaxStep(GuestToolUpdate.Flavor.DEBIAN),
                 installLog,
             )
         awaitInstall(process, installLog, isActive) { InstallerErrors.Debian.toolsTimedOut() }

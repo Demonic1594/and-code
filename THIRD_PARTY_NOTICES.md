@@ -120,6 +120,20 @@ environment set up before it joined the install. The version and the digests are
 |---|---|---|
 | `uv` and `uvx` | Release 0.14.0 archives from `github.com/astral-sh/uv/releases`: the musl build on Alpine, the glibc build on Debian, each checked against the SHA-256 digest pinned in the app | MIT OR Apache-2.0 |
 
+## Syntax trees for the files server (downloaded at runtime, not bundled)
+
+Not part of the APK. The and-code-files MCP server reads a Kotlin file's definitions from its syntax tree with
+two Python packages, installed into the guest at setup and again by the start-up check for an environment set up
+before they joined the install. No distribution packages them and PyPI has no musl arm64 build of either, so this
+repository's own workflow (`.github/workflows/file-tools-deps.yml`) builds them from their sdists for each guest
+and attaches them to a pre-release. The release and each archive's SHA-256 digest are pinned in
+[`GuestSearchTools.kt`](app/src/main/java/com/yugahashimoto/andcode/runtime/local/GuestSearchTools.kt).
+
+| Component | Source | License |
+|---|---|---|
+| `tree-sitter` 0.27.0, the Python binding | `tree-sitter-0.27.0.tar.gz` on PyPI, built for CPython 3.11 to 3.15 into `/usr/local/lib/andcode/syntax` | MIT; the licence travels in each archive as `tree_sitter-0.27.0.dist-info/licenses/LICENSE` |
+| `tree-sitter-kotlin` 1.1.0, the Kotlin grammar | `tree_sitter_kotlin-1.1.0.tar.gz` on PyPI, built once against the stable ABI; its binding compiles against two headers of tree-sitter v0.22.6 | MIT; `tree_sitter_kotlin-1.1.0.dist-info/licenses/LICENSE` in the archive |
+
 ## Gradle / Android dependencies
 
 The `githubReleaseRuntimeClasspath` Gradle configuration (the github flavor: the fdroid one plus

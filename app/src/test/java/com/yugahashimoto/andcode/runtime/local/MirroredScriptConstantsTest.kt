@@ -47,6 +47,11 @@ class MirroredScriptConstantsTest {
     }
 
     @Test
+    fun `the files server finds the syntax trees where the app unpacks them`() {
+        assertEquals(GuestSearchTools.SYNTAX_TREES_HOME, constant("andcode-files-syntax.py", "BUNDLE"))
+    }
+
+    @Test
     fun `the bridge module names the chat the way the app reads it`() {
         assertEquals(BridgeChat.SESSION_ENV, constant(BRIDGE_MODULE, "SESSION_ENV"))
         assertEquals(BridgeChat.AGENT_ENV, constant(BRIDGE_MODULE, "AGENT_ENV"))

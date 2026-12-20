@@ -672,7 +672,8 @@ class LocalRuntimeInstaller(
                     "/usr/sbin/update-ca-certificates" +
                     GuestSearchTools.astGrepStep(packages) +
                     GuestSearchTools.tgrepStep() +
-                    GuestSearchTools.uvStep(GuestToolUpdate.Flavor.ALPINE),
+                    GuestSearchTools.uvStep(GuestToolUpdate.Flavor.ALPINE) +
+                    GuestSearchTools.syntaxStep(GuestToolUpdate.Flavor.ALPINE),
                 installLog,
             )
         val completed = process.waitFor(15, java.util.concurrent.TimeUnit.MINUTES)

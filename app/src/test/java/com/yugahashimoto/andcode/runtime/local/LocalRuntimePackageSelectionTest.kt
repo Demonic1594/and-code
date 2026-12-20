@@ -85,6 +85,93 @@ class LocalRuntimePackageSelectionTest {
         }
     }
 
+    @Test
+    fun `the syntax trees come from this repository's pre-release, checked against its digest for both guests`() {
+        assertEquals("0.27.0", GuestSearchTools.TREE_SITTER_VERSION)
+        assertEquals("1.1.0", GuestSearchTools.TREE_SITTER_KOTLIN_VERSION)
+        assertEquals(setOf(AARCH64, X86_64), GuestSearchTools.SYNTAX_TREES_SHA256_MUSL.keys)
+        assertEquals(setOf(AARCH64, X86_64), GuestSearchTools.SYNTAX_TREES_SHA256_GNU.keys)
+        mapOf(MUSL to GuestToolUpdate.Flavor.ALPINE, GNU to GuestToolUpdate.Flavor.DEBIAN).forEach { (libc, flavor) ->
+            val step = GuestSearchTools.syntaxStep(flavor)
+            assertEachMachinesDigest(step, GuestSearchTools.syntaxSha256(flavor))
+            val home = GuestSearchTools.SYNTAX_TREES_HOME
+            assertTrue(
+                step,
+                step.contains(
+                    "releases/download/${GuestSearchTools.SYNTAX_TREES_RELEASE}/syntax-trees-0.27.0-kotlin-1.1.0-$libc-\$a.tar.gz",
+                ),
+            )
+            assertTrue(step, step.contains("timeout 50 curl -fsSL -o \"\$d/syntax.tar.gz\" $DOWNLOAD_GUARDS \""))
+            // What stood there goes only behind the digest check, and the archive unpacks straight into the folder.
+            assertTrue(
+                step,
+                step.contains(
+                    "sha256sum -c - >/dev/null 2>&1 && rm -rf $home && install -d $home && tar -xzf \"\$d/syntax.tar.gz\" -C $home; ",
+                ),
+            )
+            assertTrue(step, step.startsWith(STEP_STARTS) && step.endsWith(STEP_ENDS))
+        }
+    }
+
+    @Test
+    fun `the syntax trees are pinned by the digests of the archives that were built`() {
+        (GuestSearchTools.SYNTAX_TREES_SHA256_MUSL.values + GuestSearchTools.SYNTAX_TREES_SHA256_GNU.values).forEach { sha ->
+            assertTrue(sha, Regex("[0-9a-f]{64}").matches(sha))
+        }
+        assertEquals(4, (GuestSearchTools.SYNTAX_TREES_SHA256_MUSL.values + GuestSearchTools.SYNTAX_TREES_SHA256_GNU.values).toSet().size)
+    }
+
+    @Test
+    fun `the syntax trees step never fails the install and installs nothing it could not verify`() {
+        GuestToolUpdate.Flavor.entries.forEach { flavor ->
+            failedDownloads.forEach { (arch, curl) ->
+                assertSitsItOut(runStep(GuestSearchTools.syntaxStep(flavor), arch, CURL to curl, RM to SUCCEEDS), arch, curl)
+            }
+        }
+    }
+
+    @Test
+    fun `the syntax trees step unpacks the archive into its folder once it has matched its digest`() {
+        GuestToolUpdate.Flavor.entries.forEach { flavor ->
+            // rm removes the folder of a previous archive only behind the digest check; the stub keeps it from the host.
+            val run =
+                runStep(
+                    GuestSearchTools.syntaxStep(flavor),
+                    AARCH64,
+                    CURL to SUCCEEDS,
+                    SHA256SUM to SUCCEEDS,
+                    RM to SUCCEEDS,
+                    INSTALL to SUCCEEDS,
+                    TAR to SUCCEEDS,
+                )
+            assertEquals(run.lines.toString(), 0, run.exit)
+            val home = GuestSearchTools.SYNTAX_TREES_HOME
+            val calls =
+                run.lines.map { call ->
+                    when {
+                        // The folder of its own choosing left out of the unpack and its clean-up, as with uv.
+                        call.startsWith(TAR) -> call.replace(Regex("\\S+/syntax\\.tar\\.gz"), "<unpacked>/syntax.tar.gz")
+                        call.startsWith(RM) && call.contains(home) -> call
+                        call.startsWith(RM) -> "rm -rf <unpacked>"
+                        call.startsWith(INSTALL) -> call
+                        else -> call.substringBefore(' ')
+                    }
+                }
+            assertEquals(
+                listOf(
+                    UNAME,
+                    CURL,
+                    SHA256SUM,
+                    "rm -rf $home",
+                    "install -d $home",
+                    "tar -xzf <unpacked>/syntax.tar.gz -C $home",
+                    "rm -rf <unpacked>",
+                ),
+                calls,
+            )
+        }
+    }
+
     /** The same three ways a download goes wrong, for each guest's build. */
     @Test
     fun `the uv step never fails the install and installs nothing it could not verify`() {
@@ -220,6 +307,7 @@ class LocalRuntimePackageSelectionTest {
         const val SHA256SUM = "sha256sum"
         const val TAR = "tar"
         const val INSTALL = "install"
+        const val RM = "rm"
         const val SUCCEEDS = "exit 0"
         const val FAILS = "exit 22"
         const val WRITES_JUNK = "printf junk > \"\$3\""
