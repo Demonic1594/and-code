@@ -2,8 +2,12 @@ package com.yugahashimoto.andcode.feature.chat
 
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeMessage
+import com.yugahashimoto.andcode.runtime.OpenCodeBackend
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 /**
  * What [ChatViewModel] keeps of the open chat's live stream: the parts streamed into each reply that
@@ -20,6 +24,14 @@ internal class ChatStreamCache(
     private val isSteered: (sessionId: String, messageId: String) -> Boolean = { _, _ -> false },
     /** The clock that times a turn the stream starts without a busy event. */
     private val now: () -> Long = System::currentTimeMillis,
+    /** What a transcript read becomes, message for message; see [TranscriptBubbles]. */
+    private val bubbles: TranscriptBubbles = TranscriptBubbles(),
+    /**
+     * Where a transcript is converted. Null, the default, converts where the read runs: on the app's
+     * main thread, which a long transcript would freeze, so the app passes a dispatcher beside it
+     * (see `ChatViewModel`). Tests keep the default: a virtual clock does not wait for another thread.
+     */
+    private val transcriptDispatcher: CoroutineDispatcher? = null,
 ) {
     private val streamedParts = mutableMapOf<String, LinkedHashMap<String, ChatPart>>()
 
@@ -72,6 +84,7 @@ internal class ChatStreamCache(
         awaitingTranscript = awaitTranscript
         transcriptGeneration++
         messageRoles.clear()
+        bubbles.forget()
     }
 
     /** Lets go of what is held, for a view model the user has moved away from. */
@@ -79,7 +92,35 @@ internal class ChatStreamCache(
         streamedParts.clear()
         begunMidway.clear()
         messageRoles.clear()
+        bubbles.forget()
     }
+
+    /**
+     * Reads [sessionId]'s transcript and converts it off the main thread ([TranscriptBubbles]); a
+     * failure, the read's or the conversion's, is the result's. What a read came to is [shown] as
+     * bubbles.
+     */
+    suspend fun readTranscript(
+        backend: OpenCodeBackend,
+        sessionId: String,
+    ): Result<TranscriptRead> = runCatching { converted(backend.listMessages(sessionId)) }
+
+    /** A transcript that was read some other way, converted as [readTranscript] does. */
+    suspend fun converted(server: List<OpenCodeMessage>): TranscriptRead {
+        val dispatcher = transcriptDispatcher
+        val converted =
+            if (dispatcher == null) {
+                bubbles.convert(server)
+            } else {
+                // A reader that was cancelled meanwhile does not keep a thread converting to the end.
+                withContext(dispatcher) { bubbles.convert(server) { !isActive } }
+            }
+        return TranscriptRead(server, converted)
+    }
+
+    /** The bubbles of [read] as the chat shows them, one for each message it has something to show for. */
+    fun shown(read: TranscriptRead): List<ChatMessage> =
+        read.server.indices.mapNotNull { index -> shownMessage(read.server[index], read.bubbles[index]) }
 
     fun recordRole(
         messageId: String,
@@ -167,11 +208,21 @@ internal class ChatStreamCache(
     }
 
     /** [message] as the chat shows it, learning its role; null for one a rewind dropped. */
-    fun toUiMessage(message: OpenCodeMessage): ChatMessage? {
+    fun toUiMessage(message: OpenCodeMessage): ChatMessage? = shownMessage(message, toChatMessage(message))
+
+    /**
+     * [bubble], the converted [message], as the chat shows it: nothing for a message a rewind
+     * dropped, and marked as steered for a prompt that joined its turn. What only this thread
+     * decides, so it stays here while the conversion itself is done beside the main thread.
+     */
+    private fun shownMessage(
+        message: OpenCodeMessage,
+        bubble: ChatMessage?,
+    ): ChatMessage? {
         if (isDiscarded(message.info.id)) return null
         messageRoles[message.info.id] = message.info.role
-        val shown = toChatMessage(message) ?: return null
-        return if (shown.isUser && isSteered(message.info.sessionId, message.info.id)) shown.copy(steered = true) else shown
+        if (bubble == null) return null
+        return if (bubble.isUser && isSteered(message.info.sessionId, message.info.id)) bubble.copy(steered = true) else bubble
     }
 
     /**

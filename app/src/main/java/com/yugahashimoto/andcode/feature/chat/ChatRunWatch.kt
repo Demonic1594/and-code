@@ -1,6 +1,5 @@
 package com.yugahashimoto.andcode.feature.chat
 
-import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.core.diagnostics.RunSignals
 import com.yugahashimoto.andcode.core.diagnostics.StallEvidence
 import com.yugahashimoto.andcode.core.diagnostics.StallReason
@@ -132,11 +131,11 @@ internal class ChatRunWatch(
         resyncJob?.cancel()
         resyncJob =
             scope.launch {
-                runCatching { currentBackend.listMessages(session) }
-                    .onSuccess { messages ->
+                streamCache.readTranscript(currentBackend, session)
+                    .onSuccess { read ->
                         // Superseded by a session switch, a newer read or the turn's own final reload.
                         if (uiState.value.sessionId != session || generation != streamCache.transcriptGeneration) return@onSuccess
-                        applyResync(session, messages)
+                        applyResync(session, read)
                     }
             }
         refreshPendingQuestions(session)
@@ -144,10 +143,10 @@ internal class ChatRunWatch(
 
     private fun applyResync(
         session: String,
-        messages: List<OpenCodeMessage>,
+        read: TranscriptRead,
     ) {
         val live = streamCache.streamedIds
-        val reloaded = messages.mapNotNull(streamCache::toUiMessage)
+        val reloaded = streamCache.shown(read)
         // Whether the transcript has caught up with the prompt on screen, rather than ending on the
         // previous turn while a prompt just sent is still on its way.
         val latestPrompt = uiState.value.messages.lastOrNull { it.isUser }?.text
@@ -178,9 +177,9 @@ internal class ChatRunWatch(
         // once the stream has been quiet a while: between two steps of a live turn the newest
         // message is briefly complete too.
         // A reply the runtime marks in flight is still being written, whatever it looks like.
-        val newest = messages.lastOrNull()?.info
+        val newest = read.server.lastOrNull()?.info
         val answered = hasLatestPrompt && newest?.role == "assistant" && !newest.inFlight
-        if (answered && inspectRun(messages).turnCompleted && now() - lastStreamEventAt >= CATCH_UP_QUIET_MS) {
+        if (answered && inspectRun(read.server).turnCompleted && now() - lastStreamEventAt >= CATCH_UP_QUIET_MS) {
             turnEnd.settleIdle(session)
         }
     }

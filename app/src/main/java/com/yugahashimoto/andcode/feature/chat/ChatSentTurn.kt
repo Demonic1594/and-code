@@ -162,13 +162,14 @@ internal class ChatSentTurn(
         // while it is in flight, and merging against an empty live view would
         // drop what only this client has.
         val retainIds = streamCache.streamedIds
-        runCatching { currentBackend.listMessages(targetSessionId) }
-            .onSuccess { serverMessages ->
+        streamCache.readTranscript(currentBackend, targetSessionId)
+            .onSuccess { read ->
+                val serverMessages = read.server
                 // Still the chat on screen: see followTurn.
                 if (uiState.value.sessionId != targetSessionId) return@onSuccess
                 val uiMessages =
                     mergeReloadedMessages(
-                        serverMessages.mapNotNull(streamCache::toUiMessage),
+                        streamCache.shown(read),
                         uiState.value.messages,
                         previewsByFilename,
                         retainIds,
@@ -204,8 +205,9 @@ internal class ChatSentTurn(
         sessionCompleted: Boolean,
         stillCurrent: () -> Boolean,
     ) {
-        runCatching { currentBackend.listMessages(targetSessionId) }
-            .onSuccess { serverMessages ->
+        streamCache.readTranscript(currentBackend, targetSessionId)
+            .onSuccess { read ->
+                val serverMessages = read.server
                 if (!stillCurrent()) return@onSuccess
                 // Settling requires a COMPLETED reply, not merely the presence of
                 // one: a still-streaming assistant message made `hasResponse`
@@ -229,7 +231,7 @@ internal class ChatSentTurn(
                         // moment the send completed.
                         messages =
                             mergeReloadedMessages(
-                                serverMessages.mapNotNull(streamCache::toUiMessage),
+                                streamCache.shown(read),
                                 it.messages,
                                 previewsByFilename,
                                 retainedIds,

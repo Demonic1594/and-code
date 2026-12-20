@@ -1,6 +1,5 @@
 package com.yugahashimoto.andcode.feature.chat
 
-import com.yugahashimoto.andcode.core.api.OpenCodeMessage
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import kotlinx.coroutines.CancellationException
@@ -13,13 +12,14 @@ import kotlinx.coroutines.launch
  * Edit and resend, and delete from here, for [ChatViewModel]: a message of the user's and everything
  * after it are deleted (for an edit, the last one, whose text goes back into the composer), and the
  * transcript is re-read when the runtime kept any of them. Launches on the view model's scope and
- * writes into its state; [toUiMessage] is the view model's own mapping of a transcript message, and failures go to [reportError].
+ * writes into its state; the transcript is read through [streamCache], which converts it beside the
+ * main thread, and failures go to [reportError].
  */
 internal class ChatMessageEdit(
     private val backend: OpenCodeBackend?,
     private val scope: CoroutineScope,
     private val uiState: MutableStateFlow<ChatUiState>,
-    private val toUiMessage: (OpenCodeMessage) -> ChatMessage?,
+    private val streamCache: ChatStreamCache,
     private val reportError: (Throwable) -> Unit,
 ) {
     fun editLastUserMessage() {
@@ -126,11 +126,11 @@ internal class ChatMessageEdit(
         currentBackend: OpenCodeBackend,
         sessionId: String,
     ) {
-        val messages = currentBackend.listMessages(sessionId)
+        val read = streamCache.readTranscript(currentBackend, sessionId).getOrThrow()
         uiState.update {
             // The user may have opened another chat while the read was out.
             if (it.sessionId != sessionId) return@update it
-            it.copy(messages = mergeReloadedMessages(messages.mapNotNull(toUiMessage), it.messages))
+            it.copy(messages = mergeReloadedMessages(streamCache.shown(read), it.messages))
         }
     }
 }

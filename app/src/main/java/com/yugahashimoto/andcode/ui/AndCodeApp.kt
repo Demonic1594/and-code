@@ -351,6 +351,9 @@ fun AndCodeApp(
                 ViewModelFactory {
                     ChatViewModel(
                         backend = selectedRuntime,
+                        // A chat's transcript is converted beside the main thread, which a long one froze.
+                        // Same wiring as the module in di/ViewModelModule.kt; keep the two in step.
+                        transcriptDispatcher = Dispatchers.Default,
                         // Snapshots stand in for checkpoints on an on-device runtime that has none
                         // of its own; legacy OpenCode rewinds through its server instead.
                         turnSnapshots =
