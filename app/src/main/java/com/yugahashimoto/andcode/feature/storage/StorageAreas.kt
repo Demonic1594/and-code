@@ -28,7 +28,8 @@ enum class StorageArea {
  * [cleanable] places can be emptied from the storage screen. They hold only what the app or the
  * agents fetch again, or write for diagnosis, so emptying one loses nothing a user made. Inside the
  * Linux environment only caches known to copy rather than link are cleanable: a tool that hard-links
- * from its cache (uv does) leaves a project's files pointing into it.
+ * from its cache (uv does) leaves a project's files pointing into it. Such a cache is still listed,
+ * so that its size shows where it belongs, but nothing on the screen empties it.
  */
 data class StoragePlace(
     val area: StorageArea,
@@ -85,6 +86,10 @@ class StorageAreas(
             StoragePlace(StorageArea.CACHES, "$ROOTFS/root/.npm/_cacache", cleanable = true),
             StoragePlace(StorageArea.CACHES, "$ROOTFS/root/.npm/_logs", cleanable = true),
             StoragePlace(StorageArea.CACHES, "$ROOTFS/root/.cache/pip", cleanable = true),
+            // Measured, never emptied. What uv installs is linked into its cache, and on this device
+            // a link is a pointer (PRoot's link2symlink): removing the cache, or the linked files in
+            // it, left an installed tool unable to start, `uv cache clean` included.
+            StoragePlace(StorageArea.CACHES, "$ROOTFS/root/.cache/uv"),
             StoragePlace(StorageArea.CACHES, "catalog-cache", cleanable = true),
             StoragePlace(StorageArea.CACHES, CACHE_DIR, cleanable = true),
             StoragePlace(StorageArea.LOGS, "runtime/logs", cleanable = true),
