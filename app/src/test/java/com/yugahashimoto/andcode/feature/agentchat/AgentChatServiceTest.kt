@@ -76,6 +76,8 @@ class AgentChatServiceTest {
             assertEquals("plan", prompt.agent)
             assertEquals("claude-sonnet", prompt.modelId)
             assertTrue(f.activity.isRunning("c1"))
+            // Recorded against the chat's own agent, not the one selected (OpenCode here).
+            assertEquals(listOf("c1" to f.claude.id), f.activity.runningOn)
 
             f.claude.events.emit(OpenCodeEvent.SessionIdle("c1"))
             runCurrent()
@@ -135,13 +137,13 @@ class AgentChatServiceTest {
         }
 
     @Test
-    fun `a chat that is running a turn is not messaged, and the agent is told to wait`() =
+    fun `a chat that is running a turn is not messaged when the agent asks to be refused, and it is told to wait`() =
         runTest {
             val f = fixture()
             f.access.allow(AgentChatGrant.SEND)
             f.activity.running += "c1"
 
-            val reason = refusalOf { f.service.handle(f.send()) }
+            val reason = refusalOf { f.service.handle(f.send(whenBusy = "refuse")) }
 
             assertTrue(reason, reason.startsWith("busy"))
             assertTrue(reason, reason.contains("session_wait"))
@@ -156,7 +158,7 @@ class AgentChatServiceTest {
             f.access.allow(AgentChatGrant.SEND)
             f.claude.busy = setOf("c1")
 
-            assertTrue(refusalOf { f.service.handle(f.send()) }.startsWith("busy"))
+            assertTrue(refusalOf { f.service.handle(f.send(whenBusy = "refuse")) }.startsWith("busy"))
         }
 
     @Test

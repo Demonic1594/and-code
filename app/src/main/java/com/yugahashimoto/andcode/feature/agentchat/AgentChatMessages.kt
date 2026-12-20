@@ -45,6 +45,9 @@ interface AgentChatCardText {
     /** Said under a message's destination when nothing will ask before running what it is sent. */
     fun noAsking(agentName: String): String
 
+    /** Said on the card of a message for a chat that is working, so the user knows it will not go in at once. */
+    fun willWait(agentName: String): String
+
     val fromUnknown: String
 
     val firstMessage: String
@@ -107,6 +110,9 @@ private object EnglishAgentChatCardText : AgentChatCardText {
     override fun title(title: String): String = "Title: $title"
 
     override fun noAsking(agentName: String): String = "$agentName may run what it is sent without asking for approval."
+
+    override fun willWait(agentName: String): String =
+        "$agentName is working on a turn, so the message will wait and go in when the chat is free."
 
     override val fromUnknown: String = "From: $SENDER_UNKNOWN"
 
@@ -172,6 +178,8 @@ class AndroidAgentChatCardText(
 
     override fun noAsking(agentName: String): String = text.getString(R.string.agent_chat_approval_no_asking, agentName)
 
+    override fun willWait(agentName: String): String = text.getString(R.string.agent_chat_approval_will_wait, agentName)
+
     override val fromUnknown: String get() = text.getString(R.string.agent_chat_approval_from_unknown)
 
     override val firstMessage: String get() = text.getString(R.string.agent_chat_approval_first_message)
@@ -195,5 +203,5 @@ class AndroidAgentChatAgentText(
                 ?: text.getString(R.string.agent_chat_sender_unknown),
         )
 
-    override fun agentName(agent: LocalAgent?): String = agent?.let { text.getString(it.displayNameRes) } ?: ""
+    override fun agentName(agent: LocalAgent?): String = agent?.let { text.getString(it.displayNameRes) }.orEmpty()
 }

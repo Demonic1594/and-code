@@ -17,6 +17,11 @@ private data class Delivery(
     val ticket: String,
 )
 
+/** The chat is running a turn and nothing was sent; see [AgentChats.ensureIdle]. */
+internal class AgentChatBusy(
+    message: String,
+) : AgentChatRefused(message)
+
 /**
  * The chats an agent may reach, and what it takes to reach one: which runtimes are on this
  * device, what the user allows for each chat, whether it can take a message now, and how to get
@@ -74,13 +79,13 @@ internal class AgentChats(
         }
     }
 
-    /** A chat mid-turn cannot take a message: nothing is queued, so the caller is told to wait. */
+    /** A chat mid-turn cannot take a message: the caller is told to wait, or to hold it; see [AgentChatHolds]. */
     suspend fun ensureIdle(
         target: RuntimeTarget,
         ref: RuntimeSessionRef,
     ) {
         if (!isBusy(target, ref)) return
-        throw AgentChatRefused(
+        throw AgentChatBusy(
             "busy: \"${chatTitle(ref)}\" is running a turn, so nothing was sent. Wait for it with session_wait" +
                 " (runtimeId \"${ref.runtimeId}\", sessionId \"${ref.session.id}\"), then send again.",
         )
@@ -171,9 +176,14 @@ internal class AgentChats(
         }
     }
 
-    /** Records a message delivered into [sessionId], and gives the ticket its sender fetches the reply with. */
-    fun noteDelivered(sessionId: String): String {
-        val ticket = UUID.randomUUID().toString()
+    /**
+     * Records a message delivered into [sessionId], and gives the ticket its sender fetches the
+     * reply with. A message that was held keeps the [ticket] its sender already has.
+     */
+    fun noteDelivered(
+        sessionId: String,
+        ticket: String = UUID.randomUUID().toString(),
+    ): String {
         synchronized(lock) { deliveries[sessionId] = live(sessionId).toMutableList().also { it += Delivery(now(), ticket) } }
         return ticket
     }

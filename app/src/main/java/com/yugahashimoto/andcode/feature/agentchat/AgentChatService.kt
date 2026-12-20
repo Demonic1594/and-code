@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 /**
  * Lets an agent reach the user's other chats, on any agent on this device: the app side of the
@@ -28,6 +29,11 @@ import org.json.JSONObject
  * an agent asking a chat again from one answering back. Nothing is allowed on a claim. The one
  * thing that lets a caller fetch a reply without an allow to read the chat is the ticket the app
  * itself handed out for the message the user approved.
+ *
+ * A chat that is running a turn is not sent into ([AgentChats.isBusy] is read as busy). What
+ * happens to the message then is the sender's `whenBusy`: held by the app until the chat is free,
+ * which is the default; steered into the running turn where the agent can take one; or refused.
+ * An agent never interrupts a turn.
  */
 class AgentChatService internal constructor(
     registry: RuntimeRegistry,
@@ -42,6 +48,7 @@ class AgentChatService internal constructor(
 ) : AppApprovals {
     private val chats = AgentChats(registry, catalog, access, activity, agentText, timing.now)
     private val runs = AgentChatRuns(chats, registry, activity, notifier, scope)
+    private val holds = AgentChatHolds(chats, runs, scope, timing)
     private val approvals = AgentChatApprovals(scope, activity, access, timing)
 
     /** Answers one request of the guest's `and-code-sessions` server; see the `session_*` tools there. */
@@ -138,30 +145,30 @@ class AgentChatService internal constructor(
         val text = message(args)
         if (sender.ref?.session?.id == ref.session.id) throw AgentChatRefused("a chat cannot message itself")
         chats.refuseBlocked(ref)
-        // Before anything is asked of the user: a chat mid-turn cannot take the message anyway.
-        chats.ensureIdle(target, ref)
+        val plan = planForBusy(target, ref, whenBusyOf(args))
+        // Before the user is asked: one more than a chat takes would only be refused once approved.
+        if (plan.hold && holds.isFull(ref.session.id)) {
+            throw AgentChatRefused(holds.fullReason(chats.chatTitle(ref), AgentChatLimits.HELD_PER_CHAT))
+        }
         val hop = chats.nextHop(target, ref, sender)
         chats.admit(ref)
-        val waitForReply = args.optBoolean("waitForReply", false)
-        val replyTimeoutMillis = replyTimeoutMillis(args)
+        val note = agentText.deliveryNote(agentNameOf(sender), titleOf(sender))
+        val outgoing =
+            Outgoing(
+                target,
+                ref,
+                sender,
+                text,
+                note,
+                agentMessage(hop, access.maxHops, note, text, senderId(sender), sender.caller),
+                args.optBoolean("waitForReply", false),
+                replyTimeoutMillis(args),
+            )
         val anchor = chats.anchorFor(sender, ref, target.id)
         val title = chats.chatTitle(ref)
         val agent = agentText.agentName(ref.agent)
         val from = fromLabel(sender)
-        val delivered =
-            agentMessage(
-                hop,
-                access.maxHops,
-                agentText.deliveryNote(agentNameOf(sender), titleOf(sender)),
-                text,
-                senderId(sender),
-                sender.caller,
-            )
-        // On the line, the caller's own time is the limit; once it has given up waiting the reply
-        // gets the whole allowance.
-        val deliver: suspend (AgentChatDeadline?) -> JSONObject = {
-            runs.deliver(target, ref, delivered, true, waitForReply, replyTimeoutMillis, it)
-        }
+        val deliver: suspend (AgentChatDeadline?) -> JSONObject = { callDeadline -> deliverWhenAllowed(plan, outgoing, callDeadline) }
         if (access.grants(ref.runtimeId, ref.session.id).allows(AgentChatGrant.SEND)) return deliver(deadline)
         return approvals.approved(
             action = AgentChatAction.SEND,
@@ -179,6 +186,8 @@ class AgentChatService internal constructor(
                             card.to(card.chatLabel(agent, title)),
                             ref.session.directory?.let(card::folder),
                             noAskingWarning(target),
+                            // The chat is working: the card says so, and that the message will wait for it.
+                            if (plan.hold) card.willWait(agent) else null,
                             card.firstMessage,
                             text,
                         ),
@@ -189,6 +198,141 @@ class AgentChatService internal constructor(
             deadline = deadline,
             run = { deliver(null) },
         )
+    }
+
+    /** What a message does about a chat that is running a turn: [hold] keeps it for the chat, or it is steered into the turn. */
+    private data class BusyPlan(
+        val refuse: Boolean,
+        val askedToSteer: Boolean,
+        val canSteer: Boolean,
+        val hold: Boolean,
+    )
+
+    /**
+     * From what the sender asked and the agent can do. An agent that would rather try again itself
+     * is told at once that the chat is busy, before anything is asked of the user, as it always was.
+     */
+    private suspend fun planForBusy(
+        target: RuntimeTarget,
+        ref: RuntimeSessionRef,
+        asked: AgentChatWhenBusy,
+    ): BusyPlan {
+        val busy = chats.isBusy(target, ref)
+        if (busy && asked == AgentChatWhenBusy.REFUSE) chats.ensureIdle(target, ref)
+        // A steer goes into the running turn where the agent can take one; where it cannot, the message is held.
+        val askedToSteer = asked == AgentChatWhenBusy.STEER
+        val canSteer = target.capabilities.supportsSteering
+        return BusyPlan(
+            refuse = asked == AgentChatWhenBusy.REFUSE,
+            askedToSteer = askedToSteer,
+            canSteer = canSteer,
+            hold = busy && !(askedToSteer && canSteer),
+        )
+    }
+
+    /** A message the user allowed on its way into a chat, and what it was wrapped in. */
+    private inner class Outgoing(
+        val target: RuntimeTarget,
+        val ref: RuntimeSessionRef,
+        val sender: AgentChatSender,
+        val text: String,
+        val note: String,
+        val delivered: String,
+        val waitForReply: Boolean,
+        val replyTimeoutMillis: Long,
+    ) {
+        /**
+         * Into the chat now, with the chat's last settings. On the line, the caller's own time is the
+         * limit ([callDeadline]); once it has given up waiting, the reply gets the whole allowance.
+         */
+        suspend fun now(callDeadline: AgentChatDeadline?): JSONObject =
+            runs.deliver(target, ref, delivered, true, waitForReply, replyTimeoutMillis, callDeadline)
+
+        /**
+         * Into the chat, read as free a moment ago. Null where a turn began in that moment, the user's
+         * own as like as not: nothing went in, and the message is kept for the chat as it would have been.
+         */
+        suspend fun nowUnlessBusy(callDeadline: AgentChatDeadline?): JSONObject? {
+            val sent = runCatching { now(callDeadline) }
+            val failure = sent.exceptionOrNull()
+            if (failure != null && failure !is AgentChatBusy) throw failure
+            return sent.getOrNull()
+        }
+
+        /**
+         * Keeps the message for the busy chat until it is free ([AgentChatHolds]), and answers at
+         * once with the ticket its sender fetches the reply with. The limits are looked at again
+         * when the message goes in, since the chat may have got others meanwhile, and the hop it
+         * carries is the one it has then.
+         */
+        fun hold(askedToSteer: Boolean): JSONObject {
+            val ticket = UUID.randomUUID().toString()
+            holds.hold(
+                HeldMessage(
+                    ticket,
+                    target,
+                    ref,
+                    timing.now(),
+                ) {
+                    if (!access.enabled) throw AgentChatRefused(OFF_HINT)
+                    chats.refuseBlocked(ref)
+                    val hop = chats.nextHop(target, ref, sender)
+                    chats.admit(ref)
+                    runs.deliver(
+                        target,
+                        ref,
+                        agentMessage(hop, access.maxHops, note, text, senderId(sender), sender.caller),
+                        carrySettings = true,
+                        waitForReply = false,
+                        replyTimeoutMillis = 0,
+                        callDeadline = null,
+                        heldTicket = ticket,
+                    )
+                },
+            )
+            val steerNote =
+                if (askedToSteer) {
+                    "${target.displayName} could not take the message into its running turn, so this one is held" +
+                        " and goes in when the chat is free."
+                } else {
+                    null
+                }
+            return heldResult(runs, ref, ticket, steerNote)
+        }
+    }
+
+    /**
+     * Puts the message where it goes, read again at that moment: the chat may have started or ended
+     * a turn while the user was asked. Into the chat when it is free, or kept for it where a turn
+     * begins in the moment before the message goes in; into its running turn where the agent can
+     * take it; else kept for the chat ([AgentChatHolds]).
+     */
+    private suspend fun deliverWhenAllowed(
+        plan: BusyPlan,
+        outgoing: Outgoing,
+        callDeadline: AgentChatDeadline?,
+    ): JSONObject {
+        // "refuse" keeps nothing: a turn that began while the user thought about it is refused by the send
+        // itself, which reads the chat once more.
+        if (plan.refuse) return outgoing.now(callDeadline)
+        val busy = chats.isBusy(outgoing.target, outgoing.ref)
+        // Into the chat while it is free; kept where a turn begins in the moment before the message goes in.
+        val sent = if (busy) null else outgoing.nowUnlessBusy(callDeadline)
+        if (sent != null) return sent
+        // A running turn that cannot take the message just then, as it ends, leaves it held.
+        return if (plan.askedToSteer && plan.canSteer) {
+            steerIntoRunningTurn(outgoing.target, outgoing.ref, outgoing.delivered, chats, runs) ?: outgoing.hold(askedToSteer = true)
+        } else {
+            outgoing.hold(plan.askedToSteer)
+        }
+    }
+
+    /** What the agent asked be done with a message for a busy chat; held, where it said nothing. */
+    private fun whenBusyOf(args: JSONObject): AgentChatWhenBusy {
+        val asked = args.textOf("whenBusy").trim()
+        if (asked.isEmpty()) return AgentChatWhenBusy.HOLD
+        return AgentChatWhenBusy.entries.firstOrNull { it.name.equals(asked, ignoreCase = true) }
+            ?: throw AgentChatRefused("whenBusy must be hold, steer or refuse")
     }
 
     private suspend fun wait(
@@ -204,12 +348,23 @@ class AgentChatService internal constructor(
         chats.refuseBlocked(ref)
         val grants = access.grants(ref.runtimeId, ref.session.id)
         // The answer to a message the user let through goes back to whoever holds the ticket the
-        // app gave for it; anything else is a read.
+        // app gave for it; anything else is a read. A message still waiting for its chat has one too.
         val ticket = args.textOf("ticket").trim()
-        if (!grants.allows(AgentChatGrant.READ) && !grants.allows(AgentChatGrant.SEND) && !chats.holdsTicket(ref.session.id, ticket)) {
-            throw AgentChatRefused(WAIT_REFUSED_HINT)
+        val held = holds.find(ref.session.id, ticket)
+        val mayRead = grants.allows(AgentChatGrant.READ) || grants.allows(AgentChatGrant.SEND)
+        // A ticket nobody knows is not the same as no right to read: held messages live in memory, and
+        // an answer is fetched once. Said plainly, so the agent does not pass the same ticket again.
+        if (!mayRead && !chats.holdsTicket(ref.session.id, ticket) && held == null) {
+            throw AgentChatRefused(if (ticket.isEmpty()) WAIT_REFUSED_HINT else UNKNOWN_TICKET_HINT)
         }
         chats.connect(target)
+        if (held != null && !held.awaitRelease(minOf(timeoutMillis, deadline.remainingMillis()))) {
+            return stillHeldResult(runs, ref, ticket)
+        }
+        held?.dropped?.let { why ->
+            holds.told(held)
+            return droppedResult(runs, ref, ticket, why)
+        }
         val result = runs.awaitChat(target, ref, minOf(timeoutMillis, deadline.remainingMillis()))
         // While the turn runs the ticket keeps waiting with its holder; once it fetched the reply it is spent.
         if (result.getString("status") != "running") chats.useTicket(ref.session.id, ticket)
@@ -378,6 +533,9 @@ class AgentChatService internal constructor(
 
     private companion object {
         const val OFF_HINT = "Agent-to-agent messaging is off. The user can turn it on in AndCode under Settings > Agents & runtime."
+        const val UNKNOWN_TICKET_HINT =
+            "No message of yours is known here by that replyTicket: AndCode restarted, or its answer was already fetched," +
+                " or it has expired. Send the message again."
         const val WAIT_REFUSED_HINT =
             "the chat's reply is not open to agents until the user allows reading it. Your own message's" +
                 " answer is yours: pass the replyTicket that session_send or session_create returned, or use" +

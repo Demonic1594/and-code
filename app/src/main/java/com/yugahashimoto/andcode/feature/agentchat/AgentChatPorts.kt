@@ -28,8 +28,14 @@ interface AgentChatActivity {
 
     fun isRunning(sessionId: String): Boolean
 
-    /** Records a turn the service started, as the chat screen does for one the user started. */
-    fun markRunning(sessionId: String)
+    /**
+     * Records a turn the service started, as the chat screen does for one the user started, on
+     * [runtimeId]: the chat's own, so the app follows the right agent's stream for its end.
+     */
+    fun markRunning(
+        sessionId: String,
+        runtimeId: String?,
+    )
 
     /** Ends that turn: unread when it finished on its own, read when it never began. */
     fun markFinished(
@@ -55,8 +61,11 @@ class RepositoryAgentChatActivity(
 
     override fun isRunning(sessionId: String): Boolean = sessionId in repository.state.value.activeSessionIds
 
-    override fun markRunning(sessionId: String) {
-        repository.markSessionRunning(sessionId)
+    override fun markRunning(
+        sessionId: String,
+        runtimeId: String?,
+    ) {
+        repository.markSessionRunning(sessionId, runtimeId)
     }
 
     override fun markFinished(

@@ -2422,6 +2422,7 @@
     <string name="agent_chat_approval_title">عنوان: %1$s</string>
     <string name="agent_chat_approval_first_message">نخستین پیام:</string>
     <string name="agent_chat_approval_no_asking">%1$s ممکن است آنچه به آن فرستاده می‌شود را بدون پرسیدن تأیید اجرا کند.</string>
+    <string name="agent_chat_approval_will_wait">%1$s در حال اجرای یک نوبت است، پس پیام صبر می‌کند و وقتی گفتگو آزاد شد فرستاده می‌شود.</string>
 
     <!-- Agent messaging: how far agents answering each other may go; added in the fork and not yet reviewed by a speaker of this language. -->
     <string name="agent_chat_max_hops_row">پیام‌های بین عامل‌ها</string>
