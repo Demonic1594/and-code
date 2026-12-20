@@ -1,0 +1,182 @@
+name: Syntax tree packages
+
+# The Python packages the files server reads Kotlin with: tree-sitter and its Kotlin grammar, built
+# from their sdists for the four Linux guests AndCode sets up (Alpine and Debian, arm64 and x86_64),
+# one archive per guest, attached to a pre-release that the tag names. The app pins the release and
+# each archive's digest (GuestSearchTools.kt), so a release is never rebuilt under the same name: a
+# new build is a new tag.
+#
+# Why the fork builds them: PyPI has no musl arm64 build of either package, and that is the phone; a
+# wheel built for one CPython loads in no other, so each archive carries the tree-sitter binding for
+# CPython 3.11 to 3.15 beside the grammar, which is built once against the stable ABI. Both are C,
+# built in the official python images, which carry Python's headers (and a compiler on Debian): so
+# no Rust and no Node anywhere.
+#
+#   tag a commit on main  file-tools-deps-vN   builds and attaches, to a pre-release of that name
+#   run by hand            the tag as input    the same, for a release that is still without its archives
+#
+# A pre-release, so it never passes for a release of the app: notify.yml leaves these alone.
+
+on:
+  push:
+    tags: ["file-tools-deps-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release to attach the archives to, e.g. file-tools-deps-v1; made when missing"
+        required: true
+      replace:
+        description: "Replace archives that are already there. Only for a release no app pins yet."
+        type: boolean
+        default: false
+
+# One run per release at a time: two runs attaching to the same release would race.
+concurrency:
+  group: syntax-trees-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TREE_SITTER: "0.27.0"
+  TREE_SITTER_KOTLIN: "1.1.0"
+  # What each is built with, pinned by digest: the sdists (PyPI's own digests for them), the build
+  # backend's wheel, and the two tree-sitter core headers the grammar's binding is written against
+  # (scripts/build_syntax_trees.sh).
+  TREE_SITTER_SHA256: "5ac47f29033af9c01b034f79f0234cde40d73a36976bce05256b3dbf05a2db4b"
+  TREE_SITTER_KOTLIN_SHA256: "322a35bdae75e25ae64dae6027be609c5422fab282084117816c4ebcda6168da"
+  SETUPTOOLS: "84.2.1"
+  SETUPTOOLS_SHA256: "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2"
+  TREE_SITTER_HEADERS_URL: "https://raw.githubusercontent.com/tree-sitter/tree-sitter/v0.22.6"
+  TREE_SITTER_HEADERS_SHA256: |
+    a3eb18ef034b3f4255b965a26caa276f9cfe13a79573b402f1a12dc5018052aa  parser.h
+    ee9f5c2e18b27aecdeb9144f187334a98856ddb97fb594d956812f24978d8b11  api.h
+
+jobs:
+  build:
+    name: ${{ matrix.libc }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    # Reading the repository is all the build needs: the sdist's build and the pinned setuptools run
+    # unreviewed code, in a container as root on the checked-out tree.
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Alpine 3.22 is the oldest guest still met, and 3.15 is on 3.24 only; what their musl builds
+        # runs on every later one. Debian bookworm is the Debian guest.
+        include:
+          - libc: musl
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+            images: "3.11-alpine3.22 3.12-alpine3.22 3.13-alpine3.22 3.14-alpine3.22 3.15-alpine3.24"
+          - libc: musl
+            arch: x86_64
+            runner: ubuntu-24.04
+            images: "3.11-alpine3.22 3.12-alpine3.22 3.13-alpine3.22 3.14-alpine3.22 3.15-alpine3.24"
+          - libc: gnu
+            arch: aarch64
+            runner: ubuntu-24.04-arm
+            images: "3.11-bookworm 3.12-bookworm 3.13-bookworm 3.14-bookworm 3.15-bookworm"
+          - libc: gnu
+            arch: x86_64
+            runner: ubuntu-24.04
+            images: "3.11-bookworm 3.12-bookworm 3.13-bookworm 3.14-bookworm 3.15-bookworm"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build the tree-sitter binding in each CPython's image
+        run: |
+          for image in ${{ matrix.images }}; do
+            docker run --rm -v "$PWD:/work" -w /work -e TREE_SITTER -e TREE_SITTER_KOTLIN -e TREE_SITTER_SHA256 -e TREE_SITTER_KOTLIN_SHA256 \
+              -e TREE_SITTER_HEADERS_URL -e TREE_SITTER_HEADERS_SHA256 -e SETUPTOOLS -e SETUPTOOLS_SHA256 \
+              "python:$image" sh scripts/build_syntax_trees.sh tree-sitter
+          done
+
+      - name: Build the Kotlin grammar once
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work -e TREE_SITTER -e TREE_SITTER_KOTLIN -e TREE_SITTER_SHA256 -e TREE_SITTER_KOTLIN_SHA256 \
+              -e TREE_SITTER_HEADERS_URL -e TREE_SITTER_HEADERS_SHA256 -e SETUPTOOLS -e SETUPTOOLS_SHA256 \
+            "python:${IMAGE%% *}" sh scripts/build_syntax_trees.sh grammar
+        env:
+          IMAGE: ${{ matrix.images }}
+
+      - name: Pack the archive
+        run: |
+          set -euo pipefail
+          # root inside the images owns what it built; the runner copies what it can read and adds the marker.
+          bundle=syntax-trees/bundle
+          count=$(ls -d "$bundle"/cp*/ | wc -l)
+          [ "$count" -eq 5 ] || { echo "five CPythons were to be built, found $count" >&2; exit 1; }
+          stage="$RUNNER_TEMP/stage"
+          out="$RUNNER_TEMP/out"
+          rm -rf "$stage" "$out" && mkdir -p "$stage" "$out"
+          cp -R "$bundle/." "$stage/"
+          name="syntax-trees-$TREE_SITTER-kotlin-$TREE_SITTER_KOTLIN-${{ matrix.libc }}-${{ matrix.arch }}"
+          marker="tree-sitter-$TREE_SITTER+kotlin-$TREE_SITTER_KOTLIN"
+          # The marker last in the archive: one that did not unpack whole is never taken for the whole.
+          echo "tree-sitter $TREE_SITTER, tree-sitter-kotlin $TREE_SITTER_KOTLIN, ${{ matrix.libc }} ${{ matrix.arch }}" > "$stage/$marker"
+          # Nothing of the machine or the moment in it, so the same inputs give the same archive.
+          (cd "$stage" && tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf - \
+            tree_sitter_kotlin tree_sitter_kotlin-*.dist-info cp*/ "$marker" | gzip -9n) > "$out/$name.tar.gz"
+          (cd "$out" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256" && ls -l && cat "$name.tar.gz.sha256")
+
+      - name: Keep the archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: syntax-trees-${{ matrix.libc }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Collect the archives
+        uses: actions/download-artifact@v4
+        with:
+          path: archives
+          merge-multiple: true
+
+      - name: Attach them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          REPLACE: ${{ github.event_name == 'workflow_dispatch' && inputs.replace == true }}
+        run: |
+          set -euo pipefail
+          # Only a release of these packages: an app release's tag must never be given them.
+          printf '%s\n' "$TAG" | grep -q '^file-tools-deps-v[0-9]\+$' \
+            || { echo "not a release of the syntax tree packages: $TAG" >&2; exit 1; }
+          cd archives
+          cat ./*.sha256 > SHA256SUMS
+          {
+            echo "The Python packages the files server reads Kotlin with, built from their sdists by this repository's CI"
+            echo "for the four Linux guests AndCode sets up. Not a release of the app."
+            echo
+            echo "- tree-sitter $TREE_SITTER (the binding, for CPython 3.11 to 3.15) and tree-sitter-kotlin $TREE_SITTER_KOTLIN, both MIT; each archive carries their licences."
+            echo "- One archive per guest, \`<libc>-<arch>\` as \`uname -m\` and the guest's C library name it: \`musl-aarch64\` is the phone's Alpine."
+            echo "- An archive unpacks into \`/usr/local/lib/andcode/syntax\`. The app checks it against the digest pinned in \`GuestSearchTools.kt\`, so this release is never rebuilt under its name: a new build is a new \`file-tools-deps-vN\`."
+            echo "- Built by \`.github/workflows/file-tools-deps.yml\` at $GITHUB_SHA."
+          } > ../notes.md
+          cd ..
+          if ! gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            # The tag is made on the commit that built, not on wherever the default branch is by now.
+            gh release create "$TAG" --repo "$GH_REPO" --target "$GITHUB_SHA" --prerelease --title "Syntax tree packages $TAG" --notes-file notes.md
+          fi
+          [ "$(gh release view "$TAG" --repo "$GH_REPO" --json isPrerelease --jq .isPrerelease)" = true ] \
+            || { echo "not a pre-release, so not one of these packages' releases: $TAG" >&2; exit 1; }
+          # Replacing what a release holds is a choice made by hand, for a release no app pins yet.
+          [ "$REPLACE" = true ] || [ "$(gh release view "$TAG" --repo "$GH_REPO" --json assets --jq '.assets | length')" -eq 0 ] \
+            || { echo "$TAG already holds its archives, and the app pins them: a new build is a new tag, or run by hand with replace for a release no app pins yet" >&2; exit 1; }
+          [ "$REPLACE" = true ] && clobber=--clobber || clobber=
+          gh release upload "$TAG" --repo "$GH_REPO" archives/*.tar.gz archives/SHA256SUMS $clobber
+          gh release view "$TAG" --repo "$GH_REPO" --json isPrerelease,assets --jq '"pre-release: \(.isPrerelease)", (.assets[] | "  \(.name)  \(.size) bytes")'
+          [ "$(gh release view "$TAG" --repo "$GH_REPO" --json assets --jq '.assets | length')" -eq 5 ] \
+            || { echo "the release should hold four archives and SHA256SUMS" >&2; exit 1; }

@@ -20,3 +20,6 @@ docs/superpowers/
 
 # Placeholder Firebase config the fork release job copies in (docs/FORK.md); never committed.
 app/src/githubRelease/google-services.json
+
+# What scripts/build_syntax_trees.sh writes when it runs on the repository folder itself.
+/syntax-trees/
