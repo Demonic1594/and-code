@@ -11,11 +11,12 @@ object AgentChatTools {
     const val SEND = "session_send"
     const val WAIT = "session_wait"
     const val CREATE = "session_create"
+    const val ASK = "session_ask"
 
-    val ALL: List<String> = listOf(LIST, READ, SEND, WAIT, CREATE)
+    val ALL: List<String> = listOf(LIST, READ, SEND, WAIT, CREATE, ASK)
 
-    /** The three that change nothing: list, read and wait. */
-    val READ_ONLY: List<String> = listOf(LIST, READ, WAIT)
+    /** The four that change nothing: list, read, wait, and a question asked beside a chat. */
+    val READ_ONLY: List<String> = listOf(LIST, READ, WAIT, ASK)
 
     /** Each as Claude Code names it, for `--allowedTools`. */
     val CLAUDE_TOOL_NAMES: List<String> = ALL.map { "mcp__${LocalRuntimeInstaller.SESSIONS_MCP_NAME}__$it" }

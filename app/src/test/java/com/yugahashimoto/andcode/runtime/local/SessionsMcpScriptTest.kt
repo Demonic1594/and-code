@@ -31,15 +31,16 @@ class SessionsMcpScriptTest {
     }
 
     @Test
-    fun `it offers the five tools, and marks only those that change nothing as read-only`() {
+    fun `it offers the six tools, and marks only those that change nothing as read-only`() {
         val replies = serve(INITIALIZE, """{"jsonrpc":"2.0","id":2,"method":"tools/list"}""")
 
         val server = replies[0].getJSONObject("result").getJSONObject("serverInfo")
         assertEquals(LocalRuntimeInstaller.SESSIONS_MCP_NAME, server.getString("name"))
         val tools = replies[1].getJSONObject("result").getJSONArray("tools")
         assertEquals(AgentChatTools.ALL, (0 until tools.length()).map { tools.getJSONObject(it).getString("name") })
-        // Codex asks before any MCP call that is not marked read-only; reading never starts anything.
-        listOf(AgentChatTools.LIST, AgentChatTools.READ, AgentChatTools.WAIT).forEach { name ->
+        // Codex asks before any MCP call that is not marked read-only; reading, and a question asked beside
+        // a chat, start nothing in one.
+        listOf(AgentChatTools.LIST, AgentChatTools.READ, AgentChatTools.WAIT, AgentChatTools.ASK).forEach { name ->
             assertTrue(name, tool(tools, name).getJSONObject("annotations").getBoolean("readOnlyHint"))
         }
         listOf(AgentChatTools.SEND, AgentChatTools.CREATE).forEach { name ->
@@ -84,6 +85,11 @@ class SessionsMcpScriptTest {
                 AgentChatTools.READ to listOf("""{"runtimeId":"a"}""", """{"sessionId":"b"}"""),
                 AgentChatTools.WAIT to listOf("""{}"""),
                 AgentChatTools.CREATE to listOf("""{"message":"go"}""", """{"runtimeId":"a","title":"${"t".repeat(81)}"}"""),
+                AgentChatTools.ASK to
+                    listOf(
+                        """{"runtimeId":"a","sessionId":"b","question":"   "}""",
+                        """{"sessionId":"b","question":"why?"}""",
+                    ),
             )
 
         calls.forEach { (name, arguments) ->
@@ -133,6 +139,21 @@ class SessionsMcpScriptTest {
         assertEquals("wait", wait.getString("op"))
         assertEquals("tk_1", wait.getJSONObject("args").getString("ticket"))
         assertEquals(list.getString("caller"), wait.getString("caller"))
+    }
+
+    @Test
+    fun `a question goes through the bridge with its chat and the wait the agent asked for`() {
+        val ask =
+            """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_ask",""" +
+                """"arguments":{"runtimeId":"local-android","sessionId":"ses_1","question":"Why ?"},""" +
+                """"_meta":{"ai.opencode/sessionID":"ses_abc"}}}"""
+        val requests = JSONArray(drive(false, listOf(INITIALIZE, ask)).requests.readText())
+
+        val request = requests.getJSONObject(0)
+        assertEquals("ask", request.getString("op"))
+        assertEquals("ses_abc", request.getString("chat"))
+        assertEquals("Why ?", request.getJSONObject("args").getString("question"))
+        assertEquals(DEFAULT_TIMEOUT, request.getJSONObject("args").getInt("timeoutSeconds"))
     }
 
     @Test
@@ -245,6 +266,7 @@ class SessionsMcpScriptTest {
             """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_send",""" +
                 """"arguments":{"runtimeId":"local-android","sessionId":"ses_1","message":"hi"},""" +
                 """"_meta":{"x-codex-turn-metadata":"{\"session_id\":\"th_9\"}"}}}"""
+        const val DEFAULT_TIMEOUT = 60
         const val WAIT_WITH_TICKET =
             """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"session_wait",""" +
                 """"arguments":{"runtimeId":"local-android","sessionId":"ses_1","replyTicket":"tk_1"}}}"""

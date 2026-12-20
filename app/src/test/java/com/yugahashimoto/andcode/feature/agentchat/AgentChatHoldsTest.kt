@@ -33,6 +33,7 @@ class AgentChatHoldsTest {
         const val STEERED = "steered"
         const val DROPPED = "dropped"
         const val TIMEOUT_SECONDS = "timeoutSeconds"
+        const val RUNNING = "running"
     }
 
     @Test
@@ -325,7 +326,7 @@ class AgentChatHoldsTest {
             assertTrue(told.getString(ERROR), told.getString(ERROR).contains("waited 30 minutes"))
             // Told once: a later wait with that ticket is an ordinary one, and says nothing of it again.
             val again = f.service.handle(f.call("wait", f.waitArgs("c1", ticket).put(TIMEOUT_SECONDS, 1)))
-            assertEquals("running", again.getString(STATUS))
+            assertEquals(RUNNING, again.getString(STATUS))
         }
 
     @Test
@@ -383,6 +384,37 @@ class AgentChatHoldsTest {
             // Told once: a later wait with that ticket is an ordinary one, and says nothing of it again.
             f.activity.running += "c1"
             val again = f.service.handle(f.call("wait", f.waitArgs("c1", ticket).put(TIMEOUT_SECONDS, 1)))
-            assertEquals("running", again.getString(STATUS))
+            assertEquals(RUNNING, again.getString(STATUS))
+        }
+
+    @Test
+    fun `a wait for a kept message that goes in during the call ends at the call's limit, not later`() =
+        runTest {
+            val f = fixture()
+            f.access.allow(AgentChatGrant.SEND)
+            f.activity.running += "c1"
+            val ticket = f.service.handle(f.send()).getString(REPLYTICKET)
+            runCurrent()
+
+            // Twenty seconds into the wait the chat comes free, the message goes in, and the turn it starts runs
+            // on. Not on a multiple of the watch's fifteen: an end that lands on that mark is lost to it.
+            val wait = async { f.service.handle(f.call("wait", f.waitArgs("c1", ticket).put(TIMEOUT_SECONDS, 60))) }
+            runCurrent()
+            advanceTimeBy(20_000)
+            f.activity.running -= "c1"
+            f.claude.events.emit(OpenCodeEvent.SessionIdle("c1"))
+            runCurrent()
+            advanceTimeBy(AgentChatLimits.HOLD_SETTLE_MILLIS)
+            runCurrent()
+            assertEquals(listOf("c1"), f.claude.prompts.map { it.first })
+
+            // The call has sixty seconds of its own: it says the turn is running then, not sixty seconds later.
+            advanceTimeBy(AgentChatLimits.CALL_BUDGET_MILLIS - 20_000 - AgentChatLimits.HOLD_SETTLE_MILLIS - 1_000)
+            runCurrent()
+            assertFalse(wait.isCompleted)
+            advanceTimeBy(1_001)
+            runCurrent()
+            assertTrue(wait.isCompleted)
+            assertEquals(RUNNING, wait.await().getString(STATUS))
         }
 }

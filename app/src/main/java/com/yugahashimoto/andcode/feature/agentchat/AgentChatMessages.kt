@@ -22,6 +22,8 @@ interface AgentChatCardText {
     /** The card's tag, and the line the notification shows: what the call would do. */
     fun read(target: String): String
 
+    fun ask(target: String): String
+
     fun send(target: String): String
 
     fun create(agentName: String): String
@@ -90,6 +92,8 @@ private object EnglishAgentChatCardText : AgentChatCardText {
 
     override fun read(target: String): String = "Read chat $target"
 
+    override fun ask(target: String): String = "Ask chat $target"
+
     override fun send(target: String): String = "Message chat $target"
 
     override fun create(agentName: String): String = "New chat on $agentName"
@@ -156,6 +160,8 @@ class AndroidAgentChatCardText(
     ): String = text.getString(R.string.agent_chat_approval_target, title, agentName)
 
     override fun read(target: String): String = text.getString(R.string.agent_chat_approval_read, target)
+
+    override fun ask(target: String): String = text.getString(R.string.agent_chat_approval_ask, target)
 
     override fun send(target: String): String = text.getString(R.string.agent_chat_approval_send, target)
 
