@@ -12,8 +12,9 @@ import java.io.File
 /**
  * Kotlin definitions read from the file's syntax tree (`andcode-files-syntax.py`): what a parse sees and
  * the line patterns cannot, what stays as the patterns read it where the grammar misreads a file or the
- * guest has no tree-sitter, and the call graph built from the same definitions. Skipped where the host's
- * python3 lacks tree-sitter or its Kotlin grammar.
+ * guest has no tree-sitter, the call graph built from the same definitions, and the packages AndCode
+ * installs for a guest being read where Python has none of its own. Skipped where the host's python3
+ * lacks tree-sitter or its Kotlin grammar.
  */
 class FilesSyntaxTreeScriptTest : FilesScriptProject() {
     @Before
@@ -278,6 +279,38 @@ class FilesSyntaxTreeScriptTest : FilesScriptProject() {
         assertEquals("Changes against HEAD: 1 changed and 0 removed definition(s) in 1 file(s).", changes[0])
         assertEquals("  src/demo/Shape.kt: changed Square.Companion.unit", changes[1])
         assertEquals("    4 exact: Use.one — fun one() = Square.unit()", changes.last())
+    }
+
+    @Test
+    fun `the packages AndCode installs for the guest are read where Python has none of its own`() {
+        writeShapes()
+        val bundle = folder.newFolder("syntax")
+        // Laid out as the archive AndCode unpacks: the binding under the tag of the CPython it was built for.
+        val located =
+            python(
+                "import os, sys, tree_sitter, tree_sitter_kotlin",
+                "print(os.path.dirname(tree_sitter.__file__), os.path.dirname(tree_sitter_kotlin.__file__),",
+                "      'cp%d%d' % sys.version_info[:2])",
+            )
+        val (binding, grammar, tag) = located.split(" ")
+        File(binding).copyRecursively(File(bundle, "$tag/tree_sitter"), overwrite = true)
+        File(grammar).copyRecursively(File(bundle, "tree_sitter_kotlin"), overwrite = true)
+        val fromBundle = mapOf("ANDCODE_SYNTAX_HOME" to bundle.path)
+        val noSitePackages =
+            listOf("import sys", "sys.path[:] = [p for p in sys.path if 'site-packages' not in p and 'dist-packages' not in p]")
+        val count =
+            listOf(
+                "import os, pathlib",
+                "shapes = pathlib.Path('src/demo/Shape.kt')",
+                "print(m.SYNTAX.languages(), len(m.symbols_for([shapes])[os.path.abspath(shapes)]))",
+            )
+
+        // Without the folder on the path, the patterns answer; with it, the tree does.
+        assertEquals("() 7", python(count, before = noSitePackages))
+        assertEquals("('kotlin',) 14", python(count, environment = fromBundle, before = noSitePackages))
+        // Built for another CPython, it is nobody's.
+        File(bundle, tag).renameTo(File(bundle, "cp01"))
+        assertEquals("()", python("print(m.SYNTAX.languages())", environment = fromBundle, before = noSitePackages))
     }
 
     @Test

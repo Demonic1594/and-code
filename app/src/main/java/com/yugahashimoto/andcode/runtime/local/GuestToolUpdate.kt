@@ -21,6 +21,8 @@ import java.nio.file.LinkOption
  * - tgrep, ast-grep and uv do not come from the package manager, so their programs are looked for.
  *   ast-grep counts only where npm is installed (the full development toolchain), as on a new
  *   install, and tgrep and uv only on the architectures they are published for.
+ * - The syntax trees of the files server (two Python packages, [GuestSearchTools.syntaxStep]) are
+ *   known by the file that is last in their archive: it is there only where one unpacked whole.
  *
  * Only [LocalRuntimeInstaller.REQUIRED_RUNTIME_PACKAGES] and its Debian counterpart are checked: the
  * optional toolchain is hundreds of megabytes, and legacy environments are flagged as having it.
@@ -34,22 +36,36 @@ internal object GuestToolUpdate {
         val astGrep: Boolean,
         val tgrep: Boolean,
         val uv: Boolean = false,
+        val syntaxTrees: Boolean = false,
     ) {
-        val isEmpty: Boolean get() = packages.isEmpty() && !astGrep && !tgrep && !uv
+        val isEmpty: Boolean get() = packages.isEmpty() && !astGrep && !tgrep && !uv && !syntaxTrees
 
         /** A stable description, so a retry is skipped only while the same things are missing. */
         fun describe(): String =
-            (packages.sorted() + listOfNotNull(AST_GREP.takeIf { astGrep }, TGREP.takeIf { tgrep }, UV.takeIf { uv })).joinToString(",")
+            (
+                packages.sorted() +
+                    listOfNotNull(
+                        AST_GREP.takeIf {
+                            astGrep
+                        },
+                        TGREP.takeIf { tgrep },
+                        UV.takeIf { uv },
+                        SYNTAX_TREES.takeIf { syntaxTrees },
+                    )
+            )
+                .joinToString(",")
     }
 
     private const val AST_GREP = "ast-grep"
     private const val TGREP = "tgrep"
     private const val UV = "uv"
+    private const val SYNTAX_TREES = "syntax-trees"
 
     /** Where npm and the tgrep and uv steps put their programs. */
     private val AST_GREP_PATHS = listOf("usr/local/bin/ast-grep", "usr/bin/ast-grep")
     private val TGREP_PATHS = listOf("usr/local/bin/tgrep")
     private val UV_PATHS = listOf("usr/local/bin/uv")
+    private val SYNTAX_TREES_PATHS = listOf("${GuestSearchTools.SYNTAX_TREES_HOME.trimStart('/')}/${GuestSearchTools.SYNTAX_TREES_MARKER}")
 
     /** How long a failed or skipped attempt waits before the next app start tries again. */
     const val RETRY_AFTER_MILLIS: Long = 24L * 60 * 60 * 1000
@@ -92,6 +108,7 @@ internal object GuestToolUpdate {
             astGrep = installed("npm") && AST_GREP_PATHS.none { exists(rootfs, it) },
             tgrep = tgrepArchitecture(abi) != null && TGREP_PATHS.none { exists(rootfs, it) },
             uv = uvTarget(flavor, abi) != null && UV_PATHS.none { exists(rootfs, it) },
+            syntaxTrees = syntaxTreesTarget(flavor, abi) != null && SYNTAX_TREES_PATHS.none { exists(rootfs, it) },
         )
     }
 
@@ -120,7 +137,8 @@ internal object GuestToolUpdate {
         return environment + "true" + install +
             (if (missing.astGrep) GuestSearchTools.astGrepStep(listOf("npm")) else "") +
             (if (missing.tgrep) GuestSearchTools.tgrepStep() else "") +
-            (if (missing.uv) GuestSearchTools.uvStep(flavor) else "")
+            (if (missing.uv) GuestSearchTools.uvStep(flavor) else "") +
+            (if (missing.syntaxTrees) GuestSearchTools.syntaxStep(flavor) else "")
     }
 
     /** Debian's name for [abi], as in dpkg's multi-arch file names. */
@@ -143,6 +161,20 @@ internal object GuestToolUpdate {
         if (arch !in GuestSearchTools.uvSha256(flavor)) return null
         val libc = if (flavor == Flavor.ALPINE) "musl" else "gnu"
         return "$arch-unknown-linux-$libc"
+    }
+
+    /**
+     * The archive the syntax trees come from for [flavor] on [abi]
+     * (`syntax-trees-0.27.0-kotlin-1.1.0-musl-aarch64`), or null where none is built.
+     */
+    fun syntaxTreesTarget(
+        flavor: Flavor,
+        abi: String,
+    ): String? {
+        val arch = machine(abi) ?: return null
+        if (arch !in GuestSearchTools.syntaxSha256(flavor)) return null
+        val libc = if (flavor == Flavor.ALPINE) "musl" else "gnu"
+        return "syntax-trees-${GuestSearchTools.TREE_SITTER_VERSION}-kotlin-${GuestSearchTools.TREE_SITTER_KOTLIN_VERSION}-$libc-$arch"
     }
 
     /** The `uname -m` name of [abi], where tgrep and uv are published. */

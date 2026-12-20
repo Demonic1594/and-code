@@ -20,6 +20,9 @@ class GuestToolUpdateTest {
     /** Where the steps put uv: the program is the only record that a guest has it. */
     private val uv = "usr/local/bin/uv"
 
+    /** The file, last in the archive, that says a guest's syntax trees unpacked whole. */
+    private val syntaxTrees = GuestSearchTools.SYNTAX_TREES_HOME.trimStart('/') + "/" + GuestSearchTools.SYNTAX_TREES_MARKER
+
     private fun alpine(vararg world: String): File =
         folder.newFolder().apply {
             File(this, "etc/apk").mkdirs()
@@ -50,7 +53,8 @@ class GuestToolUpdateTest {
         // No npm, so no ast-grep: a new install without the development toolchain has none either.
         assertFalse(missing.astGrep)
         assertTrue("an environment set up before uv joined the install has none", missing.uv)
-        assertEquals("ctags,fd,tgrep,uv", missing.describe())
+        assertTrue("nor one set up before the syntax trees joined", missing.syntaxTrees)
+        assertEquals("ctags,fd,tgrep,uv,syntax-trees", missing.describe())
     }
 
     @Test
@@ -58,6 +62,7 @@ class GuestToolUpdateTest {
         val rootfs = alpine(*LocalRuntimeInstaller.REQUIRED_RUNTIME_PACKAGES.toTypedArray(), "npm")
         rootfs.program("usr/local/bin/tgrep")
         rootfs.program(uv)
+        rootfs.program(syntaxTrees)
         // npm links its programs to an absolute guest path the host cannot resolve.
         File(rootfs, "usr/local/bin/ast-grep").toPath().let { Files.createSymbolicLink(it, File("/usr/local/lib/node_modules/x").toPath()) }
 
@@ -69,6 +74,7 @@ class GuestToolUpdateTest {
         val rootfs = alpine(*LocalRuntimeInstaller.REQUIRED_RUNTIME_PACKAGES.toTypedArray(), "npm>=10", "py3-pip@main")
         rootfs.program("usr/local/bin/tgrep")
         rootfs.program(uv)
+        rootfs.program(syntaxTrees)
 
         val missing = GuestToolUpdate.missing(rootfs, Flavor.ALPINE, "x86_64")!!
 
@@ -126,7 +132,37 @@ class GuestToolUpdateTest {
         assertEquals(listOf("fd-find", "universal-ctags"), missing.packages)
         assertTrue(missing.tgrep)
         assertTrue(missing.uv)
+        assertTrue(missing.syntaxTrees)
         assertFalse("gh" in required)
+    }
+
+    @Test
+    fun `the syntax trees are missing until the file that is last in their archive is there`() {
+        Flavor.entries.forEach { flavor ->
+            val rootfs = if (flavor == Flavor.ALPINE) alpine("git") else debian("git")
+            assertTrue(requireNotNull(GuestToolUpdate.missing(rootfs, flavor, "arm64-v8a")).syntaxTrees)
+            rootfs.program(syntaxTrees)
+            assertFalse(requireNotNull(GuestToolUpdate.missing(rootfs, flavor, "arm64-v8a")).syntaxTrees)
+            // Half an archive, without the file that ends it, is not taken for a whole one on any machine it is built for.
+            assertEquals("syntax-trees-0.27.0-kotlin-1.1.0-musl-aarch64", GuestToolUpdate.syntaxTreesTarget(Flavor.ALPINE, "arm64-v8a"))
+            assertEquals("syntax-trees-0.27.0-kotlin-1.1.0-gnu-x86_64", GuestToolUpdate.syntaxTreesTarget(Flavor.DEBIAN, "x86_64"))
+            assertNull(GuestToolUpdate.syntaxTreesTarget(Flavor.ALPINE, "armeabi-v7a"))
+        }
+    }
+
+    @Test
+    fun `the syntax trees are added to the command only when they are missing, from the build for that guest`() {
+        Flavor.entries.forEach { flavor ->
+            val without = GuestToolUpdate.script(flavor, GuestToolUpdate.Missing(emptyList(), astGrep = false, tgrep = false, uv = true))
+            assertFalse(without, without.contains("syntax-trees"))
+
+            val with =
+                GuestToolUpdate.script(
+                    flavor,
+                    GuestToolUpdate.Missing(emptyList(), astGrep = false, tgrep = false, uv = true, syntaxTrees = true),
+                )
+            assertTrue(with, with.endsWith(GuestSearchTools.syntaxStep(flavor)))
+        }
     }
 
     @Test
@@ -176,6 +212,7 @@ class GuestToolUpdateTest {
                     astGrep = true,
                     tgrep = true,
                     uv = true,
+                    syntaxTrees = true,
                 )
             val script =
                 GuestToolUpdate.script(flavor, everything)
