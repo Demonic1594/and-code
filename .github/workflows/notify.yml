@@ -175,8 +175,9 @@ jobs:
           curl -sf --max-time 30 --retry 4 --retry-all-errors \
             -X POST "$WEBHOOK" -H 'Content-Type: application/json' -d "$payload"
 
+      # file-tools-deps-v* pre-releases hold packages a workflow builds for the files server, not the app.
       - name: Release published
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' && !startsWith(github.event.release.tag_name, 'file-tools-deps-')
         env:
           WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
