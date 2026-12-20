@@ -23,6 +23,10 @@ Same as API 26 plus:
 - [ ] POST_NOTIFICATIONS runtime prompt handled gracefully
 - [ ] Foreground service notification for local runtime
 - [ ] Approval notifications can act from lock screen
+- [ ] App lock on a phone with a fingerprint: unlock by fingerprint and by PIN from the same prompt; cancel once and it closes
+- [ ] App lock: enrol a new fingerprint, then change the PIN; the next unlock makes a new marker in one prompt
+- [ ] App lock: leave the app while the prompt shows; nothing stays on the launcher and the lock holds
+- [ ] App lock: turn the lock off and on again; a bound prompt that had been given up is tried again
 
 ## Xiaomi Android 16 physical (HyperOS)
 
