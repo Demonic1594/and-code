@@ -208,8 +208,10 @@ def _load_json(path, default):
 def _save_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    # Serialised first, so the file takes one write: the symbol cache's warmer is a daemon thread, and a
+    # server that exits while it streamed a large cache to disk left half a temporary file behind.
     with open(temporary, "w", encoding="utf-8") as handle:
-        json.dump(data, handle, separators=(",", ":"), ensure_ascii=False)
+        handle.write(json.dumps(data, separators=(",", ":"), ensure_ascii=False))
     os.replace(temporary, path)
 
 
@@ -747,18 +749,25 @@ def _top_for(directory):
 
 
 def _built_with():
-    """What a cache is built with: the server script, whose parsers decide what a symbol is."""
+    """What a cache is built with: the server script, whose parsers decide what a symbol is, and the syntax
+    trees: a definition read by tree is not one read by line pattern, so neither cache serves the other."""
     try:
-        return {"server": _code_digest(_g["__file__"])}
+        built = {"server": _code_digest(_g["__file__"]), "trees": []}
+        syntax = _g.get("SYNTAX")
+        if syntax is not None:
+            built["trees"] = list(syntax.languages())
+            built["syntax"] = _code_digest(syntax.__file__)
+        return built
     except Exception:  # noqa: BLE001 - without an answer the cache is not trusted
         return None
 
 
 def _still_good(stamp):
-    """Whether a cache built with [stamp] may be used now: while the server script is the same. A file
-    only ctags can read is never stored without symbols, so ctags appearing later needs no check."""
+    """Whether a cache built with [stamp] may be used now: while the server script and the syntax trees it
+    reads are the same. A file only ctags can read is never stored without symbols, so ctags appearing later
+    needs no check."""
     now = _built_with()
-    return now is not None and isinstance(stamp, dict) and stamp.get("server") == now["server"]
+    return now is not None and isinstance(stamp, dict) and stamp == now
 
 
 class SymbolCache:

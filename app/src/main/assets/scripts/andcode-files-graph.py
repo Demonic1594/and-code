@@ -21,6 +21,12 @@ costly (Android stops background processes):
 - What a file defines, imports and declares is kept per file, keyed by its
   modification time and size, in memory and in ``~/.cache/andcode/graph``
   (SQLite), never in the project. An edit is seen on the next call.
+- Where the guest has tree-sitter and a language's grammar, a file's
+  definitions come from its syntax tree (andcode-files-syntax.py), so a
+  function named in backticks or one declared in a companion object is a node
+  like any other. One call reads by tree for at most ``TREE_BUDGET_S``; the
+  files past that answer by line pattern, as where no tree is installed, and
+  are not kept: a later call that reaches them reads them by tree.
 - Every edge is labelled exact, likely or possible from evidence in the
   caller's file: same file or class, imports, package, a receiver whose type
   is declared (a local's, or a field's from its own declaration), and whether
@@ -46,7 +52,10 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 6
+MODEL_VERSION = 7
+VALUE_KINDS = {"property", "variable"}  # definitions that are no node of a call graph: nothing calls them
+TREE_BUDGET_S = 2.0  # what one tool call spends on files not yet read by tree before the rest answer by line pattern
+_TREE_CALL = threading.local()  # "until": when the tool call on this thread stops reading by tree
 LEVELS = {"possible": 1, "likely": 2, "exact": 3}
 LEVEL_NAMES = {value: key for key, value in LEVELS.items()}
 DEFAULT_GRAPH_CHARS = 8000
@@ -614,12 +623,18 @@ def _supers(masked, lang):
 def _build_model(text, lang, symbols):
     lines = text.splitlines()
     quiet, pairs, masked = _scan(text, lang)
-    syms = []
-    for symbol in symbols:
-        syms.append({"n": symbol["name"], "k": symbol["kind"], "s": symbol["line"], "e": symbol.get("end"), "sc": symbol.get("scope") or ""})
+    syms, values = [], []
+    for s in symbols:
+        # A property or a value is kept apart from the symbols the walk takes for code it can call: files_read_symbol lists both.
+        compact = {"n": s["name"], "k": s["kind"], "s": s["line"], "e": s.get("end"), "sc": s.get("scope") or ""}
+        if s.get("companion"):
+            compact["cp"] = s["companion"]  # a member of a Kotlin companion object: reached as Outer.member as well
+        (values if s["kind"] in VALUE_KINDS else syms).append(compact)
     _assign_ends(syms, lines, pairs, lang)
     _extra_methods(masked, lang, syms, lines, pairs)
     model = {"v": MODEL_VERSION, "lang": lang, "syms": syms, "quiet": quiet, "vars": _vars(masked, lang), "sup": _supers(masked, lang)}
+    if values:
+        model["vals"] = values
     model["fields"] = _fields(masked, lang, syms)
     model.update(_imports(masked if lang not in ("javascript", "typescript", "go") else text, lang))
     return model
@@ -640,7 +655,9 @@ class _DiskCache:
 
             folder = Path(setting) if setting else Path.home() / ".cache" / "andcode" / "graph"
             folder.mkdir(parents=True, exist_ok=True)
-            self.db = sqlite3.connect(str(folder / f"models-v{MODEL_VERSION}.sqlite"), timeout=5, check_same_thread=False)
+            # A file read by line pattern is not one read by tree: each kind of server keeps models of its own.
+            read = "-tree" if S.TREE_LANGUAGES else ""
+            self.db = sqlite3.connect(str(folder / f"models-v{MODEL_VERSION}{read}.sqlite"), timeout=5, check_same_thread=False)
             self.db.execute("PRAGMA synchronous=OFF")
             self.db.execute("CREATE TABLE IF NOT EXISTS models (path TEXT PRIMARY KEY, mtime INTEGER, size INTEGER, used INTEGER, data TEXT)")
             cutoff = int(time.time()) - CACHE_PRUNE_DAYS * 86400
@@ -695,10 +712,42 @@ def _language(path):
     return S.SOURCE_EXTENSIONS.get(Path(path).suffix.lower())
 
 
+def begin_call():
+    """Marks this thread as running one tool call: the files server calls it where a call starts. Until the
+    next call, models_for reads by tree for at most TREE_BUDGET_S, over all its calls in that one."""
+    _TREE_CALL.until = False
+    _TREE_CALL.patterns = set()
+
+
+def _tree_until():
+    """When the tool call on this thread stops reading by tree: TREE_BUDGET_S after the first file it could
+    read by tree. None until then, so that one is always read by tree."""
+    until = getattr(_TREE_CALL, "until", False)
+    if until is False:
+        _TREE_CALL.until = time.monotonic() + TREE_BUDGET_S
+        return None
+    return until
+
+
+def _answered_by_pattern(key):
+    """Whether models_for answered [key] by line pattern in this call, for want of tree budget: whatever is
+    compared with that model must be read the same way, or the two disagree on what a file defines."""
+    return key in getattr(_TREE_CALL, "patterns", ())
+
+
+def _by_pattern(key):
+    patterns = getattr(_TREE_CALL, "patterns", None)
+    if patterns is None:
+        patterns = _TREE_CALL.patterns = set()
+    patterns.add(key)
+
+
+# A cache in memory, one on disk and a budget, each with its failure; the complexity predates the syntax trees. skipcq: PY-R1000
 def models_for(paths, deadline=None, skipped=None):
     """
     {path: model} for the source files in [paths], parsing only what changed since last seen. Past
-    [deadline] (time.monotonic()), files not parsed yet are left out and added to [skipped].
+    [deadline] (time.monotonic()), files not parsed yet are left out and added to [skipped]. A file
+    answered by line pattern for want of tree budget (see begin_call) is in the answer and in no cache.
     """
     result = {}
     stats = {}
@@ -720,6 +769,7 @@ def models_for(paths, deadline=None, skipped=None):
             result[key] = model
             _MEMORY[key] = (mtime, size, model)
     fresh = {}
+    passing = {}  # read by line pattern where a tree would read better: answered from, not kept
     for_ctags = {}
     for key in stats:
         if key in result:
@@ -731,14 +781,16 @@ def models_for(paths, deadline=None, skipped=None):
         text = S._read_text(key)
         if text is None:
             continue
-        if lang == "python":
-            symbols = S._python_symbols(text)
-        elif lang in S.REGEX_SYMBOLS:
-            symbols = S._regex_symbols(text, lang)
-        else:
+        symbols, source = S.file_symbols(text, lang, None, _tree_until() if lang in S.TREE_LANGUAGES else None)
+        if source == "ctags":
             for_ctags[key] = text
             continue
-        fresh[key] = _build_model(text, lang, symbols)
+        model = _build_model(text, lang, symbols)
+        if source == "pattern" and lang in S.TREE_LANGUAGES:
+            passing[key] = model
+            _by_pattern(key)
+        else:
+            fresh[key] = model
     if for_ctags and deadline is not None and time.monotonic() > deadline:
         skipped.extend(for_ctags)
         for_ctags = {}
@@ -747,6 +799,7 @@ def models_for(paths, deadline=None, skipped=None):
         for key, text in for_ctags.items():
             fresh[key] = _build_model(text, _language(key), tagged.get(str(Path(key).resolve()), []))
     rows = {}
+    result.update(passing)
     for key, model in fresh.items():
         result[key] = model
         _MEMORY[key] = (stats[key][0], stats[key][1], model)
@@ -907,16 +960,18 @@ def definitions_in(hits, names):
 class Node:
     """A function, method or class (or a file's top level, where line is 0) in the graph."""
 
-    __slots__ = ("end", "kind", "lang", "lines", "name", "path", "scope")
+    __slots__ = ("companion", "end", "kind", "lang", "lines", "name", "path", "scope")
 
     def __init__(self, path, symbol, lang):
         self.path = path
         self.lang = lang
+        self.companion = None  # the name of the Kotlin companion object a member is declared straight in
         if symbol is None:
             self.name, self.scope, self.kind, self.lines, self.end = "", "", "file", (0,), 0
         else:
             self.name, self.scope, self.kind = symbol["n"], symbol["sc"], symbol["k"]
             self.lines, self.end = (symbol["s"],), symbol["e"]
+            self.companion = symbol.get("cp")
 
     @property
     def key(self):
@@ -1103,6 +1158,12 @@ def _is_subtype(name, cls, model, target):
     return False
 
 
+def _owners(target):
+    """The names a call gives the type a member is declared in: the type's own and, for a member of a companion
+    object, the class around it (`Repo.create()` for what the tree scopes as Repo.Companion.create)."""
+    return {chain[-1] for chain in S.scope_variants(target.scope, target.companion) if chain}
+
+
 def _declared_level(declared, cls, model, target, unique):
     """Confidence of a member call on a receiver the caller's file says is a [declared] class; with no class to
     go by, a single definition of the name makes it likely and several leave it possible."""
@@ -1168,7 +1229,6 @@ def _field_level(model, receiver, caller, site, target, root, unique):
     kinds = _field_types(model, receiver, caller)
     if not kinds:
         return 0
-    cls = target.scope.split(".")[-1]
     target_model = _TARGET_MODELS.get(target.path) or models_for([target.path]).get(target.path, {})
     declaring = next((s for s in target_model.get("syms", ()) if s["k"] in CLASS_KINDS and _label(s) == target.scope), None)
     # How surely the caller's file means the target's class by that name, taken as certain when the model
@@ -1176,9 +1236,10 @@ def _field_level(model, receiver, caller, site, target, root, unique):
     seen = 3
     if declaring is not None:
         seen = _sees_type(model, site["path"], Node(target.path, declaring, target.lang), root, target_model) or 1
-    return max(min(seen, _declared_level(kind, cls, model, target, unique)) for kind in kinds)
+    return max(min(seen, _declared_level(kind, owner, model, target, unique)) for kind in kinds for owner in _owners(target))
 
 
+# The confidence of one use, a branch per language family; the complexity predates the syntax trees. skipcq: PY-R1000
 def assess(site, target, model, caller, root, unique):
     """
     The confidence (1 possible, 2 likely, 3 exact) that [site] in a file described by [model] uses
@@ -1196,9 +1257,9 @@ def assess(site, target, model, caller, root, unique):
     plain_mention = kind == "use" and not target.is_class
 
     if target.member:
-        cls = target.scope.split(".")[-1]
-        if receiver in (None, "this", "self", "super", "cls", "static") or receiver == cls:
-            if receiver == cls or (same_file and cls in caller_scope):
+        owners = _owners(target)
+        if receiver in (None, "this", "self", "super", "cls", "static") or receiver in owners:
+            if receiver in owners or (same_file and owners.intersection(caller_scope)):
                 level = 3
             elif same_file and receiver is None and family == "jvm":
                 level = 2
@@ -1211,7 +1272,7 @@ def assess(site, target, model, caller, root, unique):
                 declared = receiver[6:]
             else:
                 declared = model["vars"].get(receiver) or model["vars"].get(f"self.{receiver}") or model["vars"].get(f"this.{receiver}")
-            level = _declared_level(declared, cls, model, target, unique)
+            level = max(_declared_level(declared, owner, model, target, unique) for owner in owners)
             # A field of the caller's class, reached through this or self, has its class from the field itself.
             if level < 3 and site["own"]:
                 level = max(level, _field_level(model, receiver, caller, site, target, root, unique))
@@ -1683,9 +1744,10 @@ def _qualified_like(node, qualifier, root, model):
     """Whether [qualifier] (the parts of a name before its last one) names [node]'s scope: that scope
     alone (`Report.render`), behind the folders of its file (`demo.Report.render`), behind its file as
     a module (`tools.report.render` for tools/report.py), or behind its package."""
-    scope = node.scope.split(".") if node.scope else []
     module = _parts_without_suffix(node.path, root)
-    chains = [scope, module[:-1] + scope, module + scope, model.get("pkg", "").split(".") + scope]
+    chains = []
+    for scope in S.scope_variants(node.scope, node.companion):
+        chains += [scope, module[:-1] + scope, module + scope, model.get("pkg", "").split(".") + scope]
     return any(chain[-len(qualifier) :] == qualifier for chain in chains)
 
 
@@ -1700,6 +1762,7 @@ def _listed(path, root):
     return shown
 
 
+# Each way of naming a definition, each with its errors; the complexity predates the syntax trees. skipcq: PY-R1000
 def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_arg="line"):
     """
     (nodes for the definition of [symbol], the grep hits for its name) or a ToolError.
@@ -1719,7 +1782,7 @@ def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_ar
             line = int(line)
         except (TypeError, ValueError):
             raise S.ToolError(f"{line_arg} must be a line number, not {line!r}") from None
-    parts = [p for p in re.split(r"\.|::|#", symbol) if p]
+    parts = S.name_parts(symbol, r"\.|::|#")
     name, qualifier = parts[-1], parts[:-1]
     hits = grep_names(root, [name])
 
@@ -2129,8 +2192,10 @@ def _diff_files(root, base):
     return [f for f in files if _language(f["new"] or f["old"] or "")]
 
 
-def _old_source(root, base, old_path):
-    """(text, model) of [old_path] as it was at [base], or (None, None)."""
+def _old_source(root, base, old_path, new_path=None):
+    """(text, model) of [old_path] as it was at [base], or (None, None). Read as the file's new version
+    [new_path] was read in this call: by tree, or by line pattern where the call's tree budget had run out
+    for it. A deleted file, which has no new version, is read by tree while the call's budget lasts."""
     top = S._git_root(root)
     rel = S._rel(old_path, top)
     result = S._run(["git", "-C", str(top), "show", f"{base}:{rel}"])
@@ -2139,14 +2204,15 @@ def _old_source(root, base, old_path):
     text = result[1]
     if "\r" in text:
         text = text.replace("\r\n", "\n").replace("\r", "\n")
-    lang = _language(old_path)
-    if lang == "python":
-        symbols = S._python_symbols(text)
-    elif lang in S.REGEX_SYMBOLS:
-        symbols = S._regex_symbols(text, lang)
+    # A deadline long past asks for the line patterns (see S.file_symbols).
+    if new_path is None:
+        until = _tree_until()
     else:
+        until = 0 if _answered_by_pattern(new_path) else None
+    symbols, _ = S.file_symbols(text, _language(old_path), None, until)
+    if symbols is None:
         return None, None
-    return text, _build_model(text, lang, symbols)
+    return text, _build_model(text, _language(old_path), symbols)
 
 
 # A change that touches only a definition's docstring, comments or blank lines can't change what its
@@ -2283,7 +2349,7 @@ def _changed_definitions(root, base):
     summary = []
     for entry in files:
         new_model = models_for([entry["new"]]).get(entry["new"]) if entry["new"] else None
-        old_text, old_model = _old_source(root, base, entry["old"]) if entry["old"] else (None, None)
+        old_text, old_model = _old_source(root, base, entry["old"], entry["new"]) if entry["old"] else (None, None)
         new_keys = {(s["sc"], s["n"]) for s in new_model["syms"]} if new_model else set()
         old_keys = {(s["sc"], s["n"]) for s in old_model["syms"]} if old_model else set()
         new_text = None

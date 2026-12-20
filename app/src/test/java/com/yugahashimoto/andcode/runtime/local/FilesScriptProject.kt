@@ -66,8 +66,9 @@ open class FilesScriptProject {
     protected fun tool(
         name: String,
         arguments: String,
+        environment: Map<String, String> = emptyMap(),
     ): String {
-        val reply = callTool(name, arguments)
+        val reply = callTool(name, arguments, environment)
         check(!reply.startsWith("ERROR ")) { reply }
         return reply
     }
@@ -76,6 +77,7 @@ open class FilesScriptProject {
     protected fun callTool(
         name: String,
         arguments: String,
+        environment: Map<String, String> = emptyMap(),
     ): String {
         val request = JSONObject().put("name", name).put("arguments", JSONObject(arguments))
         val output =
@@ -85,12 +87,19 @@ open class FilesScriptProject {
                 "result = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})['result']",
                 "text = result['content'][0]['text']",
                 "print(json.dumps(('ERROR ' if result.get('isError') else '') + text))",
+                environment = environment,
             )
         return JSONObject("{\"v\": $output}").getString("v")
     }
 
-    /** Loads the files server, which loads the graph and edit scripts beside it, as module `m` and runs [lines]. */
-    protected fun python(vararg lines: String): String {
+    /**
+     * Loads the files server, which loads the graph and edit scripts beside it, as module `m` and runs
+     * [lines], with [environment] set before the server is loaded.
+     */
+    protected fun python(
+        vararg lines: String,
+        environment: Map<String, String> = emptyMap(),
+    ): String {
         val driver =
             folder.newFile().apply {
                 writeText(
@@ -102,11 +111,13 @@ open class FilesScriptProject {
                             // and no profile is kept in the host's own store.
                             "os.environ['ANDCODE_LSP'] = '0'",
                             "os.environ['ANDCODE_REPO_PROFILES'] = r'''${folder.root.canonicalPath}/profiles'''",
-                            "os.chdir(r'''${project.canonicalPath}''')",
-                            "spec = importlib.util.spec_from_file_location('m', r'''${script.absolutePath}''')",
-                            "m = importlib.util.module_from_spec(spec)",
-                            "spec.loader.exec_module(m)",
-                        ) + lines
+                        ) + environment.map { (key, value) -> "os.environ['$key'] = r'''$value'''" } +
+                            listOf(
+                                "os.chdir(r'''${project.canonicalPath}''')",
+                                "spec = importlib.util.spec_from_file_location('m', r'''${script.absolutePath}''')",
+                                "m = importlib.util.module_from_spec(spec)",
+                                "spec.loader.exec_module(m)",
+                            ) + lines
                     ).joinToString("\n", postfix = "\n"),
                 )
             }

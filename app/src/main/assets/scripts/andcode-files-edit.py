@@ -1272,8 +1272,10 @@ def _import_names_target(graph, model, path, text, target, root):
         if not match:
             return False
         package = graph._TARGET_MODELS.get(target.path, {}).get("pkg", "")
-        chain = [p for p in [package] + (target.scope.split(".") if target.scope else []) + [target.name] if p]
-        return match.group(1) == ".".join(chain)
+        # A member of a companion object is imported by the object's name and by the class around it:
+        # `import demo.Holder.Companion.make` and `import demo.Holder.make` both bring it in.
+        names = {".".join([p for p in [package] + scope + [target.name] if p]) for scope in S.scope_variants(target.scope, target.companion)}
+        return match.group(1) in names
     if family == "python":
         match = _PY_FROM_LINE.match(text)
         if not match:
