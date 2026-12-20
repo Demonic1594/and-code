@@ -38,8 +38,6 @@ Update this file in the same PR that starts, finishes or drops an item.
 - Codex's usage figure and compact action, read from its app-server (harness plan, item 6).
 - From the landscape doc: best-of-N attempts, E2E relay pairing and spec-driven templates.
 - Extend "approve from notification" beyond approvals and questions (#186).
-- Side questions (`/btw`) for OpenCode. It had no fork that leaves nothing behind; look again now
-  that on-device OpenCode runs over ACP.
 - Rewind and steering for on-device OpenCode over ACP (dropped by the v1.2.53 sync).
 - From the toolset audit: warn once about Android 12+'s limit of 32 child processes, answer the
   tool bridge on a file event instead of a 500 to 800 ms poll, and register fewer built-in servers
@@ -82,7 +80,8 @@ Update this file in the same PR that starts, finishes or drops an item.
 - The thinking level remembered per model (#185).
 - Worktree per chat for agents on this device.
 - Worktree per chat on a remote OpenCode server, through the server's own worktree API.
-- Side questions (`/btw`) for Claude Code (#154) and Codex (#155).
+- Side questions (`/btw`) for Claude Code (#154) and Codex (#155); for on-device OpenCode over
+  ACP, on a fork in its read-only mode that is deleted after.
 - Answering an agent's question from its notification: option buttons and a typed answer (#186).
 - `ChatViewModel.kt` split into its pieces with no change in behaviour, from 3,985 lines to 1,719
   (`2026-11-14-chat-viewmodel-split.md`; the first half, then #156, #158 to #162 and #164 to #166).

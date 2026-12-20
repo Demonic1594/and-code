@@ -2455,6 +2455,28 @@ class ChatViewModelTest {
         }
 
     @Test
+    fun `an agent that says it can answer side questions only once it is up offers them from then on`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities())
+            val viewModel = ChatViewModel(backend, eventFlow = backend.events)
+            advanceUntilIdle()
+            assertFalse(viewModel.uiState.value.sideQuestionsAvailable)
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+
+            // On-device OpenCode says it can fork a chat once the agent has started; the chat hears of that as a connection.
+            backend.capabilities = RuntimeCapabilities(sideQuestions = true)
+            backend.events.tryEmit(OpenCodeEvent.ServerConnected)
+            runCurrent()
+
+            assertTrue(viewModel.uiState.value.sideQuestionsAvailable)
+            viewModel.sendMessage("/btw what does loadConfig return?")
+            advanceUntilIdle()
+            assertEquals(listOf("s1" to "what does loadConfig return?"), backend.asides)
+            assertEquals(listOf("prompt:first"), backend.calls)
+        }
+
+    @Test
     fun `closing a side question's sheet drops the answer still coming, and so does leaving the chat`() =
         runTest(dispatcher) {
             val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(sideQuestions = true))
@@ -5372,11 +5394,14 @@ class ChatViewModelTest {
      * the OpenCode targets - can be exercised without standing up a real runtime.
      */
     private class FakeRuntimeTargetBackend(
-        override val capabilities: RuntimeCapabilities,
+        capabilities: RuntimeCapabilities,
         private val healthy: Boolean = true,
         override val agent: LocalAgent? = null,
     ) : RuntimeTarget {
         override val id: String = "fake-runtime-target"
+
+        /** What the agent offers; an agent says more once it is up, as on-device OpenCode does with side questions. */
+        override var capabilities: RuntimeCapabilities = capabilities
         override val displayName: String = "Fake runtime target"
         override val kind: BackendKind = BackendKind.LOCAL
         override val type: RuntimeType = RuntimeType.LOCAL

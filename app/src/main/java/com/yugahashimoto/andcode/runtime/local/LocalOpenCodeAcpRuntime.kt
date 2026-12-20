@@ -142,6 +142,8 @@ class LocalOpenCodeAcpRuntime(
     private val messageStore = ClaudeMessageStore(File(runtimeDirectory, "opencode-acp-messages.json"), json)
     private val archivedSessionStore = ArchivedSessionIdsStore(File(runtimeDirectory, "opencode-archived-sessions.json"))
     private val sessionTitleStore = SessionTitlesStore(File(runtimeDirectory, "opencode-session-titles.json"))
+    private val sideForks = SideForkStore(File(runtimeDirectory, "opencode-side-forks.json"))
+    private val sideQuestions = OpenCodeSideQuestions()
 
     private val sessionDirectories = ConcurrentHashMap<String, String>()
     private val sessionTitles = ConcurrentHashMap<String, String>()
@@ -239,6 +241,9 @@ class LocalOpenCodeAcpRuntime(
          * `sessionCapabilities`, `null` when omitted and discovered on first call).
          */
         @Volatile var supportsSessionDelete: Boolean? = null
+
+        /** Whether this ACP server advertised `sessionCapabilities.fork`, which a side question is answered on. */
+        @Volatile var supportsSessionFork: Boolean? = null
     }
 
     private data class ActiveTurn(
@@ -369,8 +374,11 @@ class LocalOpenCodeAcpRuntime(
                 val init = client.initialize(clientVersion = clientVersion, supportsElicitationForm = true)
                 init.agentInfo?.version?.takeIf(String::isNotBlank)?.let { lastVersion = it }
                 created.supportsSessionDelete = init.supportsSessionDelete
+                created.supportsSessionFork = init.supportsSessionFork
                 events.tryEmit(OpenCodeEvent.ServerConnected)
                 created.initialized = true
+                // Off the launch: the forks a killed app left behind are deleted while the first chat opens.
+                scope.launch { discardLeftoverSideForks() }
                 client
             } finally {
                 if (!created.initialized) {
@@ -381,6 +389,49 @@ class LocalOpenCodeAcpRuntime(
     }
 
     private fun ActiveAcpProcess.isUsable(): Boolean = initialized && handle.isAlive && !client.isClosed
+
+    /** Whether the running agent said it can fork a session: only then does it answer side questions (`/btw`). */
+    fun supportsSideQuestions(): Boolean = activeProcess?.supportsSessionFork == true
+
+    /**
+     * Answers [question] about [sessionId]'s conversation without adding to it, on a fork of the
+     * session that is deleted after; see [OpenCodeSideQuestions]. Works while a turn runs, and
+     * leaves nothing for the chat: the fork's updates never become the chat's events.
+     */
+    suspend fun askAside(
+        sessionId: String,
+        question: String,
+    ): String =
+        withContext(Dispatchers.IO) {
+            val client = ensureClient()
+            val cwd = resolveSessionCwd(sessionId)
+            val blocks = buildPromptBlocks(PromptRequest(text = openCodeSideQuestionPrompt(question)))
+            sideQuestions.ask(
+                fork = {
+                    // No MCP server comes along: a side question has no business reaching another chat, the device or the browser.
+                    val forked = client.forkSession(sessionId = sessionId, cwd = cwd)
+                    // Written down for the next start should this one be killed. Failing to write costs only that.
+                    runCatching { sideForks.add(forked.sessionId) }
+                    forked.sessionId
+                },
+                planOnly = { forkId -> client.setMode(forkId, OPENCODE_SIDE_QUESTION_MODE) },
+                prompt = { forkId -> client.promptBlocks(sessionId = forkId, blocks = blocks) },
+                discard = { forkId ->
+                    // Crossed out once the agent no longer has it, whether it deleted it or never knew it.
+                    if (deleteSessionWithResult(forkId).first != RemoteDeleteResult.FAILED) sideForks.remove(forkId)
+                },
+            )
+        }
+
+    /** Deletes the forks side questions made and the app never got to delete, so none of them shows as a chat. */
+    private suspend fun discardLeftoverSideForks() {
+        sideForks.all().forEach { forkId ->
+            // Left in the file when it is still there, for the next start to try again; and when crossing it
+            // out cannot be written, which costs the next start one more try and nothing more.
+            val gone = runCatching { deleteSessionWithResult(forkId).first != RemoteDeleteResult.FAILED }.getOrDefault(false)
+            if (gone) runCatching { sideForks.remove(forkId) }
+        }
+    }
 
     private suspend fun runBeforeLaunch() {
         try {
@@ -456,13 +507,16 @@ class LocalOpenCodeAcpRuntime(
             val client = ensureClient()
             val archived = archivedSessionStore.all()
             val customTitles = sessionTitleStore.all()
+            // A fork a side question made is no chat of the user's: not one being answered, nor one a
+            // killed app left for the next start to delete.
+            val forks = sideForks.all()
             fetchAllSessions(client, directory).map { info ->
                 val cwd = info.cwd?.takeIf(String::isNotBlank) ?: directory ?: WORKSPACE_ROOT
                 sessionDirectories[info.sessionId] = cwd
                 val resolvedTitle = customTitles[info.sessionId]?.takeIf(String::isNotBlank) ?: info.title.orEmpty()
                 if (resolvedTitle.isNotBlank()) sessionTitles[info.sessionId] = resolvedTitle
                 toOpenCodeSession(info, archivedAt = archived[info.sessionId], customTitle = customTitles[info.sessionId])
-            }.filter { it.time.archived == null }
+            }.filter { it.time.archived == null && it.id !in forks && !sideQuestions.isSideSession(it.id) }
         }
 
     suspend fun listArchivedSessions(directory: String? = null): List<OpenCodeSession> =
@@ -1088,7 +1142,16 @@ class LocalOpenCodeAcpRuntime(
         FAILED,
     }
 
-    suspend fun deleteSession(sessionId: String): Boolean =
+    suspend fun deleteSession(sessionId: String): Boolean {
+        val (result, clearedLocally) = deleteSessionWithResult(sessionId)
+        return result == RemoteDeleteResult.DELETED || (result == RemoteDeleteResult.NOT_FOUND && clearedLocally)
+    }
+
+    /**
+     * [deleteSession] as it ended, with whether anything kept about the session locally was cleared:
+     * a session the agent no longer knows may still have had some.
+     */
+    private suspend fun deleteSessionWithResult(sessionId: String): Pair<RemoteDeleteResult, Boolean> =
         withContext(Dispatchers.IO) {
             val client = ensureClient()
             val directory = sessionDirectories[sessionId]
@@ -1114,10 +1177,10 @@ class LocalOpenCodeAcpRuntime(
             when (result) {
                 RemoteDeleteResult.DELETED -> {
                     clearLocalSessionState(sessionId)
-                    true
+                    result to true
                 }
-                RemoteDeleteResult.NOT_FOUND -> clearLocalSessionState(sessionId)
-                RemoteDeleteResult.FAILED -> false
+                RemoteDeleteResult.NOT_FOUND -> result to clearLocalSessionState(sessionId)
+                RemoteDeleteResult.FAILED -> result to false
             }
         }
 
@@ -1759,6 +1822,9 @@ class LocalOpenCodeAcpRuntime(
     }
 
     private fun handleSessionUpdate(update: AcpSessionUpdate) {
+        // A side question's fork answers its question and nothing of it is the chat's; nor is a
+        // subagent it may start, whose session names it as the parent and whose reports come under its own id.
+        if (sideQuestions.onUpdate(update)) return
         if (recordSessionState(update)) return
 
         // If `session/load` is currently replaying history for this session, route updates to the
@@ -1834,6 +1900,15 @@ class LocalOpenCodeAcpRuntime(
         requestId: JsonPrimitive,
         params: JsonObject?,
     ) {
+        val sessionId = (params?.get("sessionId") as? JsonPrimitive)?.contentOrNull
+        if (sessionId != null && sideQuestions.isSideSession(sessionId)) {
+            // The fork of a side question, or a subagent it started, is told no, and nobody is asked:
+            // it runs read-only, and a card raised for it would be for a chat that does not exist.
+            activeProcess?.client?.let { client ->
+                scope.launch { runCatching { client.respondPermission(requestId, sideQuestions.rejectionOptionId(params)) } }
+            }
+            return
+        }
         // JSON-RPC ids are only unique within one process. Notifications outlive runtime switches.
         translator.translatePermissionRequest(requestId, params, UUID.randomUUID().toString())?.let { events.tryEmit(it) }
     }
@@ -1842,6 +1917,14 @@ class LocalOpenCodeAcpRuntime(
         requestId: JsonPrimitive,
         params: JsonObject?,
     ) {
+        val sessionId = (params?.get("sessionId") as? JsonPrimitive)?.contentOrNull
+        if (sessionId != null && sideQuestions.isSideSession(sessionId)) {
+            // The same for a question the fork, or a subagent it started, asks: declined, and nobody is asked.
+            activeProcess?.client?.let { client ->
+                scope.launch { runCatching { client.respondElicitation(requestId, action = "decline") } }
+            }
+            return
+        }
         translator.translateElicitationRequest(requestId, params)?.let { events.tryEmit(it) }
     }
 

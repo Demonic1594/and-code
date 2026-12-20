@@ -410,7 +410,7 @@ See [docs/ANTIGRAVITY.md](docs/ANTIGRAVITY.md).
 - On the phone it runs over the Agent Client Protocol (ACP): AndCode starts it when needed and talks
   to it directly, with no server kept running. A short-lived `opencode serve` starts only for provider
   sign-in and a few other operations. Rewinding a chat and steering a running turn are not available
-  on ACP yet.
+  on ACP yet. A `/btw` side question is answered on a fork of the chat, deleted after.
 - On a computer it runs as `opencode serve`, reached over your local network or Tailscale.
 - Any provider OpenCode supports, with presets for local models in Ollama and LM Studio.
 
