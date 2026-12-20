@@ -45,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -77,6 +79,7 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andcode.R
 import com.yugahashimoto.andcode.core.ProvideSafeUriHandler
@@ -644,6 +647,69 @@ internal fun firstLoopbackLink(inlines: List<MarkdownInline>): String? =
         }
     }
 
+/**
+ * A paragraph as one block: one with pictures is several pieces, and a single Column keeps them
+ * spaced as one.
+ */
+@Composable
+private fun ParagraphBlockView(
+    block: MarkdownBlock.Paragraph,
+    bodyStyle: TextStyle,
+    linkColor: Color,
+    codeInlineBackground: Color,
+    onImageClick: (ChatImageSource) -> Unit,
+    onPreviewRequested: ((String) -> Unit)?,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val currentInlines = mutableListOf<MarkdownInline>()
+
+        @Composable
+        fun flushInlines() {
+            if (currentInlines.isNotEmpty()) {
+                InlineText(
+                    inlines = currentInlines.toList(),
+                    style = bodyStyle,
+                    linkColor = linkColor,
+                    codeBackground = codeInlineBackground,
+                    onImageClick = onImageClick,
+                )
+                currentInlines.clear()
+            }
+        }
+        block.inlines.forEach { inline ->
+            if (inline is MarkdownInline.Image) {
+                flushInlines()
+                MarkdownImageView(inline, onImageClick)
+            } else {
+                currentInlines += inline
+            }
+        }
+        flushInlines()
+        onPreviewRequested?.let { ParagraphPreviewChip(block, it) }
+    }
+}
+
+/** A display formula as the renderer drew it: left to right, selectable, scrolled sideways when long. */
+@Composable
+private fun DisplayMathView(
+    formula: AnnotatedString,
+    bodyStyle: TextStyle,
+) {
+    val scrollState = rememberScrollState()
+    // TextDirection controls glyph order, while the scroll origin follows layout direction.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        key(LocalChatSelectionReset.current?.generation) {
+            SelectionContainer {
+                Text(
+                    text = formula,
+                    style = bodyStyle.copy(textDirection = TextDirection.Ltr),
+                    modifier = Modifier.horizontalScroll(scrollState).padding(vertical = 4.dp),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 internal fun MarkdownBlockView(
     block: MarkdownBlock,
@@ -669,35 +735,16 @@ internal fun MarkdownBlockView(
                 codeBackground = codeInlineBackground,
                 onImageClick = onImageClick,
             )
-        // A paragraph with pictures is several pieces; one Column keeps them spaced as one block.
         is MarkdownBlock.Paragraph ->
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val currentInlines = mutableListOf<MarkdownInline>()
-
-                @Composable
-                fun flushInlines() {
-                    if (currentInlines.isNotEmpty()) {
-                        InlineText(
-                            inlines = currentInlines.toList(),
-                            style = bodyStyle,
-                            linkColor = linkColor,
-                            codeBackground = codeInlineBackground,
-                            onImageClick = onImageClick,
-                        )
-                        currentInlines.clear()
-                    }
-                }
-                block.inlines.forEach { inline ->
-                    if (inline is MarkdownInline.Image) {
-                        flushInlines()
-                        MarkdownImageView(inline, onImageClick)
-                    } else {
-                        currentInlines += inline
-                    }
-                }
-                flushInlines()
-                onPreviewRequested?.let { ParagraphPreviewChip(block, it) }
-            }
+            ParagraphBlockView(
+                block,
+                bodyStyle,
+                linkColor,
+                codeInlineBackground,
+                onImageClick,
+                onPreviewRequested,
+            )
+        is MarkdownBlock.DisplayMath -> DisplayMathView(block.formula, bodyStyle)
         is MarkdownBlock.CodeBlock -> CodeBlockView(block.code)
         is MarkdownBlock.BulletList ->
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.feature.chat
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -53,6 +56,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,15 +82,26 @@ internal fun isModelPickerDismissAllowed(
 internal fun List<OpenCodeModel>.inPickerOrder(runtimeId: String?): List<OpenCodeModel> =
     if (runtimeId == LocalAgent.CODEX.targetId) this else sortedBy { it.name.lowercase() }
 
+/** A search query always expands matching provider groups even if the user collapsed them. */
+internal fun isProviderGroupCollapsed(
+    providerId: String,
+    collapsedProviderIds: List<String>,
+    query: String,
+): Boolean = query.isBlank() && providerId in collapsedProviderIds
+
+internal fun List<String>.toggleCollapsedProvider(providerId: String): List<String> =
+    if (providerId in this) this - providerId else this + providerId
+
 /**
  * Bottom sheet opened from the chat screen's model chip. Lets the user pick both
  * the execution target (this Android device or a registered remote runtime) and
- * the model to use from the currently selected provider's catalog.
+ * the model to use from the currently selected provider's catalog. Its complexity is upstream's as
+ * of v1.2.60: a merge moves its lines, so DeepSource reports it again.
  */
 @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ModelAndRuntimePickerSheet(
+fun ModelAndRuntimePickerSheet( // skipcq: KT-R1006
     runtimeTargets: List<RuntimeTarget>,
     selectedRuntimeId: String?,
     onSelectRuntime: (String) -> Unit,
@@ -106,6 +121,7 @@ fun ModelAndRuntimePickerSheet(
     onDismiss: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var collapsedProviderIds by rememberSaveable { mutableStateOf(listOf<String>()) }
     val listState = rememberLazyListState()
     val sheetState =
         rememberModalBottomSheetState(
@@ -303,22 +319,31 @@ fun ModelAndRuntimePickerSheet(
                             .filter { query.isBlank() || it.name.contains(query, true) || it.id.contains(query, true) }
                             .inPickerOrder(selectedRuntimeId)
                     if (models.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "${provider.name} (${models.size})",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                        val collapsed = isProviderGroupCollapsed(provider.id, collapsedProviderIds, query)
+                        item(key = "provider-header-${provider.id}") {
+                            ProviderPickerHeader(
+                                name = provider.name,
+                                modelCount = models.size,
+                                collapsed = collapsed,
+                                onToggleCollapsed = {
+                                    // While searching every group is forced open; a tap then would only
+                                    // flip a hidden flag that surprises the user once the query is cleared.
+                                    if (query.isBlank()) {
+                                        collapsedProviderIds = collapsedProviderIds.toggleCollapsedProvider(provider.id)
+                                    }
+                                },
                             )
                         }
-                        items(models, key = { "model-${provider.id}-${it.id}" }) { model ->
-                            ModelRow(
-                                model = model,
-                                selected = provider.id == selectedProviderId && model.id == selectedModelId,
-                                isFavorite = "${provider.id}/${model.id}" in favoriteModelKeys,
-                                onClick = { onSelectModel(provider.id, model.id) },
-                                onToggleFavorite = { onToggleFavorite(provider.id, model.id) },
-                            )
+                        if (!collapsed) {
+                            items(models, key = { "model-${provider.id}-${it.id}" }) { model ->
+                                ModelRow(
+                                    model = model,
+                                    selected = provider.id == selectedProviderId && model.id == selectedModelId,
+                                    isFavorite = "${provider.id}/${model.id}" in favoriteModelKeys,
+                                    onClick = { onSelectModel(provider.id, model.id) },
+                                    onToggleFavorite = { onToggleFavorite(provider.id, model.id) },
+                                )
+                            }
                         }
                     }
                 }
@@ -339,6 +364,43 @@ fun ModelAndRuntimePickerSheet(
                 Spacer(Modifier.height(24.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun ProviderPickerHeader(
+    name: String,
+    modelCount: Int,
+    collapsed: Boolean,
+    onToggleCollapsed: () -> Unit,
+) {
+    val stateLabel = stringResource(if (collapsed) R.string.state_collapsed else R.string.state_expanded)
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(top = Spacing.sm)
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = onToggleCollapsed)
+                .semantics { stateDescription = stateLabel }
+                .padding(vertical = Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+    ) {
+        Icon(
+            imageVector = if (collapsed) Icons.Default.ChevronRight else Icons.Default.ExpandMore,
+            contentDescription = stringResource(R.string.cd_expand_collapse),
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = "$name ($modelCount)",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
