@@ -153,7 +153,10 @@ class DebianRootfsInstaller(
                     "apt-get update -qq && " +
                     "DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends " +
                     "${packages.filterNot { it == "gh" }.joinToString(" ")} && " +
-                    "rm -rf /var/lib/apt/lists/*" + GuestSearchTools.astGrepStep(packages) + GuestSearchTools.tgrepStep(),
+                    APT_LISTS_CLEANUP +
+                    GuestSearchTools.astGrepStep(packages) +
+                    GuestSearchTools.tgrepStep() +
+                    GuestSearchTools.uvStep(GuestToolUpdate.Flavor.DEBIAN),
                 installLog,
             )
         awaitInstall(process, installLog, isActive) { InstallerErrors.Debian.toolsTimedOut() }
@@ -337,7 +340,7 @@ class DebianRootfsInstaller(
                     "https://cli.github.com/packages stable main\" > /etc/apt/sources.list.d/github-cli.list && " +
                     "apt-get update -qq && " +
                     "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gh && " +
-                    "rm -rf /var/lib/apt/lists/*",
+                    APT_LISTS_CLEANUP,
             )
         val installLog =
             File(runtimeDirectory, "logs/debian-gh-install.log").apply {
@@ -376,6 +379,9 @@ class DebianRootfsInstaller(
 
     internal companion object {
         private const val TERMINATION_WAIT_SECONDS = 15L
+
+        /** Frees the package index apt-get downloaded, once the packages are in. */
+        private const val APT_LISTS_CLEANUP = "rm -rf /var/lib/apt/lists/*"
 
         val REQUIRED_RUNTIME_PACKAGES =
             listOf(

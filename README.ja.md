@@ -333,7 +333,7 @@ npx qrcode "opencode://connect?name=Mac%20mini&url=http%3A%2F%2F192.168.1.10%3A4
 1. APKに同梱されているPRootランナーを検証します。
 2. Alpine Linuxのミニrootfsとエージェントを公式リポジトリからダウンロードし、それらのSHA-256チェックサムを確認します。
 3. それらをアプリのプライベートストレージに抽出します。
-4. Alpine内にGit、bash、curl、ripgrep、fd、universal-ctags、およびCA証明書をインストールし、tgrepを追加します。また、選択した場合は、開発用ツールチェーン一式をインストールします。
+4. Alpine内にGit、bash、curl、ripgrep、fd、universal-ctags、およびCA証明書をインストールし、tgrepとuvを追加します。また、選択した場合は、開発用ツールチェーン一式をインストールします。
 5. オンデマンドでエージェントを起動し、各エージェントが独自のプロトコルを介してアプリと通信するようにし、アプリをローカルランタイムに切り替えます。
 
 アプリのリリースに合わせて更新されたピン留めバージョン（[`local-runtime-manifest.json`](app/src/main/assets/local-runtime-manifest.json) および [`AntigravityManifest.kt`](app/src/main/java/com/yugahashimoto/andcode/runtime/local/AntigravityManifest.kt) を参照）：

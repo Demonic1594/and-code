@@ -423,7 +423,7 @@ Setup, started from the first-run guide or **Settings → Local runtime**:
    SHA-256 checksums.
 3. Extracts them into the app's private storage.
 4. Installs Git, bash, curl, ripgrep, fd, universal-ctags and CA certificates inside Alpine, adds
-   tgrep, and installs the complete development toolchain if you chose it.
+   tgrep and uv, and installs the complete development toolchain if you chose it.
 5. Starts agents on demand, each talking to the app over its own protocol, and switches the app to the
    local runtime.
 

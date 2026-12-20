@@ -17,6 +17,9 @@ class GuestToolUpdateTest {
     @get:Rule
     val folder = TemporaryFolder()
 
+    /** Where the steps put uv: the program is the only record that a guest has it. */
+    private val uv = "usr/local/bin/uv"
+
     private fun alpine(vararg world: String): File =
         folder.newFolder().apply {
             File(this, "etc/apk").mkdirs()
@@ -46,13 +49,15 @@ class GuestToolUpdateTest {
         assertTrue(missing.tgrep)
         // No npm, so no ast-grep: a new install without the development toolchain has none either.
         assertFalse(missing.astGrep)
-        assertEquals("ctags,fd,tgrep", missing.describe())
+        assertTrue("an environment set up before uv joined the install has none", missing.uv)
+        assertEquals("ctags,fd,tgrep,uv", missing.describe())
     }
 
     @Test
     fun `an up-to-date Alpine environment needs nothing and the check starts no guest`() {
         val rootfs = alpine(*LocalRuntimeInstaller.REQUIRED_RUNTIME_PACKAGES.toTypedArray(), "npm")
         rootfs.program("usr/local/bin/tgrep")
+        rootfs.program(uv)
         // npm links its programs to an absolute guest path the host cannot resolve.
         File(rootfs, "usr/local/bin/ast-grep").toPath().let { Files.createSymbolicLink(it, File("/usr/local/lib/node_modules/x").toPath()) }
 
@@ -63,6 +68,7 @@ class GuestToolUpdateTest {
     fun `ast-grep is missing only where npm is installed`() {
         val rootfs = alpine(*LocalRuntimeInstaller.REQUIRED_RUNTIME_PACKAGES.toTypedArray(), "npm>=10", "py3-pip@main")
         rootfs.program("usr/local/bin/tgrep")
+        rootfs.program(uv)
 
         val missing = GuestToolUpdate.missing(rootfs, Flavor.ALPINE, "x86_64")!!
 
@@ -81,6 +87,17 @@ class GuestToolUpdateTest {
     fun `tgrep is not counted on an architecture it is not published for`() {
         val rootfs = alpine(*LocalRuntimeInstaller.REQUIRED_RUNTIME_PACKAGES.toTypedArray())
         assertTrue(GuestToolUpdate.missing(rootfs, Flavor.ALPINE, "armeabi-v7a")!!.isEmpty)
+    }
+
+    @Test
+    fun `uv is added to the command only when it is missing, from the build for that guest`() {
+        Flavor.entries.forEach { flavor ->
+            val withoutUv = GuestToolUpdate.script(flavor, GuestToolUpdate.Missing(emptyList(), astGrep = false, tgrep = false))
+            assertFalse(withoutUv, withoutUv.contains("astral-sh"))
+
+            val withUv = GuestToolUpdate.script(flavor, GuestToolUpdate.Missing(emptyList(), astGrep = false, tgrep = false, uv = true))
+            assertTrue(withUv, withUv.endsWith(GuestSearchTools.uvStep(flavor)))
+        }
     }
 
     @Test
@@ -108,6 +125,7 @@ class GuestToolUpdateTest {
 
         assertEquals(listOf("fd-find", "universal-ctags"), missing.packages)
         assertTrue(missing.tgrep)
+        assertTrue(missing.uv)
         assertFalse("gh" in required)
     }
 
@@ -151,8 +169,16 @@ class GuestToolUpdateTest {
             }
         }
         Flavor.entries.forEach { flavor ->
+            // Everything the command can be asked to install, with every command it would run stubbed.
+            val everything =
+                GuestToolUpdate.Missing(
+                    GuestToolUpdate.requiredPackages(flavor).take(1),
+                    astGrep = true,
+                    tgrep = true,
+                    uv = true,
+                )
             val script =
-                GuestToolUpdate.script(flavor, GuestToolUpdate.Missing(listOf("fd"), astGrep = true, tgrep = true))
+                GuestToolUpdate.script(flavor, everything)
                     // The guest's own paths and PATH, pointed at the stubs.
                     .replace(DebianRootfsInstaller.GUEST_ENV, "")
                     .replace("export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin && ", "")
