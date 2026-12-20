@@ -24,8 +24,11 @@ import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.core.api.ProviderCatalog
 import com.yugahashimoto.andcode.core.api.QuestionPrompt
 import com.yugahashimoto.andcode.core.api.QuestionRequest
+import com.yugahashimoto.andcode.data.security.InMemorySharedPreferences
 import com.yugahashimoto.andcode.data.settings.Draft
 import com.yugahashimoto.andcode.data.settings.DraftStore
+import com.yugahashimoto.andcode.data.settings.SessionEffort
+import com.yugahashimoto.andcode.data.settings.SessionEffortRepository
 import com.yugahashimoto.andcode.feature.workspace.ChatWorktrees
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.LocalAgent
@@ -81,6 +84,18 @@ class ChatViewModelTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    private companion object {
+        // Ids the tests of a chat's own effort use, each named once: DeepSource reports a string
+        // literal that occurs three times in one file.
+        const val EFFORT_PROVIDER = "provider"
+        const val EFFORT_MODEL = "model"
+        const val EFFORT_OTHER_MODEL = "another"
+        const val EFFORT_NEW_MODEL = "current"
+        const val EFFORT_REMOVED_PROVIDER = "removed"
+        const val EFFORT_RETIRED_MODEL = "retired"
+        const val EFFORT_SAVED_MODEL = "saved"
     }
 
     /**
@@ -2986,7 +3001,9 @@ class ChatViewModelTest {
             val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(forcesQueue = true))
             val viewModel = ChatViewModel(backend)
             advanceUntilIdle()
+            viewModel.selectConfiguration(EFFORT_PROVIDER, EFFORT_MODEL, null)
 
+            viewModel.selectVariant("high")
             viewModel.sendMessage("first")
             advanceUntilIdle()
             viewModel.sendMessage("second")
@@ -2994,6 +3011,7 @@ class ChatViewModelTest {
 
             viewModel.openSession("s2", "Another chat")
             advanceUntilIdle()
+            viewModel.selectVariant("low")
             // s1's turn ends while s2 is on screen; its idle is ignored for the active chat.
             backend.events.tryEmit(OpenCodeEvent.SessionIdle("s1"))
             advanceUntilIdle()
@@ -3001,6 +3019,7 @@ class ChatViewModelTest {
 
             viewModel.openSession("s1", "First chat")
             advanceUntilIdle()
+            assertEquals("high", backend.sentPrompts.last().second.variant)
 
             assertEquals(listOf("s1" to "first", "s1" to "second"), backend.sentPrompts.map { it.first to it.second.text })
             assertEquals(1, viewModel.uiState.value.messages.count { it.isUser && it.text == "second" })
@@ -3016,14 +3035,17 @@ class ChatViewModelTest {
             val backend = FakeBackend(healthy = false)
             val viewModel = ChatViewModel(backend, eventFlow = backend.events)
             advanceUntilIdle()
+            viewModel.selectConfiguration(EFFORT_PROVIDER, EFFORT_MODEL, null)
 
             viewModel.openSession("s1", "First chat")
             advanceUntilIdle()
+            viewModel.selectVariant("high")
             viewModel.sendMessage("offline")
             advanceUntilIdle()
 
             viewModel.openSession("s2", "Another chat")
             advanceUntilIdle()
+            viewModel.selectVariant("low")
             backend.events.tryEmit(OpenCodeEvent.ServerConnected)
             advanceUntilIdle()
 
@@ -3031,6 +3053,7 @@ class ChatViewModelTest {
 
             viewModel.openSession("s1", "First chat")
             advanceUntilIdle()
+            assertEquals("high", backend.sentPrompts.last().second.variant)
 
             assertEquals(listOf("s1" to "offline"), backend.sentPrompts.map { it.first to it.second.text })
         }
@@ -4586,6 +4609,543 @@ class ChatViewModelTest {
         }
 
     @Test
+    fun `each session displays and sends its own effort on the same model`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.selectConfiguration(EFFORT_PROVIDER, EFFORT_MODEL, null)
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+            viewModel.selectVariant("high")
+            viewModel.openSession("s2")
+            assertNull(viewModel.uiState.value.selectedVariant)
+            advanceUntilIdle()
+            viewModel.selectVariant("low")
+            viewModel.sendMessage("second")
+            advanceUntilIdle()
+
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+            assertEquals("high", viewModel.uiState.value.selectedVariant)
+            viewModel.sendMessage("first")
+            advanceUntilIdle()
+            assertEquals(listOf("s2" to "low", "s1" to "high"), backend.sentPrompts.map { it.first to it.second.variant })
+
+            viewModel.newSession()
+            assertNull(viewModel.uiState.value.selectedVariant)
+            viewModel.openSession("s2")
+            advanceUntilIdle()
+            assertEquals("low", viewModel.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `a suspended first send keeps its effort while the session saves the newest choice`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val store = SessionEffortRepository(InMemorySharedPreferences())
+            val first = ChatViewModel(backend, effortStore = store)
+            advanceUntilIdle()
+            first.selectConfiguration("p", "m", null)
+            first.selectVariant("high")
+            first.sendMessage("initial")
+            first.selectVariant("low")
+            advanceUntilIdle()
+            assertEquals("high", backend.sentPrompts.single().second.variant)
+
+            val reopened = ChatViewModel(backend, effortStore = store)
+            reopened.openSession("s1")
+            advanceUntilIdle()
+            reopened.selectConfiguration("elsewhere", "m", null, fromPreferences = true)
+            assertEquals("low", reopened.uiState.value.selectedVariant)
+            assertEquals("p", reopened.uiState.value.selectedProviderId)
+        }
+
+    @Test
+    fun `a late first send never stores the new chat effort on the old chat`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.selectConfiguration("p", "m", null)
+            viewModel.selectVariant("high")
+            viewModel.sendMessage("first")
+            viewModel.newSession()
+            viewModel.selectVariant("low")
+            advanceUntilIdle()
+
+            assertEquals("high", backend.sentPrompts.single().second.variant)
+            assertEquals("low", viewModel.uiState.value.selectedVariant)
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+            assertEquals("high", viewModel.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `leaving during creation saves the last edit but sends the original effort`() =
+        runTest(dispatcher) {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val backend = FakeBackend()
+            backend.beforeCreate = { gate.await() }
+            backend.historyMessages = historyWithModel("p", "m")
+            val store = SessionEffortRepository(InMemorySharedPreferences())
+            val vm = ChatViewModel(backend, effortStore = store)
+            advanceUntilIdle()
+            vm.selectVariant("high", "p", "m")
+            vm.sendMessage("first")
+            runCurrent()
+            assertEquals(1, backend.createSessionCalls)
+            vm.selectVariant("minimal")
+            vm.selectVariant("low")
+            vm.openSession("other")
+            vm.selectVariant("high", "other", EFFORT_OTHER_MODEL)
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals("high", backend.sentPrompts.single().second.variant)
+            assertEquals(SessionEffort("p", "m", "low"), store.load(backend.id, "s1"))
+            assertEquals(SessionEffort("other", EFFORT_OTHER_MODEL, "high"), store.load(backend.id, "other"))
+            val reopened = ChatViewModel(backend, effortStore = store)
+            reopened.openSession("s1")
+            advanceUntilIdle()
+            assertEquals("low", reopened.uiState.value.selectedVariant)
+            reopened.sendMessage("second")
+            advanceUntilIdle()
+            assertEquals("low", backend.sentPrompts.last().second.variant)
+        }
+
+    @Test
+    fun `default chosen before leaving a pending draft stays explicit after reopening`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val store = SessionEffortRepository(InMemorySharedPreferences())
+            val vm = ChatViewModel(backend, effortStore = store)
+            advanceUntilIdle()
+            vm.selectVariant("high", "p", "m")
+            vm.sendMessage("first")
+            vm.selectVariant(null)
+            vm.newSession()
+            vm.selectVariant("low", "p", "m")
+            advanceUntilIdle()
+            assertEquals("high", backend.sentPrompts.single().second.variant)
+            assertEquals(SessionEffort("p", "m", null), store.load(backend.id, "s1"))
+            vm.openSession("s1")
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `a chat that chose Default opens on it, beside a chat that showed the level remembered for the model`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val store = SessionEffortRepository(InMemorySharedPreferences())
+            store.save(backend.id, "s1", SessionEffort("p", "m", null))
+            val catalogue =
+                catalogueOffering(
+                    backend.id,
+                    ("p" to "m") to listOf("low", "high"),
+                )
+            val vm =
+                ChatViewModel(
+                    backend,
+                    runtimeCatalogue = { catalogue },
+                    initialThinkingLevels = mapOf("p/m" to "high"),
+                    effortStore = store,
+                )
+            advanceUntilIdle()
+            // A new chat, on screen before this one was opened: it has no effort of its own and shows
+            // the level remembered for its model.
+            vm.selectConfiguration("p", "m", null)
+            assertEquals("high", vm.uiState.value.selectedVariant)
+
+            vm.openSession("s1")
+            advanceUntilIdle()
+
+            // The Default this chat chose is its own, and is not replaced by what was on screen.
+            assertNull(vm.uiState.value.selectedVariant)
+            assertEquals(SessionEffort("p", "m", null), vm.uiState.value.effort)
+            vm.sendMessage("on default")
+            advanceUntilIdle()
+            assertNull(backend.sentPrompts.single().second.variant)
+        }
+
+    @Test
+    fun `changing models before leaving a pending draft drops its old effort`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val store = SessionEffortRepository(InMemorySharedPreferences())
+            val vm = ChatViewModel(backend, effortStore = store)
+            advanceUntilIdle()
+            vm.selectVariant("high", "p", "m")
+            vm.sendMessage("first")
+            vm.selectConfiguration("p", EFFORT_OTHER_MODEL, null)
+            vm.newSession()
+            advanceUntilIdle()
+            assertEquals("m", backend.sentPrompts.single().second.modelId)
+            assertNull(store.load(backend.id, "s1"))
+        }
+
+    @Test
+    fun `an effort chosen for another model survives the old transcript without sending`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.historyMessages = historyWithModel("old", "previous")
+            val vm = ChatViewModel(backend)
+            vm.openSession("s1")
+            advanceUntilIdle()
+            vm.selectVariant("low", "new", EFFORT_NEW_MODEL)
+            vm.newSession()
+            vm.openSession("s1")
+            advanceUntilIdle()
+            assertEquals(SessionEffort("new", EFFORT_NEW_MODEL, "low"), vm.uiState.value.effort)
+        }
+
+    @Test
+    fun `a null preference correction clears a removed provider and its saved effort`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val store = SessionEffortRepository(InMemorySharedPreferences())
+            val vm = ChatViewModel(backend, effortStore = store)
+            vm.openSession("s1")
+            advanceUntilIdle()
+            vm.selectVariant("high", EFFORT_REMOVED_PROVIDER, "m")
+            vm.selectConfiguration(null, null, null, fromPreferences = true)
+            assertNull(store.load(backend.id, "s1"))
+            vm.sendMessage("next")
+            advanceUntilIdle()
+            val request = backend.sentPrompts.single().second
+            assertNull(request.providerId)
+            assertNull(request.modelId)
+            assertNull(request.variant)
+        }
+
+    @Test
+    fun `a newly connected provider keeps its effort when the previous preference replays`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val model = OpenCodeModel("m", variants = mapOf("high" to JsonPrimitive("high")))
+            val providers = listOf("old", "new").map { OpenCodeProvider(it, models = mapOf("m" to model)) }
+            val catalogue =
+                RuntimeModelCatalogue(
+                    backend.id,
+                    ProviderCatalog(all = providers, connected = listOf("old", "new")),
+                    isRefreshing = false,
+                    preferredProviderId = "old",
+                    preferredModelId = "m",
+                )
+            val store = SessionEffortRepository(InMemorySharedPreferences())
+            val vm = ChatViewModel(backend, runtimeCatalogue = { catalogue }, effortStore = store)
+            vm.openSession("s1")
+            advanceUntilIdle()
+            vm.selectVariant("high", "new", "m")
+            vm.selectConfiguration("old", "m", null, fromPreferences = true)
+            assertEquals(SessionEffort("new", "m", "high"), store.load(backend.id, "s1"))
+            assertEquals("new", vm.uiState.value.selectedProviderId)
+            assertEquals("high", vm.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `a disconnected provider in the server cache stays cleared through history and reopen`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.historyMessages = historyWithModel(EFFORT_REMOVED_PROVIDER, "m")
+            val model = OpenCodeModel("m", variants = mapOf("high" to JsonPrimitive("high")))
+            val provider = OpenCodeProvider(EFFORT_REMOVED_PROVIDER, models = mapOf("m" to model))
+            var catalogue =
+                RuntimeModelCatalogue(
+                    backend.id,
+                    ProviderCatalog(all = listOf(provider), connected = listOf(EFFORT_REMOVED_PROVIDER)),
+                    isRefreshing = false,
+                    preferredProviderId = EFFORT_REMOVED_PROVIDER,
+                    preferredModelId = "m",
+                )
+            val store = SessionEffortRepository(InMemorySharedPreferences())
+            store.save(backend.id, "s1", SessionEffort(EFFORT_REMOVED_PROVIDER, "m", "high"))
+            val vm = ChatViewModel(backend, runtimeCatalogue = { catalogue }, effortStore = store)
+            vm.openSession("s1")
+            assertEquals("high", vm.uiState.value.selectedVariant)
+            catalogue = catalogue.copy(disconnectedProviderIds = setOf(EFFORT_REMOVED_PROVIDER), isRefreshing = true)
+            vm.selectConfiguration(null, null, null, fromPreferences = true)
+            assertNull(vm.uiState.value.selectedProviderId)
+            advanceUntilIdle()
+            assertNull(store.load(backend.id, "s1"))
+            catalogue = catalogue.copy(isRefreshing = false)
+            vm.newSession()
+            vm.openSession("s1")
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.selectedProviderId)
+            assertNull(vm.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `an immediate send observes a disconnect before the preference effect`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            var catalogue = RuntimeModelCatalogue(backend.id, ProviderCatalog(), isRefreshing = true)
+            val vm = ChatViewModel(backend, runtimeCatalogue = { catalogue })
+            advanceUntilIdle()
+            vm.selectVariant("high", "p", "m")
+            catalogue = catalogue.copy(disconnectedProviderIds = setOf("p"))
+            vm.sendMessage("now")
+            advanceUntilIdle()
+            val request = backend.sentPrompts.single().second
+            assertNull(request.providerId)
+            assertNull(request.modelId)
+            assertNull(request.variant)
+        }
+
+    @Test
+    fun `a settled Codex catalogue clears a retired model even when history names it`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(), agent = LocalAgent.CODEX)
+            backend.transcript = historyWithModel("openai", EFFORT_RETIRED_MODEL)
+            val store = SessionEffortRepository(InMemorySharedPreferences())
+            val saved = SessionEffort("openai", EFFORT_RETIRED_MODEL, "high")
+            store.save(backend.id, "s1", saved)
+            val provider = OpenCodeProvider("openai", models = mapOf(EFFORT_NEW_MODEL to OpenCodeModel(EFFORT_NEW_MODEL)))
+            var catalogue: RuntimeModelCatalogue? = null
+            val vm = ChatViewModel(backend, runtimeCatalogue = { catalogue }, effortStore = store)
+            advanceUntilIdle()
+            vm.openSession("s1")
+            vm.selectConfiguration(null, null, null, fromPreferences = true)
+            assertEquals(saved, vm.uiState.value.effort)
+            catalogue =
+                RuntimeModelCatalogue(
+                    backend.id,
+                    ProviderCatalog(all = listOf(provider), connected = listOf("openai")),
+                    isRefreshing = true,
+                )
+            vm.selectConfiguration(null, null, null, fromPreferences = true)
+            assertEquals(saved, store.load(backend.id, "s1"))
+            catalogue = catalogue.copy(isRefreshing = false)
+            vm.selectConfiguration(null, null, null, fromPreferences = true)
+            assertNull(vm.uiState.value.selectedModelId)
+            assertNull(store.load(backend.id, "s1"))
+            advanceUntilIdle()
+            vm.newSession()
+            vm.openSession("s1")
+            advanceUntilIdle()
+            vm.sendMessage("use default")
+            runCurrent()
+            val request = backend.sentPrompts.single().second
+            assertNull(request.providerId)
+            assertNull(request.modelId)
+            assertNull(request.variant)
+        }
+
+    @Test
+    fun `a Codex dispatch before the refresh effect uses the valid preference and its fast tier`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(), agent = LocalAgent.CODEX)
+            var catalogue: RuntimeModelCatalogue? = null
+            val vm = ChatViewModel(backend, runtimeCatalogue = { catalogue }, initialCodexFastMode = true)
+            advanceUntilIdle()
+            vm.selectVariant("high", "openai", EFFORT_RETIRED_MODEL)
+            val model = OpenCodeModel(EFFORT_NEW_MODEL, codexFastServiceTier = "flex", codexFastDescription = "Current fast")
+            val provider = OpenCodeProvider("openai", models = mapOf(EFFORT_NEW_MODEL to model))
+            catalogue =
+                RuntimeModelCatalogue(
+                    backend.id,
+                    ProviderCatalog(all = listOf(provider), connected = listOf("openai")),
+                    isRefreshing = false,
+                    preferredProviderId = "openai",
+                    preferredModelId = EFFORT_NEW_MODEL,
+                )
+            vm.sendMessage("send immediately")
+            runCurrent()
+            val request = backend.sentPrompts.single().second
+            assertEquals(EFFORT_NEW_MODEL, request.modelId)
+            assertEquals("flex", request.serviceTier)
+            assertEquals("Current fast", vm.uiState.value.fastModeDescription)
+            assertNull(request.variant)
+        }
+
+    @Test
+    fun `a Codex card reply starting a new turn also checks for a retired model`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(supportsSteering = true), agent = LocalAgent.CODEX)
+            var catalogue: RuntimeModelCatalogue? = null
+            val vm = ChatViewModel(backend, runtimeCatalogue = { catalogue })
+            vm.openSession("s1")
+            advanceUntilIdle()
+            vm.selectVariant("high", "openai", EFFORT_RETIRED_MODEL)
+            val provider = OpenCodeProvider("openai", models = mapOf(EFFORT_NEW_MODEL to OpenCodeModel(EFFORT_NEW_MODEL)))
+            catalogue =
+                RuntimeModelCatalogue(
+                    backend.id,
+                    ProviderCatalog(all = listOf(provider), connected = listOf("openai")),
+                    isRefreshing = false,
+                )
+            assertTrue(vm.sendAsyncReply("s1", "Rows"))
+            runCurrent()
+            val request = backend.sentPrompts.single().second
+            assertNull(request.modelId)
+            assertNull(request.variant)
+        }
+
+    @Test
+    fun `a cold start with a placeholder model preserves effort until its metadata arrives`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val store = SessionEffortRepository(InMemorySharedPreferences())
+            val high = SessionEffort("p", "m", "high")
+            store.save(backend.id, "s1", high)
+
+            fun snapshot(vararg levels: String): RuntimeModelCatalogue {
+                val model = OpenCodeModel("m", variants = levels.associateWith { JsonPrimitive(it) })
+                val provider = OpenCodeProvider("p", models = mapOf("m" to model))
+                return RuntimeModelCatalogue(backend.id, ProviderCatalog(all = listOf(provider)), isRefreshing = false)
+            }
+
+            var catalogue = snapshot()
+            val vm = ChatViewModel(backend, runtimeCatalogue = { catalogue }, effortStore = store)
+            vm.openSession("s1")
+            advanceUntilIdle()
+            vm.sendMessage("before metadata")
+            advanceUntilIdle()
+            assertNull(backend.sentPrompts.single().second.variant)
+            assertEquals(high, store.load(backend.id, "s1"))
+            catalogue = snapshot("high", "low")
+            vm.revalidateModelSelection()
+            assertEquals("high", vm.uiState.value.selectedVariant)
+            vm.sendMessage("with metadata")
+            advanceUntilIdle()
+            assertEquals("high", backend.sentPrompts.last().second.variant)
+            catalogue = snapshot("low")
+            vm.revalidateModelSelection()
+            assertEquals(high.copy(variant = null), store.load(backend.id, "s1"))
+            catalogue = snapshot("high", "low")
+            vm.revalidateModelSelection()
+            assertNull(vm.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `late history cannot resurrect an effort invalidated during loading`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.historyMessages = historyWithModel("p", "m")
+            val model = OpenCodeModel("m", variants = mapOf("low" to JsonPrimitive("low")))
+            val provider = OpenCodeProvider("p", models = mapOf("m" to model))
+            var catalogue = RuntimeModelCatalogue(backend.id, ProviderCatalog(all = listOf(provider)), isRefreshing = true)
+            val store = SessionEffortRepository(InMemorySharedPreferences())
+            store.save(backend.id, "s1", SessionEffort("p", "m", "high"))
+            val vm = ChatViewModel(backend, runtimeCatalogue = { catalogue }, effortStore = store)
+            vm.openSession("s1")
+            assertEquals("high", vm.uiState.value.selectedVariant)
+            catalogue = catalogue.copy(isRefreshing = false)
+            vm.revalidateModelSelection()
+            catalogue = catalogue.copy(isRefreshing = true)
+            advanceUntilIdle()
+            assertEquals(SessionEffort("p", "m", null), vm.uiState.value.effort)
+        }
+
+    @Test
+    fun `only a settled catalogue from this runtime can replace a removed provider`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val provider = OpenCodeProvider("next", models = mapOf("m" to OpenCodeModel("m")))
+            var catalogue =
+                RuntimeModelCatalogue(
+                    "another-runtime",
+                    ProviderCatalog(all = listOf(provider), connected = listOf("next")),
+                    isRefreshing = false,
+                    preferredProviderId = "next",
+                    preferredModelId = "m",
+                )
+            val vm = ChatViewModel(backend, runtimeCatalogue = { catalogue })
+            advanceUntilIdle()
+            vm.selectVariant("high", EFFORT_REMOVED_PROVIDER, "m")
+            vm.selectConfiguration(null, null, null, fromPreferences = true)
+            assertEquals("high", vm.uiState.value.selectedVariant)
+            catalogue = catalogue.copy(runtimeId = backend.id, isRefreshing = true)
+            vm.selectConfiguration(null, null, null, fromPreferences = true)
+            assertEquals("high", vm.uiState.value.selectedVariant)
+            catalogue = catalogue.copy(isRefreshing = false)
+            vm.selectConfiguration("next", "m", null, fromPreferences = true)
+            vm.sendMessage("next")
+            advanceUntilIdle()
+            assertEquals("next", backend.sentPrompts.single().second.providerId)
+            assertNull(backend.sentPrompts.single().second.variant)
+        }
+
+    @Test
+    fun `a command creating a session also saves the latest draft effort`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            val store = SessionEffortRepository(InMemorySharedPreferences())
+            val vm = ChatViewModel(backend, effortStore = store)
+            advanceUntilIdle()
+            vm.selectVariant("high", "p", "m")
+            vm.sendSlashCommand("changelog", "")
+            vm.selectVariant("low")
+            vm.newSession()
+            advanceUntilIdle()
+            assertEquals(SessionEffort("p", "m", "low"), store.load(backend.id, "s1"))
+        }
+
+    @Test
+    fun `an offline prompt uses the selection at reconnect`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(abortsBeforeInterrupt = true))
+            val vm = ChatViewModel(backend, backend.events)
+            vm.selectVariant("high", "p", "m")
+            vm.sendMessage("held")
+            advanceUntilIdle()
+            assertTrue(backend.sentPrompts.isEmpty())
+            vm.selectVariant("low")
+            backend.events.tryEmit(OpenCodeEvent.ServerConnected)
+            advanceUntilIdle()
+            assertEquals("low", backend.sentPrompts.single().second.variant)
+        }
+
+    @Test
+    fun `queued turns take the latest effort when dispatched`() =
+        runTest(dispatcher) {
+            val backend = FakeRuntimeTargetBackend(RuntimeCapabilities(forcesQueue = true))
+            val vm = ChatViewModel(backend)
+            advanceUntilIdle()
+            vm.selectVariant("high", "p", "m")
+            vm.sendMessage("first")
+            advanceUntilIdle()
+            vm.sendMessage("queued")
+            vm.selectVariant("low")
+            backend.events.tryEmit(OpenCodeEvent.SessionIdle("s1"))
+            advanceUntilIdle()
+            assertEquals(listOf("high", "low"), backend.sentPrompts.map { it.second.variant })
+        }
+
+    @Test
+    fun `switching models discards only this session effort and does not pin an unrelated model`() =
+        runTest(dispatcher) {
+            val viewModel = ChatViewModel(FakeBackend())
+            advanceUntilIdle()
+            viewModel.selectConfiguration("p", "m", null)
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+            viewModel.selectVariant("high")
+            viewModel.selectConfiguration("p", EFFORT_OTHER_MODEL, null)
+            viewModel.selectConfiguration("p", "m", null, fromPreferences = true)
+            assertEquals("m", viewModel.uiState.value.selectedModelId)
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+            assertNull(viewModel.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `late history cannot overwrite a selection made while it loaded`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.historyMessages = historyWithModel("old", "previous")
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.openSession("s1")
+            viewModel.selectVariant("high", EFFORT_NEW_MODEL, EFFORT_MODEL)
+            advanceUntilIdle()
+            assertEquals(EFFORT_NEW_MODEL, viewModel.uiState.value.selectedProviderId)
+            assertEquals("high", viewModel.uiState.value.selectedVariant)
+        }
+
+    @Test
     fun `switching model clears a reasoning-effort variant the new model may not offer`() =
         runTest(dispatcher) {
             val backend = FakeBackend()
@@ -4777,6 +5337,53 @@ class ChatViewModelTest {
 
             assertEquals("opus", viewModel.uiState.value.selectedModelId)
             assertEquals("max", viewModel.uiState.value.selectedVariant)
+        }
+
+    @Test
+    fun `restoring a saved model drops the previous fast tier and follows a late catalogue`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            var catalogue: RuntimeModelCatalogue? = null
+            val viewModel = ChatViewModel(backend, runtimeCatalogue = { catalogue }, initialCodexFastMode = true)
+            advanceUntilIdle()
+            viewModel.selectConfiguration("p", EFFORT_SAVED_MODEL, null)
+            viewModel.openSession("s1")
+            advanceUntilIdle()
+            viewModel.selectVariant("high")
+            viewModel.newSession()
+            viewModel.selectConfiguration("p", "fast", null, fastServiceTier = "flex", fastDescription = "Fast")
+            assertTrue(viewModel.uiState.value.fastModeEnabled)
+
+            viewModel.openSession("s1")
+            // The composer can submit before the first history read even starts.
+            assertTrue(viewModel.uiState.value.isLoadingHistory)
+            assertEquals(EFFORT_SAVED_MODEL, viewModel.uiState.value.selectedModelId)
+            assertFalse(viewModel.uiState.value.fastModeAvailable)
+            assertNull(viewModel.uiState.value.fastModeDescription)
+            viewModel.sendMessage("standard")
+            advanceUntilIdle()
+            val sent = backend.sentPrompts.single().second
+            assertEquals(EFFORT_SAVED_MODEL, sent.modelId)
+            assertEquals("high", sent.variant)
+            assertNull(sent.serviceTier)
+
+            val model = OpenCodeModel(EFFORT_SAVED_MODEL, codexFastServiceTier = "fast", codexFastDescription = "Restored")
+            catalogue =
+                RuntimeModelCatalogue(
+                    runtimeId = backend.id,
+                    providers = ProviderCatalog(all = listOf(OpenCodeProvider("p", models = mapOf(EFFORT_SAVED_MODEL to model)))),
+                    isRefreshing = false,
+                )
+            viewModel.revalidateModelSelection()
+            assertTrue(viewModel.uiState.value.fastModeEnabled)
+            assertEquals("Restored", viewModel.uiState.value.fastModeDescription)
+            viewModel.sendMessage("restored")
+            advanceUntilIdle()
+            assertEquals("fast", backend.sentPrompts.last().second.serviceTier)
+
+            viewModel.newSession()
+            assertEquals("fast", viewModel.uiState.value.selectedModelId)
+            assertEquals("Fast", viewModel.uiState.value.fastModeDescription)
         }
 
     @Test
@@ -5287,6 +5894,7 @@ class ChatViewModelTest {
         var createSessionCalls = 0
         var lastCreateDirectory: String? = null
         var historyMessages: List<OpenCodeMessage> = emptyList()
+        var beforeCreate: suspend () -> Unit = {}
         var historyMessagesBySession: Map<String, List<OpenCodeMessage>> = emptyMap()
 
         /**
@@ -5325,6 +5933,7 @@ class ChatViewModelTest {
         ): OpenCodeSession {
             if (failCreateSession) throw IOException("connection refused")
             createSessionCalls++
+            beforeCreate()
             lastCreateDirectory = directory
             return OpenCodeSession(
                 id = "s1",
@@ -5411,6 +6020,7 @@ class ChatViewModelTest {
 
         /** Aborts and prompt sends in the order the ViewModel issued them. */
         val calls = mutableListOf<String>()
+        var beforeCreate: suspend () -> Unit = {}
 
         /** What the transcript endpoint reports; defaults to nothing being persisted. */
         var transcript: List<OpenCodeMessage> = emptyList()
@@ -5488,7 +6098,10 @@ class ChatViewModelTest {
         override suspend fun createSession(
             title: String?,
             directory: String?,
-        ): OpenCodeSession = OpenCodeSession(id = "s1", title = title ?: "", directory = directory, time = OpenCodeTime(created = 1))
+        ): OpenCodeSession {
+            beforeCreate()
+            return OpenCodeSession(id = "s1", title = title.orEmpty(), directory = directory, time = OpenCodeTime(created = 1))
+        }
 
         /** When set, [listMessages] throws this instead of returning [transcript] - simulates the reload itself failing. */
         var listMessagesFailure: Throwable? = null

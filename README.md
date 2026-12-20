@@ -123,7 +123,8 @@ features in full: where to find it and exactly how it behaves.
 - **Share the whole chat.** Share or copy a chat as Markdown, let the agent read its own transcript,
   or attach it to a message. You can edit the copy that gets shared without changing the chat.
 - **Run settings in one sheet.** Model and runtime picker with favourites, a thinking level
-  remembered per model, permission mode, fast mode, Ultracode and system prompt presets.
+  each chat keeps for itself and that is remembered per model, permission mode, fast mode,
+  Ultracode and system prompt presets.
 - **Inbox.** Approvals, running chats and unread replies from every agent in one list, with Allow,
   Reject, Stop and Reply.
 
