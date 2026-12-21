@@ -1,6 +1,7 @@
 package com.yugahashimoto.andcode.runtime.local
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -53,6 +54,43 @@ object AgentMessages {
             } ?: return null
         return (arguments["message"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
     }
+
+    /**
+     * A call a tool part made in its turn, as OpenCode's Code Mode reports it (see [nestedCalls]).
+     * [at] is where it stands among the calls the part made, which it keeps while the part's updates go on.
+     */
+    data class NestedCall(
+        val tool: String?,
+        val input: JsonElement?,
+        val failed: Boolean,
+        val at: Int,
+    )
+
+    /**
+     * The calls a tool part made in its turn. With Code Mode OpenCode's model calls few tools of its
+     * own: it writes `tools["and-code-chat"].andcode_message_user({ message })` inside the `execute`
+     * tool, whose part keeps each call it made under `state.metadata.toolCalls`, as `{tool, status,
+     * input}` with the input an object or JSON text; one that failed is told apart (see [failed]).
+     * Empty for a part that wraps no call.
+     */
+    fun nestedCalls(state: Map<String, JsonElement>): List<NestedCall> {
+        val calls = (state["metadata"] as? JsonObject)?.get("toolCalls") as? JsonArray ?: return emptyList()
+        return calls.mapIndexedNotNull { at, element ->
+            val call = element as? JsonObject ?: return@mapIndexedNotNull null
+            NestedCall(
+                tool = (call["tool"] as? JsonPrimitive)?.contentOrNull,
+                input = call["input"],
+                failed = failed((call["status"] as? JsonPrimitive)?.contentOrNull),
+                at = at,
+            )
+        }
+    }
+
+    /**
+     * Whether a call with the status OpenCode gave it reached nobody: it errored, or the turn was stopped before it
+     * ran. Any other status (`pending`, `running`, `completed`) may have carried its message already.
+     */
+    fun failed(status: String?): Boolean = status == "error" || status == "interrupted"
 
     private fun parseObject(text: String): JsonObject? = runCatching { json.parseToJsonElement(text) }.getOrNull() as? JsonObject
 

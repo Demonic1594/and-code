@@ -487,7 +487,26 @@ private fun JsonElement.jsonPrimitiveOrNull(): String? = (this as? JsonPrimitive
  */
 private fun OpenCodePart.agentMessage(state: Map<String, JsonElement>): String? {
     val message = AgentMessages.messageText(tool, state["input"]) ?: return null
-    return message.takeIf { parseToolStatus(state["status"]?.jsonPrimitiveOrNull()) != ToolStatus.ERROR }
+    return message.takeUnless { AgentMessages.failed(state["status"]?.jsonPrimitiveOrNull()) }
+}
+
+/**
+ * [toChatPart] of a part that may stand for more than one thing. Code Mode's `execute` can send the
+ * user a message in the model's own code ([AgentMessages.nestedCalls]): where that is all it did, the
+ * message is the agent's text in place of the card, as for a call of the message tool itself; where
+ * it called other tools too, or failed after the message went, the text comes first, under an id of
+ * its own, and the card stays. A call of it that failed is left to the card.
+ */
+internal fun OpenCodePart.toChatParts(messageId: String): List<ChatPart> {
+    val card = toChatPart(messageId) ?: return emptyList()
+    val calls = AgentMessages.nestedCalls(state.orEmpty()).takeIf { type == "tool" && card is ChatPart.Tool } ?: return listOf(card)
+    val sent = calls.filterNot { it.failed }.mapNotNull { AgentMessages.messageText(it.tool, it.input) }
+    if (sent.isEmpty()) return listOf(card)
+    val onlyMessages = calls.all { AgentMessages.isMessageTool(it.tool) } && (card as ChatPart.Tool).status != ToolStatus.ERROR
+    // The card's own id for the first text where the card goes: the streamed card becomes the text in its place.
+    val firstId = if (onlyMessages) card.id else "${card.id}-1"
+    val texts = sent.mapIndexed { index, text -> ChatPart.Text(if (index == 0) firstId else "${card.id}-${index + 1}", text) }
+    return if (onlyMessages) texts else texts + card
 }
 
 internal fun parseToolStatus(value: String?): ToolStatus =
@@ -551,7 +570,7 @@ private fun extractPatchFiles(state: Map<String, JsonElement>): List<String> {
  * (not those a rewind dropped) is the caller's business.
  */
 internal fun toChatMessage(message: OpenCodeMessage): ChatMessage? {
-    val parts = message.parts.mapNotNull { it.toChatPart(message.info.id) }.withMessageError(message.info.id, message.info.error)
+    val parts = message.parts.flatMap { it.toChatParts(message.info.id) }.withMessageError(message.info.id, message.info.error)
     val attachments =
         message.parts.mapNotNull { part ->
             if (part.type != "file") return@mapNotNull null
