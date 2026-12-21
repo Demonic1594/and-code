@@ -40,6 +40,8 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -62,6 +64,7 @@ class RuntimeActivityRepositoryTest {
         const val OVERLOADED_PROVIDER = "Service temporarily overloaded"
         const val RATE_LIMITED_PROVIDER = "HTTP 429 Too Many Requests"
         const val CONTENT_SAFETY_REFUSAL = "content safety policy violation"
+        const val EXECUTE = "execute"
     }
 
     @Test
@@ -992,6 +995,50 @@ class RuntimeActivityRepositoryTest {
         }
 
     @Test
+    fun `a message sent through Code Mode's execute is reported once`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val target = FakeTarget(requireConnected = false)
+            target.sessions = listOf(OpenCodeSession(id = "ses_1", title = "Main"))
+            val registry =
+                RuntimeRegistry(
+                    store = FakeStore(selectedRuntimeId = target.id),
+                    localTarget = target,
+                    remoteFactory = { error("unused") },
+                )
+            val repository = RuntimeActivityRepository(registry = registry, scope = TestScope(dispatcher))
+            advanceUntilIdle()
+            val reported = mutableListOf<AgentMessage>()
+            val collector = launch(dispatcher) { repository.agentMessages.collect { reported += it } }
+            runCurrent()
+
+            val callId = "exec_1"
+            // Two calls the `execute` made, as it keeps them under its metadata: the first was interrupted before it
+            // ran when the part was first read whole, and had completed when it was read again; the second had sent
+            // its message both times.
+            val interrupted = nestedCall("Opened PR #42.", "interrupted")
+            val completed = nestedCall("Opened PR #42.", "completed")
+            val second = nestedCall("PR #43 is open.", "completed")
+            val code = """const r = await tools["and-code-chat"].andcode_message_user({ message: "Opened PR #42." }); return r;"""
+            val running = messageCall("ses_1", callId, "running", null, tool = EXECUTE, code = code)
+            val stopped = messageCall("ses_1", callId, "completed", null, tool = EXECUTE, code = code, extra = made(interrupted, second))
+            val both = messageCall("ses_1", callId, "completed", null, tool = EXECUTE, code = code, extra = made(completed, second))
+            // OpenCode's updates for the `execute`: running, with nothing of what it called yet; then completed
+            // with the calls under its metadata, twice each, as a reload repeats the part. OpenCode lists the calls in
+            // the order they began and rewrites a call's status where it stands, so each message keeps its call: the
+            // second is reported once, the first when it is seen to have completed.
+            listOf(running, stopped, stopped, both, both).forEach { target.eventFlow.emit(OpenCodeEvent.MessagePartUpdated(it)) }
+            advanceUntilIdle()
+
+            val main = target.id
+            assertEquals(
+                listOf(AgentMessage("ses_1", "Main", "PR #43 is open.", main), AgentMessage("ses_1", "Main", "Opened PR #42.", main)),
+                reported,
+            )
+            collector.cancel()
+        }
+
+    @Test
     fun `a subagent's mid-turn message is not reported`() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
@@ -1016,12 +1063,29 @@ class RuntimeActivityRepositoryTest {
             collector.cancel()
         }
 
+    /** The calls an `execute` part made, as OpenCode keeps them under its `metadata.toolCalls`. */
+    private fun made(vararg calls: JsonObject): Map<String, JsonElement> =
+        mapOf("metadata" to JsonObject(mapOf("toolCalls" to JsonArray(calls.toList()))))
+
+    /** One call an `execute` part made: the message tool with [message], finished with [status]. */
+    private fun nestedCall(
+        message: String,
+        status: String,
+    ): JsonObject {
+        // Its status and its input are written as any call's are.
+        val call = messageCall("ses_1", "nested", status, message).state.orEmpty()
+        return JsonObject(call + ("tool" to JsonPrimitive("and-code-chat.andcode_message_user")))
+    }
+
+    /** A tool call as OpenCode reports it: [code] for its input where it is Code Mode's `execute`, [extra] added to its state. */
     private fun messageCall(
         sessionId: String,
         callId: String,
         status: String,
         message: String?,
         tool: String = "and-code-chat_andcode_message_user",
+        code: String? = null,
+        extra: Map<String, JsonElement> = emptyMap(),
     ) = OpenCodePart(
         id = callId,
         sessionId = sessionId,
@@ -1032,8 +1096,12 @@ class RuntimeActivityRepositoryTest {
         state =
             mapOf(
                 "status" to JsonPrimitive(status),
-                "input" to JsonObject(message?.let { mapOf("message" to JsonPrimitive(it)) }.orEmpty()),
-            ),
+                "input" to
+                    (
+                        code?.let { JsonObject(mapOf("code" to JsonPrimitive(it))) }
+                            ?: JsonObject(message?.let { mapOf("message" to JsonPrimitive(it)) }.orEmpty())
+                    ),
+            ) + extra,
     )
 
     @Test

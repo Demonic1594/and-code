@@ -2431,10 +2431,15 @@ class ChatViewModel(
                 if (streamCache.isUserMessage(messageId)) return
                 val partId = part.id ?: messageId
                 recordPartGrowth(event, partId)
-                val chatPart = part.toChatPart(messageId) ?: return
-                (chatPart as? ChatPart.Tool)?.subagent?.targetThreadId?.let { lineage.remember(it, activeSession) }
-                if (subagentView.showInlinePart(partId, chatPart)) return
-                streamCache.showPart(messageId, partId, chatPart, event.settled)
+                val chatParts = part.toChatParts(messageId)
+                if (chatParts.isEmpty()) return
+                // A part may stand for more than one thing: Code Mode's `execute` that messaged the
+                // user shows the message before its card, each its own part.
+                chatParts.forEachIndexed { index, chatPart ->
+                    (chatPart as? ChatPart.Tool)?.subagent?.targetThreadId?.let { lineage.remember(it, activeSession) }
+                    if (index == 0 && subagentView.showInlinePart(partId, chatPart)) return
+                    streamCache.showPart(messageId, if (index == 0) partId else "$partId-${index + 1}", chatPart, event.settled)
+                }
             }
             is OpenCodeEvent.MessagePartDelta -> {
                 if (subagentView.isInline) return

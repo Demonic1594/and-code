@@ -1,5 +1,7 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -46,6 +48,58 @@ class AgentMessagesTest {
         assertNull(AgentMessages.messageText("andcode_message_user", JsonObject(emptyMap())))
         assertNull(AgentMessages.messageText("andcode_message_user", JsonObject(mapOf("message" to JsonPrimitive("  ")))))
         assertNull(AgentMessages.messageText("andcode_message_user", JsonPrimitive("not json")))
+    }
+
+    @Test
+    fun `the calls an execute part made are read from its metadata`() {
+        // With Code Mode OpenCode's model writes the call inside `execute`; the part keeps each call it
+        // made under `metadata.toolCalls`, the input as JSON text or as an object.
+        fun call(
+            tool: String,
+            status: String,
+            input: JsonElement? = null,
+        ): JsonObject =
+            JsonObject(
+                listOfNotNull(
+                    "tool" to JsonPrimitive(tool),
+                    "status" to JsonPrimitive(status),
+                    input?.let {
+                        "input" to it
+                    },
+                ).toMap(),
+            )
+
+        val state =
+            mapOf(
+                "metadata" to
+                    JsonObject(
+                        mapOf(
+                            "toolCalls" to
+                                JsonArray(
+                                    listOf(
+                                        call("and-code-chat.andcode_message_user", "completed", JsonPrimitive(input.toString())),
+                                        call("read", "error"),
+                                        call("edit", "interrupted"),
+                                    ),
+                                ),
+                        ),
+                    ),
+            )
+
+        val calls = AgentMessages.nestedCalls(state)
+
+        assertEquals(listOf("and-code-chat.andcode_message_user", "read", "edit"), calls.map { it.tool })
+        // A call that errored, and one the stopped turn never ran, failed; each keeps the place it was made in.
+        assertEquals(listOf(false, true, true), calls.map { it.failed })
+        assertEquals(listOf(0, 1, 2), calls.map { it.at })
+        // The call's input, a JSON text here, reads as the call's own does.
+        assertEquals(
+            AgentMessages.messageText("andcode_message_user", input),
+            calls.firstOrNull()?.let { AgentMessages.messageText(it.tool, it.input) },
+        )
+        assertNull(calls.last().let { AgentMessages.messageText(it.tool, it.input) })
+        assertTrue(AgentMessages.nestedCalls(emptyMap()).isEmpty())
+        assertTrue(AgentMessages.nestedCalls(mapOf("metadata" to JsonPrimitive("not an object"))).isEmpty())
     }
 
     @Test

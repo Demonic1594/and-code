@@ -5,6 +5,8 @@ import com.yugahashimoto.andcode.core.api.OpenCodeMessageError
 import com.yugahashimoto.andcode.core.api.OpenCodeMessageInfo
 import com.yugahashimoto.andcode.core.api.OpenCodePart
 import com.yugahashimoto.andcode.core.api.OpenCodeTime
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -74,6 +76,36 @@ class ChatTranscriptMessageTest {
         assertEquals(listOf("a.png", "attachment"), chat.attachments.map { it.filename })
         assertEquals(listOf("image/png", "application/octet-stream"), chat.attachments.map { it.mime })
         assertEquals("", chat.attachments[1].url)
+    }
+
+    @Test
+    fun `an execute that only sent the user a message is the agent's text in the transcript`() {
+        val call =
+            JsonObject(
+                mapOf(
+                    "tool" to JsonPrimitive("and-code-chat.andcode_message_user"),
+                    "status" to JsonPrimitive("completed"),
+                    "input" to JsonPrimitive("""{"message": "Opened PR #42."}"""),
+                ),
+            )
+        val code = """const r = await tools["and-code-chat"].andcode_message_user({ message: "Opened PR #42." }); return r;"""
+        val part =
+            OpenCodePart(
+                id = "x1",
+                type = "tool",
+                tool = "execute",
+                callID = "x1",
+                state =
+                    mapOf(
+                        "status" to JsonPrimitive("completed"),
+                        "input" to JsonObject(mapOf("code" to JsonPrimitive(code))),
+                        "metadata" to JsonObject(mapOf("toolCalls" to JsonArray(listOf(call)))),
+                    ),
+            )
+
+        val chat = requireNotNull(toChatMessage(message(parts = listOf(part))))
+
+        assertEquals(listOf(ChatPart.Text("x1", "Opened PR #42.")), chat.parts)
     }
 
     @Test

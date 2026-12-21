@@ -1298,27 +1298,32 @@ class RuntimeActivityRepository(
     private fun isRuntimeIdle(sessionId: String): Boolean = synchronized(parentLock) { sessionId in runtimeIdleSessionIds }
 
     /**
-     * Reports [part] to [agentMessages] when it is the agent's mid-turn message to the user, the
-     * first time one of its updates carries the message. A call that failed reached nobody.
+     * Reports [part] to [agentMessages] for each mid-turn message to the user it carries, the first
+     * time one of its updates carries that message. A call that failed reached nobody.
      */
     private suspend fun reportAgentMessage(
         target: RuntimeTarget,
         sessionId: String,
         part: OpenCodePart,
     ) {
-        val message = agentMessage(part) ?: return
         val callId = part.id ?: part.callID ?: return
-        val first =
-            synchronized(parentLock) {
-                reportedAgentMessageIds.add(callId).also {
-                    if (reportedAgentMessageIds.size > MAX_REPORTED_AGENT_MESSAGES) {
-                        reportedAgentMessageIds.remove(reportedAgentMessageIds.first())
+        sent(part).forEach { (place, message) ->
+            val first =
+                synchronized(parentLock) {
+                    reportedAgentMessageIds.add("$callId#$place").also {
+                        if (reportedAgentMessageIds.size > MAX_REPORTED_AGENT_MESSAGES) {
+                            reportedAgentMessageIds.remove(reportedAgentMessageIds.first())
+                        }
                     }
                 }
+            if (!first) return@forEach
+            parentResolutionOf(target, sessionId).onSuccess { parentId ->
+                if (parentId == null) {
+                    mutableAgentMessages.tryEmit(
+                        AgentMessage(sessionId, target.sessionTitle(sessionId), message, target.id),
+                    )
+                }
             }
-        if (!first) return
-        parentResolutionOf(target, sessionId).onSuccess { parentId ->
-            if (parentId == null) mutableAgentMessages.tryEmit(AgentMessage(sessionId, target.sessionTitle(sessionId), message, target.id))
         }
     }
 
@@ -1361,14 +1366,26 @@ internal fun toolStep(part: OpenCodePart): String? {
 }
 
 /**
- * The agent's mid-turn message to the user in [part] ([AgentMessages]), or null for any other part,
- * for a call whose message has not arrived yet, and for one that failed.
+ * The agent's mid-turn messages to the user in [part] ([AgentMessages]): that of the part's own call,
+ * and those of the calls it made in its turn (Code Mode's `execute`, [AgentMessages.nestedCalls]).
+ * Empty for any other part, for a call whose message has not arrived yet, and for one that failed.
  */
-internal fun agentMessage(part: OpenCodePart): String? {
+internal fun agentMessages(part: OpenCodePart): List<String> = sent(part).map { it.second }
+
+/**
+ * The messages [agentMessages] gives, each with a key that stays its own while the part's updates go
+ * on: the place of the call that carried it, not of the message among those sent so far, so that a
+ * call that fails later does not pass another's message off as reported.
+ */
+private fun sent(part: OpenCodePart): List<Pair<String, String>> {
     val state = part.state.orEmpty()
-    val status = (state["status"] as? JsonPrimitive)?.contentOrNull
-    if (status == "error") return null
-    return AgentMessages.messageText(part.tool, state["input"])
+    val failed = AgentMessages.failed((state["status"] as? JsonPrimitive)?.contentOrNull)
+    val own = AgentMessages.messageText(part.tool, state["input"])?.takeUnless { failed }?.let { "own" to it }
+    val made =
+        AgentMessages.nestedCalls(state).filterNot { it.failed }.mapNotNull { call ->
+            AgentMessages.messageText(call.tool, call.input)?.let { "${call.at}" to it }
+        }
+    return listOfNotNull(own) + made
 }
 
 // Never diagnose a background session against a different runtime.
