@@ -32,7 +32,7 @@ class FilesLspScriptTest {
 
     @Before
     fun setUp() {
-        assumeTrue("needs python3", starts("python3", "-c", "pass"))
+        assumeTrue("needs python3", starts(PYTHON, "-c", "pass"))
         project = folder.newFolder("project")
         bin = folder.newFolder("bin")
         log = File(folder.root, "lsp.log")
@@ -562,6 +562,22 @@ class FilesLspScriptTest {
     }
 
     @Test
+    fun `with servers on and none for Kotlin, a Kotlin name is answered from the syntax tree and the servers are not called off`() {
+        write("app/Ui.kt", "class Ui {", "    fun draw() {", "        Ui()", "    }", "}")
+        val reply = tool("files_find_references", """{"name": "Ui"}""")
+        assertTrue(reply, reply.contains("Language server not used: no language server installed for kotlin files"))
+        assertFalse("the servers are on", reply.contains("are off"))
+        if (starts(PYTHON, "-I", "-c", "import tree_sitter, tree_sitter_kotlin")) {
+            // Read from the tree: the uses that reach the class, which are no text matches.
+            assertTrue(reply, reply.contains("  3: Ui()  — creates Ui in Ui.draw"))
+            assertTrue(reply, reply.contains("Kotlin files were read from their syntax trees where the guest has them"))
+            assertFalse(reply, reply.contains("These are text matches."))
+        } else {
+            assertTrue(reply, reply.contains("These are text matches."))
+        }
+    }
+
+    @Test
     fun `with min_confidence possible, a use the server did not list is a possible caller, of the same language only`() {
         write("app/Ui.kt", "class Ui {", "    fun draw() {", "        render()", "    }", "}")
 
@@ -647,7 +663,7 @@ class FilesLspScriptTest {
                     ).joinToString("\n", postfix = "\n"),
                 )
             }
-        val process = ProcessBuilder("python3", "-I", "-B", driver.absolutePath).redirectErrorStream(true).start()
+        val process = ProcessBuilder(PYTHON, "-I", "-B", driver.absolutePath).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor(90, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
         return output.trim()
@@ -672,6 +688,7 @@ class FilesLspScriptTest {
         const val IMPORT_TIME = "import time"
         const val SLEEP_3 = "time.sleep(3)"
         const val TYPESCRIPT_SERVER = "typescript-language-server"
+        const val PYTHON = "python3"
 
         val script: File =
             listOf("src/main/assets/scripts/andcode-files-mcp.py", "app/src/main/assets/scripts/andcode-files-mcp.py")

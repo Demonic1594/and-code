@@ -157,8 +157,10 @@ class FilesContractScriptTest : FilesScriptProject() {
             "}",
         )
 
-        // A use is written report.render(1), never Report.render: matching the whole name found none.
-        val reply = tool("files_find_references", """{"name": "Report.render"}""")
+        // A use is written report.render(1), never Report.render: matching the whole name found none. Read by the
+        // line patterns, as every host without tree-sitter reads it; the tree's answer is in
+        // FilesSyntaxReferencesScriptTest.
+        val reply = tool("files_find_references", """{"name": "Report.render"}""", mapOf("ANDCODE_SYNTAX" to "off"))
 
         assertTrue(reply, reply.startsWith("7 use(s) of 'render' (asked as Report.render) in 3 file(s)"))
         assertTrue(reply, reply.contains("  4: [definition] fun render(x: Int): String {"))

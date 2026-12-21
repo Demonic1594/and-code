@@ -33,7 +33,7 @@ class FilesSyntaxReadingScriptTest : FilesScriptProject() {
                 "text = pathlib.Path('src/demo/Read.kt').read_text()",
                 "print(sorted(m.SYNTAX.details('kotlin', text)))",
             )
-        assertEquals("['def', 'loc', 'use']", python(asked))
+        assertEquals("['def', 'err', 'loc', 'use']", python(asked))
         assertEquals("None", python(asked.take(2) + "print(m.SYNTAX.details('kotlin', text))", environment = WITHOUT_TREES))
         // A line break the server counts and the parse does not, and a call whose tree budget is spent.
         val limits =
@@ -410,6 +410,63 @@ class FilesSyntaxReadingScriptTest : FilesScriptProject() {
         assertTrue(first, first.contains("  exact    line 20: $STORE:11 function clear"))
         // The second server finds the file's definitions in the cache it keeps on disk, and reads the uses all the same.
         assertEquals(first, tool(CALLEES, """{"symbol": "Saver.go"}"""))
+    }
+
+    @Test
+    fun `a function reference keeps what it is bound to, a type its qualifier, and a misread part is told by its bytes`() {
+        kotlin(
+            "src/demo/Bound.kt",
+            "object Wake {",
+            "    fun pauseFor(session: String) = Unit",
+            CLOSE,
+            "",
+            "class Voice(val token: String?) {",
+            "    fun onShow() {",
+            "        token?.let(Wake::pauseFor)",
+            "        val again = this::onShow",
+            CLOSE,
+            CLOSE,
+        )
+        // The grammar writes the first as a navigation and the second as a callable reference: both are references.
+        assertEquals(
+            listOf("use|9|f|pauseFor|name:Wake|onShow", "use|10|f|onShow|this:|onShow"),
+            shown("src/demo/Bound.kt").filter { it.startsWith("use|") && it.contains("|f|") },
+        )
+        // A type written before the `::` makes the grammar a callable reference; a name in backticks is a name.
+        kotlin(
+            "src/demo/Kinds.kt",
+            "class Holder(val parts: Set<Int>) {",
+            "    fun has(): Boolean = parts.takeIf(Set<Int>::isNotEmpty) != null",
+            "    fun e(frame: demo.Outer.Inner): Int = 1",
+            "    fun again() = `go home`()",
+            "    fun deep(state: Outer.Middle.Leaf): Int = 1",
+            CLOSE,
+        )
+        val uses = shown("src/demo/Kinds.kt")
+        // A type written before the `::` makes the grammar a callable reference; a name in backticks is a name.
+        assertEquals(
+            listOf("use|4|f|isNotEmpty|name:Set<Int>|has", "use|6|c|go home||again"),
+            uses.filter { it.contains("|f|") || it.contains("|c|") },
+        )
+        // Each name of a qualified type is a type of its own, reached through what precedes it.
+        assertEquals(
+            listOf(
+                "use|5|t|Outer|name:demo|e",
+                "use|5|t|Inner|name:demo member:Outer|e",
+                "use|7|t|Middle|name:Outer|deep",
+                "use|7|t|Leaf|name:Outer member:Middle|deep",
+            ),
+            uses.filter { it.contains("|t|") && it.contains(":") },
+        )
+        write("src/demo/Odd.kt", "package demo", "class D : I { companion object { const val A = 1 } }", "fun after() = D.A")
+        assertEquals(
+            "[(13, 84)] []",
+            python(
+                "for path in ('src/demo/Odd.kt', 'src/demo/Bound.kt'):",
+                "    src = open(path, 'rb').read()",
+                "    print(m.SYNTAX.unpacked(m.SYNTAX.details('kotlin', src.decode()))['err'], end=' ')",
+            ),
+        )
     }
 
     @Test
