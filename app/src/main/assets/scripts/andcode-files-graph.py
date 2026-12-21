@@ -1499,6 +1499,7 @@ class Walk:
             if model:
                 _TARGET_MODELS[node.path] = model
 
+    # Each hit of the names, placed by the tree where there is one and by the patterns elsewhere, each target weighed both ways; the complexity predates the syntax trees. skipcq: PY-R1000
     def callers(self, frontier, depth, hits=None):
         """Adds the callers of [frontier] at [depth]; returns the keys of the new nodes."""
         names = {}
@@ -1560,6 +1561,7 @@ class Walk:
                     if word:
                         rows.append((path, number, text, [(word.group(0), column)], target_key))
         found_new = []
+        reads = {}  # path -> what the tree read of the file, for the files of this level that have a tree
         # Matching the files already read is cheap next to reading them: it gets half the budget again.
         hard_stop = self.deadline + self.budget_s / 2 if self.deadline is not None else None
         level_cap = self.max_callers * CALLERS_IN_LEVEL_FACTOR if self.max_callers is not None else None
@@ -1572,11 +1574,24 @@ class Walk:
             model = models.get(path)
             if model is None:
                 continue
+            if path not in reads:
+                reads[path] = _reading(path, model, _tree_until())
+            reading, source = reads[path]
+            # A use only a language server listed is placed by the line patterns, as before.
+            by_tree = reading is not None and not only
             for name, column in found:
-                site = classify(model, path, number, text, name, column)
-                if site is None:
-                    continue
-                symbol = _enclosing(model, number)
+                hit = _tree_hit(path, model, reading, source, number, name, column) if by_tree else None
+                if hit is not None:
+                    site, symbol = hit
+                elif by_tree and not reading["err"]:
+                    continue  # the tree read the file, and it holds no use of the name there
+                else:
+                    # The line patterns: no tree read the file, or the grammar misread part of it, where a use the
+                    # reading does not hold may still be one.
+                    site = classify(model, path, number, text, name, column)
+                    if site is None:
+                        continue
+                    symbol = _enclosing(model, number)
                 caller = Node(path, symbol, model["lang"])
                 if symbol is None:
                     caller.lines = (number,)
@@ -1596,8 +1611,10 @@ class Walk:
                         edge = 1 if other_symbol else 3
                     else:
                         unique = families.get((name, _family(target.lang)), 0) <= 1
-                        edge = assess(site, target, model, caller, self.root, unique)
-                    if edge is None:
+                        edge = _tree_edge(site, target, unique, targets)
+                        if edge is None:
+                            edge = assess(site, target, model, caller, self.root, unique)
+                    if not edge:  # None: the patterns cannot say; 0: the tree says it is another symbol's
                         continue
                     level = min(edge, self.level[target.key])
                     if level < self.min_level:
@@ -1801,6 +1818,11 @@ def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_ar
     def definitions(paths):
         found = []
         for path, model in models_for(sorted(paths)).items():
+            # The file of a definition is read by tree though the call's tree budget had it answered by line pattern
+            # (finding a common name among many files spends it): the nodes are the tree's then, as the reading of
+            # their file always is (see _reading), on a cold cache as on a warm one.
+            if _answered_by_pattern(path) and any(sym["n"] == name for sym in model["syms"]):
+                model = _agreed_model(path, model)
             for sym in model["syms"]:
                 if sym["n"] != name:
                     continue
@@ -1849,19 +1871,104 @@ def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_ar
 MAX_REFERENCE_FILES = 200
 HOW_SURE = {3: "calls", 2: "likely calls", 1: "may call"}
 HOW_SURE_CLASS = {3: "creates", 2: "likely creates", 1: "may create"}
+HOW_SURE_USE = {3: "uses", 2: "likely uses", 1: "may use"}
 
 
-def reference_labels(simple, qualifier, base, matches):
+def _how_sure(site, target, edge, by_tree):
+    """The label of a use: how surely it reaches a definition, as a call, the making of a class, or (where a tree
+    read the use, which the line patterns do not) a use that is no call: a reference to a function, a value read,
+    a type named."""
+    if by_tree and site["kind"] != "call":
+        return HOW_SURE_USE[edge]
+    return HOW_SURE_CLASS[edge] if target.is_class else HOW_SURE[edge]
+
+
+_IMPORTED = re.compile(r"^\s*import\s+((?:`[^`]+`|[\w$]+)(?:\s*\.\s*(?:`[^`]+`|[\w$*]+))*)(?:\s+as\s+(?:`[^`]+`|[\w$]+))?\s*;?\s*(?://.*)?$")
+
+
+def _importers(text, simple, targets, asked):
     """
-    ({path: {line: what that line is}}, whether the symbol index has the definition asked about) for
-    the text matches [matches] ((path, line, text, context) with paths under [base]) of a symbol named
-    [simple], qualified by [qualifier], for the files server's files_find_references; or None when
-    there are too many files to parse for it.
+    [node] among [targets] that the import line [text] names, a reference as a language server counts one: the name
+    imported outright (``import demo.store.flush``), or qualifying what is (``import demo.Report.render`` names
+    Report too), each by the path of its package and its scope against the import's; empty where the line is no
+    import, names nothing of theirs (a library's of the same name), or none asked about.
+    """
+    match = _IMPORTED.match(text)
+    parts = [part.strip("`") for part in re.split(r"\s*\.\s*", match.group(1))] if match else []
+    if simple not in parts:
+        return []
+    found = []
+    for node in targets:
+        if node.key not in asked:
+            continue
+        package = _TARGET_MODELS.get(node.path, {}).get("pkg", "").split(".")
+        chains = [[part for part in package + scope + [node.name] if part] for scope in S.scope_variants(node.scope, node.companion)]
+        if any(parts[at: at + len(chain)] == chain for chain in chains for at in range(len(parts) - len(chain) + 1)):
+            found.append(node)
+    return found
 
-    "[definition]" of the one asked about, "[definition of Other.render]" of another that carries the
-    name, or, for a call, which definition it reaches and how surely ("calls Report.render", "likely
-    calls", "may call"; "creates" a class), by the receiver and the imports, as assess weighs callers.
-    A definition and every other line keep no label.
+
+def _tree_uses(key, model, reading, source, number, simple, word):
+    """[(site, caller)] of the uses of [simple] that the tree read on line [number] of a file, each with the definition
+    it sits in; empty where it read none there."""
+    start = _line_start(reading, source, number)
+    if start is None:
+        return []
+    line = _line_text(source, start)
+    places = [_tree_hit(key, model, reading, source, number, simple, found.start()) for found in word.finditer(line)]
+    return [(site, Node(key, symbol, model["lang"])) for site, symbol in (place for place in places if place is not None)]
+
+
+def _pattern_calls(model, key, number, line, simple, word):
+    """[(site, caller)] of the calls of [simple] the line patterns find on line [number], as reference_labels always
+    weighed them, for a file no tree read."""
+    sites = []
+    for found in word.finditer(line):
+        site = classify(model, key, number, line, simple, found.start())
+        if site is not None and site["kind"] == "call":
+            sites.append((site, Node(key, _enclosing(model, number), model["lang"])))
+    return sites
+
+
+def _best_use(sites, targets, families, asked, model, base):
+    """
+    (rank, target, site, edge, caller) of the use among [sites] that reaches one of [targets] most surely: a
+    definition asked about before another of the name, and at one confidence a call before a use that is no call (a
+    line may hold both); None where none reaches any. The tree settles what it can (_tree_edge), and the line
+    patterns' evidence weighs the rest (assess).
+    """
+    best = None
+    for site, caller in sites:
+        for target in targets:
+            unique = families.get(_family(target.lang), 0) <= 1
+            edge = _tree_edge(site, target, unique, targets)
+            if edge is None:
+                edge = assess(site, target, model, caller, base, unique)
+            if not edge:  # None: the patterns cannot say; 0: the tree says it is another symbol's
+                continue
+            rank = (edge, target.key in asked, site["kind"] == "call")
+            if best is None or rank > best[0]:
+                best = (rank, target, site, edge, caller)
+    return best
+
+
+# Each way of reading a line that mentions the name, with its rules; the complexity predates the syntax trees. skipcq: PY-R1000
+def reference_labels(simple, qualifier, base, matches, wanted=(), on_line=None):
+    """
+    ({path: {line: what that line is}}, whether the symbol index has the definition asked about, {(path, line)} of the
+    lines a tree read and found to be no use of the definition asked about (a path as the match gives it), how many
+    files a tree read) for the text matches [matches] ((path, line, text, context) with paths under [base]) of a
+    symbol named [simple], qualified by [qualifier], or defined in one of the files [wanted] on line [on_line], for
+    the files server's files_find_references; None when there are too many files to parse for it.
+
+    "[definition]" of the one asked about, "[definition of Other.render]" of another that carries the name, or, for a
+    call, which definition it reaches and how surely ("calls Report.render", "likely calls", "may call"; "creates" a
+    class), by the receiver and the imports, as assess weighs callers. Where the guest read the file's syntax tree,
+    the tree says it: every use has its label, one that is no call as well ("uses Report.render in draw"), each with
+    the definition it sits in ("calls Report.render in draw"), and a line that is no use of the definition asked
+    about (a use of another symbol of the name or of a value of that name, a comment, a string) is in the third part,
+    for the caller to leave out. A definition and every other line keep no label. In a file the grammar misread in
+    part, a line the reading holds no use of is the line patterns', as in a file no tree read.
     """
     try:
         # The server's own way, which asks about a folder once per call; pathlib's where the server has none.
@@ -1882,7 +1989,7 @@ def reference_labels(simple, qualifier, base, matches):
         return None
     models = models_for([Path(path) for path in paths])
     if not models:
-        return {}, False
+        return {}, False, set(), 0
     targets, families, asked = [], {}, set()
     for path, model in models.items():
         for symbol in model["syms"]:
@@ -1892,47 +1999,56 @@ def reference_labels(simple, qualifier, base, matches):
             targets.append(node)
             family = _family(node.lang)
             families[family] = families.get(family, 0) + 1
-            if not qualifier or _qualified_like(node, qualifier, base, model):
-                asked.add(node.key)
+            if qualifier and not _qualified_like(node, qualifier, base, model):
+                continue
+            if wanted and str(Path(node.path).resolve()) not in wanted:
+                continue
+            if on_line is not None and not (node.line <= on_line <= node.end):
+                continue
+            asked.add(node.key)
     if not targets:
-        return {}, False
+        return {}, False, set(), 0
     for node in targets:
         _TARGET_MODELS[node.path] = models[node.path]
     word = re.compile(r"(?<![\w$])" + re.escape(simple) + r"(?![\w$])")
-    labels, lines_of = {}, {}
+    labels, lines_of, reads, others, read = {}, {}, {}, set(), 0
     for path, number, text, _ in matches:
         key = key_of(path)
         model = models.get(key)
         if model is None:
             continue
         if key not in lines_of:
-            source = S._read_text(key)
+            source = S._read_text(key)  # skipcq: PYL-W0212 - the server's reader, as models_for reads files by it
             lines_of[key] = source.splitlines() if source is not None else []
             _TARGET_MODELS.setdefault(key, model)
+            reads[key] = _reading(key, model, _tree_until())
+            read += reads[key][0] is not None
         raw = lines_of[key]
         # The line as the file holds it: the columns count from its start, not from a trimmed copy.
         line = raw[number - 1] if 0 < number <= len(raw) else text
         here = labels.setdefault(key, {})
         defined = [node for node in targets if node.path == key and number in node.lines]
+        reading, source = reads[key]
         if defined:
             here[number] = "[definition]" if any(node.key in asked for node in defined) else f"[definition of {defined[0].label}]"
             continue
-        best = None
-        for found in word.finditer(line):
-            site = classify(model, key, number, line, simple, found.start())
-            # A call: which definition it reaches is worth saying; a plain mention says it itself.
-            if site is None or site["kind"] != "call":
-                continue
-            caller = Node(key, _enclosing(model, number), model["lang"])
-            for target in targets:
-                edge = assess(site, target, model, caller, base, families.get(_family(target.lang), 0) <= 1)
-                rank = (edge or 0, target.key in asked)
-                if edge is not None and (best is None or rank > best[0]):
-                    best = (rank, target)
+        sites = _tree_uses(key, model, reading, source, number, simple, word) if reading is not None else []
+        # Where the grammar misread part of the file, a use the reading does not hold may still be one: the line
+        # patterns answer for that line, as for a file no tree read.
+        by_tree = bool(sites) or (reading is not None and not reading["err"])
+        if not by_tree:
+            sites = _pattern_calls(model, key, number, line, simple, word)
+        imported = _importers(line, simple, targets, asked) if reading is not None else []
+        best = _best_use(sites, targets, families, asked, model, base)
         if best is not None:
-            how = (HOW_SURE_CLASS if best[1].is_class else HOW_SURE)[best[0][0]]
-            here[number] = f"{how} {best[1].label}"
-    return labels, bool(asked)
+            _, target, site, edge, caller = best
+            where = f" in {caller.label}" if by_tree and caller is not None and caller.kind != "file" else ""
+            here[number] = f"{_how_sure(site, target, edge, by_tree)} {target.label}{where}"
+        elif imported:
+            here[number] = f"imports {imported[0].label}"
+        if by_tree and asked and not imported and (best is None or best[1].key not in asked):
+            others.add((path, number))  # no use of the definition asked about: another symbol's, or nothing the tree reads as a use
+    return labels, bool(asked), others, read
 
 
 # ----------------------------------------------------------------------------- formatting
@@ -2075,6 +2191,7 @@ def _is_itself(candidate, node):
 # ----------------------------------------------------------------------------- uses read by tree
 
 _TYPES_READ = ("class", "interface", "object")  # what a definition the tree read may declare
+_KINDS = {"c": "call", "m": "call", "f": "ref", "r": "use", "v": "use", "t": "use"}  # the kind classify gives each use the tree reads
 
 
 def _server(name, default=None):
@@ -2099,7 +2216,9 @@ def _reading(path, model, until):
     """
     (what the tree said of the file [path] beyond its definitions, as the syntax module's unpacked gives it, the
     file's bytes), or (None, None) where the language has no tree, the file is not one, or the call's budget [until]
-    is spent (see _tree_until and _candidates_until). Read once a tool call.
+    is spent (see _tree_until and _candidates_until; None, no budget). Read once a tool call. What the grammar
+    misread is in the reading under "err": no use is taken from there, and what asks whether a name is used lets the
+    line patterns answer for a hit the reading does not hold in a file that has any.
     """
     syntax = _server("SYNTAX")
     if syntax is None or model["lang"] not in _server("TREE_LANGUAGES", ()):
@@ -2200,14 +2319,126 @@ def _tree_sites(node, model, reading, source):
             nested += [(start, held[3]) for start, held in _defined(reading, symbol["n"], symbol["s"])]
     sites = []
     for use in reading["use"]:
-        name, offset, kind, steps, _ = use
+        name, offset, kind, _, _ = use
         if kind not in ("c", "m") or not low <= offset <= high or any(start <= offset <= last for start, last in nested):
             continue
-        receiver, own = _receiver_of(steps, source, offset)
-        site = {"path": node.path, "line": source.count(b"\n", 0, offset) + 1, "text": "", "kind": "call", "receiver": receiver,
-                "qualified": _qualified(source, offset), "own": own, "use": use, "reading": reading, "model": model}
-        sites.append((site, name))
+        sites.append((_site_of(node.path, source, use, model, reading), name))
     return sites
+
+
+def _site_of(path, source, use, model, reading):
+    """
+    What classify gives for a use the tree read: its line and that line's text; the kind classify gives a line of
+    that shape (a call for a call or a member called, a reference for a function reference, a use for the rest); the
+    receiver as the tree sees it (see _receiver_of); and under "use" and "reading" what resolves it.
+    """
+    offset, steps = use[1], use[3]
+    receiver, own = _receiver_of(steps, source, offset)
+    start = source.rfind(b"\n", 0, offset) + 1
+    end = source.find(b"\n", offset)
+    return {"path": path, "line": source.count(b"\n", 0, offset) + 1, "text": source[start:end if end >= 0 else len(source)].decode("utf-8", "replace"),
+            "kind": _KINDS[use[2]], "receiver": receiver, "qualified": _qualified(source, offset), "own": own, "use": use,
+            "reading": reading, "model": model}
+
+
+def _line_start(reading, source, number):
+    """The byte where line [number] of [source] starts, lines counted as grep counts them; None past the last."""
+    if "_starts" not in reading:
+        starts = [0]
+        more = source.find(b"\n")
+        while more >= 0:
+            starts.append(more + 1)
+            more = source.find(b"\n", more + 1)
+        reading["_starts"] = starts
+    starts = reading["_starts"]
+    return starts[number - 1] if 0 < number <= len(starts) else None
+
+
+def _line_text(source, start):
+    """The line of [source] that starts at byte [start], as text."""
+    end = source.find(b"\n", start)
+    return source[start:end if end >= 0 else len(source)].decode("utf-8", "replace")
+
+
+def _use_at(reading, offset, name):
+    """The use of [name] the tree read at byte [offset] of a file, or None where it read none there."""
+    if "_at" not in reading:
+        at = {}
+        for use in reading["use"]:
+            at.setdefault(use[1], []).append(use)
+        reading["_at"] = at
+    return next((use for use in reading["_at"].get(offset, ()) if use[0] == name), None)
+
+
+def _symbol_of(model, reading, owner):
+    """The model's symbol for the definition a reading places a use in ([owner]: the first byte of its declaration);
+    None where the reading places it in no definition (-1: the top of a file) and where the index does not list that
+    definition (a property)."""
+    held = reading["def"].get(owner)
+    if held is None:
+        return None
+    return next((symbol for symbol in model["syms"] if symbol["n"] == held[0] and symbol["s"] == held[1]), None)
+
+
+def _enclosing_of(model, reading, number, owner):
+    """
+    The model's symbol of the definition a use on line [number] is in, as the tree places it ([owner]: the first
+    byte of that definition's declaration) where the index lists it; otherwise the innermost listed symbol whose
+    lines hold the line: none at the top of a file, the class around a property's initializer, which the index does
+    not list.
+    """
+    return _symbol_of(model, reading, owner) or _enclosing(model, number)
+
+
+def _tree_hit(path, model, reading, source, number, name, column):
+    """
+    What a whole-word hit is, where the file's tree was read: (the site of the use, the model's symbol of the
+    definition it sits in, None at the top of the file), or None where the tree read no use of [name] at column
+    [column], counted in characters, of line [number] (the declaration's own name, a comment, a string, an import).
+    """
+    start = _line_start(reading, source, number)
+    if start is None:
+        return None
+    use = _use_at(reading, start + len(_line_text(source, start)[:column].encode("utf-8")), name)
+    if use is None:
+        return None
+    return _site_of(path, source, use, model, reading), _enclosing_of(model, reading, number, use[4])
+
+
+def _agreed_model(path, model):
+    """
+    [model] read by tree instead, where the call's tree budget had it answered by line pattern, and kept in the
+    caches in the pattern's stead; [model] where it was read by tree, or where the tree cannot read the file. What is
+    compared with a reading of the file (always by tree: see _reading) must be read as it was, or the two disagree on
+    what the file defines.
+    """
+    if not _answered_by_pattern(path):
+        return model
+    text = S._read_text(path)  # skipcq: PYL-W0212 - the server's reader, as models_for reads files by it
+    symbols, how = S.file_symbols(text, model["lang"], None, None) if text is not None else (None, None)
+    if not symbols or how != "tree":
+        return model
+    fresh = _build_model(text, model["lang"], symbols)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return fresh
+    _MEMORY[path] = (st.st_mtime_ns, st.st_size, fresh)
+    _disk().put({path: _MEMORY[path]})
+    _TREE_CALL.patterns.discard(path)
+    return fresh
+
+
+def _tree_edge(site, target, unique, candidates):
+    """
+    The confidence the tree gives that the use [site] reaches [target], one of the [candidates] of its name; 0 where
+    it says the use is another symbol's. None where the site did not come from a tree or the tree has no say, and
+    the line patterns' evidence decides. A use the tree read is a use of the name as the source writes it, never a
+    mention in a comment or a string, so a reference to a function weighs as surely as a call of it.
+    """
+    if "use" not in site:
+        return None
+    return _tree_level(site, target, unique, _receiver_evidence(site, candidates))
 
 
 def _declared_type(reading, offset, name):
@@ -2329,17 +2560,105 @@ def _super_level(site, candidate):
     return 0 if owners and around and any(held[8] for held in around) else None
 
 
+def _shadowed(site):
+    """
+    0 where a value in scope carries the name of the use [site], by what the use is alone, whatever the classes
+    around it and its file's imports say: a call by its name alone calls a value a call can call (a function's type,
+    a lambda, a function reference, a lambda's parameter), and a name read alone is the value of that name, whatever
+    its type. None where no such value is in scope, and for a use through a receiver or a function reference (``::x``
+    refers to no local).
+    """
+    (name, offset, kind, steps, _), reading = site["use"], site["reading"]
+    if steps or kind == "f":
+        return None
+    in_scope = [local for local in reading["loc"] if local[0] == name and local[2] <= offset <= local[3]]
+    if any(local[4] == "f" for local in in_scope):
+        return 0
+    return 0 if in_scope and site["kind"] != "call" else None
+
+
+def _written_names(
+    steps,
+    model,
+):
+    """
+    The names of a dotted qualifier from its first capitalized one on, a lowercase name before it being a package and
+    a name the file imports under an alias the class it names; None where no name is capitalized (a value's names).
+    """
+    aliases = {alias: fq.rsplit(".", 1)[-1] for fq, alias, wildcard in model.get("imp", []) if alias and not wildcard}
+    names = [aliases.get(step[1], step[1]) for step in steps]
+    first = next((at for at, part in enumerate(names) if part[:1].isupper()), None)
+    return None if first is None else names[first:]
+
+
+def _class_paths(candidate):
+    """
+    The paths a class is reached by: the package of its file, then the names of its scope as Kotlin reaches it (a
+    companion's through its object or its class) and its own name. A file read by line pattern lists a class declared
+    in a companion object under the object's name with nothing to tell it was one, so for a candidate whose file was
+    so read in this call the path without the object's is taken as well; one read by tree tells, and needs it not.
+    """
+    package = _TARGET_MODELS.get(candidate.path, {}).get("pkg", "").split(".")
+    scopes = S.scope_variants(candidate.scope, candidate.companion)
+    paths = [[part for part in package + list(scope) + [candidate.name] if part] for scope in scopes]
+    short = [scope for scope in scopes if scope and not candidate.companion] if _answered_by_pattern(candidate.path) else []
+    paths += [[part for part in package + list(scope[:-1]) + [candidate.name] if part] for scope in short]
+    return paths
+
+
+def _qualified_into(
+    steps,
+    name,
+    candidate,
+    model,
+):
+    """
+    Whether a use [name], written after a dotted qualifier (``Outer.Inner``, the ``State`` of
+    ``Coordinator.State.SignedIn``, or the ``State`` alone inside ``Coordinator``), can be [candidate], a class: the
+    names written (see _written_names) and the use's own name end one of its paths (see _class_paths). So
+    ``Other.Inner`` is not ``Outer.Inner``, whatever a file imports, and neither is a ``State`` of another class,
+    nor a fully written one of another package; a use by its name alone, or through a lowercase name (a value), is
+    any candidate's, and the other rules weigh it. A qualifier that is a type alias is not followed.
+    """
+    if not candidate.is_class or any(step[0] not in ("name", "member") for step in steps):
+        return True
+    written = _written_names(steps, model)
+    if written is None:
+        return True
+    written.append(name)
+    return any(len(path) >= len(written) and path[len(path) - len(written):] == written for path in _class_paths(candidate))
+
+
+def _another_symbol(site, candidate):
+    """
+    0 where the tree reads the use [site] as another symbol's than [candidate] by what the use is alone (see
+    _shadowed; _qualified_into; and by its kind): a type named is a class's, never a function's or a value's; a
+    value read is a property's or a variable's, or a class's standing before its member (``Holder.make()``,
+    ``Color.RED``, ``Widget::class``), never a function's or a method's. None where the tree does not say so.
+    """
+    shadowed = _shadowed(site)
+    if shadowed is not None:
+        return shadowed
+    name, _, kind, steps, _ = site["use"]
+    if not _qualified_into(steps, name, candidate, site["model"]):
+        return 0
+    if kind == "t":
+        return None if candidate.is_class else 0
+    if kind in ("v", "r") and not candidate.is_class and candidate.kind not in VALUE_KINDS:
+        return 0
+    return None
+
+
 def _tree_level(site, candidate, unique, evidence):
     """
     The confidence (1 to 3) that the use [site], read by tree, reaches [candidate]; 0 where the tree says it reaches
-    no definition of the project (a value in scope carries the name of a call by its name alone, or the receiver's
-    declared type is a class of the project that declares no such member); None where the tree has no say and the line
-    patterns' evidence decides.
+    no definition of the project (see _another_symbol; or the receiver's declared type is a class of the project that
+    declares no such member); None where the tree has no say and the line patterns' evidence decides.
     """
-    use, reading = site["use"], site["reading"]
-    name, offset, _, steps, _ = use
-    if not steps and any(local[0] == name and local[4] == "f" and local[2] <= offset <= local[3] for local in reading["loc"]):
-        return 0  # called by its name alone, with a value of that name in scope that a call calls: a function's, a lambda's
+    steps = site["use"][3]
+    another = _another_symbol(site, candidate)
+    if another is not None:
+        return another
     if not steps or steps == (("this", ""),):
         return _member_level(site, candidate)
     if steps == (("super", ""),):
@@ -2438,6 +2757,8 @@ def tool_callees(args):
             # The definition asked about is read by tree whatever the call has spent on finding it: on a cold cache,
             # finding its name among many files spends the tree budget before this point.
             reading, source = _reading(node.path, model, None)
+            if reading is not None:
+                model = _agreed_model(node.path, model)
             read = _tree_sites(node, model, reading, source) if reading is not None else None
             if read is not None:
                 sites += [(node, site, name) for site, name in read]

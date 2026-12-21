@@ -169,8 +169,8 @@ def details(language, text, until=None):
     What a parse says about [text], written in [language], beyond its definitions: taken the first time a tool asks
     for it and kept for the server's life, like the definitions; None where the language has no tree, the file has a
     line break the parse and the server count differently, the parse fails, or [until] (time.monotonic()) has passed,
-    where a call's tree budget gives one. To be read, never changed: "use" and "loc" are packed rows, a line each
-    and a tab between the fields; "def" is what each definition declares, keyed by the first byte of its
+    where a call's tree budget gives one. To be read, never changed: "use", "loc" and "err" are packed rows, a line
+    each and a tab between the fields; "def" is what each definition declares, keyed by the first byte of its
     declaration. unpacked turns it into tuples.
     """
     loaded = _load(language)
@@ -211,7 +211,8 @@ def unpacked(extra):
     callable being "f" where a call calls the value (a function's type, a lambda, a function reference, a lambda's
     parameter) and "" elsewhere. "def": the first byte of each declaration -> (name, line, kind, last byte, parameters,
     return type, type, receiver, supertypes, modifiers), where parameters are "name:Type" joined by commas and an
-    absent part is "".
+    absent part is "". "err": (first byte, last byte) of each part the grammar misread, from which no use is taken;
+    a file that has none was read whole.
     """
     uses = []
     for line in extra["use"].split("\n") if extra["use"] else []:
@@ -221,7 +222,8 @@ def unpacked(extra):
         uses.append((name, int(offset), kind, steps, int(owner)))
     locals_ = [tuple(row[:2]) + (int(row[2]), int(row[3])) + (row[4],) for row in (line.split("\t") for line in extra["loc"].split("\n") if line)]
     defs = {int(start): (values[0], values[1], values[2], values[3]) + tuple(values[4:]) for start, values in extra["def"].items()}
-    return {"use": uses, "loc": locals_, "def": defs}
+    errors = [tuple(int(part) for part in row.split("\t")) for row in extra["err"].split("\n")] if extra["err"] else []
+    return {"use": uses, "loc": locals_, "def": defs, "err": errors}
 
 
 def _own(fallback):
@@ -698,13 +700,17 @@ def _called(node):
 
 def _kotlin_member(source, parent, name):
     """
-    The use a navigation_expression [parent] makes of its last part [name]: None for ``Foo::class``; else (name, "m"
-    where the member is called and "r" where it is read, what stands before the dot).
+    The use a navigation_expression [parent] makes of its last part [name]: None for ``Foo::class``; "f" for a
+    function reference bound to what stands before the ``::`` (the grammar writes ``store::save`` and ``this::save``
+    as a navigation); else (name, "m" where the member is called and "r" where it is read, what stands before the dot).
     """
     name = name.lstrip(":")
     if name == "class":
         return None
-    return name, "m" if _called(parent) else "r", _chain(source, parent.named_children[0])
+    before = _chain(source, parent.named_children[0])
+    if any(child.type == "::" for child in parent.children):
+        return name, "f", before
+    return name, "m" if _called(parent) else "r", before
 
 
 def _plain_value(source, node, kind, name):
@@ -719,24 +725,29 @@ def _plain_value(source, node, kind, name):
     return kind not in _NOT_USES and not argument and not labelled and name not in _WORDS
 
 
-def _last_identifier(node):
-    """The last identifier among the children of [node], or None where it has none."""
-    held = [child for child in node.children if child.type == "identifier"]
-    return held[-1] if held else None
-
-
-def _kotlin_explicit(node, kind, children, name):
+def _kotlin_explicit(source, node, kind, children, name):
     """
     The use of an identifier [node] whose parent, a [kind] of node with the named children [children], says what it is
-    outright: the last name of a type ("t"), the callee of a call ("c"), a function reference ("f"); None for any
-    other, and for a qualifier before a type's last name.
+    outright: a name of a type ("t", with the names written before its dot where there are any, ``Outer.Inner``:
+    the last name is the type and one before it is a type of its own, reached through what precedes it); the callee
+    of a call ("c"); a function reference ("f", with what is written before its ``::`` where something is,
+    ``Holder::make``); None for any other, and for the root of an annotation's qualified type (the ``kotlinx``
+    of ``@kotlinx.serialization.Transient``).
     """
+    # The grammar writes a qualified type flat (``Outer.Inner``, ``demo.Outer.Inner``): what stands before a name
+    # is its qualifier, its type arguments left out.
+    names = [child for child in children if child.type in ("identifier", "user_type")]
+    before = ".".join(_text(source, child) for child in names if child.start_byte < node.start_byte)
     if kind == "user_type":
-        return (name, "t", "") if node == _last_identifier(node.parent) else None
+        # The root of an annotation's qualified type (``kotlinx`` of ``@kotlinx.serialization.Transient``) is no use;
+        # a type of one name (``@Test``) is, as before.
+        if len(names) > 1 and node == names[0] and source[node.start_byte - 1: node.start_byte] == b"@":
+            return None
+        return name, "t", before
     if kind == "call_expression" and node == children[0]:
         return name, "c", ""
     if kind == "callable_reference":
-        return name.lstrip(":"), "f", ""
+        return name.lstrip(":"), "f", before
     return None
 
 
@@ -758,11 +769,11 @@ def _kotlin_use(source, node):
     "c" a call, "f" a function reference, "v" a value.
     """
     parent = node.parent
-    kind, children, name = parent.type, parent.named_children, _text(source, node)
+    kind, children, name = parent.type, parent.named_children, _unquoted(source, node)  # `` `a name`() `` is a name too
     if kind == "navigation_expression" and node == children[-1]:
         use = _kotlin_member(source, parent, name)  # None for `Foo::class`, and no use then
     else:
-        use = _kotlin_explicit(node, kind, children, name)
+        use = _kotlin_explicit(source, node, kind, children, name)
         if use is None and kind in _WRAPPERS and _called(node):
             return name, "c", ""  # `!f(x)`, where the grammar wraps the callee in its negation
         if use is None and _plain_value(source, node, kind, name):
@@ -801,11 +812,12 @@ def _details_of(source, groups):
 
 def _kotlin_uses(loaded, tree, source, held, broken):
     """
-    {"use": ..., "loc": ..., "def": ...} of one file, as details gives it: its uses as packed rows; the locals, those
-    [held] ((groups, named, locals), what _kotlin_declared keeps besides the symbols) starts and those the identifiers
-    name; and what each definition declares, keyed by the first byte of its declaration. A use keeps the first byte
-    of the definition it sits in, the innermost as the source nests them, and nothing is taken from what the grammar
-    misread ([broken]).
+    {"use": ..., "loc": ..., "def": ..., "err": ...} of one file, as details gives it: its uses as packed rows; the
+    locals, those [held] ((groups, named, locals), what _kotlin_declared keeps besides the symbols) starts and those
+    the identifiers name; what each definition declares, keyed by the first byte of its declaration; and the bytes of
+    what the grammar misread ([broken]). A use keeps the first byte of the definition it sits in, the innermost as the
+    source nests them, and nothing is taken from what the grammar misread: where a file has any, a tool that asks
+    whether a name is used there lets the line patterns answer for what the reading does not hold.
     """
     core, _, _, identifiers = loaded
     groups, named, locals_ = held
@@ -823,7 +835,8 @@ def _kotlin_uses(loaded, tree, source, held, broken):
             uses.append(f"{use[0]}\t{node.start_byte}\t{use[1]}\t{use[2]}\t{open_.around(node.start_byte)}")
     locals_.sort(key=lambda row: row[2])  # a function's parameters and the values it declares, as the file orders them
     rows = "\n".join(f"{row[0]}\t{row[1] or ''}\t{row[2]}\t{row[3]}\t{row[4]}" for row in locals_)
-    return {"use": "\n".join(uses), "loc": rows, "def": _details_of(source, groups)}
+    errors = "\n".join(f"{low}\t{high}" for low, high in broken)
+    return {"use": "\n".join(uses), "loc": rows, "def": _details_of(source, groups), "err": errors}
 
 
 def _kotlin_declared(source, declared):

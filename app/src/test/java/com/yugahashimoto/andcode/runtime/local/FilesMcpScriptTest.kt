@@ -93,6 +93,9 @@ class FilesMcpScriptTest : FilesMcpScriptHarness() {
 
     @Test
     fun `find references lists whole-word uses by file and marks the definition`() {
+        // As the line patterns read the files, which is also how every host without tree-sitter reads them; the
+        // syntax tree's answers are in FilesSyntaxReferencesScriptTest.
+        val withoutTrees = mapOf("ANDCODE_SYNTAX" to "off")
         val expected =
             listOf(
                 "3 use(s) of 'Greeter' in 2 file(s)",
@@ -103,10 +106,19 @@ class FilesMcpScriptTest : FilesMcpScriptHarness() {
                 "notes.md",
                 "  1: Greeter says hello",
             ).joinToString("\n")
-        assertEquals(expected, tool("files_find_references", """{"name": "Greeter"}""", setup = "os.environ['ANDCODE_LSP'] = '0'"))
         assertEquals(
             expected,
-            tool("files_find_references", """{"name": "Greeter"}""", withoutPrograms = true, setup = "os.environ['ANDCODE_LSP'] = '0'"),
+            tool(REFERENCES, GREETER, environment = withoutTrees, setup = "os.environ['ANDCODE_LSP'] = '0'"),
+        )
+        assertEquals(
+            expected,
+            tool(
+                REFERENCES,
+                GREETER,
+                withoutPrograms = true,
+                environment = withoutTrees,
+                setup = "os.environ['ANDCODE_LSP'] = '0'",
+            ),
         )
     }
 
@@ -151,8 +163,8 @@ class FilesMcpScriptTest : FilesMcpScriptHarness() {
             tool("files_search", """{"pattern": "greeter", "output": "count", "fresh": true}"""),
         )
         assertEquals(
-            tool("files_find_references", """{"name": "Greeter"}"""),
-            tool("files_find_references", """{"name": "Greeter", "fresh": true}"""),
+            tool(REFERENCES, GREETER),
+            tool(REFERENCES, """{"name": "Greeter", "fresh": true}"""),
         )
     }
 
@@ -361,7 +373,7 @@ class FilesMcpScriptTest : FilesMcpScriptHarness() {
             listOf(
                 "files_project_map",
                 "files_find_symbol",
-                "files_find_references",
+                REFERENCES,
                 "files_search",
                 "files_find",
                 "files_check",
@@ -404,5 +416,10 @@ class FilesMcpScriptTest : FilesMcpScriptHarness() {
         assertEquals("no such file or directory: missing.kt", missing.getJSONArray("content").getJSONObject(0).getString("text"))
         assertTrue(result(4).getBoolean("isError"))
         assertEquals(-32601, replies.getValue(5).getJSONObject("error").getInt("code"))
+    }
+
+    private companion object {
+        const val REFERENCES = "files_find_references"
+        const val GREETER = """{"name": "Greeter"}"""
     }
 }

@@ -1816,6 +1816,14 @@ LSP_CALL_BUDGET_S = 80
 
 
 OFF_NOTE = "Language servers are off in AndCode's settings, so these are name matches, comments and strings included."
+# Where the guest's syntax tree read some of the files that mention the name (andcode-files-graph.py,
+# reference_labels): what is listed depends on text. Said after why no language server answered, be it that they
+# are off or that none was asked for this name.
+TREE_LISTING = (
+    "only the uses that reach the definition are listed, each with the definition using it, "
+    "and the other lines that mention the name are counted at the end"
+)
+TREE_LISTING_TEXT = "every line that mentions the name is listed, each use with the definition it reaches and the definition using it"
 
 # Families asked at a text match when the symbol index has no definition, at most this many per call.
 MAX_LSP_FALLBACKS = 3
@@ -2017,13 +2025,33 @@ def tool_find_references(args):
         return f"No uses of {name!r} under {root}." + (f"\n{note}" if note else "")
     # None when there are too many files to parse for the answer: then nothing is said about the index.
     graph = MODULES.get("andcode_files_graph")
-    labels = graph.reference_labels(simple, qualifier, base, matches) if graph else None
-    known = labels is None or labels[1]
-    labels = labels[0] if labels else {}
+    # The file and line given pick one definition, as they do for a language server.
+    wanted = {str(c) for c in _resolve_in(args.get("file"), base)} if args.get("file") else ()
+    line = args.get("line")
+    if line is not None:
+        try:
+            line = int(line)
+        except (TypeError, ValueError):
+            raise ToolError(f"line must be a number, not {line!r}") from None
+    read = graph.reference_labels(simple, qualifier, base, matches, wanted, line) if graph else None
+    known = read is None or read[1]
+    labels, others, by_tree = (read[0], read[2], read[3]) if read else ({}, set(), 0)
+    picked = bool(args.get("file")) or line is not None
+    # Where a tree read the file, a line it found to be no use of the definition is left out and counted at the end;
+    # text: true lists every line that mentions the name, as it does when a language server is on.
+    text_only = args.get("text") is True
+    files_all = len({m[0] for m in matches})
+    if others and not text_only:
+        matches = [m for m in matches if (m[0], m[1]) not in others]
     # Said once: a language server that was not asked for the same reason says it in its own note.
-    if name != simple and matches and not known and f"no definition of {name!r}" not in f"{note} {server_note}":
-        missing = f"The symbol index has no definition of {name!r}; every use of {simple!r} is listed."
-        note = f"{note}\n{missing}" if note else missing
+    if matches and not known and f"no definition of {name!r}" not in f"{note} {server_note}":
+        missing = None
+        if name != simple:
+            missing = f"The symbol index has no definition of {name!r}; every use of {simple!r} is listed."
+        elif picked:
+            missing = f"The symbol index has no definition of {simple!r} in the file or on the line given; every use of it is listed."
+        if missing:
+            note = f"{note}\n{missing}" if note else missing
     grouped = {}
     for path, number, text, _ in matches:
         grouped.setdefault(path, []).append((number, text))
@@ -2032,6 +2060,17 @@ def tool_find_references(args):
         f"{len(matches)} use(s) of {simple!r}{asked} in {len(grouped)} file(s)"
         + (f", first {max_results} shown" if len(matches) > max_results else "")
     ]
+    if by_tree:
+        langs = ", ".join(sorted(lang.capitalize() for lang in TREE_LANGUAGES))
+        reading = (
+            f"{langs} files were read from their syntax trees where the guest has them ({by_tree} of the {files_all} file(s) here): "
+            f"{TREE_LISTING_TEXT if text_only else TREE_LISTING}."
+        ) + (" The other files are name matches, comments and strings included." if by_tree < files_all else "")
+        if LSP is None or not LSP.enabled():
+            server_note = "Language servers are off in AndCode's settings. " + reading
+        elif server_note:
+            # The servers are on and were not asked about this name: why stays; where a tree read, these are no text matches.
+            server_note = server_note.replace(", so these are text matches.", "").replace(" These are text matches.", "") + " " + reading
     if server_note:
         out.append(server_note)
     definition = re.compile(r"\b" + DEFINITION_WORDS + r"\s+(?:[\w.<>]+\.)?" + re.escape(simple) + r"\b")
@@ -2050,6 +2089,8 @@ def tool_find_references(args):
             after = f"  — {label}" if label and not label.startswith("[") else ""
             out.append(f"  {number}: {front}{_shorten(text.strip())}{after}")
             shown += 1
+    if others and not text_only:
+        out.append(f"{len(others)} other line(s) mention {simple!r} without reaching a listed definition (other symbols of that name, comments, strings and KDoc links); pass text: true to list them.")
     if note:
         out.append(note)
     return "\n".join(out)
@@ -3312,8 +3353,9 @@ TOOLS = [
         "name": "files_find_references",
         "description": (
             "Every use of a name, grouped by file, definitions marked. Use instead of grep before renaming or changing a "
-            "symbol. When language servers are on, lists what the compiler sees as references; otherwise text matches, "
-            "comments and strings included."
+            "symbol. When language servers are on, lists what the compiler sees as references; where they are off and the "
+            "name is defined in a language whose syntax tree the runtime has (Kotlin), only the uses that reach the "
+            "definition, each with the definition using it; otherwise text matches, comments and strings included."
         ),
         "inputSchema": {
             "type": "object",
@@ -3328,7 +3370,7 @@ TOOLS = [
                 "path": PATH_PROP,
                 "file": {"type": "string", "description": "File that defines name, when it has several definitions."},
                 "line": {"type": "integer", "description": "A line inside the wanted definition in file."},
-                "text": {"type": "boolean", "description": "List text matches even when a language server is on."},
+                "text": {"type": "boolean", "description": "List text matches even when a language server or the syntax tree resolves them."},
                 "max_results": {"type": "integer", "description": "Default 200."},
                 "fresh": {"type": "boolean", "description": "Default: the index is first brought up to date with your edits. true reads the files instead; false skips that wait."},
                 "allow_build": ALLOW_BUILD_PROP,
