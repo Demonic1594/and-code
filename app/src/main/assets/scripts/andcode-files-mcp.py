@@ -440,9 +440,10 @@ def _git_root(path):
 SOURCE_DOT_DIRS = {".vscode", ".github", ".devcontainer", ".circleci", ".gitlab", ".husky", ".storybook", ".changeset"}
 
 
-def _regular_files(root):
+def _regular_files(root, hidden=False):
     """The files under [root], a link to a folder left alone, as list_files' own walk lists them: from os.scandir,
-    whose entry knows a plain file's kind without another question, where Path.is_file asks for each."""
+    whose entry knows a plain file's kind without another question, where Path.is_file asks for each. The hidden ones
+    too with [hidden]."""
     found = []
     pending = [root]
     while pending:
@@ -451,7 +452,8 @@ def _regular_files(root):
                 for entry in entries:
                     if entry.name in SKIP_DIRS:
                         continue
-                    if entry.name.startswith(".") and not (entry.name in SOURCE_DOT_DIRS and entry.is_dir(follow_symlinks=False)):
+                    known = hidden or not entry.name.startswith(".") or entry.name in SOURCE_DOT_DIRS and entry.is_dir(follow_symlinks=False)
+                    if not known:
                         continue
                     if entry.is_dir(follow_symlinks=False):
                         pending.append(Path(entry.path))
@@ -463,8 +465,9 @@ def _regular_files(root):
     return found
 
 
-def list_files(root):
-    """Every file under [root], honouring .gitignore inside a git work tree, sorted."""
+def list_files(root, hidden=False):
+    """Every file under [root], honouring .gitignore inside a git work tree, sorted. Outside one, hidden files are left
+    out unless [hidden]."""
     root = Path(root)
     if root.is_file():
         return [root]
@@ -473,7 +476,7 @@ def list_files(root):
         if result is not None and result[0] == 0:
             files = [root / name for name in result[1].split("\0") if name]
             return sorted(path for path in files if path.is_file())
-    return sorted(_regular_files(root))
+    return sorted(_regular_files(root, hidden))
 
 
 def _matches(path, base, globs):
@@ -2000,33 +2003,156 @@ def _grep(root, base, cmd_flags, pattern, fresh, read=_rg_matches):
     if not _LAST_SEARCH:
         return None, ""
     try:
+        if rg and _own_gitignore(root):
+            cmd_flags = ["--no-require-git", *cmd_flags]
         return read([*([rg] if rg else [tgrep, "--no-index"]), "--json", *cmd_flags, "-e", pattern, "--", str(root)], str(base)), ""
     except FileNotFoundError:  # it cannot be started
         return None, ""
 
 
-def _python_grep(root, regex, globs, context=0, width=None):
-    """The rows _grep gives, without any program; lines within [width] characters around their match when it is given."""
+def _own_gitignore(root):
+    """Whether [root] is in a project that has a .gitignore and no .git yet, or not any more: ripgrep reads it only when
+    told to. The project reaches up to the current folder; one above is not its own, and may ignore all."""
+    root = Path(root)
+    if _in_git_tree(root):
+        return False
+    cwd = Path.cwd()
+    above = [folder for folder in root.parents if folder == cwd or cwd in folder.parents]
+    return any((folder / ".gitignore").is_file() for folder in (root, *above))
+
+
+def _python_grep(root, regex, shows=None, context=0, width=None, hidden=False, multiline=False):
+    """The rows _grep gives, without any program: of the files [shows](path) takes, all when it is None. Lines are
+    within [width] characters around their match when it is given; with [multiline] a match may span lines."""
     matches = []
-    base = root if root.is_dir() else root.parent
-    for path in list_files(root):
-        if not _matches(path, base, globs):
+    for path in list_files(root, hidden):
+        if shows is not None and not shows(path):
             continue
         text = _read_text(path)
         if text is None:
             continue
-        lines = text.splitlines()
-        wanted = {}  # line number -> where its match begins, None for a line of context
-        for number, line in enumerate(lines, start=1):
-            found = regex.search(line)
-            if found:
-                wanted[number] = found.start()
-                for extra in range(max(1, number - context), min(len(lines), number + context) + 1):
-                    wanted.setdefault(extra, None)
-        for number in sorted(wanted):
-            line, start = lines[number - 1], wanted[number]
-            matches.append((str(path), number, line if width is None else _around(line, start or 0, width), start is None))
+        lines = text.split("\n")  # as ripgrep counts them: a form feed or U+2028 ends none
+        if not lines[-1]:
+            lines.pop()
+        # The number of a match's first line -> (that of its last, where in the text of these it begins).
+        found = _spans(regex, text, lines) if multiline else {
+            number: (number, match.start()) for number, line in enumerate(lines, start=1) if (match := regex.search(line))
+        }
+        for number in sorted(found.keys() | _lines_around(found, context, len(lines))):
+            last, start = found.get(number, (number, None))
+            text = "\n".join(lines[number - 1 : last])
+            matches.append((str(path), number, text if width is None else _around(text, start or 0, width), start is None))
     return matches
+
+
+def _lines_around(found, context, count):
+    """The numbers of the lines within [context] lines of the matches [found], as _python_grep has them, that are in none;
+    the file has [count] lines."""
+    inside = {number for first, (last, _) in found.items() for number in range(first, last + 1)}
+    near = {number for first, (last, _) in found.items() for number in range(max(1, first - context), min(count, last + context) + 1)}
+    return near - inside
+
+
+def _spans(regex, text, lines):
+    """{the number of the first line of a match of [regex] in [text], which has [lines]: (that of its last line, where in
+    these lines it begins)}; matches that share a line are one, as ripgrep has them."""
+    starts = [0]
+    for line in lines[:-1]:
+        starts.append(starts[-1] + len(line) + 1)
+    found = {}
+    first = last = 0
+    for match in regex.finditer(text):
+        begin = bisect.bisect_right(starts, match.start())
+        end = max(begin, bisect.bisect_right(starts, match.end() - 1))
+        if match.start() == len(text) and text.endswith("\n"):
+            continue  # the empty rest after the last line
+        if begin > last:
+            first, last = begin, end
+            found[first] = (last, match.start() - starts[first - 1])
+        else:
+            last = max(last, end)
+            found[first] = (last, found[first][1])
+    return found
+
+
+# What files_search takes as file_type without ripgrep, by the globs ripgrep has for them; the rest need it.
+FILE_TYPES = {
+    "c": ("*.[chH]",),
+    "cpp": ("*.[ChH]", "*.[ch]pp", "*.[ch]xx", "*.cc", "*.hh", "*.inl"),
+    "cs": ("*.cs",),
+    "css": ("*.css", "*.scss"),
+    "dart": ("*.dart",),
+    "go": ("*.go",),
+    "html": ("*.htm", "*.html", "*.ejs"),
+    "java": ("*.java", "*.jsp", "*.jspx", "*.properties"),
+    "js": ("*.js", "*.jsx", "*.cjs", "*.mjs", "*.vue"),
+    "json": ("*.json", "*.sarif", "composer.lock"),
+    "kotlin": ("*.kt", "*.kts"),
+    "md": ("*.md", "*.markdown", "*.mdx", "*.mdown", "*.mdwn", "*.mkd", "*.mkdn"),
+    "php": ("*.php", "*.phtml"),
+    "py": ("*.py", "*.pyi"),
+    "ruby": ("*.rb", "*.rbw", "*.gemspec", "Gemfile", "Rakefile", "config.ru"),
+    "rust": ("*.rs",),
+    "sh": ("*.sh", "*.bash", "*.zsh", "*.ksh"),
+    "sql": ("*.sql", "*.psql"),
+    "swift": ("*.swift",),
+    "toml": ("*.toml", "Cargo.lock"),
+    "ts": ("*.ts", "*.tsx", "*.cts", "*.mts"),
+    "txt": ("*.txt",),
+    "xml": ("*.xml", "*.xsd", "*.xsl", "*.xslt", "*.dtd", "*.xhtml"),
+    "yaml": ("*.yaml", "*.yml"),
+}
+FILE_TYPES.update(csharp=FILE_TYPES["cs"], markdown=FILE_TYPES["md"], python=FILE_TYPES["py"], javascript=FILE_TYPES["js"])
+FILE_TYPES.update(typescript=FILE_TYPES["ts"], rb=FILE_TYPES["ruby"], rs=FILE_TYPES["rust"], kt=FILE_TYPES["kotlin"])
+
+
+_GLOB_PART = re.compile(r"(?:^|(?<=/))\*\*(?:/|$)|\*+|\?|\[[!^]?\]?[^\]]*\]|\\.|.", re.DOTALL)
+_GLOB_SIGNS = {"**/": "(?:.*/)?", "?": "[^/]", "{": "(?:", "}": ")"}
+
+
+def _glob_regex_as_git(glob):
+    """The pattern of a path that fits [glob], one of a .gitignore, with ripgrep's {a,b} for alternatives."""
+    out = "" if "/" in glob else "(?:.*/)?"
+    open_braces = 0
+    for match in _GLOB_PART.finditer(glob.removeprefix("/")):
+        part = match.group()
+        open_braces += {"{": 1, "}": -1}.get(part, 0)
+        if part in _GLOB_SIGNS:
+            out += _GLOB_SIGNS[part]
+        elif part == "**" and match.string[: match.start()][-1:] in ("", "/") and match.end() == len(match.string):
+            out += ".+"  # "a/**", or all there is
+        elif part[0] == "*":
+            out += "[^/]*"
+        elif part[0] == "[" and len(part) > 2:
+            inside = part[1:-1].replace("\\", "\\\\").replace("[", "\\[")
+            out += "(?!/)[" + ("^" + inside[1:] if inside[0] == "!" else inside) + "]"
+        else:
+            out += "|" if part == "," and open_braces else re.escape(part[-1])
+    return out
+
+
+def _glob_test(globs):
+    """A test of a path below the searched folder, written with "/", for ripgrep's [globs], which are those of a
+    .gitignore: one without a "/" is of names in any folder, "*" stays within a name, "**" does not, {a,b} are
+    alternatives, "!" excludes, a folder with all it holds, and the last glob that fits decides."""
+    rules = []  # (whether it excludes, whether it is of folders only, its pattern), the last first
+    for glob in reversed(globs):
+        bare = glob.removeprefix("!")
+        try:
+            rules.append((glob != bare, bare.endswith("/"), re.compile(_glob_regex_as_git(bare.rstrip("/")))))
+        except re.error as exc:
+            raise ToolError(f"glob {glob!r} cannot be read: {exc}") from exc
+    chooses = any(not excludes for excludes, _, _ in rules)
+
+    def excluded(path, is_folder, unnamed):
+        fits = (excludes for excludes, folders, regex in rules if (is_folder or not folders) and regex.fullmatch(path))
+        return next(fits, unnamed)
+
+    def test(path):
+        folders = (path[: match.start()] for match in re.finditer("/", path))
+        return not any(excluded(folder, True, False) for folder in folders) and not excluded(path, False, chooses)
+
+    return test
 
 
 DEFINITION_WORDS = r"(?:class|interface|object|fun|def|function|func|fn|struct|enum|trait|type|typealias|protocol|module|record|val|var|const|let)"
@@ -2237,7 +2363,7 @@ def tool_find_references(args):
     simple, qualifier = parts[-1], parts[:-1]
     matches, note = _grep(root, base, ["-w", "-F"], simple, _fresh(args))
     if matches is None:
-        matches = _python_grep(root, re.compile(r"(?<![\w$])" + re.escape(simple) + r"(?![\w$])"), [])
+        matches = _python_grep(root, re.compile(r"(?<![\w$])" + re.escape(simple) + r"(?![\w$])"))
     matches = [m for m in matches if not m[3]]
     answer, server_note = _server_references(name, simple, qualifier, root, base.resolve(), args, matches)
     if answer is not None:
@@ -2330,7 +2456,7 @@ def _search_flags(args):
     if args.get("multiline") is True:
         flags += ["-U", "--multiline-dotall"]
     if args.get("hidden") is True:
-        flags.append("--hidden")
+        flags += ["--hidden", "-g", "!.git"]
     file_type = str(args.get("file_type") or "").strip()
     if file_type:
         flags += ["-t", file_type]
@@ -2355,11 +2481,33 @@ def _search(root, args, context, wanted):
     found, note = _grep(root, base, flags + around, pattern, _fresh(args), read)
     if found is not None:
         return found, note
-    ignore_case = args.get("ignore_case")
+    return _keep(_searched_by_python(root, base, args, context), _FirstRows(wanted, base, pattern)), "" if root.is_file() or _in_git_tree(root) else NO_RIPGREP
+
+
+# Said where the search had to do without ripgrep outside a git work tree: these are what it leaves out or lets in.
+NO_RIPGREP = "Searched without ripgrep, which is not installed: folders like node_modules and build were left out, and .gitignore was not read."
+
+
+def _searched_by_python(root, base, args, context):
+    """The rows of a files_search call where no program can search: what ripgrep does with its arguments, done here."""
+    pattern = str(args.get("pattern"))
+    literal, ignore_case, multiline = args.get("literal") is True, args.get("ignore_case"), args.get("multiline") is True
+    if not literal and "[[:" in pattern:
+        raise ToolError("classes like [[:alpha:]] need ripgrep, which is not installed here; write them out, e.g. [a-zA-Z]")
     re_flags = re.IGNORECASE if ignore_case is True or (ignore_case is None and pattern.islower()) else 0
-    regex = re.compile(re.escape(pattern) if args.get("literal") is True else pattern, re_flags)
-    rows = _python_grep(root, regex, _globs(args.get("glob")), context, SEARCH_WIDTH)
-    return _keep(rows, _FirstRows(wanted, base, pattern)), note
+    regex = re.compile(re.escape(pattern) if literal else pattern, re_flags | (re.MULTILINE | re.DOTALL if multiline else 0))
+    kind = str(args.get("file_type") or "").strip()
+    if kind and kind not in FILE_TYPES:
+        raise ToolError(f"file_type {kind!r} needs ripgrep, which is not installed here; use glob, e.g. ['*.{kind}']")
+    of_kind, chosen = _glob_test(FILE_TYPES.get(kind, ())), _glob_test(_globs(args.get("glob")))
+    hidden = args.get("hidden") is True
+
+    def shows(path):
+        below = path.relative_to(base).as_posix()
+        return of_kind(below) and chosen(below) and (hidden or not re.search(r"(?:^|/)\.", below))
+
+    # A file that is named is searched whatever it is.
+    return _python_grep(root, regex, None if root.is_file() else shows, context, SEARCH_WIDTH, hidden, multiline)
 
 
 def _keep(rows, kept):
