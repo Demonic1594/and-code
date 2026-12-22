@@ -18,6 +18,18 @@ abstract class FilesChainProject : FilesScriptProject() {
         inPackage: String = "demo",
     ) = write("src/$inPackage/$name.kt", "package $inPackage\n${text.trimIndent().trim()}")
 
+    /** Two more classes, each with a `tool` of one of those. */
+    protected fun boxes() =
+        source(
+            "Boxes",
+            """
+            class PenBox(val tool: Pen)
+            class BrushBox(val tool: Brush)
+            fun penBox() = PenBox(Pen())
+            fun brushBox() = BrushBox(Brush())
+            """,
+        )
+
     /** The lines files_impact lists as callers of [symbol] (of the one at [line] of [file]), with how sure it is of each. */
     protected fun reached(
         symbol: String,

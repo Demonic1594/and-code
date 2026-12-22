@@ -270,6 +270,4 @@ class FilesSyntaxChainScopesScriptTest : FilesChainProject() {
             )
         assertEquals(List(3) { "True True []" }.joinToString("\n"), seen.trim())
     }
-
-    private fun boxes() = source("Boxes", "class PenBox(val tool: Pen)\nclass BrushBox(val tool: Brush)")
 }
