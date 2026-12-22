@@ -5,7 +5,7 @@ Loaded by andcode-files-mcp.py beside it, which passes its globals to [register]
 - ``files_run_tests``: works out the project's test runner (Gradle, pytest, Jest, Vitest,
   go test, cargo test), picks the tests near what changed in the git work tree (or runs them
   all, or the files given), runs them and returns a short list of failures with file:line.
-- ``files_test_results``: the result of a run that outlasted the wait, or cancels one.
+- ``files_test_results``: the result of a run that outlasted the wait or of an earlier one, or cancels a run.
 
 Picking tests: Jest and Vitest pick for themselves from the import graph (``--findRelatedTests``,
 ``vitest related``). Go runs the changed packages and cargo the changed crates. For Gradle
@@ -17,9 +17,15 @@ Unlike the other files tools these run project code. A phone is slow, so a run t
 going when the wait ends keeps going in the background, under an overall time limit, and its
 result is fetched with files_test_results. The full output stays in the runtime's
 ``~/.cache/andcode/tests`` (never in the project); the reply carries only the failures.
+
+Each run has a folder there, named by its id, with a ``job.json`` that says what the run is and, once it
+has ended, its result: a files server started later (the app was closed, the agent restarted it) can still
+answer for it. A run ends with the server that started it: a build that nobody waits for would only drain
+the battery. One cut off that way is reported as interrupted.
 """
 
 import atexit
+import contextlib
 import json
 import os
 import re
@@ -45,6 +51,14 @@ MAX_TIMEOUT_S = 3600
 DEFAULT_MAX_FAILURES = 10
 DEFAULT_CHARS = 6000
 KEEP_JOBS = 10
+# A run's folder: t1, or as versions before job.json named it, 20261222-101500-t1.
+JOB_DIR = re.compile(r"(\d{8}-\d{6}-)?t(\d+)")
+JOB_FILE = "job.json"
+# How often a call that waits looks whether its client has cancelled it.
+WAIT_STEP_S = 0.5
+# What MCP's SDKs give as the reason when a call takes longer than the client allows: "Request timed out" (TypeScript),
+# "request timeout" (Rust), "context deadline exceeded" (Go). The run is still wanted then.
+TOO_SLOW = re.compile(r"time[d\s-]*out|deadline", re.IGNORECASE)
 LOG_TAIL_LINES = 30
 # Each run's output on disk: its start as it comes, then only its end once it passes LOG_HEAD_BYTES.
 LOG_HEAD_BYTES = 6 * 1024 * 1024
@@ -943,10 +957,73 @@ def _cache_dir():
     return base
 
 
+def _number(directory):
+    """The number in the id of the run whose folder this is, 0 for another folder."""
+    named = JOB_DIR.fullmatch(directory.name)
+    return int(named.group(2)) if named else 0
+
+
+def _runs_kept(base):
+    """The folders of the runs kept on disk, oldest first."""
+
+    def age(directory):
+        named = JOB_DIR.fullmatch(directory.name)
+        return (0, directory.name) if named is None or named.group(1) else (1, _number(directory))
+
+    return sorted((p for p in base.iterdir() if p.is_dir()), key=age)
+
+
 def _prune(base):
-    jobs = sorted((p for p in base.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
-    for old in jobs[:-KEEP_JOBS]:
-        shutil.rmtree(old, ignore_errors=True)
+    for old in _runs_kept(base)[:-KEEP_JOBS]:
+        if not _going(_stored(old)):
+            shutil.rmtree(old, ignore_errors=True)
+
+
+def _reserve(base):
+    """
+    A new run's id and folder. Numbers go on from the runs on disk, so an id an agent was given before a restart, or by
+    another chat's server, never comes to mean a new run. Called with _JOBS_LOCK held.
+    """
+    number = max([_NEXT_JOB[0], *map(_number, _runs_kept(base))])
+    while True:
+        number += 1
+        directory = base / f"t{number}"
+        try:
+            directory.mkdir()
+        except FileExistsError:
+            continue  # another server took it just now
+        _NEXT_JOB[0] = number
+        return directory.name, directory
+
+
+def _started_at(pid):
+    """What tells the process [pid] from a later one with the same number: when it started, as /proc has it ("" where
+    /proc can't be read). None once it is gone."""
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        pass
+    except (OSError, OverflowError):
+        return None
+    try:
+        return Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return ""
+
+
+def _stored(directory):
+    """What a run's job.json says (see Job.save), or None where there is none that can be read."""
+    try:
+        run = json.loads((directory / JOB_FILE).read_text(encoding="utf-8"))
+        kept = {key: run[key] for key in ("scope", "runs", "started", "timeout", "pid", "server", "ended", "text")}
+        return {**kept, "id": directory.name, "root": Path(run["root"]), "log": directory / "output.log"}
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def _going(run):
+    """Whether [run], from _stored, is still going: it has no result yet, and the server that started it lives."""
+    return run is not None and run["text"] is None and _started_at(run["pid"]) == run["server"]
 
 
 def _load_libc():
@@ -1017,8 +1094,10 @@ def _stop_all_jobs():
     with _JOBS_LOCK:
         jobs = [job for job in _JOBS.values() if job.running()]
     for job in jobs:
-        job.cancelled = True
+        job.interrupted = job.cancelled = True
         job._stop(grace=2)
+    for job in jobs:
+        job.thread.join(timeout=1)  # it writes down what had run until then
 
 
 atexit.register(_stop_all_jobs)
@@ -1038,10 +1117,32 @@ class Job:
         self.finished = None
         self.proc = None
         self.cancelled = False
+        self.interrupted = False
         self.timed_out = False
         self.results = []  # (run, exit code, Outcome, error lines)
         self.text = None
         self.thread = threading.Thread(target=self._work, daemon=True)
+
+    def save(self):
+        """Writes job.json, from which a later server answers for this run. A full disk must not end the run."""
+        pid = os.getpid()
+        run = {
+            "root": str(self.root),
+            "scope": self.plan.scope,
+            "runs": [run.label for run in self.plan.runs],
+            "started": self.started,
+            "timeout": self.timeout,
+            "pid": pid,
+            "server": _started_at(pid),
+            "ended": None if self.text is None else time.time(),
+            "text": self.text,
+        }
+        part = self.dir / f"{JOB_FILE}.part"
+        try:
+            part.write_text(json.dumps(run), encoding="utf-8")
+            os.replace(part, self.dir / JOB_FILE)
+        except OSError:
+            pass
 
     def _env(self):
         env = dict(os.environ)
@@ -1069,6 +1170,7 @@ class Job:
                 self.text = self._report()
             except Exception as exc:  # noqa: BLE001 - the agent is told, and the job must not look running
                 self.text = f"The runner stopped while reporting: {type(exc).__name__}: {exc}"
+            self.save()
             self.finished = time.time()
 
     def _execute(self, run, log):
@@ -1087,13 +1189,13 @@ class Job:
         code = None
         while code is None:
             left = self.started + self.timeout - time.time()
-            try:
+            if self.cancelled or left <= 0:
+                self.timed_out = not self.cancelled
+                self._stop()
+                code = self.proc.wait()
+                break
+            with contextlib.suppress(subprocess.TimeoutExpired):
                 code = self.proc.wait(timeout=max(0.1, min(1.0, left)))
-            except subprocess.TimeoutExpired:
-                if self.cancelled or left <= 0:
-                    self.timed_out = not self.cancelled
-                    self._stop()
-                    code = self.proc.wait()
         # A process the run left behind (a daemon) may hold the pipe open; don't wait on it for long.
         pump.join(timeout=10)
         return code
@@ -1145,6 +1247,15 @@ class Job:
     def running(self):
         return self.finished is None
 
+    def _verdict(self, failed):
+        if self.interrupted:
+            return "INTERRUPTED, as the files server stopped"
+        if self.cancelled:
+            return "CANCELLED"
+        if self.timed_out:
+            return f"TIMED OUT after {self.timeout} s"
+        return "FAILED" if failed else "PASSED"
+
     def _report(self):
         took = (self.finished or time.time()) - self.started
         passed = sum(o.passed for _, _, o, _ in self.results)
@@ -1152,15 +1263,7 @@ class Job:
         skipped = sum(o.skipped for _, _, o, _ in self.results)
         stopped = self.cancelled or self.timed_out
         broken = [(run, code, errors) for run, code, o, errors in self.results if code != 0 and o.failed == 0 and not stopped]
-        if self.cancelled:
-            verdict = "CANCELLED"
-        elif self.timed_out:
-            verdict = f"TIMED OUT after {self.timeout} s"
-        elif failed or broken:
-            verdict = "FAILED"
-        else:
-            verdict = "PASSED"
-        head = [f"{verdict}: {failed} failed, {passed} passed, {skipped} skipped in {took:.0f} s ({self.plan.scope})."]
+        head = [f"{self._verdict(failed or broken)}: {failed} failed, {passed} passed, {skipped} skipped in {took:.0f} s ({self.plan.scope})."]
         if not stopped and not broken and not (passed or failed or skipped):
             # "PASSED" alone read as a clean run where the runner had found no test to run. A run that broke
             # says so below: there the runner may well have had tests. Only a report that was read says the
@@ -1206,15 +1309,45 @@ class Job:
         return S._clip("\n".join(lines), self.max_chars)
 
 
+def _wait_while(going, wait):
+    """Waits up to [wait] seconds while [going](seconds), which itself waits up to so many, says that a run goes on; not
+    after the client has cancelled the call. The server answers other calls meanwhile."""
+    S._only_waits()
+    until = time.monotonic() + wait
+    while S._cancel_reason() is None:
+        left = until - time.monotonic()
+        if left <= 0 or not going(min(left, WAIT_STEP_S)):
+            return
+
+
+def _still_running(run_id, started, timeout, labels, log, where=""):
+    return (
+        f"Still running after {time.time() - started:.0f} s{where} (job {run_id}, limit {timeout} s): "
+        + "; ".join(labels)
+        + f". Call files_test_results with job: \"{run_id}\" for the result. Output so far: {log}"
+    )
+
+
 def _wait_for(job, wait):
-    job.thread.join(timeout=wait)
+    def going(seconds):
+        job.thread.join(timeout=seconds)
+        return job.running()
+
+    _wait_while(going, wait)
     if job.running():
-        return (
-            f"Still running after {time.time() - job.started:.0f} s (job {job.id}, limit {job.timeout} s): "
-            + "; ".join(run.label for run in job.plan.runs)
-            + f". Call files_test_results with job: \"{job.id}\" for the result. Output so far: {job.log}"
-        )
+        return _still_running(job.id, job.started, job.timeout, [run.label for run in job.plan.runs], job.log)
     return job.text
+
+
+def _not_wanted():
+    """Whether the client cancelled this call because its user stopped it, not because it took too long."""
+    reason = S._cancel_reason()
+    return reason is not None and not TOO_SLOW.search(reason)
+
+
+def _near(one, other):
+    """Whether one of two folders is, or is in, the other."""
+    return one == other or one in other.parents or other in one.parents
 
 
 def tool_run_tests(args):
@@ -1227,14 +1360,18 @@ def tool_run_tests(args):
         raise S.ToolError("name can't start with '-' (it would be read as an option)")
     with _JOBS_LOCK:
         for job in _JOBS.values():
-            if job.running() and (job.root == root or root in job.root.parents or job.root in root.parents):
+            if job.running() and _near(job.root, root):
                 raise S.ToolError(f"tests are already running here (job {job.id}); call files_test_results with that job, or cancel it")
-        _NEXT_JOB[0] += 1
-        job_id = f"t{_NEXT_JOB[0]}"
-    cache = _cache_dir()
-    _prune(cache)
-    job_dir = cache / f"{time.strftime('%Y%m%d-%H%M%S')}-{job_id}"
-    plan = make_plan(root, args, job_dir)
+        cache = _cache_dir()
+        job_id, job_dir = _reserve(cache)
+    job = None
+    try:
+        plan = make_plan(root, args, job_dir)
+        if plan.runs and args.get("dry_run") is not True and not _not_wanted():
+            job = Job(job_id, root, plan, job_dir, timeout, max_failures, max_chars)
+    finally:
+        if job is None:
+            shutil.rmtree(job_dir, ignore_errors=True)
     if not plan.runs:
         if plan.scope.startswith("0 file(s) changed"):
             return f"No files changed against {args.get('base') or 'HEAD'}, so there is nothing to test. Pass scope: \"all\" to run every test."
@@ -1255,32 +1392,81 @@ def tool_run_tests(args):
         lines += [f"- {run.label}\n  $ (cd {S._show(run.cwd)} && {' '.join(run.cmd)})" for run in plan.runs]
         lines += plan.notes
         return S._clip("\n".join(lines), max_chars)
-    job_dir.mkdir(parents=True, exist_ok=True)
-    job = Job(job_id, root, plan, job_dir, timeout, max_failures, max_chars)
+    if job is None:
+        return "Cancelled before the tests started."
+    job.save()
+    _prune(cache)
     with _JOBS_LOCK:
         _JOBS[job_id] = job
     job.thread.start()
-    return _wait_for(job, wait)
+    reply = _wait_for(job, wait)
+    if job.running() and _not_wanted():
+        _cancel(job)
+    return reply
+
+
+def _cancel(job):
+    job.cancelled = True
+    job.thread.join(timeout=15)
+
+
+def _ago(seconds):
+    for size, unit in ((86400, "d"), (3600, "h"), (60, "min")):
+        if seconds >= size:
+            return f"{seconds // size:.0f} {unit} ago"
+    return "just now"
+
+
+def _earlier_state(run):
+    """The first line of what is known of [run], a run of another files server."""
+    if run["text"] is not None:
+        return f"{run['text'].splitlines()[0]} ({_ago(time.time() - run['ended'])})"
+    if _going(run):
+        return "running, started by another session"
+    return "INTERRUPTED: the files server stopped while the tests were running, so there is no result; run them again."
+
+
+def _earlier_result(job_id, args):
+    """files_test_results for a run that this server did not start: one before a restart, or another chat's."""
+    directory = _cache_dir() / job_id
+    run = _stored(directory) if JOB_DIR.fullmatch(job_id) else None
+    if run is None:
+        raise S.ToolError(f"no test run {job_id}; the last {KEEP_JOBS} are kept, and files_test_results without job lists this project's")
+    if args.get("cancel") is True and _going(run):
+        raise S.ToolError(f"test run {job_id} was started by another session, which alone can cancel it")
+
+    def going(seconds):
+        nonlocal run
+        if _going(run):
+            time.sleep(seconds)
+            run = _stored(directory) or run
+        return _going(run)
+
+    _wait_while(going, S._int(args, "wait", DEFAULT_WAIT_S, low=0, high=MAX_WAIT_S))
+    if run["text"] is not None:
+        return f"{run['text']}\nThis run ended {_ago(time.time() - run['ended'])}, in another session or before a restart."
+    if _going(run):
+        return _still_running(job_id, run["started"], run["timeout"], run["runs"], run["log"], " in another session")
+    return f"{_earlier_state(run)} It was to run {'; '.join(run['runs'])} ({run['scope']}). Output until then: {run['log']}"
 
 
 def tool_test_results(args):
     job_id = str(args.get("job") or "").strip()
     if not job_id:
         with _JOBS_LOCK:
-            jobs = list(_JOBS.values())
-        if not jobs:
-            return "No test runs in this session yet."
-        rows = []
-        for job in jobs[-KEEP_JOBS:]:
-            state = "running" if job.running() else job.text.splitlines()[0]
-            rows.append(f"- {job.id} ({S._show(job.root)}): {state}")
-        return "\n".join(rows)
+            jobs = dict(_JOBS)
+        here = _project_root({})
+        earlier = filter(None, (_stored(directory) for directory in _runs_kept(_cache_dir()) if directory.name not in jobs))
+        rows = {run["id"]: (run["root"], _earlier_state(run)) for run in earlier if _near(run["root"], here)}
+        rows.update((job.id, (job.root, "running" if job.running() else job.text.splitlines()[0])) for job in jobs.values())
+        # The newest last, whichever server started them.
+        latest = sorted(rows, key=lambda name: int(name[1:]))[-KEEP_JOBS:]
+        return "\n".join(f"- {name} ({S._show(rows[name][0])}): {rows[name][1]}" for name in latest) or "No test runs here yet."
     job = _JOBS.get(job_id)
     if job is None:
-        raise S.ToolError(f"no test run {job_id} in this session (the files server may have restarted)")
+        return _earlier_result(job_id, args)
     if args.get("cancel") is True and job.running():
-        job.cancelled = True
-        job.thread.join(timeout=15)
+        _cancel(job)
     return _wait_for(job, S._int(args, "wait", DEFAULT_WAIT_S, low=0, high=MAX_WAIT_S))
 
 
@@ -1327,8 +1513,8 @@ def _tools():
         {
             "name": "files_test_results",
             "description": (
-                "The result of a files_run_tests run that was still going: waits up to `wait` seconds for it. "
-                "Without job, lists this session's runs. cancel: true stops the run."
+                "The result of a files_run_tests run that was still going, or of an earlier one: waits up to `wait` seconds. "
+                "Without job, lists the project's last runs. cancel: true stops the run."
             ),
             "inputSchema": {
                 "type": "object",
