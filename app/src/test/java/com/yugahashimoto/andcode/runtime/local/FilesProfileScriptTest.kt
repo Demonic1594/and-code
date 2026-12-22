@@ -135,16 +135,45 @@ class FilesProfileScriptTest {
     }
 
     @Test
-    fun `the profile is kept until a manifest or the commit changes`() {
+    fun `the CI commands are those of the workflows that run on a change, pull requests first`() {
+        val step = arrayOf("jobs:", "  one:", "    steps:")
+        write(".github/workflows/a-push.yml", "on:", "  push:", "    branches: [main]", *step, "      - run: make pushed")
+        write(".github/workflows/b-tags.yml", "on:", "  push:", "    tags: ['v*']", *step, "      - run: make tagged")
+        write(".github/workflows/c-hand.yml", "on:", "  workflow_dispatch:", "  schedule:", *step, "      - run: make by-hand")
+        write(
+            ".github/workflows/d-pull.yml",
+            "on:",
+            "  pull_request:",
+            *step,
+            "      - run: make pulled",
+            "  two:",
+            "    uses: ./.github/workflows/e-called.yml",
+        )
+        write(".github/workflows/e-called.yml", "on:", "  workflow_call:", *step, "      - run: make called")
+
+        val rows = tool("files_repo_profile", "{}").lines().filter { it.startsWith("  make ") }
+
+        assertEquals(listOf("  make pulled  [d-pull.yml]", "  make called  [e-called.yml]", "  make pushed  [a-push.yml]"), rows)
+    }
+
+    @Test
+    fun `the profile is kept until what a manifest holds changes, for the next commit and in every work tree`() {
         tool("files_repo_profile", "{}")
 
         assertTrue(tool("files_repo_profile", "{}").contains(", kept from "))
         write("Makefile", "test:", "\tpytest")
         assertTrue(tool("files_repo_profile", "{}").contains("rebuilt now, the repository changed since"))
         assertTrue(tool("files_repo_profile", "{}").contains("  test: make test  [Makefile]"))
+        write("src/more.ts", "export const more = 1")
         git("add", "-A")
         git("commit", "-q", "-m", "make")
-        assertTrue(tool("files_repo_profile", "{}").contains("rebuilt now"))
+        val committed = tool("files_repo_profile", "{}")
+        assertTrue(committed, committed.contains(", kept from ") && committed.contains("typescript 3"))
+
+        val worktree = File(folder.root, "again")
+        git("worktree", "add", "-q", worktree.absolutePath)
+        val beside = tool("files_repo_profile", "{\"path\": \"${worktree.absolutePath}\"}")
+        assertTrue(beside, beside.contains(", kept from ") && beside.contains("Checked out: again at "))
         assertTrue(tool("files_repo_profile", "{\"refresh\": true}").contains("rebuilt now as asked"))
     }
 
@@ -164,8 +193,10 @@ class FilesProfileScriptTest {
         assertTrue(tool("files_repo_profile", "{\"path\": \"${worktree.absolutePath}\"}").contains("The dev server needs port 5173"))
 
         assertEquals("Removed note 1. 1 note kept for project.", tool("files_repo_note", "{\"remove\": [1]}"))
-        assertTrue(toolText("files_repo_note", "{\"remove\": [5]}").contains("no note 5; there are 1"))
+        assertTrue(toolText("files_repo_note", "{\"remove\": [1]}").contains("no note 1; there are 2"))
         assertFalse(tool("files_repo_profile", "{}").contains("Run tests with"))
+        // A number is never given to another note, so that one read before the removal removes no other.
+        assertEquals("Saved note 3. 2 notes kept for project.", tool("files_repo_note", "{\"add\": \"Needs JDK 17\"}"))
     }
 
     @Test
