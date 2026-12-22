@@ -51,6 +51,18 @@ class FilesImpactScriptTest : FilesGraphProject() {
     }
 
     @Test
+    fun `the callers of code in a folder that is only called as one of tests is are looked for`() {
+        write("app/net.py", "def measure():", "    return 7")
+        write("app/src/loadTest/runner.py", "from app.net import measure", "", "", "def drive():", "    return measure()")
+        write("checks/flow.py", "from app.src.loadTest.runner import drive", "", "", "def follow():", "    return drive()")
+
+        val reply = tool("files_impact", """{"symbol": "measure", "file": "app/net.py", "depth": 2}""")
+
+        assertTrue(reply, reply.contains("app/src/loadTest/runner.py"))
+        assertTrue(reply, reply.contains("checks/flow.py"))
+    }
+
+    @Test
     fun `a change only to docstrings, comments or blank lines traces no callers`() {
         assumeTrue("needs git", starts("git", "--version"))
         write("tools/run.sh", "run_it() {", "  if [ \$# -gt 0 ]; then echo hi; fi", "}", "", "main() {", "  run_it \"\$@\"", "}")
