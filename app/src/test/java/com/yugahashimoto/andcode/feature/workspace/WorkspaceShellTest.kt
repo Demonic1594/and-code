@@ -107,6 +107,7 @@ class WorkspaceShellTest {
             File(repo, ".andcode-attachments").mkdirs()
             File(repo, ".andcode-attachments/photo.jpg").writeText("binary")
             File(repo, "stale.txt.andcode-save").writeText("temp")
+            File(repo, ".real.txt.x1y2z3.andcode-edit").writeText("temp")
             File(repo, "real.txt").writeText("keep\n")
             assertTrue(shell.commitAll(repo.absolutePath, "real change").isSuccess)
             val committed = sh("git show --name-only --format= HEAD").lines().filter { it.isNotBlank() }
@@ -171,6 +172,7 @@ class WorkspaceShellTest {
     fun `AndCode's own files are recognised`() {
         assertTrue(WorkspaceShell.isAndCodeArtifact(".andcode-attachments/photo.jpg"))
         assertTrue(WorkspaceShell.isAndCodeArtifact("src/a.kt.andcode-save"))
+        assertTrue(WorkspaceShell.isAndCodeArtifact("src/.a.kt.x1y2z3.andcode-edit"))
         assertTrue(!WorkspaceShell.isAndCodeArtifact("src/andcode-attachments.kt"))
     }
 

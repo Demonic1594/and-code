@@ -153,5 +153,7 @@ object WorkspaceFileWriter {
     ): Nothing = throw FileEditException(failure, message, cause)
 
     private const val TEMP_PREFIX = ".andcode-edit-"
-    private const val TEMP_SUFFIX = ".tmp"
+
+    /** The ending the edit tools' temp files have too: commits and snapshots leave out what a killed write left. */
+    private const val TEMP_SUFFIX = ".andcode-edit"
 }

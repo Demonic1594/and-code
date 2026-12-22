@@ -46,6 +46,7 @@ are old text's own. This is a Python rewrite, not a copy of that code. opencode 
 """
 
 import bisect
+import contextlib
 import difflib
 import heapq
 import itertools
@@ -107,7 +108,7 @@ class Change:
 def _stamp(path):
     try:
         st = os.stat(path)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
     return (st.st_mtime_ns, st.st_size)
 
@@ -212,14 +213,53 @@ def _writable_problem(change, rules):
         )
     if any(part in AGENT_SETTINGS for part in real.parts) or any(_inside(real, item) for item in denied):
         return f"{S._show(real)} is agent or system configuration; nothing was written. Edit it with your own tools."
+    # Replacing a file, or deleting it, needs no permission of the file itself: one the user made read-only on purpose
+    # would change all the same. The app's own editor refuses these too. A deleted link goes itself, not its target.
+    gone_link = change.after is None and path.is_symlink()
+    if change.had is not None and not change.had & stat.S_IWUSR and not gone_link:
+        return f"{S._show(real)} is read-only; nothing was written. Make it writable first (chmod u+w) if it is meant to change."
     return None
+
+
+def _in_order(changes):
+    """[changes] in the order they are written: what is created or changed first and what is deleted last, so a call that
+    dies partway through a rename leaves both files and never neither. A deleted file whose path becomes a folder of a
+    written one goes before all, since the folder cannot be made while it is there."""
+    written = [change for change in changes if change.after is not None]
+    parents = {parent for change in written for parent in Path(change.path).parents}
+    gone = [change for change in changes if change.after is None]
+    return [c for c in gone if c.path in parents] + written + [c for c in gone if c.path not in parents]
+
+
+def _undo(done, made):
+    """Puts back every change in [done], and removes the folders [made] for them; the files that could not be put back."""
+    failed = []
+
+    def back(change, how, *args):
+        try:
+            how(change.path, *args)
+        except OSError:
+            failed.append(S._show(change.path))
+
+    # New files first, then their folders: a deleted file may be where one of those is now.
+    for change in reversed(done):
+        if change.before is None:
+            back(change, os.unlink)
+    for folder in reversed(made):
+        with contextlib.suppress(OSError):
+            folder.rmdir()
+    for change in reversed(done):
+        if change.before is not None:
+            # With the permissions the file had: a deleted one has no file left to copy them from.
+            back(change, _write_atomic, change.before, change.path, change.had)
+    return failed
 
 
 def _commit(changes):
     """Writes every change, or none: a file changed since it was read stops it, and a failed write rolls back."""
     # A file whose content is the same is still written when it is created, deleted or given a mode:
     # a rename that changed no line is only that.
-    changes = [c for c in changes if c.after != c.before or c.mode is not None]
+    changes = _in_order([c for c in changes if c.after != c.before or c.mode is not None])
     if changes:
         rules = _write_rules()
         for change in changes:
@@ -227,25 +267,17 @@ def _commit(changes):
     for change in changes:
         if _stamp(change.path) != change.stamp:
             raise S.ToolError(f"{S._show(change.path)} changed after it was read; nothing was written. Call the tool again.")
-    done = []
+    done, made = [], []
     try:
         for change in changes:
             if change.after is None:
                 os.unlink(change.path)
             else:
+                made += reversed([folder for folder in change.path.parents if not folder.exists()])
                 _write_atomic(change.path, change.after, change.path, change.mode)
             done.append(change)
     except OSError as exc:
-        failed = []
-        for change in reversed(done):
-            try:
-                if change.before is None:
-                    os.unlink(change.path)
-                else:
-                    # With the permissions the file had: a deleted one has no file left to copy them from.
-                    _write_atomic(change.path, change.before, change.path, change.had)
-            except OSError:
-                failed.append(S._show(change.path))
+        failed = _undo(done, made)
         where = S._show(changes[len(done)].path)
         if failed:
             raise S.ToolError(f"Writing {where} failed ({exc}); could not restore {', '.join(failed)}") from exc

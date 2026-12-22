@@ -267,6 +267,7 @@ class ShadowSnapshots(
                 ".and-code/android-bridge/",
                 ".and-code/agent-display/",
                 "*.andcode-save",
+                "*.andcode-edit",
             )
 
         /** Whether [workspace] is [root] or one of its parents. */

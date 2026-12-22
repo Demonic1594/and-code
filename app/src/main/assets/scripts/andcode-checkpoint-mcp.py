@@ -60,6 +60,7 @@ EXCLUDED = [
     ".and-code/android-bridge/",
     ".and-code/agent-display/",
     "*.andcode-save",
+    "*.andcode-edit",
 ]
 # The file in each history naming its workspace (ShadowSnapshots.WORKSPACE_FILE).
 WORKSPACE_FILE = "andcode-workspace"
