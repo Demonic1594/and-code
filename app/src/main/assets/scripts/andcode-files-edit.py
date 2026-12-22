@@ -45,7 +45,10 @@ are old text's own. This is a Python rewrite, not a copy of that code. opencode 
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
 
+import bisect
 import difflib
+import heapq
+import itertools
 import json
 import os
 import re
@@ -61,6 +64,8 @@ MAX_EDIT_BYTES = 4_000_000
 MAX_FILES = 300
 # Lines shown of a block that starts and ends like old_text but differs inside, when nothing matched.
 SHOWN_BLOCK_LINES = 40
+# Blocks between two such lines that are looked at to find it: a file of nothing but `{` and `}` has millions.
+ALIKE_BLOCKS = 100_000
 WRITES = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False}
 
 
@@ -365,26 +370,6 @@ def _trimmed(text):
     return [line.strip() for line in text.splitlines() if line.strip()]
 
 
-def _anchor_candidates(text, old):
-    """
-    (start, end) of each block from a line equal, trimmed, to [old]'s first line to one equal to its last
-    line, within a little more than [old]'s length: the blocks a match by first and last lines could take.
-    A block may hold its own closing line inside (the ``}`` of an inner function), so every such line ends one.
-    """
-    want = _strip_blank_edges(old.splitlines())
-    if len(want) < 3:
-        return []
-    first, last = want[0].strip(), want[-1].strip()
-    spans = _line_spans(text)
-    lines = [text[s:e].strip() for s, e in spans]
-    found = []
-    for i, line in enumerate(lines):
-        if line == first:
-            closing = range(i + 1, min(len(lines), i + len(want) * 2 + 2))
-            found.extend((spans[i][0], spans[j][1]) for j in closing if lines[j] == last)
-    return found
-
-
 def _anchor_matches(text, old):
     """
     Blocks, from a line equal to [old]'s first line to one equal to its last line, whose other lines are
@@ -394,24 +379,69 @@ def _anchor_matches(text, old):
     that has changed since.
     """
     wanted = _trimmed(old)
-    return [(start, end) for start, end in _anchor_candidates(text, old) if _trimmed(text[start:end]) == wanted]
+    if len(_strip_blank_edges(old.splitlines())) < 3:
+        return []
+    spans = [(start, end) for start, end in _line_spans(text) if text[start:end].strip()]
+    lines = [text[start:end].strip() for start, end in spans]
+    size = len(wanted)
+    starts = (i for i in range(len(lines) - size + 1) if lines[i] == wanted[0] and lines[i : i + size] == wanted)
+    return [(spans[i][0], spans[i + size - 1][1]) for i in starts]
+
+
+def _alike_blocks(text, old):
+    """
+    The few blocks of [text] most like [old] by the lines they share with it, as (start, end): each from a line equal,
+    trimmed, to [old]'s first line to one equal to its last, within about twice [old]'s length. A block may hold its own
+    closing line inside (the ``}`` of an inner function), so every such line ends one. Where both lines are common
+    there are very many, so they are counted, not compared, and no more than ALIKE_BLOCKS are looked at.
+    """
+    want = _strip_blank_edges(old.splitlines())
+    if len(want) < 3:
+        return []
+    first, last = want[0].strip(), want[-1].strip()
+    # Not the first and last lines themselves: every block has them, and a longer one many times over.
+    inner = set(_trimmed(old)) - {first, last}
+    spans = _line_spans(text)
+    lines = [text[start:end].strip() for start, end in spans]
+    shared = [0, *itertools.accumulate(line in inner for line in lines)]
+    solid = [0, *itertools.accumulate(bool(line) for line in lines)]
+    closing = [j for j, line in enumerate(lines) if line == last]
+    pairs = (
+        (i, j)
+        for i, line in enumerate(lines)
+        if line == first
+        for j in closing[bisect.bisect_right(closing, i) : bisect.bisect_right(closing, i + len(want) * 2 + 1)]
+    )
+
+    def alike(pair):
+        i, j = pair[0], pair[1] + 1
+        return (shared[j] - shared[i] + 2) / (solid[j] - solid[i] + len(want))
+
+    best = heapq.nlargest(8, itertools.islice(pairs, ALIKE_BLOCKS), key=alike)
+    return [(spans[i][0], spans[j][1]) for i, j in best]
 
 
 def _unlike_block(text, old):
     """Why old_text was not found, when a block starts and ends like it but differs inside: where the
     block most like it is and what it holds, to edit from."""
-    candidates = _anchor_candidates(text, old)
+    candidates = _alike_blocks(text, old)
     if not candidates:
         return ""
     wanted = _trimmed(old)
     start, end = max(candidates, key=lambda span: _similar(_trimmed(text[span[0] : span[1]]), wanted))
-    block = text[start:end].splitlines()
+    block = [line.rstrip("\r") for line in text[start:end].split("\n")]
     first = _line_no(text, start)
-    numbered = enumerate(block[:SHOWN_BLOCK_LINES], first)
-    shown = "".join(f"\n    {number}: {S._shorten(line, 160)}" for number, line in numbered)  # skipcq: PYL-W0212
-    if len(block) > SHOWN_BLOCK_LINES:
-        shown += f"\n    ... {len(block) - SHOWN_BLOCK_LINES} more"
-    return f" Lines {first}-{_line_no(text, end)} start and end like old_text but differ inside:{shown}"
+    solid = [at for at, line in enumerate(block) if line.strip()]
+    unlike = next((at for at, line in zip(solid, wanted) if block[at].strip() != line), solid[-1])
+    # A long block is shown from a little above the first line that differs.
+    skipped = 0 if len(block) <= SHOWN_BLOCK_LINES else min(max(unlike - 5, 0), len(block) - SHOWN_BLOCK_LINES)
+    rows = list(enumerate(block, first))[skipped : skipped + SHOWN_BLOCK_LINES]
+    shown = "".join(f"\n    {number}: {S._shorten(line, 160)}" for number, line in rows)  # skipcq: PYL-W0212
+    before = f"\n    ... {skipped} more" if skipped else ""
+    left = len(block) - skipped - len(rows)
+    after = f"\n    ... {left} more" if left else ""
+    where = f", first at line {first + unlike}" if len(block) > SHOWN_BLOCK_LINES else ""
+    return f" Lines {first}-{first + len(block) - 1} start and end like old_text but differ inside{where}:{before}{shown}{after}"
 
 
 def _found(text, piece):
@@ -425,6 +455,9 @@ def _found(text, piece):
     if not found and "\n" in piece:
         other = piece.replace("\r\n", "\n") if "\r\n" in piece else piece.replace("\n", "\r\n")
         found = [(m.start(), m.end()) for m in re.finditer(re.escape(other), text)]
+    if piece.startswith("\n"):
+        # A line break is taken whole: from the "\n" of a "\r\n" on, what replaces it would add a "\r" to the one left.
+        found = [(start - 1 if text[max(start - 1, 0) : start] == "\r" else start, end) for start, end in found]
     return found
 
 

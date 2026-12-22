@@ -136,6 +136,45 @@ class FilesEditScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `an old_text that starts with a line break takes the whole break of a Windows file`() {
+        File(project, "crlf.txt").writeText("one\r\nfoo\r\ntwo\r\n")
+        File(project, "lf.txt").writeText("one\nfoo\nbar\ntwo\n")
+
+        tool("files_edit", """{"edits": [{"path": "crlf.txt", "old_text": "\nfoo", "new_text": "\nbar"}]}""")
+        // The other way round: old_text with Windows line breaks for a file without.
+        tool("files_edit", """{"edits": [{"path": "lf.txt", "old_text": "ne\r\nfoo\r\nbar", "new_text": "ne\r\nbar"}]}""")
+
+        assertEquals("one\r\nbar\r\ntwo\r\n", read("crlf.txt"))
+        assertEquals("one\nbar\ntwo\n", read("lf.txt"))
+    }
+
+    @Test
+    fun `two blocks that differ from old_text in blank lines alone are named, or both replaced when asked`() {
+        write("src/demo/Two.kt", "run {", "    first()", "", "    second()", "}", "run {", "", "    first()", "    second()", "}")
+        val edit = """"path": "src/demo/Two.kt", "old_text": "run {\n    first()\n    second()\n}", "new_text": "run()""""
+
+        val refused = callTool("files_edit", """{"edits": [{$edit}]}""")
+        assertTrue(refused, refused.startsWith("ERROR edit 1 of 1 failed, nothing was written."))
+        assertTrue(refused, refused.contains("2 places"))
+
+        tool("files_edit", """{"edits": [{$edit, "replace_all": true}]}""")
+        assertEquals("run()\nrun()\n", read("src/demo/Two.kt"))
+    }
+
+    @Test
+    fun `a long block that differs far down is shown from there`() {
+        val lines = (1..60).map { "    step$it()" }
+        File(project, "long.kt").writeText((listOf("fun long() {") + lines + "}").joinToString("\n", postfix = "\n"))
+        val old = (listOf("fun long() {") + lines + "}").joinToString("\\n").replace("step52()", "stale()")
+
+        val reply = callTool("files_edit", """{"edits": [{"path": "long.kt", "old_text": "$old", "new_text": "x"}]}""")
+
+        val shown = "Lines 1-62 start and end like old_text but differ inside, first at line 53:\n    ... 22 more\n    23: "
+        assertTrue(reply, reply.contains(shown))
+        assertTrue(reply, reply.contains("\n    53:     step52()\n"))
+    }
+
+    @Test
     fun `a block that holds its own closing line inside is taken whole, and a blank line alone may differ`() {
         write("src/demo/Nested.kt", "    fun outer() {", "        run {", "            work()", "    }", "", "        after()", "    }")
         write("lib.py", "import os", "import sys", "print(os, sys)")
@@ -207,6 +246,31 @@ class FilesEditScriptTest : FilesScriptProject() {
         assertTrue(changed, changed.contains(staleBlock))
         assertEquals(ten, read("src/demo/Ten.kt"))
         assertEquals(stale, read("src/demo/Stale.kt"))
+    }
+
+    @Test
+    fun `among thousands of blocks that start and end like old_text the most alike is shown, few being compared`() {
+        val other = "{\n    other()\n}\n"
+        val near = "{\n    first()\n    changed()\n    third()\n}\n"
+        File(project, "blocks.kt").writeText(other.repeat(1500) + near + other.repeat(1500))
+
+        val reply =
+            python(
+                "edit = m.MODULES['andcode_files_edit']",
+                "compared, similar = [], edit._similar",
+                "edit._similar = lambda a, b: compared.append(1) or similar(a, b)",
+                "edits = [{'path': 'blocks.kt', 'old_text': '{\\n    first()\\n    second()\\n    third()\\n}', 'new_text': 'x'}]",
+                "request = {'name': 'files_edit', 'arguments': {'edits': edits}}",
+                "result = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})['result']",
+                "print(result['content'][0]['text'])",
+                "print(len(compared) <= 8)",
+            )
+
+        assertTrue(
+            reply,
+            reply.contains("Lines 4501-4505 start and end like old_text but differ inside:\n    4501: {\n    4502:     first()"),
+        )
+        assertTrue(reply, reply.endsWith("True"))
     }
 
     @Test
