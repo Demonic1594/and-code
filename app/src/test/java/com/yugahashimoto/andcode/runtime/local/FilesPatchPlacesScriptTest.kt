@@ -57,6 +57,69 @@ class FilesPatchPlacesScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `hunks may come in any order, each with the line its header names`() {
+        writeTwice()
+
+        // The lower one first: the line it adds moves nothing above it.
+        val reply = patch("@@ -7,1 +7,2 @@", " def two():", "+    log()", "@@ -2,1 +2,1 @@", PASS, RETURN)
+
+        assertTrue(reply, !reply.startsWith(ERROR))
+        assertEquals(twice.replaceFirst("pass", "return 2").replace("two():\n", "two():\n    log()\n"), read(TWICE))
+    }
+
+    @Test
+    fun `a count of no lines does not move a hunk that has some`() {
+        writeTwice()
+
+        patch("@@ -8,0 +8,1 @@", PASS, RETURN)
+
+        assertEquals(changed, read(TWICE))
+    }
+
+    @Test
+    fun `the lines a refusal lists are those of the file as it is`() {
+        writeTwice()
+
+        // The first hunk would move them by two; nothing is written, so its lines do not count.
+        val reply = patch("@@ -1,1 +1,3 @@", "+import a", "+import b", " def one():", "@@ -5,1 +7,1 @@", PASS, RETURN)
+
+        assertTrue(reply, reply.contains("hunk 2 is not at line 5, and its text is at 2 places (lines 2, 8)."))
+        assertEquals(twice, read(TWICE))
+    }
+
+    @Test
+    fun `a hunk that fits both where it says and as far off as the hunk before it was is refused`() {
+        write(TWICE, "new", "new", "new", "top", PLAIN, "a", PLAIN, "b", "c", PLAIN)
+
+        val reply = patch("@@ -1,1 +1,1 @@", "-top", "+first", "@@ -7,1 +7,1 @@", PASS, RETURN)
+
+        assertTrue(reply, reply.contains("hunk 2 may be at line 7, or 3 line(s) below it as the hunk before it was"))
+        assertTrue(reply, reply.contains("is at 3 places (lines 5, 7, 10). Correct the line numbers, or add context lines"))
+    }
+
+    @Test
+    fun `lines that only their number places move with the hunk before them, and the reply says so`() {
+        write(TWICE, "new", "a", "b", "c")
+
+        val reply = patch("@@ -1,1 +1,1 @@", "-a", "+A", "@@ -2,0 +3,1 @@", "+after b")
+
+        assertEquals("new\nA\nb\nafter b\nc\n", read(TWICE))
+        assertTrue(reply, reply.contains("hunk 2 only adds lines, which nothing but its number places; they went in after line 3,"))
+    }
+
+    @Test
+    fun `blank lines with spaces in them do not slow down a text that is nowhere`() {
+        File(project, SPACED).writeText(List(20) { "step(${it * 2})\n        \n" }.joinToString("") + "done(1)\n")
+
+        val began = System.nanoTime()
+        val reply = edit(List(20) { "step(${it * 2})\n\n" }.joinToString("") + "done(2)", "x")
+
+        // Every way to share the spaces out between the blank lines was tried: minutes for these twenty.
+        assertTrue(reply, reply.startsWith(ERROR))
+        assertTrue((System.nanoTime() - began) / 1_000_000_000.0 < 20)
+    }
+
+    @Test
     fun `text that starts partway through a line is found when it is spaced another way`() {
         write(SPACED, "val total = sum( first,   second ) + rest", "call(one,", "        two)")
 
@@ -101,5 +164,6 @@ class FilesPatchPlacesScriptTest : FilesScriptProject() {
 private const val TWICE = "twice.py"
 private const val SPACED = "spaced.kt"
 private const val PASS = "-    pass"
+private const val PLAIN = "    pass"
 private const val RETURN = "+    return 2"
 private const val ERROR = "ERROR "
