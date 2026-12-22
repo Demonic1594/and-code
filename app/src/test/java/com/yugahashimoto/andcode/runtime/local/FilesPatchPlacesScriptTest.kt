@@ -88,6 +88,26 @@ class FilesPatchPlacesScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `the lines a refusal lists are right inside an earlier hunk too, and tell what that one added`() {
+        File(project, TWICE).writeText("abc".map { "def $it():\n    pass\n\n" }.joinToString(""))
+        val first = "@@ -1,5 +1,6 @@\n+    pass\n def a():\n$PLAIN\n \n def b():\n$PLAIN".replace("\n    ", "\n     ")
+
+        val reply = patch(first, "@@ -9,1 +10,1 @@", PASS, RETURN)
+
+        assertTrue(reply, reply.contains("its text is at 4 places (lines 2, 5, 8, and what an earlier hunk added)"))
+    }
+
+    @Test
+    fun `the end of the file is no blank line`() {
+        File(project, TWICE).writeText("a\n\nb\n")
+
+        val reply = patch("@@ -3 +2,0 @@", "-")
+
+        assertTrue(reply, reply.contains("hunk 1 found at line 2, not 3"))
+        assertEquals("a\nb\n", File(project, TWICE).readText())
+    }
+
+    @Test
     fun `a hunk that fits both where it says and as far off as the hunk before it was is refused`() {
         write(TWICE, "new", "new", "new", "top", PLAIN, "a", PLAIN, "b", "c", PLAIN)
 

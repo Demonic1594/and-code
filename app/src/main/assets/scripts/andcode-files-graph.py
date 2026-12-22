@@ -55,6 +55,7 @@ import functools
 import json
 import os
 import re
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -1027,7 +1028,7 @@ def _start_home(node, root):
     """
     What a test file has to import to use [node]: ("python", its module as dotted path), ("jvm", its
     package), or ("other", its language family), which no test file the runner picks one by one can import.
-    None when nothing tells (a JVM file with no package line).
+    None when nothing tells (a JVM file with no package line, or one that the change deletes).
     """
     if node.lang == "python":
         parts = _parts_without_suffix(node.path, root)
@@ -1037,7 +1038,11 @@ def _start_home(node, root):
             parts = parts[:-1]
         return ("python", ".".join(parts)) if parts else None
     if _family(node.lang) == "jvm":
-        match = re.search(r"^\s*package\s+([\w.]+)", S._read_text(node.path) or "", re.M)
+        try:
+            text = S._read_text(node.path) or ""  # skipcq: PYL-W0212
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        match = re.search(r"^\s*package\s+([\w.]+)", text, re.M)
         return ("jvm", match.group(1)) if match else None
     return ("other", _family(node.lang))
 
@@ -4067,9 +4072,26 @@ def tool_callees(args):
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
+def _diff_name(text, top):
+    """The path that [text], what follows "--- " or "+++ " in a diff of the project at [top], names; None for /dev/null.
+    A name with a quote, a backslash or a tab in it comes in quotes, and one with a space has a tab after it."""
+    name = ast.literal_eval(text) if text.startswith('"') else text.removesuffix("\t")
+    return None if name == "/dev/null" else str(Path(top, name[2:]))
+
+
+def _hunk_ranges(match):
+    """(old range or None, new range) of a hunk, from its [match] of _HUNK: the lines around it where it only takes out."""
+    old_start, old_len, new_start, new_len = (int(part) if part else 1 for part in match.group(1, 2, 3, 4))
+    old_range = (old_start, old_start + old_len - 1) if old_len else None
+    return old_range, (new_start, new_start + new_len - 1) if new_len else (new_start, new_start + 1)
+
+
+# Each kind of line of a diff; the complexity predates names with spaces and other letters. skipcq: PY-R1000
 def _diff_files(root, base):
     """[(new path or None, old path or None, new ranges, old ranges)] from git diff -U0 against [base]."""
-    result = S._run(["git", "-C", str(root), "diff", "-U0", "--no-color", "--no-ext-diff", "-M", base, "--", "."])
+    # Names as they are, below a/ and b/, whatever the settings say of either.
+    named = ["-c", "core.quotePath=false", "-c", "diff.relative=false", "diff", "--src-prefix=a/", "--dst-prefix=b/"]
+    result = S._run(["git", "-C", str(root), *named, "-U0", "--no-color", "--no-ext-diff", "-M", base, "--", "."])  # skipcq: PYL-W0212
     if result is None:
         raise S.ToolError("git is not installed")
     code, out, err = result
@@ -4078,47 +4100,97 @@ def _diff_files(root, base):
     top = S._git_root(root)
     files = []
     current = None
-    for line in out.splitlines():
+    for line in out.split("\n"):
         if line.startswith("diff --git "):
             current = {"new": None, "old": None, "new_ranges": [], "old_ranges": [], "hunks": []}
             files.append(current)
         elif current is None:
             continue
-        elif line.startswith("--- "):
-            current["old"] = None if line[4:] == "/dev/null" else str(Path(top, line[6:]))
-        elif line.startswith("+++ "):
-            current["new"] = None if line[4:] == "/dev/null" else str(Path(top, line[6:]))
+        # After the first hunk these are lines that were taken out or put in: "-- a comment", "++ i".
+        elif line.startswith("--- ") and not current["hunks"]:
+            current["old"] = _diff_name(line[4:], top)
+        elif line.startswith("+++ ") and not current["hunks"]:
+            current["new"] = _diff_name(line[4:], top)
         else:
             match = _HUNK.match(line)
             if match:
-                old_start, old_len = int(match.group(1)), int(match.group(2) if match.group(2) is not None else 1)
-                new_start, new_len = int(match.group(3)), int(match.group(4) if match.group(4) is not None else 1)
-                old_range = (old_start, old_start + old_len - 1) if old_len else None
-                new_range = (new_start, new_start + new_len - 1) if new_len else (new_start, new_start + 1)
+                old_range, new_range = _hunk_ranges(match)
                 if old_range:
                     current["old_ranges"].append(old_range)
                 current["new_ranges"].append(new_range)
                 current["hunks"].append((old_range, new_range))
-    untracked = S._run(["git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "--", "."])
+    untracked = S._run(["git", "-C", str(root), "ls-files", "-z", "--others", "--exclude-standard", "--", "."])  # skipcq: PYL-W0212
     if untracked and untracked[0] == 0:
-        for name in untracked[1].splitlines():
+        for name in filter(None, untracked[1].split("\0")):
             path = str(Path(root, name))
             files.append({"new": path, "old": None, "new_ranges": [(1, 10**9)], "old_ranges": [], "hunks": [], "untracked": True})
     return [f for f in files if _language(f["new"] or f["old"] or "")]
 
 
-def _old_source(root, base, old_path, new_path=None):
-    """(text, model) of [old_path] as it was at [base], or (None, None). Read as the file's new version
-    [new_path] was read in this call: by tree, or by line pattern where the call's tree budget had run out
+class _OldFiles:
+    """
+    The files of [root]'s repository as they were at [base], through one `git cat-file --batch` that is asked for one
+    file at a time: under PRoot starting a process takes many times as long as reading a file, and a change of a
+    hundred files started two hundred.
+    """
+
+    def __init__(self, root, base):
+        self.top = S._git_root(root)  # skipcq: PYL-W0212
+        self.base = base
+        self.proc = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        if self.proc is not None:
+            self.proc.kill()
+            self.proc.communicate()
+
+    def text(self, path):
+        """[path]'s text at [base], or None when it was not there."""
+        name = f"{self.base}:{S._rel(path, self.top)}"  # skipcq: PYL-W0212
+        if "\n" in name:
+            return None  # git takes a line for a name
+        try:
+            if self.proc is None:
+                command = ["git", "-C", str(self.top), "cat-file", "--batch"]
+                self.proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            # A git that hangs, fetching from a remote that does not answer, must not hold the call for good.
+            timer = threading.Timer(S.COMMAND_TIMEOUT_S, self.proc.kill)
+            timer.start()
+            try:
+                kind, data = self._ask(name)
+            finally:
+                timer.cancel()
+        except OSError as exc:
+            raise S.ToolError(f"git could not read {S._show(path)} at {self.base}: {exc}") from exc  # skipcq: PYL-W0212
+        return data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n") if kind == b"blob" else None
+
+    def _ask(self, name):
+        """(type, content) of the object called [name], (None, b"") when there is none."""
+        self.proc.stdin.write(os.fsencode(name) + b"\n")
+        self.proc.stdin.flush()
+        answer = self.proc.stdout.readline()
+        # "<object id> <type> <size>", or "<name> missing", and the name may hold spaces.
+        fields = answer.split()
+        if len(fields) == 3 and fields[2].isdigit():
+            size = int(fields[2])
+            data = self.proc.stdout.read(size + 1)  # a newline follows the content
+            if len(data) == size + 1:
+                return fields[1], data[:size]
+        elif answer:
+            return None, b""
+        raise OSError("git cat-file ended early")
+
+
+def _old_source(old, old_path, new_path=None):
+    """(text, model) of [old_path] as it was, read through [old] (_OldFiles), or (None, None). Read as the file's new
+    version [new_path] was read in this call: by tree, or by line pattern where the call's tree budget had run out
     for it. A deleted file, which has no new version, is read by tree while the call's budget lasts."""
-    top = S._git_root(root)
-    rel = S._rel(old_path, top)
-    result = S._run(["git", "-C", str(top), "show", f"{base}:{rel}"])
-    if result is None or result[0] != 0:
+    text = old.text(old_path)
+    if text is None:
         return None, None
-    text = result[1]
-    if "\r" in text:
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
     # A deadline long past asks for the line patterns (see S.file_symbols).
     if new_path is None:
         until = _tree_until()
@@ -4250,6 +4322,16 @@ def _innermost_changed(model, ranges):
     return changed
 
 
+def _versions(root, base, files):
+    """For each of [files], from _diff_files: it, the model of its new version, and the text and model of its old one."""
+    with _OldFiles(root, base) as old:
+        for entry in files:
+            new_model = models_for([entry["new"]]).get(entry["new"]) if entry["new"] else None
+            old_text, old_model = _old_source(old, entry["old"], entry["new"]) if entry["old"] else (None, None)
+            yield entry, new_model, old_text, old_model
+
+
+# Each way a file can have changed; the complexity predates its old versions being read through one git. skipcq: PY-R1000
 def _changed_definitions(root, base):
     """
     The source files changed against [base], with the definitions changed in them, those the change
@@ -4262,9 +4344,7 @@ def _changed_definitions(root, base):
     outside = False
     added_keys = set()
     summary = []
-    for entry in files:
-        new_model = models_for([entry["new"]]).get(entry["new"]) if entry["new"] else None
-        old_text, old_model = _old_source(root, base, entry["old"], entry["new"]) if entry["old"] else (None, None)
+    for entry, new_model, old_text, old_model in _versions(root, base, files):
         new_keys = {(s["sc"], s["n"]) for s in new_model["syms"]} if new_model else set()
         old_keys = {(s["sc"], s["n"]) for s in old_model["syms"]} if old_model else set()
         new_text = None
