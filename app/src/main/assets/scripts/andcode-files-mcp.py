@@ -2443,6 +2443,8 @@ def _python_job(args, context):
     literal, ignore_case, multiline = args.get("literal") is True, args.get("ignore_case"), args.get("multiline") is True
     if not literal and "[[:" in pattern:
         raise ToolError("classes like [[:alpha:]] need ripgrep, which is not installed here; write them out, e.g. [a-zA-Z]")
+    if not literal:
+        re.compile(pattern)  # an error in it is the reply, before anything else is said of it
     if not multiline and ("\n" in pattern if literal else _breaks_lines(pattern)):
         raise ToolError("a pattern with a line break in it needs multiline: true")
     if ignore_case is None:  # as ripgrep's --smart-case; the letter of \\S is none of the text's
@@ -2450,7 +2452,6 @@ def _python_job(args, context):
         ignore_case = letters == letters.lower()
     flags = (re.IGNORECASE if ignore_case is True else 0) | (re.MULTILINE | re.DOTALL if multiline else 0)
     pattern = re.escape(pattern) if literal else pattern
-    re.compile(pattern, flags)  # an error in it is the reply
     return {"pattern": pattern, "flags": int(flags), "multiline": multiline, "context": context, "max_bytes": MAX_PARSE_BYTES}
 
 
