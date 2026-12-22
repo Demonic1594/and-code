@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.runtime.local
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -17,16 +18,16 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
     @Before
     fun writeFiles() {
         write("a/one.kt", "needle one", "needle two")
-        write("a/b/two.py", "x", "needle", "next line")
-        write("b/c/three.kt", "needle")
-        write(".hid/four.kt", "needle")
-        write(".env", "needle")
-        write("notes.md", "needle")
+        write("a/b/two.py", "x", NEEDLE, "next line")
+        write("b/c/three.kt", NEEDLE)
+        write(".hid/four.kt", NEEDLE)
+        write(".env", NEEDLE)
+        write("notes.md", NEEDLE)
     }
 
     @Test
     fun `without ripgrep the arguments mean what they mean to it`() {
-        assumeTrue("needs ripgrep", starts("rg", "--version"))
+        assumeTrue("needs ripgrep", starts("rg", VERSION))
         inGit()
         val none = mapOf("PATH" to gitAlone())
         val calls =
@@ -47,7 +48,7 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
                 """{"pattern": "needle\\nnext", "multiline": true, "context": 1}""",
                 """{"pattern": "one.*two", "multiline": true}""",
                 """{"pattern": "^needle$"}""",
-            ).map { JSONObject(it).put("pattern", JSONObject(it).optString("pattern", "needle")).toString() }
+            ).map { JSONObject(it).put("pattern", JSONObject(it).optString("pattern", NEEDLE)).toString() }
 
         val differ = calls.filter { tool(SEARCH, it) != tool(SEARCH, it, none) }
 
@@ -60,29 +61,38 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
 
         val type = callTool(SEARCH, """{"pattern": "x", "file_type": "zig"}""", none)
         val kinds = callTool(SEARCH, """{"pattern": "[[:alpha:]]+"}""", none)
-        val outsideGit = tool(SEARCH, """{"pattern": "one", "glob": ["*.kt"]}""", none)
+        val nothing = tool(SEARCH, ONE, none)
+        write("web/node_modules/x.js", "one")
+        write("web/build/x.js", "one")
+        val folders = tool(SEARCH, ONE, none)
+        write(".gitignore", "a/")
+        val ignored = tool(SEARCH, ONE, none)
 
         assertEquals("ERROR file_type 'zig' needs ripgrep, which is not installed here; use glob, e.g. ['*.zig']", type)
         assertTrue(kinds, kinds.startsWith("ERROR classes like [[:alpha:]] need ripgrep"))
-        assertTrue(outsideGit, outsideGit.contains("Searched without ripgrep, which is not installed: folders like node_modules"))
+        assertFalse(nothing, nothing.contains("ripgrep"))
+        val said = "ripgrep is not installed; the search without it left out the folders build, node_modules"
+        assertEquals("$nothing\n$said.", folders)
+        assertEquals("$nothing\n$said and did not read .gitignore.", ignored)
     }
 
     @Test
     fun `a gitignore counts before the project has a repository, and hidden files are searched without git's own`() {
-        assumeTrue("needs ripgrep", starts("rg", "--version"))
+        assumeTrue("needs ripgrep", starts("rg", VERSION))
+        // Folders of that name wherever they are.
         write(".gitignore", "b/")
 
         val before = tool(SEARCH, """{"pattern": "needle", "output": "files"}""")
         inGit()
-        write(".git/notes", "needle")
+        write(".git/notes", NEEDLE)
         val hidden = tool(SEARCH, """{"pattern": "needle", "output": "files", "hidden": true}""")
 
-        assertEquals("4 match(es) in 3 file(s)\na/b/two.py\na/one.kt\nnotes.md", before)
-        assertEquals("6 match(es) in 5 file(s)\n.env\n.hid/four.kt\na/b/two.py\na/one.kt\nnotes.md", hidden)
+        assertEquals("3 match(es) in 2 file(s)\na/one.kt\nnotes.md", before)
+        assertEquals("5 match(es) in 4 file(s)\n.env\n.hid/four.kt\na/one.kt\nnotes.md", hidden)
     }
 
     private fun inGit() {
-        assumeTrue("needs git", starts("git", "--version"))
+        assumeTrue("needs git", starts("git", VERSION))
         python("import subprocess", "subprocess.run(['git', 'init', '-q'], check=True)")
     }
 
@@ -96,5 +106,8 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
 
     private companion object {
         const val SEARCH = "files_search"
+        const val NEEDLE = "needle"
+        const val ONE = """{"pattern": "one"}"""
+        const val VERSION = "--version"
     }
 }

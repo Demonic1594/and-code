@@ -441,10 +441,10 @@ def _git_root(path):
 SOURCE_DOT_DIRS = {".vscode", ".github", ".devcontainer", ".circleci", ".gitlab", ".husky", ".storybook", ".changeset"}
 
 
-def _regular_files(root, hidden=False):
+def _regular_files(root, hidden=False, skipped=None):
     """The files under [root], a link to a folder left alone, as list_files' own walk lists them: from os.scandir,
     whose entry knows a plain file's kind without another question, where Path.is_file asks for each. The hidden ones
-    too with [hidden]."""
+    too with [hidden]. [skipped] takes the names of the folders of SKIP_DIRS that were met."""
     found = []
     pending = [root]
     while pending:
@@ -452,6 +452,8 @@ def _regular_files(root, hidden=False):
             with os.scandir(pending.pop()) as entries:
                 for entry in entries:
                     if entry.name in SKIP_DIRS:
+                        if skipped is not None and entry.name != ".git":
+                            skipped.add(entry.name)
                         continue
                     known = hidden or not entry.name.startswith(".") or entry.name in SOURCE_DOT_DIRS and entry.is_dir(follow_symlinks=False)
                     if not known:
@@ -466,9 +468,9 @@ def _regular_files(root, hidden=False):
     return found
 
 
-def list_files(root, hidden=False):
+def list_files(root, hidden=False, skipped=None):
     """Every file under [root], honouring .gitignore inside a git work tree, sorted. Outside one, hidden files are left
-    out unless [hidden]."""
+    out unless [hidden], and so are the folders of SKIP_DIRS, whose names [skipped] takes."""
     root = Path(root)
     if root.is_file():
         return [root]
@@ -477,7 +479,7 @@ def list_files(root, hidden=False):
         if result is not None and result[0] == 0:
             files = [root / name for name in result[1].split("\0") if name]
             return sorted(path for path in files if path.is_file())
-    return sorted(_regular_files(root, hidden))
+    return sorted(_regular_files(root, hidden, skipped))
 
 
 def _matches(path, base, globs):
@@ -2035,11 +2037,12 @@ def _own_gitignore(root):
     return any((folder / ".gitignore").is_file() for folder in (root, *above))
 
 
-def _python_grep(root, regex, shows=None, context=0, width=None, hidden=False, multiline=False):
+def _python_grep(root, regex, shows=None, context=0, width=None, hidden=False, multiline=False, skipped=None):
     """The rows _grep gives, without any program: of the files [shows](path) takes, all when it is None. Lines are
-    within [width] characters around their match when it is given; with [multiline] a match may span lines."""
+    within [width] characters around their match when it is given; with [multiline] a match may span lines; [skipped] as list_files
+    has it."""
     matches = []
-    for path in list_files(root, hidden):
+    for path in list_files(root, hidden, skipped):
         if shows is not None and not shows(path):
             continue
         text = _read_text(path)
@@ -2054,8 +2057,8 @@ def _python_grep(root, regex, shows=None, context=0, width=None, hidden=False, m
         }
         for number in sorted(found.keys() | _lines_around(found, context, len(lines))):
             last, start = found.get(number, (number, None))
-            text = "\n".join(lines[number - 1 : last])
-            matches.append((str(path), number, text if width is None else _around(text, start or 0, width), start is None))
+            shown = "\n".join(lines[number - 1 : last])
+            matches.append((str(path), number, shown if width is None else _around(shown, start or 0, width), start is None))
     return matches
 
 
@@ -2495,15 +2498,22 @@ def _search(root, args, context, wanted):
     found, note = _grep(root, base, flags + around, pattern, _fresh(args), read)
     if found is not None:
         return found, note
-    return _keep(_searched_by_python(root, base, args, context), _FirstRows(wanted, base, pattern)), "" if root.is_file() or _in_git_tree(root) else NO_RIPGREP
+    skipped = set()
+    rows = _searched_by_python(root, base, args, context, skipped)
+    return _keep(rows, _FirstRows(wanted, base, pattern)), _without_ripgrep(root, skipped)
 
 
-# Said where the search had to do without ripgrep outside a git work tree: these are what it leaves out or lets in.
-NO_RIPGREP = "Searched without ripgrep, which is not installed: folders like node_modules and build were left out, and .gitignore was not read."
+def _without_ripgrep(root, skipped):
+    """What a search that had to do without ripgrep left out or let in, for its reply; "" for nothing."""
+    said = [f"left out the folders {', '.join(sorted(skipped))}"] if skipped else []
+    if not root.is_file() and _own_gitignore(root):
+        said.append("did not read .gitignore")
+    return f"ripgrep is not installed; the search without it {' and '.join(said)}." if said else ""
 
 
-def _searched_by_python(root, base, args, context):
-    """The rows of a files_search call where no program can search: what ripgrep does with its arguments, done here."""
+def _searched_by_python(root, base, args, context, skipped):
+    """The rows of a files_search call where no program can search: what ripgrep does with its arguments, done here.
+    [skipped] takes the names of the folders it left out."""
     pattern = str(args.get("pattern"))
     literal, ignore_case, multiline = args.get("literal") is True, args.get("ignore_case"), args.get("multiline") is True
     if not literal and "[[:" in pattern:
@@ -2521,7 +2531,7 @@ def _searched_by_python(root, base, args, context):
         return of_kind(below) and chosen(below) and (hidden or not re.search(r"(?:^|/)\.", below))
 
     # A file that is named is searched whatever it is.
-    return _python_grep(root, regex, None if root.is_file() else shows, context, SEARCH_WIDTH, hidden, multiline)
+    return _python_grep(root, regex, None if root.is_file() else shows, context, SEARCH_WIDTH, hidden, multiline, skipped)
 
 
 def _keep(rows, kept):
