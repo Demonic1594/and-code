@@ -5,7 +5,8 @@ only tools of the server that write files:
 
 - ``files_edit``: several old-text/new-text edits over one or more files in one call. Each edit
   that does not match exactly is retried with looser matching (trimmed lines, collapsed
-  whitespace, shifted indentation, first and last lines as anchors), and the edits are written
+  whitespace, shifted indentation, the whole text trimmed, first and last lines as anchors when the
+  lines between are old text's own), and the edits are written
   all together or not at all.
 - ``files_apply_patch``: a unified diff (as git diff or diff -u write it), placed by its text
   rather than its line numbers, so a hunk whose numbers or counts are off still applies. New and
@@ -23,8 +24,8 @@ written are put back.
 The loose matching in files_edit is adapted from opencode's edit tool
 (https://github.com/anomalyco/opencode, packages/opencode/src/tool/edit.ts), itself drawn from
 Cline's and gemini-cli's edit evaluations: five of its nine strategies, with the one that knows a
-block by its first and last lines tried last instead of third. This is a Python rewrite with its
-own scoring, not a copy of that code. opencode is MIT licensed:
+block by its first and last lines tried last instead of third, and taking only a block whose lines
+are old text's own. This is a Python rewrite, not a copy of that code. opencode is MIT licensed:
 
     Copyright (c) 2025 opencode
 
@@ -58,8 +59,8 @@ S = None  # the files server's globals, set by register()
 DEFAULT_DIFF_CHARS = 12000
 MAX_EDIT_BYTES = 4_000_000
 MAX_FILES = 300
-# A block matched by its first and last lines needs this much of its middle to agree (0..1).
-ANCHOR_SIMILARITY = 0.65
+# Lines shown of a block that starts and ends like old_text but differs inside, when nothing matched.
+SHOWN_BLOCK_LINES = 40
 WRITES = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False}
 
 
@@ -179,24 +180,31 @@ def _write_roots():
     return [cwd] + ([Path(os.path.realpath(top))] if top is not None else [])
 
 
-def _check_writable(change):
-    problem = _writable_problem(change)
+def _write_rules():
+    """(roots, denied): where these tools may write and what they never touch, read once for a call (the
+    git top level costs a process)."""
+    roots = _write_roots()
+    denied = [Path(os.path.realpath(os.path.expanduser(item))) for item in NEVER_WRITTEN] + [Path("/usr/local/bin")]
+    return roots, denied
+
+
+def _check_writable(change, rules):
+    problem = _writable_problem(change, rules)
     if problem:
         raise S.ToolError(problem)
 
 
-def _writable_problem(change):
+def _writable_problem(change, rules):
     """Why a change would be refused (nothing is written then), or None."""
     path = Path(change.path)
     # A file that is deleted goes itself (a link, not its target); one that is written is its target.
     real = Path(os.path.realpath(path.parent)) / path.name if change.after is None else Path(os.path.realpath(path))
-    roots = _write_roots()
+    roots, denied = rules
     if not any(_inside(real, root) for root in roots):
         return (
             f"{S._show(real)} is outside the project ({', '.join(S._show(r) for r in roots)}); nothing was written. "
             "Edit it with your own tools."
         )
-    denied = [Path(os.path.realpath(os.path.expanduser(item))) for item in NEVER_WRITTEN] + [Path("/usr/local/bin")]
     if any(part in AGENT_SETTINGS for part in real.parts) or any(_inside(real, item) for item in denied):
         return f"{S._show(real)} is agent or system configuration; nothing was written. Edit it with your own tools."
     return None
@@ -207,8 +215,10 @@ def _commit(changes):
     # A file whose content is the same is still written when it is created, deleted or given a mode:
     # a rename that changed no line is only that.
     changes = [c for c in changes if c.after != c.before or c.mode is not None]
-    for change in changes:
-        _check_writable(change)
+    if changes:
+        rules = _write_rules()
+        for change in changes:
+            _check_writable(change, rules)
     for change in changes:
         if _stamp(change.path) != change.stamp:
             raise S.ToolError(f"{S._show(change.path)} changed after it was read; nothing was written. Call the tool again.")
@@ -258,6 +268,7 @@ def _diff(change):
     return "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n" for line in lines)
 
 
+# A call's reply: the notes, the refusals, the summary and the diff; the complexity predates the write rules being read once. skipcq: PY-R1000
 def _report(header, changes, dry_run, args, extra=()):
     changed = [c for c in changes if c.after != c.before]
     max_chars = S._int(args, "max_chars", DEFAULT_DIFF_CHARS, low=500, high=200000)
@@ -270,7 +281,8 @@ def _report(header, changes, dry_run, args, extra=()):
         lines.append("Nothing to change.")
         return "\n".join(lines)
     if dry_run:
-        problems = [(change, _writable_problem(change)) for change in changed]
+        rules = _write_rules()
+        problems = [(change, _writable_problem(change, rules)) for change in changed]
         if changed and all(problem for _, problem in problems):
             # It used to end with "call again with dry_run: false to apply" over changes that would all be refused.
             lines.append("Preview only, nothing written: every change would be refused, so there is nothing to apply.")
@@ -327,6 +339,7 @@ def _dedent(lines):
 
 
 def _similar(a, b):
+    """How alike two sequences are (0..1): lists of lines compare line by line."""
     if a == b:
         return 1.0
     return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
@@ -347,41 +360,81 @@ def _block_matches(text, old, compare):
     return found
 
 
-def _anchor_matches(text, old):
-    """Blocks whose first and last lines match [old]'s (trimmed) and whose middle is mostly alike."""
+def _trimmed(text):
+    """[text]'s lines trimmed, without blank ones."""
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+def _anchor_candidates(text, old):
+    """
+    (start, end) of each block from a line equal, trimmed, to [old]'s first line to one equal to its last
+    line, within a little more than [old]'s length: the blocks a match by first and last lines could take.
+    A block may hold its own closing line inside (the ``}`` of an inner function), so every such line ends one.
+    """
     want = _strip_blank_edges(old.splitlines())
     if len(want) < 3:
         return []
     first, last = want[0].strip(), want[-1].strip()
     spans = _line_spans(text)
-    lines = [text[s:e] for s, e in spans]
-    scored = []
+    lines = [text[s:e].strip() for s, e in spans]
+    found = []
     for i, line in enumerate(lines):
-        if line.strip() != first:
-            continue
-        # The closing anchor within a little more than the old block's length.
-        for j in range(i + 2, min(len(lines), i + len(want) * 2 + 2)):
-            if lines[j].strip() != last:
-                continue
-            middle_have = "\n".join(x.strip() for x in lines[i + 1 : j])
-            middle_want = "\n".join(x.strip() for x in want[1:-1])
-            score = _similar(middle_have, middle_want)
-            if score >= ANCHOR_SIMILARITY:
-                scored.append((score, (spans[i][0], spans[j][1])))
-            break
-    if not scored:
-        return []
-    best = max(score for score, _ in scored)
-    return [span for score, span in scored if score == best]
+        if line == first:
+            closing = range(i + 1, min(len(lines), i + len(want) * 2 + 2))
+            found.extend((spans[i][0], spans[j][1]) for j in closing if lines[j] == last)
+    return found
+
+
+def _anchor_matches(text, old):
+    """
+    Blocks, from a line equal to [old]'s first line to one equal to its last line, whose other lines are
+    [old]'s own too (trimmed; blank lines left out): what is left when a match by whole lines fails only
+    on blank lines inside the block. A block that holds a line [old] does not list, or lacks one it
+    lists, is not taken however alike its middle: replaced, it would lose that line, or get back one
+    that has changed since.
+    """
+    wanted = _trimmed(old)
+    return [(start, end) for start, end in _anchor_candidates(text, old) if _trimmed(text[start:end]) == wanted]
+
+
+def _unlike_block(text, old):
+    """Why old_text was not found, when a block starts and ends like it but differs inside: where the
+    block most like it is and what it holds, to edit from."""
+    candidates = _anchor_candidates(text, old)
+    if not candidates:
+        return ""
+    wanted = _trimmed(old)
+    start, end = max(candidates, key=lambda span: _similar(_trimmed(text[span[0] : span[1]]), wanted))
+    block = text[start:end].splitlines()
+    first = _line_no(text, start)
+    numbered = enumerate(block[:SHOWN_BLOCK_LINES], first)
+    shown = "".join(f"\n    {number}: {S._shorten(line, 160)}" for number, line in numbered)  # skipcq: PYL-W0212
+    if len(block) > SHOWN_BLOCK_LINES:
+        shown += f"\n    ... {len(block) - SHOWN_BLOCK_LINES} more"
+    return f" Lines {first}-{_line_no(text, end)} start and end like old_text but differ inside:{shown}"
+
+
+def _found(text, piece):
+    """
+    Where [piece] is in [text] as written; when it is nowhere and holds a line break, where it is with its
+    line breaks as the file's other ending (old_text written with plain newlines for a CRLF file, or the
+    reverse). The strategies that compare whole lines do not mind line endings; a piece that may start
+    partway through a line did.
+    """
+    found = [(m.start(), m.end()) for m in re.finditer(re.escape(piece), text)] if piece else []
+    if not found and "\n" in piece:
+        other = piece.replace("\r\n", "\n") if "\r\n" in piece else piece.replace("\n", "\r\n")
+        found = [(m.start(), m.end()) for m in re.finditer(re.escape(other), text)]
+    return found
 
 
 # The strategies, loosest last; each returns the spans of [text] it takes to be [old].
 STRATEGIES = (
-    ("exact", lambda text, old: [(m.start(), m.end()) for m in re.finditer(re.escape(old), text)] if old else []),
+    ("exact", _found),
     ("trimmed lines", lambda text, old: _block_matches(text, old, lambda have, want: [h.strip() for h in have] == [w.strip() for w in want])),
     ("collapsed whitespace", lambda text, old: _block_matches(text, old, lambda have, want: [_collapse(h) for h in have] == [_collapse(w) for w in want])),
     ("shifted indentation", lambda text, old: _block_matches(text, old, lambda have, want: _dedent(have) == _dedent(want))),
-    ("trimmed text", lambda text, old: [(m.start(), m.end()) for m in re.finditer(re.escape(old.strip()), text)] if old.strip() and old.strip() != old else []),
+    ("trimmed text", lambda text, old: _found(text, old.strip()) if old.strip() and old.strip() != old else []),
     ("first and last lines", _anchor_matches),
 )
 
@@ -556,6 +609,7 @@ def _closest(text, old):
     return f" The closest line is {number}: {S._shorten(close[0], 160)}"
 
 
+# One edit applied through the strategies, each match re-indented; the complexity predates the block shown for an old_text not found. skipcq: PY-R1000
 def apply_edit(change, old, new, replace_all):
     """Applies one old/new edit to [change].after; returns how it matched."""
     text = change.after
@@ -612,7 +666,9 @@ def apply_edit(change, old, new, replace_all):
                 f"new_text re-indented to fit line {shifted}, after the indentation in front of old_text; check the diff"
             )
         return name, len(kept), first_line
-    raise S.ToolError(f"{where}: old_text not found, even ignoring whitespace and indentation.{_closest(text, old)}")
+    raise S.ToolError(
+        f"{where}: old_text not found, even ignoring whitespace and indentation.{_unlike_block(text, old) or _closest(text, old)}"
+    )
 
 
 # ----------------------------------------------------------------------------- files_edit

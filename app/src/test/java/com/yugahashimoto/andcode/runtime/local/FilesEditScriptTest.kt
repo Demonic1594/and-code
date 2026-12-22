@@ -105,6 +105,129 @@ class FilesEditScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `a several-line old_text that starts partway through a line is found in a Windows file`() {
+        File(project, "crlf.txt").writeText("one\r\nval x = compute(1)\r\nval y = 2\r\nlog(x, y)\r\n")
+
+        val reply =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": "crlf.txt", "old_text": "x = compute(1)\nval y = 2\nlog(x, y)",
+                    "new_text": "x = compute(2)\nval y = 3\nlog(x, y)"}]}""",
+            )
+
+        assertEquals("one\r\nval x = compute(2)\r\nval y = 3\r\nlog(x, y)\r\n", read("crlf.txt"))
+        assertTrue(reply, reply.startsWith("1 edit(s) applied."))
+        assertFalse(reply, reply.contains("check the diff"))
+    }
+
+    @Test
+    fun `a block whose blank lines differ still matches by its first and last lines`() {
+        write("src/demo/Blank.kt", "fun blank() {", "    first()", "", "    second()", "}")
+
+        val reply =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": "src/demo/Blank.kt", "old_text": "fun blank() {\n    first()\n    second()\n}",
+                    "new_text": "fun blank() {\n    first()\n    second(2)\n}"}]}""",
+            )
+
+        assertTrue(reply, reply.contains("old_text matched by first and last lines at line 1; check the diff"))
+        assertEquals("fun blank() {\n    first()\n    second(2)\n}\n", read("src/demo/Blank.kt"))
+    }
+
+    @Test
+    fun `a block that holds its own closing line inside is taken whole, and a blank line alone may differ`() {
+        write("src/demo/Nested.kt", "    fun outer() {", "        run {", "            work()", "    }", "", "        after()", "    }")
+        write("lib.py", "import os", "import sys", "print(os, sys)")
+
+        val nested =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": "src/demo/Nested.kt",
+                    "old_text": "    fun outer() {\n        run {\n            work()\n    }\n        after()\n    }",
+                    "new_text": "    fun outer() {\n        after()\n    }"}]}""",
+            )
+        tool("files_edit", """{"edits": [{"path": "lib.py", "old_text": "import os\n\nimport sys", "new_text": "import os, sys"}]}""")
+
+        assertTrue(nested, nested.contains("matched by first and last lines at line 1"))
+        assertEquals("    fun outer() {\n        after()\n    }\n", read("src/demo/Nested.kt"))
+        assertEquals("import os, sys\nprint(os, sys)\n", read("lib.py"))
+    }
+
+    @Test
+    fun `an edit that writes back what it matched asks for no write roots`() {
+        val reply =
+            python(
+                "asked = []",
+                "m._git_root = lambda path: asked.append(1) or None",
+                "m.MODULES['andcode_files_edit']._commit([])",
+                "print(asked)",
+            )
+
+        assertEquals("[]", reply)
+    }
+
+    @Test
+    fun `a block that starts and ends like old_text but holds other lines is left as it is`() {
+        val block =
+            listOf(
+                "fun block() {",
+                "    step1()",
+                "    step2()",
+                "    step3()",
+                "    step4()",
+                "    step5()",
+                "    step6()",
+                "}",
+            )
+        File(project, "src/demo/Ten.kt").writeText(block.joinToString("\n", postfix = "\n"))
+        write("src/demo/Stale.kt", "fun work() {", "    do_b()", "    keep()", "}")
+        val ten = read("src/demo/Ten.kt")
+        val stale = read("src/demo/Stale.kt")
+
+        // old_text lists some of the lines between its first and last: taking the block would delete the rest.
+        val listed =
+            callTool(
+                "files_edit",
+                """{"edits": [{"path": "src/demo/Ten.kt", "old_text": "fun block() {\n    step1()\n    step3()\n    step5()\n}",
+                    "new_text": "fun block() {\n    done()\n}"}]}""",
+            )
+        // A line of the block has changed since it was read: new_text, which keeps the old one, would write it back.
+        val changed =
+            callTool(
+                "files_edit",
+                """{"edits": [{"path": "src/demo/Stale.kt", "old_text": "fun work() {\n    do_a()\n    keep()\n}",
+                    "new_text": "fun work() {\n    do_a()\n    keep()\n    extra()\n}"}]}""",
+            )
+
+        assertTrue(listed, listed.startsWith("ERROR edit 1 of 1 failed, nothing was written."))
+        val numbered = block.indices.joinToString("") { "\n    ${it + 1}: ${block[it]}" }
+        assertTrue(listed, listed.endsWith("Lines 1-8 start and end like old_text but differ inside:$numbered"))
+        val staleBlock = "Lines 1-4 start and end like old_text but differ inside:\n    1: fun work() {\n    2:     do_b()"
+        assertTrue(changed, changed.contains(staleBlock))
+        assertEquals(ten, read("src/demo/Ten.kt"))
+        assertEquals(stale, read("src/demo/Stale.kt"))
+    }
+
+    @Test
+    fun `where the tools may write is read once for a call, not once per file`() {
+        val reply =
+            python(
+                "import json",
+                "asked = []",
+                "m._git_root = lambda path: asked.append(1) or None",
+                "edits = [{'path': 'new%d.txt' % number, 'old_text': '', 'new_text': 'x'} for number in range(5)]",
+                "for dry_run in (True, False):",
+                "    request = {'name': 'files_edit', 'arguments': {'edits': edits, 'dry_run': dry_run}}",
+                "    result = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})['result']",
+                "    asked.append(result['content'][0]['text'].startswith('ERROR'))",
+                "print(asked)",
+            )
+
+        assertEquals("[1, False, 1, False]", reply)
+    }
+
+    @Test
     fun `a rename follows the call graph and leaves same-named code, comments and other files alone`() {
         write("README.md", "Report.render is documented here")
 
