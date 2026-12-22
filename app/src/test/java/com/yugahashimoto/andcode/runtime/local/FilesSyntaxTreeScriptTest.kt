@@ -132,14 +132,14 @@ class FilesSyntaxTreeScriptTest : FilesScriptProject() {
                 "  method scale  [7-7]  fun scale(factor: Double): Shape",
                 "class Square  [10-27]  data class Square(",
                 "  method scale  [19-26]  override fun scale(factor: Double): Shape =",
-                "    method unit  [25-25]  fun unit() = Square(1.0)",
+                "  method unit  [25-25]  fun unit() = Square(1.0)",
                 "object Shapes  [29-31]  object Shapes {",
                 "  method all  [30-30]  fun all() = listOf(Square(2.0))",
             ),
             outline(SHAPES, WITHOUT_TREES),
         )
         assertEquals(
-            listOf("1 definition(s) of 'unit'", "src/demo/Shape.kt:25: method unit in Square.scale  fun unit() = Square(1.0)"),
+            listOf("1 definition(s) of 'unit'", "src/demo/Shape.kt:25: method unit in Square  fun unit() = Square(1.0)"),
             find("unit", WITHOUT_TREES).lines(),
         )
         for (name in listOf("area", LIMIT)) {
