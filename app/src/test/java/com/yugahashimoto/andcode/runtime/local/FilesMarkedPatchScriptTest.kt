@@ -201,7 +201,8 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
 
         val reply =
             apply(
-                "--- a/big.py\n+++ b/big.py\n@@ def r(self):\n-        one()\n+        ONE()\n@@ class A:\n-        log()\n+        LOG()\n",
+                "--- a/big.py\n+++ b/big.py\n@@ def r(self):\n-        one()\n+        ONE()\n" +
+                    "@@ class A:\n-        log()\n+        LOG()\n",
             )
 
         val wanted =
