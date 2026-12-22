@@ -2814,34 +2814,40 @@ def _apart(one, other):
 _TYPE_LINE = re.compile(r"\b(?:enum\s+class|class|interface|object|typealias|enum|record)\s+`?([A-Za-z_]\w*)")
 _TYPES_SEEN = _TYPES_READ + ("typealias",)
 
-# A function's type with a receiver (`Other.() -> Unit`), what may stand between it and the declaration it is the type
-# of, and that declaration's own word.
-_RECEIVER_TYPE = re.compile(r"[\w>)?`]\s?\.\s?\(")
-_RECEIVER_NAME = re.compile(r"(\w+(?:\s*\.\s*\w+)*)`?\s*(?:<[^()]*>)?\s*\??\s*\)?$")
-# Kotlin's own functions whose lambda has no receiver, whatever they are called on.
+# Functions whose lambda has no receiver, whatever they are called on: Kotlin's own, and libraries' by their package.
 _PLAIN_LAMBDAS = frozenset("""let also use takeIf takeUnless map mapNotNull mapIndexed flatMap forEach forEachIndexed onEach filter filterNot
     filterNotNull filterIndexed any all none count find first firstOrNull last lastOrNull single singleOrNull indexOfFirst indexOfLast sumOf
     maxOf minOf maxBy minBy maxByOrNull minByOrNull sortedBy sortedByDescending groupBy associate associateBy associateWith partition fold
     joinToString getOrPut getOrElse repeat""".split())
-_PLAIN_WORD = r"\b(?:" + "|".join(sorted(_PLAIN_LAMBDAS)) + r")\b"
-# One of those names where the project declares something called so itself: a value, a parameter, a function.
-_PLAIN_TAKEN = re.compile(r"\b(?:va[lr]\s+(?:[^=:({]*\.\s*)?|fun\s[^(=]*?)`?(" + _PLAIN_WORD + r")`?|(" + _PLAIN_WORD + r")`?\s*:(?!:)")
-_PLAIN_SEARCH = _PLAIN_TAKEN.pattern.replace("(?!:)", "(?:[^:]|$)")  # as ripgrep takes it
-# The functions that a call may go to without their names: what is given to one of them may reach any lambda.
-_UNNAMED_CALLS = frozenset("""invoke get set contains plus minus times div rem plusAssign minusAssign timesAssign divAssign remAssign rangeTo
-    rangeUntil compareTo equals getValue setValue provideDelegate""".split())
+_COROUTINES, _COMPOSE = "kotlinx.coroutines", "androidx.compose.runtime"
+_LIBRARY_PLAIN = {"remember": _COMPOSE, "derivedStateOf": _COMPOSE}
+# Those whose lambda has a CoroutineScope for its receiver, and what a scope calls something.
+_IN_A_SCOPE = {"LaunchedEffect": _COMPOSE, **dict.fromkeys(("launch", "async", "withContext", "runBlocking", "coroutineScope", "supervisorScope",
+                                                            "withTimeout", "withTimeoutOrNull"), _COROUTINES)}
+_OF_A_SCOPE = frozenset("""coroutineContext isActive cancel ensureActive launch async plus produce actor broadcast newCoroutineContext future
+    promise equals hashCode toString""".split())
+_KNOWN_LAMBDAS = _PLAIN_LAMBDAS | set(_LIBRARY_PLAIN) | set(_IN_A_SCOPE)
+_KNOWN_WORD = r"\b(" + "|".join(sorted(_KNOWN_LAMBDAS)) + r")\b"
+# Where a project may call something of its own by one of those names, on one line or on several: a function, a value, a
+# type; without a name an enum, whose values may be; in Java a method.
+_TAKEN = "|".join((
+    r"\bfun\b[^={}/;]*?" + _KNOWN_WORD + r"\s*\(",
+    r"\bfun\b[^={}/;]*?`" + _KNOWN_WORD + r"`\s*\(",
+    r"\bva[lr]\s+(?:[^={}/;]*\.\s*)?`?" + _KNOWN_WORD + r"`?\s*(?:[:=\n]|by\b|get\b)",
+    r"\b(?:class|object|interface|typealias)\s+`?" + _KNOWN_WORD,
+    r"\benum\s+class\b[^{}]*\{[^;}]*?" + _KNOWN_WORD.replace("(", "(?:"),
+))
+_TAKEN_IN_JAVA = r"[\w>\]]\s+" + _KNOWN_WORD + r"\s*\("
+_ENUM_VALUES = re.compile(r"\benum\s+class\b[^{}]*\{([^;}]*)")
+# A function's type with a receiver (`Other.() -> Unit`), and the types of a value that no call calls.
+_RECEIVER_TYPE = re.compile(r"[\w>)?`]\s*\.\s*\(")
+_NO_FUNCTION = frozenset("Int Long Short Byte Float Double Boolean Char String CharSequence Unit List Set Map IntArray ByteArray".split())
 _TYPE_WORD = r"\b(class|interface|object|typealias|enum|record)\s+`?[A-Za-z_]"
 _TOP_WORD = r"^[^\s/*].*\bfun\s|^fun\s"
-_FUN_INTERFACE = re.compile(r"\bfun\s+interface\b")
 # What every class has from Kotlin's Any, and an enum class and a data class besides.
 _FROM_KOTLIN = re.compile(r"equals|hashCode|toString|name|ordinal|compareTo|declaringJavaClass|copy|component\d+|entries|values|valueOf")
 _TOP_FUNCTION = re.compile(r"^(?:@[\w.]+(?:\([^)]*\))?\s+)*(?:[a-z]+\s+)*fun\s+(<.*>\s*)?(?:([^()=:]*)\.\s*)?`?(\w+)`?\s*\(")
 _EXTENDED_VALUE = re.compile(r"\bva[lr]\s+(?:<[^=]*?>\s*)?[^=:]*\.\s*`?(\w+)`?\s*(?::|=|$|by\b|get\b)")
-_TYPE_AROUND = re.compile(r"[()\[\]{}:,=]")
-_DECLARES = re.compile(r"\b(?:fun|class|interface|object|typealias|import|package)\b")
-_ALIAS_BEFORE = re.compile(r"\btypealias\s[^=]*$")
-_LAST_WORD = re.compile(r"(\w+)`?\s*(?:<[^()=]*>\s*)?$")
-DECLARED_WITHIN = 20000  # characters of one declaration before such a type: a screen may take a hundred parameters
 
 
 class _Typed:
@@ -2888,26 +2894,22 @@ def _check_time():
 
 def _declaring():
     """
-    ({name: {path, ...}} of the Kotlin and Java files of the project that declare a type called so, {path, ...} of the
-    Kotlin files that write a function's type with a receiver, {name: {path, ...}} of those that declare a function called
-    so at the top of the file, the same of an extension, {name, ...} of the values that are written for a type,
-    ``val Other.lid``, and {name, ...} of those of _PLAIN_LAMBDAS that the project calls something of its own). One search, made the first time a chain of a tool
+    ({name: {path, ...}} of the Kotlin and Java files of the project that declare a type called so, {name: {path, ...}} of
+    those that declare a function called so at the top of the file, the same of an extension, and {name, ...} of the
+    values that are written for a type, ``val Other.lid``). One search, made the first time a chain of a tool
     call asks, answers for the rest of the call: the text of the lines says it, and each file has the last word.
     """
     held = _kept("declaring")
     if not held:
-        types, receivers, functions, extensions, values, taken = {}, set(), {}, {}, set(), set()
-        for path, text in _lines_with("|".join((_TYPE_WORD, _TOP_WORD, _RECEIVER_TYPE.pattern, _EXTENDED_VALUE.pattern, _PLAIN_SEARCH))):
+        types, functions, extensions, values = {}, {}, {}, set()
+        for path, text in _lines_with("|".join((_TYPE_WORD, _TOP_WORD, _EXTENDED_VALUE.pattern))):
             alone = _TOP_FUNCTION.match(text)
             if alone:
                 (functions if alone.group(2) is None else extensions).setdefault(alone.group(3), set()).add(path)
             values.update(_EXTENDED_VALUE.findall(text))
-            taken.update(value or parameter for value, parameter in _PLAIN_TAKEN.findall(text))
             for found in _TYPE_LINE.finditer(text):
                 types.setdefault(found.group(1), set()).add(path)
-            if (_RECEIVER_TYPE.search(text) or _FUN_INTERFACE.search(text)) and _language(path) == "kotlin":
-                receivers.add(path)
-        held["all"] = types, receivers, functions, extensions, values, taken
+        held["all"] = types, functions, extensions, values
     return held["all"]
 
 
@@ -2939,6 +2941,97 @@ def _lines_with(pattern):
                 yield str(path), text
 
 
+def _taken(name, path):
+    """
+    Whether [name], one of _KNOWN_LAMBDAS, may be something of the project's own in the file [path] that a function
+    written as a value may be given to: the text says where that may be (_TAKEN), and each file's reading what it is
+    there. A local value is not counted: _lambda_claims looks at those in sight.
+    """
+    names = _kept("taken")
+    if "" not in names:
+        found = names[""] = {}
+        for at, word in [*_words_at(_TAKEN, "kotlin", "*.kt", "*.kts"), *_words_at(_TAKEN_IN_JAVA, "java", "*.java")]:
+            found.setdefault(word, set()).add(at)
+    if name not in names:
+        enums = any(name in _enum_words(at) for at in names[""].get("", ()))
+        names[name] = {"*": "anywhere"} if enums else {at: _takes_function(at, name) for at in sorted(names[""].get(name, ()))}
+    return any(seen == "anywhere" or at == path and seen for at, seen in names[name].items())
+
+
+def _enum_words(path):
+    """The words among the values of the enums that the Kotlin file [path] declares."""
+    words = _kept("enums")
+    if path not in words:
+        masked = _scan(S._read_text(path) or "", "kotlin")[2]  # skipcq: PYL-W0212
+        words[path] = {word for values in _ENUM_VALUES.findall(masked) for word in re.findall(r"\w+", values)}
+    return words[path]
+
+
+def _takes_function(path, name):
+    """Where something that the file [path] declares as [name] may be given a function with a receiver, "here" for what is
+    private, "anywhere", or "" for nowhere: any where the reading does not hold all that the text declares so, any type, a
+    function with such a parameter (_plain_parameters) and a value of any type but _NO_FUNCTION."""
+    reading = _file_read(path)[1]
+    if reading is None or "invoke" in _declaring()[2]:
+        return "anywhere"
+    text = S._read_text(path) or ""  # skipcq: PYL-W0212
+    held = [(start, row) for start, row in reading["def"].items() if row[0] == name]
+    if reading["err"] and sum(name in match.groups() for match in re.finditer(_TAKEN, text)) > len(held) + sum(row[0] == name for row in reading["loc"]):
+        return "anywhere"
+    source, where = text.encode("utf-8"), ""
+    for start, row in held:
+        function = row[2] in ("function", "method")
+        if not (_plain_parameters(source[start : row[3]].decode("utf-8", "replace"), name) if function else row[6] in _NO_FUNCTION):
+            if "private" not in row[9].split(","):
+                return "anywhere"
+            where = "here"
+    return where
+
+
+def _plain_parameters(text, name):
+    """Whether the function [name] declared by [text] has no parameter for a function with a receiver: each type is written
+    with the words of _NO_FUNCTION alone, functions of them included."""
+    begins = re.search(re.escape(name) + r"`?\s*\(", text)
+    if begins is None:
+        return False
+    depth, end = 1, begins.end()
+    for token in re.finditer(r"[()]", text[begins.end() :]):
+        depth += 1 if token.group(0) == "(" else -1
+        if not depth:
+            end += token.start()
+            break
+    given = re.sub(r"\w+\s*:", "", text[begins.end() : end])
+    return not depth and _RECEIVER_TYPE.search(given) is None and _NO_FUNCTION.union(("suspend", "vararg", "noinline", "crossinline")).issuperset(re.findall(r"\w+", given))
+
+
+def _words_at(pattern, language, *globs):
+    """(path, what a group of [pattern] holds, "" where none does) of each place where it matches in a file of the project
+    in [language], one that [globs] name."""
+    root = getattr(_TREE_CALL, "root", None)
+    if root is None:
+        raise _TimeUp
+    _check_time()
+    rg = S._rg()  # skipcq: PYL-W0212
+    if rg:
+        groups = "".join(f"${{{number}}}" for number in range(1, re.compile(pattern).groups + 1)) + "|"  # an empty row is not printed
+        cmd = [rg, "-U", "-o", "-r", groups, "--no-heading", "--with-filename", "--null", "--no-line-number", "--color", "never", "--no-messages",
+               "--max-filesize", "1M", *(part for glob in globs for part in ("-g", glob)), "-e", pattern, "--", str(root)]
+        try:
+            result = S._run(cmd, cwd=str(root))  # skipcq: PYL-W0212
+        except S.ToolError as exc:  # it took too long
+            raise _TimeUp from exc
+        if result is not None and result[0] in (0, 1):
+            for row in result[1].splitlines():
+                path, _, word = row.rstrip("|").partition("\0")
+                yield (path if os.path.isabs(path) else str(Path(root, path))), word
+            return
+    for path in S.list_files(root):
+        _check_time()
+        if _language(path) == language:
+            for match in re.finditer(pattern, S._read_text(path) or ""):  # skipcq: PYL-W0212
+                yield str(path), "".join(filter(None, match.groups()))
+
+
 def _file_read(path):
     """(the model, the reading) of the file [path] as it is in this tool call; (None, None) for one that cannot be read,
     and (the model, None) for one that no tree reads (a Java file). Raises _TimeUp where time does not allow it."""
@@ -2953,157 +3046,35 @@ def _file_read(path):
     return files[path]
 
 
-def _receivers():
+def _lambda_claims(path, start, names, name):
     """
-    What the project says of the receivers that a function written as a value may have, by the types it writes with one
-    (``Other.() -> Unit``, the ``fun Other.go()`` of a ``fun interface``): ([the types of the project among them, None for
-    one that cannot be told, as where two are called so], {name: whether one whose members are not all known is among its
-    own, ...}), the names being those of what is declared with such a type, or by a type alias's name for one: the
-    functions and the classes that take such a function, the values that hold one.
+    Whether [name] may be a member of the receiver of the function written as a value at the byte [start] of the file
+    [path] and given to what is called one of [names] ("." before what follows a dot): of any but one that is given to
+    functions known to take one without (_PLAIN_LAMBDAS, _LIBRARY_PLAIN), or with a scope that has no such member
+    (_IN_A_SCOPE), where nothing of the project and nothing in sight is called as they are. What a function of the project
+    or of another library takes is not asked: a function type with a receiver reaches a lambda in more ways than can be
+    followed. With no [name], whether ``this`` may be that receiver.
     """
-    held = _kept("receivers")
-    if not held:
-        types, names, aliases = {}, {}, {}
-        for path in sorted(_declaring()[1]):
-            _check_time()
-            _receivers_written(path, types, names, aliases)
-        for other in (False, True):
-            seen = set()
-            while fresh := {name for name, its in aliases.items() if its == other} - seen:
-                pattern = r"\b(" + "|".join(sorted(fresh)) + r")\b"
-                seen |= fresh
-                for path in sorted({path for path, text in _lines_with(pattern) if _language(path) == "kotlin"}):
-                    _check_time()
-                    masked = _scan(S._read_text(path) or "", "kotlin")[2]  # skipcq: PYL-W0212
-                    for found in re.finditer(pattern, masked):
-                        _add_declared(masked, found.start(), other, names, aliases)
-        held["all"] = list(types.values()), names
-    return held["all"]
-
-
-def _receivers_written(path, types, names, aliases):
-    """Adds to [types], [names] and [aliases] (the type aliases among the names) what the Kotlin file [path] says of
-    receivers, as _receivers gives it."""
-    text = S._read_text(path) or ""  # skipcq: PYL-W0212
-    masked = _scan(text, "kotlin")[2]  # without its comments and strings, a blank for each letter
-    reading = _file_read(path)[1]
-    for found in _RECEIVER_TYPE.finditer(masked):
-        written = _RECEIVER_NAME.search(masked, max(0, found.start() - 300), found.start() + 1)
-        name = "".join(written.group(1).split()) if written else ""
-        offset = len(text[: found.start()].encode("utf-8"))
-        known = _known_receiver(name, path, offset, types)
-        _add_declared(masked, found.start(), not known, names, aliases)
-        # An alias for a library's type may hold what its arguments say (``Pair<A, B>``).
-        if not known and (
-            name.rpartition(".")[2] in _declaring()[0]
-            or not (written and _by_name(masked, written, reading is None or _hidden(reading, offset, name)))
-        ):
-            types[None] = None
-    if reading is not None and _FUN_INTERFACE.search(masked):
-        _interfaces_written(path, reading, types, names)
-
-
-def _interfaces_written(path, reading, types, names):
-    """Adds to [types] and [names] the interfaces of the file [path] that have a function with a receiver: a lambda may be one."""
-    for start, held in reading["def"].items():
-        around = reading["def"].get(_nesting(reading)[start])
-        if held[7] and around is not None and around[2] == "interface":
-            other = not _known_receiver(_full(reading, start, held[7]), path, start, types)
-            names[around[0]] = names.get(around[0], False) or other
-
-
-def _by_name(masked, written, parameter):
-    """
-    Whether a lambda with the receiver [written] (a match of _RECEIVER_NAME in the text [masked]), whose members are not
-    known, reaches only what is declared with that type: ``block: RowScope.() -> Unit``, or a type alias for it. One in
-    a type of its own (a list of them), one of several types (``Pair<A, B>``) and a type [parameter] of anything but such
-    a function may reach any lambda, and so may one that is given to a function a call does not name (_UNNAMED_CALLS).
-    """
-    before = re.search(r"([:=])\s*(?:(?:@[\w.]+(?:\([^()]*\))?|suspend)\s*|\(\s*)*$", masked[max(0, written.start() - 300) : written.start()])
-    if before is None or "<" in written.group(0) or parameter and before.group(1) == "=":
-        return False
-    return _UNNAMED_CALLS.isdisjoint(name for name, _ in _declared_with(masked, written.start()))
-
-
-def _add_declared(masked, at, other, names, aliases):
-    """Adds to [names], or to [aliases], what is declared with the type at [at] of the text [masked] (_declared_with), and
-    that its receiver is an [other] one than those of the project whose members are known."""
-    for name, alias in _declared_with(masked, at):
-        held = aliases if alias else names
-        held[name] = held.get(name, False) or other
-
-
-def _known_receiver(written, path, offset, types):
-    """Whether the type [written] at the byte [offset] of the file [path] is one of the project whose members are all known.
-    Adds it to [types] where it is the project's, None in its place where it cannot be told which."""
-    reading = _file_read(path)[1]
-    typed = _named_type(written, path, offset) if reading is not None else None
-    if typed is None:
-        if written.rpartition(".")[2] in _declaring()[0] and not (reading is not None and _hidden(reading, offset, written)):
-            types[None] = None
-        return False
-    if typed.path is not None:
-        types[typed.path, typed.start] = typed
-    return typed.path is not None and _members(typed, "") is not None
-
-
-def _declared_with(text, at):
-    """
-    [(name, whether a type alias's), ...] of the declarations of [text] whose type is written at [at], going back from
-    there: the value or the parameter before its colon, the alias before its ``=``, the function before a colon that
-    follows its parameters, and the function or the class that has the brackets around them, with whatever else has.
-    """
-    found, depth, mine, returned, right = [], 0, True, False, at
-    for token in reversed(list(_TYPE_AROUND.finditer(text, max(0, at - DECLARED_WITHIN), at))):
-        kind = token.group(0)
-        if depth == 0 and _DECLARES.search(text, token.end(), right):
-            break
-        right = token.start()
-        if kind in ")]}":
-            depth += 1
-        elif depth:
-            depth -= kind in "([{"
-            if not depth and returned:
-                found.append(_name_before(text, right, kind))
-                returned = False
-        elif kind == "{":
-            break
-        elif kind == "(":
-            found.append(_name_before(text, right, kind))
-        elif kind == ",":
-            mine = False
-        elif kind in ":=" and mine:
-            found.append(_name_before(text, right, kind))
-            returned = mine = (kind, found[-1][0]) == (":", "")
-    return [each for each in found if each[0]]
-
-
-def _name_before(text, at, kind):
-    """(the name that ends at [at] of [text] or "", whether a type alias's), before a [kind] of bracket or sign."""
-    return _word_before(text, at), kind == "=" and _ALIAS_BEFORE.search(text, max(0, at - 200), at) is not None
-
-
-def _word_before(text, at):
-    """The name that ends at [at] of [text], type parameters after it left out; the class's for its ``constructor``; ""
-    where there is none."""
-    found = _LAST_WORD.search(text, max(0, at - 300), at)
-    if found and found.group(1) == "constructor":
-        found = next(iter(reversed(list(re.finditer(r"\bclass\s+`?(\w+)", text[:at])))), None)
-    return found.group(1) if found else ""
-
-
-def _has_receiver(path, start, names):
-    """
-    Whether the function written as a value at the byte [start] of the file [path] and given to what is called one of
-    [names] ("." before what follows a dot) may have a receiver: any but one that is given to functions of Kotlin's own
-    that take one without (_PLAIN_LAMBDAS), where nothing of the project and nothing in sight is called as they are. What
-    a function of the project takes is not asked: which one a name means there is more than the name says.
-    """
-    written = {name.lstrip(".") for name in names}
-    if not written or not written <= _PLAIN_LAMBDAS or written & _declaring()[5]:
+    written = {each.lstrip(".") for each in names}
+    if not written or not all(_is_known(path, start, each) for each in written):
         return True
+    return not written.isdisjoint(_IN_A_SCOPE) and (not name or name in _OF_A_SCOPE or _written_for_a_type(path, name))
+
+
+def _is_known(path, start, name):
+    """Whether [name], as the byte [start] of the file [path] calls it, is the one of _KNOWN_LAMBDAS."""
+    if name not in _KNOWN_LAMBDAS or _taken(name, path):
+        return False
     model, reading = _file_read(path)
-    return any(_renamed(model, name) or _local_here(reading, start, name, False) for name in written)
+    package = _LIBRARY_PLAIN.get(name) or _IN_A_SCOPE.get(name)
+    if package and not _imported_from(model, package, name):
+        return False
+    return not (_renamed(model, name) or _local_here(reading, start, name, False) or _hidden(reading, start, name))
+
+
+def _imported_from(model, package, name):
+    """Whether the imports of the file read as [model] bring in [name] from [package], alone or with all of it."""
+    return any(fq == (package if wildcard else f"{package}.{name}") and not alias for fq, alias, wildcard in model.get("imp", []))
 
 
 def _renamed(model, name):
@@ -3113,24 +3084,7 @@ def _renamed(model, name):
 
 def _written_for_a_type(path, name):
     """Whether what the file [path] calls [name] may be a value that is written for a type, ``val Other.lid``."""
-    return not _declaring()[4].isdisjoint([name, *_renamed(_file_read(path)[0], name)])
-
-
-def _may_claim(path, names, name):
-    """
-    Whether [name], in a function written as a value in the file [path], given to what is called one of [names] and not
-    known to have no receiver (_has_receiver), may be a member of its receiver, whose type is not known. For certain it has
-    one where there are no names (see andcode-files-syntax.py, unpacked). For the rest it may be one of the project's
-    types (_receivers), which reach a lambda in more ways than can be followed (a map of them, an ``invoke``), but claim
-    no name that they have no member of and that no value is written for a type by; one whose members are not known, a library's or a type parameter, is told by the
-    names alone where it can be (_by_name).
-    """
-    if not names or _written_for_a_type(path, name):
-        return True
-    types, declared = _receivers()
-    written = [each.lstrip(".") for each in names]
-    imported = [fq for each in written for fq in _renamed(_file_read(path)[0], each)]
-    return any(declared.get(each) for each in (*written, *imported)) or any(typed is None or _members(typed, name) != [] for typed in types)
+    return not _declaring()[3].isdisjoint([name, *_renamed(_file_read(path)[0], name)])
 
 
 def _nesting(reading):
@@ -3166,7 +3120,7 @@ def _inside(reading, start, name):
 def _scopes(reading, offset):
     """
     [(first byte, kind, given to), ...] of what gives the names at the byte [offset] a meaning besides the locals, the
-    innermost first: "lambda", a function written as a value, with what it is given to (see _may_claim); "object", an
+    innermost first: "lambda", a function written as a value, with what it is given to (see _lambda_claims); "object", an
     anonymous one; "type"; "extension", a function or a property written for a type; "function", any other definition
     around. One that starts at [offset] is not around it: what a class stands on is looked up outside of the class.
     """
@@ -3189,7 +3143,7 @@ def _claims(path, reading, offset, name):
     """
     What may be meant by [name] alone at the byte [offset] of the file [path] as a member of what is around it, for each
     thing that has it or may have it, the innermost first: the definitions of it as _members gives them, or None where
-    that cannot be told: the receiver of a lambda, which the caller gives (_may_claim), and one that has been asked what
+    that cannot be told: the receiver of a lambda, which the caller gives (_lambda_claims), and one that has been asked what
     it is on the way (``is Loaded``), which makes the names of that type mean its members, and one a value of the name is
     written for (``val Other.lid``). Of the type an extension is
     written for they are the members; of a type or an anonymous object also what stands in it, and that alone where
@@ -3198,7 +3152,7 @@ def _claims(path, reading, offset, name):
     """
     outside = False
     for start, kind, names in _scopes(reading, offset):
-        if kind == "function" or kind == "lambda" and not _lambda_counts(path, reading, start, offset, names, name):
+        if kind == "function" or kind == "lambda" and not _lambda_claims(path, start, names, name):
             continue
         typed = _receiver_here(path, reading, start, kind)
         rows = None if typed is None else _claimed_at(typed, reading, start, kind, offset, name, outside)
@@ -3207,12 +3161,6 @@ def _claims(path, reading, offset, name):
         if rows != []:
             yield rows
         outside |= kind == "type" and _stands_alone(reading, start)
-
-
-def _lambda_counts(path, reading, start, offset, names, name):
-    """Whether _claims has to stop at the lambda at [start], given to one of [names]: one that may have a receiver, of which
-    [name] may be a member or which was asked what it is."""
-    return _has_receiver(path, start, names) and (_may_claim(path, names, name) or _checked(reading, start, offset))
 
 
 def _claimed_at(typed, reading, start, kind, offset, name, outside):
@@ -3386,12 +3334,22 @@ def _types_called(name):
             if reading is None:
                 found.append((None, package, True))
                 continue
+            if reading["err"] and _types_misread(path, reading, name):
+                found = None
+                break
             for start, held in reading["def"].items():
                 around = _type_names(reading, start) if held[0] == name and held[2] in _TYPES_SEEN else None
                 if around is not None:
                     found.append((_Typed(name, path, start), ".".join(([package] if package else []) + around), not around))
         seen[name] = found
     return seen[name]
+
+
+def _types_misread(path, reading, name):
+    """Whether the text of the Kotlin file [path] declares more types called [name] than the [reading] of it holds: the
+    grammar misread one."""
+    masked = _scan(S._read_text(path) or "", "kotlin")[2]  # skipcq: PYL-W0212
+    return _TYPE_LINE.findall(masked).count(name) > sum(held[0] == name and held[2] in _TYPES_SEEN for held in reading["def"].values())
 
 
 def _type_names(reading, start):
@@ -3696,7 +3654,7 @@ def _made_or_given(name, path, offset, met):
 
 def _called_elsewhere(name, path):
     """Whether a function at the top of another file than [path] is called [name], or an extension anywhere."""
-    functions, extensions = _declaring()[2:4]
+    functions, extensions = _declaring()[1:3]
     return bool(_renamed(_file_read(path)[0], name)) or name in extensions or bool(functions.get(name, set()) - {path})
 
 
@@ -3750,10 +3708,10 @@ def _this_type(site):
     """What ``this`` is where the use [site] stands (see _receiver_here); for ``this@Outer``, of the type or the
     extension the label names, None for any other label (a lambda's)."""
     path, reading, steps = site["path"], site["reading"], site["use"][3]
-    label, name = steps[0][1], steps[1][1] if len(steps) > 1 else site["use"][0]
+    label = steps[0][1]
     for start, kind, names in _scopes(reading, site["use"][1]):
         named = reading["def"][start][0] if start in reading["def"] else None
-        if kind != "function" and label in ("", named) and (kind != "lambda" or _has_receiver(path, start, names) and _may_claim(path, names, name)):
+        if kind != "function" and label in ("", named) and (kind != "lambda" or _lambda_claims(path, start, names, None)):
             return _receiver_here(path, reading, start, kind)
     return None
 
@@ -3774,7 +3732,7 @@ def _chain_type(site):
             kind, name = steps[at]
             called = at + 1 < len(steps) and steps[at + 1][0] == "call"
             rows = _reached(typed, name) if kind == "member" and typed.path is not None else None
-            if called and name in _declaring()[3]:
+            if called and name in _declaring()[2]:
                 rows = None  # an extension of the name may be the one that takes what it is given
             typed = _given_type(rows, called) if rows else None
             at += 1 + called
