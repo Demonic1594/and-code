@@ -1300,10 +1300,40 @@ class _Placed:
             moved += given - taken
         return start - moved
 
-    def add(self, hunk, start, taken, given):
-        """[hunk] took [taken] lines out at the line index [start] and put [given] in."""
-        self.edits.append((self.was(start), taken, given))
-        self.gains.append((self._order(hunk), given - taken))
+    def _put_in(self, start):
+        """Whether the line that is now at [start] is one that a hunk put in."""
+        moved = 0
+        for at, taken, given in sorted(self.edits):
+            if at + moved <= start < at + moved + given:
+                return True
+            moved += given - taken
+        return False
+
+    def lines(self, places):
+        """The line numbers, in the file as it was, of the line indexes [places], for a message; the first eight of them."""
+        shown = [str(self.was(start) + 1) for start in sorted(places) if not self._put_in(start)]
+        more = (["..."] if len(shown) > 8 else []) + (["and what an earlier hunk added"] if len(shown) < len(places) else [])
+        return ", ".join(shown[:8] + more)
+
+    def add(self, hunk, runs):
+        """[hunk] is in place: [runs] is [(line index, lines taken out there, lines put in), ...] of what it changed, all by
+        the numbers from before it."""
+        self.edits += [(self.was(at), taken, given) for at, taken, given in runs]
+        self.gains.append((self._order(hunk), sum(given - taken for _, taken, given in runs)))
+
+
+def _unsure(hunk, places, placed, drift, both):
+    """What is wrong with a hunk whose text is at several [places], and what to do: the line it names has it and the one
+    moved by [drift] too ([both]), or neither has."""
+    trouble = (
+        f"may be at line {hunk['line']}, or {abs(drift)} line(s) {'below' if drift > 0 else 'above'} it as the hunk before it was"
+        if both
+        else f"is not at line {hunk['line']}"
+    )
+    return (
+        f"{trouble}, and its text is at {len(places)} places (lines {placed.lines(places)}). "
+        f"Correct {'the line numbers' if both else 'its line number'}, or add context lines that only the right place has."
+    )
 
 
 def _place_by_number(where, lines, number, hunk, placed, drift):
@@ -1320,17 +1350,11 @@ def _place_by_number(where, lines, number, hunk, placed, drift):
     named = [start for start in dict.fromkeys((hint, hint + drift)) if start in places]
     if len(named) == 1:
         return named[0], how
+    if not named and lines and not lines[-1]:
+        # The last newline's own empty element is no line: only a header that names it takes it for one.
+        places = [start for start in places if start + len(hunk["before"]) < len(lines)] or places
     if len(places) > 1:
-        shown = ", ".join(str(placed.was(start) + 1) for start in places[:8]) + (", ..." if len(places) > 8 else "")
-        trouble = (
-            f"may be at line {hunk['line']}, or {abs(drift)} line(s) {'below' if drift > 0 else 'above'} it as the hunk before it was"
-            if named
-            else f"is not at line {hunk['line']}"
-        )
-        raise S.ToolError(
-            f"{where}: hunk {number} {trouble}, and its text is at {len(places)} places (lines {shown}). "
-            f"Correct {'the line numbers' if named else 'its line number'}, or add context lines that only the right place has."
-        )
+        raise S.ToolError(f"{where}: hunk {number} {_unsure(hunk, places, placed, drift, bool(named))}")
     return (places[0], how) if places else (None, None)
 
 
@@ -1365,7 +1389,7 @@ def _place_added(change, lines, number, hunk, start, missing):
     )
 
 
-def _bare_places(lines, number, hunk, below, named):
+def _bare_places(lines, number, hunk, placed, below, named):
     """(the places of a hunk with no line numbers, the one to take first; how its text matched; which that one is): the
     places from line index [below] on, which is the line its ``@@`` names where it is [named]."""
     last = len(lines) - len(hunk["before"]) - (1 if lines[-1] == "" else 0)
@@ -1375,7 +1399,7 @@ def _bare_places(lines, number, hunk, below, named):
         places.reverse()  # the nearest before it
         where = f"the first match before {'the line its @@ names' if named else 'the hunk before it'}, since its text is not after it"
     elif named:
-        where = f"the first match from line {below + 1} on, which its @@ names"
+        where = f"the first match from line {placed.was(below) + 1} on, which its @@ names"
     else:
         where = "the first match " + ("after the hunk before it" if number > 1 else "from the top of the file")
     if hunk["at_end"] and last in places:
@@ -1393,12 +1417,11 @@ def _place_bare(change, lines, number, hunk, placed, after_last):
     below, missing = _below_anchors(lines, hunk["anchors"], after_last)
     if not hunk["before"]:
         return _place_added(change, lines, number, hunk, below, missing)
-    places, how, where = _bare_places(lines, number, hunk, below, bool(hunk["anchors"]) and missing is None)
+    places, how, where = _bare_places(lines, number, hunk, placed, below, bool(hunk["anchors"]) and missing is None)
     if missing is not None and len(places) > 1:
-        shown = ", ".join(str(placed.was(start) + 1) for start in sorted(places)[:8])
         raise S.ToolError(
             f"{_label(change.path)}: hunk {number}: no line of the file starts with its @@ text '{missing}', and its lines are at "
-            f"{len(places)} places (lines {shown}). Correct the @@ text, or add context lines that only the right place has."
+            f"{len(places)} places (lines {placed.lines(places)}). Correct the @@ text, or add context lines that only the right place has."
         )
     if not places:
         first = next((b for b in hunk["before"] if b.strip()), "")
@@ -1406,7 +1429,7 @@ def _place_bare(change, lines, number, hunk, placed, after_last):
     many = len(_places(lines, hunk["before"]))
     others = f"; its text is also at {many - 1} other place(s)" if many > 1 else ""
     change.notes.append(
-        f"hunk {number} has no line numbers; placed by its text at line {places[0] + 1}, {where}"
+        f"hunk {number} has no line numbers; placed by its text at line {placed.was(places[0]) + 1}, {where}"
         f"{others}; check the diff"
     )
     return places[0], how
@@ -1485,7 +1508,7 @@ def _apply_hunks(change, hunks):
                 f"{_label(change.path)}: hunk {number} (at line {hunk['line']}) does not match the file.{_closest(text, first)}"
             )
         if how != "exact":
-            change.notes.append(f"hunk {number} placed {how} at line {start + 1}")
+            change.notes.append(f"hunk {number} placed {how} at line {placed.was(start) + 1}")
         elif not bare and not any_bare and start != max(hint, 0) and hunk["before"]:
             change.notes.append(f"hunk {number} found at line {placed.was(start) + 1}, not {hunk['line']}")
         elif not bare and drift and not hunk["before"]:
@@ -1504,7 +1527,13 @@ def _apply_hunks(change, hunks):
         at = start
         block = []
         replaced = None
+        # What it changes, for the numbers of the hunks after it: [the line index, lines taken out there, lines put in].
+        runs = []
         for tag, body, own_cr in hunk["lines"]:
+            if tag != " ":
+                if not runs or at != runs[-1][0] + runs[-1][1]:
+                    runs.append([at, 0, 0])
+                runs[-1][1 if tag == "-" else 2] += 1
             if tag == "+":
                 # The "\r" the patch itself ends this line with is an ending of its own: a file with no
                 # line ending yet, or none at all, could not supply one.
@@ -1533,7 +1562,7 @@ def _apply_hunks(change, hunks):
                 cr = ""
             entry[2] = body + cr
         lines[start:at] = [entry[2] for entry in block]
-        placed.add(hunk, start, at - start, len(block))
+        placed.add(hunk, runs)
         after_last = start + len(block)
         if ends:
             if at == start and start and not final and block:
