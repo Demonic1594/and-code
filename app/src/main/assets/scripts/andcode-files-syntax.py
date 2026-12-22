@@ -225,7 +225,7 @@ def unpacked(extra):
     a file that has none was read whole. "anon": the first byte of each anonymous object, and of each enum entry with a
     body -> (last byte, supertypes).
     "lam": (first byte, last byte, (name, ...)) of each function written as a value that may have a receiver: the names
-    are those of what it is given to, "?" among them where that is not said, and there are none where it has a receiver for certain (a
+    are those of what it is given to, "." before one that follows a dot, "?" among them where that is not said, and there are none where it has a receiver for certain (a
     lambda given to apply, run, with, buildList; ``fun Other.() { }``). "own": (name, first byte, last
     byte) of each type parameter, and of each constructor parameter that is no property, in the declaration it belongs
     to. "bare": as _without_this gives them. "cast": the first byte of each place where ``this`` is asked what it is, or
@@ -940,7 +940,7 @@ def _function_values(source, captured, broken):
     for made in captured.get("lambda", []):
         names = _given_to(source, made)
         if not _misread(made.start_byte, broken):
-            said = {name.lstrip(".") for name in names} if _RECEIVER_LAMBDAS.isdisjoint(names) else set()
+            said = set(names) if _RECEIVER_LAMBDAS.isdisjoint(names) else set()
             if not names or said and _within_lambda(made):  # what the lambda around it is given to says nothing of what it gives back
                 said.add("?")
             said = ",".join(sorted(said))
@@ -950,7 +950,7 @@ def _function_values(source, captured, broken):
 
 # Where ``this`` is asked what it is, or taken for something: what follows may see it as that type (a smart cast).
 _THIS_CHECKED = re.compile(rb"\bthis(?:@\w+)?\s*(?:!?\bis\b|\bas\b|[=!]==?)|\bwhen\s*\(\s*(?:val\s+\w+\s*=\s*)?this\b"
-                           rb"|=\s*this(?:@\w+)?\s*$", re.M)
+                           rb"|=\s*this(?:@\w+)?[ \t]*(?:$|[;})]|//|/\*)", re.M)
 
 
 _CHECKED = re.compile(rb"\b(?:is|as)\b")  # and where anything is
