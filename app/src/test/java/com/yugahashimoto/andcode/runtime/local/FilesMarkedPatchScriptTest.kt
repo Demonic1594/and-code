@@ -171,7 +171,7 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
     fun `the line after @@ is looked for in the file as it was before the patch`() {
         val body = listOf("        self.lock()", "        self.draw()", "        self.log()", "        self.unlock()")
         val old = (listOf(CLASS_A, RENDER) + body + listOf("", "class B:", RENDER) + body)
-        write(BIG, *old.toTypedArray())
+        File(project, BIG).writeText(old.joinToString("\n", postfix = "\n"))
 
         // The first hunk changes the very line that git writes after the second one's @@.
         val reply =
