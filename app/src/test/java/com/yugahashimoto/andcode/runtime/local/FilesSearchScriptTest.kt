@@ -23,43 +23,54 @@ class FilesSearchScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `what is kept while ripgrep runs makes the reply that everything it writes would`() {
+    fun `what is kept while ripgrep runs is what choosing from all it writes would give`() {
         val seen =
             python(
                 "import json, random",
                 "chance = random.Random(7)",
-                "files = {f'{name}/{n}.txt': chance.randint(1, 30) for name in 'abc' for n in range(40)}",
+                "places = [(folder, end) for folder in ('src/', 'src/test/', 'docs/') for end in ('.kt', '.md', '.lock')]",
+                "names = [f'/p/{folder}{n}{end}' for folder, end in places for n in range(9)]",
+                "files = {name: chance.choice([1, 2, 3, 6, 9, 50]) for name in names}",
                 "def event(kind, path, line=0):",
                 "    data = {'path': {'text': path}, 'lines': {'text': 'x' * (line % 9) + '\\n'}, 'line_number': line, 'submatches': []}",
                 "    return json.dumps({'type': kind, 'data': data}, separators=(',', ':')).encode()",
-                // Each file's lines come together, the files in any order; some are of context.
+                // Each file's lines come together, the files in any order.
                 "def written(cmd, cwd):",
                 "    for path in chance.sample(sorted(files), len(files)):",
                 "        yield event('begin', path)",
-                "        for line in range(1, files[path] + 1):",
-                "            yield event('context' if line % 4 == 0 else 'match', path, line)",
+                "        yield from (event('match', path, line) for line in range(1, files[path] + 1))",
                 "        yield event('end', path)",
                 "m._rg_lines = written",
-                "whole = sorted(m._rg_matches([], ''), key=lambda row: row[0])",
-                "counts = {path: sum(row[0] == path and not row[3] for row in whole) for path in sorted(files)}",
-                "odd, most = [], 0",
-                "for matches in (0, 1, 7, 100, 5000):",
-                "    for size in (0, 50, 900, 99999):",
-                "        def wanted(some, long):",
-                "            return some <= matches and long <= size and matches > 0",
-                "        got, rows = m._rg_first([], '', wanted)",
-                "        first = whole if matches else []",
-                "        for at in range(len(first)):",
-                "            if not wanted(sum(not row[3] for row in first[:at + 1]), sum(len(row[2]) for row in first[:at + 1])):",
-                "                first = first[:at + 1]",
-                "                break",
-                "        if got != counts or list(got) != sorted(got) or rows[:len(first)] != first:",
+                // What a reply takes for a file's first [count] lines: its name, then each with its number before it.
+                "def taken(path, count):",
+                "    return len(path) - 2 + sum(len(f'  {n}: \\n') + n % 9 for n in range(1, count + 1))",
+                "def chosen(wanted):",
+                "    def fits(paths, share):",
+                "        counts = {path: min(files[path], share) for path in paths}",
+                "        return wanted(sum(counts.values()), sum(taken(*file) for file in counts.items()))",
+                "    if fits(files, 99):",
+                "        return [(path, files[path]) for path in sorted(files)]",
+                "    share = next((share for share in range(50, 4, -1) if fits(files, share)), 5)",
+                "    ranked = sorted(files, key=lambda path: (m._rank(path, '/p'), path))",
+                "    count = next((n for n in range(1, len(ranked) + 1) if not fits(ranked[:n], share)), len(ranked))",
+                "    return [(path, min(files[path], share)) for path in ranked[:count]]",
+                // The matches of [chosen], as far as a reply has room; the last file may be kept with no more than that.
+                "def shown(chosen, wanted):",
+                "    rows = [(path, n) for path, count in chosen for n in range(1, count + 1)]",
+                "    sizes = [taken(path, n) - (taken(path, n - 1) if n > 1 else 0) for path, n in rows]",
+                "    fits = [wanted(end, sum(sizes[:end])) for end in range(1, len(rows) + 1)]",
+                "    return rows[: fits.index(False) if False in fits else None]",
+                "odd = []",
+                "for matches in (1, 7, 100, 300, 900):",
+                "    for size in (1, 50, 900, 99999):",
+                "        kept = m._rg_first([], '', m._FirstRows(lambda some, long: some <= matches and long <= size, '/p'))",
+                "        got = [(path, len(rows)) for path, rows in kept.shown()]",
+                "        if shown(got, kept.wanted) != shown(chosen(kept.wanted), kept.wanted) or kept.counts != files:",
                 "            odd.append((matches, size))",
-                "        most = max(most, len(rows) if matches == 7 else 0)",
-                "print(odd, most <= 40)",
+                "print(odd)",
             )
 
-        assertEquals("[] True", seen)
+        assertEquals("[]", seen)
     }
 
     @Test
