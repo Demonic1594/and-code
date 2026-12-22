@@ -143,10 +143,13 @@ class WorkspaceShell(
         /**
          * Everything in the repository except what AndCode itself drops into a workspace: attachments
          * copied in for the agent ([com.yugahashimoto.andcode.runtime.local.ATTACHMENT_DIRECTORY])
-         * and a save's temp file. `:/` makes the add cover the whole repository, as a bare `-A` does,
-         * even when the workspace is a subfolder of it.
+         * and the temp file of a save or of an edit tool's write. `:/` makes the add cover the whole
+         * repository, as a bare `-A` does, even when the workspace is a subfolder of it, and `top`
+         * makes the exclusions cover as much.
          */
-        internal const val COMMIT_PATHSPEC = "':/' ':(exclude,glob)**/.andcode-attachments/**' ':(exclude,glob)**/*.andcode-save'"
+        internal const val COMMIT_PATHSPEC =
+            "':/' ':(top,exclude,glob)**/.andcode-attachments/**' " +
+                "':(top,exclude,glob)**/*.andcode-save' ':(top,exclude,glob)**/*.andcode-edit'"
 
         /** POSIX single-quoting: safe for any text, including quotes and newlines. */
         internal fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
@@ -164,7 +167,8 @@ class WorkspaceShell(
             }
 
         /** Files AndCode itself writes into a workspace; commits leave them out (see [COMMIT_PATHSPEC]). */
-        fun isAndCodeArtifact(path: String): Boolean = path.split('/').contains(".andcode-attachments") || path.endsWith(".andcode-save")
+        fun isAndCodeArtifact(path: String): Boolean =
+            path.split('/').contains(".andcode-attachments") || path.endsWith(".andcode-save") || path.endsWith(".andcode-edit")
 
         /** Where [filePath] lives in the guest: absolute as given, otherwise under [workspacePath]. */
         fun guestPath(

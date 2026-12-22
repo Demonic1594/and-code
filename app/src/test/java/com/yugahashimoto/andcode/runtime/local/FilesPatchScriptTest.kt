@@ -341,14 +341,14 @@ class FilesPatchScriptTest : FilesScriptProject() {
 
         val reply =
             python(
-                "import json",
-                "edit = m.MODULES['andcode_files_edit']",
-                "real = edit._write_atomic",
-                "def flaky(path, text, mode_from=None, mode=None):",
-                "    if str(path).endswith('keep.txt'):",
+                "import os",
+                "real = os.rename",
+                // The error comes after the file was moved out of its place.
+                "def flaky(source, target):",
+                "    real(source, target)",
+                "    if str(source).endswith('del.sh'):",
                 "        raise OSError('disk full')",
-                "    real(path, text, mode_from, mode)",
-                "edit._write_atomic = flaky",
+                "os.rename = flaky",
                 "request = {'name': 'files_apply_patch', 'arguments': {'patch': r'''$patch'''}}",
                 "print(m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})['result']['content'][0]['text'])",
             )

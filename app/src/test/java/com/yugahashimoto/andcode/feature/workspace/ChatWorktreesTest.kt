@@ -175,6 +175,7 @@ class ChatWorktreesTest {
             File(worktree.path, ".andcode-attachments").mkdirs()
             File(worktree.path, ".andcode-attachments/report.pdf").writeText("pdf\n")
             File(worktree.path, "README.md.andcode-save").writeText("half\n")
+            File(worktree.path, ".README.md.x1y2z3.andcode-edit").writeText("half\n")
 
             assertEquals(ChatWorktreeRemoval.REMOVED, worktrees.removeIfClean(worktree.path))
             assertFalse(File(worktree.path).exists())
