@@ -93,6 +93,8 @@ THIN_WAIT_S = 10.0
 # A server that exits on its own, as tsserver does on a phone short of memory, is not started again at once:
 # each start costs the call its whole wait and the device the memory. Longer each time in a row.
 DEAD_WAIT_S = (60, 120, 300)
+# How long a call waits for a server that no longer reads to be gone.
+EXIT_WAIT_S = 1.0
 # Some servers (typescript-language-server) answer the first request from the one file it names and only
 # then start loading the project, reporting that a moment after the answer. Until a server's answer has
 # been a whole one, Client.ask waits this long after an answer for such a report.
@@ -667,6 +669,12 @@ class Client:
                 self.proc.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
                 self.proc.stdin.flush()
             except (BrokenPipeError, OSError, ValueError) as exc:
+                # A server that goes closes its end a moment before its process ends. Without the wait it would still
+                # look alive: this exit would not be counted (see DEAD_WAIT_S), and the next call would try it again.
+                try:
+                    self.proc.wait(timeout=EXIT_WAIT_S)
+                except subprocess.TimeoutExpired:
+                    pass
                 raise LspError(f"{self.name} stopped reading: {exc}") from exc
 
     def _read_loop(self):

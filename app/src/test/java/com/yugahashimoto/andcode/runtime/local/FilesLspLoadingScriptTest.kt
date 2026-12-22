@@ -325,6 +325,28 @@ class FilesLspLoadingScriptTest {
         assertEquals(2, log.readLines().count { it == "initialize" })
     }
 
+    @Test
+    fun `a server that no longer reads is given the moment its process takes to end`() {
+        // Its end of the pipe is closed when the question goes out; the process ends a moment later.
+        val server = "import os, time; os.close(0); print(flush=True); time.sleep(0.4)"
+        val reply =
+            run(
+                "import subprocess, sys, threading",
+                "client = object.__new__(m.LSP.Client)",
+                "client.name, client.dead, client.write_lock = 'server', None, threading.Lock()",
+                "client.proc = subprocess.Popen([sys.executable, '-c', '$server'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)",
+                "client.proc.stdout.readline()",
+                "try:",
+                "    client._send({})",
+                "except m.LSP.LspError as error:",
+                // Gone, the exit is counted and the server is not started again at once.
+                "    print(error, client.alive())",
+            )
+
+        // Python says a second time, as it ends, that the pipe is broken.
+        assertEquals("server stopped reading: [Errno 32] Broken pipe False", reply.lines().first())
+    }
+
     private fun loadsFor(
         seconds: Double,
         hold: Boolean = false,
