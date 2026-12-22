@@ -337,16 +337,17 @@ def _clip(text, max_chars):
     return text[:cut] + notice
 
 
-def _under(head, head_counting, lines, max_chars, is_result):
+def _under(head, head_counting, lines, max_chars, is_result, cut=False):
     """
     A reply that is one counting line and then [lines], whole ones only, within [max_chars].
 
     [head] is the first line as it reads with every result in place, [head_counting](n) the first line
     when n results are shown. Written before the cut, the first line promised "first 200 shown" over
-    the 69 lines that fitted the budget.
+    the 69 lines that fitted the budget. [cut]: the lines were chosen to fit it already, so the reply says
+    that there are more even where all of these fit.
     """
     text = "\n".join([head] + lines)
-    if len(text) <= max_chars:
+    if len(text) <= max_chars and not cut:
         return text
     note = f"… cut at {max_chars} characters; narrow the path or raise max_chars"
     kept = []
@@ -1542,10 +1543,13 @@ def _rg_matches(cmd, cwd):
 
 # Files that hold tests, by their path in the project, and files that a tool wrote or that come from elsewhere.
 TEST_PATH = re.compile(
-    r"(^|/)(tests?|__tests__|spec|specs|test[A-Z]\w*|\w+Test)/"
+    r"(^|/)(tests?|__tests__|spec|specs|androidTest|testFixtures|testDebug|testRelease)/"
     r"|(^|/)test_[^/]*\.py$|_test\.(py|go)$|(Test|Tests|Spec|IT)\.(kt|kts|java|scala|swift|cs)$"
     r"|\.(test|spec)\.[cm]?[jt]sx?$"
 )
+# Source sets of tests by their folder: src/androidTest/, src/commonTest/, src/testFixtures/. For the order of results
+# alone: a folder of the product's own code can be called so too, and tools that look for its callers must not stop there.
+TEST_SET_PATH = re.compile(r"(^|/)src/(test[A-Z]\w*|\w+Test)/")
 MADE_PATH = re.compile(
     r"(^|/)(node_modules|vendor|third_party|generated|dist|build|target)/|\.min\.(js|css)$|\.(lock|lockb|map|snap|svg)$"
     r"|\.pb\.go$|_pb2(_grpc)?\.pyi?$|\.g\.dart$|(^|/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|go\.sum)$"
@@ -1558,15 +1562,21 @@ RANKED = "source code first"
 def _rank(path, base, word=None):
     """How soon the results in the file [path], under the folder [base], are shown where a reply has no room for all: a
     file named after the [word] that is searched for, then source code, then tests, then other files (documents, data),
-    then what a tool wrote or what comes from elsewhere."""
+    then what a tool wrote or what comes from elsewhere, whatever its name."""
     inside = path[len(base) :] if path.startswith(base) else path
-    if word is not None and word in os.path.basename(inside).lower():
-        return -1
     if MADE_PATH.search(inside):
         return 3
+    if word is not None and word in os.path.basename(inside).lower():
+        return -1
     if os.path.splitext(inside)[1].lower() not in SOURCE_EXTENSIONS:
         return 2
-    return 1 if TEST_PATH.search(inside) else 0
+    return 1 if TEST_PATH.search(inside) or TEST_SET_PATH.search(inside) else 0
+
+
+def _row_size(row, above):
+    """The characters a reply takes for [row] of a file, below its rows [above] (see _row_lines)."""
+    gap = len("  --\n") if above and row[1] > above[-1][1] + 1 else 0
+    return gap + len(f"  {row[1]}: \n") + min(len(row[2]), SEARCH_WIDTH)
 
 
 class _FirstRows:
@@ -1585,7 +1595,7 @@ class _FirstRows:
         self.files = {}  # path -> [the rows of its first match, with the context before it, of its second, ...]
         self.order = []  # (rank, path) of these files, sorted
         self.share = None  # matches shown of each file; None while all are
-        self.sizes = []  # for each place in a file, [how many of the files have a match there, their characters]
+        self.sizes = []  # for each place in a file, {path: the characters of its match there}
         self.held = [0, 0]  # the matches and the characters of them all
         self.last = None  # the (rank, path) after which no file is shown, once a reply is full
 
@@ -1611,39 +1621,43 @@ class _FirstRows:
         groups += [rows[start:end] for start, end in zip([0, *starts[1:]], [*starts[1:], len(rows)])]
         self.files[path] = groups if self.share is None else groups[: self.share]
         bisect.insort(self.order, (self.rank(path), path))
+        above = []
         for place, group in enumerate(self.files[path]):
             if place == len(self.sizes):
-                self.sizes.append([0, 0])
-            self._hold(place, group, 1)
+                self.sizes.append({})
+            size = 0 if place else max(len(path) - len(self.base), 1)  # its name stands above its lines
+            for row in group:
+                size += _row_size(row, above)
+                above = [row]
+            self.sizes[place][path] = size
+            self.held = [self.held[0] + 1, self.held[1] + size]
         self._fit()
-
-    def _hold(self, place, group, sign):
-        size = sum(len(row[2]) for row in group)
-        for total, change in ((self.sizes[place], (1, size)), (self.held, (1, size))):
-            total[0] += sign * change[0]
-            total[1] += sign * change[1]
 
     def _drop(self, path):
         groups = self.files.pop(path)
         self.order.remove((self.rank(path), path))
-        for place, group in enumerate(groups):
-            self._hold(place, group, -1)
+        self.held = [self.held[0] - len(groups), self.held[1] - self._size(path, groups)]
+        for place in range(len(groups)):
+            del self.sizes[place][path]
         return groups
+
+    def _size(self, path, groups):
+        """The characters of the [groups] kept of the file [path]."""
+        return sum(self.sizes[place][path] for place in range(len(groups)))
 
     def _fit(self):
         """Lets go of what a reply has no room for: each file's last matches, then whole files."""
         while not self.wanted(*self.held) and len(self.sizes) > FILE_SHARE:
-            count, size = self.sizes.pop()
-            self.held = [self.held[0] - count, self.held[1] - size]
+            sizes = self.sizes.pop()
+            self.held = [self.held[0] - len(sizes), self.held[1] - sum(sizes.values())]
             self.share = len(self.sizes)
-            for groups in self.files.values():
-                del groups[self.share :]
+            for path in sizes:
+                del self.files[path][self.share :]
         while self.files and not self.wanted(*self.held):
             self.share = self.share or FILE_SHARE
             self.last = self.order[-1]
             groups = self.files[self.last[1]]
-            fewer = [len(groups), sum(len(row[2]) for group in groups for row in group)]
-            if self.wanted(self.held[0] - fewer[0], self.held[1] - fewer[1]):
+            if self.wanted(self.held[0] - len(groups), self.held[1] - self._size(self.last[1], groups)):
                 break  # the part of it that fits is shown
             self._drop(self.last[1])
 
@@ -1692,8 +1706,8 @@ def _rg_first(cmd, cwd, kept):
             if row is not None:
                 matches += not row[3]
                 if room:
+                    size += _row_size(row, rows)
                     rows.append(row)
-                    size += len(row[2])
                     room = room if kept.wanted(matches, size) and matches <= room else 0
     kept.add(path, matches, rows)
     return kept
@@ -2520,21 +2534,30 @@ def _keep(rows, kept):
     return kept
 
 
+def _up_to(rows, count, context):
+    """The first of a file's [rows]: up to its match number [count], with the up to [context] lines right after it."""
+    end = [index for index, row in enumerate(rows) if not row[3]][count - 1] + 1
+    after = 0
+    # A match of several lines gives the number of its first; the line after its last is the first row of context then.
+    while after < context and end < len(rows) and rows[end][3] and (not after or rows[end][1] == rows[end - 1][1] + 1):
+        after, end = after + 1, end + 1
+    return rows[:end]
+
+
 def _row_lines(found, show, max_results, context):
     """(the lines of a reply with the rows that [found], a _FirstRows, has kept, how many matches they hold), up to
     [max_results] of them: each file's name, given by [show], above its lines, with how many matches it has where they
     are not all here, and a mark where lines between two of them are left out. [context] is the search's."""
     out, shown = [], 0
     for path, rows in found.shown():
-        matches = [row for row in rows if not row[3]][: max_results - shown]
-        if not matches:
+        count = min(sum(not row[3] for row in rows), max_results - shown)
+        if not count:
             break
-        shown += len(matches)
-        out.append(show(path) + (f" ({found.counts[path]} matches)" if len(matches) < found.counts[path] else ""))
+        shown += count
+        cut = count < found.counts[path]
+        out.append(show(path) + (f" ({found.counts[path]} matches)" if cut else ""))
         last = None
-        for _, number, text, is_context in rows:
-            if number > matches[-1][1] + (context if is_context else 0):
-                break
+        for _, number, text, is_context in _up_to(rows, count, context) if cut else rows:
             if last is not None and number > last + 1:
                 out.append("  --")
             out.append(f"  {number}{'-' if is_context else ':'} {_shorten(text, SEARCH_WIDTH)}")
@@ -2553,8 +2576,16 @@ def tool_search(args):
         raise ToolError("output must be content, files or count")
     max_results = _int(args, "max_results", 100, high=10000)
     max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=200, high=200000)
+    limits = []  # for each time a row was left out, whether max_chars alone was the reason
+
+    def fits(matches, size):
+        if matches <= max_results and size <= max_chars:
+            return True
+        limits.append(matches <= max_results)
+        return False
+
     if mode == "content":
-        found, note = _search(root, args, context, lambda matches, size: matches <= max_results and size <= max_chars)
+        found, note = _search(root, args, context, fits)
     else:
         found, note = _search(root, args, 0, lambda _matches, _size: False)
     counts = found.counts
@@ -2571,7 +2602,8 @@ def tool_search(args):
         head += f", first {max_results} listed, {RANKED}" if len(counts) > max_results else ""
         return _clip("\n".join([head] + listed + tail), max_chars)
     lines, shown = _row_lines(found, show, max_results, context)
-    return _under(found.head(shown), found.head, lines + tail, max_chars, _is_result_line)
+    cut = shown < sum(counts.values()) and limits[-1:] == [True]
+    return _under(found.head(shown), found.head, lines + tail, max_chars, _is_result_line, cut)
 
 
 def _parse_age(value):
@@ -3669,9 +3701,13 @@ def tool_structural_search(args):
     del out_lines[max_results:]
     how = found.how()
     max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=1000, high=200000)
+
+    def heading(shown):
+        return head + (f", first {shown} shown{how}" if shown < total else "")
+
     return _under(
-        head + (f", first {max_results} shown{how}" if total > max_results else ""),
-        lambda shown: head + (f", first {shown} shown{how}" if shown < total else ""),
+        heading(len(out_lines)),
+        heading,
         out_lines,
         max_chars,
         lambda line: True,
@@ -4376,8 +4412,6 @@ def _load_profile_tools():
     it is there: a repository's commands, layout and saved notes kept between chats, plus an on-disk
     cache in front of symbols_for. Loaded here, at the end, so main() serves them too.
     """
-    import importlib.util
-
     module_path = Path(__file__).with_name("andcode-files-profile.py")
     if not module_path.is_file():
         return None
