@@ -1,8 +1,8 @@
 name: Syntax tree packages
 
 # The Python packages the files server reads source code with: tree-sitter and its grammars, built
-# from their sdists for the four Linux guests AndCode sets up (Alpine and Debian, arm64 and x86_64),
-# one archive per guest, attached to a pre-release that the tag names. The app pins the release and
+# from their published sources for the four Linux guests AndCode sets up (Alpine and Debian, arm64 and
+# x86_64), one archive per guest, attached to a pre-release that the tag names. The app pins the release and
 # each archive's digest (GuestSearchTools.kt), so a release is never rebuilt under the same name: a
 # new build is a new tag. An archive and the marker in it carry the tag's vN, not the versions, which
 # are ten by now; the marker's text lists them.
@@ -24,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "The release to attach the archives to, e.g. file-tools-deps-v1; made when missing"
+        description: "The release to attach the archives to, e.g. file-tools-deps-v2; made when missing"
         required: true
       replace:
         description: "Replace archives that are already there. Only for a release no app pins yet."
@@ -112,7 +112,7 @@ jobs:
       - name: Read a line with every grammar in each CPython's image
         run: |
           for image in ${{ matrix.images }}; do
-            docker run --rm --network none -v "$PWD:/work:ro" -w /work "python:$image" sh scripts/build_syntax_trees.sh check
+            docker run --rm --network none -e GRAMMARS -v "$PWD:/work:ro" -w /work "python:$image" sh scripts/build_syntax_trees.sh check
           done
 
       - name: Pack the archive
@@ -121,8 +121,7 @@ jobs:
         run: |
           set -euo pipefail
           # Only a release of these packages: an app release's tag must never be given them.
-          printf '%s\n' "$TAG" | grep -q '^file-tools-deps-v[0-9]\+$' \
-            || { echo "not a release of the syntax tree packages: $TAG" >&2; exit 1; }
+          [[ "$TAG" =~ ^file-tools-deps-v[0-9]+$ ]] || { echo "not a release of the syntax tree packages: $TAG" >&2; exit 1; }
           # root inside the images owns what it built; the runner copies what it can read and adds the marker.
           bundle=syntax-trees/bundle
           count=$(ls -d "$bundle"/cp*/ | wc -l)
@@ -168,12 +167,11 @@ jobs:
         run: |
           set -euo pipefail
           # Only a release of these packages: an app release's tag must never be given them.
-          printf '%s\n' "$TAG" | grep -q '^file-tools-deps-v[0-9]\+$' \
-            || { echo "not a release of the syntax tree packages: $TAG" >&2; exit 1; }
+          [[ "$TAG" =~ ^file-tools-deps-v[0-9]+$ ]] || { echo "not a release of the syntax tree packages: $TAG" >&2; exit 1; }
           cd archives
           cat ./*.sha256 > SHA256SUMS
           {
-            echo "The Python packages the files server reads source code with, built from their sdists by this repository's CI"
+            echo "The Python packages the files server reads source code with, built from their published sources (PyPI and crates.io) by this repository's CI"
             echo "for the four Linux guests AndCode sets up. Not a release of the app."
             echo
             echo "- tree-sitter $TREE_SITTER (the binding, for CPython 3.11 to 3.15) and the grammars $(printf '%s' "$GRAMMARS" | sed 's/ [0-9a-f]\{64\} .*//' | paste -sd, - | sed 's/,/, /g'), all MIT; each archive carries their licences."

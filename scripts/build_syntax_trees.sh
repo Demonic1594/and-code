@@ -11,10 +11,10 @@
 # $GRAMMARS has a line for each: the name after tree-sitter-, the version, the SHA-256 of its sdist on
 # PyPI, its crate's name on crates.io and that crate's SHA-256.
 #
-# Each is built from its sdist on PyPI, fetched from PyPI's own record of the release and checked
-# against a digest before anything of it runs, with a setuptools checked the same way. (pip's own
-# download would first prepare the sdist's metadata, running its build file with whatever setuptools
-# it picked.)
+# Each is built from its sdist on PyPI, a grammar with its C from the crate of the same release. Both are
+# fetched from the registry's own record of the release and checked against a digest before anything of
+# them runs, with a setuptools checked the same way. (pip's own download would first prepare the sdist's
+# metadata, running its build file with whatever setuptools it picked.)
 # The tree-sitter binding is C only. The Alpine images carry no compiler, so one is added there; the
 # Debian ones do. The images' Pythons are built with their debug information switched on, which each
 # binding then inherits: it is stripped again, and is most of what an archive would otherwise hold.
@@ -83,7 +83,7 @@ build() {
             [ ! -d "$SCRATCH/build/$2/$part" ] || cp -R "$SCRATCH/build/$2/$part" "$SCRATCH/build/$1/"
         done
     fi
-    pip wheel --quiet --no-deps --no-build-isolation --wheel-dir "$SCRATCH/wheels" "$SCRATCH/build/$1"
+    pip wheel --quiet --no-deps --no-build-isolation --wheel-dir "$SCRATCH/wheels" "$SCRATCH/build/$1" </dev/null
 }
 
 # $1 a wheel, $2 where it goes: unpacked, and what it holds of debug information stripped.
@@ -118,7 +118,8 @@ grammars)
     ;;
 check)
     # A grammar the binding does not take, or one built for a later Python, shows here and not on a phone.
-    python -I - "$SCRATCH/bundle" <<'PY'
+    # The names come from $GRAMMARS, so one that is missing from the bundle fails as well.
+    python -I - "$SCRATCH/bundle" $(printf '%s\n' "$GRAMMARS" | sed '/^[[:space:]]*$/d; s/ .*//') <<'PY'
 import importlib
 import pathlib
 import sys
@@ -127,13 +128,15 @@ bundle = pathlib.Path(sys.argv[1])
 sys.path[:0] = [str(bundle / f"cp{sys.version_info[0]}{sys.version_info[1]}"), str(bundle)]
 import tree_sitter  # noqa: E402
 
-found = sorted(path.parent.name for path in bundle.glob("tree_sitter_*/_binding.abi3.so"))
-if not found:
-    sys.exit("no grammar was built")
-for name in found:
+if not sys.argv[2:]:
+    sys.exit("no grammar is named")
+for name in [f"tree_sitter_{each.replace('-', '_')}" for each in sys.argv[2:]]:
     module = importlib.import_module(name)
     # TypeScript's package holds two languages, and names them.
-    for language in [each for each in dir(module) if each == "language" or each.startswith("language_")]:
+    languages = [each for each in dir(module) if each == "language" or each.startswith("language_")]
+    if not languages:
+        sys.exit(f"{name} names no language")
+    for language in languages:
         parser = tree_sitter.Parser(tree_sitter.Language(getattr(module, language)()))
         if parser.parse(b"x\n").root_node.end_byte == 0:
             sys.exit(f"{name}.{language} reads nothing")
