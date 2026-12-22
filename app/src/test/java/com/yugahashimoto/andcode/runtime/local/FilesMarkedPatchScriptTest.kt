@@ -168,6 +168,34 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `the line after @@ is looked for in the file as it was before the patch`() {
+        val body = listOf("        self.lock()", "        self.draw()", "        self.log()", "        self.unlock()")
+        val old = (listOf("class A:", RENDER) + body + listOf("", "class B:", RENDER) + body)
+        write(BIG, *old.toTypedArray())
+
+        // The first hunk changes the very line that git writes after the second one's @@.
+        val reply =
+            apply(
+                "--- a/big.py\n+++ b/big.py\n@@\n class A:\n-    def render(self):\n+    def render(self, x):\n         self.lock()\n" +
+                    "@@ def render(self):\n         self.draw()\n-        self.log()\n+        self.log(x)\n         self.unlock()\n",
+            )
+
+        val wanted = old.toMutableList().also { it[1] = "    def render(self, x):" }.also { it[4] = "        self.log(x)" }
+        assertEquals(reply, wanted.joinToString("\n", postfix = "\n"), read(BIG))
+    }
+
+    @Test
+    fun `a hunk goes after the one before it also where only this one names their function`() {
+        for (first in listOf("@@", "@@ -3 +3 @@ def big():", "@@ step one")) {
+            write(BIG, "def big():", "    log()", "    one()", "    log()", "    two()")
+
+            val reply = apply("--- a/big.py\n+++ b/big.py\n$first\n-    one()\n+    ONE()\n$BIG_HEAD\n-    log()\n+    LOG()\n")
+
+            assertEquals("$first: $reply", "def big():\n    log()\n    ONE()\n    LOG()\n    two()\n", read(BIG))
+        }
+    }
+
+    @Test
     fun `added lines alone go below what a git diff names no more than before`() {
         writeApp()
 
@@ -239,11 +267,11 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
     private val app =
         listOf(
             "class Page:",
-            "    def render(self):",
+            RENDER,
             "        pass",
             "",
             "class Report:",
-            "    def render(self):",
+            RENDER,
             "        pass",
             "",
             "def main():",
@@ -264,6 +292,7 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
 }
 
 private const val APP = "app.py"
+private const val RENDER = "    def render(self):"
 private const val UPDATE = "*** Update File: app.py"
 private const val ERROR = "ERROR "
 private const val GREETING = "-    print('hi')"

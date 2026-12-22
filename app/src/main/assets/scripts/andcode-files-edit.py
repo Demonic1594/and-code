@@ -1318,6 +1318,17 @@ class _Placed:
             moved += given - taken
         return start - moved
 
+    def now(self, index):
+        """Where the line at [index] of the file as it was is now; for one a hunk took out, what stands in its place."""
+        moved = 0
+        for at, taken, given in sorted(self.edits):
+            if index < at:
+                break
+            if index < at + taken:
+                return at + moved + min(index - at, max(given - 1, 0))
+            moved += given - taken
+        return index + moved
+
     def _put_in(self, start):
         """Whether the line that is now at [start] is one that a hunk put in."""
         moved = 0
@@ -1435,35 +1446,41 @@ def _bare_places(lines, number, hunk, placed, below, named):
     return places, how, where, "its lines are not at the end of the file" if hunk.get("ends") else amiss
 
 
-def _start_below(lines, hunk, before):
+def _start_below(old, hunk, placed, before):
     """
     ((the index of the line that the ``@@`` of [hunk] names, the one from which its text is looked for), the anchor no line
-    holds or None); both where the hunk [before] it ended when none is named. [before] is (the first line that hunk names or
-    changes, where it ended). A git diff names the function a hunk is in, which may be the one the hunk before it is in:
-    the text is after that hunk then. In the other format it is the next such line, where there is one.
+    holds or None); both where the hunk [before] it ended when none is named. The line is looked for in the [old] file: an
+    earlier hunk may have changed it since. [before] is (the first line of the old file that hunk names or changes, where
+    it ended, whether it names one). A git diff names the function a hunk is in, which may be the one the hunk before it
+    is in: the text is after that hunk then. In the other format it is the next such line, where there is one.
     """
-    since, ended = before
+    since, ended, sure = before
     if not hunk["anchors"]:
         return (ended, ended), None
-    at = since
-    for first in (ended, since) if hunk.get("marked") else (since,):
-        at, missing = _below_anchors(lines, hunk["anchors"], first)
+    # The hunk before that names no line may be in the same function, which starts above it.
+    at, starts = since, [since if sure else 0]
+    if hunk.get("marked"):
+        starts.insert(0, placed.was(ended))
+    for first in starts:
+        at, missing = _below_anchors(old, hunk["anchors"], first)
         if missing is not None:
             return (ended, ended), missing
         if at >= first:
             break
     hunk["named"] = at
-    return (at, max(at, ended) if at >= since else at), None
+    there = placed.now(at)
+    # Hunks come in the order of the file. Only a line above the one the hunk before it names says that these do not.
+    return (there, there if sure and at < since else max(there, ended)), None
 
 
-def _place_bare(change, lines, number, hunk, placed, before):
+def _place_bare(change, lines, old, number, hunk, placed, before):
     """
     (the line index where hunk [number] of [change]'s file goes, how it matched) for a hunk with no line numbers: the
     first place of its text below the line its ``@@`` names, else after the hunk [before] it (see _start_below), else the
     nearest before that. One that ends the file goes there. A note of the call says which place was taken and how many
     others hold the text.
     """
-    below, missing = _start_below(lines, hunk, before)
+    below, missing = _start_below(old, hunk, placed, before)
     if not hunk["before"]:
         return _place_added(change, lines, number, hunk, below[0], missing)
     places, how, where, amiss = _bare_places(lines, number, hunk, placed, below, bool(hunk["anchors"]) and missing is None)
@@ -1532,9 +1549,10 @@ def _apply_hunks(change, hunks):
     placed = _Placed()
     # How far from its line the last hunk with one was found: the lines the file gained or lost above it.
     drift = 0
-    # The first line that the last hunk placed names or changes, and where it ended: a hunk with no line numbers is looked
-    # for from there.
-    before = 0, 0
+    # What a hunk with no line numbers is looked for by: the file as it was, the first line there that the last hunk placed
+    # names or changes, where that hunk ended, and whether it names one.
+    old = list(lines)
+    before = 0, 0, False
     # Bare hunks can be placed out of order, so the last hunk by number need not be the one at the end.
     any_bare = any(hunk["line"] is None for hunk in hunks)
     for number, hunk in enumerate(hunks, start=1):
@@ -1543,7 +1561,7 @@ def _apply_hunks(change, hunks):
             hunk["line"] = 1
         bare = hunk["line"] is None
         if bare:
-            start, how = _place_bare(change, lines, number, hunk, placed, before)
+            start, how = _place_bare(change, lines, old, number, hunk, placed, before)
             hunk["line"] = placed.was(start) + 1
         else:
             hint = placed.hint(hunk)
@@ -1615,7 +1633,8 @@ def _apply_hunks(change, hunks):
             entry[2] = body + cr
         lines[start:at] = [entry[2] for entry in block]
         placed.add(hunk, runs)
-        before = min(start, hunk.get("named", start)), start + len(block)
+        since = placed.was(start)
+        before = min(since, hunk.get("named", since)), start + len(block), "named" in hunk
         if ends:
             if at == start and start and not final and block:
                 # Only new lines came after the file's last line: it is no longer last.
