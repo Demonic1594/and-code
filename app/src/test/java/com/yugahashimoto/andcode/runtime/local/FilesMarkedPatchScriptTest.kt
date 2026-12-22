@@ -1,0 +1,174 @@
+package com.yugahashimoto.andcode.runtime.local
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
+
+/**
+ * The patches `files_apply_patch` (`andcode-files-edit.py`) takes besides a plain unified diff, run under
+ * the host's python3: the `*** Begin Patch` format, whose hunks have no line numbers, and a git diff that
+ * changes a file's permissions alone.
+ */
+class FilesMarkedPatchScriptTest : FilesScriptProject() {
+    @Test
+    fun `files are added, changed, moved and deleted`() {
+        writeApp()
+        write("old.txt", "a", "b")
+
+        val reply =
+            marked(
+                "*** Add File: sub/hello.txt",
+                "+Hello",
+                "+",
+                "+bye",
+                UPDATE,
+                "*** Move to: main.py",
+                "@@ def main():",
+                GREETING,
+                "+    print('hello')",
+                "*** Delete File: old.txt",
+            )
+
+        assertFalse(reply, reply.startsWith(ERROR))
+        assertEquals("Hello\n\nbye\n", read("sub/hello.txt"))
+        assertEquals(appWith(9, "    print('hello')"), read("main.py"))
+        assertFalse(File(project, APP).exists())
+        assertFalse(File(project, "old.txt").exists())
+    }
+
+    @Test
+    fun `the text after @@ says which of several places is meant`() {
+        writeApp()
+
+        val reply = marked(UPDATE, "@@ class Report", "@@     def render(self):", PASS, "+        return 1", "")
+
+        assertTrue(reply, reply.contains("which its @@ names; its text is also at 1 other place(s); check the diff"))
+        assertEquals(appWith(6, "        return 1"), read(APP))
+    }
+
+    @Test
+    fun `a text after @@ that no line starts with is refused where the lines repeat, and only there`() {
+        writeApp()
+
+        val twice = marked(UPDATE, "@@ def nosuch", PASS, "+        return 1")
+        val untouched = read(APP)
+        val once = marked(UPDATE, "@@ def nosuch", GREETING, "+    go()")
+
+        assertTrue(twice, twice.startsWith(ERROR))
+        assertTrue(
+            twice,
+            twice.contains("no line of the file starts with its @@ text 'def nosuch', and its lines are at 2 places (lines 3, 7)"),
+        )
+        assertEquals(appWith(9, app.last()), untouched)
+        assertFalse(once, once.startsWith(ERROR))
+        assertEquals(appWith(9, "    go()"), read(APP))
+    }
+
+    @Test
+    fun `lines are added below what @@ names, or at the end of the file`() {
+        writeApp()
+
+        marked(UPDATE, "@@ class Report:", "+    x = 1", "@@", "+main()", "*** End of File")
+
+        assertEquals(appWith(4, "class Report:\n    x = 1") + "main()\n", read(APP))
+    }
+
+    @Test
+    fun `End of File takes the last of the places that hold the text`() {
+        write("same.txt", "x", "x", "x")
+
+        marked("*** Update File: same.txt", "@@", "-x", "+y", "*** End of File")
+
+        assertEquals("x\nx\ny\n", read("same.txt"))
+    }
+
+    @Test
+    fun `a here-document around the patch and a first hunk without @@ are taken`() {
+        writeApp()
+        val hunk = "$UPDATE\n class Page:\n     def render(self):\n-        pass\n+        return 2"
+
+        val reply = apply("apply_patch <<'EOF'\n*** Begin Patch\n$hunk\n*** End Patch\nEOF\n")
+
+        assertFalse(reply, reply.startsWith(ERROR))
+        assertEquals(appWith(2, "        return 2"), read(APP))
+    }
+
+    @Test
+    fun `what the format has no place for is refused, and no file is overwritten`() {
+        writeApp()
+        write(KEPT, "kept")
+
+        val refused =
+            mapOf(
+                marked("*** Add File: $APP", "+x") to APP,
+                marked(UPDATE, "*** Move to: kept.txt", "@@", GREETING, "+    go()") to KEPT,
+                marked(UPDATE, "@@", "foo") to "is no line of a hunk",
+                marked(UPDATE) to "has no changes under it",
+                marked() to "the patch names no file",
+            )
+
+        for ((reply, why) in refused) {
+            assertTrue(reply, reply.startsWith(ERROR))
+            assertTrue(reply, reply.contains(why))
+        }
+        assertEquals(appWith(9, app.last()), read(APP))
+        assertEquals("kept\n", read(KEPT))
+    }
+
+    @Test
+    fun `a patch that changes permissions alone makes a file executable for whoever may read it`() {
+        write(SCRIPT, "echo")
+        val file = File(project, SCRIPT).toPath()
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"))
+        val executable = "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n"
+
+        val reply = apply(executable)
+        val again = apply(executable)
+
+        // Git's 100755 opens a file to everyone; this one was its owner's alone and stays so.
+        val permissions = Files.getPosixFilePermissions(file)
+        assertEquals("rwx------", PosixFilePermissions.toString(permissions))
+        assertTrue(reply, reply.contains("old mode 100600\nnew mode 100700"))
+        assertFalse(again, again.contains("new mode"))
+        assertEquals("echo\n", read(SCRIPT))
+    }
+
+    private val app =
+        listOf(
+            "class Page:",
+            "    def render(self):",
+            "        pass",
+            "",
+            "class Report:",
+            "    def render(self):",
+            "        pass",
+            "",
+            "def main():",
+            "    print('hi')",
+        )
+
+    private fun writeApp() = File(project, APP).writeText(app.joinToString("\n", postfix = "\n"))
+
+    /** What app.py holds once its line at [index] is [new]. */
+    private fun appWith(
+        index: Int,
+        new: String,
+    ) = app.withIndex().joinToString("\n", postfix = "\n") { (at, line) -> if (at == index) new else line }
+
+    private fun marked(vararg lines: String) = apply((listOf("*** Begin Patch") + lines + "*** End Patch").joinToString("\n"))
+
+    private fun apply(patch: String) = callTool("files_apply_patch", JSONObject().put("patch", patch).toString())
+}
+
+private const val APP = "app.py"
+private const val UPDATE = "*** Update File: app.py"
+private const val ERROR = "ERROR "
+private const val GREETING = "-    print('hi')"
+private const val PASS = "-        pass"
+private const val KEPT = "kept.txt"
+private const val SCRIPT = "run.sh"

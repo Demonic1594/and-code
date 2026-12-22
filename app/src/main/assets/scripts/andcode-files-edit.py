@@ -10,7 +10,8 @@ only tools of the server that write files:
   all together or not at all.
 - ``files_apply_patch``: a unified diff (as git diff or diff -u write it), placed by its text
   rather than its line numbers, so a hunk whose numbers or counts are off still applies where its
-  text is in one place only. New and deleted files included; all or nothing.
+  text is in one place only; or a patch in the ``*** Begin Patch`` format OpenAI's models write, which
+  has no line numbers. New and deleted files included; all or nothing.
 - ``files_structural_replace``: an ast-grep pattern and rewrite, applied here from ast-grep's
   JSON so the change can be previewed as a diff first.
 - ``files_rename_symbol``: a class, function or method renamed at its definition and at the uses
@@ -104,6 +105,17 @@ class Change:
         # The permissions the patch names for a file it creates ("new file mode 100755"); None leaves
         # an existing file's own mode in place and lets a new one be private.
         self.mode = None
+
+
+def _differs(change):
+    """Whether [change] leaves its file other than it was: its content, whether it exists, or its permissions."""
+    return change.after != change.before or None not in (change.mode, change.had) and change.mode != change.had
+
+
+def _executable(had, mode):
+    """[had], a file's permissions, made executable or not as [mode] is, for whoever may read it. That is all git records
+    of them: its 100644 for a file only its owner can read must not open it to everyone."""
+    return had | (had & 0o444) >> 2 if mode & 0o111 else had & ~0o111
 
 
 def _stamp(path):
@@ -331,7 +343,7 @@ def _commit(changes):
     """Writes every change, or none: a file changed since it was read stops it, and a failed write rolls back."""
     # A file whose content is the same is still written when it is created, deleted or given a mode:
     # a rename that changed no line is only that.
-    changes = [c for c in changes if c.after != c.before or c.mode is not None]
+    changes = [c for c in changes if _differs(c)]
     if not changes:
         return
     rules = _write_rules()
@@ -365,6 +377,9 @@ def _diff(change):
     before = [] if change.before is None else change.before.splitlines(keepends=True)
     after = [] if change.after is None else change.after.splitlines(keepends=True)
     name = _label(change.path)
+    modes = ""
+    if change.before is not None and change.after is not None and change.mode not in (None, change.had):
+        modes = f"diff --git a/{name} b/{name}\nold mode 100{change.had:o}\nnew mode 100{change.mode:o}\n"
     lines = list(
         difflib.unified_diff(
             before,
@@ -374,12 +389,12 @@ def _diff(change):
             n=2,
         )
     )
-    return "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n" for line in lines)
+    return modes + "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n" for line in lines)
 
 
 # A call's reply: the notes, the refusals, the summary and the diff; the complexity predates the write rules being read once. skipcq: PY-R1000
 def _report(header, changes, dry_run, args, extra=()):
-    changed = [c for c in changes if c.after != c.before]
+    changed = [c for c in changes if _differs(c)]
     max_chars = S._int(args, "max_chars", DEFAULT_DIFF_CHARS, low=500, high=200000)
     lines = [header]
     lines += [line for line in extra if line]
@@ -917,8 +932,146 @@ def _ends_hunk(lines, i):
     return bool(header or file or line[:1] not in (" ", "-", "+"))
 
 
+_BEGIN_PATCH = "*** Begin Patch"
+_FILE_MARK = re.compile(r"^\*\*\* (Add|Delete|Update) File: (.+)$")
+_MOVE_MARK = "*** Move to: "
+_EOF_MARK = "*** End of File"
+
+
+def _hunk(line=None, after_line=False, header=""):
+    """A hunk with no lines yet; see parse_patch. [header] is what a header without line numbers has after its ``@@``."""
+    anchor = re.sub(r"\s*@@$", "", header.strip())
+    return {
+        "line": line,
+        "after_line": after_line,
+        # The texts of lines above the hunk; one with no word in it ("...") names no line.
+        "anchors": [anchor] if re.search(r"\w", anchor) else [],
+        "at_end": False,
+        "before": [],
+        "after": [],
+        "lines": [],
+        "eof_after": False,
+    }
+
+
+def _add_line(hunk, tag, text, carried):
+    """One line of a hunk: (" ", "-" or "+", text, and whether the patch line ended with a carriage return)."""
+    if tag != "+":
+        hunk["before"].append(text)
+    if tag != "-":
+        hunk["after"].append(text)
+    hunk["lines"].append((tag, text, carried))
+
+
+def _marked_file(match):
+    """The entry of a "*** Add File: path" line and the like."""
+    kind, name = match.group(1), match.group(2).strip()
+    entry = {"old": name, "new": name, "hunks": [], "mode": None, "marked": True}
+    if kind == "Add":
+        entry["old"] = "/dev/null"
+        entry["hunks"].append(_hunk(line=1))
+    elif kind == "Delete":
+        entry["new"] = "/dev/null"
+        entry["whole"] = True
+    return entry
+
+
+def _parse_marked(text):
+    """
+    What parse_patch gives, from the patch format of OpenAI's models: ``*** Begin Patch``, then ``*** Add File: path``
+    with "+" lines, ``*** Delete File: path``, or ``*** Update File: path`` (and ``*** Move to: path``) with hunks that
+    have no line numbers. ``@@ text`` names a line above the hunk, ``*** End of File`` says it ends the file, and the
+    first hunk may leave its ``@@`` out. Lines before the first marker (a shell's here-document) are no part of it.
+    """
+    lines = [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+    start = next((i for i, line in enumerate(lines) if line.strip() == _BEGIN_PATCH), 0)
+    files = []
+    for number, line in enumerate(lines[start + 1 :], start=start + 2):
+        if line.strip() == "*** End Patch":
+            break
+        if not _read_marked(files, line):
+            why = "is no line of a hunk (' ', '-' or '+' first), no '@@' and no '***' marker" if files else (
+                "comes before any '*** Add/Update/Delete File:' line"
+            )
+            raise S.ToolError(f"line {number} of the patch {why}: {line}")
+    if not files:
+        raise S.ToolError("the patch names no file: write '*** Update File: path' (or Add, Delete) after '*** Begin Patch'")
+    for entry in files:
+        _end_marked(entry)
+    return files
+
+
+def _end_marked(entry):
+    """Every line under the file [entry] has been read: hunks that hold none are left out."""
+    entry["hunks"] = [hunk for hunk in entry["hunks"] if _closed(hunk) or entry["old"] == "/dev/null"]
+    if entry["old"] == entry["new"] and not entry["hunks"]:
+        raise S.ToolError(f"*** Update File: {entry['old']} has no changes under it")
+
+
+def _read_marked(files, line):
+    """Read one [line] of the ``*** Begin Patch`` format after the [files] read so far; whether it can stand there."""
+    mark = _FILE_MARK.match(line)
+    if mark:
+        files.append(_marked_file(mark))
+        return True
+    if not files:
+        return not line.strip()
+    entry = files[-1]
+    if line.startswith(_MOVE_MARK) and not entry["hunks"] and entry["old"] == entry["new"]:
+        entry["new"] = line[len(_MOVE_MARK) :].strip()
+        return True
+    return _marked_line(entry, line)
+
+
+def _closed(hunk):
+    """Whether the [hunk] of a ``*** Update File:`` holds a line, once the blank lines that only part it from what comes
+    next are dropped. One that only adds lines and names no line above them adds them at the end of the file."""
+    for _ in range(hunk.pop("blank", 0)):
+        for part in ("before", "after", "lines"):
+            hunk[part].pop()
+    if not hunk["before"] and not hunk["anchors"]:
+        hunk["at_end"] = True
+    return bool(hunk["lines"])
+
+
+def _marked_line(entry, line):
+    """Read one [line] under the file [entry] of _parse_marked; whether it is one that can stand there."""
+    adds = entry["old"] == "/dev/null"
+    if entry.get("whole"):
+        return not line.strip()
+    if line.strip() == _EOF_MARK:
+        if entry["hunks"]:
+            entry["hunks"][-1]["at_end"] = True
+        return bool(entry["hunks"])
+    if not adds and _BARE_HUNK.match(line):
+        opened = _hunk(header=line[2:])
+        if entry["hunks"] and not entry["hunks"][-1]["lines"]:
+            # "@@ class Page", then "@@ def render": the second is looked for below the first.
+            opened["anchors"] = entry["hunks"].pop()["anchors"] + opened["anchors"]
+        entry["hunks"].append(opened)
+        return True
+    if adds and not line.startswith("+"):
+        return not line.strip()
+    if line[:1] not in ("", " ", "-", "+"):
+        return False
+    if not entry["hunks"]:
+        entry["hunks"].append(_hunk())
+    hunk = entry["hunks"][-1]
+    hunk["blank"] = 0 if line else hunk.get("blank", 0) + 1
+    _add_line(hunk, line[:1] or " ", line[1:], False)
+    return True
+
+
+# A unified diff line by line, with what tools and models leave out of one; the complexity predates the other format.
+# skipcq: PY-R1000
 def parse_patch(text):
-    """[{old, new, hunks: [{line, before: [...], after: [...]}]}] from a unified diff."""
+    """
+    [{old, new, hunks: [{line, before: [...], after: [...]}]}] from a unified diff, or from the ``*** Begin Patch``
+    format (see _parse_marked). A hunk with no line numbers has a line of None, and the text its header carries among
+    its anchors.
+    """
+    if re.search(rf"(?m)^{re.escape(_BEGIN_PATCH)}\s*$", text):
+        return _parse_marked(text)
     text = re.sub(r"^```[\w-]*\r?\n|\r?\n```\s*$", "", text.strip("\n")) + "\n"
     files = []
     # The last `diff --git a/x b/y` line and the metadata lines that followed it.
@@ -943,7 +1096,7 @@ def parse_patch(text):
         line = lines[i]
         if line.startswith("diff "):
             # "diff --git a/<old> b/<new>": what follows can be only a rename, with no hunks at all.
-            _add_pure_rename(files, header, meta, current)
+            _add_bare_header(files, header, meta, current)
             header = _diff_header(line)
             meta = {}
             current = None
@@ -957,8 +1110,9 @@ def parse_patch(text):
             meta["rename_to"] = line[len("rename to ") :].strip()
             i += 1
             continue
-        if line.startswith("new file mode "):
-            meta["mode"] = int(line[len("new file mode ") :].strip(), 8) & 0o777
+        if line.startswith(("new file mode ", "new mode ")):
+            meta["mode"] = int(line.split()[-1], 8) & 0o777
+            meta["new_mode"] = line.startswith("new mode ")
             i += 1
             continue
         if line.startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ "):
@@ -967,7 +1121,7 @@ def parse_patch(text):
                 # that rename: a patch put together by hand may leave the next file's `diff` line out.
                 old_name, new_name = _patch_path(line[4:]), _patch_path(lines[i + 1][4:])
                 if not (old_name.endswith(meta["rename_from"]) and new_name.endswith(meta.get("rename_to", ""))):
-                    _add_pure_rename(files, header, meta, current)
+                    _add_bare_header(files, header, meta, current)
                     header, meta = None, {}
             current = {"old": _patch_path(line[4:]), "new": _patch_path(lines[i + 1][4:]), "hunks": [], "mode": meta.get("mode")}
             files.append(current)
@@ -982,18 +1136,11 @@ def parse_patch(text):
                 if bare and not files:
                     raise S.ToolError(
                         "no file headers found; the patch needs '--- a/path' and '+++ b/path' lines before its hunks"
-                        " (the '*** Update File:' patch format is not read here)"
+                        " (or '*** Begin Patch' and '*** Update File: path')"
                     )
                 raise S.ToolError(f"hunk before any ---/+++ file header: {line}")
             # "-l,0": the hunk removes nothing and comes after old line l.
-            hunk = {
-                "line": int(match.group(1)) if match else None,
-                "after_line": bool(match) and match.group(2) == "0",
-                "before": [],
-                "after": [],
-                "lines": [],
-                "eof_after": False,
-            }
+            hunk = _hunk(int(match.group(1)), match.group(2) == "0") if match else _hunk(header=line[2:])
             current["hunks"].append(hunk)
             i += 1
             last = None
@@ -1025,25 +1172,15 @@ def parse_patch(text):
                     break
                 else:
                     tag, rest = body[:1], body[1:]
-                if tag == " ":
-                    hunk["before"].append(rest)
-                    hunk["after"].append(rest)
-                elif tag == "-":
-                    hunk["before"].append(rest)
-                elif tag == "+":
-                    hunk["after"].append(rest)
-                else:
-                    break
-                # The hunk in the order the patch gives it: (" ", "-" or "+", text, and whether the
-                # patch line ended with "\r"). A context line stands for a line of the file, which
-                # keeps its own line ending, so the file's lines can't be rebuilt from the two lists.
-                hunk["lines"].append((tag, rest, carried[i]))
+                # In the order the patch gives them: a context line stands for a line of the file, which keeps its
+                # own line ending, so the file's lines can't be rebuilt from the two lists.
+                _add_line(hunk, tag, rest, carried[i])
                 content.add(i)
                 last = tag
                 i += 1
             continue
         i += 1
-    _add_pure_rename(files, header, meta, current)
+    _add_bare_header(files, header, meta, current)
     if any(cr for index, cr in enumerate(carried) if index not in content):
         # The patch's own lines end with "\r\n": something it went through writes CRLF. A "\r" on a
         # content line is then that, and not the ending of a line in the file.
@@ -1068,20 +1205,23 @@ def _diff_header(line):
     return match.group("old"), match.group("new")
 
 
-def _add_pure_rename(files,
+def _add_bare_header(files,
                     header,
                     meta,
                     current):
-    """A rename that changed no line has no hunks, so no ---/+++ lines either: git writes only its
-    header and `rename from` / `rename to`. Without an entry it was dropped without a word. A rename
-    that did change lines has a ---/+++ block, which is its entry: [current] is then that entry."""
-    if current is not None or "rename_from" not in meta or "rename_to" not in meta:
+    """A rename or a change of permissions that changed no line has no hunks, so no ---/+++ lines either: git writes
+    only its header and `rename from` / `rename to`, or `old mode` / `new mode`. Without an entry it was dropped without
+    a word. One that did change lines has a ---/+++ block, which is its entry: [current] is then that entry."""
+    if current is not None:
         return
-    old, new = meta["rename_from"], meta["rename_to"]
-    if header and header[1].endswith(new) and header[0].endswith(old):
-        # Keep the a/ and b/ prefixes the other entries carry, so all are stripped alike.
-        old, new = header
-    files.append({"old": old, "new": new, "hunks": [], "mode": meta.get("mode"), "rename": True})
+    if "rename_from" in meta and "rename_to" in meta:
+        old, new = meta["rename_from"], meta["rename_to"]
+        if header and header[1].endswith(new) and header[0].endswith(old):
+            # Keep the a/ and b/ prefixes the other entries carry, so all are stripped alike.
+            old, new = header
+        files.append({"old": old, "new": new, "hunks": [], "mode": meta.get("mode"), "rename": True})
+    elif header and meta.get("new_mode"):
+        files.append({"old": header[0], "new": header[1], "hunks": [], "mode": meta["mode"]})
 
 
 def _strip_prefix(name, strip):
@@ -1140,30 +1280,79 @@ def _place_by_number(where, lines, number, hunk, hint, drift):
     return (places[0], how) if places else (None, None)
 
 
-def _place_bare(change, lines, number, hunk, after_last):
-    """
-    (the line index where hunk [number] of [change]'s file goes, how it matched) for a hunk with no line numbers: the
-    first place of its text after [after_last], where the hunk before it ended, else the nearest before that. A note
-    of the call says which place was taken and how many others hold the text.
-    """
-    if not hunk["before"]:
-        raise S.ToolError(
-            f"{_label(change.path)}: hunk {number} has a bare @@ and no context or removed lines, so there is "
-            "nothing to place it by; write its header as @@ -a,b +c,d @@ or add a context line"
-        )
-    places, how = _loose_places(lines, hunk["before"], after_last)
-    where = "after the hunk before it" if number > 1 else "from the top of the file"
+def _below_anchors(lines, anchors, first):
+    """(the index of the line the last of [anchors] names, each looked for from the one before it and the first from
+    [first] on, else from the top; the anchor no line holds, or None). A line is named by all of its text or by how it
+    starts: git cuts a long header, and a model leaves the ``{`` or ``:`` off."""
+    texts = [_collapse(line) for line in lines]
+    at = first
+    for anchor in anchors:
+        want = _collapse(anchor)
+        tests = (lambda text, want=want: text == want), (lambda text, want=want: text.startswith(want))
+        spans = [range(at, len(texts))] + ([range(at)] if at == first else [])
+        found = next((i for span in spans for test in tests for i in span if test(texts[i])), None)
+        if found is None:
+            return first, anchor
+        at = found
+    return at, None
+
+
+def _place_added(change, lines, number, hunk, start, missing):
+    """Where a hunk of added lines alone goes, by its ``@@`` text or at the end of the file; see _place_bare."""
+    if hunk["at_end"]:
+        change.notes.append(f"hunk {number} only adds lines; added at the end of the file")
+        return len(lines) - (1 if lines[-1] == "" else 0), "exact"
+    if hunk["anchors"] and missing is None:
+        change.notes.append(f"hunk {number} only adds lines; added after line {start + 1}, which its @@ names; check the diff")
+        return start + 1, "exact"
+    raise S.ToolError(
+        f"{_label(change.path)}: hunk {number} has a bare @@ and no context or removed lines, so there is "
+        "nothing to place it by; write its header as @@ -a,b +c,d @@ or add a context line"
+    )
+
+
+def _bare_places(lines, number, hunk, below, named):
+    """(the places of a hunk with no line numbers, the one to take first; how its text matched; which that one is): the
+    places from line index [below] on, which is the line its ``@@`` names where it is [named]."""
+    last = len(lines) - len(hunk["before"]) - (1 if lines[-1] == "" else 0)
+    places, how = _loose_places(lines, hunk["before"], below)
     if not places:
         places, how = _loose_places(lines, hunk["before"])
         places.reverse()  # the nearest before it
-        where = "before the hunk before it, since its text is not after it"
+        where = f"the first match before {'the line its @@ names' if named else 'the hunk before it'}, since its text is not after it"
+    elif named:
+        where = f"the first match from line {below + 1} on, which its @@ names"
+    else:
+        where = "the first match " + ("after the hunk before it" if number > 1 else "from the top of the file")
+    if hunk["at_end"] and last in places:
+        return [last], how, "the end of the file"
+    return places, how, where
+
+
+def _place_bare(change, lines, number, hunk, after_last):
+    """
+    (the line index where hunk [number] of [change]'s file goes, how it matched) for a hunk with no line numbers: the
+    first place of its text below the line its ``@@`` names, else after [after_last], where the hunk before it ended,
+    else the nearest before that. One that ends the file goes there. A note of the call says which place was taken and
+    how many others hold the text.
+    """
+    below, missing = _below_anchors(lines, hunk["anchors"], after_last)
+    if not hunk["before"]:
+        return _place_added(change, lines, number, hunk, below, missing)
+    places, how, where = _bare_places(lines, number, hunk, below, bool(hunk["anchors"]) and missing is None)
+    if missing is not None and len(places) > 1:
+        shown = ", ".join(str(start + 1) for start in sorted(places)[:8])
+        raise S.ToolError(
+            f"{_label(change.path)}: hunk {number}: no line of the file starts with its @@ text '{missing}', and its lines are at "
+            f"{len(places)} places (lines {shown}). Correct the @@ text, or add context lines that only the right place has."
+        )
     if not places:
         first = next((b for b in hunk["before"] if b.strip()), "")
         raise S.ToolError(f"{_label(change.path)}: hunk {number} (a bare @@) does not match the file.{_closest(change.after or '', first)}")
     many = len(_places(lines, hunk["before"]))
     others = f"; its text is also at {many - 1} other place(s)" if many > 1 else ""
     change.notes.append(
-        f"hunk {number} has no line numbers; placed by its text at line {places[0] + 1}, the first match {where}"
+        f"hunk {number} has no line numbers; placed by its text at line {places[0] + 1}, {where}"
         f"{others}; check the diff"
     )
     return places[0], how
@@ -1300,6 +1489,8 @@ def _apply_hunks(change, hunks):
     change.after = "\n".join(lines)
 
 
+# Each entry of a patch: a file added, deleted, renamed or changed; the complexity predates changes of permissions alone.
+# skipcq: PY-R1000
 def tool_apply_patch(args):
     patch = args.get("patch")
     if not patch or not str(patch).strip():
@@ -1309,7 +1500,8 @@ def tool_apply_patch(args):
     dry_run = _bool(args, "dry_run", False)
     files = parse_patch(str(patch))
     names = [n for f in files for n in (f["old"], f["new"]) if n != "/dev/null"]
-    strip = 1 if names and all(re.match(r"^[ab]/", n) for n in names) else 0
+    marked = any(f.get("marked") for f in files)  # its paths are written as they are
+    strip = 1 if names and not marked and all(re.match(r"^[ab]/", n) for n in names) else 0
     root, note = _patch_root(files, strip, base)
     changes = {}
     order = []
@@ -1345,7 +1537,12 @@ def tool_apply_patch(args):
         if change.after is None:
             where = "" if root != base or base == Path.cwd() else f" (nor in the current folder {Path.cwd()})"
             raise S.ToolError(f"{_label(source)} does not exist{where}")
+        if entry.get("whole"):
+            change.after = None
+            continue
         _apply_hunks(change, entry["hunks"])
+        if entry.get("mode") is not None and change.had is not None:
+            change.mode = _executable(change.had, entry["mode"])
         if new is None:
             if change.after.strip():
                 raise S.ToolError(f"{_label(source)}: the patch deletes it but lines would be left")
@@ -1359,7 +1556,7 @@ def tool_apply_patch(args):
             moved = Change(dest, None, None)
             moved.after = change.after
             # The file keeps the permissions it had: a script stays runnable, a private key stays private.
-            moved.mode = change.mode if change.before is None else stat.S_IMODE(os.stat(change.path).st_mode)
+            moved.mode = change.had if change.mode is None else change.mode
             moved.notes.append(f"renamed from {_label(source)}")
             change.after = None
             changes[str(dest)] = moved
@@ -1750,14 +1947,14 @@ def _tools():
         {
             "name": "files_apply_patch",
             "description": (
-                "Use instead of many edits for a large change: applies a unified diff (git diff format) under path, all files or none. "
+                "Use instead of many edits for a large change: applies a unified diff (git diff format) or a *** Begin Patch one under path, all files or none. "
                 "Hunks are placed by their text, so whitespace differences and wrong line numbers or counts don't matter, unless "
                 "the text is in several places. Creates, deletes and renames files. Returns the diff as applied."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "patch": {"type": "string", "description": "A unified diff in git format (--- a/path, +++ b/path, @@ hunks). Hunks are placed by their text; line numbers need to be right only where that text repeats."},
+                    "patch": {"type": "string", "description": "A unified diff in git format (--- a/path, +++ b/path, @@ hunks), or *** Begin Patch with *** Update File: path (Add, Delete, Move to) and @@ hunks. Hunks are placed by their text; line numbers need to be right only where that text repeats."},
                     "path": {"type": "string", "description": "Folder the patch's paths are relative to, and the files it may change. Default '.'. Paths as files_edit and replies write them (from the current folder) are taken too when the files are not under path."},
                     "dry_run": dry_run_off,
                     "max_chars": max_chars,
