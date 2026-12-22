@@ -3727,10 +3727,15 @@ def _worker_count():
         return DEFAULT_WORKERS
 
 
+# Not marked read-only, as it can stop a test run, but no other call reads what it changes: it is answered while
+# files_run_tests waits, so that the run can be asked about or stopped then.
+_SHARED_TOO = {"files_test_results"}
+
+
 def _shared_tools():
     """Tools marked read-only, which may run beside each other. Every other tool runs alone. A tool marked
     read-only must keep any module-level cache it changes safe for threads."""
-    shared = {tool["name"] for tool in TOOLS if (tool.get("annotations") or {}).get("readOnlyHint") is True}
+    shared = {tool["name"] for tool in TOOLS if (tool.get("annotations") or {}).get("readOnlyHint") is True} | _SHARED_TOO
     return shared | {alias for alias, listed in _ALIASES.items() if listed in shared}
 
 
@@ -3742,12 +3747,25 @@ def _id_key(mid):
         return repr(mid)
 
 
+class _Call:
+    """One tools/call request, queued or running."""
+
+    def __init__(self, msg, shared):
+        self.key = _id_key(msg.get("id"))
+        self.msg = msg
+        self.shared = shared
+        self.waiting = False
+        self.cancelled = None  # the reason the client gave when it cancelled the call, "" when it gave none
+
+
 class _Calls:
     """
     Runs tools/call requests on up to [workers] threads, in the order they arrived: a call to a shared
     (read-only) tool starts once no exclusive call is running; an exclusive call starts once nothing else
     is. A call never overtakes one sent before it, so a read sent after an edit sees the edit, and an
-    edit never starts while a read sent before it is still going.
+    edit never starts while a read sent before it is still going. An exclusive call that only waits for
+    something from some point on (files_run_tests, once its run has started) counts as a shared one from
+    there (see let_others_in), and takes no thread from the others.
 
     The pattern is a reader-writer gate in front of a small thread pool, as language servers like
     rust-analyzer run read requests on a pool and changes on their own; MCP's Python SDK starts a task
@@ -3756,89 +3774,129 @@ class _Calls:
     _die_with_parent), so a worker thread must never exit early.
     """
 
+    # The queue main() runs, which a tool asks about its own call; None where tools are called without it.
+    serving = None
+
     def __init__(self, workers, shared):
         self.workers = workers
         self.shared = shared
         self.cond = threading.Condition()
-        self.queue: collections.deque = collections.deque()  # (id key, message, is shared)
+        self.queue: collections.deque = collections.deque()  # _Call
         self.readers = 0
         self.writing = False
         self.threads = 0
         self.idle = 0
-        self.running: collections.Counter = collections.Counter()  # id key -> calls running with it
-        self.cancelled: set = set()
+        self.waiting = 0  # calls running that only wait
+        self.busy = 0  # the other ones running
+        self.running: dict = {}  # id key -> the calls running with it
+        self.this_thread = threading.local()
 
     def submit(self, msg):
-        """Queues a tools/call request, starting a thread when more calls wait than threads are idle."""
+        """Queues a tools/call request."""
         name = (msg.get("params") or {}).get("name")
         with self.cond:
-            self.queue.append((_id_key(msg.get("id")), msg, isinstance(name, str) and name in self.shared))
-            # Count calls, not threads: an idle thread may not have woken yet when more calls arrive.
-            if len(self.queue) > self.idle and self.threads < self.workers:
-                self.threads += 1
-                threading.Thread(target=self._work, name=f"files-call-{self.threads}", daemon=True).start()
+            self.queue.append(_Call(msg, isinstance(name, str) and name in self.shared))
+            self._staff()
             self.cond.notify_all()
 
-    def cancel(self, request_id):
-        """notifications/cancelled: a call still waiting is dropped; a running one finishes unanswered, as
-        MCP asks. Tools have no way to stop part way, and each keeps to its own time limit."""
+    def _staff(self):
+        """Starts a thread when more calls are queued than threads are idle. Called with the condition held."""
+        # Count calls, not threads: an idle thread may not have woken yet when more calls arrive.
+        if len(self.queue) > self.idle and self.threads < self.workers + self.waiting:
+            self.threads += 1
+            threading.Thread(target=self._work, name=f"files-call-{self.threads}", daemon=True).start()
+
+    def cancel(self, request_id, reason=""):
+        """notifications/cancelled: a call still waiting its turn is dropped; a running one finishes unanswered, as
+        MCP asks. A tool that waits for something looks at cancel_reason; the others keep to their own time limit."""
         key = _id_key(request_id)
         with self.cond:
-            for item in self.queue:
-                if item[0] == key:
-                    self.queue.remove(item)
+            for call in self.queue:
+                if call.key == key:
+                    self.queue.remove(call)
                     self.cond.notify_all()
                     return
-            if key in self.running:
-                self.cancelled.add(key)
+            for call in self.running.get(key, ()):
+                call.cancelled = reason
+
+    def cancel_reason(self):
+        """Why the client cancelled the call this thread runs ("" when it did not say); None while it wants the reply."""
+        call = getattr(self.this_thread, "call", None)
+        return None if call is None else call.cancelled
+
+    def let_others_in(self):
+        """Says that the call this thread runs has nothing left to do but wait: other calls may run beside it."""
+        call = getattr(self.this_thread, "call", None)
+        if call is None or call.waiting:
+            return
+        with self.cond:
+            call.waiting = True
+            self.busy -= 1
+            self.waiting += 1
+            if not call.shared:
+                call.shared = True
+                self.writing = False
+                self.readers += 1
+            self._staff()
+            self.cond.notify_all()
 
     def _startable(self):
         """Whether the call at the head of the queue may start now. Called with the condition held."""
-        if not self.queue or self.writing:
+        # There are more threads than workers only while calls wait, or after they did.
+        if not self.queue or self.writing or self.busy >= self.workers:
             return False
-        return self.queue[0][2] or self.readers == 0
+        return self.queue[0].shared or self.readers == 0
+
+    def _begin(self):
+        """Waits until the call at the head of the queue may start, and takes it."""
+        with self.cond:
+            self.idle += 1
+            while not self._startable():
+                self.cond.wait()
+            self.idle -= 1
+            call = self.queue.popleft()
+            self.busy += 1
+            if call.shared:
+                self.readers += 1
+            else:
+                self.writing = True
+            self.running.setdefault(call.key, []).append(call)
+            # Another shared call may be able to start beside this one.
+            self.cond.notify_all()
+        return call
+
+    def _end(self, call):
+        with self.cond:
+            if call.waiting:
+                self.waiting -= 1
+            else:
+                self.busy -= 1
+            if call.shared:
+                self.readers -= 1
+            else:
+                self.writing = False
+            same = self.running[call.key]
+            same.remove(call)
+            if not same:
+                del self.running[call.key]
+            self.cond.notify_all()
 
     def _work(self):
         """One worker thread: takes calls in order as the gate lets them start, runs and answers each."""
         while True:
-            with self.cond:
-                self.idle += 1
-                while not self._startable():
-                    self.cond.wait()
-                self.idle -= 1
-                key, msg, shared = self.queue.popleft()
-                if shared:
-                    self.readers += 1
-                else:
-                    self.writing = True
-                self.running[key] += 1
-                # Another shared call may be able to start beside this one.
-                self.cond.notify_all()
+            call = self.this_thread.call = self._begin()
             try:
                 # One call: the language servers it may start are counted from here (see begin_call).
                 if LSP is not None:
                     LSP.begin_call()
-                reply = handle(msg)
-                with self.cond:
-                    dropped = key in self.cancelled
-                if reply is not None and not dropped:
+                reply = handle(call.msg)
+                if reply is not None and call.cancelled is None:
                     respond(reply)
             except BaseException as exc:  # noqa: BLE001 - keeps the id answered and this thread alive (see above)
-                with self.cond:
-                    dropped = key in self.cancelled
-                if not dropped:
-                    respond(_tool_reply(msg.get("id"), f"{type(exc).__name__}: {exc}", True))
+                if call.cancelled is None:
+                    respond(_tool_reply(call.msg.get("id"), f"{type(exc).__name__}: {exc}", True))
             finally:
-                with self.cond:
-                    if shared:
-                        self.readers -= 1
-                    else:
-                        self.writing = False
-                    self.running[key] -= 1
-                    if not self.running[key]:
-                        del self.running[key]
-                        self.cancelled.discard(key)
-                    self.cond.notify_all()
+                self._end(call)
 
     def drain(self):
         """Waits until every call received has been answered (stdin closed: the replies still go out)."""
@@ -3847,35 +3905,56 @@ class _Calls:
                 self.cond.wait()
 
 
+def _only_waits():
+    """For a tool that has done its work and now waits for something that runs beside the server, like a test run: other
+    calls are answered meanwhile."""
+    if _Calls.serving is not None:
+        _Calls.serving.let_others_in()
+
+
+def _cancel_reason():
+    """Why the client cancelled the call being answered ("" when it did not say); None while it wants the reply."""
+    return None if _Calls.serving is None else _Calls.serving.cancel_reason()
+
+
+def _message(line):
+    """The JSON-RPC message on [line], its params an object; None for a line that holds none a tool could answer (said on
+    stderr, or to the client where it asked for a reply)."""
+    try:
+        msg = json.loads(line)
+    except json.JSONDecodeError:
+        print("and-code-files: skipped a line that is not JSON", file=sys.stderr, flush=True)
+        return None
+    if not isinstance(msg, dict):
+        # A batch or a bare value. MCP sends one object per line, and an answer to these has no id
+        # a client could match, so it is logged and the server keeps serving.
+        print("and-code-files: skipped a line that is not one JSON-RPC object", file=sys.stderr, flush=True)
+        return None
+    if msg.get("params") is None:
+        msg["params"] = {}
+    params = msg["params"]
+    if not isinstance(params, dict) or not isinstance(params.get("arguments") or {}, dict):
+        # Positional params, or arguments that are not an object: refused, not a crash that ends the server.
+        if msg.get("id") is not None:
+            respond({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32602, "message": "invalid params: params and arguments must be JSON objects"}})
+        return None
+    return msg
+
+
 def main():
     # Stop the index servers this process started when the agent stops it (atexit runs on SystemExit;
     # the worker threads are daemons, so they do not hold the exit up).
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    calls = _Calls(_worker_count(), _shared_tools())
+    calls = _Calls.serving = _Calls(_worker_count(), _shared_tools())
     for line in sys.stdin:
         line = line.strip()
         if not line:
             continue
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
-            print("and-code-files: skipped a line that is not JSON", file=sys.stderr, flush=True)
-            continue
-        if not isinstance(msg, dict):
-            # A batch or a bare value. MCP sends one object per line, and an answer to these has no id
-            # a client could match, so it is logged and the server keeps serving.
-            print("and-code-files: skipped a line that is not one JSON-RPC object", file=sys.stderr, flush=True)
-            continue
-        if msg.get("params") is None:
-            msg["params"] = {}
-        params = msg["params"]
-        if not isinstance(params, dict) or not isinstance(params.get("arguments") or {}, dict):
-            # Positional params, or arguments that are not an object: refused, not a crash that ends the server.
-            if msg.get("id") is not None:
-                respond({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32602, "message": "invalid params: params and arguments must be JSON objects"}})
+        msg = _message(line)
+        if msg is None:
             continue
         if msg.get("method") == "notifications/cancelled" and msg.get("id") is None:
-            calls.cancel(params.get("requestId"))
+            calls.cancel(msg["params"].get("requestId"), str(msg["params"].get("reason") or ""))
             continue
         if msg.get("method") == "tools/call" and msg.get("id") is not None:
             calls.submit(msg)
