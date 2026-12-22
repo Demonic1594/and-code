@@ -59,7 +59,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 7
+MODEL_VERSION = 8
 VALUE_KINDS = {"property", "variable"}  # definitions that are no node of a call graph: nothing calls them
 TREE_BUDGET_S = 2.0  # what one tool call spends on files not yet read by tree before the rest answer by line pattern
 # What one tool call besides spends on reading the files that define the names it resolves (andcode-files-syntax.py,
@@ -583,6 +583,7 @@ def _extra_methods(masked, lang, syms, lines, pairs):
 
 
 _CLASS_HEAD = re.compile(r"\b(?:class|interface|object|struct|trait|enum\s+class|enum(?!\s+class\b)|record)\s+([A-Za-z_$][\w$]*)")
+MAX_HEADER = 12_000  # characters of a class's header read: a constructor with many parameters is thousands long
 _SUPER_NAME = re.compile(r"(?:[\w$]+\.)*([A-Z][\w$]*)")
 
 
@@ -594,7 +595,7 @@ def _supers(masked, lang):
     found = {}
     for match in _CLASS_HEAD.finditer(masked):
         i = j = match.end()
-        stop, depth = min(len(masked), i + 600), 0
+        stop, depth = min(len(masked), i + MAX_HEADER), 0
         # Read up to the body; generic parameters and a Kotlin primary constructor can span lines.
         while j < stop:
             ch = masked[j]
@@ -1091,7 +1092,7 @@ def _test_uses_start(path, name, homes, root):
 
 
 def _is_test(path, root):
-    return bool(TEST_PATH.search(S._rel(path, root).replace(os.sep, "/")))
+    return bool(TEST_PATH.search(S._rel(path, root).replace(os.sep, "/")))  # skipcq: PYL-W0212
 
 
 # The test files the runner picks one by one (Gradle, pytest), so its limit on files counts only these;
@@ -1162,9 +1163,9 @@ def _jvm_visibility(model, package, top_name):
 
 def _is_subtype(name, cls, model, target):
     """Whether class [name] extends or implements [cls], directly or through other known classes."""
-    tables = [model.get("sup", {}), _TARGET_MODELS.get(target.path, {}).get("sup", {})]
+    tables = [model.get("sup", {}), _target_models().get(target.path, {}).get("sup", {})]
     # list(): one step, so another worker thread adding a model cannot change the dict mid-loop.
-    tables += [m.get("sup", {}) for m in list(_TARGET_MODELS.values())]
+    tables += [m.get("sup", {}) for m in list(_target_models().values())]
     seen, todo = set(), [name]
     while todo:
         current = todo.pop()
@@ -1190,7 +1191,7 @@ def _declared_level(declared, cls, model, target, unique):
     go by, a single definition of the name makes it likely and several leave it possible."""
     if declared == cls:
         return 3
-    if declared and declared in _TARGET_MODELS.get(target.path, {}).get("sup", {}).get(cls, ()):
+    if declared and declared in _target_models().get(target.path, {}).get("sup", {}).get(cls, ()):
         # Called through an interface or base class the target's class implements.
         return 2
     if declared and _is_subtype(declared, cls, model, target):
@@ -1250,7 +1251,7 @@ def _field_level(model, receiver, caller, site, target, root, unique):
     kinds = _field_types(model, receiver, caller)
     if not kinds:
         return 0
-    target_model = _TARGET_MODELS.get(target.path) or models_for([target.path]).get(target.path, {})
+    target_model = _target_models().get(target.path) or models_for([target.path]).get(target.path, {})
     declaring = next((s for s in target_model.get("syms", ()) if s["k"] in CLASS_KINDS and _label(s) == target.scope), None)
     # How surely the caller's file means the target's class by that name, taken as certain when the model
     # does not list the class.
@@ -1307,7 +1308,7 @@ def assess(site, target, model, caller, root, unique):
     if receiver and receiver.startswith("<new>:"):
         return None
     if family == "jvm":
-        package = _TARGET_MODELS.get(target.path, {}).get("pkg", "")
+        package = _target_models().get(target.path, {}).get("pkg", "")
         top = target.scope.split(".")[0] if target.scope else target.name
         if qualified and package and qualified.rstrip(".") in (package, f"{package}.{top}"):
             return 3
@@ -1316,7 +1317,7 @@ def assess(site, target, model, caller, root, unique):
             return 3
         if receiver and receiver[:1].islower() and receiver not in model["vars"]:
             # `other.greetAll()` names another package's function, not this one.
-            packages = {m.get("pkg", "").split(".")[0] for m in list(_TARGET_MODELS.values())}
+            packages = {m.get("pkg", "").split(".")[0] for m in list(_target_models().values())}
             packages.update(fq.split(".")[0] for fq, _, _ in model.get("imp", []))
             if receiver in packages - {""}:
                 return None
@@ -1378,7 +1379,10 @@ def assess(site, target, model, caller, root, unique):
     return 2 if unique else 1
 
 
-_TARGET_MODELS = {}
+def _target_models():
+    """{path: model} of the files that this tool call has read so far for the definitions it asks about. No longer than
+    that: a file that is changed between two calls would be answered from what it said before."""
+    return _kept("targets")
 
 
 def classify(model, path, number, text, name, column):
@@ -1506,7 +1510,7 @@ class Walk:
             self.level[node.key] = 3
             model = models_for([node.path]).get(node.path)
             if model:
-                _TARGET_MODELS[node.path] = model
+                _target_models()[node.path] = model
 
     # Each hit of the names, placed by the tree where there is one and by the patterns elsewhere, each target weighed both ways; the complexity predates the syntax trees. skipcq: PY-R1000
     def callers(self, frontier, depth, hits=None):
@@ -1516,7 +1520,7 @@ class Walk:
             node = self.nodes[key]
             names.setdefault(node.search_name, []).append(node)
         for path, model in models_for(sorted({n.path for nodes in names.values() for n in nodes})).items():
-            _TARGET_MODELS.setdefault(path, model)
+            _target_models().setdefault(path, model)
         if hits is None or set(hits_names(hits)) - set(names):
             hits = grep_names(self.root, names)
         defs = definitions_in(hits, list(names))
@@ -1914,7 +1918,7 @@ def _importers(text, simple, targets, asked):
     for node in targets:
         if node.key not in asked:
             continue
-        package = _TARGET_MODELS.get(node.path, {}).get("pkg", "").split(".")
+        package = _target_models().get(node.path, {}).get("pkg", "").split(".")
         chains = [[part for part in package + scope + [node.name] if part] for scope in S.scope_variants(node.scope, node.companion)]
         if any(parts[at: at + len(chain)] == chain for chain in chains for at in range(len(parts) - len(chain) + 1)):
             found.append(node)
@@ -2029,7 +2033,7 @@ def reference_labels(simple, qualifier, base, matches, wanted=(), on_line=None):
     if not targets:
         return {}, False, set(), 0
     for node in targets:
-        _TARGET_MODELS[node.path] = models[node.path]
+        _target_models()[node.path] = models[node.path]
     word = re.compile(r"(?<![\w$])" + re.escape(simple) + r"(?![\w$])")
     labels, lines_of, reads, others, read = {}, {}, {}, set(), 0
     for path, number, text, _ in matches:
@@ -2040,7 +2044,7 @@ def reference_labels(simple, qualifier, base, matches, wanted=(), on_line=None):
         if key not in lines_of:
             source = S._read_text(key)  # skipcq: PYL-W0212 - the server's reader, as models_for reads files by it
             lines_of[key] = source.splitlines() if source is not None else []
-            _TARGET_MODELS.setdefault(key, model)
+            _target_models().setdefault(key, model)
             reads[key] = _reading(key, model, _tree_until())
             read += reads[key][0] is not None
         raw = lines_of[key]
@@ -2636,7 +2640,7 @@ def _class_paths(candidate):
     in a companion object under the object's name with nothing to tell it was one, so for a candidate whose file was
     so read in this call the path without the object's is taken as well; one read by tree tells, and needs it not.
     """
-    package = _TARGET_MODELS.get(candidate.path, {}).get("pkg", "").split(".")
+    package = _target_models().get(candidate.path, {}).get("pkg", "").split(".")
     scopes = S.scope_variants(candidate.scope, candidate.companion)
     paths = [[part for part in package + list(scope) + [candidate.name] if part] for scope in scopes]
     short = [scope for scope in scopes if scope and not candidate.companion] if _answered_by_pattern(candidate.path) else []
@@ -2715,14 +2719,14 @@ def _read_of(candidate):
     (the reading of the file [candidate] is defined in, [(first byte, what it says of it), ...] of its definitions
     there); (None, []) where the language has no tree or the call's budget for such files (CANDIDATE_BUDGET_S) is spent.
     """
-    model = _TARGET_MODELS.get(candidate.path) or models_for([candidate.path]).get(candidate.path)
+    model = _target_models().get(candidate.path) or models_for([candidate.path]).get(candidate.path)
     reading = _reading(candidate.path, model, _candidates_until())[0] if model is not None else None
     return reading, _defined(reading, candidate.name, candidate.line) if reading is not None else []
 
 
 def _project_type(name):
     """Whether a class called [name] is declared in one of the files this call holds a model of."""
-    return any(symbol["n"] == name and symbol["k"] in CLASS_KINDS for model in list(_TARGET_MODELS.values()) for symbol in model.get("syms", []))
+    return any(symbol["n"] == name and symbol["k"] in CLASS_KINDS for model in list(_target_models().values()) for symbol in model.get("syms", []))
 
 
 def _extension_reaches(site, candidate):
@@ -2737,7 +2741,7 @@ def _extension_reaches(site, candidate):
         return False
     if candidate.scope:
         return _imports_member(site["model"], candidate)
-    package = _TARGET_MODELS.get(candidate.path, {}).get("pkg", "")
+    package = _target_models().get(candidate.path, {}).get("pkg", "")
     return _jvm_visibility(site["model"], package, candidate.name) in ("explicit", "package", "wildcard")
 
 
@@ -2770,7 +2774,7 @@ def _typed_level(declared, candidate, unique, site):
         return _extension_level(declared, site, candidate, mine)
     owners = _owners(candidate)
     if owners:
-        return max(_declared_level(declared, owner, _TARGET_MODELS.get(candidate.path, {}), candidate, unique) for owner in owners)
+        return max(_declared_level(declared, owner, _target_models().get(candidate.path, {}), candidate, unique) for owner in owners)
     return 0 if mine else None
 
 
@@ -3881,7 +3885,7 @@ def _package_of(path):
     """The package of the file [path], kept for the tool call: a use is weighed against every definition of its name."""
     known = _kept("packages")
     if path not in known:
-        known[path] = (_TARGET_MODELS.get(path) or models_for([path]).get(path, {})).get("pkg", "")
+        known[path] = (_target_models().get(path) or models_for([path]).get(path, {})).get("pkg", "")
     return known[path]
 
 
@@ -3941,7 +3945,7 @@ def tool_callees(args):
             text = S._read_text(node.path)
             if model is None or text is None:
                 continue
-            _TARGET_MODELS[node.path] = model
+            _target_models()[node.path] = model
             # The definition asked about is read by tree whatever the call has spent on finding it: on a cold cache,
             # finding its name among many files spends the tree budget before this point.
             reading, source = _reading(node.path, model, None)
@@ -3981,7 +3985,7 @@ def tool_callees(args):
                 if lang:
                     candidates.append(Node(path, symbol, lang))
             for candidate in candidates:
-                _TARGET_MODELS.setdefault(candidate.path, models_for([candidate.path]).get(candidate.path, {}))
+                _target_models().setdefault(candidate.path, models_for([candidate.path]).get(candidate.path, {}))
             unique = len([c for c in candidates if _family(c.lang) == _family(model["lang"])]) <= 1
             evidence = _receiver_evidence(site, candidates) if "use" in site else None
             matched = False
@@ -4263,7 +4267,7 @@ def _changed_definitions(root, base):
                     removed_nodes.append(node)
                     removed.append(node.label)
             if entry["new"] is None or not new_model:
-                _TARGET_MODELS[entry["old"]] = old_model
+                _target_models()[entry["old"]] = old_model
         if names or new_names or removed or quiet_names:
             bits = []
             if names:

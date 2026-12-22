@@ -39,12 +39,13 @@ the test runner and the editing tools: the first two run project code, the editi
   changed files (or all of them) with the project's own runner, from
   andcode-files-tests.py beside this script, and get back a short list of
   failures. Unlike every tool above, these run project code.
-- ``files_edit``, ``files_apply_patch``, ``files_structural_replace`` and
-  ``files_rename_symbol``: several edits at once (matched loosely when the
-  text is off by whitespace or indentation), a unified diff placed by its
-  text, an ast-grep rewrite and a rename across files, from
-  andcode-files-edit.py beside this script. Each writes all of its files or
-  none and returns the diff; the rewrite and the rename preview by default.
+- ``files_edit``, ``files_apply_patch`` and ``files_structural_replace``:
+  several edits at once (matched loosely when the text is off by whitespace
+  or indentation), a unified diff placed by its text and an ast-grep rewrite,
+  from andcode-files-edit.py beside this script; ``files_rename_symbol``, a
+  rename across files that writes nothing while a use is not settled, from
+  andcode-files-rename.py. Each writes all of its files or none and returns
+  the diff; the rewrite and the rename preview by default.
 
 When the user turns on language servers in AndCode's settings, references,
 go-to-definition (files_find_symbol with ``at``) and the call graph ask a
@@ -3714,13 +3715,14 @@ if "kotlin" in TREE_LANGUAGES:
 # Tool modules beside this script, each loaded when it is there: the call graph, then targeted
 # reading, which takes each definition's extent from the call graph's per-file models, then compact
 # git inspection, then the test runner, which asks the call graph for the tests that reach changed
-# code, then the editing tools, whose rename uses the call graph too.
+# code, then the editing tools, then the rename, which uses the call graph and writes as the editing tools do.
 TOOL_MODULES = (
     ("andcode-files-graph.py", "andcode_files_graph"),
     ("andcode-files-read.py", "andcode_files_read"),
     ("andcode-files-git.py", "andcode_files_git"),
     ("andcode-files-tests.py", "andcode_files_tests"),
     ("andcode-files-edit.py", "andcode_files_edit"),
+    ("andcode-files-rename.py", "andcode_files_rename"),
 )
 MODULES = {}
 

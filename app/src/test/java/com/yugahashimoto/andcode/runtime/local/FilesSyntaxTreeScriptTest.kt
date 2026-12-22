@@ -215,7 +215,7 @@ class FilesSyntaxTreeScriptTest : FilesScriptProject() {
         assertTrue(
             rename.toString(),
             rename.contains(
-                "Rename method Holder.Factory.make (src/demo/Holder.kt:5) to create: 3 occurrence(s) in 2 file(s) (2 exact, 1 likely).",
+                "Rename method Holder.Factory.make (src/demo/Holder.kt:5) to create: 3 occurrence(s) in 2 file(s) (3 exact, 0 likely).",
             ),
         )
         assertTrue(rename.toString(), rename.contains("+import demo.Holder.create"))

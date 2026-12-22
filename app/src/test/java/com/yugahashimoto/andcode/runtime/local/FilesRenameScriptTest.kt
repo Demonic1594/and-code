@@ -1,0 +1,347 @@
+package com.yugahashimoto.andcode.runtime.local
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * What `files_rename_symbol` (`andcode-files-rename.py`) takes as a use of the renamed name, what it leaves, and
+ * what it asks about before anything is written. Every case holds with and without tree-sitter on the host.
+ */
+class FilesRenameScriptTest : FilesScriptProject() {
+    private fun rename(
+        symbol: String,
+        to: String,
+        vararg more: Pair<String, Any>,
+    ): String {
+        val arguments = JSONObject().put(SYMBOL, symbol).put(NEW_NAME, to)
+        more.forEach { (key, value) -> arguments.put(key, value) }
+        return callTool("files_rename_symbol", arguments.toString())
+    }
+
+    /** The lines of the reply that name a place still to be decided. */
+    private fun open(reply: String) = reply.lines().filter { it.startsWith("  ") && "  — " in it }.map { it.trim().substringBefore(": ") }
+
+    private fun shapes() =
+        write(
+            SHAPES,
+            DEMO,
+            "",
+            "abstract class Shape {",
+            "    abstract fun area(): Double",
+            "}",
+            "",
+            "class Circle(val r: Double) : Shape() {",
+            "    override fun area(): Double = 3.14 * r * r",
+            "    fun twice() = area() * 2",
+            "}",
+            "",
+            "class Page {",
+            "    fun area() = 1",
+            "}",
+            "",
+            "fun total(shape: Shape, page: Page) = shape.area() + page.area()",
+        )
+
+    @Test
+    fun `a rename of an override takes the method above, the others below and the calls on each`() {
+        shapes()
+
+        val reply = rename(CIRCLE_AREA, SURFACE, WRITE)
+
+        assertTrue(reply, reply.contains("4 occurrence(s) in 1 file(s) (4 exact, 0 likely)"))
+        val text = read(SHAPES)
+        assertTrue(text, text.contains("abstract fun surface(): Double") && text.contains("override fun surface(): Double"))
+        assertTrue(text, text.contains("fun twice() = surface() * 2"))
+        assertTrue("the method of a class of another line stays: $text", text.contains("    fun area() = 1"))
+        assertTrue(text, text.contains("= shape.surface() + page.area()"))
+    }
+
+    @Test
+    fun `an override of a method from outside the project is refused`() {
+        write("src/demo/Job.kt", DEMO, "", "class Job : Runnable {", "    override fun run() {}", "}")
+
+        val reply = rename("Job.run", "go", WRITE)
+
+        assertTrue(
+            reply,
+            reply.startsWith(ERROR) && reply.contains("overrides a method that no class of the project declares (Runnable)"),
+        )
+    }
+
+    @Test
+    fun `a class with a long constructor still says what it stands on`() {
+        val parameters = (1..60).map { "    private val dependency$it: () -> Unit = {}," }
+        val text =
+            listOf(DEMO, "", "interface Target {", "    fun connect()", "}", "", "class LocalTarget(") + parameters +
+                listOf(") : Target {", "    override fun connect() = Unit", "}")
+        File(project, LONG).writeText(text.joinToString("\n", postfix = "\n"))
+
+        val reply = rename("LocalTarget.connect", "open")
+
+        assertTrue(reply, reply.contains("2 occurrence(s) in 1 file(s) (2 exact, 0 likely)"))
+    }
+
+    @Test
+    fun `nothing is written while a use is not settled, until the caller decides on it`() {
+        shapes()
+        write(DRAW, DEMO, "", "fun draw(all: Drawings) {", "    all.first().area()", "    all.last().area()", "}")
+        val name = arrayOf(SHAPE_AREA, SURFACE)
+
+        val refused = rename(name[0], name[1], WRITE)
+        assertTrue(refused, refused.startsWith("ERROR Nothing was written."))
+        assertEquals(listOf(FIRST_USE, "$DRAW:5"), open(refused))
+        assertFalse(read(SHAPES).contains(SURFACE))
+
+        // One of the two is named: the other is still open.
+        val half = rename(name[0], name[1], WRITE, ALSO to JSONArray(listOf(FIRST_USE)))
+        assertTrue(half, half.startsWith("ERROR Nothing was written."))
+        assertEquals(listOf("$DRAW:5"), open(half))
+
+        val reply = rename(name[0], name[1], WRITE, ALSO to JSONArray(listOf(FIRST_USE)), "leave_unsure" to true)
+        assertFalse(reply, reply.startsWith(ERROR))
+        assertTrue(read(DRAW), read(DRAW).contains("all.first().surface()") && read(DRAW).contains("all.last().area()"))
+        assertFalse(read(SHAPES).contains("abstract fun area"))
+    }
+
+    @Test
+    fun `a place of also that is no use of the name is refused`() {
+        shapes()
+
+        val reply = rename(SHAPE_AREA, SURFACE, ALSO to JSONArray(listOf("$SHAPES:2")))
+
+        assertTrue(reply, reply.startsWith(ERROR) && reply.contains("$SHAPES:2"))
+    }
+
+    @Test
+    fun `a Python rename follows what a package passes on and leaves a parameter, a local and a keyword`() {
+        write("pkg/__init__.py", "from .util import build")
+        write(
+            UTIL_PY,
+            "def build(x):",
+            "    return build(x - 1) if x else 0",
+            "",
+            "def other(build):",
+            "    return build + 1",
+            "",
+            "__all__ = [\"build\"]",
+        )
+        write(
+            APP_PY,
+            "from pkg import build",
+            "import pkg",
+            "import pkg.util as u",
+            "",
+            "print(build(1), pkg.build(2), u.build(3), f\"{build(4)} build\")",
+            "",
+            "def local(q):",
+            "    build = 3",
+            "    return q(build=build)",
+        )
+        write("b.py", "from lib.other import build", "build(3)")
+
+        val reply = rename("build", "make", WRITE, FILE to UTIL_PY)
+
+        assertFalse(reply, reply.startsWith(ERROR))
+        assertEquals("from .util import make\n", read("pkg/__init__.py"))
+        assertEquals(
+            "def make(x):\n    return make(x - 1) if x else 0\n\ndef other(build):\n    return build + 1\n\n__all__ = [\"make\"]\n",
+            read(UTIL_PY),
+        )
+        val app = read(APP_PY)
+        assertTrue(app, app.startsWith("from pkg import make\n"))
+        assertTrue(app, app.contains("print(make(1), pkg.make(2), u.make(3), f\"{make(4)} build\")"))
+        assertTrue(app, app.contains("    build = 3\n    return q(build=build)"))
+        assertTrue("the name another library exports stays", read("b.py").contains("import build\nbuild(3)"))
+    }
+
+    @Test
+    fun `a Python method is renamed in its subclasses and asked about where the receiver is not known`() {
+        write(
+            APP_PY,
+            "class Surface:",
+            "    def render(self):",
+            "        return 1",
+            "",
+            "class Sub(Surface):",
+            "    def render(self):",
+            "        return super().render()",
+            "",
+            "class Page:",
+            "    def __init__(self, canvas):",
+            "        self.surface = Surface()",
+            "        self.canvas = canvas",
+            "    def go(self):",
+            "        self.surface.render()",
+            "        self.canvas.render()",
+        )
+
+        val reply = rename("Surface.render", "paint")
+
+        assertEquals(listOf("$APP_PY:15"), open(reply))
+        assertTrue(reply, reply.contains("4 occurrence(s) in 1 file(s) (4 exact, 0 likely)"))
+        assertTrue(reply, reply.contains("+        return super().paint()"))
+    }
+
+    @Test
+    fun `a JavaScript rename follows a file that exports it again and leaves a default import`() {
+        write("util.js", "export function build(x) {", "  return build(x - 1);", "}", "export default { build };")
+        write("index.js", "export { build } from './util';")
+        write(
+            "use.js",
+            "import { build } from './index';",
+            "import { build as b2 } from './util';",
+            "const p = { build: 1 };",
+            "build(3);",
+            "b2(1);",
+        )
+        write("d.js", "import build from './util';", "build(1);")
+        write("e.js", "const { build } = require('lib');", "build(2);")
+
+        val reply = rename("build", "make", WRITE, FILE to "util.js")
+
+        assertFalse(reply, reply.startsWith(ERROR))
+        assertEquals("export { make } from './util';\n", read("index.js"))
+        assertEquals(
+            "import { make } from './index';\nimport { make as b2 } from './util';\nconst p = { build: 1 };\nmake(3);\nb2(1);\n",
+            read("use.js"),
+        )
+        assertTrue(read("d.js").startsWith("import build from './util'") && read("e.js").endsWith("build(2);\n"))
+    }
+
+    @Test
+    fun `a class is renamed with its constructors, imports and labels, and not a class of another package`() {
+        write(
+            "d/Note.java",
+            "package d;",
+            "",
+            "public class Note {",
+            "    static class Inner {}",
+            "    public Note() {}",
+            "    static Note of() { return new Note(); }",
+            "}",
+        )
+        write(
+            "d/Use.kt",
+            "package e",
+            "",
+            "import d.Note",
+            "import d.Note.Inner",
+            "import d.Note as N",
+            "",
+            "fun make(n: Note): Any = Note::class",
+        )
+        write("d/Own.java", "package e;", "", "class Own { Note r; }", "class Note {}")
+
+        val reply = rename("Note", "Memo", FILE to "d/Note.java", "line" to 3)
+
+        assertTrue(reply, reply.contains("9 occurrence(s) in 2 file(s) (9 exact, 0 likely)"))
+        assertTrue(reply, reply.contains("The file d/Note.java is named after the class"))
+        assertTrue(reply, reply.contains("+import d.Memo.Inner") && reply.contains("+    public Memo() {}"))
+        assertTrue(reply, reply.contains("+fun make(n: Memo): Any = Memo::class"))
+        assertFalse(reply, reply.contains("d/Own.java:3:") || reply.contains("+class Own"))
+    }
+
+    @Test
+    fun `an overload or an import that brings in two is asked about`() {
+        write("p/A.kt", "package p", "", "fun show(x: Int) = 1")
+        write("p/B.kt", "package p", "", "fun show(x: String) = 2")
+        write("p/C.kt", "package q", "", "import p.show", "", "fun go() = show(\"a\")")
+
+        val reply = rename("show", "display", FILE to "p/A.kt")
+
+        assertEquals(listOf("p/C.kt:3", "p/C.kt:5"), open(reply))
+        assertTrue(reply, reply.contains("1 occurrence(s) in 1 file(s)"))
+    }
+
+    @Test
+    fun `the member of a class with a twin in another flavour is renamed in both`() {
+        for (flavour in listOf("free", "paid")) {
+            write("src/$flavour/Stats.kt", DEMO, "", "object Stats {", "    fun report(n: Int) = n", "}")
+        }
+        write("src/demo/Count.kt", DEMO, "", "fun count() = Stats.report(1)")
+
+        val reply = rename("Stats.report", "send", WRITE, FILE to "src/free/Stats.kt")
+
+        assertFalse(reply, reply.startsWith(ERROR))
+        assertTrue(read("src/paid/Stats.kt").contains("fun send(n: Int)"))
+        assertTrue(read("src/demo/Count.kt").contains("Stats.send(1)"))
+    }
+
+    @Test
+    fun `an extension that a class has for itself is renamed where the class calls it`() {
+        write(
+            DRAW,
+            DEMO,
+            "",
+            "class Codec {",
+            "    fun one(given: Any?) = (given as? String)?.short()",
+            "    fun two(all: List<String>) = all.first().short()",
+            "    private fun String.short() = take(3)",
+            "}",
+        )
+
+        val reply = rename("Codec.short", "brief", WRITE)
+
+        assertFalse(reply, reply.startsWith(ERROR))
+        assertTrue(read(DRAW), read(DRAW).contains("?.brief()") && read(DRAW).contains("all.first().brief()"))
+    }
+
+    @Test
+    fun `a second rename in one session reads what the first one wrote`() {
+        shapes()
+        val calls =
+            listOf(JSONObject().put(SYMBOL, "Shape").put(NEW_NAME, "Figure"), JSONObject().put(SYMBOL, CIRCLE_AREA).put(NEW_NAME, SURFACE))
+                .map { JSONObject().put("name", "files_rename_symbol").put("arguments", it.put("dry_run", false)) }
+
+        val reply =
+            python(
+                "import json",
+                "for call in json.loads(r'''${JSONArray(calls)}'''):",
+                "    result = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': call})['result']",
+                "    print(result['content'][0]['text'].splitlines()[0])",
+            )
+
+        assertTrue(reply, reply.lines().first().contains("Rename class Shape") && reply.lines().last().contains("4 occurrence(s)"))
+        assertTrue(read(SHAPES), read(SHAPES).contains("abstract fun surface()") && read(SHAPES).contains(") : Figure() {"))
+    }
+
+    @Test
+    fun `a name that cannot be taken is refused`() {
+        shapes()
+        write("src/demo/Sum.kt", DEMO, "", "class Money {", "    operator fun plus(other: Money) = this", "}")
+
+        for ((symbol, to, why) in listOf(
+            Triple(SHAPE_AREA, "when", "when"),
+            Triple(SHAPE_AREA, "2x", "2x"),
+            Triple(CIRCLE_AREA, "twice", "already defines twice"),
+            Triple("Money.plus", "add", "operator"),
+        )) {
+            val reply = rename(symbol, to)
+            assertTrue("$symbol to $to: $reply", reply.startsWith(ERROR) && reply.contains(why))
+        }
+    }
+
+    private companion object {
+        val WRITE = "dry_run" to false
+        const val SYMBOL = "symbol"
+        const val NEW_NAME = "new_name"
+        const val DEMO = "package demo"
+        const val CIRCLE_AREA = "Circle.area"
+        const val SHAPE_AREA = "Shape.area"
+        const val SURFACE = "surface"
+        const val ERROR = "ERROR "
+        const val ALSO = "also"
+        const val FILE = "file"
+        const val SHAPES = "src/demo/Shapes.kt"
+        const val DRAW = "src/demo/Draw.kt"
+        const val FIRST_USE = "$DRAW:4"
+        const val LONG = "src/demo/Long.kt"
+        const val APP_PY = "app.py"
+        const val UTIL_PY = "pkg/util.py"
+    }
+}

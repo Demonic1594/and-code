@@ -1017,6 +1017,7 @@ class LocalRuntimeInstaller(
             "andcode-files-git.py" to "andcode-files-git.py",
             "andcode-files-tests.py" to "andcode-files-tests.py",
             "andcode-files-edit.py" to "andcode-files-edit.py",
+            "andcode-files-rename.py" to "andcode-files-rename.py",
             "andcode-files-profile.py" to "andcode-files-profile.py",
             "andcode-files-lsp.py" to "andcode-files-lsp.py",
             "andcode-files-syntax.py" to "andcode-files-syntax.py",

@@ -1,7 +1,7 @@
 """Editing tools for the AndCode files server (stdlib only).
 
-Loaded by andcode-files-mcp.py beside it, which passes its globals to register(). These are the
-only tools of the server that write files:
+Loaded by andcode-files-mcp.py beside it, which passes its globals to register(). These, and the rename
+of andcode-files-rename.py, which writes through this module, are the only tools of the server that write files:
 
 - ``files_edit``: several old-text/new-text edits over one or more files in one call. Each edit
   that does not match exactly is retried with looser matching (trimmed lines, collapsed
@@ -13,8 +13,6 @@ only tools of the server that write files:
   text is in one place only. New and deleted files included; all or nothing.
 - ``files_structural_replace``: an ast-grep pattern and rewrite, applied here from ast-grep's
   JSON so the change can be previewed as a diff first.
-- ``files_rename_symbol``: a class, function or method renamed at its definition and at the uses
-  the call graph (andcode-files-graph.py) ties to it, with doubtful uses listed, not changed.
 
 Every tool returns a unified diff of what it changed (or, with dry_run, would change). Before
 writing, each file is checked to be unchanged since it was read, and each is replaced atomically
@@ -1545,226 +1543,6 @@ def tool_structural_replace(args):
     return _report(header, changes, dry_run, args, extra)
 
 
-# ----------------------------------------------------------------------------- files_rename_symbol
-
-
-_IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
-_JVM_IMPORT = re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)")
-_JS_SPEC = re.compile(r"""(?:\bfrom\s+|\brequire\s*\(\s*|^\s*import\s+)['"]([^'"]+)['"]""")
-_PY_FROM_LINE = re.compile(r"^\s*from\s+(\.*[\w.]*)\s+import\b")
-
-
-def _graph():
-    graph = S.MODULES.get("andcode_files_graph") if "MODULES" in S._ns else None
-    if graph is None:
-        raise S.ToolError("files_rename_symbol needs the call graph tools (andcode-files-graph.py), which are not installed")
-    return graph
-
-
-def _import_names_target(graph, model, path, text, target, root):
-    """True when the import on [text] brings in [target], False when it names something else."""
-    family = graph._family(model["lang"])
-    if family == "jvm":
-        match = _JVM_IMPORT.match(text)
-        if not match:
-            return False
-        package = graph._TARGET_MODELS.get(target.path, {}).get("pkg", "")
-        # A member of a companion object is imported by the object's name and by the class around it:
-        # `import demo.Holder.Companion.make` and `import demo.Holder.make` both bring it in.
-        names = {".".join([p for p in [package] + scope + [target.name] if p]) for scope in S.scope_variants(target.scope, target.companion)}
-        return match.group(1) in names
-    if family == "python":
-        match = _PY_FROM_LINE.match(text)
-        if not match:
-            return False
-        return graph._py_module_matches(match.group(1), path, graph._parts_without_suffix(target.path, root), root)
-    if family == "js":
-        match = _JS_SPEC.search(text)
-        return bool(match) and graph._js_spec_matches(match.group(1), path, target.path, root)
-    return False
-
-
-def _overrides(graph, model, symbol, target, path):
-    """
-    True when [symbol] is a method of a class that extends or implements the target method's class, or
-    of an object expression written as that class: Kotlin `object : Shape { ... }`, Java `new Shape() { ... }`.
-    The methods of those have the enclosing function as their scope, not a class the model knows as a
-    subtype, so they used to be skipped without a word: renaming Shape.area then left
-    `override fun area()` behind in the object expression, and the file no longer compiled.
-    """
-    if not target.member or not symbol["sc"]:
-        return False
-    cls = target.scope.split(".")[-1]
-    own = symbol["sc"].split(".")[-1]
-    if cls in model.get("sup", {}).get(own, ()):
-        return True
-    pattern = graph._ANON.get(model.get("lang", ""))
-    if not pattern:
-        return False
-    text = S._read_text(path)
-    if text is None:
-        return False
-    lines = text.split("\n")
-    enclosing = next((s for s in model["syms"] if s["n"] == own and s["s"] <= symbol["s"] <= (s["e"] or s["s"])), None)
-    start = enclosing["s"] if enclosing else max(1, symbol["s"] - 3)
-    written = re.compile(pattern.format(name=re.escape(cls)))
-    return any(written.search(lines[number - 1]) for number in range(start, symbol["s"]) if 0 < number <= len(lines))
-
-
-def _non_source_mentions(root, name):
-    rg = S._rg()
-    if not rg:
-        return _non_source_mentions_slow(root, name)
-    cmd = [rg, "-l", "-w", "-F", "--no-messages", "--max-filesize", "1M"]
-    for ext in sorted(S.SOURCE_EXTENSIONS):
-        cmd += ["-g", f"!*{ext}"]
-    result = S._run(cmd + ["-e", name, "--", str(root)], cwd=str(root))
-    if result is None or result[0] not in (0, 1):
-        return []
-    return sorted(line for line in result[1].splitlines() if line.strip())
-
-
-def _non_source_mentions_slow(root, name, limit=1_000_000):
-    """The same search without ripgrep: whole-word matches in files that are not source code."""
-    word = re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
-    found = []
-    for path in S.list_files(root):
-        if path.suffix in S.SOURCE_EXTENSIONS:
-            continue
-        try:
-            if path.stat().st_size > limit:
-                continue
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        if word.search(text):
-            found.append(str(path))
-    return found
-
-
-def tool_rename_symbol(args):
-    graph = _graph()
-    new_name = str(args.get("new_name") or "").strip()
-    if not _IDENTIFIER.fullmatch(new_name):
-        raise S.ToolError("new_name must be a plain identifier, like renderReport")
-    root = graph._project_root(args)
-    targets, hits = graph.resolve_targets(root, args.get("symbol"), args.get("file"), args.get("line"))
-    target = targets[0]
-    name = target.name
-    if target.kind == "file" or name in ("__init__", "constructor", "init"):
-        raise S.ToolError("rename the class instead of its constructor")
-    if new_name == name:
-        raise S.ToolError("new_name is the current name")
-    level_name = str(args.get("confidence") or "likely").strip().lower()
-    if level_name not in graph.LEVELS:
-        raise S.ToolError("confidence must be exact, likely or possible")
-    min_level = graph.LEVELS[level_name]
-    dry_run = _bool(args, "dry_run", True)
-
-    graph._TARGET_MODELS[target.path] = graph.models_for([target.path]).get(target.path, {})
-    defs = graph.definitions_in(hits, [name]).get(name, [])
-    same_family = [d for d in defs if graph._family(graph._language(d[0]) or "") == graph._family(target.lang)]
-    unique = len(same_family) <= 1
-    target_model = graph._TARGET_MODELS[target.path]
-    for symbol in target_model.get("syms", []):
-        if symbol["n"] == new_name and symbol["sc"] == target.scope:
-            raise S.ToolError(f"{_label(target.path)}:{symbol['s']} already defines {new_name} in the same scope")
-
-    models = graph.models_for(sorted(hits))
-    picks = {}  # path -> [(line, column, level)]
-    doubtful = []
-    quiet = []
-    for path, lines in sorted(hits.items()):
-        model = models.get(path)
-        if not model:
-            continue
-        for number, text, found in lines:
-            for word, column in found:
-                if word != name:
-                    continue
-                level = None
-                defined_here = [s for s in model["syms"] if s["s"] == number and s["n"] == name]
-                if path == target.path and number in target.lines:
-                    level = 3
-                elif defined_here:
-                    if any(_overrides(graph, model, s, target, path) for s in defined_here):
-                        level = 2
-                    else:
-                        continue
-                elif graph._IMPORT_LINE.search(text):
-                    if _import_names_target(graph, model, path, text, target, root):
-                        level = 3
-                    else:
-                        continue
-                else:
-                    site = graph.classify(model, path, number, text, name, column)
-                    if site is None:
-                        quiet.append((path, number, text))
-                        continue
-                    symbol = graph._enclosing(model, number)
-                    caller = graph.Node(path, symbol, model["lang"])
-                    if symbol is None:
-                        caller.lines = (number,)
-                    level = graph.assess(site, target, model, caller, root, unique)
-                    if level is None:
-                        continue
-                if level >= min_level:
-                    picks.setdefault(path, []).append((number, column, level))
-                else:
-                    doubtful.append((path, number, text, level))
-
-    changes = []
-    counts = {3: 0, 2: 0, 1: 0}
-    for path, spots in sorted(picks.items()):
-        before, stamp = _load(path)
-        # At "\n" only, as for a patch: splitlines() would also cut at a "\r", a form feed or U+2028
-        # inside a line, and the line numbers ripgrep reported would no longer line up.
-        lines = _split_keep(before)
-        for number, column, level in sorted(spots, key=lambda s: (s[0], -s[1])):
-            line = lines[number - 1]
-            if line[column : column + len(name)] != name:
-                raise S.ToolError(f"{_label(path)}:{number} changed while it was read; nothing was written. Call the tool again.")
-            lines[number - 1] = line[:column] + new_name + line[column + len(name) :]
-            counts[level] += 1
-        change = Change(path, before, stamp)
-        # _split_keep took out the "\n" between lines; they go back in, and whatever ended the text
-        # (none, or an empty last element standing for a final newline) ends it again.
-        change.after = "\n".join(lines)
-        changes.append(change)
-    if not dry_run:
-        _commit(changes)
-
-    label = f"{target.scope}.{name}" if target.scope else name
-    total = sum(counts.values())
-    header = (
-        f"Rename {target.kind} {label} ({_label(target.path)}:{target.line}) to {new_name}: {total} occurrence(s) in "
-        f"{len(changes)} file(s) ({counts[3]} exact, {counts[2]} likely" + (f", {counts[1]} possible" if counts[1] else "") + ")."
-    )
-    extra = []
-    if doubtful:
-        extra.append(f"Left alone, below the {level_name} confidence (check these by hand, or call again with confidence: possible):")
-        # One row per line: two uses on one line read as one place to look, said once.
-        per_line = {}
-        for path, number, text, _ in doubtful:
-            text, uses = per_line.get((path, number), (text, 0))
-            per_line[(path, number)] = (text, uses + 1)
-        for (path, number), (text, uses) in list(per_line.items())[:20]:
-            times = f" ({uses} use(s))" if uses > 1 else ""
-            extra.append(f"  {_label(path)}:{number}{times}: {S._shorten(text.strip(), 140)}")
-        if len(per_line) > 20:
-            extra.append(f"  … and {len(per_line) - 20} more")
-    if quiet:
-        first = ", ".join(f"{_label(p)}:{n}" for p, n, _ in quiet[:5])
-        extra.append(f"{len(quiet)} mention(s) in comments or strings left alone ({first}{', …' if len(quiet) > 5 else ''}).")
-    others = _non_source_mentions(root, name)
-    if others:
-        shown = ", ".join(_label(Path(root, p)) for p in others[:8])
-        extra.append(f"Non-source files that mention {name}, not changed: {shown}{', …' if len(others) > 8 else ''}.")
-    if target.is_class and Path(target.path).stem == name:
-        extra.append(f"The file {_label(target.path)} is named after the class; rename the file yourself if the language needs it (Java does).")
-    return _report(header, changes, dry_run, args, extra)
-
-
 # ----------------------------------------------------------------------------- registration
 
 
@@ -1848,33 +1626,6 @@ def _tools():
             },
             "annotations": {"title": "Structural replace", **WRITES},
         },
-        {
-            "name": "files_rename_symbol",
-            "description": (
-                "Use instead of search and edit to rename a class, function or method: changes its definition and the uses the call "
-                "graph ties to it (imports, packages, receiver types), skipping same-named code; doubtful uses, comments, strings and "
-                "non-source files are listed, not changed. Previews a diff by default; dry_run: false writes."
-            ),
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "symbol": {"type": "string", "description": "'render', 'Report.render' or 'tools.report.render'."},
-                    "new_name": {"type": "string", "description": "The new name, a plain identifier like renderReport."},
-                    "file": {"type": "string", "description": "File that defines the symbol, when the name has several definitions."},
-                    "line": {"type": "integer", "description": "A line inside the wanted definition."},
-                    "path": path,
-                    "confidence": {
-                        "type": "string",
-                        "enum": ["exact", "likely", "possible"],
-                        "description": "Lowest confidence to rename (as in files_impact). Default likely.",
-                    },
-                    "dry_run": dry_run_on,
-                    "max_chars": max_chars,
-                },
-                "required": ["symbol", "new_name"],
-            },
-            "annotations": {"title": "Rename symbol", **WRITES},
-        },
     ]
 
 
@@ -1886,6 +1637,5 @@ def register(namespace):
         "files_edit": tool_edit,
         "files_apply_patch": tool_apply_patch,
         "files_structural_replace": tool_structural_replace,
-        "files_rename_symbol": tool_rename_symbol,
     }
     return _tools(), handlers
