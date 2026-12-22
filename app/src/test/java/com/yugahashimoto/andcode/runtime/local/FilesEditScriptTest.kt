@@ -73,14 +73,15 @@ class FilesEditScriptTest : FilesScriptProject() {
 
         val reply =
             python(
-                "import json",
-                "edit = m.MODULES['andcode_files_edit']",
-                "real = edit._write_atomic",
-                "def flaky(path, text, mode_from=None, mode=None):",
-                "    if str(path).endswith('Report.kt') and 'summary' in text:",
+                "import json, os",
+                "real = os.replace",
+                "def flaky(source, target):",
+                "    if str(target).endswith('Report.kt') and not failed:",
+                "        failed.append(target)",
                 "        raise OSError('disk full')",
-                "    real(path, text, mode_from, mode)",
-                "edit._write_atomic = flaky",
+                "    real(source, target)",
+                "failed = []",
+                "os.replace = flaky",
                 "request = {'name': 'files_edit', 'arguments': {'edits': [",
                 "    {'path': 'src/demo/Main.kt', 'old_text': 'val report', 'new_text': 'val summary'},",
                 "    {'path': 'src/demo/Report.kt', 'old_text': 'class Report {', 'new_text': 'class Report { // summary'}]}}",

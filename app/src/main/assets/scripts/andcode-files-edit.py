@@ -46,6 +46,8 @@ are old text's own. This is a Python rewrite, not a copy of that code. opencode 
 """
 
 import bisect
+import collections
+import contextlib
 import difflib
 import heapq
 import itertools
@@ -107,7 +109,7 @@ class Change:
 def _stamp(path):
     try:
         st = os.stat(path)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
     return (st.st_mtime_ns, st.st_size)
 
@@ -131,12 +133,18 @@ def _load(path):
         raise S.ToolError(f"{S._show(path)} is not UTF-8 text; it is left alone") from exc
 
 
-def _write_atomic(path, text, mode_from=None, mode=None):
-    # Through a symlink to the file it names: replacing the link itself would leave its target as it was
-    # (CLAUDE.md -> AGENTS.md would turn into a copy).
-    path = Path(os.path.realpath(path))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".andcode-edit", dir=str(path.parent))
+# The end of the name of a file on its way to or from its place. A call that was killed leaves such files behind: the
+# app's commits, restore points and checkpoints leave them out.
+BESIDE = ".andcode-edit"
+# Characters of a file's own name in such a file's: the whole of a long one would make it longer than a name can be.
+NAME_KEPT = 50
+
+
+def _write_beside(path, text, mode_from=None, mode=None):
+    """[text] written out in full near [path], in the nearest folder there is, for os.replace to put in its place."""
+    folder = next((folder for folder in path.parents if folder.is_dir()), path.parent)
+    handle, name = tempfile.mkstemp(prefix=f".{path.name[:NAME_KEPT]}.", suffix=BESIDE, dir=str(folder))
+    temp = Path(name)
     try:
         with os.fdopen(handle, "wb") as out:
             out.write(text.encode("utf-8"))
@@ -144,11 +152,10 @@ def _write_atomic(path, text, mode_from=None, mode=None):
             os.chmod(temp, mode)
         elif mode_from is not None and mode_from.exists():
             shutil.copymode(mode_from, temp)
-        os.replace(temp, path)
     except BaseException:
-        if os.path.exists(temp):
-            os.unlink(temp)
+        temp.unlink(missing_ok=True)
         raise
+    return temp
 
 
 # Agent settings, credentials and system folders: an edit there could change what an agent may do or run,
@@ -193,17 +200,16 @@ def _write_rules():
     return roots, denied
 
 
-def _check_writable(change, rules):
-    problem = _writable_problem(change, rules)
-    if problem:
-        raise S.ToolError(problem)
+def _target(change):
+    """The file [change] writes: what a link names, since replacing the link itself would leave its target as it was
+    (CLAUDE.md -> AGENTS.md would turn into a copy). One that is deleted goes itself, link or not."""
+    path = Path(change.path)
+    return Path(os.path.realpath(path.parent)) / path.name if change.after is None else Path(os.path.realpath(path))
 
 
 def _writable_problem(change, rules):
     """Why a change would be refused (nothing is written then), or None."""
-    path = Path(change.path)
-    # A file that is deleted goes itself (a link, not its target); one that is written is its target.
-    real = Path(os.path.realpath(path.parent)) / path.name if change.after is None else Path(os.path.realpath(path))
+    real = _target(change)
     roots, denied = rules
     if not any(_inside(real, root) for root in roots):
         return (
@@ -212,7 +218,113 @@ def _writable_problem(change, rules):
         )
     if any(part in AGENT_SETTINGS for part in real.parts) or any(_inside(real, item) for item in denied):
         return f"{S._show(real)} is agent or system configuration; nothing was written. Edit it with your own tools."
+    # Replacing a file, or deleting it, needs no permission of the file itself: one the user made read-only on purpose
+    # would change all the same. The app's own editor refuses these too. A deleted link goes itself, not its target.
+    gone_link = change.after is None and Path(change.path).is_symlink()
+    if change.had is not None and not change.had & stat.S_IWUSR and not gone_link:
+        return f"{S._show(real)} is read-only; nothing was written. Make it writable first (chmod u+w) if it is meant to change."  # skipcq: PYL-W0212
     return None
+
+
+def _shared(changes):
+    """Why [changes] cannot be told apart on disk, or None: a file and a link to it, each with a change of its own, or two
+    files renamed to one."""
+    targets = collections.Counter(map(_target, changes))
+    twice = next((target for target, count in targets.items() if count > 1), None)
+    if twice is None:
+        return None
+    names = sorted({S._show_entry(change.path) for change in changes if _target(change) == twice})  # skipcq: PYL-W0212
+    also = f" ({' and '.join(names)})" if len(names) > 1 else ""
+    return f"two changes write the same file, {S._show(twice)}{also}; nothing was written. Make them one change, under one name."  # skipcq: PYL-W0212
+
+
+class _Writes:
+    """
+    The changes of one call on their way to disk. All new content is written out beside its place before any file is
+    touched, so a full disk is met while nothing has changed. Then new files take their places, then changed ones, and a
+    file that is deleted or renamed is only moved aside until the rest is done. A call that is killed on the way leaves
+    a file's old content, its new content or both, and one that fails puts everything back.
+    """
+
+    def __init__(self, changes):
+        self.targets = {change: _target(change) for change in changes}
+        written = sorted((change for change in changes if change.after is not None), key=lambda change: change.before is not None)
+        # Where a folder of a new file takes the name of a deleted one, that has to make way first.
+        folders = {folder for change in written for folder in self.targets[change].parents}
+        gone = [change for change in changes if change.after is None]
+        self.order = [c for c in gone if self.targets[c] in folders] + written + [c for c in gone if self.targets[c] not in folders]
+        self.at = None  # the change being written
+        self.ready = {}  # change -> its new content, written out and not in its place yet
+        self.placed = []
+        self.aside = {}  # change -> where its old file is
+        self.made = []  # folders
+
+    def write(self):
+        for self.at in self.order:
+            if self.at.after is not None:
+                self.ready[self.at] = _write_beside(self.targets[self.at], self.at.after, self.at.path, self.at.mode)
+        for self.at in self.order:
+            if self.at.after is None:
+                self._move_aside(self.at)
+            else:
+                self._place(self.at)
+        self._drop(self.aside)
+
+    def _place(self, change):
+        target = self.targets[change]
+        for folder in reversed([folder for folder in target.parents if not folder.exists()]):
+            folder.mkdir()
+            self.made.append(folder)
+        os.replace(self.ready[change], target)
+        del self.ready[change]
+        self.placed.append(change)
+
+    def _move_aside(self, change):
+        target = self.targets[change]
+        # Noted before the move: whatever happens in it, undo finds the file.
+        self.aside[change] = target.with_name(f".{target.name[:NAME_KEPT]}.{os.urandom(4).hex()}{BESIDE}")
+        os.rename(target, self.aside[change])
+
+    def undo(self):
+        """Puts everything back; what could not be, for a message."""
+        self._drop(self.ready)
+        self._put_back()  # first, while the file an old one was renamed to is still there
+        failed = [S._show(change.path) for change in reversed(self.placed) if not self._restore(change)]  # skipcq: PYL-W0212
+        for folder in reversed(self.made):
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+        self._put_back()  # and one whose name a folder had taken
+        return failed + [f"{S._show(change.path)} (it is in {S._show(aside)})" for change, aside in self.aside.items()]  # skipcq: PYL-W0212
+
+    def _put_back(self):
+        for change, aside in list(self.aside.items()):
+            with contextlib.suppress(OSError):
+                if os.path.lexists(aside):
+                    os.rename(aside, self.targets[change])
+                del self.aside[change]
+
+    def _restore(self, change):
+        """Makes the file [change] wrote what it was; whether that worked."""
+        target = self.targets[change]
+        old = {}
+        try:
+            if change.before is None:
+                target.unlink()
+            else:
+                old[change] = _write_beside(target, change.before, mode=change.had)
+                os.replace(old[change], target)
+        except OSError:
+            self._drop(old)
+            return False
+        return True
+
+    @staticmethod
+    def _drop(files):
+        """Deletes the temp files in [files]; one that cannot be is in nobody's way."""
+        for temp in files.values():
+            with contextlib.suppress(OSError):
+                temp.unlink()
+        files.clear()
 
 
 def _commit(changes):
@@ -220,37 +332,29 @@ def _commit(changes):
     # A file whose content is the same is still written when it is created, deleted or given a mode:
     # a rename that changed no line is only that.
     changes = [c for c in changes if c.after != c.before or c.mode is not None]
-    if changes:
-        rules = _write_rules()
-        for change in changes:
-            _check_writable(change, rules)
+    if not changes:
+        return
+    rules = _write_rules()
+    problem = next(filter(None, (_writable_problem(change, rules) for change in changes)), None) or _shared(changes)
+    if problem:
+        raise S.ToolError(problem)
     for change in changes:
         if _stamp(change.path) != change.stamp:
             raise S.ToolError(f"{S._show(change.path)} changed after it was read; nothing was written. Call the tool again.")
-    done = []
+    writes = _Writes(changes)
     try:
-        for change in changes:
-            if change.after is None:
-                os.unlink(change.path)
-            else:
-                _write_atomic(change.path, change.after, change.path, change.mode)
-            done.append(change)
-    except OSError as exc:
-        failed = []
-        for change in reversed(done):
-            try:
-                if change.before is None:
-                    os.unlink(change.path)
-                else:
-                    # With the permissions the file had: a deleted one has no file left to copy them from.
-                    _write_atomic(change.path, change.before, change.path, change.had)
-            except OSError:
-                failed.append(S._show(change.path))
-        where = S._show(changes[len(done)].path)
+        writes.write()
+    except BaseException as exc:
+        count = len(writes.placed) + sum(map(os.path.lexists, writes.aside.values()))
+        failed = writes.undo()
+        if not isinstance(exc, (OSError, UnicodeEncodeError)):
+            raise
         if failed:
-            raise S.ToolError(f"Writing {where} failed ({exc}); could not restore {', '.join(failed)}") from exc
-        raise S.ToolError(f"Writing {where} failed ({exc}); the {len(done)} file(s) already written were restored") from exc
-    return changes
+            left = f"could not restore {', '.join(failed)}"
+        else:
+            left = f"the {count} file(s) already written were restored" if count else "nothing was written"
+        why = "the new text holds half of a surrogate pair, which is no character" if isinstance(exc, UnicodeEncodeError) else exc
+        raise S.ToolError(f"Writing {S._show(writes.at.path)} failed ({why}); {left}") from exc  # skipcq: PYL-W0212
 
 
 def _label(path):
@@ -296,6 +400,9 @@ def _report(header, changes, dry_run, args, extra=()):
         for _, problem in problems:
             if problem:
                 lines.append(f"Would be refused: {problem}")
+        shared = _shared(changed)
+        if shared:
+            lines.append(f"Would be refused: {shared}")
     added = sum(1 for c in changed if c.before is None)
     deleted = sum(1 for c in changed if c.after is None)
     summary = f"{len(changed)} file(s)" + (f", {added} new" if added else "") + (f", {deleted} deleted" if deleted else "")
