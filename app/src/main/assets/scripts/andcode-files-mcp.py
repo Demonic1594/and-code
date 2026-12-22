@@ -2431,17 +2431,27 @@ def _without_ripgrep(skipped, unread):
     return f"ripgrep is not installed; the search without it {' and '.join(said)}." if said else ""
 
 
+def _pattern_parts(pattern):
+    """The regular expression [pattern] as its escapes, its sets of characters, each up to the first ``]`` that may end
+    it, and its other characters."""
+    return re.findall(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|.", pattern, re.DOTALL)
+
+
 def _breaks_lines(pattern):
     """Whether the regular expression [pattern] asks for a line break itself; one of a set, ``[^\\n]``, asks for none."""
-    parts = re.findall(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|.", pattern, re.DOTALL)
-    return not {"\n", "\\n"}.isdisjoint(parts)
+    return not {"\n", "\\n"}.isdisjoint(_pattern_parts(pattern))
+
+
+def _names_a_class(pattern):
+    """Whether a set of [pattern] holds a class by its name, ``[_[:alpha:]]``; ``\\[[:,]`` is a bracket and a set without one."""
+    return any(re.search(r"^\[.*\[:\^?[a-z]+:\]$", part, re.DOTALL) for part in _pattern_parts(pattern))
 
 
 def _python_job(args, context):
     """The job for andcode-files-grep.py that a files_search call is, for [context] lines of context."""
     pattern = str(args.get("pattern"))
     literal, ignore_case, multiline = args.get("literal") is True, args.get("ignore_case"), args.get("multiline") is True
-    if not literal and "[[:" in pattern:
+    if not literal and _names_a_class(pattern):
         raise ToolError("classes like [[:alpha:]] need ripgrep, which is not installed here; write them out, e.g. [a-zA-Z]")
     if not literal:
         re.compile(pattern)  # an error in it is the reply, before anything else is said of it

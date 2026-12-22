@@ -26,6 +26,7 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
         write(".travis.yml", NEEDLE)
         write("ci.yml", NEEDLE)
         write("profile", NEEDLE)
+        write("slices", "x = rows[:3]", "y = rows[1]", "z = m[:, 0]")
         write("empty.kt")
         File(project, "empty.kt").writeText("")
     }
@@ -64,6 +65,8 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
                 """{"pattern": "\\S+ TWO"}""",
                 """{"pattern": "one[^\\n]*two"}""",
                 """{"pattern": "[^]\\r\\n]+two"}""",
+                """{"pattern": "rows\\[[:\\d]"}""",
+                """{"pattern": "\\w\\[[:,]"}""",
             ).map { JSONObject(it).put("pattern", JSONObject(it).optString("pattern", NEEDLE)).toString() }
 
         val differ = calls.filter { tool(SEARCH, it) != tool(SEARCH, it, none) }
@@ -77,6 +80,7 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
 
         val type = callTool(SEARCH, """{"pattern": "x", "file_type": "zig"}""", none)
         val kinds = callTool(SEARCH, """{"pattern": "[[:alpha:]]+"}""", none)
+        val inside = callTool(SEARCH, """{"pattern": "[^_[:alpha:]\\d]+"}""", none)
         val lines = callTool(SEARCH, """{"pattern": "one\\nneedle"}""", none)
         val open = callTool(SEARCH, """{"pattern": "[\\]a]?needle(?:$|\\n)"}""", none)
         val nothing = tool(SEARCH, ONE, none)
@@ -88,6 +92,7 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
 
         assertEquals("ERROR file_type 'zig' needs ripgrep, which is not installed here; use glob, e.g. ['*.zig']", type)
         assertTrue(kinds, kinds.startsWith("ERROR classes like [[:alpha:]] need ripgrep"))
+        assertEquals(kinds, inside)
         assertEquals("ERROR a pattern with a line break in it needs multiline: true", lines)
         assertEquals(lines, open)
         assertFalse(nothing, nothing.contains("ripgrep"))
