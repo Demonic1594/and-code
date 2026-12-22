@@ -149,6 +149,32 @@ class FilesSafeWriteScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `two files renamed to one are left alone`() {
+        write(OLD, "one")
+        write(KEPT, "two")
+        val patch = listOf(OLD, KEPT).joinToString("") { "diff --git a/$it b/both\nrename from $it\nrename to both\n" }
+
+        val reply = callTool(PATCH, arguments(patch))
+
+        assertEquals("ERROR two changes write the same file, both; nothing was written. Make them one change, under one name.", reply)
+        assertEquals("one\ntwo\n", read(OLD) + read(KEPT))
+    }
+
+    @Test
+    fun `a file whose name is as long as a name can be is changed, renamed and deleted`() {
+        val long = "a".repeat(251) + ".txt"
+        write(long, "one")
+
+        tool("files_edit", """{"edits": [{"path": "$long", "old_text": "one", "new_text": "two"}]}""")
+        tool(PATCH, arguments("diff --git a/$long b/$KEPT\nrename from $long\nrename to $KEPT\n"))
+        assertEquals("two\n", read(KEPT))
+        write(long, "kept")
+        tool(PATCH, arguments("--- a/$long\n$GONE\n$ONLY_LINE\n-kept"))
+
+        assertFalse(File(project, long).exists())
+    }
+
+    @Test
     fun `a read-only file is neither changed, deleted nor renamed, and nothing else of the call is written`() {
         write(OLD, "one", "two")
         val file = File(project, OLD).apply { setWritable(false, false) }
@@ -265,7 +291,8 @@ private const val OLD = "old/x.txt"
 private const val MAIN = "src/demo/Main.kt"
 private const val KEPT = "kept.txt"
 private const val LINK = "link.txt"
-private const val ONE_FILE = "kept.txt is changed twice, once through a link to it; nothing was written. Make both changes under one name."
+private const val ONE_FILE =
+    "two changes write the same file, kept.txt (kept.txt and link.txt); nothing was written. Make them one change, under one name."
 private const val PATCH = "files_apply_patch"
 private const val NOTES = "notes"
 

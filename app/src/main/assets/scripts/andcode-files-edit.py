@@ -136,12 +136,14 @@ def _load(path):
 # The end of the name of a file on its way to or from its place. A call that was killed leaves such files behind: the
 # app's commits, restore points and checkpoints leave them out.
 BESIDE = ".andcode-edit"
+# Characters of a file's own name in such a file's: the whole of a long one would make it longer than a name can be.
+NAME_KEPT = 50
 
 
 def _write_beside(path, text, mode_from=None, mode=None):
     """[text] written out in full near [path], in the nearest folder there is, for os.replace to put in its place."""
     folder = next(folder for folder in path.parents if folder.is_dir())
-    handle, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=BESIDE, dir=str(folder))
+    handle, name = tempfile.mkstemp(prefix=f".{path.name[:NAME_KEPT]}.", suffix=BESIDE, dir=str(folder))
     temp = Path(name)
     try:
         with os.fdopen(handle, "wb") as out:
@@ -220,17 +222,20 @@ def _writable_problem(change, rules):
     # would change all the same. The app's own editor refuses these too. A deleted link goes itself, not its target.
     gone_link = change.after is None and Path(change.path).is_symlink()
     if change.had is not None and not change.had & stat.S_IWUSR and not gone_link:
-        return f"{S._show(real)} is read-only; nothing was written. Make it writable first (chmod u+w) if it is meant to change."
+        return f"{S._show(real)} is read-only; nothing was written. Make it writable first (chmod u+w) if it is meant to change."  # skipcq: PYL-W0212
     return None
 
 
 def _shared(changes):
-    """Why [changes] cannot be told apart on disk, or None: a file and a link to it, each with a change of its own."""
+    """Why [changes] cannot be told apart on disk, or None: a file and a link to it, each with a change of its own, or two
+    files renamed to one."""
     targets = collections.Counter(map(_target, changes))
     twice = next((target for target, count in targets.items() if count > 1), None)
     if twice is None:
         return None
-    return f"{S._show(twice)} is changed twice, once through a link to it; nothing was written. Make both changes under one name."
+    names = sorted({S._show_entry(change.path) for change in changes if _target(change) == twice})  # skipcq: PYL-W0212
+    also = f" ({' and '.join(names)})" if len(names) > 1 else ""
+    return f"two changes write the same file, {S._show(twice)}{also}; nothing was written. Make them one change, under one name."  # skipcq: PYL-W0212
 
 
 class _Writes:
@@ -277,19 +282,19 @@ class _Writes:
     def _move_aside(self, change):
         target = self.targets[change]
         # Noted before the move: whatever happens in it, undo finds the file.
-        self.aside[change] = target.with_name(f".{target.name}.{os.urandom(4).hex()}{BESIDE}")
+        self.aside[change] = target.with_name(f".{target.name[:NAME_KEPT]}.{os.urandom(4).hex()}{BESIDE}")
         os.rename(target, self.aside[change])
 
     def undo(self):
         """Puts everything back; what could not be, for a message."""
         self._drop(self.ready)
         self._put_back()  # first, while the file an old one was renamed to is still there
-        failed = [S._show(change.path) for change in reversed(self.placed) if not self._restore(change)]
+        failed = [S._show(change.path) for change in reversed(self.placed) if not self._restore(change)]  # skipcq: PYL-W0212
         for folder in reversed(self.made):
             with contextlib.suppress(OSError):
                 folder.rmdir()
         self._put_back()  # and one whose name a folder had taken
-        return failed + [f"{S._show(change.path)} (it is in {S._show(aside)})" for change, aside in self.aside.items()]
+        return failed + [f"{S._show(change.path)} (it is in {S._show(aside)})" for change, aside in self.aside.items()]  # skipcq: PYL-W0212
 
     def _put_back(self):
         for change, aside in list(self.aside.items()):
@@ -349,7 +354,7 @@ def _commit(changes):
         else:
             left = f"the {count} file(s) already written were restored" if count else "nothing was written"
         why = "the new text holds half of a surrogate pair, which is no character" if isinstance(exc, UnicodeEncodeError) else exc
-        raise S.ToolError(f"Writing {S._show(writes.at.path)} failed ({why}); {left}") from exc
+        raise S.ToolError(f"Writing {S._show(writes.at.path)} failed ({why}); {left}") from exc  # skipcq: PYL-W0212
 
 
 def _label(path):
