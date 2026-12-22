@@ -93,8 +93,6 @@ THIN_WAIT_S = 10.0
 # A server that exits on its own, as tsserver does on a phone short of memory, is not started again at once:
 # each start costs the call its whole wait and the device the memory. Longer each time in a row.
 DEAD_WAIT_S = (60, 120, 300)
-# How long a call waits for a server that no longer reads to be gone.
-EXIT_WAIT_S = 1.0
 # Some servers (typescript-language-server) answer the first request from the one file it names and only
 # then start loading the project, reporting that a moment after the answer. Until a server's answer has
 # been a whole one, Client.ask waits this long after an answer for such a report.
@@ -604,9 +602,6 @@ def _initialization_options(family, argv, root, builds=False):
 class Client:
     """One language server process for one (family, root), spoken to over stdio."""
 
-    # It no longer reads, and its process did not end within EXIT_WAIT_S of that.
-    lingers = False
-
     def __init__(self, family, root, argv, builds=False):
         self.family = family
         self.root = Path(root)
@@ -666,20 +661,15 @@ class Client:
     def _send(self, message):
         body = json.dumps(message, ensure_ascii=False).encode("utf-8")
         with self.write_lock:
-            if self.proc.poll() is not None:
-                raise LspError(f"{self.name} has exited")
+            if not self.alive():
+                raise LspError(self.dead or f"{self.name} has exited")
             try:
                 self.proc.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
                 self.proc.stdin.flush()
             except (BrokenPipeError, OSError, ValueError) as exc:
-                # A server that goes closes its end a moment before its process ends. Without the wait it would still
-                # look alive: this exit would not be counted (see DEAD_WAIT_S), and the next call would try it again.
-                # Once: one call can send it many files, and each of them would wait.
-                if not self.lingers:
-                    try:
-                        self.proc.wait(timeout=EXIT_WAIT_S)
-                    except subprocess.TimeoutExpired:
-                        self.lingers = True
+                # A server that goes closes its end before its process ends, seconds before on a busy device. It is of no
+                # use from here on, so it counts as gone now, and is not started again at once (see _drop_gone).
+                self.dead = self.dead or f"{self.name} stopped reading"
                 raise LspError(f"{self.name} stopped reading: {exc}") from exc
 
     def _read_loop(self):
@@ -1175,20 +1165,35 @@ def _shorten_message(text, limit=160):
     return joined if len(joined) <= limit else joined[: limit - 1] + "…"
 
 
+def _drop_gone(key, client):
+    """
+    Forgets [client], kept under [key], whose server is not alive() though nobody stopped it, and remembers that, so
+    that it is not started again at once (see DEAD_WAIT_S). Called with _LOCK held by whoever finds it so first, a
+    call that uses it or not: each server that goes is counted once.
+    """
+    del _CLIENTS[key]
+    _DEAD[key] = (time.monotonic(), (_DEAD.get(key) or (0, 0))[1] + 1)
+    try:
+        client.proc.kill()  # one that no longer reads may never end by itself
+    except OSError:
+        pass
+
+
 def _reap_idle():
     while True:
         time.sleep(min(30, max(1, _idle_seconds() / 4)))
-        # Turned off in the settings: stop the servers now rather than after the idle time.
-        off = not enabled()
-        with _LOCK:
-            stale = []
-            for key, client in _CLIENTS.items():
-                if not client.alive() or (client.users == 0 and (off or time.monotonic() - client.last_used > client.idle_limit())):
-                    stale.append(key)
-                    # One that went on its own is remembered, so that it is not started again at once (DEAD_WAIT_S).
-                    if not client.alive() and client.dead != "stopped" and client.users == 0:
-                        _DEAD[key] = (time.monotonic(), (_DEAD.get(key) or (0, 0))[1] + 1)
-            for key in stale:
+        _reap()
+
+
+def _reap():
+    """Drops the servers that went on their own and stops the ones nobody has asked for a while."""
+    # Turned off in the settings: stop the servers now rather than after the idle time.
+    off = not enabled()
+    with _LOCK:
+        for key, client in list(_CLIENTS.items()):
+            if not client.alive():
+                _drop_gone(key, client)
+            elif client.users == 0 and (off or time.monotonic() - client.last_used > client.idle_limit()):
                 _CLIENTS.pop(key).stop()
 
 
@@ -1304,6 +1309,7 @@ def running():
         return [(client.name, str(client.root)) for client in _CLIENTS.values() if client.alive()]
 
 
+# Each reason not to start one, in turn; the complexity predates _drop_gone. skipcq: PY-R1000
 def client_for(path, project_root, evict=True, may_start=None):
     """
     (Client, None) for [path]'s language, or (None, why not) when there is none to ask. A client handed out
@@ -1342,12 +1348,7 @@ def client_for(path, project_root, evict=True, may_start=None):
                 client.users += 1
             return client, None
         if client is not None:
-            _CLIENTS.pop(key, None)
-            with _USERS_LOCK:
-                unused = client.users == 0
-            if client.dead != "stopped" and unused:
-                # It went on its own between calls (see DEAD_WAIT_S); one a call is still using tells of it itself.
-                _DEAD[key] = (time.monotonic(), (_DEAD.get(key) or (0, 0))[1] + 1)
+            _drop_gone(key, client)
         if getattr(_NO_START, "on", False):
             return None, "none is running for this project, and this call does not start one"
         failed = _FAILED.get(key)
@@ -1578,6 +1579,7 @@ def _position_request(method, path, line, column, project_root, extra=None, thin
         release(client)
 
 
+# One request from opening its files to reading its answer; the complexity predates _drop_gone. skipcq: PY-R1000
 def _ask_position(client, method, path, line, column, extra, thin, uses):
     # Another call on another thread may be using this server; wait for it only as long as this call's
     # budget allows, then fall back to the name-based answer like any other server failure.
@@ -1622,11 +1624,7 @@ def _ask_position(client, method, path, line, column, extra, thin, uses):
             with _LOCK:
                 for key, value in list(_CLIENTS.items()):
                     if value is client:
-                        _CLIENTS.pop(key)
-                        if client.dead != "stopped" and getattr(client, "key", None) == key:
-                            # It went on its own while a call used it: the next call would start it again and
-                            # wait for it again (see DEAD_WAIT_S).
-                            _DEAD[key] = (time.monotonic(), (_DEAD.get(key) or (0, 0))[1] + 1)
+                        _drop_gone(key, client)
         raise
     finally:
         client.use_lock.release()
