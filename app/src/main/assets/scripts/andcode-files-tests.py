@@ -124,6 +124,13 @@ def _project_root(args):
     return root if root.is_dir() else root.parent
 
 
+def _project_top(root):
+    """How far up from [root], the folder asked about, its runners are looked for: to the top of its git work tree, or
+    outside git to the current folder. A Gradle module's settings and wrapper lie above it, and a package's node_modules."""
+    here = Path.cwd()
+    return _up_to(root, Path(root.anchor), (".git",)) or (here if here in root.parents else root)
+
+
 def _is_test(path, root):
     return bool(TEST_PATH.search(S._rel(path, root).replace(os.sep, "/")))
 
@@ -271,16 +278,17 @@ def _kind(path):
     return None
 
 
-def _home_of(kind, path, root):
-    """The directory a file's runner works from: its Gradle module, package.json, go.mod, crate or Python project."""
+def _home_of(kind, path, root, top):
+    """The directory a file's runner works from: its Gradle module, package.json, go.mod or crate, looked for up to
+    [top], or its Python project, up to [root]: with no file to mark it, the folder asked about is where its imports start."""
     if kind == "gradle":
-        return _up_to(path, root, GRADLE_BUILD_FILES)
+        return _up_to(path, top, GRADLE_BUILD_FILES)
     if kind == "js":
-        return _up_to(path, root, ("package.json",))
+        return _up_to(path, top, ("package.json",))
     if kind == "go":
-        return _up_to(path, root, ("go.mod",))
+        return _up_to(path, top, ("go.mod",))
     if kind == "cargo":
-        return _up_to(path, root, ("Cargo.toml",))
+        return _up_to(path, top, ("Cargo.toml",))
     if kind == "python":
         return _up_to(path, root, PYTHON_MARKERS) or root
     return None
@@ -392,13 +400,14 @@ def _too_many(root, files, count, how, names, sample):
     return text + ' Or pass scope: "all" to run every test.'
 
 
-def _select(root, files, kinds, graph, plan):
-    """{(kind, home): set of test files} for the changed or given files of the kinds that pick by test file."""
+def _select(root, top, files, kinds, graph, plan):
+    """{(kind, home): set of test files} for the changed or given files of the kinds that pick by test file: tests under
+    [root], run from their homes in the project at [top]."""
     listing = None
     selected = {}
 
     def add(kind, path, how):
-        home = _home_of(kind, path, root)
+        home = _home_of(kind, path, root, top)
         if home is None:
             return
         bucket = selected.setdefault((kind, home), set())
@@ -416,9 +425,9 @@ def _select(root, files, kinds, graph, plan):
             continue
         if listing is None:
             listing = [p for p in S.list_files(root) if _is_test(p, root)]
-        home = _home_of(kind, path, root)
+        home = _home_of(kind, path, root, top)
         for test in _named_tests(path, listing, kind):
-            if home is None or _home_of(kind, test, root) == home:
+            if home is None or _home_of(kind, test, root, top) == home:
                 add(kind, test, "name")
     for test in graph:
         path = Path(test).resolve()
@@ -431,16 +440,19 @@ def _select(root, files, kinds, graph, plan):
 # ----------------------------------------------------------------------------- runners
 
 
-def _gradle_root(module, root):
-    return _up_to(module, root, GRADLE_SETTINGS + ("gradlew",)) or module
+def _gradle_root(module, top):
+    return _up_to(module, top, GRADLE_SETTINGS + ("gradlew",)) or module
 
 
-def _gradle_cmd(gradle_root):
-    wrapper = gradle_root / "gradlew"
-    if wrapper.is_file():
+def _gradle_cmd(gradle_root, top):
+    """The build's own wrapper, else the installed gradle, else the wrapper of the build around it, up to [top]: an
+    included build (build-logic/) has none of its own."""
+    found = None if (gradle_root / "gradlew").is_file() else S._which("gradle")  # skipcq: PYL-W0212
+    above = None if found else _up_to(gradle_root, top, ("gradlew",))
+    if above:
+        wrapper = above / "gradlew"
         # A wrapper checked out without its executable bit still runs through sh.
         return [str(wrapper)] if os.access(wrapper, os.X_OK) else ["sh", str(wrapper)]
-    found = S._which("gradle")
     if found is None:
         raise S.ToolError(f"no gradlew in {S._show(gradle_root)} and gradle is not installed")
     return [found]
@@ -504,14 +516,16 @@ def _arg_path(path, home):
     return "./" + rel if rel.startswith("-") else rel
 
 
-def _plan_gradle(plan, modules, root, args, everything):
+# Each build's modules with their tasks and filters; the complexity predates a build above the folder asked about.
+# skipcq: PY-R1000
+def _plan_gradle(plan, modules, top, args, everything):
     """[modules]: {module dir: set of test files, or None for all its tests}."""
     by_root = {}
     for module, tests in modules.items():
-        by_root.setdefault(_gradle_root(module, root), []).append((module, tests))
+        by_root.setdefault(_gradle_root(module, top), []).append((module, tests))
     name = (args.get("name") or "").strip()
     for gradle_root, entries in sorted(by_root.items()):
-        cmd = _gradle_cmd(gradle_root)
+        cmd = _gradle_cmd(gradle_root, top)
         tasks, filters, collect, count, device = [], [], [], 0, 0
         for module, tests in sorted(entries, key=lambda e: str(e[0])):
             task = _gradle_task(module, (args.get("gradle_task") or "").strip())
@@ -565,7 +579,7 @@ def _plan_python(plan, homes, args, job_dir):
         plan.runs.append(Run(label, cmd, home, "junit", report=report, selected=len(tests or ())))
 
 
-def _js_runner(home, root):
+def _js_runner(home, top):
     try:
         package = json.loads((home / "package.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -579,7 +593,7 @@ def _js_runner(home, root):
                 binary = current / "node_modules" / ".bin" / runner
                 if binary.exists():
                     return runner, [str(binary)]
-                if current == root or root not in current.parents:
+                if current == top or top not in current.parents:
                     break
                 current = current.parent
             npx = S._which("npx")
@@ -589,9 +603,9 @@ def _js_runner(home, root):
     return None, None
 
 
-def _plan_js(plan, homes, root, args, job_dir, everything):
+def _plan_js(plan, homes, top, args, job_dir, everything):
     for index, (home, sources) in enumerate(sorted(homes.items(), key=lambda e: str(e[0]))):
-        runner, base_cmd = _js_runner(home, root)
+        runner, base_cmd = _js_runner(home, top)
         where = S._show(home)
         if runner is None:
             plan.notes.append(f"{where}: no Jest or Vitest in package.json, so its tests were not picked; run its test script with scope: \"all\" through your shell.")
@@ -649,16 +663,25 @@ def _plan_cargo(plan, homes, args):
         plan.runs.append(Run(f"cargo test {crate.group(1) if crate else S._show(home)}", cmd, home, "cargo"))
 
 
-def _whole_project(root):
-    """{kind: [homes]} for running every test of the project at [root]."""
+def _gradle_modules(root, top):
+    """The modules with tests under [root] of the Gradle build it is or lies in, looked for up to [top]; [root] itself for
+    a build or a module that has none, so that Gradle says what there is; [] outside a build."""
+    if not _up_to(root, top, GRADLE_SETTINGS + GRADLE_BUILD_FILES):
+        return []
+    builds = [build.parent for build in S.list_files(root) if build.name in GRADLE_BUILD_FILES]
+    modules = sorted({module for module in builds if (module / "src" / "test").is_dir()})
+    if any((root / name).is_file() for name in GRADLE_SETTINGS + GRADLE_BUILD_FILES):
+        return modules or [root]
+    # A folder of the build around it (lib/ of :lib:core): a build of its own further down is another project.
+    return [module for module in modules if _gradle_root(module, top) in root.parents]
+
+
+def _whole_project(root, top):
+    """{kind: [homes]} for running every test of the project at [root], a folder of the one at [top]."""
     homes = {}
-    if any((root / n).is_file() for n in GRADLE_SETTINGS + GRADLE_BUILD_FILES):
-        modules = []
-        for build in S.list_files(root):
-            module = build.parent
-            if build.name in GRADLE_BUILD_FILES and (module / "src" / "test").is_dir():
-                modules.append(module)
-        homes["gradle"] = sorted(set(modules)) or [root]
+    modules = _gradle_modules(root, top)
+    if modules:
+        homes["gradle"] = modules
     if (root / "package.json").is_file():
         homes["js"] = [root]
     if any((root / n).is_file() for n in PYTHON_MARKERS + ("conftest.py",)) or (root / "tests").is_dir() and any((root / "tests").glob("test_*.py")):
@@ -670,6 +693,15 @@ def _whole_project(root):
     return homes
 
 
+def _no_project(root, top):
+    """The refusal of scope all for a folder that holds no project, with the one it lies in."""
+    around = _up_to(root, top, GRADLE_SETTINGS + GRADLE_BUILD_FILES + PYTHON_MARKERS + ("package.json", "go.mod", "Cargo.toml"))
+    hint = f" (it is part of the one at {S._show(around)})" if around else ""  # skipcq: PYL-W0212
+    return f"found no Gradle, Python, Node, Go or Cargo project at {S._show(root)}{hint}; pass path"  # skipcq: PYL-W0212
+
+
+# Every scope and every runner, each with its files; the complexity predates a build above the folder asked about.
+# skipcq: PY-R1000
 def make_plan(root, args, job_dir):
     plan = Plan()
     scope = str(args.get("scope") or ("files" if args.get("files") else "changed")).strip()
@@ -685,17 +717,18 @@ def make_plan(root, args, job_dir):
     if runner:
         kinds = {{"pytest": "python", "jest": "js", "vitest": "js"}.get(runner, runner)}
 
+    top = _project_top(root)
     if scope == "all":
-        homes = _whole_project(root)
+        homes = _whole_project(root, top)
         if not homes:
-            raise S.ToolError(f"found no Gradle, Python, Node, Go or Cargo project at {S._show(root)}; pass path")
+            raise S.ToolError(_no_project(root, top))
         homes = {k: v for k, v in homes.items() if k in kinds}
         if "gradle" in homes:
-            _plan_gradle(plan, {m: None for m in homes["gradle"]}, root, args, True)
+            _plan_gradle(plan, {m: None for m in homes["gradle"]}, top, args, True)
         if "python" in homes:
             _plan_python(plan, {h: None for h in homes["python"]}, args, job_dir)
         if "js" in homes:
-            _plan_js(plan, {h: None for h in homes["js"]}, root, args, job_dir, True)
+            _plan_js(plan, {h: None for h in homes["js"]}, top, args, job_dir, True)
         if "go" in homes:
             _plan_go(plan, {h: None for h in homes["go"]}, args)
         if "cargo" in homes:
@@ -724,7 +757,7 @@ def make_plan(root, args, job_dir):
         kind = _kind(path)
         if kind not in kinds:
             continue
-        home = _home_of(kind, path, root)
+        home = _home_of(kind, path, root, top)
         if home is None:
             continue
         if kind == "js":
@@ -758,12 +791,12 @@ def make_plan(root, args, job_dir):
 
         names = (stop.get("names") or info.get("search_names")) if stop.get("estimate") else info.get("names")
         raise S.ToolError(_too_many(root, files, info["tests"], how, names or [], [Path(p) for p in info.get("sample", [])]))
-    picked = _select(root, files, kinds & {"gradle", "python"}, graph, plan)
+    picked = _select(root, top, files, kinds & {"gradle", "python"}, graph, plan)
     gradle = {home: tests for (kind, home), tests in picked.items() if kind == "gradle"}
     python = {home: tests for (kind, home), tests in picked.items() if kind == "python"}
     for test in graph:
         path = Path(test)
-        home = _home_of("go", path, root) if path.suffix == ".go" and "go" in kinds else None
+        home = _home_of("go", path, root, top) if path.suffix == ".go" and "go" in kinds else None
         if home is not None and path.parent not in go.get(home, ()):
             go.setdefault(home, set()).add(path.parent)
             plan.picked["graph"] += 1
@@ -775,9 +808,9 @@ def make_plan(root, args, job_dir):
 
         sample = sorted(set().union(*gradle.values(), *python.values()))[:5]
         raise S.ToolError(_too_many(root, files, total, near, [], sample))
-    _plan_gradle(plan, gradle, root, args, False)
+    _plan_gradle(plan, gradle, top, args, False)
     _plan_python(plan, python, args, job_dir)
-    _plan_js(plan, js, root, args, job_dir, False)
+    _plan_js(plan, js, top, args, job_dir, False)
     _plan_go(plan, go, args)
     _plan_cargo(plan, cargo, args)
     return plan
@@ -1370,6 +1403,18 @@ def _near(one, other):
     return one == other or one in other.parents or other in one.parents
 
 
+def _builds(plan):
+    """The folders of the Gradle builds that [plan] runs."""
+    return {run.cwd for run in plan.runs if run.collect is not None}
+
+
+def _refuse_second(matches):
+    """An error when a job that [matches] is still running: a project's tests run once at a time."""
+    for job in _JOBS.values():
+        if job.running() and matches(job):
+            raise S.ToolError(f"tests are already running here (job {job.id}); call files_test_results with that job, or cancel it")
+
+
 # A run from its arguments to its report, each way there is nothing to run told apart; the complexity predates runs
 # being kept on disk. skipcq: PY-R1000
 def tool_run_tests(args):
@@ -1381,15 +1426,17 @@ def tool_run_tests(args):
     if str(args.get("name") or "").strip().startswith("-"):
         raise S.ToolError("name can't start with '-' (it would be read as an option)")
     with _JOBS_LOCK:
-        for job in _JOBS.values():
-            if job.running() and _near(job.root, root):
-                raise S.ToolError(f"tests are already running here (job {job.id}); call files_test_results with that job, or cancel it")
+        _refuse_second(lambda job: _near(job.root, root))
         cache = _cache_dir()
         job_id, job_dir = _reserve(cache)
     job = None
     try:
         plan = make_plan(root, args, job_dir)
         if plan.runs and args.get("dry_run") is not True and not _not_wanted():
+            # Two modules asked about by their paths are runs of one Gradle build.
+            builds = _builds(plan)
+            with _JOBS_LOCK:
+                _refuse_second(lambda job: not builds.isdisjoint(_builds(job.plan)))
             job = Job(job_id, root, plan, job_dir, timeout, max_failures, max_chars)
     finally:
         if job is None:
