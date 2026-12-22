@@ -35,7 +35,7 @@ class FilesSyntaxChainsScriptTest : FilesScriptProject() {
         )
         // The other class of the name is out of reach, however low the confidence asked for.
         assertEquals(emptyList<String>(), rows("Widget.isBusy"))
-        val references = tool("files_find_references", """{"name": "$BUSY"}""")
+        val references = tool(REFERENCES, """{"name": "$BUSY"}""")
         listOf(6, 7, 8).forEach { line ->
             val listed = references.lines().single { it.startsWith("  $line: ") }
             assertTrue(references, listed.endsWith("calls $BUSY in $DRAW"))
@@ -77,9 +77,9 @@ class FilesSyntaxChainsScriptTest : FilesScriptProject() {
         assertEquals(listOf("13 likely: $call"), rows("Pen.paint"))
         assertEquals(emptyList<String>(), rows("Brush.paint"))
         // The references of the class that implements it keep the call, under the name it is made by.
-        val references = tool("files_find_references", """{"name": "Pen.paint"}""")
+        val references = tool(REFERENCES, """{"name": "Pen.paint"}""")
         assertTrue(references, references.contains("  13: sheet.drawn.paint()  — calls Drawn.paint in use (likely Pen.paint)"))
-        assertFalse(tool("files_find_references", """{"name": "Brush.paint"}""").contains("  13: "))
+        assertFalse(tool(REFERENCES, """{"name": "Brush.paint"}""").contains("  13: "))
     }
 
     @Test
@@ -158,11 +158,12 @@ class FilesSyntaxChainsScriptTest : FilesScriptProject() {
 
     private fun writeScreen(vararg calls: String) {
         val head = listOf(PACKAGE, "class Screen(", "    private val state: State,", ") {", "    fun draw() {")
-        write("src/demo/Screen.kt", (head + calls + listOf("    }", "}")).joinToString("\n"))
+        write("src/demo/Screen.kt", (head + calls + listOf("    }\n}")).joinToString("\n"))
     }
 
     private companion object {
         const val PACKAGE = "package demo"
+        const val REFERENCES = "files_find_references"
         const val BUSY = "Status.isBusy"
         const val DRAW = "Screen.draw"
         val ROW = Regex("""^\s+\d+ (exact|likely|possible): """)
