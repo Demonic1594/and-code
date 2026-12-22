@@ -53,10 +53,19 @@ class FilesTestPlacesScriptTest : FilesScriptProject() {
         write("web/packages/b/android/src/test/kotlin/demo/ShellTest.kt", "class ShellTest")
         inGit()
 
-        // No gradle of the machine's own.
-        val wrapped = run("build-logic", environment = GIT + ("PATH" to "/usr/bin:/bin"))
+        val commands =
+            python(
+                "tests = m.MODULES['andcode_files_tests']",
+                "from pathlib import Path",
+                "folder = Path.cwd() / 'build-logic'",
+                "for own in (None, '/opt/gradle'):",
+                "    m._which = lambda *names, own=own: own",
+                "    print(tests._gradle_cmd(folder, Path.cwd()))",
+            )
 
-        assertEquals(gradle(":test", "build-logic"), wrapped)
+        // The machine's own gradle comes before a wrapper that is another build's.
+        assertEquals("['${project.canonicalPath}/gradlew']\n['/opt/gradle']", commands)
+        assertTrue(run("build-logic").startsWith("(cd build-logic && "))
         // The Android app of a web project is not the tests of the folder it is in.
         assertTrue(run("web/packages/b").startsWith("ERROR found no Gradle"))
     }
@@ -168,18 +177,14 @@ class FilesTestPlacesScriptTest : FilesScriptProject() {
         path: String,
         scope: String = "all",
         vararg files: String,
-        environment: Map<String, String> = GIT,
     ): String {
         val arguments = JSONObject().put("path", path).put("scope", scope).put("dry_run", true)
         if (files.isNotEmpty()) arguments.put("files", files.map { File(project, it).path })
-        val reply = callTool("files_run_tests", arguments.toString(), environment)
+        val reply = callTool("files_run_tests", arguments.toString(), GIT)
         return reply.lines().firstOrNull { it.startsWith("  $ ") }?.removePrefix("  $ ") ?: reply
     }
 
-    private fun gradle(
-        tasks: String,
-        folder: String = ".",
-    ) = "(cd $folder && ${project.canonicalPath}/gradlew $tasks --continue --console=plain)"
+    private fun gradle(tasks: String) = "(cd . && ${project.canonicalPath}/gradlew $tasks --continue --console=plain)"
 
     private fun inGit() {
         assumeTrue("needs git", starts("git", "--version"))

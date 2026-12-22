@@ -1402,6 +1402,11 @@ def _near(one, other):
     return one == other or one in other.parents or other in one.parents
 
 
+def _builds(plan):
+    """The folders of the Gradle builds that [plan] runs."""
+    return {run.cwd for run in plan.runs if run.collect is not None}
+
+
 def _refuse_second(matches):
     """An error when a job that [matches] is still running: a project's tests run once at a time."""
     for job in _JOBS.values():
@@ -1427,10 +1432,10 @@ def tool_run_tests(args):
     try:
         plan = make_plan(root, args, job_dir)
         if plan.runs and args.get("dry_run") is not True and not _not_wanted():
-            # Two modules asked about by their paths are runs of one build.
-            folders = {run.cwd for run in plan.runs}
+            # Two modules asked about by their paths are runs of one Gradle build.
+            builds = _builds(plan)
             with _JOBS_LOCK:
-                _refuse_second(lambda job: not folders.isdisjoint(run.cwd for run in job.plan.runs))
+                _refuse_second(lambda job: not builds.isdisjoint(_builds(job.plan)))
             job = Job(job_id, root, plan, job_dir, timeout, max_failures, max_chars)
     finally:
         if job is None:
