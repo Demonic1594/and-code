@@ -1,0 +1,105 @@
+package com.yugahashimoto.andcode.runtime.local
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * Where `files_apply_patch` and `files_edit` (`andcode-files-edit.py`) take a text to be that the file
+ * holds several times or spaces in another way, run under the host's python3: never another place than
+ * the one meant without saying so.
+ */
+class FilesPatchPlacesScriptTest : FilesScriptProject() {
+    @Test
+    fun `a hunk whose text repeats is not placed by a line number that is off`() {
+        writeTwice()
+
+        // Written for the second function, whose line is 8, with the number a little off.
+        val off = patch("@@ -4,1 +4,1 @@", PASS, RETURN)
+
+        assertTrue(off, off.startsWith(ERROR))
+        assertTrue(off, off.contains("hunk 1 is not at line 4, and its text is at 2 places (lines 2, 8)."))
+        assertTrue(off, off.contains("Correct its line number, or add context lines that only the right place has."))
+        assertEquals(twice, read(TWICE))
+    }
+
+    @Test
+    fun `a hunk whose text repeats goes to the line its header names`() {
+        writeTwice()
+
+        val reply = patch("@@ -8,1 +8,1 @@", PASS, RETURN)
+
+        assertTrue(reply, !reply.startsWith(ERROR))
+        assertEquals(changed, read(TWICE))
+    }
+
+    @Test
+    fun `a hunk whose text repeats is off by as much as the hunk before it was`() {
+        // The file gained two lines at its top after the diff was made.
+        writeTwice("import a\nimport b\n")
+
+        val reply = patch("@@ -4,1 +4,1 @@", "-x = 1", "+x = 3", "@@ -8,1 +8,1 @@", PASS, RETURN)
+
+        assertTrue(reply, !reply.startsWith(ERROR))
+        assertEquals("import a\nimport b\n" + changed.replace("x = 1", "x = 3"), read(TWICE))
+    }
+
+    @Test
+    fun `a hunk whose text is in one place only applies whatever its line number`() {
+        writeTwice()
+
+        patch("@@ -40,2 +40,2 @@", " def two():", PASS, RETURN)
+
+        assertEquals(changed, read(TWICE))
+    }
+
+    @Test
+    fun `text that starts partway through a line is found when it is spaced another way`() {
+        write(SPACED, "val total = sum( first,   second ) + rest", "call(one,", "        two)")
+
+        val inside = edit("sum( first, second )", "sum(all)")
+        val across = edit("(one,\n  two)", "(both)")
+
+        assertTrue(inside, inside.contains("collapsed whitespace within lines"))
+        assertTrue(across, across.startsWith("1 edit(s) applied."))
+        assertEquals("val total = sum(all) + rest\ncall(both)\n", read(SPACED))
+    }
+
+    @Test
+    fun `whitespace that old_text has none of is not made up`() {
+        write(SPACED, "val a = foo (bar)", "val b = foo(  bar)")
+
+        val reply = edit("foo(bar)", "x")
+
+        assertTrue(reply, reply.startsWith(ERROR))
+        assertEquals("val a = foo (bar)\nval b = foo(  bar)\n", read(SPACED))
+    }
+
+    private val twice = "def one():\n    pass\n\nx = 1\ny = 2\n\ndef two():\n    pass\n"
+
+    private val changed = twice.removeSuffix("pass\n") + "return 2\n"
+
+    private fun writeTwice(above: String = "") = File(project, TWICE).writeText(above + twice)
+
+    private fun patch(vararg hunks: String): String {
+        val text = (listOf("--- a/$TWICE", "+++ b/$TWICE") + hunks).joinToString("\n")
+        return callTool("files_apply_patch", JSONObject().put("patch", text).toString())
+    }
+
+    private fun edit(
+        old: String,
+        new: String,
+    ): String {
+        val edit = JSONObject().put("path", SPACED).put("old_text", old).put("new_text", new)
+        return callTool("files_edit", JSONObject().put("edits", JSONArray().put(edit)).toString())
+    }
+}
+
+private const val TWICE = "twice.py"
+private const val SPACED = "spaced.kt"
+private const val PASS = "-    pass"
+private const val RETURN = "+    return 2"
+private const val ERROR = "ERROR "

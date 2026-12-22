@@ -9,8 +9,8 @@ only tools of the server that write files:
   lines between are old text's own), and the edits are written
   all together or not at all.
 - ``files_apply_patch``: a unified diff (as git diff or diff -u write it), placed by its text
-  rather than its line numbers, so a hunk whose numbers or counts are off still applies. New and
-  deleted files included; all or nothing.
+  rather than its line numbers, so a hunk whose numbers or counts are off still applies where its
+  text is in one place only. New and deleted files included; all or nothing.
 - ``files_structural_replace``: an ast-grep pattern and rewrite, applied here from ast-grep's
   JSON so the change can be previewed as a diff first.
 - ``files_rename_symbol``: a class, function or method renamed at its definition and at the uses
@@ -575,6 +575,17 @@ def _found(text, piece):
     return found
 
 
+def _spaced_found(text, old):
+    """
+    Where [old] is in [text] when only the width of its whitespace differs, line by line: the comparison of the
+    "collapsed whitespace" strategy for a piece that starts or ends partway through a line, which no comparison of
+    whole lines finds. Whitespace stands only where [old] has some.
+    """
+    gap = r"[^\S\r\n]"
+    rows = [f"{gap}+".join(re.escape(word) for word in line.split()) for line in old.strip().splitlines()]
+    return [match.span() for match in re.finditer(rf"{gap}*\r?\n{gap}*".join(rows), text)] if rows else []
+
+
 # The strategies, loosest last; each returns the spans of [text] it takes to be [old].
 STRATEGIES = (
     ("exact", _found),
@@ -582,6 +593,7 @@ STRATEGIES = (
     ("collapsed whitespace", lambda text, old: _block_matches(text, old, lambda have, want: [_collapse(h) for h in have] == [_collapse(w) for w in want])),
     ("shifted indentation", lambda text, old: _block_matches(text, old, lambda have, want: _dedent(have) == _dedent(want))),
     ("trimmed text", lambda text, old: _found(text, old.strip()) if old.strip() and old.strip() != old else []),
+    ("collapsed whitespace within lines", _spaced_found),
     ("first and last lines", _anchor_matches),
 )
 
@@ -1087,37 +1099,74 @@ def _inside(path, base):
         return False
 
 
-def _count_places(lines, before):
-    """How many places in [lines] hold [before] exactly."""
-    size = len(before)
-    want = [b.rstrip("\r") for b in before]
-    return sum(
-        1
-        for start in range(len(lines) - size + 1)
-        if all(lines[start + k].rstrip("\r") == want[k] for k in range(size))
+def _places(lines, before, norm=lambda line: line.rstrip("\r"), first=0):
+    """The line indexes, from [first] on, where [lines] hold [before], each line compared as [norm] gives it."""
+    want = [norm(line) for line in before]
+    size = len(want)
+    return [
+        start
+        for start in range(first, len(lines) - size + 1)
+        if norm(lines[start]) == want[0] and all(norm(lines[start + k]) == want[k] for k in range(1, size))
+    ]
+
+
+def _loose_places(lines, before, first=0):
+    """(the places of [before] in [lines] from [first] on, how it matched): exactly, else ignoring whitespace."""
+    for name, places in (("exact", _places(lines, before, first=first)), ("ignoring whitespace", _places(lines, before, _collapse, first))):
+        if places:
+            return places, name
+    return [], None
+
+
+def _place_by_number(where, lines, number, hunk, hint, drift):
+    """
+    (the line index where hunk [number] of the file [where] goes, how it matched), (None, None) where its text is nowhere:
+    the line its header names ([hint], with the lines the hunks before it added), or that line moved by as much as the
+    hunk before it was ([drift]: the file changed above them both). Anywhere else its text must be the file's only
+    one: `git apply` takes the nearest, which is another function's line when a header written by hand is a little off.
+    """
+    if not hunk["before"]:
+        return min(max(hint + drift, 0), len(lines)), "exact"
+    places, how = _loose_places(lines, hunk["before"])
+    for start in (hint, hint + drift):
+        if start in places:
+            return start, how
+    if len(places) > 1:
+        shown = ", ".join(str(start + 1) for start in places[:8]) + (", ..." if len(places) > 8 else "")
+        raise S.ToolError(
+            f"{where}: hunk {number} is not at line {hunk['line']}, and its text is at {len(places)} places (lines {shown}). "
+            "Correct its line number, or add context lines that only the right place has."
+        )
+    return (places[0], how) if places else (None, None)
+
+
+def _place_bare(change, lines, number, hunk, after_last):
+    """
+    (the line index where hunk [number] of [change]'s file goes, how it matched) for a hunk with no line numbers: the
+    first place of its text after [after_last], where the hunk before it ended, else the nearest before that. A note
+    of the call says which place was taken and how many others hold the text.
+    """
+    if not hunk["before"]:
+        raise S.ToolError(
+            f"{_label(change.path)}: hunk {number} has a bare @@ and no context or removed lines, so there is "
+            "nothing to place it by; write its header as @@ -a,b +c,d @@ or add a context line"
+        )
+    places, how = _loose_places(lines, hunk["before"], after_last)
+    where = "after the hunk before it" if number > 1 else "from the top of the file"
+    if not places:
+        places, how = _loose_places(lines, hunk["before"])
+        places.reverse()  # the nearest before it
+        where = "before the hunk before it, since its text is not after it"
+    if not places:
+        first = next((b for b in hunk["before"] if b.strip()), "")
+        raise S.ToolError(f"{_label(change.path)}: hunk {number} (a bare @@) does not match the file.{_closest(change.after or '', first)}")
+    many = len(_places(lines, hunk["before"]))
+    others = f"; its text is also at {many - 1} other place(s)" if many > 1 else ""
+    change.notes.append(
+        f"hunk {number} has no line numbers; placed by its text at line {places[0] + 1}, the first match {where}"
+        f"{others}; check the diff"
     )
-
-
-def _find_hunk(lines, before, hint, first=0):
-    """
-    The line index where [before] sits in [lines], nearest [hint]; exact first, then ignoring whitespace.
-    Only places from line index [first] on are considered.
-    """
-    if not before:
-        return min(max(hint, 0), len(lines)), "exact"
-    size = len(before)
-    for name, norm in (("exact", lambda s: s.rstrip("\r")), ("ignoring whitespace", _collapse)):
-        want = [norm(b) for b in before]
-        best = None
-        for start in range(first, len(lines) - size + 1):
-            if norm(lines[start]) != want[0]:
-                continue
-            if all(norm(lines[start + k]) == want[k] for k in range(1, size)):
-                if best is None or abs(start - hint) < abs(best - hint):
-                    best = start
-        if best is not None:
-            return best, name
-    return None, None
+    return places[0], how
 
 
 def _json_stream(text):
@@ -1153,6 +1202,8 @@ def _split_keep(text):
     return text.split("\n")
 
 
+# A file's hunks placed and applied line by line, with how each line and the file end; the complexity predates the ways
+# a hunk is placed. skipcq: PY-R1000
 def _apply_hunks(change, hunks):
     text = change.after or ""
     newline = "\r\n" if "\r\n" in text else "\n"
@@ -1162,6 +1213,8 @@ def _apply_hunks(change, hunks):
     final = bool(lines) and lines[-1] == ""
     count = len(lines) - (1 if final else 0)
     offset = 0
+    # How far from its line the last hunk with one was found: the lines the file gained or lost above it.
+    drift = 0
     # Where the last hunk placed ended: a hunk with no line numbers is looked for from there.
     after_last = 0
     # Bare hunks can be placed out of order, so the last hunk by number need not be the one at the end.
@@ -1170,34 +1223,16 @@ def _apply_hunks(change, hunks):
         if hunk["line"] is None and not hunk["before"] and count == 0:
             # Only added lines, into a new or empty file: they are the whole file, so there is one place.
             hunk["line"] = 1
-        if hunk["line"] is None:
-            if not hunk["before"]:
-                raise S.ToolError(
-                    f"{_label(change.path)}: hunk {number} has a bare @@ and no context or removed lines, so there is "
-                    "nothing to place it by; write its header as @@ -a,b +c,d @@ or add a context line"
-                )
-            start, how = _find_hunk(lines, hunk["before"], after_last, after_last)
-            where = "after the hunk before it" if number > 1 else "from the top of the file"
-            if start is None:
-                start, how = _find_hunk(lines, hunk["before"], after_last)
-                where = "before the hunk before it, since its text is not after it"
-            if start is None:
-                first = next((b for b in hunk["before"] if b.strip()), "")
-                raise S.ToolError(f"{_label(change.path)}: hunk {number} (a bare @@) does not match the file.{_closest(text, first)}")
+        bare = hunk["line"] is None
+        if bare:
+            start, how = _place_bare(change, lines, number, hunk, after_last)
             hunk["line"] = start + 1 - offset
-            many = _count_places(lines, hunk["before"])
-            others = f"; its text is also at {many - 1} other place(s)" if many > 1 else ""
-            change.notes.append(
-                f"hunk {number} has no line numbers; placed by its text at line {start + 1}, the first match {where}"
-                f"{others}; check the diff"
-            )
-            bare = True
-        else:
-            bare = False
         # "-l,0" is a hunk that removes nothing and comes after old line l; any other starts at its line.
         hint = hunk["line"] + offset if hunk["after_line"] else hunk["line"] - 1 + offset
         if not bare:
-            start, how = _find_hunk(lines, hunk["before"], hint)
+            start, how = _place_by_number(_label(change.path), lines, number, hunk, hint, drift)
+            if start is not None and hunk["before"]:
+                drift = start - hint
         present = count + offset
         if not hunk["before"] and start is not None:
             # Placed by its line number alone, which may name a line past the end of the file.
@@ -1716,13 +1751,13 @@ def _tools():
             "name": "files_apply_patch",
             "description": (
                 "Use instead of many edits for a large change: applies a unified diff (git diff format) under path, all files or none. "
-                "Hunks are placed by their text, so wrong line numbers or counts and whitespace differences don't matter. Creates, "
-                "deletes and renames files. Returns the diff as applied."
+                "Hunks are placed by their text, so whitespace differences and wrong line numbers or counts don't matter, unless "
+                "the text is in several places. Creates, deletes and renames files. Returns the diff as applied."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "patch": {"type": "string", "description": "A unified diff in git format (--- a/path, +++ b/path, @@ hunks). Hunks are placed by their text, so line numbers need not be right."},
+                    "patch": {"type": "string", "description": "A unified diff in git format (--- a/path, +++ b/path, @@ hunks). Hunks are placed by their text; line numbers need to be right only where that text repeats."},
                     "path": {"type": "string", "description": "Folder the patch's paths are relative to, and the files it may change. Default '.'. Paths as files_edit and replies write them (from the current folder) are taken too when the files are not under path."},
                     "dry_run": dry_run_off,
                     "max_chars": max_chars,
