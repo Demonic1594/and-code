@@ -313,14 +313,16 @@ class FilesMcpScriptTest : FilesMcpScriptHarness() {
                 "markers = [n for n in os.listdir('.') if n.startswith('.andcode-index-sync')]",
                 // For an instant after a marker file was removed the index can still hold it: never shown.
                 "m._tgrep_ready = lambda root: ('tgrep', top / 'index', [], top, native)",
-                "marker_hit = (str(top / '.andcode-index-sync-1-ab'), 1, 'andcode-sync-x', False)",
-                "real_hit = (str(top / 'real.py'), 1, 'andcode-sync-x', False)",
-                "m._rg_matches = lambda cmd, cwd: [marker_hit, real_hit]",
+                "def hit(name):",
+                "    data = {'path': {'text': str(top / name)}, 'lines': {'text': 'andcode-sync-x'}, 'line_number': 1, 'submatches': []}",
+                "    return json.dumps({'type': 'match', 'data': data}, separators=(',', ':')).encode()",
+                "m._rg_lines = lambda cmd, cwd: (hit(name) for name in ('.andcode-index-sync-1-ab', 'real.py'))",
                 "found, note = m._grep(top, top, ['-F'], 'andcode-sync-x', None)",
                 "shown = [os.path.basename(match[0]) for match in found]",
+                "shown += [os.path.basename(path) for path in m._search(top, {'pattern': 'andcode-sync-x'}, 0, lambda *_: True)[0]]",
                 "print(json.dumps([polling, unset, caught_up, markers, shown, m._LAST_SEARCH, note]))",
             )
-        assertEquals("[false, false, true, [], [\"real.py\"], \"index\", \"\"]", result)
+        assertEquals("[false, false, true, [], [\"real.py\", \"real.py\"], \"index\", \"\"]", result)
     }
 
     @Test
