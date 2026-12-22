@@ -1050,6 +1050,13 @@ def _closed(hunk):
     return bool(hunk["lines"])
 
 
+def _opened(line):
+    """The hunk that the header [line] opens, by its numbers or by the text after its ``@@``."""
+    match = _HUNK.match(line)
+    # "-l,0": the hunk removes nothing and comes after old line l (see _Placed._order).
+    return _hunk(int(match.group(1)), match.group(2) == "0") if match else _hunk(header=line[2:])
+
+
 def _only_blank(hunk):
     """Whether [hunk] holds nothing yet, or empty lines alone."""
     return not any(tag != " " or text.strip() for tag, text, _ in hunk["lines"])
@@ -1065,7 +1072,7 @@ def _marked_line(entry, line):
             entry["hunks"][-1].update(at_end=True, ends=True)
         return bool(entry["hunks"])
     if not adds and _BARE_HUNK.match(line):
-        opened = _hunk(header=line[2:]) | {"marked": True}
+        opened = _opened(line) | {"marked": True}
         if entry["hunks"] and _only_blank(entry["hunks"][-1]):
             # "@@ class Page", then "@@ def render": the second is looked for below the first.
             opened["anchors"] = entry["hunks"].pop()["anchors"] + opened["anchors"]
@@ -1163,8 +1170,7 @@ def parse_patch(text):
                         " (or '*** Begin Patch' and '*** Update File: path')"
                     )
                 raise S.ToolError(f"hunk before any ---/+++ file header: {line}")
-            # "-l,0": the hunk removes nothing and comes after old line l (see _Placed._order).
-            hunk = _hunk(int(match.group(1)), match.group(2) == "0") if match else _hunk(header=line[2:])
+            hunk = _opened(line)
             current["hunks"].append(hunk)
             i += 1
             last = None
@@ -1325,7 +1331,7 @@ class _Placed:
             if index < at:
                 break
             if index < at + taken:
-                return at + moved + min(index - at, max(given - 1, 0))
+                return max(at + moved + min(index - at, max(given - 1, 0)), 0)
             moved += given - taken
         return index + moved
 
@@ -1469,8 +1475,7 @@ def _start_below(old, hunk, placed, before):
             break
     hunk["named"] = at
     there = placed.now(at)
-    # Hunks come in the order of the file. Only a line above the one the hunk before it names says that these do not.
-    return (there, there if sure and at < since else max(there, ended)), None
+    return (there, max(there, ended)), None
 
 
 def _place_bare(change, lines, old, number, hunk, placed, before):

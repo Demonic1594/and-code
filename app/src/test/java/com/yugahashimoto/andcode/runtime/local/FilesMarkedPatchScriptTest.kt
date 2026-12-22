@@ -170,7 +170,7 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
     @Test
     fun `the line after @@ is looked for in the file as it was before the patch`() {
         val body = listOf("        self.lock()", "        self.draw()", "        self.log()", "        self.unlock()")
-        val old = (listOf("class A:", RENDER) + body + listOf("", "class B:", RENDER) + body)
+        val old = (listOf(CLASS_A, RENDER) + body + listOf("", "class B:", RENDER) + body)
         write(BIG, *old.toTypedArray())
 
         // The first hunk changes the very line that git writes after the second one's @@.
@@ -193,6 +193,30 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
 
             assertEquals("$first: $reply", "def big():\n    log()\n    ONE()\n    LOG()\n    two()\n", read(BIG))
         }
+    }
+
+    @Test
+    fun `a hunk that names the class around the function of the one before it goes after that one`() {
+        write(BIG, CLASS_A, "    def r(self):", LOG, "        one()", "    def s(self):", LOG, "        two()")
+
+        val reply =
+            apply(
+                "--- a/big.py\n+++ b/big.py\n@@ def r(self):\n-        one()\n+        ONE()\n@@ class A:\n-        log()\n+        LOG()\n",
+            )
+
+        val wanted =
+            listOf(CLASS_A, "    def r(self):", LOG, "        ONE()", "    def s(self):", "        LOG()", "        two()")
+        assertEquals(reply, wanted.joinToString("\n", postfix = "\n"), read(BIG))
+    }
+
+    @Test
+    fun `line numbers are taken in the other format too`() {
+        writeApp()
+
+        val reply = marked(UPDATE, "@@ -7,1 +7,1 @@", PASS, RETURNS)
+
+        assertEquals(reply, appWith(6, RETURNS.drop(1)), read(APP))
+        assertFalse(reply, reply.contains("no line numbers"))
     }
 
     @Test
@@ -292,6 +316,8 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
 }
 
 private const val APP = "app.py"
+private const val CLASS_A = "class A:"
+private const val LOG = "        log()"
 private const val RENDER = "    def render(self):"
 private const val UPDATE = "*** Update File: app.py"
 private const val ERROR = "ERROR "
