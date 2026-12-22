@@ -2477,11 +2477,21 @@ def _declared_type(reading, offset, name):
 
 
 def _field_type(reading, offset, name):
-    """The type of the property [name] of a type around the byte [offset], the innermost that has one (an inner class's
-    hides the outer one's); None where it says none, and where no type around has one."""
-    fields = {start: held[6] for around in [_types_around(reading, offset)] for start in around
-              for held in [reading["def"][at] for at in _inside(reading, start, name)] if held[2] in ("property", "param")}
-    return next((fields[start] or None for start in _types_around(reading, offset) if start in fields), None)
+    """The type of the property [name] that a name alone means at the byte [offset], by what the types and the anonymous
+    objects around it declare in the file, the innermost first; None where it says none, and where none has one."""
+    outside = False  # of the instances: past a class that is not an inner one
+    for start, kind, _ in _scopes(reading, offset):
+        if kind not in ("type", "object"):
+            continue
+        owners = _inside(reading, start, None)
+        if not outside or reading["def"].get(start, ("",) * 3)[2] == "object":
+            owners = [start, *owners]
+        for owner in owners:
+            fields = [reading["def"][at] for at in _inside(reading, owner, name) if reading["def"][at][2] in ("property", "param")]
+            if fields:
+                return fields[0][6] or None
+        outside = outside or _stands_alone(reading, start)
+    return None
 
 
 def _declared_around(reading, name, around):
@@ -2695,7 +2705,7 @@ def _tree_level(site, candidate, unique, evidence, peers=()):
         return _super_level(site, candidate)
     declared, known = evidence
     if declared is None:
-        return _on_chain_time(_chain_level, site, candidate, unique) if len(steps) > 1 or steps[0][0] == "this" else None
+        return _on_chain_time(_chain_level, site, candidate, unique, peers) if len(steps) > 1 or steps[0][0] == "this" else None
     level = _typed_level(declared, candidate, unique, site)
     return 0 if level == 1 and known else level
 
@@ -2775,7 +2785,7 @@ def _package_level(site, candidate, peers):
     if candidate.scope or candidate.path == site["path"]:
         return None
     reading, model = site["reading"], site["model"]
-    package = _TARGET_MODELS.get(candidate.path, {}).get("pkg", "")
+    package = _package_of(candidate.path)
     if _jvm_visibility(model, package, candidate.name) != "package":
         return None
     if any(held[0] == candidate.name for held in reading["def"].values()):
@@ -2786,9 +2796,8 @@ def _package_level(site, candidate, peers):
     if all("private" in held[9].split(",") for _, held in mine):
         return 0
     for peer in peers:
-        if not peer.scope and (peer.path, peer.line) != (candidate.path, candidate.line):
-            if (_TARGET_MODELS.get(peer.path) or models_for([peer.path]).get(peer.path, {})).get("pkg", "") == package:
-                return None
+        if not peer.scope and (peer.path, peer.line) != (candidate.path, candidate.line) and _package_of(peer.path) == package:
+            return None
     return 3 if _on_chain_time(_unclaimed, site, candidate.name) else None
 
 
@@ -2798,6 +2807,14 @@ def _package_level(site, candidate, peers):
 # `enum class Mode` and the like declare a Mode, not a `class`.
 _TYPE_LINE = re.compile(r"\b(?:enum\s+class|class|interface|object|typealias|enum|record)\s+`?([A-Za-z_]\w*)")
 _TYPES_SEEN = _TYPES_READ + ("typealias",)
+
+# A function's type with a receiver (`Other.() -> Unit`), what may stand between it and the declaration it is the type
+# of, and that declaration's own word.
+_RECEIVER_TYPE = re.compile(r"[\w>)?`]\s?\.\s?\(")
+_TYPE_AROUND = re.compile(r"[()\[\]{}:,=]")
+_DECLARES = re.compile(r"\b(?:fun|class|interface|object|typealias|import|package)\b")
+_LAST_WORD = re.compile(r"(\w+)`?\s*(?:<[^()=]*>\s*)?$")
+DECLARED_WITHIN = 20000  # characters of one declaration before such a type: a screen may take a hundred parameters
 
 
 class _Typed:
@@ -2825,44 +2842,56 @@ def _kept(what):
     return held.setdefault(what, {})
 
 
+class _TimeUp(Exception):
+    """What a chain asks for takes longer than the tool call has for chains: nothing is said of it, since what was not
+    looked at may be what it is (see _on_chain_time)."""
+
+
 def _in_time():
     """Whether this tool call may still spend time on chains (CHAIN_BUDGET_S)."""
     until = getattr(_TREE_CALL, "chain_until", None)
     return until is None or time.monotonic() < until
 
 
-def _type_files(name):
+def _check_time():
+    """Gives up on the chain being told where the tool call's time for them is over."""
+    if not _in_time():
+        raise _TimeUp
+
+
+def _declaring():
     """
-    The Kotlin and Java files of the project that declare a type called [name], or None where they were not all looked
-    at. One search for every type declaration, made the first time a chain of a tool call asks, answers for the rest of
-    the call: the text of the lines says it, and the reading of each file has the last word.
+    ({name: {path, ...}} of the Kotlin and Java files of the project that declare a type called so, and {path, ...} of
+    the Kotlin files that write a function's type with a receiver). One search, made the first time a chain of a tool
+    call asks, answers for the rest of the call: the text of the lines says it, and each file has the last word.
     """
-    held = _kept("type files")
-    if None not in held:
-        root = getattr(_TREE_CALL, "root", None)
-        held[None] = root is not None  # whether all were looked at
-        for path, text in _type_lines(root) if root is not None else ():
-            if path is None:
-                held[None] = False
-                break
+    held = _kept("declaring")
+    if not held:
+        types, receivers = {}, set()
+        for path, text in _lines_with(r"\b(class|interface|object|typealias|enum|record)\s+`?[A-Za-z_]|" + _RECEIVER_TYPE.pattern):
             for found in _TYPE_LINE.finditer(text):
-                held.setdefault(found.group(1), set()).add(path)
-    return sorted(held.get(name, ())) if held[None] else None
+                types.setdefault(found.group(1), set()).add(path)
+            if _RECEIVER_TYPE.search(text) and _language(path) == "kotlin":
+                receivers.add(path)
+        held["both"] = types, receivers
+    return held["both"]
 
 
-def _type_lines(root):
-    """(path, line) of each line of a Kotlin or a Java file under [root] that may declare a type; (None, "") last where
-    time was up before the end."""
+def _lines_with(pattern):
+    """(path, line) of each line of a Kotlin or a Java file of the project that has [pattern] in it, and with no ripgrep
+    of every line of them."""
+    root = getattr(_TREE_CALL, "root", None)
+    if root is None:
+        raise _TimeUp  # no tool that says where to look
+    _check_time()
     rg = S._rg()  # skipcq: PYL-W0212 - the server's ripgrep, as grep_names runs it
     if rg:
-        pattern = r"\b(class|interface|object|typealias|enum|record)\s+`?[A-Za-z_]"
         cmd = [rg, "--no-heading", "--with-filename", "--no-line-number", "--null", "--color", "never", "--no-messages",
                "--max-columns", "400", "--max-filesize", "1M", "-g", "*.kt", "-g", "*.kts", "-g", "*.java", "-e", pattern, "--", str(root)]
         try:
             result = S._run(cmd, cwd=str(root))  # skipcq: PYL-W0212
-        except S.ToolError:  # it took too long
-            yield None, ""
-            return
+        except S.ToolError as exc:  # it took too long
+            raise _TimeUp from exc
         if result is not None and result[0] in (0, 1):
             for row in result[1].splitlines():
                 path, _, text = row.partition("\0")
@@ -2870,22 +2899,104 @@ def _type_lines(root):
                     yield (path if os.path.isabs(path) else str(Path(root, path))), text
             return
     for path in S.list_files(root):
-        if not _in_time():
-            yield None, ""
-            return
+        _check_time()
         if _language(path) in ("kotlin", "java"):
             for text in (S._read_text(path) or "").splitlines():  # skipcq: PYL-W0212
                 yield str(path), text
 
 
 def _file_read(path):
-    """(the model, the reading) of the file [path] as it is in this tool call; (None, None) for one that time does not
-    allow to read (see _in_time), and (the model, None) for one that no tree reads (a Java file)."""
+    """(the model, the reading) of the file [path] as it is in this tool call; (None, None) for one that cannot be read,
+    and (the model, None) for one that no tree reads (a Java file). Raises _TimeUp where time does not allow it."""
     files = _kept("files")
     if path not in files:
-        model = models_for([path]).get(path) if _in_time() else None
-        files[path] = (model, _reading(path, model, getattr(_TREE_CALL, "chain_until", None))[0] if model is not None else None)
+        _check_time()
+        model = models_for([path]).get(path)
+        reading = _reading(path, model, getattr(_TREE_CALL, "chain_until", None))[0] if model is not None else None
+        if reading is None:
+            _check_time()  # that may be why
+        files[path] = model, reading
     return files[path]
+
+
+def _receiver_names():
+    """
+    {name, ...} of what the project declares with a function's type that has a receiver (``block: Other.() -> Unit``, or
+    by a type alias's name for one): the functions and the classes that take such a function, the values that hold one.
+    A lambda that is given to one of them may have a receiver of its own.
+    """
+    held = _kept("receiver names")
+    if not held:
+        names, aliases = set(), set()
+        for path in sorted(_declaring()[1]):
+            _check_time()
+            _receivers_written(path, _RECEIVER_TYPE, names, aliases)
+        seen = set()
+        while aliases - seen:
+            pattern = r"\b(" + "|".join(sorted(aliases - seen)) + r")\b"
+            seen |= aliases
+            for path in sorted({path for path, text in _lines_with(pattern) if _language(path) == "kotlin"}):
+                _check_time()
+                _receivers_written(path, re.compile(pattern), names, aliases)
+        held["all"] = names
+    return held["all"]
+
+
+def _receivers_written(path, pattern, names, aliases):
+    """Adds to [names] what the Kotlin file [path] declares with a type that has [pattern] in it, and to [aliases] the type
+    aliases among that."""
+    masked = _scan(S._read_text(path) or "", "kotlin")[2]  # skipcq: PYL-W0212 - without its comments and strings
+    for found in pattern.finditer(masked):
+        for name, alias in _declared_with(masked, found.start()):
+            (aliases if alias else names).add(name)
+
+
+def _declared_with(text, at):
+    """
+    [(name, whether a type alias's), ...] of the declarations of [text] whose type is written at [at], going back from
+    there: the value or the parameter before its colon, the alias before its ``=``, the function before a colon that
+    follows its parameters, and the function or the class that has the brackets around them, with whatever else has.
+    """
+    found, depth, mine, returned, right = [], 0, True, False, at
+    for token in reversed(list(_TYPE_AROUND.finditer(text, max(0, at - DECLARED_WITHIN), at))):
+        kind = token.group(0)
+        if depth == 0 and _DECLARES.search(text, token.end(), right):
+            break
+        right = token.start()
+        if kind in ")]}":
+            depth += 1
+        elif kind in "([{" and depth:
+            depth -= 1
+            if not depth and returned:
+                found.append((_word_before(text, right), False))
+                returned = False
+        elif kind == "{":
+            break
+        elif kind == "(":
+            found.append((_word_before(text, right), False))
+        elif kind == "," and not depth:
+            mine = False
+        elif kind in ":=" and mine and not depth:
+            word = _word_before(text, right)
+            found.append((word, kind == "=" and bool(re.search(r"\btypealias\s[^=]*$", text[max(0, right - 200): right]))))
+            returned = kind == ":" and not word
+            mine = returned
+    return [(name, alias) for name, alias in found if name]
+
+
+def _word_before(text, at):
+    """The name that ends at [at] of [text], type parameters after it left out; the class's for its ``constructor``; ""
+    where there is none."""
+    found = _LAST_WORD.search(text, max(0, at - 300), at)
+    if found and found.group(1) == "constructor":
+        found = next(iter(reversed(list(re.finditer(r"\bclass\s+`?(\w+)", text[:at])))), None)
+    return found.group(1) if found else ""
+
+
+def _has_receiver(names):
+    """Whether a function written as a value and given to what is called one of [names] may have a receiver: for certain
+    where there are none (see andcode-files-syntax.py, unpacked)."""
+    return not names or not _receiver_names().isdisjoint(names)
 
 
 def _nesting(reading):
@@ -2920,17 +3031,39 @@ def _inside(reading, start, name):
 
 def _scopes(reading, offset):
     """
-    [(first byte, kind), ...] of what gives the names at the byte [offset] a meaning besides the locals, the innermost
-    first: "lambda", one with a receiver; "object", an anonymous one; "type"; "extension", a function or a property
-    written for a type; "function", any other definition around. One that starts at [offset] is not around it: what a
-    class stands on is looked up outside of the class.
+    [(first byte, kind, given to), ...] of what gives the names at the byte [offset] a meaning besides the locals, the
+    innermost first: "lambda", a function written as a value, with what it is given to (see _has_receiver); "object", an
+    anonymous one; "type"; "extension", a function or a property written for a type; "function", any other definition
+    around. One that starts at [offset] is not around it: what a class stands on is looked up outside of the class.
     """
-    found = [(low, "lambda") for low, high in reading["lam"] if low < offset < high]
-    found += [(low, "object") for low, held in reading["anon"].items() if low < offset < held[0]]
+    found = [(low, "lambda", names) for low, high, names in reading["lam"] if low < offset < high]
+    found += [(low, "object", ()) for low, held in reading["anon"].items() if low < offset < held[0]]
     for low, held in reading["def"].items():
         if low < offset < held[3]:
-            found.append((low, "type" if held[2] in _TYPES_READ else "extension" if held[7] else "function"))
+            found.append((low, "type" if held[2] in _TYPES_READ else "extension" if held[7] else "function", ()))
     return sorted(found, reverse=True)
+
+
+def _stands_alone(reading, start):
+    """Whether the type at [start] is one of another type's that has no instance of that around it: any but an ``inner``
+    class. A class that a function declares, and an anonymous object, do have what is around them."""
+    held, outer = reading["def"].get(start), reading["def"].get(_nesting(reading).get(start))
+    return held is not None and outer is not None and outer[2] in _TYPES_READ and "inner" not in held[9].split(",")
+
+
+def _this_around(path, reading, offset):
+    """
+    (the type, what of it) for each thing around the byte [offset] of the file [path] that a name alone may mean a member
+    of, the innermost first: "members" of the type an extension is written for; "all" of a type's and of what stands in
+    it; "outside" for what stands in it alone, seen from a class that has no instance of it (_stands_alone). None for a
+    type that cannot be told, as that of a lambda with a receiver, which the caller gives.
+    """
+    outside = False
+    for start, kind, names in _scopes(reading, offset):
+        if kind == "function" or kind == "lambda" and not _has_receiver(names):
+            continue
+        yield _receiver_here(path, reading, start, kind), "members" if kind == "extension" else "outside" if outside else "all"
+        outside = outside or kind == "type" and _stands_alone(reading, start)
 
 
 def _full(reading, start, name):
@@ -2986,21 +3119,21 @@ def _one_type(path, starts):
 def _seen_type(name, path, offset):
     """
     The type that the single name [name] means at the byte [offset] of the file [path] (see _named_type): one declared
-    in what is around it, the innermost first, or in a type of the project that this one stands on; else what the
+    in what is around it, the innermost first, or in a class of the project that this one stands on; else what the
     file's imports and its package say (_type_of_file). A nested type that a library's class hands down to one that
     stands on it is not known.
     """
     reading = _file_read(path)[1]
     if reading is None or _hidden(reading, offset, name):
         return None
-    for start, kind in _scopes(reading, offset):
-        lineage = _lineage(_Typed("", path, start)) if kind in ("type", "object") else [_Typed("", path, start)]
+    for start, kind, _ in _scopes(reading, offset):
+        lineage = _handing_down(_Typed("", path, start)) if kind in ("type", "object") else [_Typed("", path, start)]
         for each in lineage:
             if each is None:
                 return None
-            theirs = _file_read(each.path)[1] if each.path is not None else None
-            if theirs is None:
+            if each.path is None:
                 continue
+            theirs = _file_read(each.path)[1]
             found = _inside(theirs, each.start, name)
             for companion in _inside(theirs, each.start, None):
                 found = found + _inside(theirs, companion, name)
@@ -3045,15 +3178,15 @@ def _types_called(name):
     """
     [(the type, the package and the names around it, whether it is a file's own and not another type's), ...] of the
     types of the project called [name], with None for a type of a file that no tree reads (a Java file's, taken as
-    top-level); None where a file that may declare one was not looked at. What a function declares is seen in it alone.
+    top-level); None where a file that may declare one cannot be read. What a function declares is seen in it alone.
     """
     seen = _kept("types called")
     if name not in seen:
-        found, paths = [], _type_files(name)
-        for path in paths or ():
+        found = []
+        for path in sorted(_declaring()[0].get(name, ())):
             model, reading = _file_read(path)
             if model is None:
-                paths = None
+                found = None
                 break
             package = model.get("pkg", "")
             if reading is None:
@@ -3063,7 +3196,7 @@ def _types_called(name):
                 around = _type_names(reading, start) if held[0] == name and held[2] in _TYPES_SEEN else None
                 if around is not None:
                     found.append((_Typed(name, path, start), ".".join(([package] if package else []) + around), not around))
-        seen[name] = found if paths is not None else None
+        seen[name] = found
     return seen[name]
 
 
@@ -3100,6 +3233,18 @@ def _lineage(typed):
             todo += _stood_on(current)
     known[key] = found
     return found
+
+
+def _handing_down(typed):
+    """[typed] and those of its lineage (see _lineage) whose companion objects and nested types it has as its own: the
+    classes. An interface keeps them to itself."""
+    lineage = _lineage(typed)
+    return lineage[:1] + [each for each in lineage[1:] if each is None or each.path is None or _kind_of(each) != "interface"]
+
+
+def _kind_of(typed):
+    """What the type [typed] of the project is, as the reading of its file says it; "" for an anonymous object."""
+    return _file_read(typed.path)[1]["def"].get(typed.start, ("",) * 3)[2]
 
 
 def _stood_on(typed):
@@ -3141,30 +3286,42 @@ def _related(typed, other):
     return None if "interface" in kinds and "final" not in kinds else False
 
 
-def _members(typed, name, within=False):
+def _members(typed, name, what="members"):
     """
     [(path, first byte, what the reading says of it), ...] of the members called [name] of the nearest type of
-    [typed]'s lineage that declares one; what its companion object and the types in it are called as well where they
-    are asked for from [within] it. [] where none does, and None where that cannot be told: one that no tree reads
-    comes before, or none does and a library's class, whose members are not known, is among them.
+    [typed]'s lineage that declares one, or, for "all" of it, else of what stands in it or in a class it stands on: the
+    companion object's members and the nested types (see _this_around). [] where none does, and None where that cannot
+    be told: one that no tree reads comes before, or none does and a library's class, whose members are not known, is
+    among them.
     """
     unknown = False
-    for each in _lineage(typed):
+    for each in _lineage(typed) if what != "outside" or _kind_of(typed) == "object" else ():
         if each is None:
             return None
-        if each.path is None:
-            unknown = True
-            continue
-        reading = _file_read(each.path)[1]
-        rows = [(each.path, start, reading["def"][start]) for start in _inside(reading, each.start, name)]
-        if within:
-            for companion in _inside(reading, each.start, None):
-                rows += _members(_Typed("", each.path, companion), name) or []
-        else:
-            rows = [row for row in rows if row[2][2] not in _TYPES_SEEN]
+        rows = [row for row in _declared_at(each, name) if row[2][2] not in _TYPES_SEEN]
         if rows:
             return rows
+        unknown = unknown or each.path is None
+    for each in _handing_down(typed) if what != "members" else ():
+        if each is None:
+            return None
+        rows = [row for row in _declared_at(each, name) if row[2][2] in _TYPES_SEEN]
+        for companion in _inside(_file_read(each.path)[1], each.start, None) if each.path is not None else ():
+            theirs = _members(_Typed("", each.path, companion), name)
+            unknown = unknown or theirs is None
+            rows += theirs or []
+        if rows:
+            return rows
+        unknown = unknown or each.path is None
     return None if unknown else []
+
+
+def _declared_at(typed, name):
+    """The definitions called [name] straight in the type [typed], as _members gives them; [] for a library's type."""
+    if typed.path is None:
+        return []
+    reading = _file_read(typed.path)[1]
+    return [(typed.path, start, reading["def"][start]) for start in _inside(reading, typed.start, name)]
 
 
 def _reached(typed, name):
@@ -3244,16 +3401,13 @@ def _first_step(site, name, called):
         return _named_type(written, path, offset) if written and not called else None
     if _hidden(reading, offset, name):
         return None
-    scopes, capital = _scopes(reading, offset), name[:1].isupper()
-    for start, kind in scopes:
+    capital = name[:1].isupper()
+    for start, kind, _ in _scopes(reading, offset):
         inner = _inside(reading, start, name) if kind in ("extension", "function") else []
         if inner:  # what a function declares in itself
             return _given_type([(path, at, reading["def"][at]) for at in inner], called)
-    for start, kind in scopes:
-        if kind == "function":
-            continue
-        typed = _receiver_here(path, reading, start, kind)
-        rows = _members(typed, name, within=kind != "extension") if typed is not None else None
+    for typed, what in _this_around(path, reading, offset):
+        rows = _members(typed, name, what) if typed is not None else None
         if rows or rows is None and not capital:
             return _given_type(rows, called) if rows else None
     if any(not wildcard and (alias or fq.rsplit(".", 1)[-1]) == name for fq, alias, wildcard in site["model"].get("imp", [])):
@@ -3271,9 +3425,9 @@ def _this_type(site):
     """What ``this`` is where the use [site] stands (see _receiver_here); for ``this@Outer``, of the type or the
     extension the label names, None for any other label (a lambda's)."""
     path, reading, label = site["path"], site["reading"], site["use"][3][0][1]
-    for start, kind in _scopes(reading, site["use"][1]):
+    for start, kind, names in _scopes(reading, site["use"][1]):
         named = reading["def"][start][0] if start in reading["def"] else None
-        if kind != "function" and label in ("", named):
+        if kind != "function" and label in ("", named) and (kind != "lambda" or _has_receiver(names)):
             return _receiver_here(path, reading, start, kind)
     return None
 
@@ -3302,13 +3456,16 @@ def _chain_type(site):
 
 def _on_chain_time(weigh, *asked):
     """What [weigh] says of [asked], within CHAIN_BUDGET_S a tool call over all of them, with the time it took given back
-    to the call's other budgets; None, so that the line patterns decide, once that is spent."""
+    to the call's other budgets; None, so that the line patterns decide, once that is spent, before or on the way."""
     began, spent = time.monotonic(), getattr(_TREE_CALL, "chains", 0.0)
     if spent >= CHAIN_BUDGET_S:
         return None
     _TREE_CALL.chain_until = began + CHAIN_BUDGET_S - spent
     try:
         return weigh(*asked)
+    except _TimeUp:
+        spent = CHAIN_BUDGET_S  # what is half looked up is not asked for again
+        return None
     finally:
         took = time.monotonic() - began
         _TREE_CALL.chains = spent + took
@@ -3317,12 +3474,12 @@ def _on_chain_time(weigh, *asked):
                 setattr(_TREE_CALL, budget, getattr(_TREE_CALL, budget) + took)
 
 
-def _chain_level(site, candidate, unique):
+def _chain_level(site, candidate, unique, peers):
     """
     The confidence that a use whose receiver is a chain of several steps reaches [candidate], where each step's
     declaration gives the next one's type (_chain_type): 3 for a member that the receiver's type declares, or has from
     the nearest type it stands on that does; 2 for one of another type that it stands on, or that stands on it (an
-    override); 0 for one of a type that is not the receiver's, and for a top-level function that is no extension (a
+    override, so where the receiver's type has such a member: else only a cast could reach it); 0 for one of a type that is not the receiver's, and for a top-level function that is no extension (a
     receiver calls none); an extension as _extension_of says. None, so that the line patterns decide, where a step does
     not say its type, and where it is a library's.
     """
@@ -3332,7 +3489,7 @@ def _chain_level(site, candidate, unique):
     if typed is None:
         return None
     if any(held[7] for _, held in mine):
-        return _extension_of(typed, site, candidate, mine, unique)
+        return _extension_of(typed, site, candidate, mine, () if unique else peers)
     reading = _file_read(candidate.path)[1]
     if typed.path is None or reading is None or mine[0][0] not in reading["def"]:
         return None
@@ -3346,35 +3503,85 @@ def _chain_level(site, candidate, unique):
     if any(owner.same(_Typed("", path, _nesting(_file_read(path)[1])[start])) for path, start, _ in rows or ()):
         return 3
     related = _related(typed, owner)
-    return 2 if related else 0 if related is False or rows else None
+    if related:
+        return 2 if rows != [] else None
+    return 0 if related is False or rows else None
 
 
-def _extension_of(typed, site, candidate, mine, unique):
+def _extension_of(typed, site, candidate, mine, peers):
     """
     The confidence that a use of a member on a receiver of the type [typed] reaches the extension [candidate], whose
     definitions in its file's reading are [mine]: 0 where the file of [site] cannot see it; else by the type it is
-    written for (_written_for). None where the receiver's type declares a member of that name, which goes before every
-    extension that a call could mean as well, and for an extension declared in a class, which is seen where that is.
+    written for (_written_for), at most 2 where another of the definitions of its name, the [peers] if it has any, may be
+    meant as well. None where the receiver's type declares a member of that name, which goes before every extension that
+    a call could mean as well, and for an extension declared in a class, which is seen where that is.
     """
-    package, model = (_file_read(candidate.path)[0] or {}).get("pkg", ""), site["model"]
-    if candidate.path != site["path"] and not candidate.scope:
-        if all("private" in held[9].split(",") for _, held in mine):
-            return 0
-        if _jvm_visibility(model, package, candidate.name) not in ("explicit", "package", "wildcard"):
-            return 0
+    if not _sees_extension(site, candidate, mine):
+        return 0
     if candidate.scope or (typed.path is not None and _members(typed, candidate.name)):
         return None
+    written = _types_written_for(candidate, mine)
+    levels = [_written_for(typed, each, not peers) for each in written or [None]]
+    if None in levels:
+        return None
+    return min(max(levels), 2) if max(levels) > 2 and _rivalled(site, candidate, written, peers) else max(levels)
+
+
+def _sees_extension(site, candidate, mine):
+    """Whether the file of [site] sees the extension [candidate], by its package or by an import where it is another
+    file's; True for one declared in a class."""
+    if candidate.path == site["path"] or candidate.scope:
+        return True
+    if all("private" in held[9].split(",") for _, held in mine):
+        return False
+    return _jvm_visibility(site["model"], _package_of(candidate.path), candidate.name) in ("explicit", "package", "wildcard")
+
+
+def _types_written_for(candidate, mine):
+    """The type of each of the definitions [mine] of the extension [candidate], None for one that cannot be told or that
+    is no extension; None where no tree reads its file any more."""
     reading = _file_read(candidate.path)[1]
     if reading is None or any(start not in reading["def"] for start, _ in mine):
         return None
-    levels = [_written_for(typed, _named_type(_full(reading, start, held[7]), candidate.path, start) if held[7] else None, unique) for start, held in mine]
-    return None if None in levels else max(levels)
+    return [_named_type(_full(reading, start, held[7]), candidate.path, start) if held[7] else None for start, held in mine]
 
 
-def _written_for(typed, written, unique):
+def _rivalled(site, candidate, written, peers):
+    """
+    Whether a use at [site] that is one of the extension [candidate], for the types [written], may be one of another of
+    the definitions [peers] of its name as surely: one that the file sees, for a type that is the same but for what the
+    readings leave out (``List<Pen>`` and ``List<Brush>``).
+    """
+    if all(each.path is not None and not _takes_types(each) for each in written):
+        return False
+    for peer in peers:
+        if (peer.path, peer.line) != (candidate.path, candidate.line) and not peer.is_class and not peer.scope:
+            mine = _read_of(peer)[1]
+            if any(held[7] for _, held in mine) and _sees_extension(site, peer, mine):
+                theirs = _types_written_for(peer, mine)
+                if theirs is None or any(other is None or one.same(other) or one.path is None is other.path and _alike(one.name, other.name)
+                                         for one in written for other in theirs):
+                    return True
+    return False
+
+
+def _takes_types(typed):
+    """Whether the type [typed] of the project has type parameters, or may: its declaration has names of its own."""
+    return any(low == typed.start for _, low, _ in _file_read(typed.path)[1]["own"])
+
+
+def _package_of(path):
+    """The package of the file [path], kept for the tool call: a use is weighed against every definition of its name."""
+    known = _kept("packages")
+    if path not in known:
+        known[path] = (_TARGET_MODELS.get(path) or models_for([path]).get(path, {})).get("pkg", "")
+    return known[path]
+
+
+def _written_for(typed, written, alone):
     """
     How surely an extension [written] for one type is one of a value of the type [typed]: 3 where they are one type, or
-    where [typed] stands on that and the name has no other definition ([unique]), 2 where it has; 0 where no value is of
+    where [typed] stands on that and the name has no other definition ([alone]), 2 where it has; 0 where no value is of
     both (see _related); None where the two cannot be told apart.
     """
     if written is None:
@@ -3385,10 +3592,10 @@ def _written_for(typed, written, unique):
         if typed.same(written):
             return 3
         related = _related(typed, written)
-        return (3 if unique else 2) if _stands_on(typed, written) else 0 if related is False else None
+        return (3 if alone else 2) if _stands_on(typed, written) else 0 if related is False else None
     if written.name == "Any":
-        return 3 if unique else 2
-    most = 3 if unique or typed.path is None else 2
+        return 3 if alone else 2
+    most = 3 if alone or typed.path is None else 2
     levels = [min(most, _alike(each.name, written.name)) for each in _lineage(typed) if each is not None and each.path is None]
     return max(levels, default=0) or None
 
@@ -3406,12 +3613,9 @@ def _alike(one, other):
 def _unclaimed(site, name):
     """True where no member of what ``this`` may be at the use [site] can have the name [name], so that a use by that
     name alone reaches past them all; None where one has it, or may."""
-    path, reading = site["path"], site["reading"]
-    for start, kind in _scopes(reading, site["use"][1]):
-        if kind != "function":
-            typed = _receiver_here(path, reading, start, kind)
-            if typed is None or _members(typed, name, within=kind != "extension") != []:
-                return None
+    for typed, what in _this_around(site["path"], site["reading"], site["use"][1]):
+        if typed is None or _members(typed, name, what) != []:
+            return None
     return True
 
 

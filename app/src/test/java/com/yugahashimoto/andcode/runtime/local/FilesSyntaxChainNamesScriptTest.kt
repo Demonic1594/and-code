@@ -1,8 +1,6 @@
 package com.yugahashimoto.andcode.runtime.local
 
 import org.junit.Assert.assertEquals
-import org.junit.Assume.assumeTrue
-import org.junit.Before
 import org.junit.Test
 
 /**
@@ -11,13 +9,7 @@ import org.junit.Test
  * imports and the package, and a call whose receiver cannot be told stays what the line patterns make of it. Each
  * sample asks which of its calls reach the `paint` of a Pen and which that of a Brush.
  */
-class FilesSyntaxChainNamesScriptTest : FilesScriptProject() {
-    @Before
-    fun writeTools() {
-        assumeTrue("needs tree-sitter and its Kotlin grammar", starts("python3", "-I", "-c", "import tree_sitter, tree_sitter_kotlin"))
-        source("Tools", "class Pen {\n    fun paint(): Int = 1\n}\nclass Brush {\n    fun paint(): Int = 2\n}")
-    }
-
+class FilesSyntaxChainNamesScriptTest : FilesChainProject() {
     @Test
     fun `a type is the one its whole name says`() {
         source("Case", CASE_OF_BRUSH, OTHER)
@@ -307,27 +299,7 @@ class FilesSyntaxChainNamesScriptTest : FilesScriptProject() {
         assertEquals(listOf("False", "True"), seen)
     }
 
-    /** Writes [text] to src/<package>/<name>.kt, below the line of its package. */
-    private fun source(
-        name: String,
-        text: String,
-        inPackage: String = "demo",
-    ) = write("src/$inPackage/$name.kt", "package $inPackage\n${text.trimIndent().trim()}")
-
-    /** The lines files_impact lists as callers of [symbol] (of the one at [line] of Other.kt), with how sure it is of each. */
-    private fun reached(
-        symbol: String,
-        line: Int? = null,
-    ): String {
-        val at = if (line == null) "" else """"file": "src/demo/Other.kt", "line": $line, """
-        val reply = tool("files_impact", """{"symbol": "$symbol", $at"depth": 1, "min_confidence": "possible"}""")
-        return ROW.findAll(reply).map { it.groupValues }.sortedBy { it[1].toInt() }.joinToString { "${it[1]} ${it[2]}" }
-    }
-
     private companion object {
-        const val PEN = "Pen.paint"
-        const val BRUSH = "Brush.paint"
-
         /** The folder and package of a second type of the same name. */
         const val OTHER = "other"
         const val SHELF = "Shelf"
@@ -335,6 +307,5 @@ class FilesSyntaxChainNamesScriptTest : FilesScriptProject() {
 
         /** The one caller in line 2 of Use.kt, surely. */
         const val SECOND = "2 exact"
-        val ROW = Regex("""(?m)^\s+(\d+) (exact|likely|possible): """)
     }
 }
