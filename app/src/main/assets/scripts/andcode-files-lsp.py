@@ -604,6 +604,9 @@ def _initialization_options(family, argv, root, builds=False):
 class Client:
     """One language server process for one (family, root), spoken to over stdio."""
 
+    # It no longer reads, and its process did not end within EXIT_WAIT_S of that.
+    lingers = False
+
     def __init__(self, family, root, argv, builds=False):
         self.family = family
         self.root = Path(root)
@@ -671,10 +674,12 @@ class Client:
             except (BrokenPipeError, OSError, ValueError) as exc:
                 # A server that goes closes its end a moment before its process ends. Without the wait it would still
                 # look alive: this exit would not be counted (see DEAD_WAIT_S), and the next call would try it again.
-                try:
-                    self.proc.wait(timeout=EXIT_WAIT_S)
-                except subprocess.TimeoutExpired:
-                    pass
+                # Once: one call can send it many files, and each of them would wait.
+                if not self.lingers:
+                    try:
+                        self.proc.wait(timeout=EXIT_WAIT_S)
+                    except subprocess.TimeoutExpired:
+                        self.lingers = True
                 raise LspError(f"{self.name} stopped reading: {exc}") from exc
 
     def _read_loop(self):

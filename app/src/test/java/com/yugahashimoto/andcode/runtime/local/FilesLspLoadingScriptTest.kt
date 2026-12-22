@@ -327,15 +327,10 @@ class FilesLspLoadingScriptTest {
 
     @Test
     fun `a server that no longer reads is given the moment its process takes to end`() {
-        // Its end of the pipe is closed when the question goes out; the process ends a moment later.
-        val server = "import os, time; os.close(0); print(flush=True); time.sleep(0.4)"
         val reply =
             run(
-                "import subprocess, sys, threading",
-                "client = object.__new__(m.LSP.Client)",
-                "client.name, client.dead, client.write_lock = 'server', None, threading.Lock()",
-                "client.proc = subprocess.Popen([sys.executable, '-c', '$server'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)",
-                "client.proc.stdout.readline()",
+                closedPipe("time.sleep(1)"),
+                "m.LSP.EXIT_WAIT_S = 30",
                 "try:",
                 "    client._send({})",
                 "except m.LSP.LspError as error:",
@@ -345,6 +340,38 @@ class FilesLspLoadingScriptTest {
 
         // Python says a second time, as it ends, that the pipe is broken.
         assertEquals("server stopped reading: [Errno 32] Broken pipe False", reply.lines().first())
+    }
+
+    @Test
+    fun `a server that no longer reads and does not end is waited for once, not for every file`() {
+        val reply =
+            run(
+                closedPipe("time.sleep(60)"),
+                "m.LSP.EXIT_WAIT_S = 0.1",
+                "waits, wait = [], client.proc.wait",
+                "client.proc.wait = lambda timeout: waits.append(timeout) or wait(timeout)",
+                "for _ in range(3):",
+                "    try:",
+                "        client._send({})",
+                "    except m.LSP.LspError:",
+                "        pass",
+                "print(waits, client.alive())",
+                "client.proc.kill()",
+            )
+
+        assertEquals("[0.1] True", reply.lines().first())
+    }
+
+    /** A client of a server whose end of the pipe is closed when the first message goes out, and that then does [rest]. */
+    private fun closedPipe(rest: String): String {
+        val server = "import os, time; os.close(0); print(flush=True); $rest"
+        return listOf(
+            "import subprocess, sys, threading",
+            "client = object.__new__(m.LSP.Client)",
+            "client.name, client.dead, client.write_lock = 'server', None, threading.Lock()",
+            "client.proc = subprocess.Popen([sys.executable, '-c', '$server'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)",
+            "client.proc.stdout.readline()",
+        ).joinToString("\n")
     }
 
     private fun loadsFor(
