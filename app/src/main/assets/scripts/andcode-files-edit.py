@@ -393,31 +393,37 @@ def _alike_blocks(text, old):
     The few blocks of [text] most like [old] by the lines they share with it, as (start, end): each from a line equal,
     trimmed, to [old]'s first line to one equal to its last, within about twice [old]'s length. A block may hold its own
     closing line inside (the ``}`` of an inner function), so every such line ends one. Where both lines are common
-    there are very many, so they are counted, not compared, and no more than ALIKE_BLOCKS are looked at.
+    there are very many, so their lines are counted, not compared, and of more than about ALIKE_BLOCKS those are looked
+    at that are nearest to [old]'s length from each first line on, so that no part of the file is left out.
     """
     want = _strip_blank_edges(old.splitlines())
     if len(want) < 3:
         return []
     first, last = want[0].strip(), want[-1].strip()
     # Not the first and last lines themselves: every block has them, and a longer one many times over.
-    inner = set(_trimmed(old)) - {first, last}
+    listed = [line for line in _trimmed(old) if line not in (first, last)]
+    inner = set(listed)
     spans = _line_spans(text)
     lines = [text[start:end].strip() for start, end in spans]
     shared = [0, *itertools.accumulate(line in inner for line in lines)]
     solid = [0, *itertools.accumulate(bool(line) for line in lines)]
     closing = [j for j, line in enumerate(lines) if line == last]
-    pairs = (
-        (i, j)
-        for i, line in enumerate(lines)
-        if line == first
-        for j in closing[bisect.bisect_right(closing, i) : bisect.bisect_right(closing, i + len(want) * 2 + 1)]
-    )
+    opening = [i for i, line in enumerate(lines) if line == first]
+    most = max(1, ALIKE_BLOCKS // max(1, len(opening)))  # last lines looked at from each first one
+
+    def ends(i):
+        low, high = bisect.bisect_right(closing, i), bisect.bisect_right(closing, i + len(want) * 2 + 1)
+        if high - low > most:
+            as_long = bisect.bisect_left(closing, i + len(want) - 1)
+            low = max(low, min(as_long - most // 2, high - most))
+        return closing[low : min(high, low + most)]
 
     def alike(pair):
         i, j = pair[0], pair[1] + 1
-        return (shared[j] - shared[i] + 2) / (solid[j] - solid[i] + len(want))
+        # No more shared lines than old_text has: a longer block may hold one of them many times over.
+        return (min(shared[j] - shared[i], len(listed)) + 2) / (solid[j] - solid[i] + len(want))
 
-    best = heapq.nlargest(8, itertools.islice(pairs, ALIKE_BLOCKS), key=alike)
+    best = heapq.nlargest(8, ((i, j) for i in opening for j in ends(i)), key=alike)
     return [(spans[i][0], spans[j][1]) for i, j in best]
 
 

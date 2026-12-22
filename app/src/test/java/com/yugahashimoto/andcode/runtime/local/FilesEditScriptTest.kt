@@ -1,5 +1,7 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -122,7 +124,7 @@ class FilesEditScriptTest : FilesScriptProject() {
 
     @Test
     fun `a block whose blank lines differ still matches by its first and last lines`() {
-        write("src/demo/Blank.kt", "fun blank() {", "    first()", "", "    second()", "}")
+        write("src/demo/Blank.kt", "fun blank() {", FIRST, "", SECOND, "}")
 
         val reply =
             tool(
@@ -150,7 +152,7 @@ class FilesEditScriptTest : FilesScriptProject() {
 
     @Test
     fun `two blocks that differ from old_text in blank lines alone are named, or both replaced when asked`() {
-        write("src/demo/Two.kt", "run {", "    first()", "", "    second()", "}", "run {", "", "    first()", "    second()", "}")
+        write("src/demo/Two.kt", "run {", FIRST, "", SECOND, "}", "run {", "", FIRST, SECOND, "}")
         val edit = """"path": "src/demo/Two.kt", "old_text": "run {\n    first()\n    second()\n}", "new_text": "run()""""
 
         val refused = callTool("files_edit", """{"edits": [{$edit}]}""")
@@ -219,10 +221,9 @@ class FilesEditScriptTest : FilesScriptProject() {
                 "    step6()",
                 "}",
             )
-        File(project, "src/demo/Ten.kt").writeText(block.joinToString("\n", postfix = "\n"))
-        write("src/demo/Stale.kt", "fun work() {", "    do_b()", "    keep()", "}")
-        val ten = read("src/demo/Ten.kt")
-        val stale = read("src/demo/Stale.kt")
+        val ten = File(project, "src/demo/Ten.kt").apply { writeText(block.joinToString("\n", postfix = "\n")) }
+        val stale = File(project, "src/demo/Stale.kt").apply { writeText("fun work() {\n    do_b()\n    keep()\n}\n") }
+        val before = listOf(ten.readText(), stale.readText())
 
         // old_text lists some of the lines between its first and last: taking the block would delete the rest.
         val listed =
@@ -244,8 +245,29 @@ class FilesEditScriptTest : FilesScriptProject() {
         assertTrue(listed, listed.endsWith("Lines 1-8 start and end like old_text but differ inside:$numbered"))
         val staleBlock = "Lines 1-4 start and end like old_text but differ inside:\n    1: fun work() {\n    2:     do_b()"
         assertTrue(changed, changed.contains(staleBlock))
-        assertEquals(ten, read("src/demo/Ten.kt"))
-        assertEquals(stale, read("src/demo/Stale.kt"))
+        assertEquals(before, listOf(ten.readText(), stale.readText()))
+    }
+
+    @Test
+    fun `the block shown is the one meant among many of one shape, wherever in the file it is`() {
+        val item = { id: Int, size: Int -> "  {\n    \"id\": $id,\n    \"tags\": [\n      \"a\"\n    ],\n    \"size\": $size\n  }," }
+        File(project, "items.json").writeText((1..300).joinToString("\n", "[\n", "\n]\n") { item(it, 1) })
+        // Items 280 to 284 as they were before the size of the third changed.
+        val stale = (280..284).joinToString("\n") { item(it, if (it == 282) 2 else 1) }
+        val edits = JSONArray().put(JSONObject().put("path", "items.json").put("old_text", stale).put("new_text", "x"))
+
+        // Once with every block looked at, and once with far fewer than the file has.
+        listOf("100_000", "1200").forEach { most ->
+            val reply =
+                python(
+                    "m.MODULES['andcode_files_edit'].ALIKE_BLOCKS = $most",
+                    "import json",
+                    "edits = json.loads(r'''$edits''')",
+                    "call = {'name': 'files_edit', 'arguments': {'edits': edits}}",
+                    "print(m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': call})['result']['content'][0]['text'])",
+                )
+            assertTrue(reply, reply.contains("Lines 1955-1989 start and end like old_text but differ inside"))
+        }
     }
 
     @Test
@@ -617,5 +639,7 @@ class FilesEditScriptTest : FilesScriptProject() {
 
 private const val DEF_G = "def f(G):"
 private const val DEF_X = "def f(x):"
+private const val FIRST = "    first()"
 private const val IF_X = "    if x:"
 private const val RETURN_X = "        return x"
+private const val SECOND = "    second()"
