@@ -152,12 +152,13 @@ class FilesSyntaxChainScopesScriptTest : FilesChainProject() {
                 fun seven() = other.runCatching { box.tool.paint() }
                 fun eight() = plain { box.tool.paint() }
                 fun nine() = act { this@Shelf.box.tool.paint() }
+                fun ten() = listOf(1).forEach { box.tool.paint() }
             }
             """,
         )
 
-        val open = (3..9).joinToString { "$it possible" }
-        assertEquals("$open, 10 exact, 11 exact", reached(PEN))
+        val open = (3..10).joinToString { "$it possible" }
+        assertEquals("$open, 11 exact, 12 exact", reached(PEN))
         assertEquals(open, reached(BRUSH))
     }
 
@@ -167,10 +168,11 @@ class FilesSyntaxChainScopesScriptTest : FilesChainProject() {
         source("Shout", "fun shout() = 1")
         source(
             "Use",
-            "fun one() = crowd { shout() }\nfun two(crowd: Crowd) = crowd.runCatching { shout() }\nfun three() = plain { shout() }",
+            "fun one() = crowd { shout() }\nfun two(crowd: Crowd) = crowd.runCatching { shout() }\nfun three() = plain { shout() }\n" +
+                "fun four() = listOf(1).map { shout() }",
         )
 
-        assertEquals("2 likely, 3 likely, 4 exact", reached("demo.shout"))
+        assertEquals("2 likely, 3 likely, 4 likely, 5 exact", reached("demo.shout"))
     }
 
     @Test
