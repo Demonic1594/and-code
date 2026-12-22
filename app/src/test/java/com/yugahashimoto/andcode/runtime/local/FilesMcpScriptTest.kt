@@ -319,7 +319,7 @@ class FilesMcpScriptTest : FilesMcpScriptHarness() {
                 "m._rg_lines = lambda cmd, cwd: (hit(name) for name in ('.andcode-index-sync-1-ab', 'real.py'))",
                 "found, note = m._grep(top, top, ['-F'], 'andcode-sync-x', None)",
                 "shown = [os.path.basename(match[0]) for match in found]",
-                "shown += [os.path.basename(path) for path in m._search(top, {'pattern': 'andcode-sync-x'}, 0, lambda *_: True)[0]]",
+                "shown += [os.path.basename(path) for path in m._search(top, {'pattern': 'andcode-sync-x'}, 0, lambda *_: True)[0].counts]",
                 "print(json.dumps([polling, unset, caught_up, markers, shown, m._LAST_SEARCH, note]))",
             )
         assertEquals("[false, false, true, [], [\"real.py\", \"real.py\"], \"index\", \"\"]", result)
