@@ -23,33 +23,43 @@ class FilesSearchScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `a pattern that matches more lines than are kept gives the same reply`() {
-        assumeTrue("needs ripgrep", starts("rg", "--version"))
-        for (file in listOf("b/two.txt", "a/one.txt", "c.md")) write(file, (1..40).joinToString("\n") { "row $it\n}" })
-        val both =
+    fun `what is kept while ripgrep runs makes the reply that everything it writes would`() {
+        val seen =
             python(
-                "import json",
-                "broad, runs = m._broad_search, []",
-                "m._broad_search = lambda *args: runs.append(1) or broad(*args)",
-                "def search(rows, **more):",
-                "    m.SEARCH_ROWS = rows",
-                "    params = {'name': 'files_search', 'arguments': more}",
-                "    request = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': params}",
-                "    return m.handle(request)['result']['content'][0]['text']",
-                "asked = [",
-                "    dict(pattern='row'), dict(pattern='row', output='files'), dict(pattern='row', output='count'),",
-                "    dict(pattern='row', max_results=50), dict(pattern='row \\\\d*5', context=1, max_results=3),",
-                "    dict(pattern='row', max_chars=300), dict(pattern='row', glob=['*.md', '!a/*'], output='count'),",
-                "    dict(pattern='row', path='c.md'), dict(pattern='row [0-9]+\\\\n', multiline=True, output='count'),",
-                // Matches that touch are one block of lines, in the count as well: too few here to be a broad search.
-                "    dict(pattern='row.*\\\\n\\\\}\\\\n', multiline=True, output='count'),",
-                "]",
-                "few = [search(10, **args) for args in asked]",
-                "ran = len(runs)",
-                "print(json.dumps([few == [search(5000, **args) for args in asked], ran, len(runs), few[2]]))",
+                "import json, random",
+                "chance = random.Random(7)",
+                "files = {f'{name}/{n}.txt': chance.randint(1, 30) for name in 'abc' for n in range(40)}",
+                "def event(kind, path, line=0):",
+                "    data = {'path': {'text': path}, 'lines': {'text': 'x' * (line % 9) + '\\n'}, 'line_number': line, 'submatches': []}",
+                "    return json.dumps({'type': kind, 'data': data}, separators=(',', ':')).encode()",
+                // Each file's lines come together, the files in any order; some are of context.
+                "def written(cmd, cwd):",
+                "    for path in chance.sample(sorted(files), len(files)):",
+                "        yield event('begin', path)",
+                "        for line in range(1, files[path] + 1):",
+                "            yield event('context' if line % 4 == 0 else 'match', path, line)",
+                "        yield event('end', path)",
+                "m._rg_lines = written",
+                "whole = sorted(m._rg_matches([], ''), key=lambda row: row[0])",
+                "counts = {path: sum(row[0] == path and not row[3] for row in whole) for path in sorted(files)}",
+                "odd, most = [], 0",
+                "for matches in (0, 1, 7, 100, 5000):",
+                "    for size in (0, 50, 900, 99999):",
+                "        def wanted(some, long):",
+                "            return some <= matches and long <= size and matches > 0",
+                "        got, rows = m._rg_first([], '', wanted)",
+                "        first = whole if matches else []",
+                "        for at in range(len(first)):",
+                "            if not wanted(sum(not row[3] for row in first[:at + 1]), sum(len(row[2]) for row in first[:at + 1])):",
+                "                first = first[:at + 1]",
+                "                break",
+                "        if got != counts or list(got) != sorted(got) or rows[:len(first)] != first:",
+                "            odd.append((matches, size))",
+                "        most = max(most, len(rows) if matches == 7 else 0)",
+                "print(odd, most <= 40)",
             )
 
-        assertEquals("""[true, 9, 9, "120 match(es) in 3 file(s)\na/one.txt: 40\nb/two.txt: 40\nc.md: 40"]""", both)
+        assertEquals("[] True", seen)
     }
 
     @Test
@@ -62,23 +72,22 @@ class FilesSearchScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `ripgrep is stopped once it has written more than a reply can hold`() {
-        // Its matches have no end: only a search that stops it answers.
-        val path =
-            ripgrep(
-                "#!/usr/bin/env python3",
-                "import itertools, json, sys",
-                "if '--json' not in sys.argv:",
-                "    print('a.txt', '7' if '--count' in sys.argv else '', sep='\\0')",
-                "    sys.exit()",
-                "for line in itertools.count(1):",
-                "    data = {'path': {'text': 'a.txt'}, 'lines': {'text': 'needle\\n'}, 'line_number': line, 'submatches': []}",
-                "    print(json.dumps({'type': 'match', 'data': data}))",
+    fun `ripgrep runs once, and is stopped with what it started when it takes too long`() {
+        val path = ripgrep("#!/bin/sh", "echo run >> runs.txt", "sleep 20")
+
+        val seen =
+            python(
+                "import time",
+                "m.COMMAND_TIMEOUT_S = 1",
+                "began = time.monotonic()",
+                "params = {'name': 'files_search', 'arguments': {'pattern': 'class', 'path': 'src'}}",
+                "reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': params})",
+                "print(reply['result']['content'][0]['text'], time.monotonic() - began < 10)",
+                environment = mapOf("PATH" to path),
             )
 
-        val reply = tool(SEARCH, """{"pattern": "needle", "max_results": 2}""", mapOf("PATH" to path))
-
-        assertEquals("7 match(es) in 1 file(s), first 2 shown\na.txt\n  1: needle\n  2: needle", reply)
+        assertEquals("rg took longer than 1 s; narrow the path or pattern True", seen)
+        assertEquals("run\n", File(project, "src/runs.txt").readText())
     }
 
     @Test
@@ -91,16 +100,32 @@ class FilesSearchScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `what comes before a NUL byte far into a file is counted, and so is text that is not UTF-8`() {
+    fun `a file with a NUL byte after its matches, an odd name or text that is not UTF-8 is searched as ripgrep does`() {
         assumeTrue("needs ripgrep", starts("rg", "--version"))
-        File(project, "late.log").writeText("hit\n".repeat(100_000) + "\u0000\n")
-        File(project, "latin.txt").writeBytes("un caf\u00e9, hit\n".toByteArray(Charsets.ISO_8859_1))
+        val seen =
+            python(
+                "import json, os, pathlib, subprocess",
+                "text = {'Icon\\r': b'hit\\n', '\\ufffd.txt': b'hit\\n' * 2}",
+                "text['late.log'] = b'hit\\n' * 100000 + b'\\0\\0\\n' + b'hit after\\n' * 3",
+                "text['latin.txt'] = 'un caf\u00e9, hit\\n'.encode('latin-1')",
+                "text['long.txt'] = ('\u65e5\u672c' * 400 + ' hit').encode('shift_jis')",
+                "os.mkdir('odd')",
+                "for name, data in text.items():",
+                "    pathlib.Path('odd', name).write_bytes(data)",
+                "said = subprocess.run(['rg', '--json', 'hit', 'odd'], capture_output=True, text=True).stdout.split('\\n')",
+                "matches = sum(line.startswith('{\"type\":\"match\"') for line in said)",
+                "def search(**more):",
+                "    params = {'name': 'files_search', 'arguments': dict(pattern='hit', path='odd', **more)}",
+                "    request = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': params}",
+                "    return m.handle(request)['result']['content'][0]['text']",
+                "count = search(output='count').split('\\n')",
+                "print(count[0] == f'{matches} match(es) in 5 file(s)', 'odd/\\ufffd.txt: 2' in count)",
+                "print(count[1:4:2] == ['odd/Icon\\r: 1', 'odd/latin.txt: 1'])",
+                "shown = search(glob=['!late.log'])",
+                "print('un caf\\ufffd, hit' in shown, [line[-4:] for line in shown.split('\\n') if '\u2026' in line])",
+            )
 
-        assertEquals(
-            "100001 match(es) in 2 file(s)\nlate.log: 100000\nlatin.txt: 1",
-            tool(SEARCH, """{"pattern": "hit", "output": "count"}"""),
-        )
-        assertTrue(tool(SEARCH, """{"pattern": "caf"}""").endsWith("latin.txt\n  1: un caf\uFFFD, hit"))
+        assertEquals("True True\nTrue\nTrue [' hit']", seen)
     }
 
     /** A PATH on which `rg` is a program of [lines], before what the host has. */

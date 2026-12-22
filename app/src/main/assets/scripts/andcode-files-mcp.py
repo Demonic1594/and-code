@@ -89,6 +89,7 @@ calls after it wait for it. Requests are taken in the order they arrive, and eac
 import ast
 import atexit
 import base64
+import bisect
 import collections
 import contextlib
 import fcntl
@@ -1452,25 +1453,16 @@ def _rg():
     return _which("rg")
 
 
-# Lines a content search keeps while ripgrep runs. A pattern that matches more (`.`, `e`) has ripgrep stopped and asked
-# for each file's number of matches, a short line per file, and then for the lines of the files a reply can show.
-SEARCH_ROWS = 5000
 # Characters shown of a line, around its match.
 SEARCH_WIDTH = 300
-# Files named to one ripgrep.
-SEARCH_FILES = 100
-# A file in ripgrep's --count --null.
-COUNTED = r"([^\0]+)\0(\d+)\n"
+# How ripgrep's JSON begins the line that says of a file that it has a match, and the lines for each match in it.
+FILE_BEGINS, MATCH_BEGINS = b'{"type":"begin"', b'{"type":"match"'
 
 
-class _TooMany(Exception):
-    """A search found more lines than are kept while it runs (see SEARCH_ROWS)."""
-
-
-def _json_text(part):
+def _json_bytes(part):
     """A path or a line of ripgrep's JSON, which gives what is not UTF-8 in base64."""
     text = part.get("text")
-    return base64.b64decode(part.get("bytes") or "").decode("utf-8", "replace") if text is None else text
+    return base64.b64decode(part.get("bytes") or "") if text is None else text.encode("utf-8", "replace")
 
 
 def _around(text, start, limit):
@@ -1481,7 +1473,7 @@ def _around(text, start, limit):
     return "…" + _shorten(text[first:], limit - 1)
 
 
-def _rg_row(line, width):
+def _rg_row(line, width=None):
     """(path, line number, text, is_context) of one [line] of ripgrep's JSON, the text within [width] characters around
     the match when a width is given; None for a line that says something else."""
     try:
@@ -1492,53 +1484,129 @@ def _rg_row(line, width):
     if kind not in ("match", "context"):
         return None
     data = event["data"]
-    text = _json_text(data["lines"]).rstrip("\n")
+    raw = _json_bytes(data["lines"])
+    text = raw.decode("utf-8", "replace").rstrip("\n")
     if width is not None and len(text) > width:
         found = data.get("submatches") or [{"start": 0}]
-        # ripgrep counts bytes.
-        text = _around(text, len(text.encode("utf-8", "replace")[: found[0]["start"]].decode("utf-8", "ignore")), width)
-    return _json_text(data["path"]), data.get("line_number") or 0, text, kind == "context"
+        text = _around(text, len(raw[: found[0]["start"]].decode("utf-8", "replace")), width)  # ripgrep counts bytes
+    return _json_bytes(data["path"]).decode("utf-8", "replace"), data.get("line_number") or 0, text, kind == "context"
 
 
-def _rg_rows(cmd, cwd, width=None, timeout=COMMAND_TIMEOUT_S):
+def _rg_lines(cmd, cwd):
     """
-    The rows (see _rg_row) of [cmd], a ripgrep with --json, as it finds them. Closed before the end, it stops ripgrep:
-    what it writes for a pattern that matches most lines is many times the size of the files.
+    The lines that [cmd], a ripgrep with --json, writes, as it writes them: for a pattern that matches most lines they
+    are many times the size of the files. Closed before the end, it stops ripgrep.
     """
     late = threading.Event()
+
+    def stop():
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # a wrapper's own programs too: they hold the pipe open
+        except (ProcessLookupError, PermissionError):
+            proc.kill()
+
+    def expire():
+        late.set()
+        stop()
+
     with tempfile.TemporaryFile() as errors:
-        with subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors) as proc:
-            timer = threading.Timer(timeout, lambda: (late.set(), proc.kill()))
+        with subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors, start_new_session=True) as proc:
+            timer = threading.Timer(COMMAND_TIMEOUT_S, expire)
+            timer.daemon = True
             timer.start()
+            code = None
             try:
-                for line in proc.stdout:
-                    row = _rg_row(line, width)
-                    if row is not None:
-                        yield row
+                yield from proc.stdout
                 code = proc.wait()
             finally:
                 timer.cancel()
-                proc.kill()
+                if code is None:
+                    stop()
         if late.is_set():
-            raise ToolError(f"{Path(cmd[0]).name} took longer than {timeout} s; narrow the path or pattern")
+            raise ToolError(f"{Path(cmd[0]).name} took longer than {COMMAND_TIMEOUT_S} s; narrow the path or pattern")
         if code not in (0, 1):
             errors.seek(0)
             raise ToolError(errors.read().decode("utf-8", "replace").strip() or f"ripgrep exited with {code}")
 
 
-def _rg_matches(cmd, cwd, most=None):
-    """Runs ripgrep with --json and returns its rows, [(path, line number, text, is_context)], or None when it cannot be
-    started. With [most], long lines are cut around their match, and more than that many rows stop it with _TooMany."""
-    rows = []
-    try:
-        with contextlib.closing(_rg_rows(cmd, cwd, None if most is None else SEARCH_WIDTH)) as found:
-            for row in found:
-                rows.append(row)
-                if most is not None and len(rows) > most:
-                    raise _TooMany
-    except FileNotFoundError:
-        return None
-    return rows
+def _rg_matches(cmd, cwd):
+    """The rows (see _rg_row) of [cmd], a ripgrep with --json."""
+    with contextlib.closing(_rg_lines(cmd, cwd)) as lines:
+        return [row for row in map(_rg_row, lines) if row is not None and not _is_marker(row[0])]
+
+
+class _FirstRows:
+    """
+    What a content search keeps of ripgrep's matches, which come file by file in no order of theirs: how many each file
+    has, and the rows of the first files by path, as many as a reply can show ([wanted](matches, characters)).
+    """
+
+    def __init__(self, wanted):
+        self.wanted = wanted
+        self.counts = {}
+        self.files = {}  # path -> (its rows, its matches among them, their characters), of the first files
+        self.paths = []  # theirs, in order
+        self.held = [0, 0]  # the matches and the characters of them all
+        self.last = None  # the path after which no file is shown, once a reply is full
+
+    def shows(self, path):
+        """Whether a reply may show rows of the file [path]."""
+        return self.wanted(0, 0) and (self.last is None or path <= self.last)
+
+    def add(self, path, matches, rows):
+        """Counts the [matches] of the file [path] and keeps its first [rows] while they are among those to show."""
+        self.counts[path] = self.counts.get(path, 0) + matches
+        if not rows:
+            return
+        if path in self.files:  # two names that are not UTF-8 may read alike
+            before = self.files.pop(path)
+            self.paths.remove(path)
+            self.held = [self.held[0] - before[1], self.held[1] - before[2]]
+            rows = before[0] + rows
+        self.files[path] = rows, sum(not row[3] for row in rows), sum(len(row[2]) for row in rows)
+        bisect.insort(self.paths, path)
+        self.held = [self.held[0] + self.files[path][1], self.held[1] + self.files[path][2]]
+        while not self.wanted(*self.held):
+            _, fewer, shorter = self.files[self.paths[-1]]
+            if self.wanted(self.held[0] - fewer, self.held[1] - shorter):
+                self.last = self.paths[-1]
+                break
+            del self.files[self.paths.pop()]
+            self.held = [self.held[0] - fewer, self.held[1] - shorter]
+
+    def result(self):
+        """({path: number of matches}, the rows kept), both in the order of the paths."""
+        return {path: self.counts[path] for path in sorted(self.counts)}, [row for path in self.paths for row in self.files[path][0]]
+
+
+def _rg_first(cmd, cwd, wanted):
+    """What _FirstRows keeps of the matches of [cmd], a ripgrep with --json: of a file whose rows no reply shows, its
+    lines are counted without being read."""
+    kept = _FirstRows(wanted)
+    path, begun, matches, size, rows, reading = None, False, 0, 0, [], True
+    with contextlib.closing(_rg_lines(cmd, cwd)) as lines:
+        for line in lines:
+            if begun and not reading and not line.startswith(FILE_BEGINS):
+                matches += line.startswith(MATCH_BEGINS)
+                continue
+            begins = line.startswith(FILE_BEGINS)
+            row = None if begins else _rg_row(line, SEARCH_WIDTH)
+            if row is None and not begins:
+                continue
+            name = _json_bytes(json.loads(line)["data"]["path"]).decode("utf-8", "replace") if begins else row[0]
+            if begins or name != path:
+                if matches and not _is_marker(path):
+                    kept.add(path, matches, rows)
+                path, begun, matches, size, rows, reading = name, begins, 0, 0, [], kept.shows(name)
+            if row is not None:
+                matches += not row[3]
+                if reading:
+                    rows.append(row)
+                    size += len(row[2])
+                    reading = wanted(matches, size)
+    if matches and not _is_marker(path):
+        kept.add(path, matches, rows)
+    return kept.result()
 
 
 # ----------------------------------------------------------------------------- search backend
@@ -1815,9 +1883,15 @@ def _fresh(args):
     return value if isinstance(value, bool) else None
 
 
-def _grep(root, base, cmd_flags, pattern, fresh, **limits):
-    """Matches for [pattern] under [root] as [(path, line, text, is_context)] and a note for the reply.
-    [limits] are _rg_matches' own.
+def _is_marker(path):
+    """Whether [path] is one of the files _index_caught_up writes: for an instant after one was removed, the index can
+    still hold it."""
+    return os.path.basename(path).startswith(SYNC_MARKER)
+
+
+def _grep(root, base, cmd_flags, pattern, fresh, read=_rg_matches):
+    """Matches for [pattern] under [root], as [read](command, folder) makes them of ripgrep's JSON
+    ([(path, line, text, is_context)]), and a note for the reply.
 
     Tries tgrep's index (unless [fresh] is True; when it is None, only once the index has caught up with
     every edit), then ripgrep, then tgrep reading files directly. Returns (None, "") when none of them is
@@ -1830,86 +1904,18 @@ def _grep(root, base, cmd_flags, pattern, fresh, **limits):
             binary, index, flags, top, status = ready
             if fresh is False or _index_caught_up(index, top, status):
                 cmd = [binary, "--index-path", str(index), *flags, "--color", "never", "--json", *cmd_flags]
-                try:
-                    matches = _rg_matches(cmd + ["-e", pattern, "--", str(root)], cwd=str(base), **limits)
-                except ToolError:
-                    matches = None  # let ripgrep run it and report any error in the pattern
-                if matches is not None:
+                with contextlib.suppress(ToolError, FileNotFoundError):  # let ripgrep run it and report any error in the pattern
+                    matches = read(cmd + ["-e", pattern, "--", str(root)], str(base))
                     _LAST_SEARCH = "index"
-                    # For an instant after a marker file was removed, the index can still hold it.
-                    found = [match for match in matches if not os.path.basename(match[0]).startswith(SYNC_MARKER)]
-                    return found, (FRESH_HINT if fresh is False else "")
-    rg = _rg()
-    if rg:
-        _LAST_SEARCH = "ripgrep"
-        return _rg_matches([rg, "--json", *cmd_flags, "-e", pattern, "--", str(root)], cwd=str(base), **limits), ""
-    tgrep = _which("tgrep")
-    if tgrep:
-        _LAST_SEARCH = "tgrep"
-        return _rg_matches([tgrep, "--no-index", "--json", *cmd_flags, "-e", pattern, "--", str(root)], cwd=str(base), **limits), ""
-    _LAST_SEARCH = ""
-    return None, ""
-
-
-def _rg_counts(cmd, root, base, left):
-    """
-    {path: number of matches}, by path, of the files under [root] where [cmd], ripgrep with its flags and pattern, finds
-    any: a short line per file, however many of its lines match. [left]() is the seconds this may still take.
-    """
-
-    def run(how, where):
-        named = [*cmd[:1], how, "--with-filename", "--null", "--color", "never", *cmd[1:], "--", *where]
-        code, out, err = _run(named, cwd=str(base), timeout=left())
-        if code not in (0, 1):
-            raise ToolError(err.strip() or f"ripgrep exited with {code}")
-        return out
-
-    if "-U" in cmd:
-        # Matches that touch are one in what files_search shows, and several in ripgrep's count.
-        with contextlib.closing(_rg_rows([*cmd[:1], "--json", *cmd[1:], "--", str(root)], str(base), SEARCH_WIDTH, left())) as rows:
-            counts = collections.Counter(row[0] for row in rows)
-    else:
-        counts = dict(re.findall(COUNTED, run("--count", [str(root)])))
-        # ripgrep lists a file with a NUL byte somewhere after its matches, as it reports its lines, but counts it only
-        # when given its name.
-        listed = run("--files-with-matches", [str(root)]).split("\0")
-        uncounted = [path for path in listed if path and path not in counts and "\ufffd" not in path]
-        for at in range(0, len(uncounted), SEARCH_FILES):
-            counts.update(re.findall(COUNTED, run("--count", uncounted[at : at + SEARCH_FILES])))
-    return {path: int(counts[path]) for path in sorted(counts)}
-
-
-def _broad_search(root, base, cmd_flags, pattern, context, wanted):
-    """
-    What _grep's rows say of a pattern that matches too many lines to keep: ({path: number of matches}, the rows of the
-    first files by path, up to [wanted](matches, characters) of them). None without ripgrep.
-    """
-    global _LAST_SEARCH
-    rg = _rg()
-    if rg is None or _run([rg, "--version"]) is None:
-        return None
-    _LAST_SEARCH = "ripgrep"
-    until = time.monotonic() + COMMAND_TIMEOUT_S
-
-    def left():
-        return max(1, round(until - time.monotonic()))
-
-    counts = _rg_counts([rg, *cmd_flags, "-e", pattern], root, base, left)
-    # A name that is not UTF-8 was read as another one, by which ripgrep would not find the file.
-    paths = [path for path in counts if "\ufffd" not in path]
-    rows = []
-    matches = size = 0
-    # A few files at a time, on one thread: ripgrep then writes them in the order they are given.
-    for at in range(0, len(paths) if wanted(0, 0) else 0, SEARCH_FILES):
-        cmd = [rg, "--json", "-j1", *cmd_flags, *context, "-e", pattern, "--", *paths[at : at + SEARCH_FILES]]
-        with contextlib.closing(_rg_rows(cmd, str(base), SEARCH_WIDTH, left())) as found:
-            for row in found:
-                rows.append(row)
-                matches += not row[3]
-                size += len(row[2])
-                if not wanted(matches, size):
-                    return counts, rows
-    return counts, rows
+                    return matches, (FRESH_HINT if fresh is False else "")
+    rg, tgrep = _rg(), _which("tgrep")
+    _LAST_SEARCH = "ripgrep" if rg else "tgrep" if tgrep else ""
+    if not _LAST_SEARCH:
+        return None, ""
+    try:
+        return read([*([rg] if rg else [tgrep, "--no-index"]), "--json", *cmd_flags, "-e", pattern, "--", str(root)], str(base)), ""
+    except FileNotFoundError:  # it cannot be started
+        return None, ""
 
 
 def _python_grep(root, regex, globs, context=0, width=None):
@@ -2256,21 +2262,14 @@ def _search(root, args, context, wanted):
     pattern = str(args.get("pattern"))
     flags = _search_flags(args)
     around = ["-C", str(context)] if context else []
-    note = ""
-    try:
-        rows, note = _grep(root, base, flags + around, pattern, _fresh(args), most=SEARCH_ROWS)
-    except _TooMany:
-        broad = _broad_search(root, base, flags, pattern, around, wanted)
-        if broad is not None:
-            return (*broad, "")
-        rows, note = _grep(root, base, flags + around, pattern, _fresh(args), most=float("inf"))
-    if rows is None:
-        ignore_case = args.get("ignore_case")
-        re_flags = re.IGNORECASE if ignore_case is True or (ignore_case is None and pattern.islower()) else 0
-        regex = re.compile(re.escape(pattern) if args.get("literal") is True else pattern, re_flags)
-        rows = _python_grep(root, regex, _globs(args.get("glob")), context, SEARCH_WIDTH)
-    # ripgrep searches files in parallel: order them by path (a stable sort keeps each file's lines in order).
-    rows.sort(key=lambda row: row[0])
+    found, note = _grep(root, base, flags + around, pattern, _fresh(args), lambda cmd, cwd: _rg_first(cmd, cwd, wanted))
+    if found is not None:
+        return (*found, note)
+    ignore_case = args.get("ignore_case")
+    re_flags = re.IGNORECASE if ignore_case is True or (ignore_case is None and pattern.islower()) else 0
+    regex = re.compile(re.escape(pattern) if args.get("literal") is True else pattern, re_flags)
+    rows = _python_grep(root, regex, _globs(args.get("glob")), context, SEARCH_WIDTH)
+    rows.sort(key=lambda row: row[0])  # a stable sort keeps each file's lines in order
     counts = {}
     for path, _, _, is_context in rows:
         if not is_context:
