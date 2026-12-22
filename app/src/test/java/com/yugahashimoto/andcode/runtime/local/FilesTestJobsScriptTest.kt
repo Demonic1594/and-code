@@ -52,25 +52,36 @@ class FilesTestJobsScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `cancelling the call ends its run, unless the client only stopped waiting for the reply`() {
-        val (stopped, going, unanswered) =
+    fun `cancelling a call that waits for a run ends the run, unless the client only stopped waiting for the reply`() {
+        val (stopped, going, stoppedLater) =
             serve(
                 "s = Server(SLEEP='3')",
+                // Answered once the calls before it have begun, and a run among them has started.
+                "def begun(id):",
+                "    s.call(id, 'files_test_results')",
+                "    s.reply(id)",
                 RUN,
-                "time.sleep(1)",
+                "begun(2)",
                 "s.cancel(1, 'AbortError: This operation was aborted')",
-                // It starts once the first run has ended.
-                "s.call(2, 'files_run_tests', files=TEST)",
-                "time.sleep(1)",
-                "s.cancel(2, 'McpError: MCP error -32001: Request timed out')",
-                "s.call(3, 'files_test_results', job='t1')",
-                "s.call(4, 'files_test_results', job='t2')",
-                "show(s.reply(3), s.reply(4), [reply[0] for reply in s.replies])",
+                "s.call(3, 'files_run_tests', files=TEST)",
+                "begun(4)",
+                "s.cancel(3, 'McpError: MCP error -32001: Request timed out')",
+                "s.call(5, 'files_test_results', job='t1')",
+                "s.call(6, 'files_test_results', job='t2')",
+                "s.reply(6)",
+                "s.call(7, 'files_run_tests', files=TEST, wait=0)",
+                "s.call(8, 'files_test_results', job='t3')",
+                "begun(9)",
+                "s.cancel(8, '')",
+                "s.call(10, 'files_test_results', job='t3')",
+                "s.reply(10)",
+                "answered = {id for id, _ in s.replies}",
+                "show(s.reply(5), s.reply(6) + str({1, 3, 8} & answered), s.reply(10))",
             )
 
         assertTrue(stopped, stopped.startsWith("CANCELLED"))
-        assertTrue(going, going.startsWith("PASSED"))
-        assertEquals("[3,4]", unanswered)
+        assertTrue(going, going.startsWith("PASSED") && going.endsWith("set()"))
+        assertTrue(stoppedLater, stoppedLater.startsWith("CANCELLED"))
     }
 
     @Test
@@ -154,6 +165,29 @@ class FilesTestJobsScriptTest : FilesScriptProject() {
 
         assertEquals("t1 t3 t4 t5 t6 t7 t8 t9 t10 t11 t12 t13", left)
         assertFalse(File(cache(), "t2").exists())
+    }
+
+    @Test
+    fun `what is no run's record is passed over, and another project's result says whose it is`() {
+        val seen =
+            python(
+                "import json, shutil",
+                "tests = m.MODULES['andcode_files_tests']",
+                "base = tests._cache_dir()",
+                "good = dict(root='/elsewhere', scope='', runs=['x'], started=1, timeout=9, pid=1, server='', ended=2, text='PASSED: 1')",
+                "bad = [dict(pid='7'), dict(pid=1.5), dict(text=''), dict(text=5), dict(ended=None), dict(runs=[1]), dict(root=None)]",
+                "def store(name, job):",
+                "    (base / name).mkdir()",
+                "    (base / name / 'job.json').write_text(json.dumps(job))",
+                "for number, odd in enumerate(bad, 2):",
+                "    store(f't{number}', {**good, 'root': os.getcwd(), **odd})",
+                "store('t1', good)",
+                "store('t1.bak', {**good, 'root': os.getcwd()})",
+                "print(tests.tool_test_results({}), '|', tests.tool_test_results({'job': 't1'}).split(' ended ')[0].replace(chr(10), ' '))",
+                environment = mapOf(CACHE to cache()),
+            )
+
+        assertEquals("No test runs here yet. | PASSED: 1 This run of /elsewhere, another project,", seen)
     }
 
     private fun cache() = "${folder.root.canonicalPath}/runs"

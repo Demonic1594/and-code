@@ -54,6 +54,17 @@ KEEP_JOBS = 10
 # A run's folder: t1, or as versions before job.json named it, 20261222-101500-t1.
 JOB_DIR = re.compile(r"(\d{8}-\d{6}-)?t(\d+)")
 JOB_FILE = "job.json"
+JOB_FIELDS = {
+    "root": str,
+    "scope": str,
+    "runs": list,
+    "started": (int, float),
+    "timeout": int,
+    "pid": int,
+    "server": (str, type(None)),
+    "ended": (int, float, type(None)),
+    "text": (str, type(None)),
+}
 # How often a call that waits looks whether its client has cancelled it.
 WAIT_STEP_S = 0.5
 # What MCP's SDKs give as the reason when a call takes longer than the client allows: "Request timed out" (TypeScript),
@@ -1012,13 +1023,17 @@ def _started_at(pid):
 
 
 def _stored(directory):
-    """What a run's job.json says (see Job.save), or None where there is none that can be read."""
+    """What a run's job.json says (see Job.save), or None where there is none, or one that no server wrote like that."""
     try:
         run = json.loads((directory / JOB_FILE).read_text(encoding="utf-8"))
-        kept = {key: run[key] for key in ("scope", "runs", "started", "timeout", "pid", "server", "ended", "text")}
-        return {**kept, "id": directory.name, "root": Path(run["root"]), "log": directory / "output.log"}
+        kept = {key: run[key] for key in JOB_FIELDS}
     except (OSError, ValueError, TypeError, KeyError):
         return None
+    fits = all(isinstance(kept[key], kinds) for key, kinds in JOB_FIELDS.items()) and all(isinstance(label, str) for label in kept["runs"])
+    # A result comes with its time, and has a first line.
+    if not fits or (kept["text"] is None) != (kept["ended"] is None) or kept["text"] == "" or not re.fullmatch(r"t\d+", directory.name):
+        return None
+    return {**kept, "id": directory.name, "root": Path(kept["root"]), "log": directory / "output.log"}
 
 
 def _going(run):
@@ -1312,9 +1327,9 @@ class Job:
 def _wait_while(going, wait):
     """Waits up to [wait] seconds while [going](seconds), which itself waits up to so many, says that a run goes on; not
     after the client has cancelled the call. The server answers other calls meanwhile."""
-    S._only_waits()
+    S._only_waits()  # skipcq: PYL-W0212
     until = time.monotonic() + wait
-    while S._cancel_reason() is None:
+    while S._cancel_reason() is None:  # skipcq: PYL-W0212
         left = until - time.monotonic()
         if left <= 0 or not going(min(left, WAIT_STEP_S)):
             return
@@ -1334,6 +1349,8 @@ def _wait_for(job, wait):
         return job.running()
 
     _wait_while(going, wait)
+    if job.running() and _not_wanted():
+        _cancel(job)
     if job.running():
         return _still_running(job.id, job.started, job.timeout, [run.label for run in job.plan.runs], job.log)
     return job.text
@@ -1341,7 +1358,7 @@ def _wait_for(job, wait):
 
 def _not_wanted():
     """Whether the client cancelled this call because its user stopped it, not because it took too long."""
-    reason = S._cancel_reason()
+    reason = S._cancel_reason()  # skipcq: PYL-W0212
     return reason is not None and not TOO_SLOW.search(reason)
 
 
@@ -1399,10 +1416,7 @@ def tool_run_tests(args):
     with _JOBS_LOCK:
         _JOBS[job_id] = job
     job.thread.start()
-    reply = _wait_for(job, wait)
-    if job.running() and _not_wanted():
-        _cancel(job)
-    return reply
+    return _wait_for(job, wait)
 
 
 def _cancel(job):
@@ -1442,9 +1456,10 @@ def _earlier_result(job_id, args):
             run = _stored(directory) or run
         return _going(run)
 
-    _wait_while(going, S._int(args, "wait", DEFAULT_WAIT_S, low=0, high=MAX_WAIT_S))
+    _wait_while(going, S._int(args, "wait", DEFAULT_WAIT_S, low=0, high=MAX_WAIT_S))  # skipcq: PYL-W0212
     if run["text"] is not None:
-        return f"{run['text']}\nThis run ended {_ago(time.time() - run['ended'])}, in another session or before a restart."
+        where = "" if _near(run["root"], _project_root({})) else f" of {S._show(run['root'])}, another project,"  # skipcq: PYL-W0212
+        return f"{run['text']}\nThis run{where} ended {_ago(time.time() - run['ended'])}, in another session or before a restart."
     if _going(run):
         return _still_running(job_id, run["started"], run["timeout"], run["runs"], run["log"], " in another session")
     return f"{_earlier_state(run)} It was to run {'; '.join(run['runs'])} ({run['scope']}). Output until then: {run['log']}"
@@ -1461,7 +1476,7 @@ def tool_test_results(args):
         rows.update((job.id, (job.root, "running" if job.running() else job.text.splitlines()[0])) for job in jobs.values())
         # The newest last, whichever server started them.
         latest = sorted(rows, key=lambda name: int(name[1:]))[-KEEP_JOBS:]
-        return "\n".join(f"- {name} ({S._show(rows[name][0])}): {rows[name][1]}" for name in latest) or "No test runs here yet."
+        return "\n".join(f"- {name} ({S._show(rows[name][0])}): {rows[name][1]}" for name in latest) or "No test runs here yet."  # skipcq: PYL-W0212
     job = _JOBS.get(job_id)
     if job is None:
         return _earlier_result(job_id, args)
