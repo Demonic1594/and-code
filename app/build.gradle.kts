@@ -245,6 +245,8 @@ android {
             // android.util.Log is a stub on the unit test classpath and throws on every call.
             // Returning defaults instead lets tests exercise code that logs on its error paths.
             isReturnDefaultValues = true
+            // ReadmeScreenshotsTest renders real screens with Robolectric, which needs the app's resources.
+            isIncludeAndroidResources = true
             // ClaudePermissionHookScriptTest runs a guest script from the assets: without this input,
             // Gradle would keep an earlier result after the script changes.
             all { test ->
@@ -265,6 +267,11 @@ android {
                         file("src/main/assets/and-code-agent-context.md"),
                     ).withPropertyName("repositoryDocs")
                     .withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+                // `-Preadme.screenshots=true` renders the README's screenshots into screenshots/.
+                val readmeScreenshots = providers.gradleProperty("readme.screenshots").orNull == "true"
+                test.systemProperty("readme.screenshots", readmeScreenshots.toString())
+                test.systemProperty("readme.screenshots.dir", rootProject.file("screenshots").absolutePath)
+                if (readmeScreenshots) test.outputs.upToDateWhen { false }
             }
         }
     }
@@ -409,6 +416,12 @@ dependencies {
     testImplementation("org.json:json:20260814")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+    // README screenshots, rendered on the JVM (ReadmeScreenshotsTest; skipped unless asked for).
+    testImplementation("org.robolectric:robolectric:4.16")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.81.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.81.0")
+    testImplementation(platform("androidx.compose:compose-bom:2025.07.00"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     // The live agent tests drive the chat while an agent runs, when Compose never goes idle.
