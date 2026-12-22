@@ -95,20 +95,20 @@ class FilesEditScriptTest : FilesScriptProject() {
 
     @Test
     fun `Windows line endings are kept`() {
-        File(project, "crlf.txt").writeText("one\r\ntwo\r\nthree\r\n")
+        File(project, WINDOWS).writeText("one\r\ntwo\r\nthree\r\n")
 
         tool("files_edit", """{"edits": [{"path": "crlf.txt", "old_text": "two", "new_text": "2"}]}""")
         tool("files_apply_patch", """{"patch": "--- a/crlf.txt\n+++ b/crlf.txt\n@@ -1,3 +1,3 @@\n one\n 2\n-three\n+3\n"}""")
-        assertEquals("one\r\n2\r\n3\r\n", File(project, "crlf.txt").readText())
+        assertEquals("one\r\n2\r\n3\r\n", File(project, WINDOWS).readText())
 
         // A replacement of several lines, written with plain newlines, ends its lines as the file does.
         tool("files_edit", """{"edits": [{"path": "crlf.txt", "old_text": "3", "new_text": "3a\n3b"}]}""")
-        assertEquals("one\r\n2\r\n3a\r\n3b\r\n", File(project, "crlf.txt").readText())
+        assertEquals("one\r\n2\r\n3a\r\n3b\r\n", File(project, WINDOWS).readText())
     }
 
     @Test
     fun `a several-line old_text that starts partway through a line is found in a Windows file`() {
-        File(project, "crlf.txt").writeText("one\r\nval x = compute(1)\r\nval y = 2\r\nlog(x, y)\r\n")
+        File(project, WINDOWS).writeText("one\r\nval x = compute(1)\r\nval y = 2\r\nlog(x, y)\r\n")
 
         val reply =
             tool(
@@ -117,7 +117,7 @@ class FilesEditScriptTest : FilesScriptProject() {
                     "new_text": "x = compute(2)\nval y = 3\nlog(x, y)"}]}""",
             )
 
-        assertEquals("one\r\nval x = compute(2)\r\nval y = 3\r\nlog(x, y)\r\n", read("crlf.txt"))
+        assertEquals("one\r\nval x = compute(2)\r\nval y = 3\r\nlog(x, y)\r\n", read(WINDOWS))
         assertTrue(reply, reply.startsWith("1 edit(s) applied."))
         assertFalse(reply, reply.contains("check the diff"))
     }
@@ -139,14 +139,14 @@ class FilesEditScriptTest : FilesScriptProject() {
 
     @Test
     fun `an old_text that starts with a line break takes the whole break of a Windows file`() {
-        File(project, "crlf.txt").writeText("one\r\nfoo\r\ntwo\r\n")
+        File(project, WINDOWS).writeText("one\r\nfoo\r\ntwo\r\n")
         File(project, "lf.txt").writeText("one\nfoo\nbar\ntwo\n")
 
         tool("files_edit", """{"edits": [{"path": "crlf.txt", "old_text": "\nfoo", "new_text": "\nbar"}]}""")
         // The other way round: old_text with Windows line breaks for a file without.
         tool("files_edit", """{"edits": [{"path": "lf.txt", "old_text": "ne\r\nfoo\r\nbar", "new_text": "ne\r\nbar"}]}""")
 
-        assertEquals("one\r\nbar\r\ntwo\r\n", read("crlf.txt"))
+        assertEquals("one\r\nbar\r\ntwo\r\n", read(WINDOWS))
         assertEquals("one\nbar\ntwo\n", read("lf.txt"))
     }
 
@@ -178,7 +178,7 @@ class FilesEditScriptTest : FilesScriptProject() {
 
     @Test
     fun `a block that holds its own closing line inside is taken whole, and a blank line alone may differ`() {
-        write("src/demo/Nested.kt", "    fun outer() {", "        run {", "            work()", "    }", "", "        after()", "    }")
+        write("src/demo/Nested.kt", "    fun outer() {\n        run {\n            work()\n    }\n\n        after()\n    }")
         write("lib.py", "import os", "import sys", "print(os, sys)")
 
         val nested =
@@ -261,8 +261,7 @@ class FilesEditScriptTest : FilesScriptProject() {
             val reply =
                 python(
                     "m.MODULES['andcode_files_edit'].ALIKE_BLOCKS = $most",
-                    "import json",
-                    "edits = json.loads(r'''$edits''')",
+                    "edits = m.json.loads(r'''$edits''')",
                     "call = {'name': 'files_edit', 'arguments': {'edits': edits}}",
                     "print(m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': call})['result']['content'][0]['text'])",
                 )
@@ -643,3 +642,4 @@ private const val FIRST = "    first()"
 private const val IF_X = "    if x:"
 private const val RETURN_X = "        return x"
 private const val SECOND = "    second()"
+private const val WINDOWS = "crlf.txt"

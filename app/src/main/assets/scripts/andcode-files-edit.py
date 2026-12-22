@@ -409,6 +409,7 @@ def _alike_blocks(text, old):
     solid = [0, *itertools.accumulate(bool(line) for line in lines)]
     closing = [j for j, line in enumerate(lines) if line == last]
     opening = [i for i, line in enumerate(lines) if line == first]
+    opening = opening[:: len(opening) // ALIKE_BLOCKS + 1]  # where a file is hardly anything else, some of them
     most = max(1, ALIKE_BLOCKS // max(1, len(opening)))  # last lines looked at from each first one
 
     def ends(i):
