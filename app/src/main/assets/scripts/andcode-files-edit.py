@@ -1046,6 +1046,11 @@ def _closed(hunk):
     return bool(hunk["lines"])
 
 
+def _only_blank(hunk):
+    """Whether [hunk] holds nothing yet, or empty lines alone."""
+    return not any(tag != " " or text.strip() for tag, text, _ in hunk["lines"])
+
+
 def _marked_line(entry, line):
     """Read one [line] under the file [entry] of _parse_marked; whether it is one that can stand there."""
     adds = entry["old"] == "/dev/null"
@@ -1053,11 +1058,11 @@ def _marked_line(entry, line):
         return not line.strip()
     if line.strip() == _EOF_MARK:
         if entry["hunks"]:
-            entry["hunks"][-1]["at_end"] = True
+            entry["hunks"][-1].update(at_end=True, ends=True)
         return bool(entry["hunks"])
     if not adds and _BARE_HUNK.match(line):
         opened = _hunk(header=line[2:])
-        if entry["hunks"] and not entry["hunks"][-1]["lines"]:
+        if entry["hunks"] and _only_blank(entry["hunks"][-1]):
             # "@@ class Page", then "@@ def render": the second is looked for below the first.
             opened["anchors"] = entry["hunks"].pop()["anchors"] + opened["anchors"]
         entry["hunks"].append(opened)
@@ -1122,9 +1127,10 @@ def parse_patch(text):
             meta["rename_to"] = line[len("rename to ") :].strip()
             i += 1
             continue
-        if line.startswith(("new file mode ", "new mode ")):
-            meta["mode"] = int(line.split()[-1], 8) & 0o777
-            meta["new_mode"] = line.startswith("new mode ")
+        mode = _NEW_MODE.match(line)
+        if mode:
+            meta["mode"] = int(mode.group(2), 8) & 0o777
+            meta["new_mode"] = mode.group(1) is None
             i += 1
             continue
         if line.startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ "):
@@ -1137,6 +1143,8 @@ def parse_patch(text):
                     header, meta = None, {}
             current = {"old": _patch_path(line[4:]), "new": _patch_path(lines[i + 1][4:]), "hunks": [], "mode": meta.get("mode")}
             files.append(current)
+            # Said of this file: a patch put together by hand may leave the next one's `diff` line out.
+            header, meta = None, {}
             i += 2
             continue
         if line.startswith("Binary files ") or line.startswith("GIT binary patch"):
@@ -1207,11 +1215,17 @@ def parse_patch(text):
 _DIFF_HEADER = re.compile(r'^diff \S+ "(?P<qo>[^"]+)" "(?P<qn>[^"]+)"$|^diff \S+ (?P<old>\S+) (?P<new>\S+)$')
 
 
+# Not a line of a commit's message, which git format-patch writes above the diffs: "new mode for the dark theme".
+_NEW_MODE = re.compile(r"^new (file )?mode ([0-7]{6})\s*$")
+
+
 def _diff_header(line):
     """(old, new) as a `diff --git a/old b/new` line names them, or None when it can't be read."""
     match = _DIFF_HEADER.match(line.strip())
     if not match:
-        return None
+        # A name with spaces in it is told only where both are the same: a change of permissions alone.
+        names = re.match(r"^diff --git a/(.+) b/\1$", line.strip())
+        return (f"a/{names.group(1)}", f"b/{names.group(1)}") if names else None
     if match.group("qo") is not None:
         return match.group("qo"), match.group("qn")
     return match.group("old"), match.group("new")
@@ -1366,7 +1380,9 @@ def _below_anchors(lines, anchors, first):
     at = first
     for anchor in anchors:
         want = _collapse(anchor)
-        tests = (lambda text, want=want: text == want), (lambda text, want=want: text.startswith(want))
+        # A whole word before a part of one: ``def main`` is not the start of ``def main_loop():`` where both are there.
+        word = re.compile(re.escape(want) + (r"(?!\w)" if re.search(r"\w$", want) else ""))
+        tests = (lambda text, want=want: text == want), word.match, (lambda text, want=want: text.startswith(want))
         spans = [range(at, len(texts))] + ([range(at)] if at == first else [])
         found = next((i for span in spans for test in tests for i in span if test(texts[i])), None)
         if found is None:
@@ -1390,21 +1406,24 @@ def _place_added(change, lines, number, hunk, start, missing):
 
 
 def _bare_places(lines, number, hunk, placed, below, named):
-    """(the places of a hunk with no line numbers, the one to take first; how its text matched; which that one is): the
-    places from line index [below] on, which is the line its ``@@`` names where it is [named]."""
+    """(the places of a hunk with no line numbers, the one to take first; how its text matched; which that one is; what it
+    says of its place that none of them is, or None): the places from line index [below] on, which is the line its ``@@``
+    names where it is [named]."""
+    amiss = None
     last = len(lines) - len(hunk["before"]) - (1 if lines[-1] == "" else 0)
     places, how = _loose_places(lines, hunk["before"], below)
     if not places:
         places, how = _loose_places(lines, hunk["before"])
         places.reverse()  # the nearest before it
+        amiss = "its lines are not below the line its @@ names" if named else None
         where = f"the first match before {'the line its @@ names' if named else 'the hunk before it'}, since its text is not after it"
     elif named:
         where = f"the first match from line {placed.was(below) + 1} on, which its @@ names"
     else:
         where = "the first match " + ("after the hunk before it" if number > 1 else "from the top of the file")
     if hunk["at_end"] and last in places:
-        return [last], how, "the end of the file"
-    return places, how, where
+        return [last], how, "the end of the file", None
+    return places, how, where, "its lines are not at the end of the file" if hunk.get("ends") else amiss
 
 
 def _place_bare(change, lines, number, hunk, placed, after_last):
@@ -1417,11 +1436,13 @@ def _place_bare(change, lines, number, hunk, placed, after_last):
     below, missing = _below_anchors(lines, hunk["anchors"], after_last)
     if not hunk["before"]:
         return _place_added(change, lines, number, hunk, below, missing)
-    places, how, where = _bare_places(lines, number, hunk, placed, below, bool(hunk["anchors"]) and missing is None)
-    if missing is not None and len(places) > 1:
+    places, how, where, amiss = _bare_places(lines, number, hunk, placed, below, bool(hunk["anchors"]) and missing is None)
+    if missing is not None:
+        amiss = f"no line of the file starts with its @@ text '{missing}'"
+    if amiss and len(places) > 1:
         raise S.ToolError(
-            f"{_label(change.path)}: hunk {number}: no line of the file starts with its @@ text '{missing}', and its lines are at "
-            f"{len(places)} places (lines {placed.lines(places)}). Correct the @@ text, or add context lines that only the right place has."
+            f"{_label(change.path)}: hunk {number}: {amiss}, and its text is at {len(places)} places (lines {placed.lines(places)}). "
+            "Correct what says where it goes, or add context lines that only the right place has."
         )
     if not places:
         first = next((b for b in hunk["before"] if b.strip()), "")
@@ -1571,6 +1592,7 @@ def _apply_hunks(change, hunks):
             # Without the marker the new last line, new or kept, ends with the file's newline. What can
             # follow the hunk here is only that newline's own empty element, never a line.
             lines[start + len(block) :] = [] if hunk["eof_after"] else [""]
+            final = bool(lines) and lines[-1] == ""
     # Put back exactly what was split: nothing outside the replaced lines changes. An entry with no
     # hunk (a rename that changed no line) leaves the file as it is.
     change.after = "\n".join(lines)

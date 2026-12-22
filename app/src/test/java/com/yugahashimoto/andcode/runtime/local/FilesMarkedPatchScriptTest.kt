@@ -45,7 +45,7 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
     fun `the text after @@ says which of several places is meant`() {
         writeApp()
 
-        val reply = marked(UPDATE, "@@ class Report", "@@     def render(self):", PASS, "+        return 1", "")
+        val reply = marked(UPDATE, "@@ class Report", "@@     def render(self):", PASS, RETURNS, "")
 
         assertTrue(reply, reply.contains("which its @@ names; its text is also at 1 other place(s); check the diff"))
         assertEquals(appWith(6, "        return 1"), read(APP))
@@ -55,14 +55,14 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
     fun `a text after @@ that no line starts with is refused where the lines repeat, and only there`() {
         writeApp()
 
-        val twice = marked(UPDATE, "@@ def nosuch", PASS, "+        return 1")
+        val twice = marked(UPDATE, "@@ def nosuch", PASS, RETURNS)
         val untouched = read(APP)
-        val once = marked(UPDATE, "@@ def nosuch", GREETING, "+    go()")
+        val once = marked(UPDATE, "@@ def nosuch", GREETING, GOES)
 
         assertTrue(twice, twice.startsWith(ERROR))
         assertTrue(
             twice,
-            twice.contains("no line of the file starts with its @@ text 'def nosuch', and its lines are at 2 places (lines 3, 7)"),
+            twice.contains("no line of the file starts with its @@ text 'def nosuch', and its text is at 2 places (lines 3, 7)"),
         )
         assertEquals(appWith(9, app.last()), untouched)
         assertFalse(once, once.startsWith(ERROR))
@@ -73,7 +73,7 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
     fun `lines are added below what @@ names, or at the end of the file`() {
         writeApp()
 
-        marked(UPDATE, "@@ class Report:", "+    x = 1", "@@", "+main()", "*** End of File")
+        marked(UPDATE, "@@ class Report:", "+    x = 1", "@@", "+main()", AT_END)
 
         assertEquals(appWith(4, "class Report:\n    x = 1") + "main()\n", read(APP))
     }
@@ -82,7 +82,7 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
     fun `End of File takes the last of the places that hold the text`() {
         write("same.txt", "x", "x", "x")
 
-        marked("*** Update File: same.txt", "@@", "-x", "+y", "*** End of File")
+        marked("*** Update File: same.txt", "@@", "-x", "+y", AT_END)
 
         assertEquals("x\nx\ny\n", read("same.txt"))
     }
@@ -106,7 +106,7 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
         val refused =
             mapOf(
                 marked("*** Add File: $APP", "+x") to APP,
-                marked(UPDATE, "*** Move to: kept.txt", "@@", GREETING, "+    go()") to KEPT,
+                marked(UPDATE, "*** Move to: kept.txt", "@@", GREETING, GOES) to KEPT,
                 marked(UPDATE, "@@", "foo") to "is no line of a hunk",
                 marked(UPDATE) to "has no changes under it",
                 marked() to "the patch names no file",
@@ -118,6 +118,70 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
         }
         assertEquals(appWith(9, app.last()), read(APP))
         assertEquals("kept\n", read(KEPT))
+    }
+
+    @Test
+    fun `lines that are not where their marks say are put nowhere else by a guess`() {
+        writeApp()
+
+        val above = marked(UPDATE, "@@ def main", PASS, RETURNS)
+        val end = marked(UPDATE, "@@", PASS, RETURNS, AT_END)
+        val untouched = read(APP)
+        // An empty line between the two headings is none of the file's.
+        val below = marked(UPDATE, "@@ class Report", "", "@@     def render(self):", PASS, RETURNS)
+
+        assertTrue(above, above.contains("its lines are not below the line its @@ names, and its text is at 2 places (lines 3, 7)"))
+        assertTrue(end, end.contains("its lines are not at the end of the file, and its text is at 2 places (lines 3, 7)"))
+        assertEquals(appWith(9, app.last()), untouched)
+        assertTrue(below, below.contains("which its @@ names"))
+        assertEquals(appWith(6, "        return 1"), read(APP))
+    }
+
+    @Test
+    fun `a whole word after @@ comes before the start of a longer one`() {
+        write("two.py", "def main_loop():", "    pass", "", "def main():", "    pass")
+
+        marked("*** Update File: two.py", "@@ def main", "-    pass", GOES)
+
+        assertEquals("def main_loop():\n    pass\n\ndef main():\n    go()\n", read("two.py"))
+    }
+
+    @Test
+    fun `two changes at the end of a CRLF file without a last newline add no second carriage return`() {
+        File(project, KEPT).writeText("1\r\n2")
+
+        marked("*** Update File: kept.txt", "@@", "-2", "+two", "@@", "+3")
+
+        assertEquals("1\r\ntwo\r\n3\r\n", read(KEPT))
+    }
+
+    @Test
+    fun `permissions are those of the file they are written for, and only where a header writes them`() {
+        write(SCRIPT, "one", "two")
+        val file = File(project, SCRIPT).toPath()
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwxr-xr-x"))
+
+        // As git format-patch writes a commit's message; and the second file has no `diff` line of its own.
+        val reply =
+            apply(
+                "Subject: colors\n\nnew mode for the dark theme\n---\n" +
+                    "diff --git a/x.txt b/x.txt\nnew file mode 100644\n--- /dev/null\n+++ b/x.txt\n@@ -0,0 +1 @@\n+hi\n" +
+                    "--- a/run.sh\n+++ b/run.sh\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n",
+            )
+
+        assertFalse(reply, reply.startsWith(ERROR))
+        assertEquals("one\nTWO\n", read(SCRIPT))
+        assertEquals("rwxr-xr-x", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
+    }
+
+    @Test
+    fun `a file whose name has spaces is made executable too`() {
+        write("my run.sh", "echo")
+
+        val reply = apply("diff --git a/my run.sh b/my run.sh\nold mode 100644\nnew mode 100755\n")
+
+        assertTrue(reply, reply.contains("new mode 100755"))
+        assertTrue(File(project, "my run.sh").canExecute())
     }
 
     @Test
@@ -172,3 +236,6 @@ private const val GREETING = "-    print('hi')"
 private const val PASS = "-        pass"
 private const val KEPT = "kept.txt"
 private const val SCRIPT = "run.sh"
+private const val RETURNS = "+        return 1"
+private const val GOES = "+    go()"
+private const val AT_END = "*** End of File"
