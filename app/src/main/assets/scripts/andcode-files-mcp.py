@@ -1554,7 +1554,10 @@ class _FirstRows:
         return self.wanted(0, 0) and (self.last is None or path <= self.last)
 
     def add(self, path, matches, rows):
-        """Counts the [matches] of the file [path] and keeps its first [rows] while they are among those to show."""
+        """Counts the [matches] of the file [path] and keeps its first [rows] while they are among those to show. A
+        marker of the index (_is_marker) is no file of the project's."""
+        if not matches or _is_marker(path):
+            return
         self.counts[path] = self.counts.get(path, 0) + matches
         if not rows:
             return
@@ -1595,8 +1598,7 @@ def _rg_first(cmd, cwd, wanted):
                 continue
             name = _json_bytes(json.loads(line)["data"]["path"]).decode("utf-8", "replace") if begins else row[0]
             if begins or name != path:
-                if matches and not _is_marker(path):
-                    kept.add(path, matches, rows)
+                kept.add(path, matches, rows)
                 path, begun, matches, size, rows, reading = name, begins, 0, 0, [], kept.shows(name)
             if row is not None:
                 matches += not row[3]
@@ -1604,8 +1606,7 @@ def _rg_first(cmd, cwd, wanted):
                     rows.append(row)
                     size += len(row[2])
                     reading = wanted(matches, size)
-    if matches and not _is_marker(path):
-        kept.add(path, matches, rows)
+    kept.add(path, matches, rows)
     return kept.result()
 
 
@@ -2277,6 +2278,25 @@ def _search(root, args, context, wanted):
     return counts, rows, note
 
 
+def _row_lines(rows, show, max_results):
+    """The lines of a reply with the [rows] of up to [max_results] matches: each file's name, given by [show], above its
+    lines, and a mark where lines between two of them are left out."""
+    out, current, shown, last = [], None, 0, None
+    for path, number, text, is_context in rows:
+        if not is_context:
+            if shown >= max_results:
+                break
+            shown += 1
+        if path != current:
+            out.append(show(path))
+            current, last = path, None
+        if last is not None and number > last + 1:
+            out.append("  --")
+        out.append(f"  {number}{'-' if is_context else ':'} {_shorten(text, SEARCH_WIDTH)}")
+        last = number
+    return out
+
+
 def tool_search(args):
     if not args.get("pattern"):
         raise ToolError("pattern is required")
@@ -2304,26 +2324,10 @@ def tool_search(args):
     if mode != "content":
         listed = [show(path) + (f": {counts[path]}" if mode == "count" else "") for path in list(counts)[:max_results]]
         return _clip("\n".join([head] + listed + tail), max_chars)
-    out = []
-    current = None
-    shown = 0
-    last = None
-    for path, number, text, is_context in rows:
-        if not is_context:
-            if shown >= max_results:
-                break
-            shown += 1
-        if path != current:
-            out.append(show(path))
-            current, last = path, None
-        if last is not None and number > last + 1:
-            out.append("  --")
-        out.append(f"  {number}{'-' if is_context else ':'} {_shorten(text, SEARCH_WIDTH)}")
-        last = number
     return _under(
         head + (f", first {max_results} shown" if total > max_results else ""),
         lambda shown: head + (f", first {shown} shown" if shown < total else ""),
-        out + tail,
+        _row_lines(rows, show, max_results) + tail,
         max_chars,
         _is_result_line,
     )
