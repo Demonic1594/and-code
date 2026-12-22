@@ -716,6 +716,24 @@ def _may_define(text, language, name):
     return any(_may_define_line(line, language, name) for line in text.split("\n"))
 
 
+# In Kotlin, a line no deeper than a function that is not what is left of its head: the function ended before it.
+_AFTER_A_FUNCTION = re.compile(r"\s*(?!where\b)[}@\w]")
+
+
+def _ended(lines, _name, indent, begins, deep, number):
+    """Whether the definition of [_name], [indent] deep, is over before line [number] of [lines], which is [deep]. A
+    Kotlin function, which begins on line [begins], may be though that is deeper: it then belongs to something without a
+    name of its own (``companion object {``) or to a value. The lines of a string in three quotes say nothing."""
+    if indent >= deep or not begins:
+        return indent >= deep
+    quoted = False
+    for line in lines[begins - 1 : number - 1]:
+        if not quoted and line is not lines[begins - 1] and _AFTER_A_FUNCTION.match(line) and len(line) - len(line.lstrip()) <= indent:
+            return True
+        quoted ^= line.count('"""') % 2 == 1
+    return False
+
+
 def _regex_symbols(text, language):
     """Definitions found line by line; nesting comes from indentation, which holds in formatted code."""
     patterns = REGEX_SYMBOLS.get(language)
@@ -723,8 +741,9 @@ def _regex_symbols(text, language):
         return []
     gate = _SYMBOL_GATES.get(language)
     found = []
-    stack = []  # (indent, name) of the enclosing definitions
-    for number, line in enumerate(text.splitlines(), start=1):
+    stack = []  # (name, indent, line where it is a Kotlin function) of the enclosing definitions
+    lines = text.splitlines()
+    for number, line in enumerate(lines, start=1):
         if gate is not None and not gate(line):
             continue
         for pattern, kind in patterns:
@@ -732,13 +751,13 @@ def _regex_symbols(text, language):
             if not match or match.group(1) in JAVA_NOT_METHODS:
                 continue
             indent = len(line) - len(line.lstrip())
-            while stack and stack[-1][0] >= indent:
+            while stack and _ended(lines, *stack[-1], indent, number):
                 stack.pop()
-            scope = ".".join(name for _, name in stack)
+            scope = ".".join(name for name, _, _ in stack)
             if scope and kind == "function":
                 kind = "method"
             found.append({"name": match.group(1), "kind": kind, "line": number, "end": None, "scope": scope, "signature": ""})
-            stack.append((indent, match.group(1)))
+            stack.append((match.group(1), indent, number if language == "kotlin" and kind in ("function", "method") else 0))
             break
     return found
 

@@ -326,6 +326,58 @@ class FilesRenameScriptTest : FilesScriptProject() {
         }
     }
 
+    @Test
+    fun `the overloads of a class are renamed together, and the reply names them`() {
+        write(
+            DRAW,
+            DEMO,
+            "",
+            "class Pen {",
+            "    fun all(ids: List<Int>) = keep(1, ids)",
+            "    private fun keep(id: Int, ids: List<Int>) = ids.map { keep(id, it) }",
+            "    private fun keep(id: Int, one: Int) = id + one",
+            "}",
+            "",
+            "class Page {",
+            "    private fun keep(n: Int) = n",
+            "}",
+        )
+
+        val reply = rename("Pen.keep", "store", WRITE, FILE to DRAW, "line" to 5)
+
+        assertTrue(reply, reply.contains("Every keep of Pen is renamed, those of line 6 too."))
+        val text = read(DRAW)
+        assertTrue(
+            text,
+            text.contains("= store(1, ids)") && text.contains("fun store(id: Int, ids: List<Int>) = ids.map { store(id, it) }"),
+        )
+        assertTrue(text, text.contains("fun store(id: Int, one: Int)") && text.contains("fun keep(n: Int)"))
+    }
+
+    @Test
+    fun `a member of a companion object is renamed where the class before the dot calls it`() {
+        write(
+            DRAW,
+            DEMO,
+            "",
+            "class Pen {",
+            "    fun stop() {",
+            "        println(1)",
+            "    }",
+            "",
+            "    companion object {",
+            "        fun named(text: String) = text.trim()",
+            "    }",
+            "}",
+        )
+        write("src/demo/Main.kt", DEMO, "", "fun main() = println(Pen.named(\"a\"))")
+
+        val reply = rename("Pen.named", "called", WRITE)
+
+        assertFalse(reply, reply.startsWith(ERROR))
+        assertTrue(read(DRAW).contains("fun called(text: String)") && read("src/demo/Main.kt").contains("Pen.called("))
+    }
+
     private companion object {
         val WRITE = "dry_run" to false
         const val SYMBOL = "symbol"

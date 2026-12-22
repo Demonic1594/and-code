@@ -351,12 +351,23 @@ class _Family:
         self._named = {}
         self._climbed = set()
         self._searched = set()
-        if target.member and graph._family(target.lang) in TYPED and not self._alone():  # skipcq: PYL-W0212
+        if target.member and graph._family(target.lang) in TYPED:  # skipcq: PYL-W0212
             owner = next((s for s in model["syms"] if s["k"] in graph.CLASS_KINDS and graph._label(s) == target.scope), None)  # skipcq: PYL-W0212
-            if owner is not None:
+            if self._alone():
+                if owner is not None:
+                    self._take_overloads(graph.Node(target.path, owner, target.lang))
+            elif owner is not None:
                 self._grow([(graph.Node(target.path, owner, target.lang), EXACT)])
             else:
                 self._grow(self._written_as(model))
+
+    def _take_overloads(self, owner):
+        """Counts in what else the class [owner] calls so: which of its overloads a call means takes the types of what
+        it is given to say, and _take counts them all in for a method that others may override."""
+        for symbol in self._declared(owner):
+            if (owner.path, symbol["s"]) not in self.rows:
+                self.rows[owner.path, symbol["s"]] = EXACT
+                self.nodes.append(self.graph.Node(owner.path, symbol, owner.lang))
 
     def _alone(self):
         """Whether the method is one that none overrides: private, or a static one."""
@@ -817,6 +828,8 @@ class _Rename:
         line = file.line(number)
         if file.python is not None:  # it is a name to the parser, whatever quotes are before it (an f-string's)
             line = re.sub(r"[\"'`#]", " ", line[:column]) + line[column:]
+        if self._no_function(file, line, column):
+            return None, (OTHER, "")
         site = graph.classify(dict(file.model, syms=[], quiet=[]), file.path, number, line, self.name, column)
         if site is None:
             return None, (UNSURE, "not readable as a use")
@@ -824,6 +837,13 @@ class _Rename:
             site["receiver"] = "super"
         site["dotted"] = re.search(r"(?:\.|->)\s*$", line[:column]) is not None
         return site, self._caller(file, number, graph._enclosing(file.model, number))  # skipcq: PYL-W0212
+
+    def _no_function(self, file, line, column):
+        """Whether the name at [column] of [line] is a value's or a parameter's where a function of Kotlin or Java is renamed:
+        one is called or referred to after ``::``, and nothing of what it has follows its own name."""
+        if not {file.lang, self.target.lang} <= {"kotlin", "java"} or self.target.kind not in ("function", "method"):
+            return False
+        return bool(re.match(r"`?\s*(?:\?\.|\.|!!|\?:|[,)\];:=])", line[column + len(self.name) :])) and not re.search(r"::\s*`?$", line[:column])
 
     def _caller(self, file, number, symbol):
         caller = self.graph.Node(file.path, symbol, file.lang)
@@ -1258,10 +1278,17 @@ def _header(target, new_name, picked):
     )
 
 
+def _overloads(rename):
+    """[the row that says which others of its class are renamed because they share its name], where there are any."""
+    target = rename.target
+    lines = sorted(node.line for node in rename.family.nodes if (node.path, node.scope) == (target.path, target.scope) and node.line != target.line)
+    return [f"Every {target.name} of {target.scope} is renamed, those of line {', '.join(map(str, lines))} too."] if lines and target.scope else []
+
+
 def _remarks(rename, places, picked):
     """What a reply says of the places that are not renamed and need no decision, and of what no place shows."""
     target, name = rename.target, rename.name
-    rows = []
+    rows = _overloads(rename)
     mentions = [place for place in places if place.level is MENTION and place not in picked]
     if mentions:
         rows.append(f"{len(mentions)} mention(s) in comments or strings left alone ({_where(mentions)}).")
@@ -1309,8 +1336,8 @@ def _tools():
         {
             "name": "files_rename_symbol",
             "description": (
-                "Use instead of search and edit to rename a class, function or method: changes its definition, the methods it overrides "
-                "or that override it, imports and the uses the call graph ties to it. Uses it cannot settle are listed with the reason, "
+                "Use instead of search and edit to rename a class, function or method: changes its definition, its class's other methods "
+                "of the name, those it overrides or that override it, imports and the uses the call graph ties to it. Uses it cannot settle are listed with the reason, "
                 "and nothing is written until you decide on them; comments, strings and non-source files are listed, not changed. "
                 "Previews a diff by default; dry_run: false writes."
             ),
