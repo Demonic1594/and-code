@@ -4264,8 +4264,6 @@ def _load_profile_tools():
     it is there: a repository's commands, layout and saved notes kept between chats, plus an on-disk
     cache in front of symbols_for. Loaded here, at the end, so main() serves them too.
     """
-    import importlib.util
-
     module_path = Path(__file__).with_name("andcode-files-profile.py")
     if not module_path.is_file():
         return None
