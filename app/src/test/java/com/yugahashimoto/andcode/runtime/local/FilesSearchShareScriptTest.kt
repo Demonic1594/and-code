@@ -3,6 +3,7 @@ package com.yugahashimoto.andcode.runtime.local
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 
@@ -54,6 +55,7 @@ class FilesSearchShareScriptTest : FilesScriptProject() {
 
     @Test
     fun `a match of several lines has the lines after its last one with it`() {
+        assumeTrue("needs ripgrep", starts("rg", "--version"))
         write("a.kt", "zero", "fun a(", "  x,", ") {", "after 1", "after 2", "after 3", "", "", "fun a(y)")
 
         val all = tool(SEARCH, """{"pattern": "fun a\\([^)]*\\)", "multiline": true, "context": 2}""")

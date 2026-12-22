@@ -2507,6 +2507,11 @@ def _row_lines(found, show, max_results, context):
     return out, shown
 
 
+def _path_lines(found, show, limit, counted):
+    """The first [limit] files that have a match, as [show] writes them, and where it is [counted] how many they have."""
+    return [show(path) + (f": {found.counts[path]}" if counted else "") for path in found.paths(limit)]
+
+
 def tool_search(args):
     if not args.get("pattern"):
         raise ToolError("pattern is required")
@@ -2540,9 +2545,8 @@ def tool_search(args):
     head = found.head(sum(counts.values()))
     tail = [note] if note else []
     if mode != "content":
-        listed = [show(path) + (f": {counts[path]}" if mode == "count" else "") for path in found.paths(max_results)]
         head += f", first {max_results} listed, {RANKED}" if len(counts) > max_results else ""
-        return _clip("\n".join([head] + listed + tail), max_chars)
+        return _clip("\n".join([head] + _path_lines(found, show, max_results, mode == "count") + tail), max_chars)
     lines, shown = _row_lines(found, show, max_results, context)
     cut = shown < sum(counts.values()) and limits[-1:] == [True]
     return _under(found.head(shown), found.head, lines + tail, max_chars, _is_result_line, cut)
