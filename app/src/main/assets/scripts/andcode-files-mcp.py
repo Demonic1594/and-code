@@ -110,8 +110,12 @@ import sys
 import tempfile
 import threading
 import time
+import warnings
 from pathlib import Path
 from stat import S_ISDIR, S_ISLNK, S_ISREG
+
+# Python warns of a set such as [[x], which means what it says; the server's stderr is its log.
+warnings.filterwarnings("ignore", "Possible (?:nested set|set )", FutureWarning)
 
 SERVER_NAME = "and-code-files"
 SERVER_VERSION = "1.6.0"
@@ -2443,18 +2447,19 @@ def _breaks_lines(pattern):
 
 
 def _names_a_class(pattern):
-    """Whether a set of [pattern] holds a class by its name, ``[_[:alpha:]]``; ``\\[[:,]`` is a bracket and a set without one."""
-    return any(re.search(r"^\[.*\[:\^?[a-z]+:\]$", part, re.DOTALL) for part in _pattern_parts(pattern))
+    """Whether a set of [pattern] holds a class by its name, ``[_[:alpha:]]``. One with a bracket of its own, ``[\\[:x:]``,
+    does not, nor does one after a bracket, ``\\[[:,]``."""
+    return any(re.search(r"^\[(?:\\.|[^\\])*\[:\^?[a-z]+:\]$", part, re.DOTALL) for part in _pattern_parts(pattern))
 
 
 def _python_job(args, context):
     """The job for andcode-files-grep.py that a files_search call is, for [context] lines of context."""
     pattern = str(args.get("pattern"))
     literal, ignore_case, multiline = args.get("literal") is True, args.get("ignore_case"), args.get("multiline") is True
-    if not literal and _names_a_class(pattern):
-        raise ToolError("classes like [[:alpha:]] need ripgrep, which is not installed here; write them out, e.g. [a-zA-Z]")
     if not literal:
         re.compile(pattern)  # an error in it is the reply, before anything else is said of it
+        if _names_a_class(pattern):
+            raise ToolError("classes like [[:alpha:]] need ripgrep, which is not installed here; write them out, e.g. [a-zA-Z]")
     if not multiline and ("\n" in pattern if literal else _breaks_lines(pattern)):
         raise ToolError("a pattern with a line break in it needs multiline: true")
     if ignore_case is None:  # as ripgrep's --smart-case; the letter of \\S is none of the text's

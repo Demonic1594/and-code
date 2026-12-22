@@ -67,6 +67,7 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
                 """{"pattern": "[^]\\r\\n]+two"}""",
                 """{"pattern": "rows\\[[:\\d]"}""",
                 """{"pattern": "\\w\\[[:,]"}""",
+                """{"pattern": "rows[\\[:x:]"}""",
             ).map { JSONObject(it).put("pattern", JSONObject(it).optString("pattern", NEEDLE)).toString() }
 
         val differ = calls.filter { tool(SEARCH, it) != tool(SEARCH, it, none) }
