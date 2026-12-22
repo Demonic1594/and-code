@@ -341,10 +341,10 @@ class FilesLspLoadingScriptTest {
             )
 
         val parts = answersIn(reply)
-        // Counted by the call that finds it so, and once: the next one neither counts nor starts it again.
-        for (call in listOf(1, 3)) {
-            assertTrue(parts[call], parts[call].contains("exited on its own 1 time(s) in a row, so it is not started again for 60 s"))
-        }
+        // By the call that finds it so, which may be its own first line to the server.
+        assertTrue(parts[1], parts[1].contains("Language server not used: pyright-langserver "))
+        // Counted once: the next one neither counts nor starts it again.
+        assertTrue(parts[3], parts[3].contains("exited on its own 1 time(s) in a row, so it is not started again for 60 s"))
         assertEquals("-9 False", parts[2])
     }
 
@@ -354,7 +354,10 @@ class FilesLspLoadingScriptTest {
         val reply =
             run(
                 heldServer(),
-                "client.proc.kill(), client.proc.wait()",
+                "client.proc.kill()",
+                // Until the thread that reads from it has seen it go: a call that comes sooner words it another way.
+                "while client.dead is None or client.proc.poll() is None:",
+                "    time.sleep(0.01)",
                 "times = lambda: [count for _, count in m.LSP._DEAD.values()]",
                 // Another call that asks for it, then the one that holds it.
                 "print(m.LSP.client_for(file, root)[1], times())",
@@ -377,6 +380,28 @@ class FilesLspLoadingScriptTest {
             ),
             reply.lines(),
         )
+    }
+
+    @Test
+    fun `a server that went makes room for another before one that works is stopped`() {
+        answers.writeText(renderAnswers().toString())
+        val reply =
+            run(
+                heldServer(),
+                "m.LSP.release(client)",
+                "m.LSP.MAX_SERVERS = 2",
+                "import types",
+                "process = types.SimpleNamespace(kill=lambda: None)",
+                "gone = types.SimpleNamespace(alive=lambda: False, users=0, proc=process, stop=lambda: print('stopped'))",
+                "m.LSP._CLIENTS['gone'] = gone",
+                "(root / 'other').mkdir()",
+                "(root / 'other/pyproject.toml').write_text('[project]')",
+                "(root / 'other/b.py').write_text('x = 1')",
+                "other, why = m.LSP.client_for(root / 'other/b.py', root / 'other')",
+                "print(why, client.alive(), len(m.LSP._CLIENTS), m.LSP._DEAD['gone'][1])",
+            )
+
+        assertEquals("None True 2 1", reply)
     }
 
     /** Python lines that start the server for a call and leave it in use: `client`, of `file` in the project `root`. */

@@ -1379,6 +1379,9 @@ def client_for(path, project_root, evict=True, may_start=None):
         left = _time_left()
         if left is not None and left < MIN_START_S:
             return None, f"not enough time left in this call to start {Path(argv[0]).name}"
+        for other, held in list(_CLIENTS.items()):
+            if not held.alive():
+                _drop_gone(other, held)  # rather than stop one that works to make room
         if not evict and len(_CLIENTS) >= MAX_SERVERS:
             return None, f"the {MAX_SERVERS} language servers that can run at once are running"
         if at_count:
