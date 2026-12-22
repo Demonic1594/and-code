@@ -109,12 +109,6 @@ KEYWORDS = set(
     """.split()
 )
 
-TEST_PATH = re.compile(
-    r"(^|/)(tests?|__tests__|spec|specs|androidTest|testFixtures|testDebug|testRelease)/"
-    r"|(^|/)test_[^/]*\.py$|_test\.(py|go)$|(Test|Tests|Spec|IT)\.(kt|kts|java|scala|swift|cs)$"
-    r"|\.(test|spec)\.[cm]?[jt]sx?$"
-)
-
 _RECEIVER = re.compile(r"([\w$]+)\s*(?:\?\.|!!\.|\.|::|->)\s*$")
 _QUALIFIED = re.compile(r"((?:[\w$]+\.)+)\s*$")
 _CHAIN = re.compile(r"[)\]>}]\s*(?:\?\.|!!\.|\.)\s*$")
@@ -1082,7 +1076,7 @@ def _test_uses_start(path, name, homes, root):
 
 
 def _is_test(path, root):
-    return bool(TEST_PATH.search(S._rel(path, root).replace(os.sep, "/")))
+    return bool(S.TEST_PATH.search(S._rel(path, root).replace(os.sep, "/")))  # skipcq: PYL-W0212
 
 
 # The test files the runner picks one by one (Gradle, pytest), so its limit on files counts only these;

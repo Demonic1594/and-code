@@ -30,10 +30,11 @@ class FilesFindLazyStatScriptTest : FilesMcpScriptHarness() {
                 "few = count[0]",
                 "dated = m.tool_find({'path': r'''${project.canonicalPath}''', 'max_results': 5, 'changed_within': '1h'})",
                 "m._entry_stat = real",
-                "print(json.dumps([listed.splitlines()[0][-15:], few, count[0] - few, dated.splitlines()[0][-15:]]))",
+                "heads = [reply.splitlines()[0].split(', ', 1)[1] for reply in (listed, dated)]",
+                "print(json.dumps([heads[0], few, count[0] - few, heads[1]]))",
             )
         // 35 files match and 5 are listed: 5 are asked for their size and time, where all 35 used to be.
-        assertEquals("[\", first 5 shown\", 5, 35, \", first 5 shown\"]", asked)
+        assertEquals("[\"first 5 shown, source code first\", 5, 35, \"first 5 shown\"]", asked)
     }
 
     @Test
