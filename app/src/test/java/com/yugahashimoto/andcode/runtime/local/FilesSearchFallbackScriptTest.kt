@@ -23,11 +23,16 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
         write(".hid/four.kt", NEEDLE)
         write(".env", NEEDLE)
         write("notes.md", NEEDLE)
+        write(".travis.yml", NEEDLE)
+        write("ci.yml", NEEDLE)
+        write("profile", NEEDLE)
+        write("empty.kt")
+        File(project, "empty.kt").writeText("")
     }
 
     @Test
     fun `without ripgrep the arguments mean what they mean to it`() {
-        assumeTrue("needs ripgrep", starts("rg", VERSION))
+        assumeTrue(NEEDS, starts("rg", VERSION))
         inGit()
         val none = mapOf("PATH" to gitAlone())
         val calls =
@@ -42,12 +47,21 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
                 """{"glob": ["[a-n]*"]}""",
                 """{"file_type": "kotlin"}""",
                 """{"file_type": "markdown"}""",
+                """{"file_type": "sh"}""",
+                """{"file_type": "yaml"}""",
+                """{"file_type": "py", "glob": ["*.kt"]}""",
+                """{"glob": [".env"]}""",
+                """{"glob": ["*.yml"]}""",
+                """{"glob": [".hid/*.kt"]}""",
+                """{"glob": [".hid", "*.kt"]}""",
                 """{"hidden": true}""",
                 """{"hidden": true, "glob": ["*.kt"]}""",
                 """{"path": "a/one.kt", "glob": ["*.py"]}""",
                 """{"pattern": "needle\\nnext", "multiline": true, "context": 1}""",
                 """{"pattern": "one.*two", "multiline": true}""",
                 """{"pattern": "^needle$"}""",
+                """{"pattern": "^$", "multiline": true}""",
+                """{"pattern": "\\S+ TWO"}""",
             ).map { JSONObject(it).put("pattern", JSONObject(it).optString("pattern", NEEDLE)).toString() }
 
         val differ = calls.filter { tool(SEARCH, it) != tool(SEARCH, it, none) }
@@ -61,15 +75,17 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
 
         val type = callTool(SEARCH, """{"pattern": "x", "file_type": "zig"}""", none)
         val kinds = callTool(SEARCH, """{"pattern": "[[:alpha:]]+"}""", none)
+        val lines = callTool(SEARCH, """{"pattern": "one\\nneedle"}""", none)
         val nothing = tool(SEARCH, ONE, none)
         write("web/node_modules/x.js", "one")
         write("web/build/x.js", "one")
         val folders = tool(SEARCH, ONE, none)
-        write(".gitignore", "a/")
+        write(IGNORE, "a/")
         val ignored = tool(SEARCH, ONE, none)
 
         assertEquals("ERROR file_type 'zig' needs ripgrep, which is not installed here; use glob, e.g. ['*.zig']", type)
         assertTrue(kinds, kinds.startsWith("ERROR classes like [[:alpha:]] need ripgrep"))
+        assertEquals("ERROR a pattern with a line break in it needs multiline: true", lines)
         assertFalse(nothing, nothing.contains("ripgrep"))
         val said = "ripgrep is not installed; the search without it left out the folders build, node_modules"
         assertEquals("$nothing\n$said.", folders)
@@ -78,17 +94,58 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
 
     @Test
     fun `a gitignore counts before the project has a repository, and hidden files are searched without git's own`() {
-        assumeTrue("needs ripgrep", starts("rg", VERSION))
+        assumeTrue(NEEDS, starts("rg", VERSION))
         // Folders of that name wherever they are.
-        write(".gitignore", "b/")
+        write(IGNORE, "b/")
 
         val before = tool(SEARCH, """{"pattern": "needle", "output": "files"}""")
         inGit()
         write(".git/notes", NEEDLE)
         val hidden = tool(SEARCH, """{"pattern": "needle", "output": "files", "hidden": true}""")
 
-        assertEquals("3 match(es) in 2 file(s)\na/one.kt\nnotes.md", before)
-        assertEquals("5 match(es) in 4 file(s)\n.env\n.hid/four.kt\na/one.kt\nnotes.md", hidden)
+        val named = tool(SEARCH, """{"pattern": "needle", "output": "files", "hidden": true, "glob": [".git/notes"]}""")
+
+        assertEquals("5 match(es) in 4 file(s)\na/one.kt\nci.yml\nnotes.md\nprofile", before)
+        assertEquals("8 match(es) in 7 file(s)\n.env\n.hid/four.kt\n.travis.yml\na/one.kt\nci.yml\nnotes.md\nprofile", hidden)
+        assertEquals("1 match(es) in 1 file(s)\n.git/notes", named)
+    }
+
+    @Test
+    fun `a gitignore above the project is not read with its own`() {
+        assumeTrue(NEEDS, starts("rg", VERSION))
+        write(IGNORE, "b/")
+        File(project.parentFile, IGNORE).writeText("*\n")
+
+        val reply = tool(SEARCH, """{"pattern": "needle", "output": "files", "glob": ["*.kt"]}""")
+
+        assertEquals("2 match(es) in 1 file(s)\na/one.kt", reply)
+    }
+
+    @Test
+    fun `a slow pattern holds up no other call`() {
+        File(project, "big.kt").writeText((1..8000).joinToString("\n") { "fun name$it(a: Int) = a + $it // more to read" })
+
+        val order =
+            python(
+                "import threading, time",
+                "m.COMMAND_TIMEOUT_S = 3",
+                "done = []",
+                "def slow():",
+                "    try:",
+                "        m.tool_search({'pattern': r'fun \\w+\\(.*?@Missing', 'multiline': True})",
+                "    except m.ToolError as error:",
+                "        done.append(str(error))",
+                "search = threading.Thread(target=slow)",
+                "search.start()",
+                "time.sleep(0.5)",
+                "m.tool_find({'name': '*.md'})",
+                "done.append('found')",
+                "search.join()",
+                "print(done)",
+                environment = mapOf("PATH" to folder.newFolder("bare").path),
+            )
+
+        assertEquals("['found', 'the search, without ripgrep, took longer than 3 s; narrow the path or pattern']", order)
     }
 
     private fun inGit() {
@@ -108,6 +165,8 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
         const val SEARCH = "files_search"
         const val NEEDLE = "needle"
         const val ONE = """{"pattern": "one"}"""
+        const val NEEDS = "needs ripgrep"
+        const val IGNORE = ".gitignore"
         const val VERSION = "--version"
     }
 }
