@@ -317,7 +317,7 @@ class FilesRenameScriptTest : FilesScriptProject() {
 
         for ((symbol, to, why) in listOf(
             Triple(SHAPE_AREA, "when", "when"),
-            Triple(SHAPE_AREA, "2x", "2x"),
+            Triple(SHAPE_AREA, "2x", "plain identifier"),
             Triple(CIRCLE_AREA, "twice", "already defines twice"),
             Triple("Money.plus", "add", "operator"),
         )) {

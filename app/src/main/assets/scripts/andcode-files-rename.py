@@ -253,15 +253,15 @@ class _File:
 
     def __init__(self, graph, path, model, until, names):
         self.graph, self.path, self.lang = graph, path, model["lang"]
-        self.family = graph._family(self.lang)
-        self.text = S._read_text(path) or ""
+        self.family = graph._family(self.lang)  # skipcq: PYL-W0212
+        self.text = S._read_text(path) or ""  # skipcq: PYL-W0212
         self.lines = self.text.split("\n")
         self.starts = [0]
         for line in self.lines:
             self.starts.append(self.starts[-1] + len(line) + 1)
-        self.reading, self.source = graph._reading(path, model, until)
-        self.model = graph._agreed_model(path, model) if self.reading is not None else model
-        self.tokens = [match.span() for match in graph._token_regex(self.lang).finditer(self.text) if match.group(0) not in "{}"]
+        self.reading, self.source = graph._reading(path, model, until)  # skipcq: PYL-W0212
+        self.model = graph._agreed_model(path, model) if self.reading is not None else model  # skipcq: PYL-W0212
+        self.tokens = [match.span() for match in graph._token_regex(self.lang).finditer(self.text) if match.group(0) not in "{}"]  # skipcq: PYL-W0212
         self.python = self._parsed(*names) if self.lang == "python" else None
         self.masked = None
 
@@ -287,7 +287,7 @@ class _File:
 
     def misread(self, number, column):
         """Whether the grammar misread the part of the file that the place is in."""
-        at = self.graph._line_start(self.reading, self.source, number) + len(self.line(number)[:column].encode())
+        at = self.graph._line_start(self.reading, self.source, number) + len(self.line(number)[:column].encode())  # skipcq: PYL-W0212
         return any(low <= at < high for low, high in self.reading["err"])
 
     def in_a_name(self, number, column):
@@ -316,7 +316,7 @@ class _File:
     def opened_by(self, offset):
         """The bracket the place [offset] stands in, "" at the top of the file or where it is far."""
         if self.masked is None:
-            self.masked = self.graph._scan(self.text, self.lang)[2]
+            self.masked = self.graph._scan(self.text, self.lang)[2]  # skipcq: PYL-W0212
         depth = 0
         for at in range(offset - 1, max(-1, offset - 4000), -1):
             sign = self.masked[at]
@@ -351,8 +351,8 @@ class _Family:
         self._named = {}
         self._climbed = set()
         self._searched = set()
-        if target.member and graph._family(target.lang) in TYPED and not self._alone():
-            owner = next((s for s in model["syms"] if s["k"] in graph.CLASS_KINDS and graph._label(s) == target.scope), None)
+        if target.member and graph._family(target.lang) in TYPED and not self._alone():  # skipcq: PYL-W0212
+            owner = next((s for s in model["syms"] if s["k"] in graph.CLASS_KINDS and graph._label(s) == target.scope), None)  # skipcq: PYL-W0212
             if owner is not None:
                 self._grow([(graph.Node(target.path, owner, target.lang), EXACT)])
             else:
@@ -360,18 +360,18 @@ class _Family:
 
     def _alone(self):
         """Whether the method is one that none overrides: private, or a static one."""
-        line = (S._read_text(self.target.path) or "").split("\n")[self.target.line - 1]
+        line = (S._read_text(self.target.path) or "").split("\n")[self.target.line - 1]  # skipcq: PYL-W0212
         name = self.target.name
         before = line[: line.find(name)]
         return bool(re.search(r"\b(?:private|static)\b", before)) or (self.target.lang == "python" and name.startswith("__"))
 
     def _written_as(self, model):
         """The classes an object without a name is written as, for a method of one: ``object : Shape { ... }``."""
-        pattern = self.graph._ANON.get(self.target.lang)
+        pattern = self.graph._ANON.get(self.target.lang)  # skipcq: PYL-W0212
         if pattern is None:
             return []
-        lines = (S._read_text(self.target.path) or "").split("\n")
-        enclosing = self.graph._enclosing(model, self.target.line - 1)
+        lines = (S._read_text(self.target.path) or "").split("\n")  # skipcq: PYL-W0212
+        enclosing = self.graph._enclosing(model, self.target.line - 1)  # skipcq: PYL-W0212
         written = re.compile(pattern.format(name=r"([A-Z][\w$]*)"))
         for number in range(self.target.line, (enclosing["s"] if enclosing else 1) - 1, -1):
             found = written.search(lines[number - 1])
@@ -384,11 +384,11 @@ class _Family:
         if name not in self._named:
             hits = self.graph.grep_names(self.root, [name])
             found = self.graph.definitions_in(hits, [name])[name]
-            self._named[name] = [self.graph.Node(where, sym, self.graph._language(where)) for where, sym in found if sym["k"] in self.graph.CLASS_KINDS]
+            self._named[name] = [self.graph.Node(where, sym, self.graph._language(where)) for where, sym in found if sym["k"] in self.graph.CLASS_KINDS]  # skipcq: PYL-W0212
         rated = []
         for node in self._named[name]:
-            if self.graph._family(node.lang) == self.graph._family(model["lang"]):
-                level = self.graph._sees_type(model, path, node, self.root, self._model(node.path))
+            if self.graph._family(node.lang) == self.graph._family(model["lang"]):  # skipcq: PYL-W0212
+                level = self.graph._sees_type(model, path, node, self.root, self._model(node.path))  # skipcq: PYL-W0212
                 if level is not None:
                     rated.append((node, level))
         best = max((level for _, level in rated), default=None)
@@ -396,7 +396,7 @@ class _Family:
 
     def _model(self, path):
         """The model of the file [path], where the graph's own weighing looks for what a class stands on."""
-        known = self.graph._target_models()
+        known = self.graph._target_models()  # skipcq: PYL-W0212
         if path not in known:
             known[path] = self.graph.models_for([path]).get(path, {})
         return known[path]
@@ -456,10 +456,10 @@ class _Family:
 
     def _below(self, node, level):
         """[(class, how sure)] of what stands on the class [node]; the objects without a name among them are taken at once."""
-        found, notes = self.graph._find_subtypes(self.root, node, self._model(node.path), FAMILY_DEPTH, MAX_SUBTYPES)
+        found, notes = self.graph._find_subtypes(self.root, node, self._model(node.path), FAMILY_DEPTH, MAX_SUBTYPES)  # skipcq: PYL-W0212
         self.notes += notes
         self._searched.add(node.key)
-        lines = self.graph._overrides(found, self.target.name)
+        lines = self.graph._overrides(found, self.target.name)  # skipcq: PYL-W0212
         for each in found:
             self._model(each.path)
             if each.node is None:
@@ -489,9 +489,9 @@ class _Rename:
     def __init__(self, graph, root, target, hits, new):
         self.graph, self.root, self.target, self.hits, self.new = graph, root, target, hits, new
         self.name = target.name
-        self.kin = graph._family(target.lang)
-        model = graph._agreed_model(target.path, graph.models_for([target.path]).get(target.path, {}))
-        graph._target_models()[target.path] = model
+        self.kin = graph._family(target.lang)  # skipcq: PYL-W0212
+        model = graph._agreed_model(target.path, graph.models_for([target.path]).get(target.path, {}))  # skipcq: PYL-W0212
+        graph._target_models()[target.path] = model  # skipcq: PYL-W0212
         self.family = _Family(graph, root, target, model)
         self.models = graph.models_for(sorted(hits))
         self._take_twins()
@@ -504,7 +504,7 @@ class _Rename:
         self.local = self._local_to(model)
         before = self._line_of(target).partition(target.name)[0]
         self.private = self.kin == "jvm" and re.search(r"\bprivate\b", before) is not None
-        self.tests_only = self.kin == "jvm" and all(graph._is_test(node.path, root) for node in self.family.nodes)
+        self.tests_only = self.kin == "jvm" and all(graph._is_test(node.path, root) for node in self.family.nodes)  # skipcq: PYL-W0212
         self.homes = [target]
         self._modules = None
         if not target.scope and self.kin in ("python", "js"):
@@ -512,17 +512,17 @@ class _Rename:
 
     @staticmethod
     def _line_of(node):
-        lines = (S._read_text(node.path) or "").split("\n")
+        lines = (S._read_text(node.path) or "").split("\n")  # skipcq: PYL-W0212
         return lines[node.line - 1] if node.line <= len(lines) else ""
 
     def _local_to(self, model):
         """(first line, last line) of the function that the renamed one is declared in, outside of which nothing can name
         it; None for one that is no function's own: a class's, a file's, an object's without a name."""
         line = self._line_of(self.target)
-        around = next((s for s in model["syms"] if s["k"] not in self.graph.CLASS_KINDS and self.graph._label(s) == self.target.scope), None)
+        around = next((s for s in model["syms"] if s["k"] not in self.graph.CLASS_KINDS and self.graph._label(s) == self.target.scope), None)  # skipcq: PYL-W0212
         if around is None or not re.search(rf"\b(?:fun|def|function)\s+{re.escape(self.name)}\b", line):
             return None
-        written = (S._read_text(self.target.path) or "").split("\n")[around["s"] - 1 : self.target.line]
+        written = (S._read_text(self.target.path) or "").split("\n")[around["s"] - 1 : self.target.line]  # skipcq: PYL-W0212
         return None if re.search(r"\bobject\s*[:{]", "\n".join(written)) else (around["s"], around["e"])
 
     def _is_method(self, lines, kind, scope, number):
@@ -538,20 +538,20 @@ class _Rename:
             return
         package = self._package(target)
         for path, model in self.models.items():
-            for symbol in model["syms"] if path != target.path and model.get("pkg", "") == package and self.graph._family(model["lang"]) == "jvm" else ():
-                if self.graph._label(symbol) == target.label and (symbol["k"] in self.graph.CLASS_KINDS) == target.is_class and (path, symbol["s"]) not in self.family.rows:
+            for symbol in model["syms"] if path != target.path and model.get("pkg", "") == package and self.graph._family(model["lang"]) == "jvm" else ():  # skipcq: PYL-W0212
+                if self.graph._label(symbol) == target.label and (symbol["k"] in self.graph.CLASS_KINDS) == target.is_class and (path, symbol["s"]) not in self.family.rows:  # skipcq: PYL-W0212
                     self.family.rows[path, symbol["s"]] = LIKELY
                     self.family.nodes.append(self.graph.Node(path, symbol, model["lang"]))
-                    self.graph._target_models().setdefault(path, model)
+                    self.graph._target_models().setdefault(path, model)  # skipcq: PYL-W0212
 
     def _rivals(self):
         """The other definitions of the name in the languages the renamed one can be used from."""
         found = []
         for path, model in self.models.items():
-            if self.graph._family(model["lang"]) == self.kin:
+            if self.graph._family(model["lang"]) == self.kin:  # skipcq: PYL-W0212
                 found += [self.graph.Node(path, s, model["lang"]) for s in model["syms"] if s["n"] == self.name and not self._renamed(path, s)]
         for node in found:
-            self.graph._target_models().setdefault(node.path, self.models[node.path])
+            self.graph._target_models().setdefault(node.path, self.models[node.path])  # skipcq: PYL-W0212
         return found
 
     def _renamed(self, path, symbol):
@@ -570,10 +570,10 @@ class _Rename:
         while todo:
             home = todo.pop()
             for path, model in self.models.items():
-                if self.graph._family(model["lang"]) == self.kin and all(path != each.path for each in self.homes) and self._hands_on(path, model, home):
+                if self.graph._family(model["lang"]) == self.kin and all(path != each.path for each in self.homes) and self._hands_on(path, model, home):  # skipcq: PYL-W0212
                     stand_in = copy.copy(self.target)
                     stand_in.path = path
-                    self.graph._target_models().setdefault(path, model)
+                    self.graph._target_models().setdefault(path, model)  # skipcq: PYL-W0212
                     self.homes.append(stand_in)
                     todo.append(path)
 
@@ -583,29 +583,29 @@ class _Rename:
             modules = [entry[0]] if entry and entry[1] == self.name else []
             return any(self._is_module(module, path, home) for module in [*modules, *model.get("star", [])])
         entry = model.get("js", {}).get(self.name)
-        if entry and entry[1] == self.name and self.graph._js_spec_matches(entry[0], path, home, self.root):
+        if entry and entry[1] == self.name and self.graph._js_spec_matches(entry[0], path, home, self.root):  # skipcq: PYL-W0212
             return True
-        handed = _JS_REEXPORT.findall(S._read_text(path) or "")
-        return any((names == "*" or self.word.search(names)) and self.graph._js_spec_matches(spec, path, home, self.root) for names, spec in handed)
+        handed = _JS_REEXPORT.findall(S._read_text(path) or "")  # skipcq: PYL-W0212
+        return any((names == "*" or self.word.search(names)) and self.graph._js_spec_matches(spec, path, home, self.root) for names, spec in handed)  # skipcq: PYL-W0212
 
     def _is_module(self, module, path, home):
-        return self.graph._py_module_matches(module, path, self.graph._parts_without_suffix(home, self.root), self.root)
+        return self.graph._py_module_matches(module, path, self.graph._parts_without_suffix(home, self.root), self.root)  # skipcq: PYL-W0212
 
     def _from(self, module, path):
         """The verdict on what the file [path] takes from [module] under the name."""
-        same = self.graph._js_spec_matches if self.kin == "js" else None
+        same = self.graph._js_spec_matches if self.kin == "js" else None  # skipcq: PYL-W0212
         if any(same(module, path, home.path, self.root) if same else self._is_module(module, path, home.path) for home in self.homes):
             return EXACT, ""
         if same:
-            inside = module.startswith(".") and any(same(module, path, str(each), self.root) for each in S.list_files(self.root) if self.graph._language(each))
+            inside = module.startswith(".") and any(same(module, path, str(each), self.root) for each in S.list_files(self.root) if self.graph._language(each))  # skipcq: PYL-W0212
         else:
-            inside = any(self.graph._py_module_matches(module, path, parts, self.root) for parts in self._python_modules())
+            inside = any(self.graph._py_module_matches(module, path, parts, self.root) for parts in self._python_modules())  # skipcq: PYL-W0212
         own = any(same(module, path, node.path, self.root) if same else self._is_module(module, path, node.path) for node in self.rivals)
         return (UNSURE, f"'{module}' is in the project and is not seen to define {self.name} or to pass it on") if inside and not own else (OTHER, "")
 
     def _python_modules(self):
         if self._modules is None:
-            self._modules = [self.graph._parts_without_suffix(str(each), self.root) for each in S.list_files(self.root) if str(each).endswith((".py", ".pyi"))]
+            self._modules = [self.graph._parts_without_suffix(str(each), self.root) for each in S.list_files(self.root) if str(each).endswith((".py", ".pyi"))]  # skipcq: PYL-W0212
         return self._modules
 
     # -- one place after another
@@ -619,7 +619,7 @@ class _Rename:
             if not model:
                 continue
             file = _File(self.graph, path, model, until, (self.name, self.new))
-            self.graph._target_models().setdefault(path, file.model)
+            self.graph._target_models().setdefault(path, file.model)  # skipcq: PYL-W0212
             for number in sorted({number for number, _, _ in lines}):
                 text = file.line(number)
                 found += [_Place(path, number, each.start(), text, self._verdict(file, number, each.start())) for each in self.word.finditer(text)]
@@ -643,7 +643,7 @@ class _Rename:
             return True
         if file.path == self.target.path:
             return bool(self.local) and not self.local[0] <= number <= self.local[1]
-        return bool(self.local) or self.private or self.tests_only and not self.graph._is_test(file.path, self.root)
+        return bool(self.local) or self.private or self.tests_only and not self.graph._is_test(file.path, self.root)  # skipcq: PYL-W0212
 
     def _as_declaration(self, file, number, column):
         level = self.family.rows.get((file.path, number))
@@ -661,7 +661,7 @@ class _Rename:
     def _declared_at(self, file, number):
         """The column of the name that line [number] declares."""
         line = file.line(number)
-        found = self.graph._definition_hint(self.name, "python").search(line)
+        found = self.graph._definition_hint(self.name, "python").search(line)  # skipcq: PYL-W0212
         if found:
             return found.end() - len(self.name)
         for each in self.word.finditer(line):
@@ -682,7 +682,7 @@ class _Rename:
         return MENTION, ""
 
     def _read_at(self, file, number, column):
-        return file.reading is not None and self.graph._tree_hit(file.path, file.model, file.reading, file.source, number, self.name, column) is not None
+        return file.reading is not None and self.graph._tree_hit(file.path, file.model, file.reading, file.source, number, self.name, column) is not None  # skipcq: PYL-W0212
 
     # -- imports
 
@@ -702,15 +702,21 @@ class _Rename:
         if column >= found.end(1):
             return OTHER, ""  # an alias
         before = [part.strip("` ") for part in line[found.start(1) : column].split(".")][:-1] + [self.name]
-        for node in self.family.nodes:
-            package = self.graph._target_models().get(node.path, {}).get("pkg", "").split(".")
-            if any([p for p in package + scope + [node.name] if p] == before for scope in S.scope_variants(node.scope, node.companion)):
-                shared = [each for each in self.rivals if not each.scope and not self.target.scope and self._package(each) == self._package(self.target)]
-                return (UNSURE, f"it brings in {self.name} of {self._at(shared[0])} as well") if shared else (EXACT, "")
-        return OTHER, ""
+        if not self._full_name(before):
+            return OTHER, ""
+        shared = [each for each in self.rivals if not each.scope and not self.target.scope and self._package(each) == self._package(self.target)]
+        return (UNSURE, f"it brings in {self.name} of {self._at(shared[0])} as well") if shared else (EXACT, "")
+
+    def _full_name(self, parts):
+        """Whether [parts] are the whole name of something renamed: its package, its classes and its own."""
+        return any(
+            [part for part in [*self._package(node).split("."), *scope, node.name] if part] == parts
+            for node in self.family.nodes
+            for scope in S.scope_variants(node.scope, node.companion)
+        )
 
     def _package(self, node):
-        return self.graph._target_models().get(node.path, {}).get("pkg", "")
+        return self.graph._target_models().get(node.path, {}).get("pkg", "")  # skipcq: PYL-W0212
 
     def _python_import(self, file, number, column):
         role = file.role(number, column)
@@ -738,7 +744,7 @@ class _Rename:
         return None
 
     def _other_import(self, file, number, column):
-        if not self.graph._IMPORT_LINE.search(file.line(number)):
+        if not self.graph._IMPORT_LINE.search(file.line(number)):  # skipcq: PYL-W0212
             return None
         return (LIKELY, "") if self.alone else (UNSURE, "another definition has the name")
 
@@ -796,16 +802,16 @@ class _Rename:
         return verdict
 
     def _class_scope(self):
-        return any(s["k"] in self.graph.CLASS_KINDS and self.graph._label(s) == self.target.scope for s in self.graph._target_models()[self.target.path]["syms"])
+        return any(s["k"] in self.graph.CLASS_KINDS and self.graph._label(s) == self.target.scope for s in self.graph._target_models()[self.target.path]["syms"])  # skipcq: PYL-W0212
 
     def _site(self, file, number, column):
         """(the site the graph weighs, the definition it is in), or (None, the verdict) where there is none to weigh."""
         graph = self.graph
         if file.reading is not None:
-            hit = graph._tree_hit(file.path, file.model, file.reading, file.source, number, self.name, column)
+            hit = graph._tree_hit(file.path, file.model, file.reading, file.source, number, self.name, column)  # skipcq: PYL-W0212
             if hit is not None:
                 return hit[0], self._caller(file, number, hit[1])
-            called = graph._CALL_AFTER.match(file.line(number), column + len(self.name))
+            called = graph._CALL_AFTER.match(file.line(number), column + len(self.name))  # skipcq: PYL-W0212
             if not file.reading["err"] or not called and not file.misread(number, column):
                 return None, (OTHER, "")  # a parameter, a local or an argument of that name
         line = file.line(number)
@@ -817,7 +823,7 @@ class _Rename:
         if file.lang == "python" and re.search(r"\bsuper\s*\([^()]*\)\s*\.\s*$", line[:column]):
             site["receiver"] = "super"
         site["dotted"] = re.search(r"(?:\.|->)\s*$", line[:column]) is not None
-        return site, self._caller(file, number, graph._enclosing(file.model, number))
+        return site, self._caller(file, number, graph._enclosing(file.model, number))  # skipcq: PYL-W0212
 
     def _caller(self, file, number, symbol):
         caller = self.graph.Node(file.path, symbol, file.lang)
@@ -827,27 +833,33 @@ class _Rename:
 
     def _weighed(self, file, site, caller):
         nodes = self.family.nodes if self.target.scope else self.homes
-        if "use" in site and all(self.graph._another_symbol(site, node) == OTHER for node in nodes):
+        if "use" in site and all(self.graph._another_symbol(site, node) == OTHER for node in nodes):  # skipcq: PYL-W0212
             return OTHER, ""  # a value or a type of the name, which no function is
         known = self._by_receiver(file, site, caller)
         if known is not None:
             return known
         mine = max(self._rate(site, node, file, caller) for node in nodes)
+        return self._against_rivals(file, site, caller, mine)
+
+    def _against_rivals(self, file, site, caller, mine):
+        """The verdict on a use that the graph gives to what is renamed as surely as [mine], by what it gives the others."""
         other, rival = max(((self._rate(site, node, file, caller), at) for at, node in enumerate(self.rivals)), default=(OTHER, 0))
         if not mine:
             return self._unplaced(file, site)
         if other > mine:
             return OTHER, ""
-        if other == mine > UNSURE:
+        if mine == UNSURE:
+            return UNSURE, "nothing says what it is called on" if site["receiver"] else "nothing settles which one it is"
+        if other == mine:
             return UNSURE, f"it may as well be the one of {self._at(self.rivals[rival])}"
-        if mine > UNSURE and site["receiver"] is None and "use" not in site and self._own_value(file, site, caller):
+        if site["receiver"] is None and "use" not in site and self._own_value(file, site, caller):
             return UNSURE, "a parameter or a local of that name is declared around it"
-        return mine, "nothing says what it is called on" if mine == UNSURE and site["receiver"] else "nothing settles which one it is" if mine == UNSURE else ""
+        return mine, ""
 
     def _rate(self, site, node, file, caller):
         """How sure the graph is that the use [site] reaches the definition [node]."""
         everyone = [*self.family.nodes, *self.rivals]
-        edge = self.graph._tree_edge(site, node, self.alone, everyone, everyone)
+        edge = self.graph._tree_edge(site, node, self.alone, everyone, everyone)  # skipcq: PYL-W0212
         if edge is None:
             edge = self.graph.assess(site, node, file.model, caller, self.root, self.alone)
         return edge or OTHER
@@ -860,35 +872,45 @@ class _Rename:
         if site["kind"] == "use" and file.lang == "java" and not self.target.is_class:
             return OTHER, ""  # a method is only ever called there, or referred to after ::
         if self.typed:
-            if receiver in ("this", "self", "super", "cls") or (receiver is None and self.kin == "jvm"):
-                return self._within(file, site, caller)
-            return self._on_a_type(file, site) or self._extended(file, caller) or (self._typed_elsewhere(site) if "use" in site else None)
-        if self.kin == "go" and receiver is None and self.method:
-            return UNSURE, "a method of an interface, or a function of that name"
-        if self.kin not in (*TYPED, "go") and self.rivals and not self.target.is_class:
-            if site["dotted"] != self.method:
-                return UNSURE, f"another definition has the name, and this is called {'on a value' if site['dotted'] else 'on nothing'}"
-        if self.target.scope or self.target.is_class or receiver is None:
-            return self._renamed_here(file, site) if self.kin == "js" and receiver is None else None
-        if self.kin == "jvm" and not self.extension:
-            package = self._package(self.target)
-            named = (site["qualified"] or f"{receiver}.").rstrip(".")
-            return None if package and (named == package or package.startswith(named)) else (OTHER, "")
-        if self.kin == "go":
-            return self._go_receiver(file, receiver)
-        if self.kin in ("python", "js"):
-            first = (site["qualified"] or receiver).split(".")[0]
-            return None if first in file.model.get("py" if self.kin == "python" else "js", {}) else (OTHER, "")
-        return None
+            return self._of_a_method(file, site, caller)
+        if self.kin not in TYPED and not self.target.is_class:
+            return self._untyped(site) or self._of_a_function(file, site)
+        return self._renamed_here(file, site) if receiver is None else self._of_a_function(file, site)
 
-    def _go_receiver(self, file, receiver):
-        """OTHER for a Go function where what stands before the dot is no package the file imports: a value has methods."""
-        packages = {alias or path.rsplit("/", 1)[-1] for path, alias in file.model.get("imp", [])}
-        return None if self.method or receiver in packages else (OTHER, "")
+    def _of_a_method(self, file, site, caller):
+        """The same for a method, in a language whose files say what a receiver is."""
+        receiver = site["receiver"]
+        if receiver in ("this", "self", "super", "cls") or (receiver is None and self.kin == "jvm"):
+            return self._within(file, site, caller)
+        return self._on_a_type(file, site) or self._extended(file, caller) or (self._typed_elsewhere(site) if "use" in site else None)
+
+    def _untyped(self, site):
+        """UNSURE where a function and a method share a name, in a language whose files do not say what a receiver is, and
+        the use has the form of the other one."""
+        if self.kin == "go":
+            alone = site["receiver"] is None and self.method
+            return (UNSURE, "a method of an interface, or a function of that name") if alone else None
+        if site["dotted"] == self.method or not self.rivals:
+            return None
+        return UNSURE, f"another definition has the name, and this is called {'on a value' if site['dotted'] else 'on nothing'}"
+
+    def _of_a_function(self, file, site):
+        """OTHER for a function of a file or a package where what stands before the dot is neither: a value has methods."""
+        if site["receiver"] is None or self.target.scope or self.target.is_class:
+            return None
+        named = (site["qualified"] or site["receiver"]).rstrip(".")
+        if self.kin == "jvm":
+            package = self._package(self.target)
+            fits = self.extension or bool(package) and package.startswith(named)
+        elif self.kin == "go":
+            fits = self.method or site["receiver"] in {alias or path.rsplit("/", 1)[-1] for path, alias in file.model.get("imp", [])}
+        else:
+            fits = self.kin not in TYPED or named.split(".")[0] in file.model.get("py" if self.kin == "python" else "js", {})
+        return None if fits else (OTHER, "")
 
     def _renamed_here(self, file, site):
         """OTHER for a name of a JavaScript file that its import gives to something exported under another name."""
-        entry = file.model.get("js", {}).get(self.name)
+        entry = file.model.get("js", {}).get(self.name) if self.kin == "js" else None
         return (OTHER, "") if entry and entry[1] != self.name and site["path"] != self.target.path else None
 
     def _within(self, file, site, caller):
@@ -900,20 +922,25 @@ class _Rename:
         around = self._class_around(file, caller)
         if around is None:
             return None
-        if (around.path, around.label) in self.family.types or (around.path, around.label) == (self.target.path, self.target.scope):
+        if self._has_it(around):
             return EXACT, ""
         if site["receiver"] is None and self.target.lang != "java":
             return None
         _, outside = self.family.above(around)
         return None if outside or "." in around.label else (OTHER, "")
 
+    def _has_it(self, node):
+        """Whether the class [node] is one that has the renamed method: its own, or one above or below that."""
+        return (node.path, node.label) in self.family.types or (node.path, node.label) == (self.target.path, self.target.scope)
+
     def _claimed(self, file, site):
         """The verdict on a name used alone in a file read by tree, by what the scopes around it have of the name."""
-        claims = self.graph._on_chain_time(lambda: next(iter(self.graph._claims(file.path, file.reading, site["use"][1], self.name)), ()))
+        claims = self.graph._on_chain_time(lambda: next(iter(self.graph._claims(file.path, file.reading, site["use"][1], self.name)), ()))  # skipcq: PYL-W0212
         if claims is None:
             return (UNSURE, "a receiver whose type is not known is around it") if self.rivals else None
-        if not claims:
-            return None
+        if not claims:  # nothing around it has the name: what the file imports may
+            brought = [fq.split(".") + ([self.name] if wildcard else []) for fq, alias, wildcard in file.model.get("imp", []) if not alias]
+            return (EXACT, "") if self.target.scope and any(map(self._full_name, brought)) else None
         return (EXACT, "") if any((path, held[1]) in self.family.rows for path, _, held in claims) else (OTHER, "")
 
     def _class_around(self, file, caller):
@@ -924,7 +951,7 @@ class _Rename:
         for size in range(len(parts), 0, -1):
             label = ".".join(parts[:size])
             for symbol in file.model["syms"]:
-                if symbol["k"] in self.graph.CLASS_KINDS and self.graph._label(symbol) == label:
+                if symbol["k"] in self.graph.CLASS_KINDS and self.graph._label(symbol) == label:  # skipcq: PYL-W0212
                     return self.graph.Node(file.path, symbol, file.lang)
         return None
 
@@ -935,32 +962,32 @@ class _Rename:
         if found is None:
             return None
         name = found.group(1)
-        near = {node.name for node in self.family.types.values()} | self.graph._owners(self.target)
+        near = {node.name for node in self.family.types.values()} | self.graph._owners(self.target)  # skipcq: PYL-W0212
         imported = [fq for fq, alias, wildcard in file.model.get("imp", []) if not wildcard and not alias and fq.rsplit(".", 1)[-1] == name]
         if name in near or not (imported or self._project_kinds(name)) or "typealias" in self._project_kinds(name):
             return None
-        return None if any(self.graph._is_subtype(name, each, file.model, self.target) for each in near) else (OTHER, "")
+        return None if any(self.graph._is_subtype(name, each, file.model, self.target) for each in near) else (OTHER, "")  # skipcq: PYL-W0212
 
     def _extended(self, file, caller):
         """LIKELY for a call on anything of an extension that a class has for itself, ``private fun String.short()``, inside
         that class: nothing but a member of what it is called on, by the same name, would come before it."""
         around = self._class_around(file, caller) if self.extension and not self.rivals else None
-        return (LIKELY, "") if around is not None and (around.path, around.label) in self.family.types else None
+        return (LIKELY, "") if around is not None and self._has_it(around) else None
 
     def _project_kinds(self, name):
         """What the types called [name] are, of those in the files the call read."""
-        return {s["k"] for m in list(self.graph._target_models().values()) for s in m.get("syms", ()) if s["n"] == name and s["k"] in self.graph.CLASS_KINDS}
+        return {s["k"] for m in list(self.graph._target_models().values()) for s in m.get("syms", ()) if s["n"] == name and s["k"] in self.graph.CLASS_KINDS}  # skipcq: PYL-W0212
 
     def _typed_elsewhere(self, site):
         """OTHER for a receiver declared as a class that has nothing to do with those of the family; None where it may."""
-        declared = self.graph._receiver_type(site["reading"], site["use"])
+        declared = self.graph._receiver_type(site["reading"], site["use"])  # skipcq: PYL-W0212
         if declared is None or self.family.outside or any(declared == name for name, _, _ in site["reading"]["own"]):
             return None
-        near = {node.name for node in self.family.types.values()} | self.graph._owners(self.target)
+        near = {node.name for node in self.family.types.values()} | self.graph._owners(self.target)  # skipcq: PYL-W0212
         kinds = self._project_kinds(declared)
         if declared in near or "typealias" in kinds or not kinds:
             return None
-        return None if any(self.graph._is_subtype(declared, name, site["model"], self.target) for name in near) else (OTHER, "")
+        return None if any(self.graph._is_subtype(declared, name, site["model"], self.target) for name in near) else (OTHER, "")  # skipcq: PYL-W0212
 
     def _unplaced(self, file, site):
         """The verdict on a use the graph ties to none of the definitions renamed: that it is another's, unless it comes
@@ -1005,7 +1032,7 @@ class _Rename:
         if role is not None and role[1]:
             return True
         if file.reading is not None:
-            at = self.graph._line_start(file.reading, file.source, number) + len(file.line(number)[:column].encode())
+            at = self.graph._line_start(file.reading, file.source, number) + len(file.line(number)[:column].encode())  # skipcq: PYL-W0212
             if any(local[0] == self.new and local[2] <= at <= local[3] for local in file.reading["loc"]):
                 return True
         return self._taken(file)
@@ -1014,14 +1041,14 @@ class _Rename:
         """[places] with those first whose file names one of the classes that have the renamed method: a use in any other
         is less likely one of it."""
         names = {node.name for node in self.family.types.values()}
-        named = {path: any(re.search(rf"\b{re.escape(name)}\b", S._read_text(path) or "") for name in names) for path in {place.path for place in places}}
+        named = {path: any(re.search(rf"\b{re.escape(name)}\b", S._read_text(path) or "") for name in names) for path in {place.path for place in places}}  # skipcq: PYL-W0212
         return sorted(places, key=lambda place: not named[place.path])
 
     def refuse_taken(self):
         """Raises where a scope the renamed definitions stand in already has the new name."""
         scopes = {(self.target.path, self.target.scope): None, **{key: None for key in self.family.types}}
         for path, scope in sorted(scopes, key=lambda key: (key != (self.target.path, self.target.scope), key)):
-            model = self.graph._target_models().get(path) or self.graph.models_for([path]).get(path, {})
+            model = self.graph._target_models().get(path) or self.graph.models_for([path]).get(path, {})  # skipcq: PYL-W0212
             for symbol in model.get("syms", []):
                 if symbol["n"] == self.new and symbol["sc"] == scope:
                     where = "in the same scope" if (path, scope) == (self.target.path, self.target.scope) else f"in {scope}, a class that has {self.name} too"
@@ -1032,7 +1059,7 @@ class _Rename:
     def _refuse_in_package(self):
         found = self.graph.definitions_in(self.graph.grep_names(self.root, [self.new]), [self.new])[self.new]
         for path, symbol in found:
-            if symbol["sc"] or self.graph._family(self.graph._language(path)) != self.kin or (symbol["k"] in self.graph.CLASS_KINDS) != self.target.is_class:
+            if symbol["sc"] or self.graph._family(self.graph._language(path)) != self.kin or (symbol["k"] in self.graph.CLASS_KINDS) != self.target.is_class:  # skipcq: PYL-W0212
                 continue
             if self.target.lang == "go":
                 same = os.path.dirname(path) == os.path.dirname(self.target.path) and symbol["k"] == self.target.kind != "method"
@@ -1049,25 +1076,30 @@ class _Rename:
 
 
 def _label(path):
-    return S._show(path).replace(os.sep, "/")
+    return S._show(path).replace(os.sep, "/")  # skipcq: PYL-W0212
+
+
+def _modifiers(target):
+    """What stands before the name where [target] is declared, the annotations on the lines above it included."""
+    lines = (S._read_text(target.path) or "").split("\n")  # skipcq: PYL-W0212
+    line = lines[target.line - 1]
+    before, above = line[: line.find(target.name)], target.line - 2
+    while above >= 0 and lines[above].strip().startswith("@"):
+        before += " " + lines[above].strip()
+        above -= 1
+    return before
 
 
 def _refuse_name(graph, rename):
     """Raises where the name cannot be renamed, or the new one cannot be one, whatever its uses are."""
     target, new = rename.target, rename.new
-    if (target.lang == "python" and keyword.iskeyword(new)) or new in _RESERVED.get(graph._family(target.lang), ()):
+    if (target.lang == "python" and keyword.iskeyword(new)) or new in _RESERVED.get(graph._family(target.lang), ()):  # skipcq: PYL-W0212
         raise S.ToolError(f"{new} is a reserved word of {target.lang}")
     if target.lang == "python" and re.fullmatch(r"__\w+__", target.name):
         raise S.ToolError(f"Python itself calls {target.name}; it cannot have another name")
-    lines = (S._read_text(target.path) or "").split("\n")
-    line = lines[target.line - 1]
-    before = line[: line.find(target.name)]
+    before = _modifiers(target)
     if target.lang == "kotlin" and _KOTLIN_OPERATORS.search(before):
         raise S.ToolError(f"{target.name} is an operator: Kotlin calls it by a sign or a form of the language, not only by its name")
-    above = target.line - 2
-    while above >= 0 and lines[above].strip().startswith("@"):
-        before += " " + lines[above].strip()
-        above -= 1
     if target.member and rename.kin in TYPED and _OVERRIDE.search(before) and not rename.family.overrides:
         stands = ", ".join(sorted(rename.family.outside)) or "a class outside the project"
         raise S.ToolError(
@@ -1119,7 +1151,7 @@ def _rows(places, limit=MAX_LISTED):
     for (path, number), here in list(lines.items())[:limit]:
         times = f" ({len(here)} use(s))" if len(here) > 1 else ""
         why = "; ".join(dict.fromkeys(place.why for place in here if place.why))
-        rows.append(f"  {_label(path)}:{number}{times}: {S._shorten(here[0].text.strip(), 140)}" + (f"  — {why}" if why else ""))
+        rows.append(f"  {_label(path)}:{number}{times}: {S._shorten(here[0].text.strip(), 140)}" + (f"  — {why}" if why else ""))  # skipcq: PYL-W0212
     if len(lines) > limit:
         rows.append(f"  … and {len(lines) - limit} more")
     return rows
@@ -1137,10 +1169,10 @@ def _changes(edit, picked, name, new):
         by_path.setdefault(place.path, []).append(place)
     changes = []
     for path, places in sorted(by_path.items()):
-        before, stamp = edit._load(path)
+        before, stamp = edit._load(path)  # skipcq: PYL-W0212
         # At "\n" only: splitlines() would also cut at a "\r", a form feed or U+2028 inside a line, and the
         # line numbers of the search would no longer line up.
-        lines = edit._split_keep(before or "")
+        lines = edit._split_keep(before or "")  # skipcq: PYL-W0212
         for place in sorted(places, key=lambda each: (each.number, -each.column)):
             line = lines[place.number - 1] if place.number <= len(lines) else ""
             if line[place.column : place.column + len(name)] != name:
@@ -1153,13 +1185,13 @@ def _changes(edit, picked, name, new):
 
 
 def _non_source_mentions(root, name):
-    rg = S._rg()
+    rg = S._rg()  # skipcq: PYL-W0212
     if not rg:
         return _non_source_mentions_slow(root, name)
     cmd = [rg, "-l", "-w", "-F", "--no-messages", "--max-filesize", "1M"]
     for ext in sorted(S.SOURCE_EXTENSIONS):
         cmd += ["-g", f"!*{ext}"]
-    result = S._run(cmd + ["-e", name, "--", str(root)], cwd=str(root))
+    result = S._run(cmd + ["-e", name, "--", str(root)], cwd=str(root))  # skipcq: PYL-W0212
     if result is None or result[0] not in (0, 1):
         return []
     return sorted(line for line in result[1].splitlines() if line.strip())
@@ -1191,7 +1223,7 @@ def _asked(args, graph):
     level_name = str(args.get("confidence") or "likely").strip().lower()
     if level_name not in graph.LEVELS:
         raise S.ToolError("confidence must be exact, likely or possible")
-    root = graph._project_root(args)
+    root = graph._project_root(args)  # skipcq: PYL-W0212
     targets, hits = graph.resolve_targets(root, args.get("symbol"), args.get("file"), args.get("line"))
     target = targets[0]
     if target.kind == "file" or target.name in ("__init__", "constructor", "init"):
@@ -1209,6 +1241,23 @@ def _undecided(left, level_name, dry_run):
     return rows
 
 
+def _mentioned_in(rename):
+    """[the row that names the files besides source code that mention the name], where there are any."""
+    files = _non_source_mentions(rename.root, rename.name)
+    shown = ", ".join(_label(Path(rename.root, path)) for path in files[:8])
+    return [f"Non-source files that mention {rename.name}, not changed: {shown}{', …' if len(files) > 8 else ''}."] if files else []
+
+
+def _header(target, new_name, picked):
+    """The first row of a reply: what is renamed, and how sure each of the places [picked] is."""
+    counts = {level: sum(place.level == level for place in picked) for level in (EXACT, LIKELY)}
+    rest = len(picked) - sum(counts.values())
+    return (
+        f"Rename {target.kind} {target.label} ({_label(target.path)}:{target.line}) to {new_name}: {len(picked)} occurrence(s) in "
+        f"{len({place.path for place in picked})} file(s) ({counts[EXACT]} exact, {counts[LIKELY]} likely" + (f", {rest} possible" if rest else "") + ")."
+    )
+
+
 def _remarks(rename, places, picked):
     """What a reply says of the places that are not renamed and need no decision, and of what no place shows."""
     target, name = rename.target, rename.name
@@ -1222,11 +1271,7 @@ def _remarks(rename, places, picked):
     if rename.family.outside and rename.typed:
         outside = ", ".join(sorted(rename.family.outside)[:6])
         rows.append(f"The classes that have {name} stand on types outside the project ({outside}): if one of those declares {name}, do not rename it.")
-    rows += rename.family.notes
-    files = _non_source_mentions(rename.root, name)
-    if files:
-        shown = ", ".join(_label(Path(rename.root, path)) for path in files[:8])
-        rows.append(f"Non-source files that mention {name}, not changed: {shown}{', …' if len(files) > 8 else ''}.")
+    rows += [*rename.family.notes, *_mentioned_in(rename)]
     if target.is_class and Path(target.path).stem == name:
         rows.append(f"The file {_label(target.path)} is named after the class; rename the file yourself if the language needs it (Java does).")
     return rows
@@ -1236,7 +1281,7 @@ def tool_rename_symbol(args):
     graph = _module("andcode_files_graph", "the call graph tools (andcode-files-graph.py)")
     edit = _module("andcode_files_edit", "the editing tools (andcode-files-edit.py)")
     root, target, hits, new_name, level_name = _asked(args, graph)
-    dry_run, leave = edit._bool(args, "dry_run", True), edit._bool(args, "leave_unsure", False)
+    dry_run, leave = edit._bool(args, "dry_run", True), edit._bool(args, "leave_unsure", False)  # skipcq: PYL-W0212
     rename = _Rename(graph, root, target, hits, new_name)
     _refuse_name(graph, rename)
     rename.refuse_taken()
@@ -1244,22 +1289,16 @@ def tool_rename_symbol(args):
     places = rename.places()
     picked = {place for place in places if (place.level or 0) >= graph.LEVELS[level_name]} | _chosen(places, _also(args))
     left = rename.nearest([place for place in places if place.level and place not in picked])
-    counts = {level: sum(place.level == level for place in picked) for level in (EXACT, LIKELY)}
-    rest = len(picked) - sum(counts.values())
-    files = len({place.path for place in picked})
-    header = (
-        f"Rename {target.kind} {target.label} ({_label(target.path)}:{target.line}) to {new_name}: {len(picked)} occurrence(s) in "
-        f"{files} file(s) ({counts[EXACT]} exact, {counts[LIKELY]} likely" + (f", {rest} possible" if rest else "") + ")."
-    )
+    header = _header(target, new_name, picked)
     undecided = _undecided(left, level_name, dry_run) if left and not leave else []
     if undecided and not dry_run:
         raise S.ToolError("\n".join(["Nothing was written. " + header, *undecided]))
     changes = _changes(edit, picked, target.name, new_name)
     if not dry_run:
-        edit._commit(changes)
+        edit._commit(changes)  # skipcq: PYL-W0212
     if left and leave:
         undecided = [f"{len(left)} use(s) not settled, left as they are:", *_rows(left)]
-    return edit._report(header, changes, dry_run, args, [*undecided, *_remarks(rename, places, picked)])
+    return edit._report(header, changes, dry_run, args, [*undecided, *_remarks(rename, places, picked)])  # skipcq: PYL-W0212
 
 
 # ----------------------------------------------------------------------------- registration

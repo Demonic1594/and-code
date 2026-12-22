@@ -587,6 +587,7 @@ MAX_HEADER = 12_000  # characters of a class's header read: a constructor with m
 _SUPER_NAME = re.compile(r"(?:[\w$]+\.)*([A-Z][\w$]*)")
 
 
+# Each language's way to write a header; the complexity predates the longer ones being read. skipcq: PY-R1000
 def _supers(masked, lang):
     """Class name -> the simple names of the types it extends or implements, read from its header."""
     family = FAMILY.get(lang, lang)
@@ -4214,6 +4215,7 @@ def _innermost_changed(model, ranges):
     return changed
 
 
+# Each kind of change git reports; the complexity predates the models of a call being kept apart. skipcq: PY-R1000
 def _changed_definitions(root, base):
     """
     The source files changed against [base], with the definitions changed in them, those the change
