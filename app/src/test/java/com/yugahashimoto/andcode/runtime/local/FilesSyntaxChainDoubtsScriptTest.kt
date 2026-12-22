@@ -117,7 +117,7 @@ class FilesSyntaxChainDoubtsScriptTest : FilesChainProject() {
     }
 
     @Test
-    fun `a lambda has no receiver only where all that it may be given to says so`() {
+    fun `a lambda is known to have no receiver only where a function of Kotlin's own takes it`() {
         boxes()
         source("Host", "class Host")
         // Two bytes and more a letter, before a type that is looked up by its place.
@@ -155,13 +155,13 @@ class FilesSyntaxChainDoubtsScriptTest : FilesChainProject() {
             """,
         )
 
-        assertEquals("3 possible, 4 exact, 5 possible, 6 possible, 7 possible, 8 exact, 9 possible, 10 exact", reached(PEN))
-        assertEquals("3 possible, 5 possible, 6 possible, 7 possible, 9 possible", reached(BRUSH))
+        assertEquals("3 possible, 4 possible, 5 possible, 6 possible, 7 possible, 8 exact, 9 possible, 10 exact", reached(PEN))
+        assertEquals("3 possible, 4 possible, 5 possible, 6 possible, 7 possible, 9 possible", reached(BRUSH))
 
         // A receiver of two types, whose members no file says, may be that of any lambda but one known to have none.
         source("Pairs", "val pairs = mutableListOf<Pair<BrushBox, Int>.() -> Int>()")
 
-        assertEquals("3 possible, 4 exact, 5 possible, 6 possible, 7 possible, 8 possible, 9 possible, 10 possible", reached(PEN))
+        assertEquals("3 possible, 4 possible, 5 possible, 6 possible, 7 possible, 8 possible, 9 possible, 10 possible", reached(PEN))
     }
 
     @Test
