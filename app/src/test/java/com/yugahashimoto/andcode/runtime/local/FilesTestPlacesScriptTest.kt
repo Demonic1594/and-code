@@ -17,8 +17,8 @@ class FilesTestPlacesScriptTest : FilesScriptProject() {
     @Before
     fun writeProjects() {
         write("settings.gradle.kts", "include(\":app\", \":lib:core\")")
-        write("gradlew", "#!/bin/sh")
-        File(project, "gradlew").setExecutable(true)
+        write(WRAPPER, SHELL)
+        File(project, WRAPPER).setExecutable(true)
         write("app/build.gradle.kts", JVM)
         write("app/src/main/kotlin/demo/Sums.kt", "class Sums")
         write("app/src/test/kotlin/demo/SumsTest.kt", "class SumsTest")
@@ -26,7 +26,7 @@ class FilesTestPlacesScriptTest : FilesScriptProject() {
         write("lib/core/src/test/kotlin/demo/CoreTest.kt", "class CoreTest")
         write("docs/guide.md", "guide")
         write("web/packages/a/package.json", "{\"devDependencies\": {\"jest\": \"1\"}}")
-        write("web/node_modules/.bin/jest", "#!/bin/sh")
+        write("web/node_modules/.bin/jest", SHELL)
         write("tools/part/check.py", "x = 1")
     }
 
@@ -41,6 +41,43 @@ class FilesTestPlacesScriptTest : FilesScriptProject() {
             "ERROR found no Gradle, Python, Node, Go or Cargo project at docs (it is part of the one at .); pass path",
             run("docs"),
         )
+    }
+
+    @Test
+    fun `a build inside another project is run for itself, through the wrapper above when it has none`() {
+        write("build-logic/settings.gradle.kts", "")
+        write("build-logic/build.gradle.kts", JVM)
+        write("build-logic/src/test/kotlin/demo/LogicTest.kt", "class LogicTest")
+        write("web/packages/b/android/settings.gradle.kts", "")
+        write("web/packages/b/android/build.gradle.kts", JVM)
+        write("web/packages/b/android/src/test/kotlin/demo/ShellTest.kt", "class ShellTest")
+        inGit()
+
+        // No gradle of the machine's own.
+        val wrapped = run("build-logic", environment = GIT + ("PATH" to "/usr/bin:/bin"))
+
+        assertEquals(gradle(":test", "build-logic"), wrapped)
+        // The Android app of a web project is not the tests of the folder it is in.
+        assertTrue(run("web/packages/b").startsWith("ERROR found no Gradle"))
+    }
+
+    @Test
+    fun `two modules of one build are not run at the same time`() {
+        write(WRAPPER, SHELL, "sleep 20")
+        File(project, WRAPPER).setExecutable(true)
+
+        val replies =
+            python(
+                "import json",
+                "def call(path):",
+                "    params = {'name': 'files_run_tests', 'arguments': {'path': path, 'scope': 'all', 'wait': 0}}",
+                "    reply = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': params})['result']",
+                "    return reply['content'][0]['text'].splitlines()[0]",
+                "print(call('app').split(' ')[0], '|', call('lib'))",
+                environment = GIT,
+            )
+
+        assertTrue(replies, replies.substringAfter("| ").startsWith("tests are already running here (job "))
     }
 
     @Test
@@ -110,7 +147,7 @@ class FilesTestPlacesScriptTest : FilesScriptProject() {
         // The diff has "--- taken out" for the line that goes, as it has "--- a/app/…" for the file.
         write("app/src/main/kotlin/demo/Notes.kt", "/*", "*/", "fun first() = 1", "fun last() = 2")
         write("app/src/main/kotlin/demo/a \"b\".kt", "fun quoted() = 1")
-        git("['config', 'diff.noprefix', 'true']")
+        git("['config', 'diff.noprefix', 'true'], ['config', 'diff.relative', 'true']")
 
         val files =
             python(
@@ -123,6 +160,7 @@ class FilesTestPlacesScriptTest : FilesScriptProject() {
 
         assertEquals("Notes.kt (4, 4)\na \"b\".kt (1, 1000000000)", files)
         assertTrue(run(".", "changed").contains("--tests UsesLastTest"))
+        assertTrue(run("app", "changed").contains("--tests UsesLastTest"))
     }
 
     /** The command line that `files_run_tests` would start for [path], or its error. */
@@ -130,14 +168,18 @@ class FilesTestPlacesScriptTest : FilesScriptProject() {
         path: String,
         scope: String = "all",
         vararg files: String,
+        environment: Map<String, String> = GIT,
     ): String {
         val arguments = JSONObject().put("path", path).put("scope", scope).put("dry_run", true)
         if (files.isNotEmpty()) arguments.put("files", files.map { File(project, it).path })
-        val reply = callTool("files_run_tests", arguments.toString(), GIT)
+        val reply = callTool("files_run_tests", arguments.toString(), environment)
         return reply.lines().firstOrNull { it.startsWith("  $ ") }?.removePrefix("  $ ") ?: reply
     }
 
-    private fun gradle(tasks: String) = "(cd . && ${project.canonicalPath}/gradlew $tasks --continue --console=plain)"
+    private fun gradle(
+        tasks: String,
+        folder: String = ".",
+    ) = "(cd $folder && ${project.canonicalPath}/gradlew $tasks --continue --console=plain)"
 
     private fun inGit() {
         assumeTrue("needs git", starts("git", "--version"))
@@ -155,6 +197,8 @@ class FilesTestPlacesScriptTest : FilesScriptProject() {
     }
 
     private companion object {
+        const val WRAPPER = "gradlew"
+        const val SHELL = "#!/bin/sh"
         const val JVM = "plugins { kotlin(\"jvm\") }"
         val GIT = mapOf("GIT_CONFIG_GLOBAL" to "/dev/null", "GIT_CONFIG_SYSTEM" to "/dev/null")
     }

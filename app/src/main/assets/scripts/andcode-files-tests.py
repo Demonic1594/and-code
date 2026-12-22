@@ -443,12 +443,15 @@ def _gradle_root(module, top):
     return _up_to(module, top, GRADLE_SETTINGS + ("gradlew",)) or module
 
 
-def _gradle_cmd(gradle_root):
-    wrapper = gradle_root / "gradlew"
-    if wrapper.is_file():
+def _gradle_cmd(gradle_root, top):
+    """The build's own wrapper, else the installed gradle, else the wrapper of the build around it, up to [top]: an
+    included build (build-logic/) has none of its own."""
+    found = None if (gradle_root / "gradlew").is_file() else S._which("gradle")  # skipcq: PYL-W0212
+    above = None if found else _up_to(gradle_root, top, ("gradlew",))
+    if above:
+        wrapper = above / "gradlew"
         # A wrapper checked out without its executable bit still runs through sh.
         return [str(wrapper)] if os.access(wrapper, os.X_OK) else ["sh", str(wrapper)]
-    found = S._which("gradle")
     if found is None:
         raise S.ToolError(f"no gradlew in {S._show(gradle_root)} and gradle is not installed")
     return [found]
@@ -521,7 +524,7 @@ def _plan_gradle(plan, modules, top, args, everything):
         by_root.setdefault(_gradle_root(module, top), []).append((module, tests))
     name = (args.get("name") or "").strip()
     for gradle_root, entries in sorted(by_root.items()):
-        cmd = _gradle_cmd(gradle_root)
+        cmd = _gradle_cmd(gradle_root, top)
         tasks, filters, collect, count, device = [], [], [], 0, 0
         for module, tests in sorted(entries, key=lambda e: str(e[0])):
             task = _gradle_task(module, (args.get("gradle_task") or "").strip())
@@ -666,8 +669,10 @@ def _gradle_modules(root, top):
         return []
     builds = [build.parent for build in S.list_files(root) if build.name in GRADLE_BUILD_FILES]
     modules = sorted({module for module in builds if (module / "src" / "test").is_dir()})
-    itself = any((root / name).is_file() for name in GRADLE_SETTINGS + GRADLE_BUILD_FILES)
-    return modules or ([root] if itself else [])
+    if any((root / name).is_file() for name in GRADLE_SETTINGS + GRADLE_BUILD_FILES):
+        return modules or [root]
+    # A folder of the build around it (lib/ of :lib:core): a build of its own further down is another project.
+    return [module for module in modules if _gradle_root(module, top) in root.parents]
 
 
 def _whole_project(root, top):
@@ -1397,6 +1402,13 @@ def _near(one, other):
     return one == other or one in other.parents or other in one.parents
 
 
+def _refuse_second(matches):
+    """An error when a job that [matches] is still running: a project's tests run once at a time."""
+    for job in _JOBS.values():
+        if job.running() and matches(job):
+            raise S.ToolError(f"tests are already running here (job {job.id}); call files_test_results with that job, or cancel it")
+
+
 # A run from its arguments to its report, each way there is nothing to run told apart; the complexity predates runs
 # being kept on disk. skipcq: PY-R1000
 def tool_run_tests(args):
@@ -1408,15 +1420,17 @@ def tool_run_tests(args):
     if str(args.get("name") or "").strip().startswith("-"):
         raise S.ToolError("name can't start with '-' (it would be read as an option)")
     with _JOBS_LOCK:
-        for job in _JOBS.values():
-            if job.running() and _near(job.root, root):
-                raise S.ToolError(f"tests are already running here (job {job.id}); call files_test_results with that job, or cancel it")
+        _refuse_second(lambda job: _near(job.root, root))
         cache = _cache_dir()
         job_id, job_dir = _reserve(cache)
     job = None
     try:
         plan = make_plan(root, args, job_dir)
         if plan.runs and args.get("dry_run") is not True and not _not_wanted():
+            # Two modules asked about by their paths are runs of one build.
+            folders = {run.cwd for run in plan.runs}
+            with _JOBS_LOCK:
+                _refuse_second(lambda job: not folders.isdisjoint(run.cwd for run in job.plan.runs))
             job = Job(job_id, root, plan, job_dir, timeout, max_failures, max_chars)
     finally:
         if job is None:

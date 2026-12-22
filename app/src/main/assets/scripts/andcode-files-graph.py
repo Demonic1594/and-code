@@ -1037,7 +1037,7 @@ def _start_home(node, root):
     if _family(node.lang) == "jvm":
         try:
             text = S._read_text(node.path) or ""  # skipcq: PYL-W0212
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             return None
         match = re.search(r"^\s*package\s+([\w.]+)", text, re.M)
         return ("jvm", match.group(1)) if match else None
@@ -2862,7 +2862,7 @@ def _hunk_ranges(match):
 def _diff_files(root, base):
     """[(new path or None, old path or None, new ranges, old ranges)] from git diff -U0 against [base]."""
     # Names as they are, below a/ and b/, whatever the settings say of either.
-    named = ["-c", "core.quotePath=false", "diff", "--src-prefix=a/", "--dst-prefix=b/"]
+    named = ["-c", "core.quotePath=false", "-c", "diff.relative=false", "diff", "--src-prefix=a/", "--dst-prefix=b/"]
     result = S._run(["git", "-C", str(root), *named, "-U0", "--no-color", "--no-ext-diff", "-M", base, "--", "."])  # skipcq: PYL-W0212
     if result is None:
         raise S.ToolError("git is not installed")
