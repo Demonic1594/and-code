@@ -70,7 +70,7 @@ class FilesLspLoadingScriptTest {
                 "time.sleep(4)",
                 findRender(),
             )
-        val parts = "\n$reply".split("\n====\n")
+        val parts = answersIn(reply)
         assertTrue(parts[1], parts[1].contains("is still loading the project"))
         assertTrue(parts[1], parts[1].contains("ask again in a little while for its whole answer. These are text matches."))
         assertTrue(parts[1], parts[1].contains("quick True"))
@@ -117,7 +117,7 @@ class FilesLspLoadingScriptTest {
                 findRender(),
                 findRender(),
             )
-        val parts = "\n$reply".split("\n====\n")
+        val parts = answersIn(reply)
         assertTrue(parts[1], parts[1].startsWith("4 reference(s) of 'render' from pyright-langserver"))
         assertTrue(parts[2], parts[2].startsWith("4 reference(s) of 'render' from pyright-langserver"))
         val logged = log.readLines()
@@ -138,7 +138,7 @@ class FilesLspLoadingScriptTest {
                 "time.sleep(3.5)",
                 findRender(),
             )
-        val parts = "\n$reply".split("\n====\n")
+        val parts = answersIn(reply)
         assertTrue(parts[2], parts[2].startsWith("4 reference(s) of 'render' from pyright-langserver"))
         val logged = log.readLines()
         assertEquals(logged.toString(), 1, logged.count { it == "initialize" })
@@ -204,7 +204,7 @@ class FilesLspLoadingScriptTest {
                 "time.sleep(3.5)",
                 findRender(),
             )
-        val parts = "\n$reply".split("\n====\n")
+        val parts = answersIn(reply)
         assertTrue(parts[1], parts[1].contains("is still loading the project"))
         assertTrue(parts[2], parts[2].startsWith("4 reference(s) of 'render' from pyright-langserver"))
     }
@@ -269,7 +269,7 @@ class FilesLspLoadingScriptTest {
                 findRender(),
                 "print('first %d second %d' % (first, time.monotonic() - started))",
             )
-        val parts = "\n$reply".split("\n====\n")
+        val parts = answersIn(reply)
         assertTrue(parts[1], parts[1].contains("found no references, but the name is used as text at"))
         assertTrue(parts[2], parts[2].contains("found no references, but the name is used as text at"))
         // The first call asks five times, the answer and four asks again; the second once.
@@ -308,7 +308,7 @@ class FilesLspLoadingScriptTest {
                 findRender(),
                 findRender(),
             )
-        val parts = "\n$reply".split("\n====\n")
+        val parts = answersIn(reply)
         for (call in listOf(1, 3)) {
             assertTrue(parts[call], parts[call].contains("Language server not used: pyright-langserver "))
             assertTrue(parts[call], parts[call].contains("These are text matches."))
@@ -326,53 +326,95 @@ class FilesLspLoadingScriptTest {
     }
 
     @Test
-    fun `a server that no longer reads is given the moment its process takes to end`() {
+    fun `a server that no longer reads is gone at once, however long its process takes to end`() {
+        answers.writeText(renderAnswers().put("hangs_up_after", "initialized").toString())
         val reply =
             run(
-                closedPipe("time.sleep(1)"),
-                "m.LSP.EXIT_WAIT_S = 30",
-                "try:",
-                "    client._send({})",
-                "except m.LSP.LspError as error:",
-                // Gone, the exit is counted and the server is not started again at once.
-                "    print(error, client.alive())",
+                heldServer(),
+                "while 'hung up' not in open(os.environ['FAKE_LSP_LOG']).read():",
+                "    time.sleep(0.05)",
+                findRender(),
+                "print('====')",
+                // Ended, not left to hold its memory for the rest of its minute.
+                "print(client.proc.wait(20), client.alive())",
+                findRender(),
             )
 
-        // Python says a second time, as it ends, that the pipe is broken.
-        assertEquals("server stopped reading: [Errno 32] Broken pipe False", reply.lines().first())
+        val parts = answersIn(reply)
+        // By the call that finds it so, which may be its own first line to the server.
+        assertTrue(parts[1], parts[1].contains("Language server not used: pyright-langserver "))
+        // Counted once: the next one neither counts nor starts it again.
+        assertTrue(parts[3], parts[3].contains("exited on its own 1 time(s) in a row, so it is not started again for 60 s"))
+        assertEquals("-9 False", parts[2])
     }
 
     @Test
-    fun `a server that no longer reads and does not end is waited for once, not for every file`() {
+    fun `a server that goes while a call holds it is counted once, by whoever finds it first`() {
+        answers.writeText(renderAnswers().toString())
         val reply =
             run(
-                closedPipe("time.sleep(60)"),
-                "m.LSP.EXIT_WAIT_S = 0.1",
-                "waits, wait = [], client.proc.wait",
-                "client.proc.wait = lambda timeout: waits.append(timeout) or wait(timeout)",
-                "for _ in range(3):",
-                "    try:",
-                "        client._send({})",
-                "    except m.LSP.LspError:",
-                "        pass",
-                "print(waits, client.alive())",
+                heldServer(),
                 "client.proc.kill()",
+                // Until the thread that reads from it has seen it go: a call that comes sooner words it another way.
+                "while client.dead is None or client.proc.poll() is None:",
+                "    time.sleep(0.01)",
+                "times = lambda: [count for _, count in m.LSP._DEAD.values()]",
+                // Another call that asks for it, then the one that holds it.
+                "print(m.LSP.client_for(file, root)[1], times())",
+                "try:",
+                "    m.LSP._ask_position(client, 'textDocument/references', file, 1, 5, None, None, ())",
+                "except m.LSP.LspError as error:",
+                "    print(error, times())",
+                // Or the thread that looks after idle servers.
+                "m.LSP._DEAD.clear()",
+                "m.LSP._CLIENTS[client.key] = client",
+                "m.LSP._reap()",
+                "print(len(m.LSP._CLIENTS), times())",
             )
 
-        assertEquals("[0.1] True", reply.lines().first())
+        assertEquals(
+            listOf(
+                "pyright-langserver exited on its own 1 time(s) in a row, so it is not started again for 60 s [1]",
+                "pyright-langserver exited [1]",
+                "0 [1]",
+            ),
+            reply.lines(),
+        )
     }
 
-    /** A client of a server whose end of the pipe is closed when the first message goes out, and that then does [rest]. */
-    private fun closedPipe(rest: String): String {
-        val server = "import os, time; os.close(0); print(flush=True); $rest"
-        return listOf(
-            "import subprocess, sys, threading",
-            "client = object.__new__(m.LSP.Client)",
-            "client.name, client.dead, client.write_lock = 'server', None, threading.Lock()",
-            "client.proc = subprocess.Popen([sys.executable, '-c', '$server'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)",
-            "client.proc.stdout.readline()",
-        ).joinToString("\n")
+    @Test
+    fun `a server that went makes room for another before one that works is stopped`() {
+        answers.writeText(renderAnswers().toString())
+        val reply =
+            run(
+                heldServer(),
+                "m.LSP.release(client)",
+                "m.LSP.MAX_SERVERS = 2",
+                "import types",
+                "process = types.SimpleNamespace(kill=lambda: None)",
+                "gone = types.SimpleNamespace(alive=lambda: False, users=0, proc=process, stop=lambda: print('stopped'))",
+                "m.LSP._CLIENTS['gone'] = gone",
+                "(root / 'other').mkdir()",
+                "(root / 'other/pyproject.toml').write_text('[project]')",
+                "(root / 'other/b.py').write_text('x = 1')",
+                "other, why = m.LSP.client_for(root / 'other/b.py', root / 'other')",
+                "print(why, client.alive(), len(m.LSP._CLIENTS), m.LSP._DEAD['gone'][1])",
+            )
+
+        assertEquals("None True 2 1", reply)
     }
+
+    /** Python lines that start the server for a call and leave it in use: `client`, of `file` in the project `root`. */
+    private fun heldServer(): String =
+        """
+        from pathlib import Path
+        root = Path.cwd()
+        file = root / 'pkg/a.py'
+        client, _ = m.LSP.client_for(file, root)
+        """.trimIndent()
+
+    /** The replies [call] printed, each after its separator. */
+    private fun answersIn(reply: String): List<String> = "\n$reply".split("\n====\n")
 
     private fun loadsFor(
         seconds: Double,

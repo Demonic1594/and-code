@@ -82,6 +82,7 @@ MAX_SELECTED_FILES = 200
 GRAPH_BUDGET_S = 3
 MAX_SUGGESTED = 8
 
+# Wider than the server's own TEST_PATH, which stops a search for callers: here it only says which changed files are tests.
 TEST_PATH = re.compile(
     r"(^|/)(tests?|__tests__|spec|specs|testFixtures|test[A-Z]\w*)/"
     r"|(^|/)test_[^/]*\.py$|_test\.(py|go)$|(Test|Tests|Spec|IT)\.(kt|kts|java|scala|groovy)$"
