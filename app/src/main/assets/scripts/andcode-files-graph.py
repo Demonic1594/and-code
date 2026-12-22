@@ -65,7 +65,13 @@ TREE_BUDGET_S = 2.0  # what one tool call spends on files not yet read by tree b
 # What one tool call besides spends on reading the files that define the names it resolves (andcode-files-syntax.py,
 # details): they are many for a common name, and they are not to take the budget from the definitions.
 CANDIDATE_BUDGET_S = 0.5
-_TREE_CALL = threading.local()  # "until": when the tool call on this thread stops reading by tree; "readings": what it read of each file
+# "until": when the tool call on this thread stops reading by tree; "readings": what it read of each file; "types": the
+# files that declare each Kotlin type, found the first time a chain of receivers asks (_type_files)
+_TREE_CALL = threading.local()
+CHAIN_STEPS = 8  # a receiver chain with more steps than this is left to the line patterns
+# What one tool call spends on typing receiver chains, over all of them, before the rest are left to the line patterns. It
+# is given back to the two budgets above, which count from a point in time: a chain takes nothing from what they read.
+CHAIN_BUDGET_S = 0.5
 LEVELS = {"possible": 1, "likely": 2, "exact": 3}
 LEVEL_NAMES = {value: key for key, value in LEVELS.items()}
 DEFAULT_GRAPH_CHARS = 8000
@@ -729,6 +735,9 @@ def begin_call():
     _TREE_CALL.patterns = set()
     _TREE_CALL.readings = {}
     _TREE_CALL.candidates = False
+    _TREE_CALL.types = None
+    _TREE_CALL.root = None
+    _TREE_CALL.chains = 0.0
 
 
 def _tree_until():
@@ -1511,12 +1520,14 @@ class Walk:
         if hits is None or set(hits_names(hits)) - set(names):
             hits = grep_names(self.root, names)
         defs = definitions_in(hits, list(names))
-        families = {}
+        families, everyone = {}, {}
         for name, found_defs in defs.items():
             langs = models_for(sorted({d[0] for d in found_defs}))
             for path, _ in found_defs:
                 family = _family(langs.get(path, {}).get("lang"))
                 families[(name, family)] = families.get((name, family), 0) + 1
+            # Every definition of the name, whether the walk asks about it or not: what a use could reach instead.
+            everyone[name] = [Node(path, symbol, langs[path]["lang"]) for path, symbol in found_defs if path in langs]
         if self.max_tests is not None and self._too_many_tests_by_name(hits, names, families, depth):
             return []
         counts = {}
@@ -1611,7 +1622,7 @@ class Walk:
                         edge = 1 if other_symbol else 3
                     else:
                         unique = families.get((name, _family(target.lang)), 0) <= 1
-                        edge = _tree_edge(site, target, unique, targets)
+                        edge = _tree_edge(site, target, unique, targets, everyone.get(name, ()))
                         if edge is None:
                             edge = assess(site, target, model, caller, self.root, unique)
                     if not edge:  # None: the patterns cannot say; 0: the tree says it is another symbol's
@@ -1766,7 +1777,9 @@ class Walk:
 
 def _project_root(args):
     root = S._resolve(args.get("path"))
-    return root if root.is_dir() else root.parent
+    root = root if root.is_dir() else root.parent
+    _TREE_CALL.root = root  # where a chain of receivers looks for the types it names
+    return root
 
 
 def _qualified_like(node, qualifier, root, model):
@@ -1932,16 +1945,17 @@ def _pattern_calls(model, key, number, line, simple, word):
 
 def _best_use(sites, targets, families, asked, model, base):
     """
-    (rank, target, site, edge, caller) of the use among [sites] that reaches one of [targets] most surely: a
+    (rank, target, site, edge, caller, meant) of the use among [sites] that reaches one of [targets] most surely: a
     definition asked about before another of the name, and at one confidence a call before a use that is no call (a
     line may hold both); None where none reaches any. The tree settles what it can (_tree_edge), and the line
-    patterns' evidence weighs the rest (assess).
+    patterns' evidence weighs the rest (assess). [meant] is the definition asked about that the line likely reaches
+    where the surest is another: a call through an interface is exactly the interface's, and likely what implements it.
     """
-    best = None
+    best, meant = None, None
     for site, caller in sites:
         for target in targets:
             unique = families.get(_family(target.lang), 0) <= 1
-            edge = _tree_edge(site, target, unique, targets)
+            edge = _tree_edge(site, target, unique, targets, targets)
             if edge is None:
                 edge = assess(site, target, model, caller, base, unique)
             if not edge:  # None: the patterns cannot say; 0: the tree says it is another symbol's
@@ -1949,7 +1963,11 @@ def _best_use(sites, targets, families, asked, model, base):
             rank = (edge, target.key in asked, site["kind"] == "call")
             if best is None or rank > best[0]:
                 best = (rank, target, site, edge, caller)
-    return best
+            if edge > 1 and target.key in asked and (meant is None or edge > meant[0]):
+                meant = (edge, target)
+    if best is None:
+        return None
+    return best + (meant[1] if meant is not None and best[1].key not in asked else None,)
 
 
 # Each way of reading a line that mentions the name, with its rules; the complexity predates the syntax trees. skipcq: PY-R1000
@@ -1965,7 +1983,8 @@ def reference_labels(simple, qualifier, base, matches, wanted=(), on_line=None):
     call, which definition it reaches and how surely ("calls Report.render", "likely calls", "may call"; "creates" a
     class), by the receiver and the imports, as assess weighs callers. Where the guest read the file's syntax tree,
     the tree says it: every use has its label, one that is no call as well ("uses Report.render in draw"), each with
-    the definition it sits in ("calls Report.render in draw"), and a line that is no use of the definition asked
+    the definition it sits in ("calls Report.render in draw", and "(likely Page.render)" after it where the definition
+    asked about is another that the call likely reaches), and a line that is no use of the definition asked
     about (a use of another symbol of the name or of a value of that name, a comment, a string) is in the third part,
     for the caller to leave out. A definition and every other line keep no label. In a file the grammar misread in
     part, a line the reading holds no use of is the line patterns', as in a file no tree read.
@@ -1987,6 +2006,7 @@ def reference_labels(simple, qualifier, base, matches, wanted=(), on_line=None):
     paths = sorted({key_of(m[0]) for m in matches})
     if not paths or len(paths) > MAX_REFERENCE_FILES:
         return None
+    _TREE_CALL.root = Path(base)  # as _project_root sets it for the tools of this module
     models = models_for([Path(path) for path in paths])
     if not models:
         return {}, False, set(), 0
@@ -2041,12 +2061,13 @@ def reference_labels(simple, qualifier, base, matches, wanted=(), on_line=None):
         imported = _importers(line, simple, targets, asked) if reading is not None else []
         best = _best_use(sites, targets, families, asked, model, base)
         if best is not None:
-            _, target, site, edge, caller = best
+            _, target, site, edge, caller, meant = best
             where = f" in {caller.label}" if by_tree and caller is not None and caller.kind != "file" else ""
-            here[number] = f"{_how_sure(site, target, edge, by_tree)} {target.label}{where}"
+            also = f" (likely {meant.label})" if by_tree and meant is not None else ""
+            here[number] = f"{_how_sure(site, target, edge, by_tree)} {target.label}{where}{also}"
         elif imported:
             here[number] = f"imports {imported[0].label}"
-        if by_tree and asked and not imported and (best is None or best[1].key not in asked):
+        if by_tree and asked and not imported and (best is None or (best[1].key not in asked and best[5] is None)):
             others.add((path, number))  # no use of the definition asked about: another symbol's, or nothing the tree reads as a use
     return labels, bool(asked), others, read
 
@@ -2216,7 +2237,7 @@ def _reading(path, model, until):
     """
     (what the tree said of the file [path] beyond its definitions, as the syntax module's unpacked gives it, the
     file's bytes), or (None, None) where the language has no tree, the file is not one, or the call's budget [until]
-    is spent (see _tree_until and _candidates_until; None, no budget). Read once a tool call. What the grammar
+    is spent (see _tree_until, _candidates_until and CHAIN_BUDGET_S; None, no budget). Read once a tool call. What the grammar
     misread is in the reading under "err": no use is taken from there, and what asks whether a name is used lets the
     line patterns answer for a hit the reading does not hold in a file that has any.
     """
@@ -2226,13 +2247,15 @@ def _reading(path, model, until):
     held = getattr(_TREE_CALL, "readings", None)
     if held is None:
         held = _TREE_CALL.readings = {}
-    if path not in held:
+    if path not in held or (held[path][0] is None and held[path][2] and (until is None or time.monotonic() < until)):
         # The server's own reader, as models_for reads files by it: this module is the server's helper, not its client.
         text = S._read_text(path)  # skipcq: PYL-W0212
         extra = syntax.details(model["lang"], text, until) if text is not None else None
         source = text.encode("utf-8", "replace") if text is not None else b""
-        held[path] = (syntax.unpacked(extra) if extra is not None else None, source)
-    return held[path]
+        # One the budget of this asker refused may still be read for another, which has its own (the last part).
+        late = extra is None and until is not None and time.monotonic() >= until
+        held[path] = (syntax.unpacked(extra) if extra is not None else None, source, late)
+    return held[path][:2]
 
 
 def _defined(reading, name, line):
@@ -2429,7 +2452,7 @@ def _agreed_model(path, model):
     return fresh
 
 
-def _tree_edge(site, target, unique, candidates):
+def _tree_edge(site, target, unique, candidates, peers=()):
     """
     The confidence the tree gives that the use [site] reaches [target], one of the [candidates] of its name; 0 where
     it says the use is another symbol's. None where the site did not come from a tree or the tree has no say, and
@@ -2438,7 +2461,7 @@ def _tree_edge(site, target, unique, candidates):
     """
     if "use" not in site:
         return None
-    return _tree_level(site, target, unique, _receiver_evidence(site, candidates))
+    return _tree_level(site, target, unique, _receiver_evidence(site, candidates), peers)
 
 
 def _declared_type(reading, offset, name):
@@ -2450,11 +2473,14 @@ def _declared_type(reading, offset, name):
     for local in sorted(reading["loc"], key=lambda row: -row[2]):
         if local[0] == name and local[2] <= offset <= local[3]:
             return local[1] or None
-    around = set(_types_around(reading, offset))
-    for start, held in reading["def"].items():
-        if held[0] == name and held[2] in ("property", "param") and held[6] and _declared_in(reading, start) in around:
-            return held[6]
-    return None
+    return _field_type(reading, offset, name)
+
+
+def _field_type(reading, offset, name):
+    """The type of the property [name] of a type around the byte [offset], the innermost that has one (an inner class's
+    hides the outer one's); None where it says none, and where no type around has one."""
+    fields = {_declared_in(reading, start): held[6] for start, held in reading["def"].items() if held[0] == name and held[2] in ("property", "param")}
+    return next((fields[start] or None for start in _types_around(reading, offset) if start in fields), None)
 
 
 def _declared_around(reading, name, around):
@@ -2532,7 +2558,7 @@ def _receiver_type(reading, use):
     if len(steps) == 1 and steps[0][0] == "name":
         return _declared_type(reading, use[1], steps[0][1])
     if len(steps) == 2 and steps[0] == ("this", "") and steps[1][0] == "member":
-        return _declared_type(reading, use[1], steps[1][1])
+        return _field_type(reading, use[1], steps[1][1])
     fresh = len(steps) == 2 and steps[0][0] == "name" and steps[1] == ("call", "") and steps[0][1][:1].isupper()
     return steps[0][1] if fresh else None
 
@@ -2541,7 +2567,8 @@ def _receiver_evidence(site, candidates):
     """
     (declared, known) of a use whose receiver the tree reads as one name: the type a declaration gives it, and whether
     a class of that name declares a member of the use's name among [candidates] (then a member of any other class is
-    out of reach); (None, False) for every other receiver, and where no declaration tells its type.
+    out of reach); (None, False) for every other receiver, and where no declaration tells its type. A longer chain is
+    typed step by step (see _chain_level).
     """
     declared = _receiver_type(site["reading"], site["use"])
     return declared, declared is not None and any(declared in _owners(each) for each in candidates if each.member)
@@ -2649,23 +2676,25 @@ def _another_symbol(site, candidate):
     return None
 
 
-def _tree_level(site, candidate, unique, evidence):
+def _tree_level(site, candidate, unique, evidence, peers=()):
     """
     The confidence (1 to 3) that the use [site], read by tree, reaches [candidate]; 0 where the tree says it reaches
     no definition of the project (see _another_symbol; or the receiver's declared type is a class of the project that
-    declares no such member); None where the tree has no say and the line patterns' evidence decides.
+    declares no such member); None where the tree has no say and the line patterns' evidence decides. [peers] are the
+    definitions of the name in the project.
     """
     steps = site["use"][3]
     another = _another_symbol(site, candidate)
     if another is not None:
         return another
     if not steps or steps == (("this", ""),):
-        return _member_level(site, candidate)
+        level = _member_level(site, candidate)
+        return _package_level(site, candidate, peers) if level is None and not steps else level
     if steps == (("super", ""),):
         return _super_level(site, candidate)
     declared, known = evidence
     if declared is None:
-        return None
+        return _chain_level(site, candidate, unique) if len(steps) > 1 or steps[0][0] == "this" else None
     level = _typed_level(declared, candidate, unique, site)
     return 0 if level == 1 and known else level
 
@@ -2734,6 +2763,366 @@ def _typed_level(declared, candidate, unique, site):
     return 0 if mine else None
 
 
+def _package_level(site, candidate, peers):
+    """
+    For a use by its name alone of a top-level definition of another file: 3 where the use can reach no other of that
+    name, the same package's one definition: the file declares none of that name and imports none, no class around
+    the use stands on one that declares such a member, and no other file of the package has a top-level one; 0 where
+    [candidate] is private to its file. None wherever the tree cannot tell: another package's (the imports say), an
+    extension (what stands for ``this`` says), a definition that has several (overloads, one per build flavour).
+    """
+    if candidate.scope or candidate.path == site["path"]:
+        return None
+    reading, model = site["reading"], site["model"]
+    package = _TARGET_MODELS.get(candidate.path, {}).get("pkg", "")
+    if _jvm_visibility(model, package, candidate.name) != "package":
+        return None
+    if any(held[0] == candidate.name for held in reading["def"].values()):
+        return None
+    mine = _read_of(candidate)[1]
+    if not mine or any(held[7] for _, held in mine):
+        return None
+    if all("private" in held[9].split(",") for _, held in mine):
+        return 0
+    around = [reading["def"][start][0] for start in _types_around(reading, site["use"][1])]
+    for peer in peers:
+        if peer.path == candidate.path and peer.line == candidate.line:
+            continue
+        if peer.member and any(_inherits(reading, cls, owner, model, peer) for cls in around for owner in _owners(peer)):
+            return None
+        if not peer.scope and _TARGET_MODELS.get(peer.path, models_for([peer.path]).get(peer.path, {})).get("pkg", "") == package:
+            return None
+    return 3
+
+
+# ------------------------------------------------------------------- receivers of several steps, typed by the tree
+
+
+_TYPE_LINE = re.compile(r"\b(?:class|interface|object|typealias|enum|record)\s+`?([A-Za-z_][\w]*)")
+
+
+class _Typed:
+    """What a step of a receiver chain is known to be: the class [name], declared in the file [path] at the first byte
+    [start] of its reading; with no [path], a type the project does not declare (a library's), known by name alone."""
+
+    __slots__ = ("name", "path", "start")
+
+    def __init__(self, name, path=None, start=None):
+        self.name, self.path, self.start = name, path, start
+
+
+def _type_files(name):
+    """
+    The Kotlin and Java files of the project that declare a type called [name]. One search for every type declaration, made
+    the first time a chain of a tool call asks, answers for the rest of the call: the text of the lines says it, and
+    the reading of each file has the last word.
+    """
+    held = getattr(_TREE_CALL, "types", None)
+    if held is None:
+        held = _TREE_CALL.types = {}
+        root = getattr(_TREE_CALL, "root", None)
+        for path, text in _type_lines(root) if root is not None else ():
+            for found in _TYPE_LINE.finditer(text):
+                held.setdefault(found.group(1), set()).add(path)
+    return sorted(held.get(name, ()))
+
+
+def _type_lines(root):
+    """(path, line) of each line of a Kotlin or a Java file under [root] that may declare a type."""
+    rg = S._rg()  # skipcq: PYL-W0212 - the server's ripgrep, as grep_names runs it
+    if rg:
+        pattern = r"\b(class|interface|object|typealias|enum|record)\s+`?[A-Za-z_]"
+        cmd = [rg, "--no-heading", "--with-filename", "--no-line-number", "--null", "--color", "never", "--no-messages",
+               "--max-columns", "400", "--max-filesize", "1M", "-g", "*.kt", "-g", "*.kts", "-g", "*.java", "-e", pattern, "--", str(root)]
+        result = S._run(cmd, cwd=str(root))  # skipcq: PYL-W0212
+        if result is not None and result[0] in (0, 1):
+            for row in result[1].splitlines():
+                path, _, text = row.partition("\0")
+                if text:
+                    yield (path if os.path.isabs(path) else str(Path(root, path))), text
+            return
+    for path in S.list_files(root):
+        if _language(path) in ("kotlin", "java"):
+            for text in (S._read_text(path) or "").splitlines():  # skipcq: PYL-W0212
+                yield str(path), text
+
+
+def _file_read(path):
+    """(the model, the reading) of the Kotlin file [path], within what this call may spend on chains (CHAIN_BUDGET_S);
+    (None, None) past it for a file not read yet, and where no tree reads the file."""
+    until = getattr(_TREE_CALL, "chain_until", None)
+    model = _TARGET_MODELS.get(path)
+    if model is None and (until is None or time.monotonic() < until):
+        model = models_for([path]).get(path)
+    if model is None:
+        return None, None
+    _TARGET_MODELS.setdefault(path, model)
+    reading = _reading(path, model, until)[0]
+    return (model, reading) if reading is not None else (None, None)
+
+
+def _named_type(name, path, offset):
+    """
+    The type that [name], written at the byte [offset] of the file [path], names, as Kotlin looks it up: one declared
+    in a type around it, innermost first, or at the top of the file; one the file imports by name; one of its package;
+    one of a package it imports whole. A type alias is followed to what it names. Known by its name alone where the
+    project declares none that the file can see; None where several could be meant, and where a file that may declare
+    it was not read.
+    """
+    for _ in range(CHAIN_STEPS):
+        found = _type_here(name, path, offset) or _type_elsewhere(name, path)
+        if found is None or found.path is None:
+            return found
+        held = _file_read(found.path)[1]["def"][found.start]
+        if held[2] != "typealias":
+            return found
+        if not held[8]:
+            return None
+        name, path, offset = held[8], found.path, found.start
+    return None
+
+
+def _type_here(name, path, offset):
+    """The type called [name] that the file [path] itself declares where the byte [offset] can reach it by that name,
+    the innermost first; None where it declares none."""
+    reading = _file_read(path)[1]
+    if reading is None:
+        return None
+    around = _types_around(reading, offset)
+    places = {None: len(around), **{start: at for at, start in enumerate(around)}}
+    reached = []
+    for start, held in reading["def"].items():
+        if held[0] == name and held[2] in _TYPES_READ + ("typealias",) and _declared_in(reading, start) in places:
+            reached.append((places[_declared_in(reading, start)], start))
+    return _Typed(name, path, min(reached)[1]) if reached else None
+
+
+def _type_elsewhere(name, path):
+    """The type called [name] of another file that the file [path] can see by that name (see _named_type)."""
+    model = _file_read(path)[0]
+    if model is None:
+        return None
+    # `import demo.Store as Shop` gives demo's Store the name Shop in this file.
+    meant = next((fq.rsplit(".", 1)[-1] for fq, alias, wildcard in model.get("imp", []) if alias == name and not wildcard), name)
+    seen = {}
+    for other in _type_files(meant):
+        if other == path:
+            continue
+        theirs, reading = _file_read(other)
+        if reading is None:
+            return None  # it may declare the one that is meant
+        for start, held in reading["def"].items():
+            if held[0] == meant and held[2] in _TYPES_READ + ("typealias",):
+                how = _type_seen(model, theirs.get("pkg", ""), reading, start)
+                if how is not None:
+                    seen.setdefault(how, []).append(_Typed(meant, other, start))
+    for how in ("explicit", "package", "wildcard"):
+        if how in seen:
+            return seen[how][0] if len(seen[how]) == 1 else None
+    return None if "other" in seen and meant != name else _Typed(meant)
+
+
+def _type_seen(model, package, reading, start):
+    """How a file described by [model] can see the type at [start] of a reading of a file of [package] by its name alone:
+    explicit, package, wildcard, or None. One declared in another type is seen only through an import that names it."""
+    names, at = [], start
+    while at is not None:
+        names.insert(0, reading["def"][at][0])
+        at = _declared_in(reading, at)
+    full = ".".join(([package] if package else []) + names)
+    imports = model.get("imp", [])
+    if any(fq == full for fq, _, wildcard in imports if not wildcard):
+        return "explicit"
+    outer = full.rpartition(".")[0]
+    if len(names) == 1 and any((alias or fq.rsplit(".", 1)[-1]) == names[0] for fq, alias, wildcard in imports if not wildcard):
+        return None  # the file means another package's type by that name
+    if len(names) == 1 and model.get("pkg", "") == package:
+        return "package"
+    return "wildcard" if any(fq == outer for fq, _, wildcard in imports if wildcard) else None
+
+
+def _lineage(typed):
+    """[typed] and the project's types it stands on, nearest first, each once; None in the place of one that cannot be
+    told: its file was not read (a Java file has no reading), or several types could be meant by its name."""
+    seen, todo = set(), [typed]
+    while todo:
+        current = todo.pop(0)
+        if current is None:
+            yield None
+            continue
+        if current.path is None or (current.path, current.start) in seen:
+            continue
+        seen.add((current.path, current.start))
+        reading = _file_read(current.path)[1]
+        if reading is None:
+            yield None
+            continue
+        yield current
+        supers = reading["def"][current.start][8]
+        todo += [_named_type(name, current.path, current.start) for name in supers.split(",") if name]
+
+
+def _members(typed, name):
+    """[(the type declaring it, its first byte, what the reading says of it), ...] of the members called [name] of the
+    nearest type of [typed]'s lineage that declares one, itself or in its companion object; [] where none does, and
+    where one that cannot be told comes before it."""
+    for each in _lineage(typed):
+        if each is None:
+            return []
+        reading = _file_read(each.path)[1]
+        held = reading["def"]
+        inside = [start for start in held if _declared_in(reading, start) == each.start]
+        companions = [start for start in inside if "companion" in held[start][9].split(",")]
+        for owner in [each.start] + companions:
+            mine = [start for start, row in held.items() if row[0] == name and _declared_in(reading, start) == owner]
+            if mine:
+                return [(_Typed(held[owner][0], each.path, owner), start, held[start]) for start in mine]
+    return []
+
+
+def _given_type(rows, called):
+    """
+    The type that the declarations [rows], (path, first byte, what the reading says of it), give where the chain goes
+    on: what a function returns where it is [called], what a property holds, the type itself where a type is named or
+    made. None where they do not all say one type, or say none (an inferred type, a value that is called).
+    """
+    types = {}
+    for path, start, held in rows:
+        if held[2] in _TYPES_READ:
+            typed = _Typed(held[0], path, start)
+        elif called != (held[2] in ("function", "method")):
+            return None
+        else:
+            written = held[5] if called else held[6]
+            typed = _named_type(written, path, start) if written else None
+        if typed is None:
+            return None
+        types[(typed.name, typed.path, typed.start)] = typed
+    return next(iter(types.values())) if len(types) == 1 else None
+
+
+def _first_step(site, name, called):
+    """
+    The type of the first name of a receiver chain, read alone or [called]: a value in scope; a member of what the
+    extension around it is written for; one of a class around it or of what that one stands on; what its own file declares at the top; a type, whose companion's members follow,
+    or a fresh one where it is called. None where no declaration tells.
+    """
+    path, reading, offset = site["path"], site["reading"], site["use"][1]
+    in_scope = [local for local in reading["loc"] if local[0] == name and local[2] <= offset <= local[3] and (local[4] == "f" or not called)]
+    if in_scope:
+        local = max(in_scope, key=lambda row: row[2])
+        return _named_type(local[1], path, offset) if local[1] and not called else None
+    extended = _extended(site)
+    around = [_Typed(reading["def"][start][0], path, start) for start in _types_around(reading, offset)]
+    for typed in ([extended] if extended is not None else []) + around:
+        mine = _members(typed, name)
+        if mine:
+            return _given_type([(each.path, at, held) for each, at, held in mine], called)
+    top = [(path, start, held) for start, held in reading["def"].items() if held[0] == name and _declared_in(reading, start) is None and not held[7]
+           and held[2] in ("function", "variable")]
+    if top:
+        return _given_type(top, called)
+    typed = _named_type(name, path, offset) if name[:1].isupper() else None
+    return typed if typed is not None and typed.path is not None else None
+
+
+def _extended(site):
+    """The type that the extension function the use [site] stands in is written for; None outside of one, and where
+    its name does not tell which type it is."""
+    held = site["reading"]["def"].get(site["use"][4])
+    return _named_type(held[7], site["path"], site["use"][1]) if held is not None and held[7] else None
+
+
+def _this_type(site):
+    """What ``this`` is where the use [site] stands: the type an extension around it is written for, or the class; the
+    one a label names for ``this@Outer``, None for a label that names neither (a lambda's)."""
+    path, reading, offset, label = site["path"], site["reading"], site["use"][1], site["use"][3][0][1]
+    held = reading["def"].get(site["use"][4])
+    if held is not None and held[7] and label in ("", held[0]):
+        return _extended(site)
+    around = [start for start in _types_around(reading, offset) if label in ("", reading["def"][start][0])]
+    return _Typed(reading["def"][around[0]][0], path, around[0]) if around else None
+
+
+def _chain_type(site):
+    """
+    The type of what stands before the dot of the use [site], a chain of several steps (``state.status`` of
+    ``state.status.isBusy()``, ``builder.setX()`` of ``builder.setX().setY()``), each step by what its own declaration
+    says; None where one of them does not, and for a chain of more than CHAIN_STEPS. Worked out once a use.
+    """
+    if "chain" not in site:
+        steps, typed, at = site["use"][3], None, 0
+        if len(steps) <= CHAIN_STEPS and steps[0][0] in ("name", "this"):
+            called = len(steps) > 1 and steps[1][0] == "call"
+            typed = _this_type(site) if steps[0][0] == "this" else _first_step(site, steps[0][1], called)
+            at = 1 + called
+        while typed is not None and at < len(steps):
+            kind, name = steps[at]
+            called = at + 1 < len(steps) and steps[at + 1][0] == "call"
+            mine = _members(typed, name) if kind == "member" else []
+            typed = _given_type([(each.path, start, held) for each, start, held in mine], called) if mine else None
+            at += 1 + called
+        site["chain"] = typed
+    return site["chain"]
+
+
+def _chain_level(site, candidate, unique):
+    """What _chain_weighed says of the use [site] and [candidate], within CHAIN_BUDGET_S a tool call, with the time it
+    took given back to the call's other budgets."""
+    began, spent = time.monotonic(), getattr(_TREE_CALL, "chains", 0.0)
+    _TREE_CALL.chain_until = began + max(0.0, CHAIN_BUDGET_S - spent)
+    try:
+        return _chain_weighed(site, candidate, unique)
+    finally:
+        took = time.monotonic() - began
+        _TREE_CALL.chains = spent + took
+        for budget in ("until", "candidates"):
+            if getattr(_TREE_CALL, budget, False):
+                setattr(_TREE_CALL, budget, getattr(_TREE_CALL, budget) + took)
+
+
+def _chain_weighed(site, candidate, unique):
+    """
+    The confidence that a use whose receiver is a chain of several steps reaches [candidate], where each step's
+    declaration gives the next one's type (_chain_type): as _typed_level weighs a receiver with a declared type, and 0
+    for a member of a class that is not the receiver's, nor one it stands on or that stands on it, where the
+    receiver's type declares one of that name. None, so that the line patterns decide, where a step does not say its
+    type, and where the type is a library's, except for an extension written for it.
+    """
+    typed = _chain_type(site)
+    if typed is None:
+        return None
+    mine = _read_of(candidate)[1]
+    if mine and any(held[7] for _, held in mine):
+        level = _extension_level(typed.name, site, candidate, mine)
+        return level if typed.path is not None or level == 3 else None
+    if typed.path is None or not mine:
+        return None
+    if not candidate.member:
+        return _typed_level(typed.name, candidate, unique, site)
+    owner = _declared_in(_file_read(candidate.path)[1] or {"def": {}, "_in": {}}, mine[0][0])
+    if owner is None:
+        return None
+    mine = _members(typed, site["use"][0])
+    if any((each.path, each.start) == (candidate.path, owner) for each, _, _ in mine):
+        return 3
+    related = [_stands_on(typed, candidate.path, owner), _stands_on(_Typed("", candidate.path, owner), typed.path, typed.start)]
+    if True in related:
+        return 2
+    if None in related:
+        return None
+    return 0 if mine else 1
+
+
+def _stands_on(typed, path, start):
+    """Whether [typed] is, or stands on, the type at the first byte [start] of the file [path]; None where a type it
+    stands on cannot be told."""
+    lineage = list(_lineage(typed))
+    if any(each is not None and (each.path, each.start) == (path, start) for each in lineage):
+        return True
+    return None if None in lineage else False
+
+
 # Each depth's calls from the tree or from the patterns, each candidate weighed both ways; the complexity predates the syntax trees. skipcq: PY-R1000
 def tool_callees(args):
     root = _project_root(args)
@@ -2798,7 +3187,7 @@ def tool_callees(args):
             evidence = _receiver_evidence(site, candidates) if "use" in site else None
             matched = False
             for candidate in candidates:
-                level = _tree_level(site, candidate, unique, evidence) if evidence is not None else None
+                level = _tree_level(site, candidate, unique, evidence, candidates) if evidence is not None else None
                 if level is None:
                     level = assess(site, candidate, model, node, root, unique)
                 if not level:
@@ -3198,6 +3587,12 @@ def tool_change_impact(args):
     return _fit(sections, max_chars, header, footer)
 
 
+def _verb(site):
+    """What a hop does with the definition it reaches: a use a tree read that is no call (a function reference, a value
+    read, a type named) uses it, as the references reply says; everything else calls it."""
+    return "uses" if "use" in site and site["kind"] != "call" else "calls"
+
+
 def tool_call_path(args):
     root = _project_root(args)
     max_depth = S._int(args, "max_depth", 4, high=6)
@@ -3231,7 +3626,7 @@ def tool_call_path(args):
         target_key, site, edge = walk.via[key]
         lowest = min(lowest, edge)
         hops.append(
-            f"  {walk.nodes[key].label} calls {walk.nodes[target_key].label} at {S._show(site['path'])}:{site['line']} ({LEVEL_NAMES[edge]}) — {S._shorten(site['text'].strip(), 90)}"
+            f"  {walk.nodes[key].label} {_verb(site)} {walk.nodes[target_key].label} at {S._show(site['path'])}:{site['line']} ({LEVEL_NAMES[edge]}) — {S._shorten(site['text'].strip(), 90)}"
         )
         key = target_key
     notes = [f"Checked with {', '.join(sorted(walk.servers))}."] if walk.servers else []

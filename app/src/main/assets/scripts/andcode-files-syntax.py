@@ -200,13 +200,21 @@ def details(language, text, until=None):
 _STEPS = {"": ("call", ""), "?": ("expr", ""), "this": ("this", ""), "super": ("super", "")}
 
 
+def _step(at, part):
+    """The step that [part] of a packed chain stands for, the [at]th from the outermost (see unpacked)."""
+    if part.startswith("this@"):
+        return "this", part[5:]
+    return _STEPS.get(part, ("name" if at == 0 else "member", part))
+
+
 def unpacked(extra):
     """
     [extra], what details gives, as tuples. "use": (name, first byte, kind, steps, owner) of each use, where the kind
     is "c" a call, "m" a member called, "r" a member read, "t" a type, "v" a value, "f" a function reference; the steps
     are what stands before the dot, outermost first: ("name", n) a name used on its own, ("member", n) what follows a
-    dot, ("call", "") a name called for what it returns, ("this", ""), ("super", "") or ("expr", "") what no
-    declaration tells; and the owner is the first byte of the definition the use sits in, -1 at the top of a file.
+    dot, ("call", "") a name called for what it returns, ("this", "") or ("this", label) for ``this@label``,
+    ("super", "") or ("expr", "") what no declaration tells; and the owner is the first byte of the definition the use
+    sits in, -1 at the top of a file.
     "loc": (name, type, first byte, last byte, callable) of each parameter and each value declared in a function, the
     callable being "f" where a call calls the value (a function's type, a lambda, a function reference, a lambda's
     parameter) and "" elsewhere. "def": the first byte of each declaration -> (name, line, kind, last byte, parameters,
@@ -217,7 +225,7 @@ def unpacked(extra):
     uses = []
     for line in extra["use"].split("\n") if extra["use"] else []:
         name, offset, kind, chain, owner = line.split("\t")
-        steps = tuple(_STEPS.get(part, ("name" if at == 0 else "member", part)) for at, part in enumerate(chain.split(".")))
+        steps = tuple(_step(at, part) for at, part in enumerate(chain.split(".")))
         steps = steps if chain else ()
         uses.append((name, int(offset), kind, steps, int(owner)))
     locals_ = [tuple(row[:2]) + (int(row[2]), int(row[3])) + (row[4],) for row in (line.split("\t") for line in extra["loc"].split("\n") if line)]
@@ -656,11 +664,14 @@ def _kotlin_local(source, node):
     return [row] if row else []
 
 
+_LABELLED = re.compile(r"this@\w+")
+
+
 def _chain(source, node):
     """
     What stands before the dot of a member use whose base is [node], outermost first, joined by dots: a name, a
-    member, ``this``, ``super``, nothing after a name that is called for what it returns (``foo..bar``), or ``?``
-    for a receiver no declaration tells.
+    member, ``this`` (with its label: ``this@Outer``), ``super``, nothing after a name that is called for what it
+    returns (``foo..bar``), or ``?`` for a receiver no declaration tells.
     """
     steps = []
     while True:
@@ -669,7 +680,10 @@ def _chain(source, node):
             steps.append(_text(source, node))
             break
         if kind in ("this_expression", "super_expression"):
-            steps.append("this" if kind == "this_expression" else "super")
+            # `this@Outer` keeps its label: it is not the innermost class. A label of odd spelling tells nothing.
+            written = _text(source, node)
+            labelled = "@" in written and kind == "this_expression"
+            steps.append(kind.split("_")[0] if not labelled else written if _LABELLED.fullmatch(written) else "?")
             break
         if kind == "navigation_expression" and node.named_children:
             steps.append(_text(source, node.named_children[-1]).lstrip(":"))
