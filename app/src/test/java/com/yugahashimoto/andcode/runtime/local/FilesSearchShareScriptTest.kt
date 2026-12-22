@@ -53,6 +53,29 @@ class FilesSearchShareScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `a match of several lines has the lines after its last one with it`() {
+        write("a.kt", "zero", "fun a(", "  x,", ") {", "after 1", "after 2", "after 3", "", "", "fun a(y)")
+
+        val all = tool(SEARCH, """{"pattern": "fun a\\([^)]*\\)", "multiline": true, "context": 2}""")
+        val first = tool(SEARCH, """{"pattern": "fun a\\([^)]*\\)", "multiline": true, "context": 2, "max_results": 1}""")
+
+        assertTrue(all, all.contains("  5- after 1\n  6- after 2\n  --\n  8- \n  9- \n  10: fun a(y)"))
+        assertTrue(first, first.endsWith("  5- after 1\n  6- after 2"))
+    }
+
+    @Test
+    fun `what a tool wrote comes last, whatever its name`() {
+        write("lib/needle.min.js", needles(9))
+        write(SOURCE, needles(3))
+
+        val shown = tool(SEARCH, """{"pattern": "needle", "max_results": 5}""").lines()
+        val listed = tool(SEARCH, """{"pattern": "needle", "output": "files", "max_results": 1}""").lines()
+
+        assertEquals(SOURCE, shown[1])
+        assertEquals(SOURCE, listed[1])
+    }
+
+    @Test
     fun `what fits is shown whole and in the order of the paths`() {
         writeFiles()
 
@@ -75,22 +98,35 @@ class FilesSearchShareScriptTest : FilesScriptProject() {
 
     @Test
     fun `a structural search shares its room between the files too`() {
-        val bin = folder.newFolder("ast")
-        val row = "'{\"file\": \"%s\", \"range\": {\"start\": {\"line\": %d}}, \"text\": \"log(x)\"}\\n'"
+        val even = structural(12, "docs/a.kt" to 8, "lib/b.kt" to 8)
+        val uneven = structural(30, "a.kt" to 40, "b.kt" to 9, "c.kt" to 3, "d.kt" to 12, "e.kt" to 7)
+
+        assertEquals("16 match(es), first 12 shown (at most 6 a file, source code first)", even[0])
+        assertEquals(mapOf("docs/a.kt" to 6, "lib/b.kt" to 6), even.drop(1).groupingBy { it.substringBefore(":") }.eachCount())
+        // No share fills the 30 lines: the first line says how many there are.
+        assertEquals("71 match(es), first ${uneven.size - 1} shown (at most 6 a file, source code first)", uneven[0])
+    }
+
+    /** The reply's lines to a structural search for [most] results, whose program finds so many in each of [files]. */
+    private fun structural(
+        most: Int,
+        vararg files: Pair<String, Int>,
+    ): List<String> {
+        val bin = folder.newFolder()
+        val rows =
+            files.flatMap { (file, count) ->
+                List(count) { """{"file": "$file", "range": {"start": {"line": $it}}, "text": "log(x)"}""" }
+            }
+        File(bin, "rows").writeText(rows.joinToString("\n", postfix = "\n"))
         File(bin, "ast-grep").apply {
-            writeText("#!/bin/sh\nfor f in docs/a.kt lib/b.kt; do for n in 1 2 3 4 5 6 7 8; do printf $row \"\$f\" \"\$n\"; done; done\n")
+            writeText("#!/bin/sh\ncat '${bin.path}/rows'\n")
             setExecutable(true)
         }
-
-        val reply =
-            tool(
-                "files_structural_search",
-                """{"pattern": "log($A)", "language": "kotlin", "max_results": 12}""",
-                mapOf("PATH" to "${bin.path}:${System.getenv("PATH")}"),
-            ).lines()
-
-        assertEquals("16 match(es), first 12 shown (at most 6 a file, source code first)", reply[0])
-        assertEquals(mapOf("docs/a.kt" to 6, "lib/b.kt" to 6), reply.drop(1).groupingBy { it.substringBefore(":") }.eachCount())
+        return tool(
+            "files_structural_search",
+            """{"pattern": "log($A)", "language": "kotlin", "max_results": $most}""",
+            mapOf("PATH" to "${bin.path}:${System.getenv("PATH")}"),
+        ).lines()
     }
 
     private fun writeFiles() {
@@ -107,6 +143,7 @@ class FilesSearchShareScriptTest : FilesScriptProject() {
     private companion object {
         const val SEARCH = "files_search"
         const val SHORT = "app/b.kt"
+        const val SOURCE = "src/b.kt"
         const val A = "\$A"
     }
 }
