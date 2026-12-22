@@ -103,8 +103,8 @@ class FilesSyntaxChainLambdasScriptTest : FilesChainProject() {
         source("Duo", "class Host(val first: BrushBox)\nclass Kit {\n    operator fun get(block: Host.() -> Int) = 1\n}")
         source("Use", "class Screen(val first: PenBox, val kit: Kit) {\n    fun one() = kit[{ first.tool.paint() }]\n}")
 
-        assertEquals("3 possible", reached(PEN))
-        assertEquals("3 possible", reached(BRUSH))
+        assertEquals(THE_ONLY_CALL, reached(PEN))
+        assertEquals(THE_ONLY_CALL, reached(BRUSH))
     }
 
     @Test
@@ -339,6 +339,77 @@ class FilesSyntaxChainLambdasScriptTest : FilesChainProject() {
         )
         source("Use", "class Screen(val box: PenBox) {\n    fun one() = Mode.first { box.tool.paint() }\n}")
 
-        assertEquals("3 possible", reached(PEN))
+        assertEquals(THE_ONLY_CALL, reached(PEN))
+    }
+
+    @Test
+    fun `what Java holds under a known name counts where the project says what calling it does`() {
+        boxes()
+        write(
+            "src/demo/Kit.java",
+            "package demo;",
+            "public class Kit {",
+            "    public Slot filter;",
+            "    public Slot getLast() { return filter; }",
+            "}",
+        )
+        write("src/demo/Mode.java", "package demo;", "public enum Mode { any, find }")
+        source("Dsl", "class Host(val box: BrushBox)\nclass Slot")
+        source(
+            "Use",
+            """
+            class Screen(val box: PenBox, val kit: Kit) {
+                fun one() = kit.filter { box.tool.paint() }
+                fun two() = kit.last { box.tool.paint() }
+                fun three() = Mode.find { box.tool.paint() }
+                fun four() = listOf(1).map { box.tool.paint() }
+            }
+            """,
+        )
+
+        assertEquals("3 exact, 4 exact, 5 exact, 6 exact", reached(PEN))
+
+        source("Dsl", "class Host(val box: BrushBox)\nclass Slot {\n    operator fun invoke(block: Host.() -> Int) = 1\n}")
+
+        assertEquals("3 possible, 4 possible, 5 possible, 6 exact", reached(PEN))
+        assertEquals("3 possible, 4 possible, 5 possible", reached(BRUSH))
+    }
+
+    @Test
+    fun `a comment after its name hides no declaration`() {
+        boxes()
+        source(
+            "Dsl",
+            """
+            class Host(val box: BrushBox)
+            class Slot {
+                operator fun invoke(block: Host.() -> Int) = 1
+                fun first /* of them */ (block: Host.() -> Int) = 1
+            }
+            class Kit(slot: Slot) {
+                val last // the slot
+                    : Slot = slot
+                val any /* the slot */ : Slot = slot
+            }
+            """,
+        )
+        source(
+            "Use",
+            """
+            class Screen(val box: PenBox, val slot: Slot, val kit: Kit) {
+                fun one() = slot.first { box.tool.paint() }
+                fun two() = kit.last { box.tool.paint() }
+                fun three() = kit.any { box.tool.paint() }
+                fun four() = listOf(1).map { box.tool.paint() }
+            }
+            """,
+        )
+
+        assertEquals("3 possible, 4 possible, 5 possible, 6 exact", reached(PEN))
+        assertEquals("3 possible, 4 possible, 5 possible", reached(BRUSH))
+    }
+
+    private companion object {
+        const val THE_ONLY_CALL = "3 possible"
     }
 }

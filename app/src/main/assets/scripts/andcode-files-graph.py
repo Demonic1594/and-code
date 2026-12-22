@@ -2823,14 +2823,20 @@ _OF_A_SCOPE = frozenset("""coroutineContext isActive cancel ensureActive launch 
 _KNOWN_LAMBDAS = _PLAIN_LAMBDAS | set(_LIBRARY_PLAIN) | set(_IN_A_SCOPE)
 _KNOWN_WORD = r"\b(" + "|".join(sorted(_KNOWN_LAMBDAS)) + r")\b"
 # Where a project may call something of its own by one of those names, on one line or on several: a function; a value, a
-# type, and without a name an enum, whose values may be (_enum_words); in Java a method. Each is searched for by itself: a
-# match for a function or a value may reach over the declarations between, up to the first of the names.
+# type, and without a name an enum, whose values may be (_enum_words); in Java a method, and where the project says what
+# calling a value does (_INVOKE) a field, a value of an enum, a part of a record and what a getter gives. Each is searched
+# for by itself: a match for a function or a value may reach over the declarations between, up to the first of the names.
 _UP_TO_IT = r"(?:/\*(?:[^*]|\*[^/])*\*/|//[^\n]*\n|[^={}/;])*?"  # comments and what a declaration has before its name
-_TAKEN_BY_FUNCTION = r"\bfun\b" + _UP_TO_IT + _KNOWN_WORD + r"`?\s*\("
-_TAKEN_BY_VALUE = r"\bva[lr]\s+(?:" + _UP_TO_IT + r"[\s.*/])??`?" + _KNOWN_WORD + r"`?\s*(?:[:=\n]|by\b|get\b)"
-_TAKEN_BY_TYPE = r"\benum\s+class\b|\b(?:class|object|interface|typealias)\s+`?" + _KNOWN_WORD
+_COMMENTS = r"(?:(?:/\*(?:[^*]|\*[^/])*\*/|//[^\n]*\n)\s*)*"
+_TAKEN_BY_FUNCTION = r"\bfun\b" + _UP_TO_IT + _KNOWN_WORD + r"`?\s*(?:\(|/[*/])"
+_TAKEN_BY_VALUE = r"\bva[lr]\s+(?:" + _UP_TO_IT + r"[\s.*/])??`?" + _KNOWN_WORD + r"`?\s*(?:[:=\n/]|by\b|get\b)"
+_TAKEN_BY_TYPE = r"\benum\s+class\b|\b(?:class|object|interface|typealias)\s+" + _COMMENTS + r"`?" + _KNOWN_WORD
 _TAKEN_IN_KOTLIN = (_TAKEN_BY_FUNCTION, _TAKEN_BY_VALUE, _TAKEN_BY_TYPE)
-_TAKEN_IN_JAVA = r"[\w>\]]\s+" + _KNOWN_WORD + r"\s*\("
+_TAKEN_IN_JAVA = r"[\w>\]/]\s*" + _KNOWN_WORD + r"\s*(?:\(|/[*/])"
+_HELD_IN_JAVA = (r"(?:^|[^.\w]|\.\.\.)\s*" + _KNOWN_WORD + r"\s*[;=,)}({/]"
+                 r"|\bget(" + "|".join(sorted(word[0].upper() + word[1:] for word in _KNOWN_LAMBDAS)) + r")\s*(?:\(|/[*/])")
+# An ``invoke`` that is declared, in Kotlin or in Java, or handed on by a class (``: (A.() -> B) -> C by it``).
+_INVOKE = r"(?:\bfun\b.*|^|[^.\w])\s*`?\binvoke\b`?\s*(?:\(|/[*/]|$)|->.*\bby\b"
 # A function's type with a receiver (`Other.() -> Unit`), and the types of a value that no call calls.
 _RECEIVER_TYPE = re.compile(r"[\w>)?`]\s*\.\s*\(")
 _NO_FUNCTION = frozenset("Int Long Short Byte Float Double Boolean Char String CharSequence Unit List Set Map IntArray ByteArray".split())
@@ -2946,14 +2952,21 @@ def _taken(name, path):
     """
     names = _kept("taken")
     if "" not in names:
-        found = names[""] = {}
-        in_kotlin = [each for pattern in _TAKEN_IN_KOTLIN for each in _words_at(pattern, "kotlin", "*.kt", "*.kts")]
-        for at, word in [*in_kotlin, *_words_at(_TAKEN_IN_JAVA, "java", "*.java")]:
-            found.setdefault(word, set()).add(at)
+        names[""] = _taken_words()
     if name not in names:
         enums = any(name in _enum_words(at) for at in names[""].get("", ()))
         names[name] = {"*": "anywhere"} if enums else {at: _takes_function(at, name) for at in sorted(names[""].get(name, ()))}
     return any(seen == "anywhere" or at == path and seen for at, seen in names[name].items())
+
+
+def _taken_words():
+    """{one of _KNOWN_LAMBDAS: the files that may declare something so called, "": those that declare an enum}."""
+    java = (_TAKEN_IN_JAVA, _HELD_IN_JAVA) if any(_lines_with(_INVOKE)) else (_TAKEN_IN_JAVA,)
+    found = {}
+    for patterns, language, globs in ((_TAKEN_IN_KOTLIN, "kotlin", ("*.kt", "*.kts")), (java, "java", ("*.java",))):
+        for at, word in (each for pattern in patterns for each in _words_at(pattern, language, *globs)):
+            found.setdefault(word if word in _KNOWN_LAMBDAS else word[:1].lower() + word[1:], set()).add(at)  # a getter's is getLast
+    return found
 
 
 def _enum_words(path):
@@ -3013,7 +3026,7 @@ def _no_function():
 def _plain_parameters(text, name):
     """Whether the function [name] declared by [text] has no parameter for a function with a receiver: each type is written
     with the words of _NO_FUNCTION alone, functions of them included."""
-    begins = re.search(re.escape(name) + r"`?\s*\(", text)
+    begins = re.search(re.escape(name) + r"`?\s*" + _COMMENTS + r"\(", text)
     if begins is None:
         return False
     depth, end = 1, begins.end()
