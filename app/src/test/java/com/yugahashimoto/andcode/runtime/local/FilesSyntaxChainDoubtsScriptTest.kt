@@ -107,13 +107,9 @@ class FilesSyntaxChainDoubtsScriptTest : FilesChainProject() {
         )
 
         // The second of the two properties is the class's as well, listed by its first line.
-        val open = listOf(5, 6, 8, 9, 10).joinToString { "$it possible" }
-        assertEquals("$open, 11 exact, 12 exact, 13 exact", reached(PEN))
+        val open = listOf(5, 6, 8, 9, 10, 11).joinToString { "$it possible" }
+        assertEquals("$open, 12 exact, 13 exact", reached(PEN))
         assertEquals(open, reached(BRUSH))
-
-        // Two classes called so: which of them the functions have as their receiver cannot be told.
-        source("Again", "class Host(val own: BrushBox)")
-        assertEquals("$open, 11 possible, 12 exact, 13 exact", reached(PEN))
     }
 
     @Test
@@ -155,13 +151,9 @@ class FilesSyntaxChainDoubtsScriptTest : FilesChainProject() {
             """,
         )
 
-        assertEquals("3 possible, 4 possible, 5 possible, 6 possible, 7 possible, 8 exact, 9 possible, 10 exact", reached(PEN))
-        assertEquals("3 possible, 4 possible, 5 possible, 6 possible, 7 possible, 9 possible", reached(BRUSH))
-
-        // A receiver of two types, whose members no file says, may be that of any lambda but one known to have none.
-        source("Pairs", "val pairs = mutableListOf<Pair<BrushBox, Int>.() -> Int>()")
-
-        assertEquals("3 possible, 4 possible, 5 possible, 6 possible, 7 possible, 8 possible, 9 possible, 10 possible", reached(PEN))
+        val open = (3..10).joinToString { "$it possible" }
+        assertEquals(open, reached(PEN))
+        assertEquals(open, reached(BRUSH))
     }
 
     @Test

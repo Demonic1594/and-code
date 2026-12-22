@@ -38,9 +38,9 @@ class FilesSyntaxChainLambdasScriptTest : FilesChainProject() {
             """,
         )
 
-        val open = (5..9).joinToString { "$it possible" }
-        assertEquals("$open, 10 exact, 11 exact", reached(PEN))
-        assertEquals(open, reached(BRUSH))
+        // What a function of the project's own takes is not asked, so the sixth is open too.
+        assertEquals((5..10).joinToString { "$it possible" } + ", 11 exact", reached(PEN))
+        assertEquals((5..10).joinToString { "$it possible" }, reached(BRUSH))
     }
 
     @Test
@@ -105,6 +105,89 @@ class FilesSyntaxChainLambdasScriptTest : FilesChainProject() {
 
         assertEquals("3 possible", reached(PEN))
         assertEquals("3 possible", reached(BRUSH))
+    }
+
+    @Test
+    fun `a library's type may be the receiver of a lambda that is not given to what declares it`() {
+        boxes()
+        source("Dsl", "val String.tool: Brush get() = brush()\nopen class Holder(val f: Thread.() -> Int)\nfun <T> same(x: T): T = x")
+        source(
+            "Use",
+            """
+            class Screen(val name: PenBox) {
+                val one: Thread.() -> Int = same { name.tool.paint() }
+                fun two() = object : Holder({ name.tool.paint() }) {}
+                fun three() = listOf(1).map { name.tool.paint() }
+            }
+            """,
+        )
+
+        assertEquals("3 possible, 4 possible, 5 exact", reached(PEN))
+    }
+
+    @Test
+    fun `a coroutine's scope and what Compose remembers hide no name of the class`() {
+        boxes()
+        source(
+            "Use",
+            """
+            import androidx.compose.runtime.remember
+            import kotlinx.coroutines.launch
+
+            class Screen(val box: PenBox, val coroutineContext: PenBox, val scope: Any) {
+                fun one() = scope.launch { box.tool.paint() }
+                fun two() = scope.launch { coroutineContext.tool.paint() }
+                fun three() = remember { box.tool.paint() }
+                fun four() = scope.async { box.tool.paint() }
+            }
+            """,
+        )
+
+        // The last is imported from nowhere.
+        assertEquals("6 exact, 7 possible, 8 exact, 9 possible", reached(PEN))
+    }
+
+    @Test
+    fun `only what may be given a function with a receiver takes one of Kotlin's names`() {
+        boxes()
+        source(
+            "Dsl",
+            """
+            class Host(val box: BrushBox)
+            enum class Mode {
+                // the first of them
+                single, last;
+                operator fun invoke(block: Host.() -> Int) = 1
+            }
+            fun <F> List<(Int) -> F>.find(
+                f: F,
+            ) = 1
+            class Tool(val count: Int) {
+                fun map(what: String, block: suspend () -> Unit) = 1
+                private fun filter(what: Host) = 1
+                fun all(): Int {
+                    val any = 1
+                    return any
+                }
+            }
+            """,
+        )
+        source(
+            "Use",
+            """
+            class Screen(val box: PenBox, val rows: List<Int>) {
+                fun one() = Mode.last { box.tool.paint() }
+                fun two() = rows.find { box.tool.paint() == 1 }
+                fun three() = rows.count { box.tool.paint() == 1 }
+                fun four() = rows.map { box.tool.paint() }
+                fun five() = rows.filter { box.tool.paint() == 1 }
+                fun six() = rows.any { box.tool.paint() == 1 }
+                fun seven() = rows.first { box.tool.paint() == 1 }
+            }
+            """,
+        )
+
+        assertEquals("3 possible, 4 possible, 5 exact, 6 exact, 7 exact, 8 exact, 9 exact", reached(PEN))
     }
 
     @Test
