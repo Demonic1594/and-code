@@ -142,7 +142,7 @@ NAME_KEPT = 50
 
 def _write_beside(path, text, mode_from=None, mode=None):
     """[text] written out in full near [path], in the nearest folder there is, for os.replace to put in its place."""
-    folder = next(folder for folder in path.parents if folder.is_dir())
+    folder = next((folder for folder in path.parents if folder.is_dir()), path.parent)
     handle, name = tempfile.mkstemp(prefix=f".{path.name[:NAME_KEPT]}.", suffix=BESIDE, dir=str(folder))
     temp = Path(name)
     try:
