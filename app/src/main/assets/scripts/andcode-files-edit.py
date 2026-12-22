@@ -25,7 +25,7 @@ The loose matching in files_edit is adapted from opencode's edit tool
 (https://github.com/anomalyco/opencode, packages/opencode/src/tool/edit.ts), itself drawn from
 Cline's and gemini-cli's edit evaluations: five of its nine strategies, with the one that knows a
 block by its first and last lines tried last instead of third, and taking only a block whose lines
-are old text's own. This is a Python rewrite, not a copy of that code. opencode is MIT licensed:
+are old text's own; "collapsed whitespace within lines" is this server's own. This is a Python rewrite, not a copy of that code. opencode is MIT licensed:
 
     Copyright (c) 2025 opencode
 
@@ -582,8 +582,20 @@ def _spaced_found(text, old):
     whole lines finds. Whitespace stands only where [old] has some.
     """
     gap = r"[^\S\r\n]"
-    rows = [f"{gap}+".join(re.escape(word) for word in line.split()) for line in old.strip().splitlines()]
-    return [match.span() for match in re.finditer(rf"{gap}*\r?\n{gap}*".join(rows), text)] if rows else []
+    pattern, breaks = "", 0
+    for line in old.strip().splitlines():
+        words = f"{gap}+".join(re.escape(word) for word in line.split())
+        if words:
+            # The blank lines between two others are one repetition: each on its own could share out their whitespace
+            # in many ways, and a text that differs further down would be tried with every one of them.
+            pattern += (rf"(?:{gap}*\r?\n){{{breaks}}}{gap}*" if breaks else "") + words
+            breaks = 0
+        breaks += 1
+    if not pattern:
+        return []
+    if old[-1] in " \t":
+        pattern += f"{gap}*"  # taken with the rest, as what replaces it ends with whitespace of its own
+    return [match.span() for match in re.finditer(pattern, text)]
 
 
 # The strategies, loosest last; each returns the spans of [text] it takes to be [old].
@@ -917,6 +929,7 @@ def _ends_hunk(lines, i):
     return bool(header or file or line[:1] not in (" ", "-", "+"))
 
 
+# Each kind of line of a patch; the complexity predates _Placed. skipcq: PY-R1000
 def parse_patch(text):
     """[{old, new, hunks: [{line, before: [...], after: [...]}]}] from a unified diff."""
     text = re.sub(r"^```[\w-]*\r?\n|\r?\n```\s*$", "", text.strip("\n")) + "\n"
@@ -985,7 +998,7 @@ def parse_patch(text):
                         " (the '*** Update File:' patch format is not read here)"
                     )
                 raise S.ToolError(f"hunk before any ---/+++ file header: {line}")
-            # "-l,0": the hunk removes nothing and comes after old line l.
+            # "-l,0": the hunk removes nothing and comes after old line l (see _Placed._order).
             hunk = {
                 "line": int(match.group(1)) if match else None,
                 "after_line": bool(match) and match.group(2) == "0",
@@ -1118,24 +1131,66 @@ def _loose_places(lines, before, first=0):
     return [], None
 
 
-def _place_by_number(where, lines, number, hunk, hint, drift):
+class _Placed:
+    """The hunks of one file placed so far, and what they did to the numbers of its lines."""
+
+    def __init__(self):
+        self.gains = []  # (where its header puts the hunk, see _order, the lines it added less those it took out)
+        self.edits = []  # (the line index in the file as it was, the lines taken out there, those put in)
+
+    @staticmethod
+    def _order(hunk):
+        """Where a hunk stands among the others: lines put in before a line come before a change of that line."""
+        if hunk["before"]:
+            return hunk["line"] - 1, 1  # with a count of 0 too, which its text says is wrong
+        return hunk["line"] if hunk["after_line"] else hunk["line"] - 1, 0
+
+    def hint(self, hunk):
+        """The line index [hunk]'s header means, now that hunks above it have moved its lines: a patch may have them in any order."""
+        order = self._order(hunk)
+        return order[0] + sum(gain for other, gain in self.gains if other <= order)
+
+    def was(self, start):
+        """The index in the file as it was of the line that is now at [start]: what a message says to correct a header by."""
+        moved = 0
+        for at, taken, given in sorted(self.edits):
+            if start < at + moved:
+                break
+            if start < at + moved + given:
+                return at + min(start - at - moved, max(taken - 1, 0))
+            moved += given - taken
+        return start - moved
+
+    def add(self, hunk, start, taken, given):
+        """[hunk] took [taken] lines out at the line index [start] and put [given] in."""
+        self.edits.append((self.was(start), taken, given))
+        self.gains.append((self._order(hunk), given - taken))
+
+
+def _place_by_number(where, lines, number, hunk, placed, drift):
     """
     (the line index where hunk [number] of the file [where] goes, how it matched), (None, None) where its text is nowhere:
-    the line its header names ([hint], with the lines the hunks before it added), or that line moved by as much as the
-    hunk before it was ([drift]: the file changed above them both). Anywhere else its text must be the file's only
-    one: `git apply` takes the nearest, which is another function's line when a header written by hand is a little off.
+    the line its header names (see _Placed.hint), or that line moved by as much as the hunk before it was ([drift]: the
+    file changed above them both). Anywhere else, and where both lines hold it, its text must be the file's only one:
+    `git apply` takes the nearest, which is another function's line when a header written by hand is a little off.
     """
+    hint = placed.hint(hunk)
     if not hunk["before"]:
         return min(max(hint + drift, 0), len(lines)), "exact"
     places, how = _loose_places(lines, hunk["before"])
-    for start in (hint, hint + drift):
-        if start in places:
-            return start, how
+    named = [start for start in dict.fromkeys((hint, hint + drift)) if start in places]
+    if len(named) == 1:
+        return named[0], how
     if len(places) > 1:
-        shown = ", ".join(str(start + 1) for start in places[:8]) + (", ..." if len(places) > 8 else "")
+        shown = ", ".join(str(placed.was(start) + 1) for start in places[:8]) + (", ..." if len(places) > 8 else "")
+        trouble = (
+            f"may be at line {hunk['line']}, or {abs(drift)} line(s) {'below' if drift > 0 else 'above'} it as the hunk before it was"
+            if named
+            else f"is not at line {hunk['line']}"
+        )
         raise S.ToolError(
-            f"{where}: hunk {number} is not at line {hunk['line']}, and its text is at {len(places)} places (lines {shown}). "
-            "Correct its line number, or add context lines that only the right place has."
+            f"{where}: hunk {number} {trouble}, and its text is at {len(places)} places (lines {shown}). "
+            f"Correct {'the line numbers' if named else 'its line number'}, or add context lines that only the right place has."
         )
     return (places[0], how) if places else (None, None)
 
@@ -1212,7 +1267,7 @@ def _apply_hunks(change, hunks):
     lines = _split_keep(text)
     final = bool(lines) and lines[-1] == ""
     count = len(lines) - (1 if final else 0)
-    offset = 0
+    placed = _Placed()
     # How far from its line the last hunk with one was found: the lines the file gained or lost above it.
     drift = 0
     # Where the last hunk placed ended: a hunk with no line numbers is looked for from there.
@@ -1226,14 +1281,13 @@ def _apply_hunks(change, hunks):
         bare = hunk["line"] is None
         if bare:
             start, how = _place_bare(change, lines, number, hunk, after_last)
-            hunk["line"] = start + 1 - offset
-        # "-l,0" is a hunk that removes nothing and comes after old line l; any other starts at its line.
-        hint = hunk["line"] + offset if hunk["after_line"] else hunk["line"] - 1 + offset
-        if not bare:
-            start, how = _place_by_number(_label(change.path), lines, number, hunk, hint, drift)
+            hunk["line"] = placed.was(start) + 1
+        else:
+            hint = placed.hint(hunk)
+            start, how = _place_by_number(_label(change.path), lines, number, hunk, placed, drift)
             if start is not None and hunk["before"]:
                 drift = start - hint
-        present = count + offset
+        present = count + sum(gain for _, gain in placed.gains)
         if not hunk["before"] and start is not None:
             # Placed by its line number alone, which may name a line past the end of the file.
             start = min(start, present)
@@ -1244,8 +1298,13 @@ def _apply_hunks(change, hunks):
             )
         if how != "exact":
             change.notes.append(f"hunk {number} placed {how} at line {start + 1}")
-        elif not bare and not any_bare and start != max(hunk["line"] - 1 + offset, 0) and hunk["before"]:
-            change.notes.append(f"hunk {number} found at line {start + 1}, not {hunk['line']}")
+        elif not bare and not any_bare and start != max(hint, 0) and hunk["before"]:
+            change.notes.append(f"hunk {number} found at line {placed.was(start) + 1}, not {hunk['line']}")
+        elif not bare and drift and not hunk["before"]:
+            change.notes.append(
+                f"hunk {number} only adds lines, which nothing but its number places; they went in after line {placed.was(start)}, "
+                "moved as the hunk before it was; check the diff"
+            )
         # One walk through the hunk as the patch gives it, with `at` on the file line each hunk line is
         # about. A context line is that file line, kept as it was. A "-" line is dropped. A "+" line is
         # new text and takes the ending of the file line it stands for: the one it replaces, else the
@@ -1286,7 +1345,7 @@ def _apply_hunks(change, hunks):
                 cr = ""
             entry[2] = body + cr
         lines[start:at] = [entry[2] for entry in block]
-        offset += len(block) - (at - start)
+        placed.add(hunk, start, at - start, len(block))
         after_last = start + len(block)
         if ends:
             if at == start and start and not final and block:
