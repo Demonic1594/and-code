@@ -898,23 +898,20 @@ def _callees(source, node):
 
 
 def _called_with(source, call, given):
-    """What _callees gives for the [call] that [given] is an argument of: "?" where it calls what another call gives back
-    (``slots.first()({ })``, ``(slots.last()) { }``), which no name says; the lambda after the arguments of a call
-    (``slots.first(1) { }``), which the grammar reads as a call of that call, is given to what that one calls."""
+    """What _callees gives for the [call] that [given] is an argument of, "?" besides where it calls no name but a value
+    (``slots.first()({ })``, ``(slots.last()) { }``, ``(one ?: slots.first()) { }``); the lambda after the arguments of a
+    call (``slots.first(1) { }``), which the grammar reads as a call of that call, is given to what that one calls."""
     called = call.named_children[0]
     if given.type == "annotated_lambda" and called.type == "call_expression":
         called = called.named_children[0]
-    inner = called
-    while inner.type in _WRAPPERS and inner.named_children:
-        inner = inner.named_children[-1]
-    return ["?"] if inner.type == "call_expression" else _callees(source, called)
+    return _callees(source, called) + ([] if called.type in ("identifier", "navigation_expression") else ["?"])
 
 
 def _given_to(source, made):
     """
     [name, ...] of what the function written as a value [made] is given to, as _callees gives them: the function or the
-    constructor it is an argument of; else the value or the property it is assigned to or is the initializer of, and the
-    function or the class whose result or whose parameter's default it is.
+    constructor it is an argument of. Whatever else it is put in, by an operator, by an assignment, as the value of a
+    declaration, as a function's result or as a parameter's default, has a type that no name says: "?" is among them.
     """
     names, node, outer = [], made, made.parent
     while outer is not None and outer.type != "source_file":
@@ -923,13 +920,11 @@ def _given_to(source, made):
             if outer.named_children[0] != node:
                 return names + _called_with(source, outer, node)
         elif kind in ("binary_expression", "infix_expression", "assignment"):
-            names += [name for child in outer.named_children if child.end_byte <= node.start_byte for name in _callees(source, child)]
+            names += ["?", *(name for child in outer.named_children if child.end_byte <= node.start_byte for name in _callees(source, child))]
             if kind == "assignment":
                 return names
         elif kind in _HOLDS | {"class_parameter"}:
-            names += [_text(source, name) for name in _name_nodes(outer)]
-            if kind != "class_parameter":
-                return names
+            return [*names, "?"]
         node, outer = outer, outer.parent
     return names
 

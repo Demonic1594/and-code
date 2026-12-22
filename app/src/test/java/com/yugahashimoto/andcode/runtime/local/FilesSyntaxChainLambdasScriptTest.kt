@@ -290,4 +290,55 @@ class FilesSyntaxChainLambdasScriptTest : FilesChainProject() {
 
         assertEquals("3 possible, 4 exact", reached(PEN))
     }
+
+    @Test
+    fun `a function kept in a value or given back is not taken for one that a call of that name is given`() {
+        boxes()
+        source(
+            "Slot",
+            """
+            class Host(val box: BrushBox)
+            class Slot(val host: Host) {
+                operator fun invoke(block: Host.() -> Int) = host.block()
+            }
+            """,
+        )
+        source(
+            "Use",
+            """
+            class Screen(val box: PenBox, val slots: List<Slot>) {
+                fun one(host: Host): Int {
+                    val first: Host.() -> Int = { box.tool.paint() }
+                    return first(host)
+                }
+                fun filter(): Host.() -> Int = { box.tool.paint() }
+                fun map(n: Int): Host.() -> Int { return { box.tool.paint() } }
+                fun two() = (slots.firstOrNull() ?: slots.last()) { box.tool.paint() }
+                fun three() = slots.map { box.tool.paint() }
+            }
+            """,
+        )
+
+        assertEquals("4 possible, 7 possible, 8 possible, 9 possible, 10 exact", reached(PEN))
+    }
+
+    @Test
+    fun `the values of an enum are found after a declaration that ends like the start of theirs`() {
+        boxes()
+        source(
+            "Dsl",
+            """
+            class Host(val box: BrushBox)
+            class Point(val x: Int)
+            enum class Mode(val count: Int) {
+                first(1),
+                last(2);
+                operator fun invoke(block: Host.() -> Int) = 1
+            }
+            """,
+        )
+        source("Use", "class Screen(val box: PenBox) {\n    fun one() = Mode.first { box.tool.paint() }\n}")
+
+        assertEquals("3 possible", reached(PEN))
+    }
 }

@@ -2824,15 +2824,12 @@ _KNOWN_LAMBDAS = _PLAIN_LAMBDAS | set(_LIBRARY_PLAIN) | set(_IN_A_SCOPE)
 _KNOWN_WORD = r"\b(" + "|".join(sorted(_KNOWN_LAMBDAS)) + r")\b"
 # Where a project may call something of its own by one of those names, on one line or on several: a function; a value, a
 # type, and without a name an enum, whose values may be (_enum_words); in Java a method. Each is searched for by itself: a
-# match for a function may reach over the declarations between, up to the first of the names before a parenthesis.
+# match for a function or a value may reach over the declarations between, up to the first of the names.
 _UP_TO_IT = r"(?:/\*(?:[^*]|\*[^/])*\*/|//[^\n]*\n|[^={}/;])*?"  # comments and what a declaration has before its name
 _TAKEN_BY_FUNCTION = r"\bfun\b" + _UP_TO_IT + _KNOWN_WORD + r"`?\s*\("
-_TAKEN_BY_VALUE = "|".join((
-    r"\bva[lr]\s+(?:" + _UP_TO_IT + r"[\s.*/])??`?" + _KNOWN_WORD + r"`?\s*(?:[:=\n]|by\b|get\b)",
-    r"\b(?:class|object|interface|typealias)\s+`?" + _KNOWN_WORD,
-    r"\benum\s+class\b",
-))
-_TAKEN_IN_KOTLIN = (_TAKEN_BY_FUNCTION, _TAKEN_BY_VALUE)
+_TAKEN_BY_VALUE = r"\bva[lr]\s+(?:" + _UP_TO_IT + r"[\s.*/])??`?" + _KNOWN_WORD + r"`?\s*(?:[:=\n]|by\b|get\b)"
+_TAKEN_BY_TYPE = r"\benum\s+class\b|\b(?:class|object|interface|typealias)\s+`?" + _KNOWN_WORD
+_TAKEN_IN_KOTLIN = (_TAKEN_BY_FUNCTION, _TAKEN_BY_VALUE, _TAKEN_BY_TYPE)
 _TAKEN_IN_JAVA = r"[\w>\]]\s+" + _KNOWN_WORD + r"\s*\("
 # A function's type with a receiver (`Other.() -> Unit`), and the types of a value that no call calls.
 _RECEIVER_TYPE = re.compile(r"[\w>)?`]\s*\.\s*\(")
