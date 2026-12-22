@@ -5,10 +5,9 @@ Loaded by andcode-files-mcp.py from beside it, never run on its own. It adds:
 - ``files_repo_profile``: what a repository is and how to work in it, in one reply:
   languages, layout, instruction files, build systems, the build, test, lint and
   run commands its manifests declare, the commands its CI runs, entry points, and
-  the notes agents saved in earlier chats. What the manifests and workflows say is
-  kept on disk and read again only when what one of them holds, the top-level
-  layout or AndCode's own code changes: not for a commit, nor in another work tree
-  that holds the same. The files are counted with every call, by one git call.
+  the notes agents saved in earlier chats. All of it but the notes is read with
+  every call: finding out whether a kept copy still holds means reading the same
+  manifests and workflows, and takes as long.
 - ``files_repo_note``: save or remove a short note (a command that works, a quirk
   that took a while to find) that every later chat on the repository sees.
 
@@ -27,6 +26,7 @@ Work trees of one repository share its profile and notes.
 """
 
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -36,7 +36,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-PROFILE_FORMAT = 2
+PROFILE_FORMAT = 1
 STORE_ENV = "ANDCODE_REPO_PROFILES"
 MAX_NOTES = 30
 MAX_NOTE_CHARS = 300
@@ -45,58 +45,6 @@ MAX_ENTRY_POINTS = 10
 MAX_LAYOUT_ROWS = 18
 WARM_MAX_FILES = 6000
 WARM_BATCH = 150
-
-# Read for the profile's fingerprint and its build-system and command detection.
-MANIFESTS = [
-    "package.json",
-    "pnpm-lock.yaml",
-    "yarn.lock",
-    "bun.lockb",
-    "bun.lock",
-    "package-lock.json",
-    "deno.json",
-    "deno.jsonc",
-    "tsconfig.json",
-    "settings.gradle",
-    "settings.gradle.kts",
-    "build.gradle",
-    "build.gradle.kts",
-    "app/build.gradle",
-    "app/build.gradle.kts",
-    "gradlew",
-    "gradle/libs.versions.toml",
-    "pom.xml",
-    "mvnw",
-    "pyproject.toml",
-    "setup.py",
-    "setup.cfg",
-    "requirements.txt",
-    "requirements-dev.txt",
-    "tox.ini",
-    "noxfile.py",
-    "uv.lock",
-    "poetry.lock",
-    "Cargo.toml",
-    "go.mod",
-    "Makefile",
-    "GNUmakefile",
-    "justfile",
-    "Justfile",
-    "CMakeLists.txt",
-    "meson.build",
-    "pubspec.yaml",
-    "composer.json",
-    "Gemfile",
-    "Rakefile",
-    "mix.exs",
-    "Package.swift",
-    ".tool-versions",
-    ".nvmrc",
-    ".python-version",
-]
-
-# Manifests that only have to be there: what a lock file or a wrapper holds changes no command.
-PRESENCE_ONLY = {"pnpm-lock.yaml", "yarn.lock", "bun.lockb", "bun.lock", "package-lock.json", "uv.lock", "poetry.lock", "gradlew", "mvnw"}
 
 INSTRUCTION_FILES = [
     "AGENTS.md",
@@ -226,7 +174,7 @@ def _git(top, *args, timeout=15):
 
 
 class Repo:
-    """A work tree, or a plain folder, and where its profile is kept."""
+    """A work tree, or a plain folder, and where its notes and symbols are kept."""
 
     def __init__(self, path):
         start = path if path.is_dir() else path.parent
@@ -237,7 +185,7 @@ class Repo:
         if common:
             common_path = Path(common)
             common_path = common_path if common_path.is_absolute() else self.top / common_path
-            # Every work tree of a repository shares its common git dir, so they share one profile.
+            # Every work tree of a repository shares its common git dir, so they share its notes.
             identity = "git:" + str(common_path.resolve())
         else:
             identity = "dir:" + str(self.top)
@@ -255,14 +203,6 @@ def _stat(path):
     return [info.st_mtime_ns, info.st_size]
 
 
-def _held(path):
-    """What the file [path] holds, as a digest; None where there is none."""
-    try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()[:24]
-    except OSError:
-        return None
-
-
 def _workflows(top):
     folder = top / ".github" / "workflows"
     try:
@@ -271,29 +211,14 @@ def _workflows(top):
         return []
 
 
-def _fingerprint(repo, names):
-    """What the kept part of the profile depends on, for the files [names] of the repository: what the manifests and
-    workflows hold, not when they were written, which differs from one work tree to the next."""
-    top = repo.top
-    parts = {name: (top / name).exists() if name in PRESENCE_ONLY else _held(top / name) for name in MANIFESTS}
-    parts.update({name: (top / name).exists() for name in INSTRUCTION_FILES})
-    # A newer AndCode may detect more, so the first call after its code changed rebuilds the profile.
-    parts["detector"] = _code_digest(Path(__file__))
-    for file in [*_workflows(top), *sorted(top.glob("*/build.gradle*"))]:
-        parts[_g["_rel"](file, top)] = _held(file)
-    # The projects in subfolders too: a manifest added, changed or removed below the root changes their commands.
-    parts["modules"] = [[str(folder.relative_to(top)), name, _held(folder / name)] for folder, name in _modules(top)]
-    parts["/"] = sorted({name.split(os.sep, 1)[0] for name in names})
-    return _digest(json.dumps(parts, sort_keys=True))
-
-
 def _files(repo):
-    """The paths of the repository's files from its top, ignored ones left out. Git's own list is taken as it is: a look
-    at each file would cost more than all the rest of a profile."""
+    """The paths of the repository's files from its top, ignored ones left out. Git's own list, which a look at each
+    file would take longer than all the rest to check: a file deleted since the last `git add` is still in it, so what
+    is shown by name is looked at first (see _layout_and_languages)."""
     if repo.is_git:
         listed = _g["_run"](["git", "-C", str(repo.top), "ls-files", "-z", "-co", "--exclude-standard"], timeout=60)
         if listed is not None and listed[0] == 0:
-            return sorted({name.replace("/", os.sep) for name in listed[1].split("\0") if name})
+            return sorted({name.replace("/", os.sep) for name in listed[1].split("\0") if name and not name.endswith("/")})
     return [_g["_rel"](path, repo.top) for path in _g["list_files"](repo.top)]
 
 
@@ -301,7 +226,7 @@ def _read(path, limit=400_000):
     try:
         if path.stat().st_size > limit:
             return ""
-        return path.read_text(encoding="utf-8", errors="replace")
+        return path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return ""
 
@@ -581,23 +506,24 @@ def _step_commands(block):
 
 
 def _triggers(text):
-    """{event: the lines about it} of what the GitHub Actions workflow [text] runs on, in each of the ways to write it."""
-    found = re.search(r"^[\"']?on[\"']?[ \t]*:[ \t]*(.*)$", text, re.MULTILINE)
+    """{event: the lines about it} of what the GitHub Actions workflow [text] runs on, in each of the ways to write it;
+    empty where that can't be told."""
+    found = re.search(r"^[\"']?on[\"']?[ \t]*:", text, re.MULTILINE)
     if not found:
         return {}
-    line = found.group(1).partition(" #")[0].strip()
-    if line and not line.startswith("#"):
-        return dict.fromkeys(re.findall(r"\w+", line), line)
+    lines = re.sub(r"(?:^|(?<=\s))#.*", "", text[found.end() :]).split("\n")
+    # What is about it: the rest of its line and those below it, up to the next key.
+    end = next((at for at, line in enumerate(lines) if at and re.match(r"[\w\"']", line)), len(lines))
+    lines = [re.sub(r"^\s*&\S+", "", lines[0]), *lines[1:end]]
+    written = "\n".join(lines).strip()
+    if lines[0].strip() or written[:1] in ("[", "{"):
+        return dict.fromkeys(re.findall(r"\w+", written), written)
     events, indent, event = {}, None, None
-    for line in text[found.end() :].split("\n")[1:]:
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
+    for line in filter(str.strip, lines):
         deep = len(line) - len(line.lstrip())
-        opened = re.match(r"\s*(?:-\s*)?[\"']?(\w+)", line)
-        if not opened or not deep and not line.startswith("-"):
-            break
         indent = deep if indent is None else indent
-        if deep <= indent:
+        opened = re.match(r"\s*(?:-\s*)?[\"']?(\w+)", line)
+        if deep <= indent and opened:
             event = opened.group(1)
         events[event] = events.get(event, "") + line + "\n"
     return events
@@ -605,14 +531,17 @@ def _triggers(text):
 
 def _on_a_change(text):
     """How closely the workflow [text] follows every change: 0 for one that runs on pull requests, 1 on pushes to a branch,
-    2 on those that touch some paths; None for the rest (releases, tags, a schedule, by hand)."""
+    2 on those that touch some paths, 3 for one that doesn't let that be told; None for the rest (releases, tags, a
+    schedule, by hand)."""
     events = _triggers(text)
+    if not events:
+        return 3
     if not {"pull_request", "pull_request_target", "merge_group"}.isdisjoint(events):
         return 0
     pushed = events.get("push")
-    if pushed is None or re.search(r"\btags(?:-ignore)?\s*:", pushed) and not re.search(r"\bbranches(?:-ignore)?\s*:", pushed):
+    if pushed is None or re.search(r"\btags(?:-ignore)?[\"']?\s*:", pushed) and not re.search(r"\bbranches(?:-ignore)?[\"']?\s*:", pushed):
         return None
-    return 2 if re.search(r"\bpaths\s*:", pushed) else 1
+    return 2 if re.search(r"\bpaths[\"']?\s*:", pushed) else 1
 
 
 def _change_workflows(top):
@@ -653,8 +582,14 @@ def _ci_commands(top):
     return [[command, source] for command, source in unique.items()][:MAX_CI_COMMANDS]
 
 
-def _layout_and_languages(names):
-    """What the files [names] of a repository say of it: how many there are in which language and folder, and where it starts."""
+def _there(top, names, limit):
+    """The first [limit] of [names] that are files below [top] now."""
+    return list(itertools.islice((name for name in names if (top / name).is_file()), limit))
+
+
+def _layout_and_languages(top, names):
+    """What the files [names] of the repository at [top] say of it: how many there are in which language and folder, and
+    where it starts."""
     extensions = _g["SOURCE_EXTENSIONS"]
     languages, folders, top_files, entries, tests = {}, {}, [], [], 0
     for rel in names:
@@ -675,9 +610,9 @@ def _layout_and_languages(names):
         "files": len(names),
         "languages": sorted(languages.items(), key=lambda item: -item[1])[:8],
         "test_files": tests,
-        "folders": sorted(folders.items(), key=lambda item: -item[1])[:MAX_LAYOUT_ROWS],
-        "top_files": top_files[:24],
-        "entries": [e for e in entries if "test" not in e.lower()][:MAX_ENTRY_POINTS],
+        "folders": [row for row in sorted(folders.items(), key=lambda item: -item[1]) if (top / row[0]).is_dir()][:MAX_LAYOUT_ROWS],
+        "top_files": _there(top, top_files, 24),
+        "entries": _there(top, [e for e in entries if "test" not in e.lower()], MAX_ENTRY_POINTS),
     }
 
 
@@ -758,7 +693,7 @@ def _modules(top):
 
 
 def _derive(top):
-    """The part of the profile of the repository at [top] that is kept: what its manifests and workflows say."""
+    """What the manifests and workflows of the repository at [top] say."""
     systems, commands = [], []
     for detect in (_node, _gradle, _python, _simple, _make):
         detect(top, systems, commands)
@@ -995,40 +930,38 @@ def _today():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
-def _profile(repo, refresh):
-    """(the profile of [repo], how old its kept part is)."""
-    path = repo.home / "profile.json"
-    stored = _load_json(path, {})
-    started = time.monotonic()
-    names = _files(repo)
-    fingerprint = _fingerprint(repo, names)
-    if not refresh and stored.get("format") == PROFILE_FORMAT and stored.get("fingerprint") == fingerprint:
-        kept, status = stored, "kept from " + stored.get("built", "an earlier chat") + ", still current"
-    else:
-        kept = {"format": PROFILE_FORMAT, "fingerprint": fingerprint, "built": _today(), **_derive(repo.top)}
+def _profile(repo):
+    """The profile of [repo]."""
+    marker = repo.home / "profile.json"
+    if not marker.exists():
         try:
-            _save_json(path, kept)
+            _save_json(marker, {"format": PROFILE_FORMAT, "built": _today()})  # from now on its symbols are kept
         except OSError:
             pass
-        if not stored:
-            why = "built now"
-        elif refresh:
-            why = "rebuilt now as asked"
-        else:
-            why = "rebuilt now, the repository changed since " + stored.get("built", "last time")
-        status = f"{why} ({time.monotonic() - started:.1f} s)"
-    layout = _layout_and_languages(names)
-    layout["entries"] = list(dict.fromkeys(kept["package_entries"] + layout["entries"]))[:MAX_ENTRY_POINTS]
-    return {**kept, **layout, "remote": _remote(repo.top) if repo.is_git else ""}, status
+    profile = {**_derive(repo.top), **_layout_and_languages(repo.top, _files(repo))}
+    profile["entries"] = list(dict.fromkeys(profile["package_entries"] + profile["entries"]))[:MAX_ENTRY_POINTS]
+    profile["remote"] = _remote(repo.top) if repo.is_git else ""
+    return profile
 
 
 def _notes(repo):
     """(the notes of [repo], the number the next one gets). A note keeps its number for good, so that one read before
-    another was removed still names the same note; those saved before they had numbers get their places."""
+    another was removed still names the same note. Those without one of their own, as an AndCode that numbered them by
+    their place saved them, are given the next ones."""
     data = _load_json(repo.home / "notes.json", {})
     data = data if isinstance(data, dict) else {}
-    notes = [{"number": place, **note} for place, note in enumerate(data.get("notes", []), 1)]
-    return notes, max([data.get("next", 1), *(note["number"] + 1 for note in notes)])
+    notes = [note for note in data.get("notes") or [] if isinstance(note, dict)]
+    taken = set()
+    for note in notes:
+        number = note.get("number")
+        if type(number) is not int or number < 1 or number in taken:  # skipcq: PYL-C0123 - True is an int too
+            note["number"] = None
+        taken.add(note["number"])
+    free = max([data["next"] if isinstance(data.get("next"), int) else 1, *(number + 1 for number in taken if number)])
+    for note in notes:
+        if note["number"] is None:
+            note["number"], free = free, free + 1
+    return notes, free
 
 
 def _note_rows(notes):
@@ -1049,9 +982,9 @@ def _checkout(repo, remote):
     return [f"Checked out: {branch} at {head[:100]}" + (f"; origin {remote}" if remote else "")]
 
 
-def _render(repo, profile, status, notes, warming):
+def _render(repo, profile, notes, warming):
     """The reply: where it is and what is there, then the notes and how to work in it."""
-    out = [f"Repository profile: {_g['_show'](repo.top)}" + (" (git)" if repo.is_git else " (not a git repository)") + f", {status}."]
+    out = [f"Repository profile: {_g['_show'](repo.top)}" + (" (git)" if repo.is_git else " (not a git repository)") + "."]
     out += _checkout(repo, profile["remote"])
     languages = ", ".join(f"{name} {count}" for name, count in profile["languages"])
     out.append(f"Files: {profile['files']} (tracked and new, not ignored); source by language: {languages or 'none found'}; {profile['test_files']} test files.")
@@ -1078,7 +1011,7 @@ def _render(repo, profile, status, notes, warming):
 def tool_repo_profile(args):
     target = _g["_resolve"](args.get("path"))
     repo = Repo(target)
-    profile, status = _profile(repo, bool(args.get("refresh")))
+    profile = _profile(repo)
     with _lock:
         # Its symbol cache may have been opened before this repository had a profile.
         _symbol_caches.pop(repo.top, None)
@@ -1092,7 +1025,7 @@ def tool_repo_profile(args):
         warming = f"{cached} files cached, bringing the rest up to date in the background"
     else:
         warming = f"{cached} files cached, update in progress"
-    return _g["_clip"](_render(repo, profile, status, _notes(repo)[0], warming), _g["_int"](args, "max_chars", 12000, low=1000, high=100000))
+    return _g["_clip"](_render(repo, profile, _notes(repo)[0], warming), _g["_int"](args, "max_chars", 12000, low=1000, high=100000))
 
 
 def _note_text(add):
@@ -1119,7 +1052,7 @@ def _without(notes, remove):
     there = [note["number"] for note in notes]
     unknown = [str(n) for n in numbers if n not in there]
     if unknown:
-        raise _g["ToolError"](f"no note {', '.join(unknown)}; there {'are ' + ', '.join(map(str, there)) if there else 'is none'}")
+        raise _g["ToolError"](f"no note {', '.join(unknown)}; {'the notes are numbered ' + ', '.join(map(str, there)) if there else 'there are none'}")
     return [note for note in notes if note["number"] not in numbers], numbers
 
 
@@ -1159,14 +1092,13 @@ TOOLS = [
         "name": "files_repo_profile",
         "description": (
             "How to work in this repository: languages, layout, build/test/lint commands from its manifests and CI, "
-            "entry points, and notes saved by earlier chats. Kept between chats, refreshed when the repo changes. "
+            "entry points, and notes saved by earlier chats. "
             "Call it first in a repo instead of exploring with ls, cat or grep."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "Any path in the repository. Default '.'."},
-                "refresh": {"type": "boolean", "description": "Rebuild even if nothing seems changed."},
                 "max_chars": {"type": "integer", "description": "Reply budget. Default 12000."},
             },
         },

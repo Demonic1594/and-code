@@ -72,7 +72,7 @@ class FilesProfileScriptTest {
     fun `the profile lists the stack, the declared commands, the CI commands and the entry points`() {
         val profile = tool("files_repo_profile", "{}")
 
-        assertTrue(profile, profile.startsWith("Repository profile: . (git), built now"))
+        assertTrue(profile, profile.startsWith("Repository profile: . (git).\n"))
         assertTrue(profile, profile.contains("Checked out: main at "))
         assertTrue(profile, profile.contains("origin https://github.com/demo/demo.git"))
         assertFalse("no token from the remote", profile.contains("secret-token"))
@@ -157,24 +157,68 @@ class FilesProfileScriptTest {
     }
 
     @Test
-    fun `the profile is kept until what a manifest holds changes, for the next commit and in every work tree`() {
-        tool("files_repo_profile", "{}")
+    fun `the triggers of a workflow are read in every way to write them, and one that can't be told comes last`() {
+        val step = arrayOf("jobs:", "  one:", "    steps:")
+        val ways =
+            mapOf(
+                "a" to listOf("on: [", "  push,", "  pull_request", "]"),
+                "b" to listOf("on:", "  [workflow_dispatch, pull_request]"),
+                "c" to listOf("on: {", "  pull_request: ,", "}"),
+                "d" to listOf("on: &when", "  pull_request:"),
+                "e" to listOf("\uFEFFon: pull_request"),
+                "f" to listOf("\"on\":  # when", "- pull_request"),
+                "g" to listOf("on: {push: {tags: ['v*']}}"),
+                "h" to listOf("on:", "  release: # not on pull_request"),
+                "i" to listOf("name: no triggers"),
+            )
+        ways.forEach { (name, on) -> write(".github/workflows/$name.yml", *on.toTypedArray(), *step, "      - run: make $name") }
 
-        assertTrue(tool("files_repo_profile", "{}").contains(", kept from "))
-        write("Makefile", "test:", "\tpytest")
-        assertTrue(tool("files_repo_profile", "{}").contains("rebuilt now, the repository changed since"))
-        assertTrue(tool("files_repo_profile", "{}").contains("  test: make test  [Makefile]"))
-        write("src/more.ts", "export const more = 1")
+        val rows = tool("files_repo_profile", "{}").lines().filter { it.startsWith("  make ") }
+
+        assertEquals(listOf("a", "b", "c", "d", "e", "f", "i").map { "  make $it  [$it.yml]" }, rows)
+    }
+
+    @Test
+    fun `each call says what is there now, also in the projects of subfolders`() {
+        File(project, "package.json").delete()
+        write("api/pyproject.toml", "[project]")
+        write("api/requirements-dev.txt", "flask")
+        write("web/package.json", "{\"scripts\": {\"test\": \"vitest\"}}")
+        write("go/go.mod", "module example.com/demo")
+        write("main.py", "pass")
+        write("tools/main.py", "pass")
         git("add", "-A")
-        git("commit", "-q", "-m", "make")
-        val committed = tool("files_repo_profile", "{}")
-        assertTrue(committed, committed.contains(", kept from ") && committed.contains("typescript 3"))
+        git("commit", "-q", "-m", "projects")
+        val before = tool("files_repo_profile", "{}")
+        assertTrue(before, before.contains("  test: cd web && npm test  [web/package.json]") && before.contains("Entry points: main.py, "))
+        assertTrue(before, before.contains("Go modules in go/"))
 
-        val worktree = File(folder.root, "again")
-        git("worktree", "add", "-q", worktree.absolutePath)
-        val beside = tool("files_repo_profile", "{\"path\": \"${worktree.absolutePath}\"}")
-        assertTrue(beside, beside.contains(", kept from ") && beside.contains("Checked out: again at "))
-        assertTrue(tool("files_repo_profile", "{\"refresh\": true}").contains("rebuilt now as asked"))
+        write("web/pnpm-lock.yaml", "lockfileVersion: 9")
+        write("api/requirements-dev.txt", "pytest")
+        // Deleted, and still in git's list of files.
+        File(project, "main.py").delete()
+        File(project, "tools").deleteRecursively()
+        File(project, "go/go.mod").delete()
+        val after = tool("files_repo_profile", "{}")
+
+        assertTrue(after, after.contains("  test: cd web && pnpm run test  [web/package.json]"))
+        assertTrue(after, after.contains("  test: cd api && pytest  [api/pytest]"))
+        assertFalse(after, after.contains("main.py") || after.contains("tools/ (") || after.contains("in go/"))
+    }
+
+    @Test
+    fun `notes without a number of their own are given one`() {
+        tool("files_repo_note", "{\"add\": \"one\"}")
+        val file = store.walk().first { it.name == "notes.json" }
+        file.writeText(
+            """{"next": "x", "notes": [{"text": "a", "number": 2}, {"text": "b"}, {"text": "c", "number": 2}, {"text": "d", "number": "1"}]}""",
+        )
+
+        val rows = tool("files_repo_profile", "{}").lines().filter { Regex("  \\d\\. .*").matches(it) }
+
+        assertEquals(listOf("  2. [?] a", "  3. [?] b", "  4. [?] c", "  5. [?] d"), rows)
+        file.writeText("""{"notes": null}""")
+        assertTrue(tool("files_repo_profile", "{}").contains("No notes yet."))
     }
 
     @Test
@@ -193,7 +237,7 @@ class FilesProfileScriptTest {
         assertTrue(tool("files_repo_profile", "{\"path\": \"${worktree.absolutePath}\"}").contains("The dev server needs port 5173"))
 
         assertEquals("Removed note 1. 1 note kept for project.", tool("files_repo_note", "{\"remove\": [1]}"))
-        assertTrue(toolText("files_repo_note", "{\"remove\": [1]}").contains("no note 1; there are 2"))
+        assertTrue(toolText("files_repo_note", "{\"remove\": [1]}").contains("no note 1; the notes are numbered 2"))
         assertFalse(tool("files_repo_profile", "{}").contains("Run tests with"))
         // A number is never given to another note, so that one read before the removal removes no other.
         assertEquals("Saved note 3. 2 notes kept for project.", tool("files_repo_note", "{\"add\": \"Needs JDK 17\"}"))
@@ -257,21 +301,6 @@ class FilesProfileScriptTest {
     }
 
     @Test
-    fun `removing a subfolder project's manifest rebuilds the profile`() {
-        write("py/pyproject.toml", "[project]", "name = \"py\"", "[tool.pytest.ini_options]")
-        write("go/go.mod", "module example.com/demo")
-        val profile = tool("files_repo_profile", "{\"refresh\": true}")
-        assertTrue(profile, profile.contains("in py/") && profile.contains("Go modules in go/"))
-        assertTrue(tool("files_repo_profile", "{}").contains(", kept from "))
-
-        // Only the top-level listing used to be in the fingerprint, so this kept a profile that named go/.
-        File(project, "go/go.mod").delete()
-        val rebuilt = tool("files_repo_profile", "{}")
-        assertTrue(rebuilt, rebuilt.contains("rebuilt now, the repository changed since"))
-        assertFalse(rebuilt, rebuilt.contains("in go/"))
-    }
-
-    @Test
     fun `symbols are cached on disk once the repository has a profile`() {
         tool("files_project_map", "{}")
         assertTrue("no cache before a profile", store.walk().none { it.path.contains("symbols") })
@@ -291,7 +320,7 @@ class FilesProfileScriptTest {
     }
 
     @Test
-    fun `the profile and the cache outlive a start of the app, which writes its scripts anew`() {
+    fun `the symbol cache outlives a start of the app, which writes its scripts anew`() {
         val bin = folder.newFolder("bin")
         val scripts = script.parentFile.listFiles().filter { it.name.startsWith("andcode-files-") }
         scripts.forEach { it.copyTo(File(bin, it.name), overwrite = true) }
@@ -301,7 +330,6 @@ class FilesProfileScriptTest {
         cache.writeText(cache.readText().replace("\"build_report\"", "\"from_cache\""))
 
         scripts.forEach { it.copyTo(File(bin, it.name), overwrite = true) }
-        assertTrue(tool("files_repo_profile", "{}", scripts = bin).contains(", kept from "))
         assertTrue(tool("files_outline", "{\"path\": \"tools/report.py\"}", scripts = bin).contains(" from_cache  [1"))
     }
 
