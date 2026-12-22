@@ -3774,6 +3774,9 @@ class _Calls:
     _die_with_parent), so a worker thread must never exit early.
     """
 
+    # The queue main() runs, which a tool asks about its own call; None where tools are called without it.
+    serving = None
+
     def __init__(self, workers, shared):
         self.workers = workers
         self.shared = shared
@@ -3902,52 +3905,56 @@ class _Calls:
                 self.cond.wait()
 
 
-# The queue main() runs, which a tool asks about its own call; None where tools are called without it.
-_CALLS = None
-
-
 def _only_waits():
     """For a tool that has done its work and now waits for something that runs beside the server, like a test run: other
     calls are answered meanwhile."""
-    if _CALLS is not None:
-        _CALLS.let_others_in()
+    if _Calls.serving is not None:
+        _Calls.serving.let_others_in()
 
 
 def _cancel_reason():
     """Why the client cancelled the call being answered ("" when it did not say); None while it wants the reply."""
-    return None if _CALLS is None else _CALLS.cancel_reason()
+    return None if _Calls.serving is None else _Calls.serving.cancel_reason()
+
+
+def _message(line):
+    """The JSON-RPC message on [line], its params an object; None for a line that holds none a tool could answer (said on
+    stderr, or to the client where it asked for a reply)."""
+    try:
+        msg = json.loads(line)
+    except json.JSONDecodeError:
+        print("and-code-files: skipped a line that is not JSON", file=sys.stderr, flush=True)
+        return None
+    if not isinstance(msg, dict):
+        # A batch or a bare value. MCP sends one object per line, and an answer to these has no id
+        # a client could match, so it is logged and the server keeps serving.
+        print("and-code-files: skipped a line that is not one JSON-RPC object", file=sys.stderr, flush=True)
+        return None
+    if msg.get("params") is None:
+        msg["params"] = {}
+    params = msg["params"]
+    if not isinstance(params, dict) or not isinstance(params.get("arguments") or {}, dict):
+        # Positional params, or arguments that are not an object: refused, not a crash that ends the server.
+        if msg.get("id") is not None:
+            respond({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32602, "message": "invalid params: params and arguments must be JSON objects"}})
+        return None
+    return msg
 
 
 def main():
-    global _CALLS
     # Stop the index servers this process started when the agent stops it (atexit runs on SystemExit;
     # the worker threads are daemons, so they do not hold the exit up).
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    calls = _CALLS = _Calls(_worker_count(), _shared_tools())
+    calls = _Calls.serving = _Calls(_worker_count(), _shared_tools())
     for line in sys.stdin:
         line = line.strip()
         if not line:
             continue
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
-            print("and-code-files: skipped a line that is not JSON", file=sys.stderr, flush=True)
-            continue
-        if not isinstance(msg, dict):
-            # A batch or a bare value. MCP sends one object per line, and an answer to these has no id
-            # a client could match, so it is logged and the server keeps serving.
-            print("and-code-files: skipped a line that is not one JSON-RPC object", file=sys.stderr, flush=True)
-            continue
-        if msg.get("params") is None:
-            msg["params"] = {}
-        params = msg["params"]
-        if not isinstance(params, dict) or not isinstance(params.get("arguments") or {}, dict):
-            # Positional params, or arguments that are not an object: refused, not a crash that ends the server.
-            if msg.get("id") is not None:
-                respond({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32602, "message": "invalid params: params and arguments must be JSON objects"}})
+        msg = _message(line)
+        if msg is None:
             continue
         if msg.get("method") == "notifications/cancelled" and msg.get("id") is None:
-            calls.cancel(params.get("requestId"), str(params.get("reason") or ""))
+            calls.cancel(msg["params"].get("requestId"), str(msg["params"].get("reason") or ""))
             continue
         if msg.get("method") == "tools/call" and msg.get("id") is not None:
             calls.submit(msg)

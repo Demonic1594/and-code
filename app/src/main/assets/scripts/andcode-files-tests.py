@@ -1271,6 +1271,8 @@ class Job:
             return f"TIMED OUT after {self.timeout} s"
         return "FAILED" if failed else "PASSED"
 
+    # Each part of a run's report, said only where there is something to say; the complexity predates runs being kept on
+    # disk. skipcq: PY-R1000
     def _report(self):
         took = (self.finished or time.time()) - self.started
         passed = sum(o.passed for _, _, o, _ in self.results)
@@ -1367,6 +1369,8 @@ def _near(one, other):
     return one == other or one in other.parents or other in one.parents
 
 
+# A run from its arguments to its report, each way there is nothing to run told apart; the complexity predates runs
+# being kept on disk. skipcq: PY-R1000
 def tool_run_tests(args):
     root = _project_root(args)
     wait = S._int(args, "wait", DEFAULT_WAIT_S, low=0, high=MAX_WAIT_S)
