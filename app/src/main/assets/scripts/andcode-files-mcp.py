@@ -338,16 +338,17 @@ def _clip(text, max_chars):
     return text[:cut] + notice
 
 
-def _under(head, head_counting, lines, max_chars, is_result):
+def _under(head, head_counting, lines, max_chars, is_result, cut=False):
     """
     A reply that is one counting line and then [lines], whole ones only, within [max_chars].
 
     [head] is the first line as it reads with every result in place, [head_counting](n) the first line
     when n results are shown. Written before the cut, the first line promised "first 200 shown" over
-    the 69 lines that fitted the budget.
+    the 69 lines that fitted the budget. [cut]: the lines were chosen to fit it already, so the reply says
+    that there are more even where all of these fit.
     """
     text = "\n".join([head] + lines)
-    if len(text) <= max_chars:
+    if len(text) <= max_chars and not cut:
         return text
     note = f"… cut at {max_chars} characters; narrow the path or raise max_chars"
     kept = []
@@ -1530,7 +1531,9 @@ def _rg_lines(cmd, cwd):
         stop()
 
     with tempfile.TemporaryFile() as errors:
-        with subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors, start_new_session=True) as proc:
+        # A group of its own is not killed with the server's, so it is told to go when the server does.
+        own = {"start_new_session": True, "preexec_fn": _die_with_parent}
+        with subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors, **own) as proc:
             timer = threading.Timer(COMMAND_TIMEOUT_S, expire)
             timer.daemon = True
             timer.start()
@@ -1555,61 +1558,158 @@ def _rg_matches(cmd, cwd):
         return [row for row in map(_rg_row, lines) if row is not None and not _is_marker(row[0])]
 
 
+# Files that hold tests, by their path in the project, and files that a tool wrote or that come from elsewhere.
+TEST_PATH = re.compile(
+    r"(^|/)(tests?|__tests__|spec|specs|androidTest|testFixtures|testDebug|testRelease)/"
+    r"|(^|/)test_[^/]*\.py$|_test\.(py|go)$|(Test|Tests|Spec|IT)\.(kt|kts|java|scala|swift|cs)$"
+    r"|\.(test|spec)\.[cm]?[jt]sx?$"
+)
+# Source sets of tests by their folder: src/androidTest/, src/commonTest/, src/testFixtures/. For the order of results
+# alone: a folder of the product's own code can be called so too, and tools that look for its callers must not stop there.
+TEST_SET_PATH = re.compile(r"(^|/)src/(test[A-Z]\w*|\w+Test)/")
+MADE_PATH = re.compile(
+    r"(^|/)(node_modules|vendor|third_party|generated|dist|build|target)/|\.min\.(js|css)$|\.(lock|lockb|map|snap|svg)$"
+    r"|\.pb\.go$|_pb2(_grpc)?\.pyi?$|\.g\.dart$|(^|/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|go\.sum)$"
+)
+# Matches shown of each file, at the least, where a reply has no room for all.
+FILE_SHARE = 5
+RANKED = "source code first"
+
+
+def _rank(path, base, word=None):
+    """How soon the results in the file [path], under the folder [base], are shown where a reply has no room for all: a
+    file named after the [word] that is searched for, then source code, then tests, then other files (documents, data),
+    then what a tool wrote or what comes from elsewhere, whatever its name."""
+    inside = path[len(base) :] if path.startswith(base) else path
+    if MADE_PATH.search(inside):
+        return 3
+    if word is not None and word in os.path.basename(inside).lower():
+        return -1
+    if os.path.splitext(inside)[1].lower() not in SOURCE_EXTENSIONS:
+        return 2
+    return 1 if TEST_PATH.search(inside) or TEST_SET_PATH.search(inside) else 0
+
+
+def _row_size(row, above):
+    """The characters a reply takes for [row] of a file, below its rows [above] (see _row_lines)."""
+    gap = len("  --\n") if above and row[1] > above[-1][1] + 1 else 0
+    return gap + len(f"  {row[1]}: \n") + min(len(row[2]), SEARCH_WIDTH)
+
+
 class _FirstRows:
     """
-    What a content search keeps of ripgrep's matches, which come file by file in no order of theirs: how many each file
-    has, and the rows of the first files by path, as many as a reply can show ([wanted](matches, characters)).
+    What a content search keeps of the matches, which come file by file in no order of theirs: how many each file has,
+    and rows, as many as a reply can show ([wanted](matches, characters)). When that is not all, the files are taken by
+    [_rank] and then by path, and each gives its first matches: as many as leave room for every file, FILE_SHARE at
+    the least, so one file full of matches does not hide the others.
     """
 
-    def __init__(self, wanted):
+    def __init__(self, wanted, base, pattern=""):
         self.wanted = wanted
+        self.base = str(base)
+        self.word = pattern.lower() if re.fullmatch(r"\w{3,}", pattern) else None
         self.counts = {}
-        self.files = {}  # path -> (its rows, its matches among them, their characters), of the first files
-        self.paths = []  # theirs, in order
+        self.files = {}  # path -> [the rows of its first match, with the context before it, of its second, ...]
+        self.order = []  # (rank, path) of these files, sorted
+        self.share = None  # matches shown of each file; None while all are
+        self.sizes = []  # for each place in a file, {path: the characters of its match there}
         self.held = [0, 0]  # the matches and the characters of them all
-        self.last = None  # the path after which no file is shown, once a reply is full
+        self.last = None  # the (rank, path) after which no file is shown, once a reply is full
 
-    def shows(self, path):
-        """Whether a reply may show rows of the file [path]."""
-        return self.wanted(0, 0) and (self.last is None or path <= self.last)
+    def rank(self, path):
+        return _rank(path, self.base, self.word)
+
+    def room(self, path):
+        """How many matches of the file [path] a reply may show, sys.maxsize for all."""
+        if not self.wanted(0, 0) or self.last is not None and (self.rank(path), path) > self.last:
+            return 0
+        return self.share or sys.maxsize
 
     def add(self, path, matches, rows):
-        """Counts the [matches] of the file [path] and keeps its first [rows] while they are among those to show. A
-        marker of the index (_is_marker) is no file of the project's."""
+        """Counts the [matches] of the file [path] and keeps those of its first [rows] that a reply can show. A marker of
+        the index (_is_marker) is no file of the project's."""
         if not matches or _is_marker(path):
             return
         self.counts[path] = self.counts.get(path, 0) + matches
         if not rows:
             return
-        if path in self.files:  # two names that are not UTF-8 may read alike
-            before = self.files.pop(path)
-            self.paths.remove(path)
-            self.held = [self.held[0] - before[1], self.held[1] - before[2]]
-            rows = before[0] + rows
-        self.files[path] = rows, sum(not row[3] for row in rows), sum(len(row[2]) for row in rows)
-        bisect.insort(self.paths, path)
-        self.held = [self.held[0] + self.files[path][1], self.held[1] + self.files[path][2]]
-        while not self.wanted(*self.held):
-            _, fewer, shorter = self.files[self.paths[-1]]
-            if self.wanted(self.held[0] - fewer, self.held[1] - shorter):
-                self.last = self.paths[-1]
-                break
-            del self.files[self.paths.pop()]
-            self.held = [self.held[0] - fewer, self.held[1] - shorter]
+        groups = self._drop(path) if path in self.files else []  # two names that are not UTF-8 may read alike
+        starts = [index for index, row in enumerate(rows) if not row[3]]
+        groups += [rows[start:end] for start, end in zip([0, *starts[1:]], [*starts[1:], len(rows)])]
+        self.files[path] = groups if self.share is None else groups[: self.share]
+        bisect.insort(self.order, (self.rank(path), path))
+        above = []
+        for place, group in enumerate(self.files[path]):
+            if place == len(self.sizes):
+                self.sizes.append({})
+            size = 0 if place else max(len(path) - len(self.base), 1)  # its name stands above its lines
+            for row in group:
+                size += _row_size(row, above)
+                above = [row]
+            self.sizes[place][path] = size
+            self.held = [self.held[0] + 1, self.held[1] + size]
+        self._fit()
 
-    def result(self):
-        """({path: number of matches}, the rows kept), both in the order of the paths."""
-        return {path: self.counts[path] for path in sorted(self.counts)}, [row for path in self.paths for row in self.files[path][0]]
+    def _drop(self, path):
+        groups = self.files.pop(path)
+        self.order.remove((self.rank(path), path))
+        self.held = [self.held[0] - len(groups), self.held[1] - self._size(path, groups)]
+        for place in range(len(groups)):
+            del self.sizes[place][path]
+        return groups
+
+    def _size(self, path, groups):
+        """The characters of the [groups] kept of the file [path]."""
+        return sum(self.sizes[place][path] for place in range(len(groups)))
+
+    def _fit(self):
+        """Lets go of what a reply has no room for: each file's last matches, then whole files."""
+        while not self.wanted(*self.held) and len(self.sizes) > FILE_SHARE:
+            sizes = self.sizes.pop()
+            self.held = [self.held[0] - len(sizes), self.held[1] - sum(sizes.values())]
+            self.share = len(self.sizes)
+            for path in sizes:
+                del self.files[path][self.share :]
+        while self.files and not self.wanted(*self.held):
+            self.share = self.share or FILE_SHARE
+            self.last = self.order[-1]
+            groups = self.files[self.last[1]]
+            if self.wanted(self.held[0] - len(groups), self.held[1] - self._size(self.last[1], groups)):
+                break  # the part of it that fits is shown
+            self._drop(self.last[1])
+
+    def paths(self, most):
+        """The files with a match, by path; where they are more than [most], the first so many by rank."""
+        if len(self.counts) <= most:
+            return sorted(self.counts)
+        return sorted(self.counts, key=lambda path: (self.rank(path), path))[:most]
+
+    def shown(self):
+        """[(path, its rows)] of the files whose rows are kept, in the order they are shown in."""
+        paths = sorted(self.files) if self.share is None else [path for _, path in self.order]
+        return [(path, [row for group in self.files[path] for row in group]) for path in paths]
+
+    def head(self, shown):
+        """A reply's first line where it shows [shown] of the matches."""
+        total = sum(self.counts.values())
+        cut = f", first {shown} shown{self.how() if shown else ''}" if shown < total else ""
+        return f"{total} match(es) in {len(self.counts)} file(s){cut}"
+
+    def how(self):
+        """What the reply says of how these rows were chosen, once they are not all."""
+        if self.share is None or len(self.counts) == 1:
+            return ""
+        cut = any(self.counts[path] > self.share for path in self.files)
+        return f" ({f'at most {self.share} a file, ' if cut else ''}{RANKED})"
 
 
-def _rg_first(cmd, cwd, wanted):
-    """What _FirstRows keeps of the matches of [cmd], a ripgrep with --json: of a file whose rows no reply shows, its
-    lines are counted without being read."""
-    kept = _FirstRows(wanted)
-    path, begun, matches, size, rows, reading = None, False, 0, 0, [], True
+def _rg_first(cmd, cwd, kept):
+    """Has [kept], a _FirstRows, take the matches of [cmd], a ripgrep with --json: of a file whose rows no reply shows,
+    and past those it does, the lines are counted without being read."""
+    path, begun, matches, size, rows, room = None, False, 0, 0, [], sys.maxsize
     with contextlib.closing(_rg_lines(cmd, cwd)) as lines:
         for line in lines:
-            if begun and not reading and not line.startswith(FILE_BEGINS):
+            if begun and not room and not line.startswith(FILE_BEGINS):
                 matches += line.startswith(MATCH_BEGINS)
                 continue
             begins = line.startswith(FILE_BEGINS)
@@ -1619,15 +1719,15 @@ def _rg_first(cmd, cwd, wanted):
             name = _json_bytes(json.loads(line)["data"]["path"]).decode("utf-8", "replace") if begins else row[0]
             if begins or name != path:
                 kept.add(path, matches, rows)
-                path, begun, matches, size, rows, reading = name, begins, 0, 0, [], kept.shows(name)
+                path, begun, matches, size, rows, room = name, begins, 0, 0, [], kept.room(name)
             if row is not None:
                 matches += not row[3]
-                if reading:
+                if room:
+                    size += _row_size(row, rows)
                     rows.append(row)
-                    size += len(row[2])
-                    reading = wanted(matches, size)
+                    room = room if kept.wanted(matches, size) and matches <= room else 0
     kept.add(path, matches, rows)
-    return kept.result()
+    return kept
 
 
 # ----------------------------------------------------------------------------- search backend
@@ -2275,46 +2375,71 @@ def _search_flags(args):
 
 def _search(root, args, context, wanted):
     """
-    ({path: number of matches} in the order of their paths, the rows of a content search as _grep gives them, a note for
-    the reply) of a files_search call. [context] is its lines of context; [wanted](matches, characters) says whether a
-    reply can show more than that.
+    (a _FirstRows with the matches of a files_search call, a note for the reply). [context] is its lines of context;
+    [wanted](matches, characters) says whether a reply can show more than that.
     """
     base = root if root.is_dir() else root.parent
     pattern = str(args.get("pattern"))
     flags = _search_flags(args)
     around = ["-C", str(context)] if context else []
-    found, note = _grep(root, base, flags + around, pattern, _fresh(args), lambda cmd, cwd: _rg_first(cmd, cwd, wanted))
+
+    def read(cmd, cwd):
+        return _rg_first(cmd, cwd, _FirstRows(wanted, base, pattern))
+
+    found, note = _grep(root, base, flags + around, pattern, _fresh(args), read)
     if found is not None:
-        return (*found, note)
+        return found, note
     ignore_case = args.get("ignore_case")
     re_flags = re.IGNORECASE if ignore_case is True or (ignore_case is None and pattern.islower()) else 0
     regex = re.compile(re.escape(pattern) if args.get("literal") is True else pattern, re_flags)
     rows = _python_grep(root, regex, _globs(args.get("glob")), context, SEARCH_WIDTH)
-    rows.sort(key=lambda row: row[0])  # a stable sort keeps each file's lines in order
-    counts = {}
-    for path, _, _, is_context in rows:
-        if not is_context:
-            counts[path] = counts.get(path, 0) + 1
-    return counts, rows, note
+    return _keep(rows, _FirstRows(wanted, base, pattern)), note
 
 
-def _row_lines(rows, show, max_results):
-    """The lines of a reply with the [rows] of up to [max_results] matches: each file's name, given by [show], above its
-    lines, and a mark where lines between two of them are left out."""
-    out, current, shown, last = [], None, 0, None
-    for path, number, text, is_context in rows:
-        if not is_context:
-            if shown >= max_results:
-                break
-            shown += 1
-        if path != current:
-            out.append(show(path))
-            current, last = path, None
-        if last is not None and number > last + 1:
-            out.append("  --")
-        out.append(f"  {number}{'-' if is_context else ':'} {_shorten(text, SEARCH_WIDTH)}")
-        last = number
-    return out
+def _keep(rows, kept):
+    """[kept], a _FirstRows, once it has taken [rows], those of each file in order."""
+    files = {}
+    for row in rows:
+        files.setdefault(row[0], []).append(row)
+    for path, found in files.items():
+        kept.add(path, sum(not row[3] for row in found), found)
+    return kept
+
+
+def _up_to(rows, count, context):
+    """The first of a file's [rows]: up to its match number [count], with the up to [context] lines right after it."""
+    end = [index for index, row in enumerate(rows) if not row[3]][count - 1] + 1
+    after = 0
+    # A match of several lines gives the number of its first; the line after its last is the first row of context then.
+    while after < context and end < len(rows) and rows[end][3] and (not after or rows[end][1] == rows[end - 1][1] + 1):
+        after, end = after + 1, end + 1
+    return rows[:end]
+
+
+def _row_lines(found, show, max_results, context):
+    """(the lines of a reply with the rows that [found], a _FirstRows, has kept, how many matches they hold), up to
+    [max_results] of them: each file's name, given by [show], above its lines, with how many matches it has where they
+    are not all here, and a mark where lines between two of them are left out. [context] is the search's."""
+    out, shown = [], 0
+    for path, rows in found.shown():
+        count = min(sum(not row[3] for row in rows), max_results - shown)
+        if not count:
+            break
+        shown += count
+        cut = count < found.counts[path]
+        out.append(show(path) + (f" ({found.counts[path]} matches)" if cut else ""))
+        last = None
+        for _, number, text, is_context in _up_to(rows, count, context) if cut else rows:
+            if last is not None and number > last + 1:
+                out.append("  --")
+            out.append(f"  {number}{'-' if is_context else ':'} {_shorten(text, SEARCH_WIDTH)}")
+            last = number
+    return out, shown
+
+
+def _path_lines(found, show, limit, counted):
+    """The first [limit] files that have a match, as [show] writes them, and where it is [counted] how many they have."""
+    return [show(path) + (f": {found.counts[path]}" if counted else "") for path in found.paths(limit)]
 
 
 def tool_search(args):
@@ -2328,29 +2453,33 @@ def tool_search(args):
         raise ToolError("output must be content, files or count")
     max_results = _int(args, "max_results", 100, high=10000)
     max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=200, high=200000)
+    limits = []  # for each time a row was left out, whether max_chars alone was the reason
+
+    def fits(matches, size):
+        if matches <= max_results and size <= max_chars:
+            return True
+        limits.append(matches <= max_results)
+        return False
+
     if mode == "content":
-        counts, rows, note = _search(root, args, context, lambda matches, size: matches <= max_results and size <= max_chars)
+        found, note = _search(root, args, context, fits)
     else:
-        counts, rows, note = _search(root, args, 0, lambda _matches, _size: False)
+        found, note = _search(root, args, 0, lambda _matches, _size: False)
+    counts = found.counts
     if not counts:
         return f"No matches for {args['pattern']!r} under {root}." + (f"\n{note}" if note else "")
 
     def show(path):
         return _show(Path(base, path))
 
-    total = sum(counts.values())
-    head = f"{total} match(es) in {len(counts)} file(s)"
+    head = found.head(sum(counts.values()))
     tail = [note] if note else []
     if mode != "content":
-        listed = [show(path) + (f": {counts[path]}" if mode == "count" else "") for path in list(counts)[:max_results]]
-        return _clip("\n".join([head] + listed + tail), max_chars)
-    return _under(
-        head + (f", first {max_results} shown" if total > max_results else ""),
-        lambda shown: head + (f", first {shown} shown" if shown < total else ""),
-        _row_lines(rows, show, max_results) + tail,
-        max_chars,
-        _is_result_line,
-    )
+        head += f", first {max_results} listed, {RANKED}" if len(counts) > max_results else ""
+        return _clip("\n".join([head] + _path_lines(found, show, max_results, mode == "count") + tail), max_chars)
+    lines, shown = _row_lines(found, show, max_results, context)
+    cut = shown < sum(counts.values()) and limits[-1:] == [True]
+    return _under(found.head(shown), found.head, lines + tail, max_chars, _is_result_line, cut)
 
 
 def _parse_age(value):
@@ -2412,6 +2541,8 @@ def _show_entry(path):
     return os.path.normpath(os.path.join(_show(path.parent), path.name))
 
 
+# Every condition of a search by name, and what it shows of each hit; the complexity predates the order it shows them in.
+# skipcq: PY-R1000
 def tool_find(args):
     root = _resolve(args.get("path"))
     if not root.is_dir():
@@ -2448,6 +2579,9 @@ def tool_find(args):
     # on a large project under PRoot a stat of every file was most of the call. With them every match is
     # stat'ed, but only what is printed has its path worked out: that was the other half of the cost.
     every = age is not None or min_size is not None or max_size is not None
+    ranked = kind == "file" and not every and len(matched) > max_results
+    if ranked:
+        matched.sort(key=lambda path: _rank(str(path), str(root)))  # stable: by path among those alike
     hits = []
     for path in matched:
         info, link = _entry_stat(path)
@@ -2469,7 +2603,7 @@ def tool_find(args):
     if not hits:
         return f"No matching {'entries' if kind == 'any' else kind + 's'} under {root}."
     hits.sort(key=lambda hit: -hit[1].st_mtime if age is not None else 0)
-    out = [f"{total} match(es) under {root}" + (f", first {max_results} shown" if total > max_results else "")]
+    out = [f"{total} match(es) under {root}" + (f", first {max_results} shown" if total > max_results else "") + (f", {RANKED}" if ranked else "")]
     for path, info, is_file, link in hits[:max_results]:
         rel = _show_entry(path)
         stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(info.st_mtime))
@@ -3395,6 +3529,7 @@ def _pattern_error(stderr):
     return None
 
 
+# ast-grep's command, its errors and its matches; the complexity predates the order they are shown in. skipcq: PY-R1000
 def tool_structural_search(args):
     pattern = args.get("pattern")
     language = str(args.get("language") or "").strip()
@@ -3416,29 +3551,39 @@ def tool_structural_search(args):
     code, out, err = result
     if code not in (0, 1) and not out.strip():
         raise ToolError(err.strip() or f"ast-grep exited with {code}")
-    hits = []
+    hits = {}
     for line in out.splitlines():
         try:
             hit = json.loads(line)
         except json.JSONDecodeError:
             continue
         start = hit.get("range", {}).get("start", {})
-        hits.append((hit.get("file", ""), start.get("line", 0) + 1, hit.get("text") or hit.get("lines") or ""))
+        path = hit.get("file", "")
+        hits.setdefault(path, []).append((path, start.get("line", 0) + 1, hit.get("text") or hit.get("lines") or "", False))
     if not hits and _pattern_error(err):
         raise ToolError(_pattern_error(err))
     if not hits:
         return f"No matches for the {language} pattern {pattern!r} under {root}."
-    head = f"{len(hits)} match(es)"
+    found = _keep([row for rows in hits.values() for row in rows], _FirstRows(lambda matches, _size: matches <= max_results, base))
+    total = sum(found.counts.values())
+    head = f"{total} match(es)"
     out_lines = []
-    for path, number, text in hits[:max_results]:
-        first = text.strip().splitlines()[0] if text.strip() else ""
-        extra = text.strip().count("\n")
+    for path, rows in found.shown():
         shown = _show(Path(base, path))
-        out_lines.append(f"{shown}:{number}: {_shorten(first, 200)}" + (f" (+{extra} lines)" if extra else ""))
+        for _, number, text, _ in rows:
+            first = text.strip().splitlines()[0] if text.strip() else ""
+            extra = text.strip().count("\n")
+            out_lines.append(f"{shown}:{number}: {_shorten(first, 200)}" + (f" (+{extra} lines)" if extra else ""))
+    del out_lines[max_results:]
+    how = found.how()
     max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=1000, high=200000)
+
+    def heading(shown):
+        return head + (f", first {shown} shown{how}" if shown < total else "")
+
     return _under(
-        head + (f", first {max_results} shown" if len(hits) > max_results else ""),
-        lambda shown: head + (f", first {shown} shown" if shown < len(hits) else ""),
+        heading(len(out_lines)),
+        heading,
         out_lines,
         max_chars,
         lambda line: True,

@@ -55,6 +55,7 @@ import functools
 import json
 import os
 import re
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -113,12 +114,6 @@ KEYWORDS = set(
     super this self import package from with yield await async sizeof assert elif except lambda not and or
     print println require init constructor get set where match loop unsafe impl pub use mod go defer select
     """.split()
-)
-
-TEST_PATH = re.compile(
-    r"(^|/)(tests?|__tests__|spec|specs|androidTest|testFixtures|testDebug|testRelease)/"
-    r"|(^|/)test_[^/]*\.py$|_test\.(py|go)$|(Test|Tests|Spec|IT)\.(kt|kts|java|scala|swift|cs)$"
-    r"|\.(test|spec)\.[cm]?[jt]sx?$"
 )
 
 _RECEIVER = re.compile(r"([\w$]+)\s*(?:\?\.|!!\.|\.|::|->)\s*$")
@@ -1035,7 +1030,7 @@ def _start_home(node, root):
     """
     What a test file has to import to use [node]: ("python", its module as dotted path), ("jvm", its
     package), or ("other", its language family), which no test file the runner picks one by one can import.
-    None when nothing tells (a JVM file with no package line).
+    None when nothing tells (a JVM file with no package line, or one that the change deletes).
     """
     if node.lang == "python":
         parts = _parts_without_suffix(node.path, root)
@@ -1045,7 +1040,11 @@ def _start_home(node, root):
             parts = parts[:-1]
         return ("python", ".".join(parts)) if parts else None
     if _family(node.lang) == "jvm":
-        match = re.search(r"^\s*package\s+([\w.]+)", S._read_text(node.path) or "", re.M)
+        try:
+            text = S._read_text(node.path) or ""  # skipcq: PYL-W0212
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        match = re.search(r"^\s*package\s+([\w.]+)", text, re.M)
         return ("jvm", match.group(1)) if match else None
     return ("other", _family(node.lang))
 
@@ -1093,7 +1092,7 @@ def _test_uses_start(path, name, homes, root):
 
 
 def _is_test(path, root):
-    return bool(TEST_PATH.search(S._rel(path, root).replace(os.sep, "/")))  # skipcq: PYL-W0212
+    return bool(S.TEST_PATH.search(S._rel(path, root).replace(os.sep, "/")))  # skipcq: PYL-W0212
 
 
 # The test files the runner picks one by one (Gradle, pytest), so its limit on files counts only these;
@@ -2822,7 +2821,7 @@ _TYPES_SEEN = _TYPES_READ + ("typealias",)
 # Functions whose lambda has no receiver, whatever they are called on: Kotlin's own, and libraries' by their package.
 _PLAIN_LAMBDAS = frozenset("""let also use takeIf takeUnless map mapNotNull mapIndexed flatMap forEach forEachIndexed onEach filter filterNot
     filterNotNull filterIndexed any all none count find first firstOrNull last lastOrNull single singleOrNull indexOfFirst indexOfLast sumOf
-    maxOf minOf maxBy minBy maxByOrNull minByOrNull sortedBy sortedByDescending groupBy associate associateBy associateWith partition fold
+    maxBy minBy maxByOrNull minByOrNull sortedBy sortedByDescending groupBy associate associateBy associateWith partition
     joinToString getOrPut getOrElse repeat""".split())
 _COROUTINES, _COMPOSE = "kotlinx.coroutines", "androidx.compose.runtime"
 _LIBRARY_PLAIN = {"remember": _COMPOSE, "derivedStateOf": _COMPOSE}
@@ -2833,17 +2832,21 @@ _OF_A_SCOPE = frozenset("""coroutineContext isActive cancel ensureActive launch 
     promise equals hashCode toString""".split())
 _KNOWN_LAMBDAS = _PLAIN_LAMBDAS | set(_LIBRARY_PLAIN) | set(_IN_A_SCOPE)
 _KNOWN_WORD = r"\b(" + "|".join(sorted(_KNOWN_LAMBDAS)) + r")\b"
-# Where a project may call something of its own by one of those names, on one line or on several: a function, a value, a
-# type; without a name an enum, whose values may be; in Java a method.
-_TAKEN = "|".join((
-    r"\bfun\b[^={}/;]*?" + _KNOWN_WORD + r"\s*\(",
-    r"\bfun\b[^={}/;]*?`" + _KNOWN_WORD + r"`\s*\(",
-    r"\bva[lr]\s+(?:[^={}/;]*\.\s*)?`?" + _KNOWN_WORD + r"`?\s*(?:[:=\n]|by\b|get\b)",
-    r"\b(?:class|object|interface|typealias)\s+`?" + _KNOWN_WORD,
-    r"\benum\s+class\b[^{}]*\{[^;}]*?" + _KNOWN_WORD.replace("(", "(?:"),
-))
-_TAKEN_IN_JAVA = r"[\w>\]]\s+" + _KNOWN_WORD + r"\s*\("
-_ENUM_VALUES = re.compile(r"\benum\s+class\b[^{}]*\{([^;}]*)")
+# Where a project may call something of its own by one of those names, on one line or on several: a function; a value, a
+# type, and without a name an enum, whose values may be (_enum_words); in Java a method, and where the project says what
+# calling a value does (_INVOKE) a field, a value of an enum, a part of a record and what a getter gives. Each is searched
+# for by itself: a match for a function or a value may reach over the declarations between, up to the first of the names.
+_UP_TO_IT = r"(?:/\*(?:[^*]|\*[^/])*\*/|//[^\n]*\n|[^={}/;])*?"  # comments and what a declaration has before its name
+_COMMENTS = r"(?:(?:/\*(?:[^*]|\*[^/])*\*/|//[^\n]*\n)\s*)*"
+_TAKEN_BY_FUNCTION = r"\bfun\b" + _UP_TO_IT + _KNOWN_WORD + r"`?\s*(?:\(|/[*/])"
+_TAKEN_BY_VALUE = r"\bva[lr]\s+(?:" + _UP_TO_IT + r"[\s.*/])??`?" + _KNOWN_WORD + r"`?\s*(?:[:=\n/]|by\b|get\b)"
+_TAKEN_BY_TYPE = r"\benum\s+class\b|\b(?:class|object|interface|typealias)\s+" + _COMMENTS + r"`?" + _KNOWN_WORD
+_TAKEN_IN_KOTLIN = (_TAKEN_BY_FUNCTION, _TAKEN_BY_VALUE, _TAKEN_BY_TYPE)
+_TAKEN_IN_JAVA = r"[\w>\]/]\s*" + _KNOWN_WORD + r"\s*(?:\(|/[*/])"
+_HELD_IN_JAVA = (r"(?:^|[^.\w]|\.\.\.)\s*" + _KNOWN_WORD + r"\s*[;=,)}({/]"
+                 r"|\bget(" + "|".join(sorted(word[0].upper() + word[1:] for word in _KNOWN_LAMBDAS)) + r")\s*(?:\(|/[*/])")
+# An ``invoke`` that is declared, in Kotlin or in Java, or handed on by a class (``: (A.() -> B) -> C by it``).
+_INVOKE = r"(?:\bfun\b.*|^|[^.\w])\s*`?\binvoke\b`?\s*(?:\(|/[*/]|$)|->.*\bby\b"
 # A function's type with a receiver (`Other.() -> Unit`), and the types of a value that no call calls.
 _RECEIVER_TYPE = re.compile(r"[\w>)?`]\s*\.\s*\(")
 _NO_FUNCTION = frozenset("Int Long Short Byte Float Double Boolean Char String CharSequence Unit List Set Map IntArray ByteArray".split())
@@ -2851,6 +2854,8 @@ _TYPE_WORD = r"\b(class|interface|object|typealias|enum|record)\s+`?[A-Za-z_]"
 _TOP_WORD = r"^[^\s/*].*\bfun\s|^fun\s"
 # What every class has from Kotlin's Any, and an enum class and a data class besides.
 _FROM_KOTLIN = re.compile(r"equals|hashCode|toString|name|ordinal|compareTo|declaringJavaClass|copy|component\d+|entries|values|valueOf")
+# An ``invoke`` written for a type, wherever it is declared: with one in sight a value of that type is called like a function.
+_EXTENDED_INVOKE = re.compile(r"\bfun\b.*\.\s*`?invoke`?\s*\(")
 _TOP_FUNCTION = re.compile(r"^(?:@[\w.]+(?:\([^)]*\))?\s+)*(?:[a-z]+\s+)*fun\s+(<.*>\s*)?(?:([^()=:]*)\.\s*)?`?(\w+)`?\s*\(")
 _EXTENDED_VALUE = re.compile(r"\bva[lr]\s+(?:<[^=]*?>\s*)?[^=:]*\.\s*`?(\w+)`?\s*(?::|=|$|by\b|get\b)")
 
@@ -2900,17 +2905,20 @@ def _check_time():
 def _declaring():
     """
     ({name: {path, ...}} of the Kotlin and Java files of the project that declare a type called so, {name: {path, ...}} of
-    those that declare a function called so at the top of the file, the same of an extension, and {name, ...} of the
+    those that declare a function called so at the top of the file, the same of an extension (an ``invoke`` anywhere in
+    it), and {name, ...} of the
     values that are written for a type, ``val Other.lid``). One search, made the first time a chain of a tool
     call asks, answers for the rest of the call: the text of the lines says it, and each file has the last word.
     """
     held = _kept("declaring")
     if not held:
         types, functions, extensions, values = {}, {}, {}, set()
-        for path, text in _lines_with("|".join((_TYPE_WORD, _TOP_WORD, _EXTENDED_VALUE.pattern))):
+        for path, text in _lines_with("|".join((_TYPE_WORD, _TOP_WORD, _EXTENDED_VALUE.pattern, _EXTENDED_INVOKE.pattern))):
             alone = _TOP_FUNCTION.match(text)
             if alone:
                 (functions if alone.group(2) is None else extensions).setdefault(alone.group(3), set()).add(path)
+            elif _EXTENDED_INVOKE.search(text):
+                extensions.setdefault("invoke", set()).add(path)
             values.update(_EXTENDED_VALUE.findall(text))
             for found in _TYPE_LINE.finditer(text):
                 types.setdefault(found.group(1), set()).add(path)
@@ -2949,18 +2957,26 @@ def _lines_with(pattern):
 def _taken(name, path):
     """
     Whether [name], one of _KNOWN_LAMBDAS, may be something of the project's own in the file [path] that a function
-    written as a value may be given to: the text says where that may be (_TAKEN), and each file's reading what it is
+    written as a value may be given to: the text says where that may be (_TAKEN_IN_KOTLIN), and each file's reading what it is
     there. A local value is not counted: _lambda_claims looks at those in sight.
     """
     names = _kept("taken")
     if "" not in names:
-        found = names[""] = {}
-        for at, word in [*_words_at(_TAKEN, "kotlin", "*.kt", "*.kts"), *_words_at(_TAKEN_IN_JAVA, "java", "*.java")]:
-            found.setdefault(word, set()).add(at)
+        names[""] = _taken_words()
     if name not in names:
         enums = any(name in _enum_words(at) for at in names[""].get("", ()))
         names[name] = {"*": "anywhere"} if enums else {at: _takes_function(at, name) for at in sorted(names[""].get(name, ()))}
     return any(seen == "anywhere" or at == path and seen for at, seen in names[name].items())
+
+
+def _taken_words():
+    """{one of _KNOWN_LAMBDAS: the files that may declare something so called, "": those that declare an enum}."""
+    java = (_TAKEN_IN_JAVA, _HELD_IN_JAVA) if any(_lines_with(_INVOKE)) else (_TAKEN_IN_JAVA,)
+    found = {}
+    for patterns, language, globs in ((_TAKEN_IN_KOTLIN, "kotlin", ("*.kt", "*.kts")), (java, "java", ("*.java",))):
+        for at, word in (each for pattern in patterns for each in _words_at(pattern, language, *globs)):
+            found.setdefault(word if word in _KNOWN_LAMBDAS else word[:1].lower() + word[1:], set()).add(at)  # a getter's is getLast
+    return found
 
 
 def _enum_words(path):
@@ -2968,8 +2984,27 @@ def _enum_words(path):
     words = _kept("enums")
     if path not in words:
         masked = _scan(S._read_text(path) or "", "kotlin")[2]  # skipcq: PYL-W0212
-        words[path] = {word for values in _ENUM_VALUES.findall(masked) for word in re.findall(r"\w+", values)}
+        words[path] = {word for found in re.finditer(r"\benum\s+class\b", masked) for word in _enum_values(masked, found.end())}
     return words[path]
+
+
+def _enum_values(masked, at):
+    """The words among the values of the enum whose name starts at [at] of [masked], a Kotlin file without its comments and
+    strings: what stands in its body before the first ``;``, outside of what the values are given and of their bodies."""
+    depth, values = 0, None
+    for found in re.finditer(r"[(\[{]|[)\]}]|;|[^()\[\]{};]+", masked[at:]):
+        sign = found.group(0)
+        if sign == "{" and not depth and values is None:
+            values = []
+        elif sign in "([{":
+            depth += 1
+        elif not depth and (sign in ";)]}" or values is None and re.search(r"\b(?:class|fun|va[lr]|object|interface)\b", sign)):
+            break  # the end of the values, or an enum that has no body
+        elif sign in ")]}":
+            depth -= 1
+        elif not depth and values is not None:
+            values += re.findall(r"\w+", sign)
+    return values or ()
 
 
 def _takes_function(path, name):
@@ -2981,22 +3016,27 @@ def _takes_function(path, name):
         return "anywhere"
     text = S._read_text(path) or ""  # skipcq: PYL-W0212
     held = [(start, row) for start, row in reading["def"].items() if row[0] == name]
-    if reading["err"] and sum(name in match.groups() for match in re.finditer(_TAKEN, text)) > len(held) + sum(row[0] == name for row in reading["loc"]):
+    if reading["err"] and sum(name in match.groups() for pattern in _TAKEN_IN_KOTLIN for match in re.finditer(pattern, text)) > len(held) + sum(row[0] == name for row in reading["loc"]):
         return "anywhere"
     source, where = text.encode("utf-8"), ""
     for start, row in held:
         function = row[2] in ("function", "method")
-        if not (_plain_parameters(source[start : row[3]].decode("utf-8", "replace"), name) if function else row[6] in _NO_FUNCTION):
+        if not (_plain_parameters(source[start : row[3]].decode("utf-8", "replace"), name) if function else row[6] in _no_function()):
             if "private" not in row[9].split(","):
                 return "anywhere"
             where = "here"
     return where
 
 
+def _no_function():
+    """The types of _NO_FUNCTION, without those that the project declares one of its own by the name of."""
+    return _NO_FUNCTION.difference(_declaring()[0])
+
+
 def _plain_parameters(text, name):
     """Whether the function [name] declared by [text] has no parameter for a function with a receiver: each type is written
     with the words of _NO_FUNCTION alone, functions of them included."""
-    begins = re.search(re.escape(name) + r"`?\s*\(", text)
+    begins = re.search(re.escape(name) + r"`?\s*" + _COMMENTS + r"\(", text)
     if begins is None:
         return False
     depth, end = 1, begins.end()
@@ -3006,7 +3046,7 @@ def _plain_parameters(text, name):
             end += token.start()
             break
     given = re.sub(r"\w+\s*:", "", text[begins.end() : end])
-    return not depth and _RECEIVER_TYPE.search(given) is None and _NO_FUNCTION.union(("suspend", "vararg", "noinline", "crossinline")).issuperset(re.findall(r"\w+", given))
+    return not depth and _RECEIVER_TYPE.search(given) is None and _no_function().union(("suspend", "vararg", "noinline", "crossinline")).issuperset(re.findall(r"\w+", given))
 
 
 def _words_at(pattern, language, *globs):
@@ -3072,7 +3112,7 @@ def _is_known(path, start, name):
         return False
     model, reading = _file_read(path)
     package = _LIBRARY_PLAIN.get(name) or _IN_A_SCOPE.get(name)
-    if package and not _imported_from(model, package, name):
+    if package and not _imported_from(model, package, name) or not package and _imported_elsewhere(model, name):
         return False
     return not (_renamed(model, name) or _local_here(reading, start, name, False) or _hidden(reading, start, name))
 
@@ -3080,6 +3120,11 @@ def _is_known(path, start, name):
 def _imported_from(model, package, name):
     """Whether the imports of the file read as [model] bring in [name] from [package], alone or with all of it."""
     return any(fq == (package if wildcard else f"{package}.{name}") and not alias for fq, alias, wildcard in model.get("imp", []))
+
+
+def _imported_elsewhere(model, name):
+    """Whether the file of [model] imports something called [name] that is not Kotlin's own."""
+    return any(not wildcard and fq.rsplit(".", 1)[-1] == name and not fq.startswith("kotlin.") for fq, _, wildcard in model.get("imp", []))
 
 
 def _renamed(model, name):
@@ -4032,9 +4077,26 @@ def tool_callees(args):
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
+def _diff_name(text, top):
+    """The path that [text], what follows "--- " or "+++ " in a diff of the project at [top], names; None for /dev/null.
+    A name with a quote, a backslash or a tab in it comes in quotes, and one with a space has a tab after it."""
+    name = ast.literal_eval(text) if text.startswith('"') else text.removesuffix("\t")
+    return None if name == "/dev/null" else str(Path(top, name[2:]))
+
+
+def _hunk_ranges(match):
+    """(old range or None, new range) of a hunk, from its [match] of _HUNK: the lines around it where it only takes out."""
+    old_start, old_len, new_start, new_len = (int(part) if part else 1 for part in match.group(1, 2, 3, 4))
+    old_range = (old_start, old_start + old_len - 1) if old_len else None
+    return old_range, (new_start, new_start + new_len - 1) if new_len else (new_start, new_start + 1)
+
+
+# Each kind of line of a diff; the complexity predates names with spaces and other letters. skipcq: PY-R1000
 def _diff_files(root, base):
     """[(new path or None, old path or None, new ranges, old ranges)] from git diff -U0 against [base]."""
-    result = S._run(["git", "-C", str(root), "diff", "-U0", "--no-color", "--no-ext-diff", "-M", base, "--", "."])
+    # Names as they are, below a/ and b/, whatever the settings say of either.
+    named = ["-c", "core.quotePath=false", "-c", "diff.relative=false", "diff", "--src-prefix=a/", "--dst-prefix=b/"]
+    result = S._run(["git", "-C", str(root), *named, "-U0", "--no-color", "--no-ext-diff", "-M", base, "--", "."])  # skipcq: PYL-W0212
     if result is None:
         raise S.ToolError("git is not installed")
     code, out, err = result
@@ -4043,47 +4105,97 @@ def _diff_files(root, base):
     top = S._git_root(root)
     files = []
     current = None
-    for line in out.splitlines():
+    for line in out.split("\n"):
         if line.startswith("diff --git "):
             current = {"new": None, "old": None, "new_ranges": [], "old_ranges": [], "hunks": []}
             files.append(current)
         elif current is None:
             continue
-        elif line.startswith("--- "):
-            current["old"] = None if line[4:] == "/dev/null" else str(Path(top, line[6:]))
-        elif line.startswith("+++ "):
-            current["new"] = None if line[4:] == "/dev/null" else str(Path(top, line[6:]))
+        # After the first hunk these are lines that were taken out or put in: "-- a comment", "++ i".
+        elif line.startswith("--- ") and not current["hunks"]:
+            current["old"] = _diff_name(line[4:], top)
+        elif line.startswith("+++ ") and not current["hunks"]:
+            current["new"] = _diff_name(line[4:], top)
         else:
             match = _HUNK.match(line)
             if match:
-                old_start, old_len = int(match.group(1)), int(match.group(2) if match.group(2) is not None else 1)
-                new_start, new_len = int(match.group(3)), int(match.group(4) if match.group(4) is not None else 1)
-                old_range = (old_start, old_start + old_len - 1) if old_len else None
-                new_range = (new_start, new_start + new_len - 1) if new_len else (new_start, new_start + 1)
+                old_range, new_range = _hunk_ranges(match)
                 if old_range:
                     current["old_ranges"].append(old_range)
                 current["new_ranges"].append(new_range)
                 current["hunks"].append((old_range, new_range))
-    untracked = S._run(["git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "--", "."])
+    untracked = S._run(["git", "-C", str(root), "ls-files", "-z", "--others", "--exclude-standard", "--", "."])  # skipcq: PYL-W0212
     if untracked and untracked[0] == 0:
-        for name in untracked[1].splitlines():
+        for name in filter(None, untracked[1].split("\0")):
             path = str(Path(root, name))
             files.append({"new": path, "old": None, "new_ranges": [(1, 10**9)], "old_ranges": [], "hunks": [], "untracked": True})
     return [f for f in files if _language(f["new"] or f["old"] or "")]
 
 
-def _old_source(root, base, old_path, new_path=None):
-    """(text, model) of [old_path] as it was at [base], or (None, None). Read as the file's new version
-    [new_path] was read in this call: by tree, or by line pattern where the call's tree budget had run out
+class _OldFiles:
+    """
+    The files of [root]'s repository as they were at [base], through one `git cat-file --batch` that is asked for one
+    file at a time: under PRoot starting a process takes many times as long as reading a file, and a change of a
+    hundred files started two hundred.
+    """
+
+    def __init__(self, root, base):
+        self.top = S._git_root(root)  # skipcq: PYL-W0212
+        self.base = base
+        self.proc = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        if self.proc is not None:
+            self.proc.kill()
+            self.proc.communicate()
+
+    def text(self, path):
+        """[path]'s text at [base], or None when it was not there."""
+        name = f"{self.base}:{S._rel(path, self.top)}"  # skipcq: PYL-W0212
+        if "\n" in name:
+            return None  # git takes a line for a name
+        try:
+            if self.proc is None:
+                command = ["git", "-C", str(self.top), "cat-file", "--batch"]
+                self.proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            # A git that hangs, fetching from a remote that does not answer, must not hold the call for good.
+            timer = threading.Timer(S.COMMAND_TIMEOUT_S, self.proc.kill)
+            timer.start()
+            try:
+                kind, data = self._ask(name)
+            finally:
+                timer.cancel()
+        except OSError as exc:
+            raise S.ToolError(f"git could not read {S._show(path)} at {self.base}: {exc}") from exc  # skipcq: PYL-W0212
+        return data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n") if kind == b"blob" else None
+
+    def _ask(self, name):
+        """(type, content) of the object called [name], (None, b"") when there is none."""
+        self.proc.stdin.write(os.fsencode(name) + b"\n")
+        self.proc.stdin.flush()
+        answer = self.proc.stdout.readline()
+        # "<object id> <type> <size>", or "<name> missing", and the name may hold spaces.
+        fields = answer.split()
+        if len(fields) == 3 and fields[2].isdigit():
+            size = int(fields[2])
+            data = self.proc.stdout.read(size + 1)  # a newline follows the content
+            if len(data) == size + 1:
+                return fields[1], data[:size]
+        elif answer:
+            return None, b""
+        raise OSError("git cat-file ended early")
+
+
+def _old_source(old, old_path, new_path=None):
+    """(text, model) of [old_path] as it was, read through [old] (_OldFiles), or (None, None). Read as the file's new
+    version [new_path] was read in this call: by tree, or by line pattern where the call's tree budget had run out
     for it. A deleted file, which has no new version, is read by tree while the call's budget lasts."""
-    top = S._git_root(root)
-    rel = S._rel(old_path, top)
-    result = S._run(["git", "-C", str(top), "show", f"{base}:{rel}"])
-    if result is None or result[0] != 0:
+    text = old.text(old_path)
+    if text is None:
         return None, None
-    text = result[1]
-    if "\r" in text:
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
     # A deadline long past asks for the line patterns (see S.file_symbols).
     if new_path is None:
         until = _tree_until()
@@ -4215,7 +4327,16 @@ def _innermost_changed(model, ranges):
     return changed
 
 
-# Each kind of change git reports; the complexity predates the models of a call being kept apart. skipcq: PY-R1000
+def _versions(root, base, files):
+    """For each of [files], from _diff_files: it, the model of its new version, and the text and model of its old one."""
+    with _OldFiles(root, base) as old:
+        for entry in files:
+            new_model = models_for([entry["new"]]).get(entry["new"]) if entry["new"] else None
+            old_text, old_model = _old_source(old, entry["old"], entry["new"]) if entry["old"] else (None, None)
+            yield entry, new_model, old_text, old_model
+
+
+# Each way a file can have changed; the complexity predates its old versions being read through one git. skipcq: PY-R1000
 def _changed_definitions(root, base):
     """
     The source files changed against [base], with the definitions changed in them, those the change
@@ -4228,9 +4349,7 @@ def _changed_definitions(root, base):
     outside = False
     added_keys = set()
     summary = []
-    for entry in files:
-        new_model = models_for([entry["new"]]).get(entry["new"]) if entry["new"] else None
-        old_text, old_model = _old_source(root, base, entry["old"], entry["new"]) if entry["old"] else (None, None)
+    for entry, new_model, old_text, old_model in _versions(root, base, files):
         new_keys = {(s["sc"], s["n"]) for s in new_model["syms"]} if new_model else set()
         old_keys = {(s["sc"], s["n"]) for s in old_model["syms"]} if old_model else set()
         new_text = None

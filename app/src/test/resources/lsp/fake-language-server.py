@@ -17,7 +17,8 @@ typescript-language-server's does. With "stuck", the server reports work that be
 "by_root" maps a workspace folder's name to answers that replace these for a server started there.
 With "log_init", the initializationOptions and CARGO_NET_OFFLINE it was started with are logged as "init:{...}".
 With "answer_delay_s", each references answer takes that long to come. With "exit_after" naming a method, the
-server exits without a goodbye once it has handled that method.
+server exits without a goodbye once it has handled that method. With "hangs_up_after" naming one, it reads nothing
+more from then on, logs "hung up", and takes a minute to end.
 """
 
 import json
@@ -145,4 +146,9 @@ while True:
         send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32601, "message": "not supported"}})
     if ANSWERS.get("exit_after") and ANSWERS["exit_after"] == method:
         # The way a server goes that runs out of memory: no goodbye, its output just ends.
+        os._exit(0)
+    if ANSWERS.get("hangs_up_after") and ANSWERS["hangs_up_after"] == method:
+        os.close(0)
+        log("hung up")
+        time.sleep(60)
         os._exit(0)
