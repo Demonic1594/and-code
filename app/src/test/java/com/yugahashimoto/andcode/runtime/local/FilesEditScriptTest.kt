@@ -1,5 +1,7 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -93,15 +95,221 @@ class FilesEditScriptTest : FilesScriptProject() {
 
     @Test
     fun `Windows line endings are kept`() {
-        File(project, "crlf.txt").writeText("one\r\ntwo\r\nthree\r\n")
+        File(project, WINDOWS).writeText("one\r\ntwo\r\nthree\r\n")
 
         tool("files_edit", """{"edits": [{"path": "crlf.txt", "old_text": "two", "new_text": "2"}]}""")
         tool("files_apply_patch", """{"patch": "--- a/crlf.txt\n+++ b/crlf.txt\n@@ -1,3 +1,3 @@\n one\n 2\n-three\n+3\n"}""")
-        assertEquals("one\r\n2\r\n3\r\n", File(project, "crlf.txt").readText())
+        assertEquals("one\r\n2\r\n3\r\n", File(project, WINDOWS).readText())
 
         // A replacement of several lines, written with plain newlines, ends its lines as the file does.
         tool("files_edit", """{"edits": [{"path": "crlf.txt", "old_text": "3", "new_text": "3a\n3b"}]}""")
-        assertEquals("one\r\n2\r\n3a\r\n3b\r\n", File(project, "crlf.txt").readText())
+        assertEquals("one\r\n2\r\n3a\r\n3b\r\n", File(project, WINDOWS).readText())
+    }
+
+    @Test
+    fun `a several-line old_text that starts partway through a line is found in a Windows file`() {
+        File(project, WINDOWS).writeText("one\r\nval x = compute(1)\r\nval y = 2\r\nlog(x, y)\r\n")
+
+        val reply =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": "crlf.txt", "old_text": "x = compute(1)\nval y = 2\nlog(x, y)",
+                    "new_text": "x = compute(2)\nval y = 3\nlog(x, y)"}]}""",
+            )
+
+        assertEquals("one\r\nval x = compute(2)\r\nval y = 3\r\nlog(x, y)\r\n", read(WINDOWS))
+        assertTrue(reply, reply.startsWith("1 edit(s) applied."))
+        assertFalse(reply, reply.contains("check the diff"))
+    }
+
+    @Test
+    fun `a block whose blank lines differ still matches by its first and last lines`() {
+        write("src/demo/Blank.kt", "fun blank() {", FIRST, "", SECOND, "}")
+
+        val reply =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": "src/demo/Blank.kt", "old_text": "fun blank() {\n    first()\n    second()\n}",
+                    "new_text": "fun blank() {\n    first()\n    second(2)\n}"}]}""",
+            )
+
+        assertTrue(reply, reply.contains("old_text matched by first and last lines at line 1; check the diff"))
+        assertEquals("fun blank() {\n    first()\n    second(2)\n}\n", read("src/demo/Blank.kt"))
+    }
+
+    @Test
+    fun `an old_text that starts with a line break takes the whole break of a Windows file`() {
+        File(project, WINDOWS).writeText("one\r\nfoo\r\ntwo\r\n")
+        File(project, "lf.txt").writeText("one\nfoo\nbar\ntwo\n")
+
+        tool("files_edit", """{"edits": [{"path": "crlf.txt", "old_text": "\nfoo", "new_text": "\nbar"}]}""")
+        // The other way round: old_text with Windows line breaks for a file without.
+        tool("files_edit", """{"edits": [{"path": "lf.txt", "old_text": "ne\r\nfoo\r\nbar", "new_text": "ne\r\nbar"}]}""")
+
+        assertEquals("one\r\nbar\r\ntwo\r\n", read(WINDOWS))
+        assertEquals("one\nbar\ntwo\n", read("lf.txt"))
+    }
+
+    @Test
+    fun `two blocks that differ from old_text in blank lines alone are named, or both replaced when asked`() {
+        write("src/demo/Two.kt", "run {", FIRST, "", SECOND, "}", "run {", "", FIRST, SECOND, "}")
+        val edit = """"path": "src/demo/Two.kt", "old_text": "run {\n    first()\n    second()\n}", "new_text": "run()""""
+
+        val refused = callTool("files_edit", """{"edits": [{$edit}]}""")
+        assertTrue(refused, refused.startsWith("ERROR edit 1 of 1 failed, nothing was written."))
+        assertTrue(refused, refused.contains("2 places"))
+
+        tool("files_edit", """{"edits": [{$edit, "replace_all": true}]}""")
+        assertEquals("run()\nrun()\n", read("src/demo/Two.kt"))
+    }
+
+    @Test
+    fun `a long block that differs far down is shown from there`() {
+        val lines = (1..60).map { "    step$it()" }
+        File(project, "long.kt").writeText((listOf("fun long() {") + lines + "}").joinToString("\n", postfix = "\n"))
+        val old = (listOf("fun long() {") + lines + "}").joinToString("\\n").replace("step52()", "stale()")
+
+        val reply = callTool("files_edit", """{"edits": [{"path": "long.kt", "old_text": "$old", "new_text": "x"}]}""")
+
+        val shown = "Lines 1-62 start and end like old_text but differ inside, first at line 53:\n    ... 22 more\n    23: "
+        assertTrue(reply, reply.contains(shown))
+        assertTrue(reply, reply.contains("\n    53:     step52()\n"))
+    }
+
+    @Test
+    fun `a block that holds its own closing line inside is taken whole, and a blank line alone may differ`() {
+        write("src/demo/Nested.kt", "    fun outer() {\n        run {\n            work()\n    }\n\n        after()\n    }")
+        write("lib.py", "import os", "import sys", "print(os, sys)")
+
+        val nested =
+            tool(
+                "files_edit",
+                """{"edits": [{"path": "src/demo/Nested.kt",
+                    "old_text": "    fun outer() {\n        run {\n            work()\n    }\n        after()\n    }",
+                    "new_text": "    fun outer() {\n        after()\n    }"}]}""",
+            )
+        tool("files_edit", """{"edits": [{"path": "lib.py", "old_text": "import os\n\nimport sys", "new_text": "import os, sys"}]}""")
+
+        assertTrue(nested, nested.contains("matched by first and last lines at line 1"))
+        assertEquals("    fun outer() {\n        after()\n    }\n", read("src/demo/Nested.kt"))
+        assertEquals("import os, sys\nprint(os, sys)\n", read("lib.py"))
+    }
+
+    @Test
+    fun `an edit that writes back what it matched asks for no write roots`() {
+        val reply =
+            python(
+                "asked = []",
+                "m._git_root = lambda path: asked.append(1) or None",
+                "m.MODULES['andcode_files_edit']._commit([])",
+                "print(asked)",
+            )
+
+        assertEquals("[]", reply)
+    }
+
+    @Test
+    fun `a block that starts and ends like old_text but holds other lines is left as it is`() {
+        val block =
+            listOf(
+                "fun block() {",
+                "    step1()",
+                "    step2()",
+                "    step3()",
+                "    step4()",
+                "    step5()",
+                "    step6()",
+                "}",
+            )
+        val ten = File(project, "src/demo/Ten.kt").apply { writeText(block.joinToString("\n", postfix = "\n")) }
+        val stale = File(project, "src/demo/Stale.kt").apply { writeText("fun work() {\n    do_b()\n    keep()\n}\n") }
+        val before = listOf(ten.readText(), stale.readText())
+
+        // old_text lists some of the lines between its first and last: taking the block would delete the rest.
+        val listed =
+            callTool(
+                "files_edit",
+                """{"edits": [{"path": "src/demo/Ten.kt", "old_text": "fun block() {\n    step1()\n    step3()\n    step5()\n}",
+                    "new_text": "fun block() {\n    done()\n}"}]}""",
+            )
+        // A line of the block has changed since it was read: new_text, which keeps the old one, would write it back.
+        val changed =
+            callTool(
+                "files_edit",
+                """{"edits": [{"path": "src/demo/Stale.kt", "old_text": "fun work() {\n    do_a()\n    keep()\n}",
+                    "new_text": "fun work() {\n    do_a()\n    keep()\n    extra()\n}"}]}""",
+            )
+
+        assertTrue(listed, listed.startsWith("ERROR edit 1 of 1 failed, nothing was written."))
+        val numbered = block.indices.joinToString("") { "\n    ${it + 1}: ${block[it]}" }
+        assertTrue(listed, listed.endsWith("Lines 1-8 start and end like old_text but differ inside:$numbered"))
+        val staleBlock = "Lines 1-4 start and end like old_text but differ inside:\n    1: fun work() {\n    2:     do_b()"
+        assertTrue(changed, changed.contains(staleBlock))
+        assertEquals(before, listOf(ten.readText(), stale.readText()))
+    }
+
+    @Test
+    fun `the block shown is the one meant among many of one shape, wherever in the file it is`() {
+        val item = { id: Int, size: Int -> "  {\n    \"id\": $id,\n    \"tags\": [\n      \"a\"\n    ],\n    \"size\": $size\n  }," }
+        File(project, "items.json").writeText((1..300).joinToString("\n", "[\n", "\n]\n") { item(it, 1) })
+        // Items 280 to 284 as they were before the size of the third changed.
+        val stale = (280..284).joinToString("\n") { item(it, if (it == 282) 2 else 1) }
+        val edits = JSONArray().put(JSONObject().put("path", "items.json").put("old_text", stale).put("new_text", "x"))
+
+        // Once with every block looked at, and once with far fewer than the file has.
+        listOf("100_000", "1200").forEach { most ->
+            val reply =
+                python(
+                    "m.MODULES['andcode_files_edit'].ALIKE_BLOCKS = $most",
+                    "edits = m.json.loads(r'''$edits''')",
+                    "call = {'name': 'files_edit', 'arguments': {'edits': edits}}",
+                    "print(m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': call})['result']['content'][0]['text'])",
+                )
+            assertTrue(reply, reply.contains("Lines 1955-1989 start and end like old_text but differ inside"))
+        }
+    }
+
+    @Test
+    fun `among thousands of blocks that start and end like old_text the most alike is shown, few being compared`() {
+        val other = "{\n    other()\n}\n"
+        val near = "{\n    first()\n    changed()\n    third()\n}\n"
+        File(project, "blocks.kt").writeText(other.repeat(1500) + near + other.repeat(1500))
+
+        val reply =
+            python(
+                "edit = m.MODULES['andcode_files_edit']",
+                "compared, similar = [], edit._similar",
+                "edit._similar = lambda a, b: compared.append(1) or similar(a, b)",
+                "edits = [{'path': 'blocks.kt', 'old_text': '{\\n    first()\\n    second()\\n    third()\\n}', 'new_text': 'x'}]",
+                "request = {'name': 'files_edit', 'arguments': {'edits': edits}}",
+                "result = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})['result']",
+                "print(result['content'][0]['text'])",
+                "print(len(compared) <= 8)",
+            )
+
+        assertTrue(
+            reply,
+            reply.contains("Lines 4501-4505 start and end like old_text but differ inside:\n    4501: {\n    4502:     first()"),
+        )
+        assertTrue(reply, reply.endsWith("True"))
+    }
+
+    @Test
+    fun `where the tools may write is read once for a call, not once per file`() {
+        val reply =
+            python(
+                "import json",
+                "asked = []",
+                "m._git_root = lambda path: asked.append(1) or None",
+                "edits = [{'path': 'new%d.txt' % number, 'old_text': '', 'new_text': 'x'} for number in range(5)]",
+                "for dry_run in (True, False):",
+                "    request = {'name': 'files_edit', 'arguments': {'edits': edits, 'dry_run': dry_run}}",
+                "    result = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': request})['result']",
+                "    asked.append(result['content'][0]['text'].startswith('ERROR'))",
+                "print(asked)",
+            )
+
+        assertEquals("[1, False, 1, False]", reply)
     }
 
     @Test
@@ -430,5 +638,8 @@ class FilesEditScriptTest : FilesScriptProject() {
 
 private const val DEF_G = "def f(G):"
 private const val DEF_X = "def f(x):"
+private const val FIRST = "    first()"
 private const val IF_X = "    if x:"
 private const val RETURN_X = "        return x"
+private const val SECOND = "    second()"
+private const val WINDOWS = "crlf.txt"
