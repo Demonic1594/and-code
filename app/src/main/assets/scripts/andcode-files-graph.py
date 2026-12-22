@@ -2817,7 +2817,7 @@ _TYPES_SEEN = _TYPES_READ + ("typealias",)
 # Functions whose lambda has no receiver, whatever they are called on: Kotlin's own, and libraries' by their package.
 _PLAIN_LAMBDAS = frozenset("""let also use takeIf takeUnless map mapNotNull mapIndexed flatMap forEach forEachIndexed onEach filter filterNot
     filterNotNull filterIndexed any all none count find first firstOrNull last lastOrNull single singleOrNull indexOfFirst indexOfLast sumOf
-    maxOf minOf maxBy minBy maxByOrNull minByOrNull sortedBy sortedByDescending groupBy associate associateBy associateWith partition fold
+    maxBy minBy maxByOrNull minByOrNull sortedBy sortedByDescending groupBy associate associateBy associateWith partition
     joinToString getOrPut getOrElse repeat""".split())
 _COROUTINES, _COMPOSE = "kotlinx.coroutines", "androidx.compose.runtime"
 _LIBRARY_PLAIN = {"remember": _COMPOSE, "derivedStateOf": _COMPOSE}
@@ -2828,17 +2828,18 @@ _OF_A_SCOPE = frozenset("""coroutineContext isActive cancel ensureActive launch 
     promise equals hashCode toString""".split())
 _KNOWN_LAMBDAS = _PLAIN_LAMBDAS | set(_LIBRARY_PLAIN) | set(_IN_A_SCOPE)
 _KNOWN_WORD = r"\b(" + "|".join(sorted(_KNOWN_LAMBDAS)) + r")\b"
-# Where a project may call something of its own by one of those names, on one line or on several: a function, a value, a
-# type; without a name an enum, whose values may be; in Java a method.
-_TAKEN = "|".join((
-    r"\bfun\b[^={}/;]*?" + _KNOWN_WORD + r"\s*\(",
-    r"\bfun\b[^={}/;]*?`" + _KNOWN_WORD + r"`\s*\(",
-    r"\bva[lr]\s+(?:[^={}/;]*\.\s*)?`?" + _KNOWN_WORD + r"`?\s*(?:[:=\n]|by\b|get\b)",
+# Where a project may call something of its own by one of those names, on one line or on several: a function; a value, a
+# type, and without a name an enum, whose values may be (_enum_words); in Java a method. Each is searched for by itself: a
+# match for a function may reach over the declarations between, up to the first of the names before a parenthesis.
+_UP_TO_IT = r"(?:/\*(?:[^*]|\*[^/])*\*/|//[^\n]*\n|[^={}/;])*?"  # comments and what a declaration has before its name
+_TAKEN_BY_FUNCTION = r"\bfun\b" + _UP_TO_IT + _KNOWN_WORD + r"`?\s*\("
+_TAKEN_BY_VALUE = "|".join((
+    r"\bva[lr]\s+(?:" + _UP_TO_IT + r"[\s.*/])??`?" + _KNOWN_WORD + r"`?\s*(?:[:=\n]|by\b|get\b)",
     r"\b(?:class|object|interface|typealias)\s+`?" + _KNOWN_WORD,
-    r"\benum\s+class\b[^{}]*\{[^;}]*?" + _KNOWN_WORD.replace("(", "(?:"),
+    r"\benum\s+class\b",
 ))
+_TAKEN_IN_KOTLIN = (_TAKEN_BY_FUNCTION, _TAKEN_BY_VALUE)
 _TAKEN_IN_JAVA = r"[\w>\]]\s+" + _KNOWN_WORD + r"\s*\("
-_ENUM_VALUES = re.compile(r"\benum\s+class\b[^{}]*\{([^;}]*)")
 # A function's type with a receiver (`Other.() -> Unit`), and the types of a value that no call calls.
 _RECEIVER_TYPE = re.compile(r"[\w>)?`]\s*\.\s*\(")
 _NO_FUNCTION = frozenset("Int Long Short Byte Float Double Boolean Char String CharSequence Unit List Set Map IntArray ByteArray".split())
@@ -2846,6 +2847,8 @@ _TYPE_WORD = r"\b(class|interface|object|typealias|enum|record)\s+`?[A-Za-z_]"
 _TOP_WORD = r"^[^\s/*].*\bfun\s|^fun\s"
 # What every class has from Kotlin's Any, and an enum class and a data class besides.
 _FROM_KOTLIN = re.compile(r"equals|hashCode|toString|name|ordinal|compareTo|declaringJavaClass|copy|component\d+|entries|values|valueOf")
+# An ``invoke`` written for a type, wherever it is declared: with one in sight a value of that type is called like a function.
+_EXTENDED_INVOKE = re.compile(r"\bfun\b.*\.\s*`?invoke`?\s*\(")
 _TOP_FUNCTION = re.compile(r"^(?:@[\w.]+(?:\([^)]*\))?\s+)*(?:[a-z]+\s+)*fun\s+(<.*>\s*)?(?:([^()=:]*)\.\s*)?`?(\w+)`?\s*\(")
 _EXTENDED_VALUE = re.compile(r"\bva[lr]\s+(?:<[^=]*?>\s*)?[^=:]*\.\s*`?(\w+)`?\s*(?::|=|$|by\b|get\b)")
 
@@ -2895,17 +2898,20 @@ def _check_time():
 def _declaring():
     """
     ({name: {path, ...}} of the Kotlin and Java files of the project that declare a type called so, {name: {path, ...}} of
-    those that declare a function called so at the top of the file, the same of an extension, and {name, ...} of the
+    those that declare a function called so at the top of the file, the same of an extension (an ``invoke`` anywhere in
+    it), and {name, ...} of the
     values that are written for a type, ``val Other.lid``). One search, made the first time a chain of a tool
     call asks, answers for the rest of the call: the text of the lines says it, and each file has the last word.
     """
     held = _kept("declaring")
     if not held:
         types, functions, extensions, values = {}, {}, {}, set()
-        for path, text in _lines_with("|".join((_TYPE_WORD, _TOP_WORD, _EXTENDED_VALUE.pattern))):
+        for path, text in _lines_with("|".join((_TYPE_WORD, _TOP_WORD, _EXTENDED_VALUE.pattern, _EXTENDED_INVOKE.pattern))):
             alone = _TOP_FUNCTION.match(text)
             if alone:
                 (functions if alone.group(2) is None else extensions).setdefault(alone.group(3), set()).add(path)
+            elif _EXTENDED_INVOKE.search(text):
+                extensions.setdefault("invoke", set()).add(path)
             values.update(_EXTENDED_VALUE.findall(text))
             for found in _TYPE_LINE.finditer(text):
                 types.setdefault(found.group(1), set()).add(path)
@@ -2944,13 +2950,14 @@ def _lines_with(pattern):
 def _taken(name, path):
     """
     Whether [name], one of _KNOWN_LAMBDAS, may be something of the project's own in the file [path] that a function
-    written as a value may be given to: the text says where that may be (_TAKEN), and each file's reading what it is
+    written as a value may be given to: the text says where that may be (_TAKEN_IN_KOTLIN), and each file's reading what it is
     there. A local value is not counted: _lambda_claims looks at those in sight.
     """
     names = _kept("taken")
     if "" not in names:
         found = names[""] = {}
-        for at, word in [*_words_at(_TAKEN, "kotlin", "*.kt", "*.kts"), *_words_at(_TAKEN_IN_JAVA, "java", "*.java")]:
+        in_kotlin = [each for pattern in _TAKEN_IN_KOTLIN for each in _words_at(pattern, "kotlin", "*.kt", "*.kts")]
+        for at, word in [*in_kotlin, *_words_at(_TAKEN_IN_JAVA, "java", "*.java")]:
             found.setdefault(word, set()).add(at)
     if name not in names:
         enums = any(name in _enum_words(at) for at in names[""].get("", ()))
@@ -2963,8 +2970,27 @@ def _enum_words(path):
     words = _kept("enums")
     if path not in words:
         masked = _scan(S._read_text(path) or "", "kotlin")[2]  # skipcq: PYL-W0212
-        words[path] = {word for values in _ENUM_VALUES.findall(masked) for word in re.findall(r"\w+", values)}
+        words[path] = {word for found in re.finditer(r"\benum\s+class\b", masked) for word in _enum_values(masked, found.end())}
     return words[path]
+
+
+def _enum_values(masked, at):
+    """The words among the values of the enum whose name starts at [at] of [masked], a Kotlin file without its comments and
+    strings: what stands in its body before the first ``;``, outside of what the values are given and of their bodies."""
+    depth, values = 0, None
+    for found in re.finditer(r"[(\[{]|[)\]}]|;|[^()\[\]{};]+", masked[at:]):
+        sign = found.group(0)
+        if sign == "{" and not depth and values is None:
+            values = []
+        elif sign in "([{":
+            depth += 1
+        elif not depth and (sign in ";)]}" or values is None and re.search(r"\b(?:class|fun|va[lr]|object|interface)\b", sign)):
+            break  # the end of the values, or an enum that has no body
+        elif sign in ")]}":
+            depth -= 1
+        elif not depth and values is not None:
+            values += re.findall(r"\w+", sign)
+    return values or ()
 
 
 def _takes_function(path, name):
@@ -2976,16 +3002,21 @@ def _takes_function(path, name):
         return "anywhere"
     text = S._read_text(path) or ""  # skipcq: PYL-W0212
     held = [(start, row) for start, row in reading["def"].items() if row[0] == name]
-    if reading["err"] and sum(name in match.groups() for match in re.finditer(_TAKEN, text)) > len(held) + sum(row[0] == name for row in reading["loc"]):
+    if reading["err"] and sum(name in match.groups() for pattern in _TAKEN_IN_KOTLIN for match in re.finditer(pattern, text)) > len(held) + sum(row[0] == name for row in reading["loc"]):
         return "anywhere"
     source, where = text.encode("utf-8"), ""
     for start, row in held:
         function = row[2] in ("function", "method")
-        if not (_plain_parameters(source[start : row[3]].decode("utf-8", "replace"), name) if function else row[6] in _NO_FUNCTION):
+        if not (_plain_parameters(source[start : row[3]].decode("utf-8", "replace"), name) if function else row[6] in _no_function()):
             if "private" not in row[9].split(","):
                 return "anywhere"
             where = "here"
     return where
+
+
+def _no_function():
+    """The types of _NO_FUNCTION, without those that the project declares one of its own by the name of."""
+    return _NO_FUNCTION.difference(_declaring()[0])
 
 
 def _plain_parameters(text, name):
@@ -3001,7 +3032,7 @@ def _plain_parameters(text, name):
             end += token.start()
             break
     given = re.sub(r"\w+\s*:", "", text[begins.end() : end])
-    return not depth and _RECEIVER_TYPE.search(given) is None and _NO_FUNCTION.union(("suspend", "vararg", "noinline", "crossinline")).issuperset(re.findall(r"\w+", given))
+    return not depth and _RECEIVER_TYPE.search(given) is None and _no_function().union(("suspend", "vararg", "noinline", "crossinline")).issuperset(re.findall(r"\w+", given))
 
 
 def _words_at(pattern, language, *globs):
@@ -3067,7 +3098,7 @@ def _is_known(path, start, name):
         return False
     model, reading = _file_read(path)
     package = _LIBRARY_PLAIN.get(name) or _IN_A_SCOPE.get(name)
-    if package and not _imported_from(model, package, name):
+    if package and not _imported_from(model, package, name) or not package and _imported_elsewhere(model, name):
         return False
     return not (_renamed(model, name) or _local_here(reading, start, name, False) or _hidden(reading, start, name))
 
@@ -3075,6 +3106,11 @@ def _is_known(path, start, name):
 def _imported_from(model, package, name):
     """Whether the imports of the file read as [model] bring in [name] from [package], alone or with all of it."""
     return any(fq == (package if wildcard else f"{package}.{name}") and not alias for fq, alias, wildcard in model.get("imp", []))
+
+
+def _imported_elsewhere(model, name):
+    """Whether the file of [model] imports something called [name] that is not Kotlin's own."""
+    return any(not wildcard and fq.rsplit(".", 1)[-1] == name and not fq.startswith("kotlin.") for fq, _, wildcard in model.get("imp", []))
 
 
 def _renamed(model, name):

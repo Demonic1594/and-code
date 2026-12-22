@@ -897,6 +897,19 @@ def _callees(source, node):
     return []
 
 
+def _called_with(source, call, given):
+    """What _callees gives for the [call] that [given] is an argument of: "?" where it calls what another call gives back
+    (``slots.first()({ })``, ``(slots.last()) { }``), which no name says; the lambda after the arguments of a call
+    (``slots.first(1) { }``), which the grammar reads as a call of that call, is given to what that one calls."""
+    called = call.named_children[0]
+    if given.type == "annotated_lambda" and called.type == "call_expression":
+        called = called.named_children[0]
+    inner = called
+    while inner.type in _WRAPPERS and inner.named_children:
+        inner = inner.named_children[-1]
+    return ["?"] if inner.type == "call_expression" else _callees(source, called)
+
+
 def _given_to(source, made):
     """
     [name, ...] of what the function written as a value [made] is given to, as _callees gives them: the function or the
@@ -908,7 +921,7 @@ def _given_to(source, made):
         kind = outer.type
         if kind == "call_expression":
             if outer.named_children[0] != node:
-                return names + _callees(source, outer)
+                return names + _called_with(source, outer, node)
         elif kind in ("binary_expression", "infix_expression", "assignment"):
             names += [name for child in outer.named_children if child.end_byte <= node.start_byte for name in _callees(source, child)]
             if kind == "assignment":

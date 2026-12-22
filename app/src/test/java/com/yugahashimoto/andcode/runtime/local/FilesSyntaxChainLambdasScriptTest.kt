@@ -211,4 +211,83 @@ class FilesSyntaxChainLambdasScriptTest : FilesChainProject() {
         assertEquals("5 possible, 9 exact", reached(PEN))
         assertEquals("5 possible", reached(BRUSH))
     }
+
+    @Test
+    fun `a function that is called for what it gives back says nothing of the lambda that is given to that`() {
+        boxes()
+        source("Slot", "class Host(val box: BrushBox)\nclass Slot {\n    operator fun invoke(block: Host.() -> Int) = 1\n}")
+        source(
+            "Use",
+            """
+            class Screen(val box: PenBox, val slots: List<Slot>, val rows: List<Int>) {
+                fun one() = slots.first()({ box.tool.paint() })
+                fun two() = (slots.last()) { box.tool.paint() }
+                fun three() = rows.first({ box.tool.paint() == 1 })
+                fun four() = rows.joinToString(",") { box.tool.paint().toString() }
+                fun five(): Host.() -> Int = rows.fold({ box.tool.paint() }) { all, _ -> all }
+            }
+            """,
+        )
+
+        assertEquals("3 possible, 4 possible, 5 exact, 6 exact, 7 possible", reached(PEN))
+    }
+
+    @Test
+    fun `a declaration of one of Kotlin's names is found whatever stands before it`() {
+        boxes()
+        source(
+            "Dsl",
+            """
+            class Host(val box: BrushBox)
+            abstract class Kit {
+                abstract fun size(x: Int): Int
+                lateinit var filter: Host
+                abstract fun last(n: Int): Int
+                abstract fun /* the one */ single(what: Host): Int
+            }
+            enum class Mode(val made: () -> Unit = {}) {
+                First {
+                    override fun number() = 1
+                },
+                first({ }) {
+                    override fun number() = 2
+                };
+                abstract fun number(): Int
+            }
+            class Map
+            val find: Map = Map()
+            """,
+        )
+        source(
+            "Use",
+            """
+            class Screen(val box: PenBox, val rows: List<Int>) {
+                fun one() = rows.filter { box.tool.paint() == 1 }
+                fun two() = rows.first { box.tool.paint() == 1 }
+                fun three() = rows.find { box.tool.paint() == 1 }
+                fun four() = rows.last { box.tool.paint() == 1 }
+                fun five() = rows.single { box.tool.paint() == 1 }
+            }
+            """,
+        )
+
+        assertEquals("3 possible, 4 possible, 5 possible, 6 exact, 7 possible", reached(PEN))
+    }
+
+    @Test
+    fun `an invoke written for a type inside a class makes any value of the project one that is called`() {
+        boxes()
+        source("Dsl", "class Host(val box: BrushBox)\nopen class Tags {\n    operator fun String.invoke(block: Host.() -> Int) = 1\n}")
+        source(
+            "Use",
+            """
+            class Page(val box: PenBox, val count: String, val rows: List<Int>) : Tags() {
+                fun one() = count { box.tool.paint() }
+                fun two() = rows.map { box.tool.paint() }
+            }
+            """,
+        )
+
+        assertEquals("3 possible, 4 exact", reached(PEN))
+    }
 }
