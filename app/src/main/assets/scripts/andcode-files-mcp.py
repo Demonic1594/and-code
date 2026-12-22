@@ -1539,12 +1539,12 @@ def _rg_lines(cmd, cwd, given=subprocess.DEVNULL):
                 timer.cancel()
                 if code is None:
                     stop()
+        name = Path(cmd[0]).name if given is subprocess.DEVNULL else "the search, without ripgrep,"
         if late.is_set():
-            name = Path(cmd[0]).name if given is subprocess.DEVNULL else "the search, without ripgrep,"
             raise ToolError(f"{name} took longer than {COMMAND_TIMEOUT_S} s; narrow the path or pattern")
         if code not in (0, 1):
             errors.seek(0)
-            raise ToolError(errors.read().decode("utf-8", "replace").strip() or f"ripgrep exited with {code}")
+            raise ToolError(errors.read().decode("utf-8", "replace").strip() or f"{name} exited with {code}")
 
 
 def _rg_matches(cmd, cwd):
@@ -2409,9 +2409,9 @@ def _search(root, args, context, wanted):
     skipped = set()
     paths, by_git = _searched_files(root, args, skipped)
     with tempfile.TemporaryFile() as given:
-        given.write(b"\0".join(map(os.fsencode, paths)))
+        given.write(b"\0".join([json.dumps(job).encode("ascii"), *map(os.fsencode, paths)]))
         given.seek(0)
-        found = _rg_first([sys.executable, "-I", GREP.__file__, json.dumps(job)], base, _FirstRows(wanted, base, pattern), given)
+        found = _rg_first([sys.executable, "-I", GREP.__file__], base, _FirstRows(wanted, base, pattern), given)
     return found, _without_ripgrep(skipped, not (by_git or root.is_file()) and _gitignored(root))
 
 
@@ -2431,13 +2431,19 @@ def _without_ripgrep(skipped, unread):
     return f"ripgrep is not installed; the search without it {' and '.join(said)}." if said else ""
 
 
+def _breaks_lines(pattern):
+    """Whether the regular expression [pattern] asks for a line break itself; one of a set, ``[^\\n]``, asks for none."""
+    parts = re.findall(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|.", pattern, re.DOTALL)
+    return not {"\n", "\\n"}.isdisjoint(parts)
+
+
 def _python_job(args, context):
     """The job for andcode-files-grep.py that a files_search call is, for [context] lines of context."""
     pattern = str(args.get("pattern"))
     literal, ignore_case, multiline = args.get("literal") is True, args.get("ignore_case"), args.get("multiline") is True
     if not literal and "[[:" in pattern:
         raise ToolError("classes like [[:alpha:]] need ripgrep, which is not installed here; write them out, e.g. [a-zA-Z]")
-    if not multiline and re.search(r"\n" if literal else r"\n|(?<!\\)(?:\\\\)*\\n", pattern):
+    if not multiline and ("\n" in pattern if literal else _breaks_lines(pattern)):
         raise ToolError("a pattern with a line break in it needs multiline: true")
     if ignore_case is None:  # as ripgrep's --smart-case; the letter of \\S is none of the text's
         letters = pattern if literal else re.sub(r"\\.", "", pattern)

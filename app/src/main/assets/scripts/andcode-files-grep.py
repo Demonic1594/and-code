@@ -8,14 +8,16 @@ The search files_search does where no search program is installed; andcode-files
   it ends one that takes too long. In the server's
   own process a slow pattern would hold up every other call, as Python's ``re`` lets no other thread run meanwhile.
 
-    andcode-files-grep.py '{"pattern": ..., "flags": ..., "multiline": ..., "context": ..., "max_bytes": ...}'
+    {"pattern": ..., "flags": ..., "multiline": ..., "context": ..., "max_bytes": ...}
 
-with the names of the files on its input, a NUL after each. [pattern] and [flags] are those of Python's ``re``.
+is what its input begins with, then the names of the files, a NUL before each. [pattern] and [flags] are those of Python's
+``re``. It ends with 2 where it could not search all of them.
 """
 
 import base64
 import bisect
 import json
+import os
 import re
 import sys
 
@@ -202,13 +204,21 @@ def _events(path, found):
         yield {"type": "match" if at else "context", "data": data}
 
 
+def _failed(kind, error, _):
+    """Ends the program after [error], of the class [kind], with 2: Python's own 1 is ripgrep's for no match."""
+    sys.stderr.write(f"the search, without ripgrep, ended early: {kind.__name__} {error}".rstrip() + "\n")
+    sys.stderr.flush()
+    os._exit(2)  # skipcq: PYL-W0212
+
+
 def main():
-    """Searches the files named on the input, for the job given as the argument."""
-    job = json.loads(sys.argv[1])
+    """Searches the files named on the input, for the job it begins with."""
+    job, *names = sys.stdin.buffer.read().split(b"\0")
+    job = json.loads(job)
     regex = re.compile(job["pattern"], job["flags"])
-    for name in sys.stdin.buffer.read().split(b"\0"):
+    for name in names:
         path = name.decode("utf-8", "surrogateescape")
-        text = _text(name, job["max_bytes"]) if name else None
+        text = _text(name, job["max_bytes"])
         found = rows(text, regex, job["multiline"], job["context"]) if text else ()
         for event in _events(path, found) if found else ():
             sys.stdout.write(json.dumps(event, separators=(",", ":")) + "\n")
@@ -217,4 +227,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.excepthook = _failed
     main()

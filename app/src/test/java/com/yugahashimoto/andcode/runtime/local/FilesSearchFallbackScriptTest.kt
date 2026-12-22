@@ -62,6 +62,8 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
                 """{"pattern": "^needle$"}""",
                 """{"pattern": "^$", "multiline": true}""",
                 """{"pattern": "\\S+ TWO"}""",
+                """{"pattern": "one[^\\n]*two"}""",
+                """{"pattern": "[^]\\r\\n]+two"}""",
             ).map { JSONObject(it).put("pattern", JSONObject(it).optString("pattern", NEEDLE)).toString() }
 
         val differ = calls.filter { tool(SEARCH, it) != tool(SEARCH, it, none) }
@@ -76,6 +78,7 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
         val type = callTool(SEARCH, """{"pattern": "x", "file_type": "zig"}""", none)
         val kinds = callTool(SEARCH, """{"pattern": "[[:alpha:]]+"}""", none)
         val lines = callTool(SEARCH, """{"pattern": "one\\nneedle"}""", none)
+        val open = callTool(SEARCH, """{"pattern": "[\\]a]?needle(?:$|\\n)"}""", none)
         val nothing = tool(SEARCH, ONE, none)
         write("web/node_modules/x.js", "one")
         write("web/build/x.js", "one")
@@ -86,6 +89,7 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
         assertEquals("ERROR file_type 'zig' needs ripgrep, which is not installed here; use glob, e.g. ['*.zig']", type)
         assertTrue(kinds, kinds.startsWith("ERROR classes like [[:alpha:]] need ripgrep"))
         assertEquals("ERROR a pattern with a line break in it needs multiline: true", lines)
+        assertEquals(lines, open)
         assertFalse(nothing, nothing.contains("ripgrep"))
         val said = "ripgrep is not installed; the search without it left out the folders build, node_modules"
         assertEquals("$nothing\n$said.", folders)
@@ -146,6 +150,25 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
             )
 
         assertEquals("['found', 'the search, without ripgrep, took longer than 3 s; narrow the path or pattern']", order)
+    }
+
+    @Test
+    fun `a search that broke off is an error and not an answer`() {
+        val reply =
+            python(
+                "import io, sys",
+                "program = [sys.executable, '-I', m.GREP.__file__]",
+                "job = b'{\"pattern\": \"one\", \"flags\": 0, \"multiline\": false, \"context\": 0, \"max_bytes\": null}'",
+                "with open('job', 'wb') as out:",
+                "    out.write(job + bytes(1) + b'a/one.kt')",
+                "try:",
+                "    with open('job', 'rb') as given:",
+                "        print(list(m._rg_lines(program, '.', given)))",
+                "except m.ToolError as error:",
+                "    print(str(error).split(':')[0])",
+            )
+
+        assertEquals("the search, without ripgrep, ended early", reply)
     }
 
     private fun inGit() {
