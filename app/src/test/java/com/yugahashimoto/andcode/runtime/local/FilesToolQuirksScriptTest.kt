@@ -70,21 +70,7 @@ class FilesToolQuirksScriptTest {
 
     @Test
     fun `a hunk with a bare @@ is placed by its text instead of being dropped`() {
-        val patch =
-            listOf(
-                "--- a/src/a.ts",
-                "+++ b/src/a.ts",
-                "@@",
-                " export function helper() {",
-                "-\treturn 1;",
-                "+\treturn 2;",
-                " }",
-                "@@ greet",
-                " \t\tif (name) {",
-                "-\t\t\treturn \"hi \" + name;",
-                "+\t\t\treturn \"hello \" + name;",
-            ).joinToString("\n", postfix = "\n")
-        val text = reply("files_apply_patch", JSONObject().put("patch", patch))
+        val text = greetAfterHelper("@@ greet")
         assertTrue(
             text,
             text.contains("hunk 1 has no line numbers; placed by its text at line 10, the first match from the top of the file;"),
@@ -93,13 +79,19 @@ class FilesToolQuirksScriptTest {
             text,
             text.contains("hunk 2 has no line numbers; placed by its text at line 3, the first match from line 2 on, which its @@ names;"),
         )
-        val lines = File(project, "src/a.ts").readLines()
-        assertEquals("\t\t\treturn \"hello \" + name;", lines[3])
-        assertEquals("\treturn 2;", lines[10])
     }
 
     @Test
     fun `a bare @@ hunk whose text lies above the hunk before it is still found, and the note says so`() {
+        val text = greetAfterHelper("@@")
+        assertTrue(
+            text,
+            text.contains("hunk 2 has no line numbers; placed by its text at line 3, the first match before the hunk before it"),
+        )
+    }
+
+    /** The reply to a patch that changes helper, then greet above it, whose hunk starts with [heading]; both are checked to be changed. */
+    private fun greetAfterHelper(heading: String): String {
         val patch =
             listOf(
                 "--- a/src/a.ts",
@@ -109,17 +101,16 @@ class FilesToolQuirksScriptTest {
                 "-\treturn 1;",
                 "+\treturn 2;",
                 " }",
-                "@@",
+                heading,
                 " \t\tif (name) {",
                 "-\t\t\treturn \"hi \" + name;",
                 "+\t\t\treturn \"hello \" + name;",
             ).joinToString("\n", postfix = "\n")
         val text = reply("files_apply_patch", JSONObject().put("patch", patch))
-        assertTrue(
-            text,
-            text.contains("hunk 2 has no line numbers; placed by its text at line 3, the first match before the hunk before it"),
-        )
-        assertEquals("\t\t\treturn \"hello \" + name;", File(project, "src/a.ts").readLines()[3])
+        val lines = File(project, "src/a.ts").readLines()
+        assertEquals("\t\t\treturn \"hello \" + name;", lines[3])
+        assertEquals("\treturn 2;", lines[10])
+        return text
     }
 
     @Test
