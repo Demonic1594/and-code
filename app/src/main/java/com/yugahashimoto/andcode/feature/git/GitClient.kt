@@ -155,7 +155,7 @@ class GitClient(
         return exec(git(directory, if (noCommits) "rm -r -q -f --cached -- $specs" else "restore --staged -- $specs"))
     }
 
-    suspend fun stageAll(directory: String): Result<String> = exec(git(directory, "add -A -- $ALL_PATHS"))
+    suspend fun stageAll(directory: String): Result<String> = exec(git(directory, "add -A -- ${WorkspaceShell.COMMIT_PATHSPEC}"))
 
     suspend fun unstageAll(
         directory: String,
@@ -422,7 +422,6 @@ class GitClient(
 
         private const val UNIT = '\u001f'
         private const val RECORD = '\u001e'
-        private const val ALL_PATHS = "':/' ':(exclude,glob)**/.andcode-attachments/**' ':(exclude,glob)**/*.andcode-save'"
         private const val LOG_FORMAT = "%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1e"
         private val HASH = Regex("^[0-9a-fA-F]{4,64}$")
         private val STASH = Regex("^stash@\\{\\d+\\}$")
