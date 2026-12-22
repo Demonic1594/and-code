@@ -33,7 +33,7 @@ class FilesSyntaxReadingScriptTest : FilesScriptProject() {
                 "text = pathlib.Path('src/demo/Read.kt').read_text()",
                 "print(sorted(m.SYNTAX.details('kotlin', text)))",
             )
-        assertEquals("['anon', 'def', 'err', 'lam', 'loc', 'own', 'use']", python(asked))
+        assertEquals("['anon', 'bare', 'cast', 'def', 'err', 'is', 'lam', 'loc', 'own', 'use']", python(asked))
         assertEquals("None", python(asked.take(2) + "print(m.SYNTAX.details('kotlin', text))", environment = WITHOUT_TREES))
         // A line break the server counts and the parse does not, and a call whose tree budget is spent.
         val limits =
@@ -625,6 +625,8 @@ class FilesSyntaxReadingScriptTest : FilesScriptProject() {
                 "def|20|method|read|path:String,limit:Int|String||||",
                 "def|33|object|Companion||||||companion",
                 "def|34|property|LIMIT||||||const",
+                // An accessor may have a backing field.
+                "local|17|field|Int|17|",
                 "local|20|path|String|31|",
                 "local|20|limit|Int|31|",
                 "local|21|head||31|",
