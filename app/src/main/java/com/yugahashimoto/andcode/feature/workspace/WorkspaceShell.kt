@@ -144,11 +144,12 @@ class WorkspaceShell(
          * Everything in the repository except what AndCode itself drops into a workspace: attachments
          * copied in for the agent ([com.yugahashimoto.andcode.runtime.local.ATTACHMENT_DIRECTORY])
          * and the temp file of a save or of an edit tool's write. `:/` makes the add cover the whole
-         * repository, as a bare `-A` does, even when the workspace is a subfolder of it.
+         * repository, as a bare `-A` does, even when the workspace is a subfolder of it, and `top`
+         * makes the exclusions cover as much.
          */
         internal const val COMMIT_PATHSPEC =
-            "':/' ':(exclude,glob)**/.andcode-attachments/**' " +
-                "':(exclude,glob)**/*.andcode-save' ':(exclude,glob)**/*.andcode-edit'"
+            "':/' ':(top,exclude,glob)**/.andcode-attachments/**' " +
+                "':(top,exclude,glob)**/*.andcode-save' ':(top,exclude,glob)**/*.andcode-edit'"
 
         /** POSIX single-quoting: safe for any text, including quotes and newlines. */
         internal fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"

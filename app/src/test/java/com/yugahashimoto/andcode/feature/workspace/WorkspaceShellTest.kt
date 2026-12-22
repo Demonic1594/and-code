@@ -115,6 +115,16 @@ class WorkspaceShellTest {
         }
 
     @Test
+    fun `a commit from a subfolder of the repository leaves temp files out wherever they are`() =
+        runBlocking {
+            for (folder in listOf("app", "lib")) File(repo, folder).mkdirs()
+            File(repo, "lib/.y.kt.x1y2z3.andcode-edit").writeText("temp")
+            File(repo, "lib/y.kt").writeText("keep\n")
+            assertTrue(shell.commitAll(File(repo, "app").absolutePath, "from the module").isSuccess)
+            assertEquals("lib/y.kt", sh("git show --name-only --format= HEAD").trim())
+        }
+
+    @Test
     fun `a branch name that looks like an option is refused`() =
         runBlocking {
             assertTrue(shell.createBranch(repo.absolutePath, "--orphan").isFailure)
