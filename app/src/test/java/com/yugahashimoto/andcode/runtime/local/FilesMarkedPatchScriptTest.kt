@@ -147,6 +147,37 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `a second hunk under the same heading goes after the first`() {
+        val before = "def big():\n    log()\n    one()\n    log()\n    two()\n"
+        val hunks = listOf("-    one()", "+    ONE()", "HEAD", "-    log()", "+    LOG()")
+        val changed = "def big():\n    log()\n    ONE()\n    LOG()\n    two()\n"
+
+        // What stands before the function's name in some of them is no line of the file.
+        for (head in listOf(BIG_HEAD, "@@ ... @@ def big():", "@@ @@ def big():", "@@ -x,y +x,y @@", "@@ -1,2 +1,2")) {
+            File(project, BIG).writeText(before)
+            val body = (listOf(head) + hunks.map { if (it == "HEAD") head else it }).joinToString("\n")
+
+            val reply = apply("--- a/big.py\n+++ b/big.py\n$body\n")
+
+            assertEquals(reply, changed, read(BIG))
+        }
+
+        File(project, BIG).writeText(before)
+        marked("*** Update File: big.py", BIG_HEAD, hunks[0], hunks[1], BIG_HEAD, hunks[3], hunks[4])
+        assertEquals(changed, read(BIG))
+    }
+
+    @Test
+    fun `added lines alone go below what a git diff names no more than before`() {
+        writeApp()
+
+        val reply = apply("--- a/app.py\n+++ b/app.py\n@@ def main():\n+    go()\n")
+
+        assertTrue(reply, reply.contains("there is nothing to place it by"))
+        assertEquals(appWith(9, app.last()), read(APP))
+    }
+
+    @Test
     fun `two changes at the end of a CRLF file without a last newline add no second carriage return`() {
         File(project, KEPT).writeText("1\r\n2")
 
@@ -160,6 +191,9 @@ class FilesMarkedPatchScriptTest : FilesScriptProject() {
         write(SCRIPT, "one", "two")
         val file = File(project, SCRIPT).toPath()
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwxr-xr-x"))
+
+        val short = apply("diff --git a/new.sh b/new.sh\nnew file mode 755\n--- /dev/null\n+++ b/new.sh\n@@ -0,0 +1 @@\n+hi\n")
+        assertTrue(short, File(project, "new.sh").canExecute())
 
         // As git format-patch writes a commit's message; and the second file has no `diff` line of its own.
         val reply =
@@ -239,3 +273,5 @@ private const val SCRIPT = "run.sh"
 private const val RETURNS = "+        return 1"
 private const val GOES = "+    go()"
 private const val AT_END = "*** End of File"
+private const val BIG = "big.py"
+private const val BIG_HEAD = "@@ def big():"
