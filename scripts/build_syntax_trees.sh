@@ -12,8 +12,8 @@
 # PyPI, its crate's name on crates.io and that crate's SHA-256.
 #
 # Each is built from its sdist on PyPI, a grammar with its C from the crate of the same release. Both are
-# fetched from the registry's own record of the release and checked against a digest before anything of
-# them runs, with a setuptools checked the same way. (pip's own download would first prepare the sdist's
+# fetched from their registry and checked against a digest before anything of them runs, with a
+# setuptools checked the same way. (pip's own download would first prepare the sdist's
 # metadata, running its build file with whatever setuptools it picked.)
 # The tree-sitter binding is C only. The Alpine images carry no compiler, so one is added there; the
 # Debian ones do. The images' Pythons are built with their debug information switched on, which each
@@ -119,7 +119,7 @@ grammars)
 check)
     # A grammar the binding does not take, or one built for a later Python, shows here and not on a phone.
     # The names come from $GRAMMARS, so one that is missing from the bundle fails as well.
-    python -I - "$SCRATCH/bundle" $(printf '%s\n' "$GRAMMARS" | sed '/^[[:space:]]*$/d; s/ .*//') <<'PY'
+    python -I - "$SCRATCH/bundle" "$GRAMMARS" <<'PY'
 import importlib
 import pathlib
 import sys
@@ -128,9 +128,10 @@ bundle = pathlib.Path(sys.argv[1])
 sys.path[:0] = [str(bundle / f"cp{sys.version_info[0]}{sys.version_info[1]}"), str(bundle)]
 import tree_sitter  # noqa: E402
 
-if not sys.argv[2:]:
+grammars = [line.split()[0] for line in sys.argv[2].splitlines() if line.strip()]
+if not grammars:
     sys.exit("no grammar is named")
-for name in [f"tree_sitter_{each.replace('-', '_')}" for each in sys.argv[2:]]:
+for name in [f"tree_sitter_{each.replace('-', '_')}" for each in grammars]:
     module = importlib.import_module(name)
     # TypeScript's package holds two languages, and names them.
     languages = [each for each in dir(module) if each == "language" or each.startswith("language_")]
