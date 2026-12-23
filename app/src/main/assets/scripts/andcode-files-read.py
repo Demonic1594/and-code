@@ -833,7 +833,7 @@ TOOLS = [
                     "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
                     "description": "Name or names to read (up to 20).",
                 },
-                "path": {"type": "string", "description": "Directory to search; relative paths start at the current directory. Default '.'."},
+                "path": {"type": "string", "description": "Folder to search. Default '.'."},
                 "file": {
                     "type": "string",
                     "description": "Only this file, from the current directory or, when it is under path, from there.",

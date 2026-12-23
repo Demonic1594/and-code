@@ -4810,29 +4810,25 @@ def _tools():
     }
     file = {
         "type": "string",
-        "description": "File that defines the symbol, when the name has several definitions: as the list of them prints it, "
-        "relative to the project, or absolute.",
+        "description": "File that defines the symbol, when the name has several definitions.",
     }
-    line = {"type": "integer", "description": "A line inside the wanted definition, to pick one overload or same-named function in that file."}
+    line = {"type": "integer", "description": "A line inside the wanted definition, when that file has several."}
     confidence = {
         "type": "string",
         "enum": ["exact", "likely", "possible"],
-        "description": "Lowest confidence to show: exact (same file or class, an import of it, or a receiver declared as its class), "
-        "likely (visible and the only definition of the name), possible (name match only). Default likely.",
+        "description": "Lowest confidence to show: exact, likely (default: visible, and the only definition of the name) or possible (name only).",
     }
     max_chars = {
         "type": "integer",
-        "description": f"Reply budget in characters (default {DEFAULT_GRAPH_CHARS}); longer lists are shortened, never cut mid-line.",
+        "description": f"Reply budget (default {DEFAULT_GRAPH_CHARS}).",
     }
     return [
         {
             "name": "files_impact",
             "description": "What breaks if code changes: callers level by level, each with file:line, the calling function, a confidence label "
             "and the call line, plus the tests that reach them. Give symbol for one function, method or class, or leave it out for everything "
-            "changed in git against base (callers of removed code marked will-break; a definition whose only changes are to docstrings, "
-            "comments or blank lines is not traced; pass symbol to trace it anyway). It stops widening after about "
-            f"{IMPACT_BUDGET_S} s or {MAX_CALLERS} callers and says where. Use instead of grep before changing a signature or "
-            "finishing a change.",
+            f"changed in git against base. Stops widening after about {IMPACT_BUDGET_S} s or {MAX_CALLERS} callers and says where. Use "
+            "instead of grep before changing a signature or finishing a change.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4880,9 +4876,9 @@ def _tools():
                 "properties": {
                     "from": {"type": "string", "description": "The calling end, e.g. 'main' or 'MainActivity.onCreate'."},
                     "to": {"type": "string", "description": "The function reached, e.g. 'Repository.save'."},
-                    "from_file": {"type": "string", "description": "File that defines `from`, when its name is ambiguous: as listed, relative to the project, or absolute."},
+                    "from_file": {"type": "string", "description": "File that defines `from`, when its name has several definitions."},
                     "from_line": {"type": "integer", "description": "A line inside the wanted `from`, when one file defines it twice."},
-                    "to_file": {"type": "string", "description": "File that defines `to`, when its name is ambiguous: as listed, relative to the project, or absolute."},
+                    "to_file": {"type": "string", "description": "File that defines `to`, when its name has several definitions."},
                     "to_line": {"type": "integer", "description": "A line inside the wanted `to`, when one file defines it twice."},
                     "max_depth": {"type": "integer", "description": "Longest chain to look for, 1-6 (default 4)."},
                     "min_confidence": {**confidence, "description": "Lowest confidence a hop may have (default possible)."},
@@ -4896,9 +4892,8 @@ def _tools():
         {
             "name": "files_find_implementations",
             "description": "Use instead of grep to find what implements an interface, extends a class or overrides a method: every subtype "
-            "level by level (named classes, Kotlin `object :`, Java anonymous classes, TypeScript object literals typed as the interface), "
-            "each with file:line and a confidence. Pass Type.method for the overrides of one method. Kotlin, Java, Scala, "
-            "JavaScript/TypeScript and Python.",
+            "level by level, anonymous ones included, each with file:line and a confidence. Pass Type.method for the overrides of one method. "
+            "Kotlin, Java, Scala, JavaScript/TypeScript and Python.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4909,7 +4904,7 @@ def _tools():
                     "min_confidence": {
                         "type": "string",
                         "enum": ["exact", "likely", "possible"],
-                        "description": "exact: the file imports the type or shares its package; likely (default): the name matches and nothing points elsewhere; possible: name only.",
+                        "description": "Lowest confidence to show: exact, likely (default) or possible (name only).",
                     },
                     "max_chars": max_chars,
                     "path": path,

@@ -927,7 +927,7 @@ def tool_git_blame(args):
 def _tools():
     read_only = S.READ_ONLY
     path = S.PATH_PROP
-    max_chars = {"type": "integer", "description": f"Reply budget in characters (default {DEFAULT_GIT_CHARS})."}
+    max_chars = {"type": "integer", "description": f"Reply budget (default {DEFAULT_GIT_CHARS})."}
     return [
         {
             "name": "files_git_diff",

@@ -3720,13 +3720,12 @@ def tool_structural_search(args):
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 # Reads only, but runs programs and code the repository ships, so a client should ask first.
 RUNS_PROJECT_CODE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
-PATH_PROP = {"type": "string", "description": "File or directory to work in; relative paths start at the current directory. Default '.'."}
+PATH_PROP = {"type": "string", "description": "File or folder to work in. Default '.'."}
 
 ALLOW_BUILD_PROP = {
     "type": "boolean",
     "description": (
-        "Let a language server download dependencies and build the project (cargo, Gradle, zig build...): can be GBs and "
-        "minutes. Ask the user first. Default false: offline, or text matches."
+        "Let a language server download dependencies and build the project, which can take GBs and minutes: ask the user first."
     ),
 }
 
@@ -3744,6 +3743,14 @@ CHECK_SCHEMA = {
         },
         "max_files": {"type": "integer", "description": "Default 2000."},
         "max_problems": {"type": "integer", "description": "Problems listed in the reply. Default 100."},
+    },
+}
+
+# files_lint takes the same arguments: they are described once, where files_check lists them.
+LINT_SCHEMA = {
+    **CHECK_SCHEMA,
+    "properties": {
+        name: {key: value for key, value in prop.items() if key != "description"} for name, prop in CHECK_SCHEMA["properties"].items()
     },
 }
 
@@ -3814,7 +3821,7 @@ TOOLS = [
                 "line": {"type": "integer", "description": "A line inside the wanted definition in file."},
                 "text": {"type": "boolean", "description": "List text matches even when a language server or the syntax tree resolves them."},
                 "max_results": {"type": "integer", "description": "Default 200."},
-                "fresh": {"type": "boolean", "description": "Default: the index is first brought up to date with your edits. true reads the files instead; false skips that wait."},
+                "fresh": {"type": "boolean", "description": "Default: waits until the search index has your edits. true reads the files instead; false skips the wait."},
                 "allow_build": ALLOW_BUILD_PROP,
             },
             "required": ["name"],
@@ -3843,7 +3850,7 @@ TOOLS = [
                 "output": {"type": "string", "enum": ["content", "files", "count"]},
                 "max_results": {"type": "integer", "description": "Default 100 matches (or files)."},
                 "max_chars": {"type": "integer", "description": "Reply budget. Default 20000."},
-                "fresh": {"type": "boolean", "description": "Default: the index is first brought up to date with your edits. true reads the files instead; false skips that wait."},
+                "fresh": {"type": "boolean", "description": "Default: waits until the search index has your edits. true reads the files instead; false skips the wait."},
             },
             "required": ["pattern"],
         },
@@ -3876,11 +3883,9 @@ TOOLS = [
         "name": "files_check",
         "description": (
             "Check files for syntax errors (Python, JSON, TOML, XML, shell, JavaScript) and leftover merge-conflict "
-            "markers without running a build, then run the linters and type checkers installed on PATH: ruff (or "
-            "flake8), shellcheck, ktlint, and where the project configures them tsc and pyright. Runs nothing from the "
-            "project itself; files_lint also runs eslint, mypy and the project's own copies. tsc checks the whole "
-            "project, so on one with more than 3000 TypeScript files it is skipped unless linters names it. Use after "
-            "editing, with changed: true for just the files changed in git."
+            "markers without a build, then run the installed linters and type checkers: ruff (or flake8), shellcheck, "
+            "ktlint, and tsc and pyright where the project configures them. Use after editing, with changed: true for "
+            "just the files changed in git. Runs nothing from the project itself; files_lint does."
         ),
         "inputSchema": CHECK_SCHEMA,
         "annotations": {"title": "Check files", **READ_ONLY},
@@ -3888,11 +3893,11 @@ TOOLS = [
     {
         "name": "files_lint",
         "description": (
-            "files_check with the linters that run the project's own code: its own copies in node_modules/.bin or a "
-            "virtualenv first, eslint with its JavaScript config, mypy with its plugins, and flake8 with the "
-            "project's settings. Not read-only, as a repository's code runs; use files_check unless you need these."
+            "files_check with the linters that run the project's own code too: its copies in node_modules/.bin or a "
+            "virtualenv, eslint, mypy, and flake8 with the project's settings. Takes what files_check takes. Use "
+            "files_check unless you need these."
         ),
-        "inputSchema": CHECK_SCHEMA,
+        "inputSchema": LINT_SCHEMA,
         "annotations": {"title": "Lint with the project's tools", **RUNS_PROJECT_CODE},
     },
     {

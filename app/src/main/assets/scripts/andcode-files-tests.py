@@ -1549,14 +1549,9 @@ def _tools():
             "description": (
                 "Runs the tests near what changed (default: the git work tree against HEAD) with the project's own "
                 "runner, and returns a short list of failures with file:line and the assertion, not the whole log. "
-                "Finds the runner: Gradle (Android unit tests via testDebugUnitTest, JVM via test), pytest, Jest, "
-                "Vitest, go test, cargo test. Picks tests by changed test files, tests named after a changed file and "
-                "the call graph (Gradle, pytest), the runner's own related-tests mode (Jest, Vitest), or the changed "
-                f"packages and crates (Go, Rust). Over {MAX_SELECTED_FILES} test files near the change, it says so at once and names the "
-                f"tests in the changed files' own folders to pass as files. The call graph gets about {GRAPH_BUDGET_S} s and says when "
-                "it stopped early. Use after edits, before saying you are done. This runs project code. "
-                "A run longer than `wait` keeps going in the background: fetch it with files_test_results. "
-                "dry_run: true shows the commands without running them."
+                "Gradle (Android and JVM unit tests), pytest, Jest, Vitest, go test and cargo test. Picks changed test files, "
+                "tests named after a changed file and tests that reach the change. Use after edits, before saying you are done. "
+                "This runs project code. A run longer than `wait` keeps going in the background: fetch it with files_test_results."
             ),
             "inputSchema": {
                 "type": "object",
@@ -1568,7 +1563,7 @@ def _tools():
                     "name": {"type": "string", "description": "Only tests whose name matches (pytest -k, Gradle --tests, jest/vitest -t, go -run, cargo filter)."},
                     "runner": {"type": "string", "enum": ["gradle", "pytest", "jest", "vitest", "go", "cargo"], "description": "Only this runner."},
                     "gradle_task": {"type": "string", "description": "Gradle test task, e.g. testFreeDebugUnitTest for a flavoured app (default: testDebugUnitTest or test)."},
-                    "wait": {"type": "integer", "description": f"Seconds to wait for the result (default {DEFAULT_WAIT_S}, max {MAX_WAIT_S})."},
+                    "wait": {"type": "integer", "description": f"Seconds to wait (default {DEFAULT_WAIT_S}, max {MAX_WAIT_S})."},
                     "timeout": {"type": "integer", "description": f"Seconds before the run is stopped (default {DEFAULT_TIMEOUT_S}, max {MAX_TIMEOUT_S})."},
                     "max_failures": {"type": "integer", "description": f"Failures listed (default {DEFAULT_MAX_FAILURES})."},
                     "max_chars": {"type": "integer", "description": f"Reply budget (default {DEFAULT_CHARS})."},
