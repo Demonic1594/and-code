@@ -117,7 +117,8 @@ class FilesMapScriptTest : FilesScriptProject() {
     fun `the folders with the most source code are told apart furthest`() {
         val rows =
             python(
-                "names = [f'app/src/main/kotlin/{part}/{at}.kt' for part, count in (('chat', 9), ('data', 5), ('ui', 2), ('di', 1)) for at in range(count)]",
+                "parts = (('chat', 9), ('data', 5), ('ui', 2), ('di', 1))",
+                "names = [f'app/src/main/kotlin/{part}/{at}.kt' for part, count in parts for at in range(count)]",
                 "names += [f'app/src/test/kotlin/{part}/{at}Test.kt' for part in ('chat', 'data', 'ui') for at in range(9)] + ['run.py']",
                 "for most in (1, 3, 5, 40):",
                 "    rows = m._by_folder(names, most)",
