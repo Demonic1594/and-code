@@ -90,7 +90,8 @@ class FilesRenameScriptTest : FilesScriptProject() {
     fun `a method of a Python class with a base from a library is renamed with a word about that`() {
         write(
             "kinds.py",
-            "import click\n\n\nclass Kind(click.ParamType):\n    def convert(self, value):\n        return value\n\n\nclass Own:\n    def turn(self):\n        return 1",
+            "import click\n\n\nclass Kind(click.ParamType):\n    def convert(self, value):\n        return value\n\n\n" +
+                "class Own:\n    def turn(self):\n        return 1",
         )
 
         val inherited = tool(RENAME, """{"symbol": "convert", "new_name": "changed"}""")
