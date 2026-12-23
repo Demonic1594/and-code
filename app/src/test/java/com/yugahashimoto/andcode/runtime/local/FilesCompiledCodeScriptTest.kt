@@ -16,14 +16,12 @@ class FilesCompiledCodeScriptTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private lateinit var scripts: File
-    private lateinit var home: File
+    private val scripts by lazy { folder.newFolder("bin") }
+    private val home by lazy { folder.newFolder("home") }
 
     @Before
     fun setUp() {
-        assumeTrue("needs python3", runCatching { run("python3", "--version") }.isSuccess)
-        home = folder.newFolder("home")
-        scripts = folder.newFolder("bin")
+        assumeTrue("needs python3", runCatching { run(PYTHON, "--version") }.isSuccess)
         val assets = listOf("src/main/assets/scripts", "app/src/main/assets/scripts").map(::File).first { it.isDirectory }
         assets.listFiles { file -> file.name.startsWith("andcode-files-") }!!.forEach { it.copyTo(File(scripts, it.name)) }
     }
@@ -44,7 +42,7 @@ class FilesCompiledCodeScriptTest {
     fun `code planted in the old cache folder is not run`() {
         val planted = File(folder.root, "planted")
         run(
-            "python3",
+            PYTHON,
             "-c",
             """
             import hashlib, importlib.util, marshal, os, sys
@@ -70,7 +68,7 @@ class FilesCompiledCodeScriptTest {
 
     private fun listTools(): String {
         val request = folder.newFile().apply { writeText("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""" + "\n") }
-        return run("python3", File(scripts, "andcode-files-mcp.py").path, input = request)
+        return run(PYTHON, File(scripts, "andcode-files-mcp.py").path, input = request)
     }
 
     private fun run(
@@ -79,11 +77,15 @@ class FilesCompiledCodeScriptTest {
     ): String {
         val builder = ProcessBuilder(*command).directory(folder.root).redirectErrorStream(true)
         builder.environment().keys.removeAll(setOf("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX", "XDG_CACHE_HOME"))
-        if (this::home.isInitialized) builder.environment()["HOME"] = home.path
+        builder.environment()["HOME"] = home.path
         if (input != null) builder.redirectInput(input)
         val process = builder.start()
         val output = process.inputStream.bufferedReader().readText()
         check(process.waitFor(60, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
         return output
+    }
+
+    private companion object {
+        const val PYTHON = "python3"
     }
 }
