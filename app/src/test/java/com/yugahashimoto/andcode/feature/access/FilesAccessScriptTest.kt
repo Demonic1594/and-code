@@ -1,0 +1,266 @@
+package com.yugahashimoto.andcode.feature.access
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/**
+ * Reads outside the project by the files server (assets/scripts/andcode-files-mcp.py), run under the
+ * host's python3 and asking the app's own [FilesAccessBridge] over the real file bridge. The gate behind
+ * it is a fake that notes what it was asked.
+ */
+class FilesAccessScriptTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val root by lazy { folder.root.canonicalFile }
+    private val project by lazy { File(root, "project").apply { mkdirs() } }
+    private val other by lazy { File(root, "other").apply { mkdirs() } }
+    private val rootfs by lazy { File(root, "rootfs").apply { mkdirs() } }
+    private val asked = mutableListOf<Pair<List<AccessTarget>, String?>>()
+    private var answer: AccessCheck = AccessCheck.Allowed
+
+    private val gate =
+        object : NativeAccessGate {
+            override fun check(
+                tool: NativeTool,
+                path: String,
+                chat: String?,
+                ask: Boolean,
+            ) = error("the bridge asks about all paths of a call at once")
+
+            override fun checkAll(
+                tool: NativeTool,
+                targets: List<AccessTarget>,
+                chat: String?,
+            ): AccessCheck {
+                assertEquals(NativeTool.READ_FILES, tool)
+                asked += targets to chat
+                return answer
+            }
+        }
+
+    @Before
+    fun setUp() {
+        assumeTrue("needs python3 and git", starts("python3", "-c", "pass") && starts("git", "--version"))
+        File(project, APP).writeText("def inside():\n    return 1\n")
+        File(other, "secret.py").writeText("def secret():\n    return 2\n")
+        File(other, "more.py").writeText("def more():\n    return 3\n")
+    }
+
+    @Test
+    fun `every reading tool asks before it reads outside the project`() {
+        answer = AccessCheck.Pending(WAIT)
+        val file = File(other, "secret.py").path
+        val calls =
+            listOf(
+                call("files_project_map", "path" to other.path),
+                call("files_outline", "path" to file),
+                call(SEARCH, PATTERN to SECRET, "path" to "../other"),
+                call("files_find", PATTERN to "*.py", "path" to other.path),
+                call("files_find_symbol", "name" to SECRET, "path" to other.path),
+                call("files_find_symbol", "name" to SECRET, "at" to "$file:1:5"),
+                call("files_find_references", "name" to SECRET, "file" to file),
+                call("files_check", "paths" to JSONArray(listOf(file))),
+                call("files_lint", "path" to other.path),
+                call("files_structural_search", PATTERN to SECRET, "language" to "python", "path" to other.path),
+                call("files_impact", SYMBOL to SECRET, "path" to other.path),
+                call("files_callees", SYMBOL to SECRET, "file" to file),
+                call("files_call_path", "from" to SECRET, "to" to "more", "from_file" to file),
+                call("files_find_implementations", SYMBOL to SECRET, "path" to other.path),
+                call("files_read_symbol", "name" to SECRET, "file" to file),
+                call(READ_SLICES, SLICES to JSONArray(listOf("$file:1-2"))),
+                call("files_git_diff", "path" to other.path),
+                call("files_git_history", "path" to other.path),
+                call("files_git_blame", "path" to file),
+                call("files_repo_profile", "path" to other.path),
+                call("files_repo_note", "path" to other.path, "note" to "x"),
+                call("files_run_tests", "scope" to "files", "files" to JSONArray(listOf(file))),
+            )
+
+        val replies = serve(calls)
+
+        calls.zip(replies).forEach { (call, reply) -> assertEquals(call.toString(), WAIT, reply) }
+        assertEquals(calls.size, asked.size)
+    }
+
+    @Test
+    fun `a call asks once for all its paths, names its chat and reads on when it may`() {
+        val slices = JSONArray(listOf("../other/secret.py:1-1", JSONObject().put("path", "${other.path}/more.py"), "app.py:1"))
+        val reply = serve(listOf(call(READ_SLICES, SLICES to slices))).single()
+
+        val targets = listOf(AccessTarget("${other.path}/secret.py"), AccessTarget("${other.path}/more.py"))
+        assertEquals(listOf(targets to CHAT), asked)
+        assertTrue(reply, listOf(SECRET_LINE, "def more", "def inside").all { it in reply })
+    }
+
+    @Test
+    fun `a refusal reaches the agent and nothing of the file does`() {
+        answer = AccessCheck.Denied("a Deny rule in AndCode's settings covers it")
+        val slices = JSONArray(listOf("${other.path}/secret.py", APP))
+        val reply = serve(listOf(call(READ_SLICES, SLICES to slices))).single()
+
+        assertEquals("a Deny rule in AndCode's settings covers it", reply)
+    }
+
+    @Test
+    fun `the project, its work trees and what its links lead to are read without asking`() {
+        git("init", "-q")
+        git("add", APP)
+        git("commit", "-qm", "first")
+        git("worktree", "add", "-q", "$root/tree")
+        Files.createSymbolicLink(File(project, LINKED).toPath(), other.toPath())
+        val sub = File(project, "sub").apply { mkdirs() }
+
+        val replies =
+            serve(
+                listOf(
+                    call(SEARCH, PATTERN to INSIDE, "path" to ".."),
+                    call(SEARCH, PATTERN to INSIDE, "path" to "$root/tree"),
+                    call(SEARCH, PATTERN to SECRET, "path" to "${project.path}/linked"),
+                    // As the reply before wrote it.
+                    call(READ_SLICES, SLICES to JSONArray(listOf("${other.path}/secret.py"))),
+                ),
+                directory = sub,
+            )
+        val fromTree = serve(listOf(call(SEARCH, PATTERN to INSIDE, "path" to project.path)), File(root, "tree"))
+
+        (replies.take(2) + fromTree).forEach { assertTrue(it, "def inside" in it) }
+        replies.drop(2).forEach { assertTrue(it, SECRET_LINE in it) }
+        assertTrue(asked.toString(), asked.isEmpty())
+    }
+
+    @Test
+    fun `neither a climb through a link nor a made-up work tree gets round the question`() {
+        answer = AccessCheck.Pending(WAIT)
+        git("init", "-q")
+        Files.createSymbolicLink(File(project, LINKED).toPath(), File(other, "deep").apply { mkdirs() }.toPath())
+        File(project, ".git/worktrees/fake").mkdirs()
+        File(project, ".git/worktrees/fake/gitdir").writeText("${other.path}/.git\n")
+
+        val replies =
+            serve(
+                listOf(
+                    call(READ_SLICES, SLICES to JSONArray(listOf("linked/../secret.py"))),
+                    call(SEARCH, PATTERN to SECRET, "path" to other.path),
+                    // The file is looked for below `path`, which the first look at the arguments cannot rule out.
+                    call("files_read_symbol", "name" to SECRET, "path" to LINKED, "file" to "../secret.py"),
+                ),
+            )
+
+        replies.forEach { assertEquals(WAIT, it) }
+    }
+
+    @Test
+    fun `the editing tools refuse such a file without asking and without showing it`() {
+        val edit = JSONArray(listOf(JSONObject().put("path", "${other.path}/secret.py").put("old_text", "nothing").put("new_text", "x")))
+        val patch = "--- a/secret.py\n+++ b/secret.py\n@@ -1 +1 @@\n-x\n+y\n"
+        val replies =
+            serve(
+                listOf(
+                    call("files_edit", "edits" to edit),
+                    call("files_apply_patch", "patch" to patch, "path" to other.path),
+                    call("files_structural_replace", PATTERN to "a", "rewrite" to "b", "language" to "python", "path" to other.path),
+                    call("files_rename_symbol", SYMBOL to SECRET, "new_name" to "s", "path" to other.path),
+                ),
+            )
+
+        replies.forEach { assertTrue(it, "is outside the project" in it && SECRET_LINE !in it) }
+        assertTrue(asked.isEmpty())
+    }
+
+    @Test
+    fun `an app that does not answer leaves the file unread and names the agent's own tool`() {
+        val slices = JSONArray(listOf("${other.path}/secret.py"))
+        val reply = serve(listOf(call(READ_SLICES, SLICES to slices)), answered = false).single()
+
+        assertTrue(reply, "Use your own read tool" in reply)
+        assertFalse(reply, SECRET_LINE in reply)
+    }
+
+    private fun call(
+        name: String,
+        vararg arguments: Pair<String, Any>,
+    ): JSONObject =
+        JSONObject()
+            .put("name", name)
+            .put("arguments", JSONObject(arguments.toMap()))
+            .put("_meta", JSONObject().put("ai.opencode/sessionID", CHAT))
+
+    /** Sends [calls] one by one to a server started in [directory] and returns the text of each reply. */
+    private fun serve(
+        calls: List<JSONObject>,
+        directory: File = project,
+        answered: Boolean = true,
+    ): List<String> {
+        val script =
+            listOf("src/main/assets/scripts/andcode-files-mcp.py", "app/src/main/assets/scripts/andcode-files-mcp.py")
+                .map(::File)
+                .first { it.isFile }
+        val builder = ProcessBuilder("python3", "-I", "-B", script.absolutePath).directory(directory)
+        builder.redirectError(File(folder.root, "stderr"))
+        builder.environment()["ANDCODE_FILES_BRIDGE"] = File(rootfs, FilesAccessBridge.BRIDGE_RELATIVE_PATH).path
+        builder.environment()["ANDCODE_LSP"] = "off"
+        // One at a time, so what is asked comes in the order of the calls.
+        builder.environment()["ANDCODE_FILES_WORKERS"] = "1"
+        val process = builder.start()
+        val bridge = FilesAccessBridge(rootfs, gate)
+        val app =
+            thread(isDaemon = true) {
+                while (answered && process.isAlive) {
+                    bridge.pollOnce()
+                    Thread.sleep(POLL_MILLIS)
+                }
+            }
+        process.outputStream.bufferedWriter().use { input ->
+            calls.forEachIndexed { index, params ->
+                val message = JSONObject().put("jsonrpc", "2.0").put("id", index).put("method", "tools/call").put("params", params)
+                input.write("$message\n")
+            }
+        }
+        val replies = process.inputStream.bufferedReader().readLines().map(::JSONObject)
+        check(process.waitFor(60, TimeUnit.SECONDS) && process.exitValue() == 0) { File(folder.root, "stderr").readText() }
+        app.join()
+        return replies.sortedBy { it.getInt("id") }.map { reply ->
+            reply.getJSONObject("result").getJSONArray("content").getJSONObject(0).getString("text")
+        }
+    }
+
+    private fun git(vararg arguments: String) {
+        val identity = listOf("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
+        val command = listOf("git") + identity + arguments
+        val process = ProcessBuilder(command).directory(project).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
+    }
+
+    private fun starts(vararg command: String): Boolean =
+        runCatching { ProcessBuilder(command.toList()).redirectErrorStream(true).start().waitFor(30, TimeUnit.SECONDS) }.getOrDefault(false)
+
+    private companion object {
+        const val APP = "app.py"
+        const val INSIDE = "inside"
+        const val LINKED = "linked"
+        const val PATTERN = "pattern"
+        const val READ_SLICES = "files_read_slices"
+        const val SEARCH = "files_search"
+        const val SECRET = "secret"
+        const val SECRET_LINE = "def secret"
+        const val SLICES = "slices"
+        const val SYMBOL = "symbol"
+        const val WAIT = "wait for the user"
+        const val CHAT = "chat-1"
+        const val POLL_MILLIS = 20L
+    }
+}

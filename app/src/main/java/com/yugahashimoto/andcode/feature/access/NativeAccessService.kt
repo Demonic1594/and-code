@@ -60,9 +60,10 @@ class NativeAccessService(
     private class Asked(
         val id: String,
         val tool: NativeTool,
-        val path: String,
+        val target: AccessTarget,
     ) {
-        val key: String get() = keyOf(tool, path)
+        val path: String get() = target.path
+        val key: String get() = keyOf(tool, target)
     }
 
     private val lock = Any()
@@ -86,18 +87,52 @@ class NativeAccessService(
             AccessVerdict.Allow -> AccessCheck.Allowed
             is AccessVerdict.Deny -> AccessCheck.Denied(verdict.reason)
             AccessVerdict.Ask ->
-                if (ask) ask(tool, requireNotNull(NativeAccessPolicy.canonical(path)), chat) else AccessCheck.Pending(UNDECIDED)
+                if (ask) ask(tool, clean(AccessTarget(path)), chat) else AccessCheck.Pending(UNDECIDED)
         }
+
+    /**
+     * Whether [tool] may use all of [targets] in one call. One that is refused refuses the call. Those
+     * that no rule decides are asked about together, with one card: for the path itself when it is
+     * one, else for the folder that holds them all.
+     */
+    override fun checkAll(
+        tool: NativeTool,
+        targets: List<AccessTarget>,
+        chat: String?,
+    ): AccessCheck {
+        val rules = rules.rules.value
+        val undecided = mutableListOf<AccessTarget>()
+        targets.forEach { target ->
+            when (val verdict = NativeAccessPolicy.decide(tool, target, rules)) {
+                AccessVerdict.Allow -> Unit
+                is AccessVerdict.Deny -> return AccessCheck.Denied(verdict.reason)
+                AccessVerdict.Ask -> undecided += clean(target)
+            }
+        }
+        val wanted = undecided.distinct()
+        if (wanted.isEmpty()) return AccessCheck.Allowed
+        wanted.singleOrNull()?.let { return ask(tool, it, chat) }
+        val shared = AccessTarget(NativeAccessPolicy.commonFolder(wanted), folder = true)
+        // Asked about as a folder, so what holds for a folder holds here: some of them can lie side by side with
+        // what is never opened, or in no folder but the root.
+        return when (val verdict = NativeAccessPolicy.decide(tool, shared, rules)) {
+            is AccessVerdict.Deny -> AccessCheck.Denied(ONE_FOLDER.format(verdict.reason))
+            else -> ask(tool, shared, chat)
+        }
+    }
+
+    private fun clean(target: AccessTarget): AccessTarget = target.copy(path = requireNotNull(NativeAccessPolicy.canonical(target.path)))
 
     private fun ask(
         tool: NativeTool,
-        path: String,
+        target: AccessTarget,
         chat: String?,
     ): AccessCheck {
-        val key = keyOf(tool, path)
+        val path = target.path
+        val key = keyOf(tool, target)
         val now = clock()
         val session = chat?.let { id -> catalog.sessions().firstOrNull { it.session.id == id } }
-        val request = Asked(ID_PREFIX + UUID.randomUUID().toString(), tool, path)
+        val request = Asked(ID_PREFIX + UUID.randomUUID().toString(), tool, target)
         // One lock for the check and the insert, so two calls for the same path raise one card.
         val settled =
             synchronized(lock) {
@@ -108,7 +143,7 @@ class NativeAccessService(
                     key in refusedUntil -> AccessCheck.Denied(REFUSED.format(path))
                     asked.values.any { it.key == key } -> AccessCheck.Pending(WAITING.format(path))
                     // Without a chat there is nowhere to show the card that would belong to it.
-                    session == null -> AccessCheck.Denied(NO_CHAT.format(path))
+                    session == null -> AccessCheck.Denied(NO_CHAT.format(path) + if (tool == NativeTool.READ_FILES) OWN_READ_TOOL else "")
                     else -> {
                         asked[request.id] = request
                         null
@@ -141,11 +176,11 @@ class NativeAccessService(
         request: Asked,
         sessionId: String,
     ): PermissionRequest {
-        val pattern = NativeAccessPolicy.alwaysPattern(request.path)
+        val pattern = NativeAccessPolicy.alwaysPattern(request.target)
         val risk =
             when (request.tool) {
                 NativeTool.ANDROID_INSTALL_APK -> RISK_EXECUTING
-                NativeTool.WATCH_FILE -> RISK_READ_ONLY
+                NativeTool.WATCH_FILE, NativeTool.READ_FILES -> RISK_READ_ONLY
             }
         return PermissionRequest(
             id = request.id,
@@ -166,7 +201,7 @@ class NativeAccessService(
         remember: Boolean,
     ): Boolean {
         val request = synchronized(lock) { asked.remove(permissionId) } ?: return false
-        val pattern = NativeAccessPolicy.alwaysPattern(request.path)
+        val pattern = NativeAccessPolicy.alwaysPattern(request.target)
         val now = clock()
         when (response) {
             PermissionResponse.ONCE -> synchronized(lock) { grantedUntil[request.key] = now + GRANT_TTL_MILLIS }
@@ -203,10 +238,16 @@ class NativeAccessService(
             "%s is outside /workspace and AndCode could not tell which chat is asking, so it could not ask the user." +
                 " Use a path under /workspace, or ask the user to allow it in AndCode's settings (Native tool access)."
 
+        private const val OWN_READ_TOOL = " Or read it with your own read tool, which has its own permissions."
+        private const val ONE_FOLDER =
+            "these paths have only a folder in common that cannot be asked about (%s)." +
+                " Name one of them per call, or the paths of one folder."
+
+        // A folder's key ends in a slash: an answer for a file is none for a folder that takes its name.
         private fun keyOf(
             tool: NativeTool,
-            path: String,
-        ): String = "${tool.id}|$path"
+            target: AccessTarget,
+        ): String = "${tool.id}|${target.path}${if (target.folder) "/" else ""}"
     }
 }
 
@@ -225,6 +266,13 @@ fun interface NativeAccessGate {
         path: String,
         chat: String?,
     ): AccessCheck = check(tool, path, chat, ask = true)
+
+    /** See [NativeAccessService.checkAll]; without rules of its own, each path as [check] says. */
+    fun checkAll(
+        tool: NativeTool,
+        targets: List<AccessTarget>,
+        chat: String?,
+    ): AccessCheck = targets.map { check(tool, it.path, chat) }.firstOrNull { it != AccessCheck.Allowed } ?: AccessCheck.Allowed
 
     companion object {
         /** The workspace only, as before there were rules: anything else is refused without asking. */

@@ -94,4 +94,57 @@ class NativeAccessPolicyTest {
         assertEquals(AccessVerdict.Allow, decide("/workspace/a.txt", deny))
         assertTrue(decide("/app.apk", deny) is AccessVerdict.Deny)
     }
+
+    private fun folder(
+        path: String,
+        vararg rules: AccessRule,
+    ) = NativeAccessPolicy.decide(NativeTool.READ_FILES, AccessTarget(path, folder = true), rules.toList())
+
+    private fun rule(
+        pattern: String,
+        effect: AccessEffect,
+    ) = AccessRule(NativeTool.READ_FILES.id, pattern, effect)
+
+    @Test
+    fun `a folder is allowed only by a rule for all that is in it`() {
+        assertEquals(AccessVerdict.Ask, folder(BUILDS))
+        assertEquals(AccessVerdict.Allow, folder(BUILDS, rule(ALL_BUILDS, AccessEffect.ALLOW)))
+        assertEquals(AccessVerdict.Allow, folder("/root/builds/a", rule(ALL_BUILDS, AccessEffect.ALLOW)))
+        assertEquals(AccessVerdict.Ask, folder(BUILDS, rule("/root/builds/*", AccessEffect.ALLOW)))
+        assertEquals(AccessVerdict.Ask, folder(BUILDS, rule("/root/*", AccessEffect.ALLOW)))
+        assertEquals(AccessVerdict.Allow, folder("/workspace"))
+    }
+
+    @Test
+    fun `a folder is refused when a deny rule covers something in it`() {
+        val all = rule("/**", AccessEffect.ALLOW)
+        listOf(ALL_BUILDS, "/root/builds/keys/**", "/root/builds/*/id.key", "/root/**/id.key", "/root/builds/a.txt").forEach {
+            assertTrue(it, folder(BUILDS, all, rule(it, AccessEffect.DENY)) is AccessVerdict.Deny)
+        }
+        listOf("/root/other/**", "/root/*.key", "/root/builds2/**", "/sdcard/**/id.key").forEach {
+            assertEquals(it, AccessVerdict.Allow, folder(BUILDS, all, rule(it, AccessEffect.DENY)))
+        }
+        assertTrue(folder("/sdcard", all, rule("/storage/emulated/0/DCIM/**", AccessEffect.DENY)) is AccessVerdict.Deny)
+    }
+
+    @Test
+    fun `a folder that holds AndCode's own folders is refused whatever the rules say`() {
+        val all = rule("/**", AccessEffect.ALLOW)
+        listOf("/", "/root", "/root/.local", "/root/.andcode").forEach { assertTrue(it, folder(it, all) is AccessVerdict.Deny) }
+        assertEquals(AccessVerdict.Allow, folder("/root/.gradle", all))
+    }
+
+    @Test
+    fun `always covers all of a folder, and paths share their deepest folder`() {
+        assertEquals(ALL_BUILDS, NativeAccessPolicy.alwaysPattern(AccessTarget(BUILDS, folder = true)))
+        val file = AccessTarget("/root/builds/a/x.txt")
+        assertEquals("/root/builds/a", NativeAccessPolicy.commonFolder(listOf(file, AccessTarget("/root/builds/a/y.txt"))))
+        assertEquals(BUILDS, NativeAccessPolicy.commonFolder(listOf(file, AccessTarget("/root/builds/b", folder = true))))
+        assertEquals("/", NativeAccessPolicy.commonFolder(listOf(file, AccessTarget("/sdcard/y.txt"))))
+    }
+
+    private companion object {
+        const val BUILDS = "/root/builds"
+        const val ALL_BUILDS = "/root/builds/**"
+    }
 }

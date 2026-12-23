@@ -123,9 +123,9 @@ server installed in the project, which runs the project's code, once **Use insta
 on: Plan does not pre-approve them, and the hook leaves them out of the reading kind while language servers
 are on (`ANDCODE_LSP`, else the app's `language-servers.json`, as the files server decides). Servers that would
 download dependencies or build the project start offline or not at all unless a call passes `allow_build: true`.
-Unlike Read, which asks before a file outside the project, these tools take any path, so in Plan they can
-read such a file without asking; it reaches only the model, as anything Accept edits' pre-approved Bash reads
-does. `files_structural_search` runs ast-grep with an empty config of the server's own
+Outside the project and `/workspace` the file tools ask in every mode, as Read does: AndCode's own **Native
+tool access** rules decide, or its approval card (`andcode-files-access.py`, `FilesAccessBridge`), whatever
+`--allowedTools` or an always-allow rule for the tools says. `files_structural_search` runs ast-grep with an empty config of the server's own
 (`~/.cache/andcode/ast-grep/sgconfig.yml`), never the project's `sgconfig.yml`, whose custom languages
 make older ast-grep releases load a native library from the project. Symbol reads start ctags with
 `--options=NONE`, so no `.ctags.d` or `ctags.d` of the project's applies, and `run_environment` asks each

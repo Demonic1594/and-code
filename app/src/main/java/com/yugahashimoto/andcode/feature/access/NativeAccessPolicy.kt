@@ -13,6 +13,9 @@ enum class AccessEffect { ALLOW, DENY }
 enum class NativeTool(val id: String) {
     ANDROID_INSTALL_APK("android_install_apk"),
     WATCH_FILE("watch_file"),
+
+    /** Every tool of the files server (`and-code-files`), which reads and searches files. */
+    READ_FILES("read_files"),
     ;
 
     companion object {
@@ -30,6 +33,12 @@ data class AccessRule(
     val tool: String,
     val pattern: String,
     val effect: AccessEffect,
+)
+
+/** A path a tool wants to reach; with [folder], everything in it too, as a search of it does. */
+data class AccessTarget(
+    val path: String,
+    val folder: Boolean = false,
 )
 
 /** What the policy says about one use of a path, before anyone is asked. */
@@ -53,6 +62,10 @@ sealed interface AccessVerdict {
  * 4. The workspace (`/workspace`) is allowed, as it always was.
  * 5. An Allow rule allows.
  * 6. Anything else is asked.
+ *
+ * A folder is reached with all that is in it ([AccessTarget.folder]). Outside the workspace it is
+ * refused when one of AndCode's own folders is in it or a Deny rule covers something in it, and an
+ * Allow rule has to cover all of it.
  */
 object NativeAccessPolicy {
     const val ANY_TOOL = "*"
@@ -61,22 +74,29 @@ object NativeAccessPolicy {
     private const val VOLUMES = "/storage"
     private val SHARED_STORAGE_ALIASES = listOf("/storage/emulated/0", "/storage/self/primary")
 
-    private val PROTECTED =
+    /** AndCode's bridges and what else it keeps for itself; keep in step with `OWN` in andcode-files-access.py. */
+    internal val OWN_FOLDERS =
         listOf(
             "/root/.local/share/and-code",
             "/root/.andcode",
             "/root/.and-code",
             "$WORKSPACE/.and-code",
-            "/proc",
-            "/sys",
-            "/dev",
         )
+
+    private val PROTECTED = OWN_FOLDERS + listOf("/proc", "/sys", "/dev")
 
     fun decide(
         tool: NativeTool,
         path: String,
         rules: List<AccessRule>,
+    ): AccessVerdict = decide(tool, AccessTarget(path), rules)
+
+    fun decide(
+        tool: NativeTool,
+        target: AccessTarget,
+        rules: List<AccessRule>,
     ): AccessVerdict {
+        val path = target.path
         val clean = canonical(path) ?: return AccessVerdict.Deny("$path is not an absolute path without '..'")
         val applicable = rules.filter { it.tool == ANY_TOOL || it.tool == tool.id }
         return when {
@@ -84,7 +104,11 @@ object NativeAccessPolicy {
             applicable.any { it.effect == AccessEffect.DENY && matches(it.pattern, clean) } ->
                 AccessVerdict.Deny("a Deny rule in AndCode's settings covers $clean")
             isWithin(clean, WORKSPACE) -> AccessVerdict.Allow
-            applicable.any { it.effect == AccessEffect.ALLOW && matches(it.pattern, clean) } -> AccessVerdict.Allow
+            target.folder && PROTECTED.any { isWithin(it, clean) } ->
+                AccessVerdict.Deny("$clean holds AndCode's own folders, which agents never reach; name a folder below it")
+            target.folder && applicable.any { it.effect == AccessEffect.DENY && reachesInto(it.pattern, clean) } ->
+                AccessVerdict.Deny("a Deny rule in AndCode's settings covers something in $clean; name a folder or file it does not cover")
+            applicable.any { it.effect == AccessEffect.ALLOW && covers(it.pattern, clean, target.folder) } -> AccessVerdict.Allow
             else -> AccessVerdict.Ask
         }
     }
@@ -93,8 +117,12 @@ object NativeAccessPolicy {
      * What "always" on a card for [path] saves: every file in the folder it is in, at any depth. A
      * file directly under `/` saves only itself, so one answer never covers the whole file system.
      */
-    fun alwaysPattern(path: String): String {
-        val clean = canonical(path) ?: return path
+    fun alwaysPattern(path: String): String = alwaysPattern(AccessTarget(path))
+
+    /** The same for a [target]: for a folder, everything in it. */
+    fun alwaysPattern(target: AccessTarget): String {
+        val clean = canonical(target.path) ?: return target.path
+        if (target.folder && clean != "/") return "$clean/**"
         val folder = clean.substringBeforeLast('/')
         return if (folder.isEmpty()) clean else "$folder/**"
     }
@@ -136,13 +164,47 @@ object NativeAccessPolicy {
         return globRegex(trimmedPattern).matches(clean)
     }
 
+    /** Whether [pattern] matches [path] and, for a [folder], everything in it. */
+    private fun covers(
+        pattern: String,
+        path: String,
+        folder: Boolean,
+    ): Boolean = matches(pattern, path) && (!folder || pattern.trim().endsWith("**"))
+
+    /** Whether [pattern] can match something in the [folder], which is clean. */
+    private fun reachesInto(
+        pattern: String,
+        folder: String,
+    ): Boolean {
+        val wanted = sharedStorageName(pattern.trim()).split('/').filter { it.isNotEmpty() && it != "." }
+        val names = folder.split('/').filter { it.isNotEmpty() }
+        names.forEachIndexed { level, name ->
+            val part = wanted.getOrNull(level) ?: return false
+            // From here on it matches at any depth.
+            if ("**" in part) return globRegex(part.substringBefore("**") + "*").matches(name)
+            if (!globRegex(part).matches(name)) return false
+        }
+        return wanted.size > names.size
+    }
+
+    /** The deepest folder that holds all of [targets], which are clean paths; `/` when they share none. */
+    fun commonFolder(targets: List<AccessTarget>): String {
+        val folders =
+            targets.map { target ->
+                val names = target.path.split('/').filter { it.isNotEmpty() }
+                if (target.folder) names else names.dropLast(1)
+            }
+        val shared = folders.reduce { common, next -> common.zip(next).takeWhile { (a, b) -> a == b }.map { it.first } }
+        return "/" + shared.joinToString("/")
+    }
+
     /** Whether a rule's [pattern] can be saved: absolute, without `..`. */
     fun isValidPattern(pattern: String): Boolean = normalize(pattern.replace("*", "x")) != null
 
     private fun isWithin(
         path: String,
         root: String,
-    ): Boolean = path == root || path.startsWith("$root/")
+    ): Boolean = path == root || root == "/" || path.startsWith("$root/")
 
     private fun globRegex(pattern: String): Regex {
         val out = StringBuilder()

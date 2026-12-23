@@ -246,6 +246,7 @@ def _resolve(path):
     target = Path(os.path.expanduser(str(path or "."))).resolve()
     if not target.exists():
         raise ToolError(f"no such file or directory: {path}")
+    ACCESS.require(os.path.expanduser(str(path or ".")), target)
     return target
 
 
@@ -298,6 +299,7 @@ def _resolve_in(path, root):
     for base in (Path(root), Path.cwd()):
         target = Path(base, given).resolve()
         if target.is_file() and target not in found:
+            ACCESS.require(os.path.join(base, given), target)
             found.append(target)
     if not found:
         raise ToolError(f"no such file: {path} (looked in the project {root} and in {Path.cwd()})")
@@ -4190,6 +4192,10 @@ def _load_module(file_name, module_name):
     return module
 
 
+# Where the tools may read: the project, and what the user allows outside it (no tools of its own).
+ACCESS = _load_module("andcode-files-access.py", "andcode_files_access")
+ACCESS.S = globals()
+
 # The language-server client (no tools of its own); None on an older guest without the file.
 LSP = _load_module("andcode-files-lsp.py", "andcode_files_lsp")
 
@@ -4296,9 +4302,10 @@ def handle(msg):
         handler = HANDLERS.get(name) if isinstance(name, str) else None
         if handler is None:
             return _tool_reply(mid, f"unknown tool: {name}", True)
-        _warm_language_server(name, params.get("arguments"))
         args = params.get("arguments") or {}
         try:
+            ACCESS.begin(params, name in EDITING_TOOLS)
+            _warm_language_server(name, args)
             with _builds_for(args):
                 return _tool_reply(mid, handler(args), False)
         except ToolError as exc:
@@ -4308,6 +4315,8 @@ def handle(msg):
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
 
 
+# These write in the project alone, so they never ask to read outside it.
+EDITING_TOOLS = {"files_edit", "files_apply_patch", "files_structural_replace", "files_rename_symbol"}
 # Tools whose files an agent goes on to ask about: reading or editing one starts its language server.
 WARM_TOOLS = {"files_read_symbol", "files_read_slices", "files_edit", "files_project_map", "files_outline"}
 
