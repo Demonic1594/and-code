@@ -1650,11 +1650,23 @@ class _Rename:
     def _judged(self, file, number, column):
         if self._out_of_reach(file, number, column):
             return OTHER, ""
-        for ask in (self._as_declaration, self._as_quoted, self._as_import, self._as_form):
+        for ask in (self._as_declaration, self._as_quoted, self._as_import, self._as_form, self._as_use):
             said = ask(file, number, column)
             if said is not None:
-                return said
-        return self._as_use(file, number, column)
+                return self._as_followed(file, number, column) or said if said[0] == UNSURE else said
+        return OTHER, ""
+
+    def _as_followed(self, file, number, column):
+        """The verdict on a place that the text leaves open, by what the syntax tree of a script says of it and of the files it names; None where
+        that does not settle it, and for ``{ name }``, which is both a value and a key."""
+        if self.kin != "js" or file.reading is None or not self.target.member or re.match(r"\s*(?:[,}]|$)", file.line(number)[column + len(self.name) :]):
+            return None
+        hit = self.graph._tree_hit(file.path, file.model, file.reading, file.source, number, self.name, column)  # skipcq: PYL-W0212
+        if hit is None:
+            return None
+        everyone = [*self.family.nodes, *self.rivals]
+        sure = [self.graph._tree_edge(hit[0], node, self.alone, everyone, everyone) for node in self.family.nodes]  # skipcq: PYL-W0212
+        return (EXACT, "") if EXACT in sure else (OTHER, "") if set(sure) == {OTHER} else None
 
     def _out_of_reach(self, file, number, column):
         """Whether what is at [column] of line [number] cannot be what is renamed: in a file of another language, a word of

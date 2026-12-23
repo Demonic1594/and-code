@@ -143,6 +143,10 @@ open class FilesScriptProject {
             process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0
         }.getOrDefault(false)
 
+    /** Whether the server reads TypeScript and JavaScript by their syntax trees here (`andcode-files-syntax-js.py`). */
+    protected fun readsScriptsByTree(): Boolean =
+        starts("python3", "-I", "-c", "import tree_sitter, tree_sitter_typescript, tree_sitter_javascript")
+
     companion object {
         val script: File =
             listOf("src/main/assets/scripts/andcode-files-mcp.py", "app/src/main/assets/scripts/andcode-files-mcp.py")

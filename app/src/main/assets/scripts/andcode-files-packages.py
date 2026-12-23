@@ -190,6 +190,10 @@ class Packages:
         found = self._modules_of([each for held in self.packages.values() for each in held if each[0] in bases], inner)
         return found or {os.path.join(base, inner or "index") for base in bases if _within(base, self.root)} or None
 
+    def of_folder(self, folder):
+        """The modules that the package in [folder] may be, by its package.json, each without its suffix; none where there is no such file."""
+        return self._modules_of([each for held in self.packages.values() for each in held if each[0] == folder], "")
+
     @staticmethod
     def _modules_of(packages, inner):
         """The modules that [inner] may be of any of [packages], each a folder with what its package.json says."""

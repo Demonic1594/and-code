@@ -393,6 +393,13 @@ importで決める。`Instant.now()` や `Math.max()` のようなJava自身の�
 ものとは数えない。アプリが導入するアーカイブに入るのは `file-tools-deps-v2` からで、それまでは従来どおり
 行パターンで読む。
 
+`tree-sitter-typescript` と `tree-sitter-javascript` もimportできれば、TypeScript、TSX、JavaScriptのファイルも同じように
+読む（`andcode-files-syntax-js.py`）。メソッド、フィールド、定数やオブジェクトに入れた関数、`prototype` や `exports` に
+置いた関数が定義になる。使用の行き先は `andcode-files-js.py` が決める。ブロックのスコープ、import、`export { } from` と
+`export *` をたどり、レシーバーは書かれた型（JavaScriptではJSDocの型）でたどる。読むのはその道筋にあるファイルだけで、
+全体の索引は作らない。書かれていない型（型検査でしか分からないもの）は推測せず、従来の行パターンの重みを使う。
+同じく `file-tools-deps-v2` のアーカイブから入る。
+
 - **導入元**: どの配布版にもパッケージがなく、PyPIには電話のゲスト（Alpine arm64）向けのビルドがなく、
   1つのCPython向けにビルドしたwheelは別のバージョンでは読めないため、このリポジトリのCI
   （`.github/workflows/file-tools-deps.yml`）がsdistからビルドする。`file-tools-deps-vN` タグの

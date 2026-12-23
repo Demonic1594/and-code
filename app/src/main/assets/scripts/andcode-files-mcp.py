@@ -2434,6 +2434,9 @@ def _server_references(name, simple, qualifier, root, base, args, matches):
         out.append("Not from a language server: " + "; ".join(reasons[:2]) + ".")
     return "\n".join(out), None
 
+_SPELLED = {"javascript": "JavaScript", "typescript": "TypeScript"}
+
+
 # Every way of asking for uses, each with its rules; the complexity predates the syntax trees. skipcq: PY-R1000
 def tool_find_references(args):
     name = str(args.get("name") or "").strip()
@@ -2474,10 +2477,15 @@ def tool_find_references(args):
     known = read is None or read[1]
     labels, others, by_tree = (read[0], read[2], read[3]) if read else ({}, set(), 0)
     picked = bool(args.get("file")) or line is not None
+    files_all = len({m[0] for m in matches})
+    if known and read is not None:
+        spelled = {str(_canonical(Path(base, m[0]))): m[0] for m in matches}
+        shown = {(m[0], m[1]) for m in matches}
+        more = [(spelled.get(path, path), number, text, False) for (path, number), text in sorted(graph.lines_named_otherwise().items())]
+        matches += [m for m in more if m[:2] not in shown]
     # Where a tree read the file, a line it found to be no use of the definition is left out and counted at the end;
     # text: true lists every line that mentions the name, as it does when a language server is on.
     text_only = args.get("text") is True
-    files_all = len({m[0] for m in matches})
     read_as = {SOURCE_EXTENSIONS.get(Path(m[0]).suffix.lower()) for m in matches}.intersection(TREE_LANGUAGES)
     if others and not text_only:
         matches = [m for m in matches if (m[0], m[1]) not in others]
@@ -2499,7 +2507,7 @@ def tool_find_references(args):
         + (f", first {max_results} shown" if len(matches) > max_results else "")
     ]
     if by_tree:
-        langs = " and ".join(sorted(lang.capitalize() for lang in read_as))
+        langs = " and ".join(sorted(_SPELLED.get(lang, lang.capitalize()) for lang in read_as))
         reading = (
             f"{langs} files were read from their syntax trees where the guest has them ({by_tree} of the {files_all} file(s) here): "
             f"{TREE_LISTING_TEXT if text_only else TREE_LISTING}."
@@ -4347,6 +4355,10 @@ def _load_syntax():
     if syntax is not None and java is not None:
         java.register(syntax)
         syntax.add("java", java)
+    script = _load_module("andcode-files-syntax-js.py", "andcode_files_syntax_js")
+    if syntax is not None and script is not None:
+        script.register(syntax)
+        syntax.add_all(script)
     return syntax
 
 
@@ -4360,6 +4372,11 @@ GREP = _load_module("andcode-files-grep.py", "andcode_files_grep")
 TEXT = _load_module("andcode-files-text.py", "andcode_files_text")
 PACKAGES = _load_module("andcode-files-packages.py", "andcode_files_packages")
 
+# What a name of a TypeScript or a JavaScript file reaches in the others (no tools of its own); None without the file.
+SCRIPTS = _load_module("andcode-files-js.py", "andcode_files_js")
+if SCRIPTS is not None:
+    SCRIPTS.register(globals())
+
 # Syntax trees (no tools of its own): None without the file, and no language read by tree where the guest's
 # Python lacks tree-sitter or a grammar. Every such language answers by line pattern, as it always did.
 SYNTAX = _load_syntax()
@@ -4370,6 +4387,14 @@ if "java" in TREE_LANGUAGES:
     # stand before a use, `new` and `return` are told apart by their letters, as ripgrep looks at nothing behind a match.
     word = r"(?:[^\Wnw]|\$|" + "|".join(rf"(?:^|[^{each[-1 - at]}])" + each[len(each) - at :] for each in ("new", "return") for at in range(1, len(each))) + r"|[\w$](?:new|return))\s"
     _DEFINED_BETWEEN["java"] = (r"(?:^|" + word + r"|[>\],]|\.\.\.|\*/)\s*", r"\s*(?:$|[(=;,)\[{<@/]|(?:extends|implements|permits)\b)")
+for _script in {"javascript", "typescript"}.intersection(TREE_LANGUAGES):
+    # A parse finds methods, fields and functions that an object, an interface or a prototype holds: the name stands at the start of a line, after a
+    # modifier or another entry, or on exports, a prototype or a class.
+    _DEFINED_BETWEEN[_script] = (
+        r"(?:^|[{,;*#]|\b(?:get|set|async|static|public|private|protected|readonly|abstract|override|declare|accessor|function|class|const|let|var|interface|"
+        r"type|enum|namespace|module)\s|\b(?:exports|prototype)\.|^\s*[A-Z][\w$]*\.)\s*",
+        r"\s*(?:$|[(<:=?!;,{]|(?:extends|implements)\b)",
+    )
 if "kotlin" in TREE_LANGUAGES:
     # A parse also finds a property of a class and a value of a file, so a line may define a name after
     # val or var: the line patterns alone never can, and the gate stays as it was where there is no tree.

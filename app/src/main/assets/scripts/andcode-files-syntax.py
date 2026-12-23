@@ -43,6 +43,7 @@ as it did before, by line patterns.
 import collections
 import hashlib
 import importlib
+import marshal
 import os
 import re
 import sys
@@ -54,6 +55,8 @@ CACHE_ENTRIES = 2000  # files whose definitions are kept in memory, the least re
 
 # The grammar package of each language read by tree, under the name SOURCE_EXTENSIONS gives the language.
 GRAMMARS = {"kotlin": "tree_sitter_kotlin"}
+SECOND: set = set()  # the grammars that are one more way to read a language
+LANGUAGE_OF: dict = {}  # what gives the grammar in a package that has more than one
 
 # One pattern per kind of declaration. ``@decl`` are the definitions; ``@block`` are the places whose own
 # declarations are locals (an init block, a secondary constructor); ``@anonymous`` is an object literal,
@@ -117,7 +120,7 @@ def _load(language):
                     _from_bundle()
                     core = importlib.import_module("tree_sitter")
                     grammar = importlib.import_module(GRAMMARS[language])
-                    parsed = core.Language(grammar.language())
+                    parsed = core.Language(getattr(grammar, LANGUAGE_OF.get(language, "language"))())
                     loaded = (core, parsed, core.Query(parsed, _QUERIES[language]), core.Query(parsed, IDENTIFIERS[language]))
             except Exception:  # noqa: BLE001 - ImportError, or a grammar the installed tree-sitter cannot load
                 loaded = False
@@ -126,8 +129,8 @@ def _load(language):
 
 
 def languages():
-    """The languages whose files this server reads by tree, sorted."""
-    return tuple(sorted(language for language in GRAMMARS if _load(language)))
+    """The languages whose files this server reads by tree, sorted. A second grammar of one of them is loaded by the first file that needs it."""
+    return tuple(sorted(language for language in GRAMMARS if language not in SECOND and _load(language)))
 
 
 def definitions(language, text, fallback=None):
@@ -225,7 +228,8 @@ def unpacked(extra):
     to. "bare": as _without_this gives them. "cast": the first byte of each place where ``this`` is asked what it is, or
     taken for something else, and "is": where anything is. Every type is its last name alone; where one is written with more,
     "full" has it: (first byte of the declaration or of the anonymous object, last name) -> as written, or "" where the
-    same declaration writes two types that end alike; a local's under ("loc", its first byte, its name).
+    same declaration writes two types that end alike; a local's under ("loc", its first byte, its name). "js" is what
+    andcode-files-syntax-js.py says besides of a file of its languages, None for any other.
     """
     uses = [(name, int(offset), kind, _steps(chain), int(owner)) for name, offset, kind, chain, owner in _rows(extra["use"])]
     full = {}
@@ -239,7 +243,7 @@ def unpacked(extra):
     lambdas = [(int(first), int(last), tuple(names.split(",")) if names else ()) for first, last, names in _rows(extra["lam"])]
     own = [(name, int(first), int(last)) for name, first, last in _rows(extra["own"])]
     errors, bare, cast, asked = ([tuple(map(int, row)) for row in _rows(extra[key])] for key in ("err", "bare", "cast", "is"))
-    return {"use": uses, "loc": locals_, "def": defs, "err": errors, "anon": anonymous, "lam": lambdas, "own": own, "full": full,
+    return {"js": marshal.loads(extra["js"]) if extra.get("js") else None, "use": uses, "loc": locals_, "def": defs, "err": errors, "anon": anonymous, "lam": lambdas, "own": own, "full": full,
             "bare": bare, "cast": [offset for offset, in cast], "is": [offset for offset, in asked]}
 
 
@@ -1169,6 +1173,33 @@ def add(language, module):
         return module.reading(source, declared, core.QueryCursor(identifiers).captures(tree.root_node), broken)
 
     _READERS[language], _READINGS[language] = definitions_of, reading_of
+
+
+def add_all(module):
+    """Reads the languages of [module], one that says itself which of its grammars reads a file best (its parse)."""
+    SECOND.update(module.SECOND)
+    for language, grammar in module.LANGUAGES.items():
+        GRAMMARS[language], _, LANGUAGE_OF[language] = grammar.partition(":")
+        LANGUAGE_OF[language] = LANGUAGE_OF[language] or "language"
+        _QUERIES[language], IDENTIFIERS[language] = module.DECLARATIONS[language], module.IDENTIFIERS[language]
+        _READERS[language], _READINGS[language] = _by_the_best(language, module)
+
+
+def _by_the_best(language, module):
+    """(what gives the definitions, what gives the reading) of a file of [language] by the grammar that [module] picks."""
+    def declared_in(source):
+        (core, _, query, identifiers), tree = module.parse(language, source, _load)
+        return core.QueryCursor(identifiers), tree, _declarations(core, query, tree, source, module.AT_THE_TOP)
+
+    def definitions_of(_, source, fallback):
+        _, _, (declared, whole, _) = declared_in(source)
+        return _completed(module.definitions(source, declared), whole, fallback)
+
+    def reading_of(_, source):
+        cursor, tree, (declared, _, broken) = declared_in(source)
+        return module.reading(source, declared, cursor.captures(tree.root_node), broken, language)
+
+    return definitions_of, reading_of
 
 
 def scope_variants(scope, companion=None):

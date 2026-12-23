@@ -1,0 +1,837 @@
+"""What a name of a TypeScript or a JavaScript file reaches, for the call graph of the and-code-files MCP server.
+
+Loaded by ``andcode-files-mcp.py``; ``andcode-files-graph.py`` asks it about each use that a syntax tree read
+(andcode-files-syntax-js.py, whose reading of a file this module follows from one file to the next). It has no tools of its own.
+
+- A name alone means what the innermost block around it that declares it says: a local, a definition of the file, or an import, which is
+  followed to the module it names and through every ``export { name } from`` and ``export *`` on the way. Types and values
+  of one name are kept apart, as TypeScript does; the declarations it merges (an interface and a class, each signature of a
+  function) are one.
+- A member is looked for in what stands before its dot: a module, a class, an object, or a value whose type is written, or plainly
+  made: a parameter's, a field's, what a function says it gives, what the function that a callback is given to says it calls it with.
+- What the files do not write (a type that only a type check works out) is not guessed: the line patterns weigh that use, as where no
+  tree is read.
+
+Only the files on the way are read, each once a tool call, within the time that call has for this (_on_chain_time of the graph).
+"""
+
+import os
+import re
+
+S = None  # the files server's globals, set by register()
+
+SUFFIXES = (".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs")
+LANGUAGES = ("javascript", "typescript")
+MAX_DEEP = 14  # steps from one type to the next that are followed
+_FAR = 1 << 40  # where a name of the whole file ends (see andcode-files-syntax-js.py)
+_OUTSIDE = ("outside",)  # something of the language or of a library: none of its members is the project's
+# What a list gives back of what it holds, and what gives a list of the same.
+_ONE_OF_A_LIST = {"shift", "pop", "at", "find", "findLast"}
+_A_LIST_LIKE_IT = {"slice", "filter", "concat", "reverse", "sort", "splice", "toSorted", "toReversed", "values"}
+_CLOSED, _LIBRARY, _OPEN = "closed", "library", "open"  # what is known of the members a type does not say itself
+# Types of the language that stand for what they are given, and the one that waits for it.
+_SAME_AS = {"Partial", "Required", "Readonly", "NonNullable", "Pick", "Omit", "Awaited", "Extract", "Exclude", "NoInfer"}
+_WAITS = {"Promise", "PromiseLike"}
+
+
+class _Server:
+    """The files server's globals, looked up when they are used, so what the server sets up later is seen too."""
+
+    def __init__(self, namespace):
+        self._namespace = namespace
+
+    def __getattr__(self, name):
+        try:
+            return self._namespace[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
+def register(namespace):
+    """Called by andcode-files-mcp.py with its globals."""
+    global S  # skipcq: PYL-W0603 - the server it is loaded by, once
+    S = _Server(namespace)
+
+
+def _graph():
+    return S.MODULES["andcode_files_graph"]
+
+
+def _held(what):
+    """What this tool call found out so far of [what] (see _kept of the graph)."""
+    return _graph()._kept("js " + what)  # skipcq: PYL-W0212
+
+
+def _asked(weigh, *asked):
+    """What [weigh] says of [asked] within the time that the tool call has for this (_on_chain_time of the graph); None once that is spent, and for types that
+    lead into each other without an end."""
+    try:
+        return _graph()._on_chain_time(weigh, *asked)  # skipcq: PYL-W0212
+    except RecursionError:
+        return None
+
+
+# ----------------------------------------------------------------------------- the files
+
+
+def _read(path):
+    """What the tree said of the file [path] for this module, or None where no tree reads it."""
+    known = _held("read")
+    if path not in known:
+        graph = _graph()
+        graph._check_time()  # skipcq: PYL-W0212
+        language = graph._language(path)  # skipcq: PYL-W0212
+        known[path] = _indexed(graph._reading(path, {"lang": language}, None)[0]) if language in LANGUAGES else None  # skipcq: PYL-W0212
+    return known[path]
+
+
+def _indexed(reading):
+    """The part of a [reading] that is this module's, with its rows by name, or None."""
+    said = reading and reading["js"]
+    if said and "by" not in said:
+        by, places, holders = {}, {}, {}
+        for row in said["bound"]:
+            by.setdefault(row[0], []).append(row)
+            if row[4] == "at":
+                places[row[5]] = row
+        for holder, members in said["has"].items():
+            for name, rows in members.items():
+                holders.update({at: (holder, name) for at, _ in rows})
+        said.update(by=by, places=places, holders=holders, kinds={at: held[2] for at, held in reading["def"].items()}, broken=bool(reading["err"]))
+    return said
+
+
+def _beside(stem):
+    """The files of the module [stem], a path without its suffix: its own, or those of the folder's index."""
+    known = _held("files")
+    if stem not in known:
+        inside = os.path.join(stem, "index")
+        known[stem] = [stem + suffix for suffix in SUFFIXES if os.path.isfile(stem + suffix)] or [inside + suffix for suffix in SUFFIXES if os.path.isfile(inside + suffix)]
+    return known[stem]
+
+
+def _packages():
+    """What the project calls its own modules besides their paths, or None."""
+    graph = _graph()
+    return graph._js_packages(getattr(graph._TREE_CALL, "root", None) or os.getcwd())  # skipcq: PYL-W0212
+
+
+def _by_its_path(module, caller):
+    """As _modules, for a module that is named by where it is from [caller]; a folder may have a package.json that says what it is."""
+    path = os.path.normpath(os.path.join(os.path.dirname(caller), module))
+    found, packages = _beside(S.PACKAGES.stem(path)) or _beside(path), _packages()
+    if not found and packages is not None:
+        found = [file for stem in sorted(packages.of_folder(path)) for file in _beside(stem)]
+    return found or ([] if os.path.isfile(path) else None)  # a style sheet, a picture
+
+
+def _modules(module, caller):
+    """The files of the project that [module] is in the file [caller]; none where it is a library's, and None where nothing says which."""
+    if module.startswith("."):
+        return _by_its_path(module, caller)
+    packages = _packages()
+    inside = packages.inside(module, caller) if packages is not None else None
+    if inside is None:
+        return [] if packages is not None and packages.outside(module, caller) else None
+    return [path for stem in sorted(inside) for path in _beside(stem)] or None
+
+
+# ----------------------------------------------------------------------------- names
+
+
+def _row_of(path, offset, name, space=None):
+    """The rows of what [name] is bound to at the byte [offset] of the file [path], the innermost; of a [space], "t" a type or "v" a value, where one is given."""
+    said = _read(path)
+    rows = [row for row in said["by"].get(name, ()) if row[2] <= offset < row[3] and (space is None or row[1] in (space, "b"))] if said else []
+    least = min((row[3] - row[2] for row in rows), default=0)
+    return [row for row in rows if row[3] - row[2] == least]
+
+
+def _of_the_space(targets, space):
+    """[targets] without the ones that are only a type where a value is meant ([space] "v"), or only a value where a type is ("t"), if any is left: a module
+    may export an interface and a constant of one name."""
+    def fits(target):
+        row = _read(target[1])["places"].get(target[2]) if target is not None and target[0] == "at" else None
+        return row is None or row[1] in (space, "b")
+
+    return [target for target in targets if fits(target)] or targets
+
+
+def _targets(path, row):
+    """What the [row] of a name of the file [path] stands for: [("at", file, place), ("all", file), ("is", file, type), _OUTSIDE or None, ...]."""
+    how, where = row[4:]
+    if how == "import":
+        return _follow(path, *_read(path)["imports"][where])
+    return [("at" if how == "at" else "alias" if how == "alias" else "local", path, where)]
+
+
+def _follow(path, module, what):
+    """What the file [path] gets where it takes [what] of [module]."""
+    files = _modules(module, path)
+    if files is None:
+        return [None]
+    if not files:
+        return [_OUTSIDE]
+    found = []
+    for file in files:
+        found += _whole(file) if what in ("*", "=") else _exported(file, what)
+    return found or [None]
+
+
+def _whole(path):
+    """What ``require`` or ``import *`` gives of the file [path]: what it exports as one, else all of its exports."""
+    return _exported(path, "=") or [("all", path)]
+
+
+def _exported(path, name, seen=()):
+    """What the module [path] exports as [name], as _targets gives it; none where it has none of the name."""
+    known = _held("exported")
+    if (path, name) in known:
+        return known[path, name]
+    if path in seen:
+        return []
+    found = _find_export(path, name, (*seen, path))
+    if not seen:  # of modules that hand on each other, one asked on the way does not say all it has
+        known[path, name] = found
+    return found
+
+
+def _find_export(path, name, seen):
+    said = _read(path)
+    if said is None:
+        return [None]
+    found = [target for exported, how, what in said["exports"] if exported == name for target in _given(path, how, what)]
+    if name == "=":
+        return found
+    if name == "default":
+        found = found or _exported(path, "=", seen[:-1])
+    else:
+        found = found or _declared_for_all(path, said, name) or [target for module in said["stars"] for target in _by_a_star(path, module, name, seen)]
+    return found or ([None] if said["broken"] else [])
+
+
+def _declared_for_all(path, said, name):
+    """What a ``.d.ts`` file gives as [name] without saying that it exports it."""
+    rows = said["by"].get(name, ()) if path.endswith(".d.ts") else ()
+    return [target for row in rows if row[3] == _FAR and row[4] == "at" for target in _targets(path, row)]
+
+
+def _given(path, how, what):
+    """What one export of the file [path] gives, by its row (see _Reader of andcode-files-syntax-js.py)."""
+    if how == "of":
+        return _follow(path, *what)
+    if how == "by":
+        rows = [row for row in _read(path)["by"].get(what, ()) if row[3] == _FAR]
+        return [target for row in rows for target in _targets(path, row)] or [None]
+    return [("at", path, what)] if how == "at" else [("is", path, what)]
+
+
+def _by_a_star(path, module, name, seen):
+    """What ``export * from`` [module] in the file [path] gives as [name]. A file whose text has neither the name nor another star is not parsed."""
+    files = _modules(module, path)
+    if files is None:
+        return []
+    found = []
+    for file in files:
+        text = S._read_text(file) or ""  # skipcq: PYL-W0212
+        if name in text or re.search(r"export\s*\*", text):
+            found += _exported(file, name, seen)
+    return found
+
+
+def _alike(path, at):
+    """The places of every declaration that is one with that at [at] of the file [path]: the signatures of a function, an interface and a class of one name."""
+    said = _read(path)
+    if said is None:
+        return {at}
+    row = said["places"].get(at)
+    if row is not None:
+        same = [other for other in said["by"][row[0]] if other[4] == "at" and other[2:4] == row[2:4]]
+        both = any(other[1] == "b" for other in same)  # a class is a type and a value, and so one with an interface of its name; a constant is not
+        return {other[5] for other in same if both or other[1] == row[1]}
+    holder = said["holders"].get(at)
+    if holder is None:
+        return {at}
+    static = {is_static for place, is_static in said["has"][holder[0]][holder[1]] if place == at}
+    return {place for place, is_static in said["has"][holder[0]][holder[1]] if is_static in static}
+
+
+# ----------------------------------------------------------------------------- values and types
+
+# A value is one of: ("one", file, place) an object of the class or the interface declared there, ("class", file, place) that itself, also an
+# enum or a namespace, ("object", file, place) an object literal or an object type, ("all", file) a module, ("function", file, type, place or None),
+# ("list", file, type of each), ("later", file, type), _OUTSIDE, or None for one that is not known.
+
+
+def _means(path, typed, deep=0):
+    """The values that the type [typed], as written in the file [path], may be of."""
+    if typed is None or deep > MAX_DEEP:
+        return [None]
+    known, key = _held("means"), (path, typed)
+    if key not in known:
+        known[key] = [None]  # one that leads back to itself
+        known[key] = _MEANT[typed[0]](path, typed, deep + 1) or [None]
+    return known[key]
+
+
+def _each(values, take):
+    """What [take] gives of each of [values], in one list; what is not known stays so, and what a library makes of something is not known:
+    it may be what it was given."""
+    found = []
+    for value in values:
+        found += [None] if value is None or value == _OUTSIDE else take(value)
+    return list(dict.fromkeys(found))
+
+
+def _named_by(targets, take):
+    """As _each, for what names stand for: one of a library stays that."""
+    return [value for target in targets for value in ([_OUTSIDE] if target == _OUTSIDE else _each([target], take))]
+
+
+def _by_name(path, typed, deep):
+    names, given, at = typed[1].split("."), typed[2], typed[3]
+    rows = _row_of(path, at, names[0], "t" if len(names) == 1 else None)
+    if not rows and _is_script(path):  # a comment of JavaScript names what a function makes by that function
+        return [("one", path, row[5]) for row in _row_of(path, at, names[0], "v") if row[4] == "at"] or [None]
+    if not rows:
+        return [None] if _read(path)["broken"] else _of_the_language(path, names[-1], given, deep)
+    targets = _of_the_space([target for row in rows for target in _targets(path, row)], "t" if len(names) == 1 else "v")
+    for name in names[1:]:
+        targets = [target for value in _named_by(targets, lambda target: _value_at(target, deep)) for target in _inside(value, name)]
+    return _named_by(targets, lambda target: _one_of(target, deep))
+
+
+def _of_the_language(path, name, given, deep):
+    if name in _WAITS:
+        return [("later", path, given[0] if given else None)]
+    if name in _SAME_AS and given:
+        return _means(path, given[0], deep)
+    if name == "ReturnType" and given:
+        return _means(path, ("call", given[0]), deep)
+    return [_OUTSIDE]
+
+
+def _one_of(target, deep):
+    """What a value is whose type is what [target] declares."""
+    how, path, where = (*target, None)[:3]
+    said = _read(path)
+    if how in ("local", "alias"):
+        value = _means(path, said["types"].get(where), deep)
+        return [("one", *each[1:]) if each is not None and each[0] == "class" else each for each in value]
+    if how != "at":
+        return [None]
+    kind = said["kinds"].get(where)
+    if kind == "type":
+        return _means(path, said["types"].get(where), deep)
+    return [("one", path, where)] if kind in ("class", "interface") else [_OUTSIDE] if kind == "enum" else [None]
+
+
+def _value_at(target, deep):
+    """What the value is that [target] names."""
+    how, path, where = (*target, None)[:3]
+    if how == "all":
+        return [target]
+    if how == "is":
+        return _means(path, where, deep)
+    said = _read(path)
+    if how == "at" and said["kinds"].get(where) in ("class", "enum", "namespace"):
+        return [("class", path, where)]
+    values = _means(path, said["types"].get(where), deep)
+    if how == "at":
+        return [("function", path, each[2], where) if each is not None and each[0] == "function" else each for each in values]
+    return values
+
+
+def _chained(path, typed, deep):
+    """What the names of [typed], ("of", names, at), lead to, one after another."""
+    names, at = typed[1].split("."), typed[2]
+    rows = _row_of(path, at, names[0], "v")
+    if not rows:
+        return [None] if names[0] in ("this", "super") or _read(path)["broken"] else [_OUTSIDE]
+    targets = _of_the_space([target for row in rows for target in _targets(path, row)], "v")
+    values = _named_by(targets, lambda target: _value_at(target, deep))
+    for name in names[1:]:
+        values = _each(values, lambda value, name=name: _called(value, deep) if name == "" else _member_values(value, name, deep))
+    return values
+
+
+def _called(value, deep):
+    """What calling [value] gives."""
+    if value[0] == "function":
+        return _means(value[1], value[2][1], deep)
+    if value[0] in ("one", "object"):
+        return [each for path, at in _members(value, "()")[0] for each in _means(path, ("call", _read(path)["types"].get(at)), deep)] or [None]
+    return [("one", *value[1:])] if value[0] == "class" else [None]
+
+
+def _call_of(path, typed, deep):
+    if typed[1] is None:
+        return [None]
+    return _each(_means(path, typed[1], deep), lambda value: _called(value, deep))
+
+
+def _made(value, deep):
+    """What ``new`` makes of [value]."""
+    if value[0] == "class":
+        return [("one", *value[1:])]
+    if value[0] == "function" and value[3] is not None:
+        return [("one", value[1], value[3])]
+    if value[0] in ("one", "object"):
+        return [each for path, at in _members(value, "new")[0] for each in _means(path, _read(path)["types"].get(at), deep)] or [None]
+    return [None]
+
+
+def _built(value, deep):
+    """What the constructor of the class [value] takes, as a function."""
+    if value[0] != "class":
+        return [None]
+    return [each for path, at in _members(("one", *value[1:]), "constructor")[0] for each in _means(path, _read(path)["types"].get(at), deep)] or [None]
+
+
+def _given_to(path, typed, deep):
+    """What stands at one place of what a function takes, ("arg", function, index)."""
+    def taken(value):
+        if value[0] in ("one", "object"):
+            return [each for file, at in _members(value, "()")[0] for held in _means(file, _read(file)["types"].get(at), deep) if held for each in taken(held)] or [None]
+        takes = value[2][2] if value[0] == "function" else ()
+        if len(takes) <= typed[2] and not (takes and takes[-1] is not None and takes[-1][0] == "each"):  # ``...rest`` takes all that follow
+            return [None]
+        return _means(value[1], takes[min(typed[2], len(takes) - 1)], deep)
+
+    return _each(_means(path, typed[1], deep), taken)
+
+
+def _member_values(value, name, deep):
+    """What the member [name] of [value] is."""
+    if value[0] == "all":
+        return _named_by(_exported(value[1], name) or [None], lambda target: _value_at(target, deep))
+    if value[0] == "list":
+        return [_of_a_list(value, name)]
+    if value[0] == "class" and name == "prototype":
+        return [("one", *value[1:])]
+    found, more = _members(value, name)
+    if not found:
+        return [_OUTSIDE] if more == _LIBRARY else [None]
+    return [each for path, at in found for each in _value_at(("at", path, at), deep)]
+
+
+def _of_a_list(value, name):
+    """The method [name] of a list, as a function: what it gives, and that it calls what it is given with one of the list."""
+    each = value[2]
+    gives = each if name in _ONE_OF_A_LIST else ("array", each) if name in _A_LIST_LIKE_IT else None
+    return "function", value[1], ("fn", gives, (("fn", None, (each,)),)), None
+
+
+def _waited(value, deep):
+    return _means(value[1], value[2], deep) if value[0] == "later" else [value]
+
+
+def _one_each(value, deep):
+    return _means(value[1], value[2], deep) if value[0] == "list" else [None]
+
+
+def _above(path, typed, _):
+    """What the class at typed[1] stands on, as ``super`` has it."""
+    values = _stands_on(path, typed[1])
+    return [("class", *each[1:]) if typed[2] and each is not None and each[0] == "one" else each for each in values]
+
+
+def _made_by_itself(path, typed, _):
+    """What ``this`` is in a function: an object of its own, where the file puts something on its prototype."""
+    said = _read(path)
+    return [("one", path, row[5]) for row in _row_of(path, typed[2], typed[1], "v") if row[4] == "at" and typed[1] in said["has"]]
+
+
+def _together(path, typed, deep):
+    return list(dict.fromkeys(value for each in typed[1] for value in _means(path, each, deep)))
+
+
+_MEANT = {
+    "none": lambda *_: [_OUTSIDE], "name": _by_name, "of": _chained, "call": _call_of, "arg": _given_to, "super": _above, "made": _made_by_itself,
+    "or": _together, "and": _together,
+    "new": lambda path, typed, deep: _each(_means(path, ("of", *typed[1:]), deep), lambda value: _made(value, deep)),
+    "make": lambda path, typed, deep: _each(_means(path, typed[1], deep), lambda value: _made(value, deep)),
+    "built": lambda path, typed, deep: _each(_means(path, typed[1], deep), lambda value: _built(value, deep)),
+    "asked": lambda path, typed, deep: _means(path, typed[1], deep), "taken": lambda path, typed, deep: _means(path, typed[1], deep),
+    "fn": lambda path, typed, _: [("function", path, typed, None)], "lit": lambda path, typed, _: [("object", path, typed[1])],
+    "self": lambda path, typed, _: [("class" if typed[2] else "one", path, typed[1])], "array": lambda path, typed, _: [("list", path, typed[1])],
+    "await": lambda path, typed, deep: _each(_means(path, typed[1], deep), lambda value: _waited(value, deep)),
+    "each": lambda path, typed, deep: _each(_means(path, typed[1], deep), lambda value: _one_each(value, deep)),
+    "get": lambda path, typed, deep: _each(_means(path, typed[1], deep), lambda value: _member_values(value, typed[2], deep)),
+    "mod": lambda path, typed, deep: _named_by(_follow(path, typed[1], "="), lambda target: _value_at(target, deep)),
+    "own": lambda path, typed, deep: _named_by(_follow(path, typed[1], typed[2]), lambda target: _one_of(target, deep)),
+}
+
+
+# ----------------------------------------------------------------------------- members
+
+
+def _stands_on(path, at):
+    """What the class or the interface at [at] of the file [path] stands on, all of its declarations together."""
+    said = _read(path)
+    return [value for place in sorted(_alike(path, at)) for typed in said["on"].get(place, ((),))[0] for value in _means(path, typed)]
+
+
+def _inside(value, name):
+    """What [value], a module or a namespace, has as [name], as _targets gives it."""
+    if value is None or value == _OUTSIDE:
+        return [value]
+    if value[0] == "all":
+        return _exported(value[1], name) or [None]
+    return [("at", path, at) for path, at in _members(value, name)[0]] or [None]
+
+
+def _in_namespace(path, at, name):
+    """The places where the namespace at [at] of the file [path] declares [name]."""
+    said = _read(path)
+    last = _graph()._reading(path, {"lang": _graph()._language(path)}, None)[0]["def"][at][3]  # skipcq: PYL-W0212
+    rows = [row for row in said["by"].get(name, ()) if row[4] == "at" and at < row[2] and row[3] <= last]
+    widest = max((row[3] - row[2] for row in rows), default=0)
+    return [(path, row[5]) for row in rows if row[3] - row[2] == widest]
+
+
+def _members(value, name, seen=()):
+    """([(file, place), ...] of what [value] has as [name], what is known besides: _CLOSED, _LIBRARY where what it stands on is not the
+    project's, _OPEN where some of it is not known), from the nearest class that has one."""
+    how = value[0]
+    if how == "all":
+        targets = _of_the_space(_exported(value[1], name), "v")
+        return [(target[1], target[2]) for target in targets if target is not None and target[0] == "at"], _OPEN if None in targets else _LIBRARY if _OUTSIDE in targets else _CLOSED
+    if how not in ("one", "class", "object", "function") or how == "function" and value[3] is None:
+        return [], _LIBRARY
+    path, at = value[1], value[3] if how == "function" else value[2]
+    said = _read(path)
+    if said is None or (path, at) in seen:
+        return [], _CLOSED
+    found = _own_members(path, at, name, how)
+    return (found, _CLOSED) if found or how == "function" else _from_above(value, name, (*seen, (path, at)))
+
+
+def _own_members(path, at, name, how):
+    """The places where what is declared at [at] of the file [path] declares its member [name]; of a class itself its static ones."""
+    said, found = _read(path), []
+    row = said["places"].get(at)
+    for holder in [*sorted(_alike(path, at)), *([row[0]] if row is not None and row[3] == _FAR else [])]:
+        found += [(path, place) for place, static in said["has"].get(holder, {}).get(name, ()) if how == "object" or static == (how in ("class", "function"))]
+    if not found and how == "class":
+        found = [place for each in sorted(_alike(path, at)) if said["kinds"].get(each) == "namespace" for place in _in_namespace(path, each, name)]
+    return found
+
+
+def _is_script(path):
+    """Whether the file [path] is one of JavaScript, where anything may be put on an object later."""
+    return _graph()._language(path) == "javascript"  # skipcq: PYL-W0212
+
+
+def _from_above(value, name, seen):
+    """As _members, for what the class or the object [value] has from what it stands on, or is said to be."""
+    how, path, at = value
+    more = _OPEN if _read(path)["broken"] or _is_script(path) else _CLOSED
+    if name != "[]" and _own_members(path, at, "[]", how):
+        more = _LIBRARY
+    found = []
+    for each in _under(value):
+        if each is None or each == _OUTSIDE:
+            more = _OPEN if each is None or more == _OPEN else _LIBRARY
+            continue
+        rows, known = _members(("class", *each[1:]) if how == "class" and each[0] == "one" else each, name, seen)
+        found += rows
+        more = known if known != _CLOSED and more != _OPEN else more
+    return list(dict.fromkeys(found)), more
+
+
+def _under(value):
+    """What the class or the object [value] stands on, or is spread from and said to be."""
+    how, path, at = value
+    if how != "object":
+        return _stands_on(path, at)
+    above, spread = _read(path)["on"].get(at, ((), ()))
+    return [each for typed in (*spread, *above) for each in _means(path, typed)]
+
+
+def _holder_of(path, at):
+    """("one" or "object", file, place) of what declares the member at [at] of the file [path], or None for what is no member."""
+    said = _read(path)
+    holder = said["holders"].get(at, (None,))[0] if said else None
+    if isinstance(holder, str):
+        holder = next((row[5] for row in said["by"].get(holder, ()) if row[4] == "at"), None)
+    if holder is None:
+        return None
+    return ("one" if holder in said["places"] else "object", path, holder)
+
+
+def _lineage(value):
+    """{(file, place), ...} of [value] and of everything it stands on."""
+    found, todo = set(), [value]
+    while todo:
+        each = todo.pop()
+        if each is None or each[0] not in ("one", "class", "object") or each[1:3] in found:
+            continue
+        found |= {(each[1], place) for place in _alike(*each[1:3])} | {each[1:3]}
+        todo += _under(each)
+    return found
+
+
+# ----------------------------------------------------------------------------- uses
+
+
+def _meaning(site):
+    """({(file, place), ...} of what the use [site] reaches, what is known besides, as _members says it; "asked" where the name is an entry of an object
+    and what that is expected to have, "taken" where it is what a pattern takes or an attribute gives, "short" where it is a value and an entry of an object that nothing says the type of,
+    else ""). Worked out once a use."""
+    if "js" not in site:
+        name, at, kind, steps, _ = site["use"]
+        path = site["path"]
+        before = _read(path)["before"].get(at)
+        if not steps:
+            site["js"] = _meaning_alone(path, name, at, "t" if kind == "t" else "v", before)
+        elif kind != "t":
+            how = before[0] if before is not None else ""
+            site["js"] = (*_through(path, before or _names_before(site), name), how if how in ("asked", "taken") else "")
+        else:
+            targets = [target for value in _means(path, _names_before(site)) for target in _inside(value, name)]
+            site["js"] = (*_told(_of_the_space(targets, "t")), "")
+    return site["js"]
+
+
+def _meaning_alone(path, name, at, space, asked):
+    """As _meaning, for a [name] without anything before it; [asked] is the type of the object it is an entry of, in ``{ name }``."""
+    rows = _row_of(path, at, name, space)
+    if not rows and _read(path)["broken"]:
+        return set(), _OPEN, ""
+    found, more = _told(_of_the_space([target for row in rows for target in _targets(path, row)], space))
+    held, known = _through(path, asked, name) if asked is not None else (set(), _CLOSED)
+    return found | held, more, "" if held or known != _OPEN else "short"
+
+
+def _names_before(site):
+    """The type of what stands before the dot of the use [site], by its names."""
+    steps = ["this" if step[0] == "this" else step[0] if step[0] == "super" else step[1] for step in site["use"][3]]
+    return ("of", ".".join(steps), site["use"][1]) if all(step[0] != "expr" for step in site["use"][3]) else None
+
+
+def _through(path, typed, name):
+    """As _meaning, for the member [name] of a value of the type [typed]."""
+    found, more = set(), _CLOSED
+    for value in _means(path, typed):
+        rows, known = ([], _OPEN if value is None else _LIBRARY) if value is None or value == _OUTSIDE else _members(value, name)
+        found.update(rows)
+        more = known if more == _CLOSED or known == _OPEN else more
+    return found, more
+
+
+def _told(targets):
+    """As _meaning, for a name that stands for [targets]."""
+    found = {(target[1], target[2]) for target in targets if target is not None and target[0] == "at"}
+    return found, _OPEN if None in targets else _LIBRARY if not targets or _OUTSIDE in targets else _CLOSED
+
+
+def level(site, candidate, peers):
+    """
+    The confidence (1 to 3) that the use [site], read by tree, reaches the definition [candidate], one of [peers]; 0 where it reaches another
+    or none of the project's; None where the time for it is spent, or no tree read the candidate, and the line patterns decide.
+    """
+    return _asked(_level, site, candidate, peers)
+
+
+def real_name(site):
+    """What the definition is called that the use [site] reaches by a name which an import gives it; else that name."""
+    return _asked(_real_name, site) or site["use"][0]
+
+
+def _real_name(site):
+    if site["use"][3] or _read(site["path"]) is None:
+        return None
+    names = set()
+    for path, at in _meaning(site)[0]:
+        row = _read(path)["places"].get(at)
+        names.add(row[0] if row is not None else None)
+    return names.pop() if len(names) == 1 else None
+
+
+def _place_of(candidate):
+    """The first byte of the definition [candidate] in the reading of its file, or None."""
+    known, key = _held("places"), (candidate.path, candidate.name, candidate.line)
+    if key not in known:
+        graph = _graph()
+        reading = graph._reading(candidate.path, {"lang": candidate.lang}, None)[0]  # skipcq: PYL-W0212
+        rows = graph._defined(reading, candidate.name, candidate.line) if reading else []  # skipcq: PYL-W0212
+        known[key] = rows[0][0] if rows else None
+    return known[key]
+
+
+def _level(site, candidate, peers):
+    at = _place_of(candidate) if candidate.lang in LANGUAGES else None
+    if at is None or _read(site["path"]) is None:
+        return None
+    found, more, how = _meaning(site)
+    if any((candidate.path, place) in found for place in _alike(candidate.path, at)):
+        return 3
+    if how == "short" and _holder_of(candidate.path, at) is not None:
+        return 1
+    if found:
+        return 0 if how == "asked" else _akin(candidate.path, at, found)  # an entry of an object is one more of what overrides
+    return _level_unsaid(site, candidate, at, peers, more, how)
+
+
+def _level_unsaid(site, candidate, at, peers, more, how):
+    """As _level, for a use that no declaration of the project is found for; [more] and [how] are what _meaning says of it."""
+    _, offset, kind, steps, _ = site["use"]
+    narrowed = more != _OPEN and steps and _may_be_seen_as(site, candidate.path, at)
+    if more == _OPEN or narrowed:
+        return 1 if how else _by_pattern(site, candidate, at, peers, narrowed or kind != "r")
+    return 2 if not steps and _is_everywhere(candidate, at) and not _row_of(site["path"], offset, candidate.name) else 0
+
+
+def _may_be_seen_as(site, path, at):
+    """Whether what stands before the dot of the use [site] may be an object of the class that declares the member at [at] of the file [path], though it is
+    said to be of what that stands on: ``if (shape instanceof Circle) shape.radius()``."""
+    mine = _holder_of(path, at)
+    if mine is None:
+        return False
+    typed = _read(site["path"])["before"].get(site["use"][1]) or _names_before(site)
+    above = _lineage(mine)
+    return any(value is not None and value[0] in ("one", "object") and value[1:3] in above for value in _means(site["path"], typed))
+
+
+def _akin(path, at, found):
+    """2 where a member of [found] is what the one at [at] of the file [path] overrides, or is overridden by it; 1 where both override another one's;
+    0 for any other."""
+    mine = _holder_of(path, at)
+    if mine is None:
+        return 0
+    above, best = _lineage(mine), 0
+    for each in filter(None, (_holder_of(*place) for place in found)):
+        theirs = _lineage(each)
+        best = max(best, 2 if each[1:] in above or mine[1:] in theirs else 1 if above & theirs else 0)
+    return best
+
+
+def _is_everywhere(candidate, at):
+    """Whether the definition [candidate], at [at], is one that every file has: at the top of a script that is no module."""
+    said = _read(candidate.path)
+    row = said["places"].get(at)
+    return row is not None and row[3] == _FAR and not (said["imports"] or said["exports"] or said["stars"])
+
+
+def _by_pattern(site, candidate, at, peers, alone):
+    """What the line patterns make of the use [site] whose receiver nothing says the type of. That the project has one member of the name says
+    something of a call; of what is only read, where [alone] is false, it does not."""
+    graph = _graph()
+    row = _read(candidate.path)["places"].get(at)
+    if site["use"][3] and row is not None and row[3] != _FAR:
+        return 0  # a function of a function's own is no member of anything
+    bodiless = at in _read(candidate.path)["bodiless"]
+    rivals = {(peer.path, peer.scope) for peer in peers if peer.lang in LANGUAGES and (bodiless or not _without_a_body(peer))}
+    rivals.discard((candidate.path, candidate.scope))
+    model = site["model"]
+    caller = graph.Node(site["path"], graph._enclosing_of(model, site["reading"], site["line"], site["use"][4]), model["lang"])  # skipcq: PYL-W0212
+    alone = alone and not rivals and not bodiless
+    weighed = graph.assess(site, candidate, model, caller, graph._TREE_CALL.root, alone)  # skipcq: PYL-W0212
+    return weighed or (1 if site["use"][3] else 0)
+
+
+def _without_a_body(node):
+    at = _place_of(node)
+    return at is not None and at in _read(node.path)["bodiless"]
+
+
+def subtypes(path, frontier):
+    """
+    [(first byte, kind, parent, confidence), ...] of the classes, the interfaces and the object literals of the file [path] that stand on one of [frontier],
+    {name: node}: the literals that are said to be of it (``const square: Shape = { }``, ``{ } satisfies Shape``). None where the time for it is spent, or no
+    tree read the file. "likely" is one whose name is that, and nothing says where it is from.
+    """
+    return _asked(_subtypes, path, frontier)
+
+
+def _subtypes(path, frontier):
+    said = _read(path)
+    if said is None or said["broken"]:
+        return None
+    parents = {(node.path, place): name for name, node in frontier.items() if _place_of(node) is not None for place in _alike(node.path, _place_of(node))}
+    found = []
+    for at, (above, _) in sorted(said["on"].items()):
+        kind = said["kinds"].get(at)
+        for typed in above:
+            if typed is None or kind is None and typed[0] not in ("name", "make"):
+                continue
+            meant, sure = _parent_among(path, typed, parents, frontier)
+            if meant is not None:
+                found.append((at, kind or ("class" if typed[0] == "make" else "object literal"), meant, sure))
+    return found
+
+
+def _parent_among(path, typed, parents, frontier):
+    """(the name of the one of [frontier] that the type [typed] is, how sure that is), by its place among [parents], or by its name where nothing says
+    where it is from; (None, 0) for none of them."""
+    values = _means(path, typed)
+    meant = [parents[each[1:3]] for each in values if each is not None and each[0] in ("one", "class") and each[1:3] in parents]
+    if meant:
+        return meant[0], 3
+    named = _last_name(typed)
+    return (named, 2) if None in values and named in frontier else (None, 0)
+
+
+def _last_name(typed):
+    """The last name that the type [typed] is written with, or None."""
+    while typed is not None and typed[0] == "make":
+        typed = typed[1]
+    return typed[1].rpartition(".")[2] if typed is not None and typed[0] in ("name", "of") else None
+
+
+def default_of(node):
+    """The word that names the module which gives the definition [node] as its default, so that another file may call it anything; None where none does."""
+    return _asked(_default_of, node)
+
+
+def _default_of(node):
+    at = _place_of(node) if node.lang in LANGUAGES else None
+    if at is None or not {(node.path, place) for place in _alike(node.path, at)} & {target[1:] for target in _exported(node.path, "default") if target and target[0] == "at"}:
+        return None
+    stem = S.PACKAGES.stem(node.path)
+    return os.path.basename(os.path.dirname(stem) if os.path.basename(stem) == "index" else stem)
+
+
+def under_other_names(node, paths):
+    """[(file, first byte, name), ...] of the uses in the files [paths] of the definition [node] by the name that an import there gives it: ``import { load as get }``,
+    or any name where it is the module's default."""
+    return _asked(_under_other_names, node, paths) or []
+
+
+def _under_other_names(node, paths):
+    at = _place_of(node) if node.lang in LANGUAGES else None
+    if at is None:
+        return []
+    mine, graph = {("at", node.path, place) for place in _alike(node.path, at)}, _graph()
+    return [use for path in paths if graph._language(path) in LANGUAGES for use in _renamed_in(path, node.name, mine)]  # skipcq: PYL-W0212
+
+
+def _renamed_in(path, called, mine):
+    """As _under_other_names, for the file [path] alone, of what is [called] so and is one of the targets [mine]."""
+    said, graph, found = _read(path), _graph(), []
+    names = {row[1] for row in said["named"] if row[2] and row[1] != called and row[3] in (called, "default")} if said else ()
+    for name in sorted(names):
+        rows = [row for row in said["by"].get(name, ()) if row[4] == "import" and mine.intersection(_targets(path, row))]
+        uses = graph._reading(path, {"lang": graph._language(path)}, None)[0]["use"] if rows else ()  # skipcq: PYL-W0212
+        found += [(path, use[1], name) for use in uses if use[0] == name and not use[3] and _row_of(path, use[1], name)[:1] == rows[:1]]
+    return found
+
+
+def named_on(path, start, end, name, targets):
+    """
+    ([node, ...] among [targets] that an import or an export written between the bytes [start] and [end] of the file [path] names as [name], whether
+    it is an import, whether what it names is not known), or None where nothing there does.
+    """
+    return _asked(_named_on, path, start, end, name, targets)
+
+
+def _named_on(path, start, end, name, targets):
+    said = _read(path)
+    rows = [row for row in said["named"] if start <= row[0] <= end and row[1] == name] if said else []
+    if not rows:
+        return None
+    reached = [target for _, _, module, there in rows for target in (_follow(path, module, there) if module else _given(path, "by", there))]
+    found = _told(reached)[0]
+    nodes = [node for node in targets if node.lang in LANGUAGES and found & {(node.path, place) for place in _alike(node.path, _place_of(node))}]
+    return nodes, rows[0][2] is not None, None in reached

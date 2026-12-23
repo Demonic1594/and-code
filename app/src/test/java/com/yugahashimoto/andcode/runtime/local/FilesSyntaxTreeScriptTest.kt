@@ -330,7 +330,8 @@ class FilesSyntaxTreeScriptTest : FilesScriptProject() {
         val cache = caches.single()
         val text = cache.readText()
         val trees = JSONObject(text).getJSONObject("built_with").getJSONArray("trees")
-        val read = if (starts("python3", "-I", "-c", "import tree_sitter_java")) listOf("java", "kotlin") else listOf("kotlin")
+        val grammars = mapOf("java" to "java", "javascript" to "javascript", "kotlin" to "kotlin", "typescript" to "typescript")
+        val read = grammars.filterValues { starts("python3", "-I", "-c", "import tree_sitter_$it") }.keys.toList()
         assertEquals(read, (0 until trees.length()).map { trees.getString(it) })
         assertFalse(text.contains("\"trees\": []"))
     }

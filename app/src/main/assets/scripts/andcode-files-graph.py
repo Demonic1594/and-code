@@ -881,6 +881,8 @@ def _build_model(text, lang, symbols):
         compact = {"n": s["name"], "k": s["kind"], "s": s["line"], "e": s.get("end"), "sc": s.get("scope") or ""}
         if s.get("companion"):
             compact["cp"] = s["companion"]  # a member of a Kotlin companion object: reached as Outer.member as well
+        if s.get("bodiless"):
+            compact["sig"] = True  # what an interface asks for, or one of the ways to call a function
         (values if s["kind"] in VALUE_KINDS else syms).append(compact)
     _assign_ends(syms, lines, pairs, lang)
     _extra_methods(masked, lang, syms, lines, pairs)
@@ -1194,13 +1196,17 @@ def _definition_hint(name, lang=None):
     return regex
 
 
+# How a method that an interface asks for ends: ``put(item: Item): void;``. A call that does is no statement.
+_ASKED_FOR = re.compile(r"\)\s*:[^:;]+;\s*$")
+
+
 def definitions_in(hits, names):
     """{name: [(path, symbol)]} for the definitions of [names] among the files in [hits]."""
     candidates = set()
     for path, lines in hits.items():
         lang = _language(path)
         for _, text, found in lines:
-            if text.rstrip().endswith(";") and re.match(r"\s*[\w$]+\s*\(", text):
+            if text.rstrip().endswith(";") and re.match(r"\s*[\w$]+\s*\(", text) and not (_family(lang) == "js" and _ASKED_FOR.search(text)):
                 # A call statement, `track(1);`: no declaration the symbol index reads starts with the bare
                 # name and ends in a semicolon. Revisit if a language with such declarations is indexed.
                 continue
@@ -1876,12 +1882,14 @@ class Walk:
                 if (path, number) not in seen:
                     extra.setdefault(path, {}).setdefault(number, []).append((target_key, column))
         skipped = []
-        models = models_for(sorted(set(hits) | set(extra)), self.deadline, skipped)
+        renamed = [(key, row) for key in frontier for row in named_otherwise(self.root, self.nodes[key], hits)] if hits else []
+        models = models_for(sorted(set(hits) | set(extra) | {row[0] for _, row in renamed}), self.deadline, skipped)
         if skipped:
             # The files at this depth, not a running sum over depths: deeper levels search other names.
             self.unread = (depth, len(set(skipped)), len(set(hits) | set(extra)), sorted(names))
             self.stop = {"depth": depth, "why": "time", "partial": True}
         rows = [(path, number, text, found, None) for path, lines in hits.items() for number, text, found in lines]
+        rows += [(path, number, text, [(name, column)], key) for key, (path, number, text, name, column) in renamed]
         for path, numbers in extra.items():
             model = models.get(path)
             if model is None:
@@ -1910,8 +1918,8 @@ class Walk:
             if path not in reads:
                 reads[path] = _reading(path, model, _tree_until())
             reading, source = reads[path]
-            # A use only a language server listed is placed by the line patterns, as before.
-            by_tree = reading is not None and not only
+            # A use only a language server listed is placed by the line patterns, as before; what a script calls by another name, by its tree.
+            by_tree = reading is not None and (not only or _is_script(model))
             for name, column in found:
                 hit = _tree_hit(path, model, reading, source, number, name, column) if by_tree else None
                 if hit is not None:
@@ -2150,6 +2158,7 @@ def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_ar
     parts = S.name_parts(symbol, r"\.|::|#")
     name, qualifier = parts[-1], parts[:-1]
     hits = grep_names(root, [name])
+    bodiless = set()  # (path, line) of what only asks for a method, or says one more way to call a function
 
     def definitions(paths):
         found = []
@@ -2163,6 +2172,8 @@ def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_ar
                 if sym["n"] != name:
                     continue
                 node = Node(path, sym, model["lang"])
+                if sym.get("sig"):
+                    bodiless.add((path, sym["s"]))
                 if qualifier and not _qualified_like(node, qualifier, root, model):
                     continue
                 if line and not (sym["s"] <= line <= sym["e"]):
@@ -2187,6 +2198,10 @@ def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_ar
     groups = {}
     for node in found:
         groups.setdefault((node.path, node.scope, node.name), []).append(node)
+    if len(groups) > 1 and not file:
+        # One that does something among interfaces that ask for it is the one that is meant by the name alone.
+        written = {key: nodes for key, nodes in groups.items() if any((node.path, node.line) not in bodiless for node in nodes)}
+        groups = written if len(written) == 1 else groups
     if len(groups) > 1:
         # With file given, every definition left is in that file: only a line tells them apart.
         pick = line_arg if file else f"{file_arg} (and {line_arg})"
@@ -2241,6 +2256,33 @@ def _importers(text, simple, targets, asked):
         chains = [[part for part in package + scope + [node.name] if part] for scope in S.scope_variants(node.scope, node.companion)]
         if any(parts[at: at + len(chain)] == chain for chain in chains for at in range(len(parts) - len(chain) + 1)):
             found.append(node)
+    return found
+
+
+def _brought_on(key, model, reading, source, number, line, simple, targets, asked):
+    """([node, ...] among [targets] asked about that line [number] imports or exports, how it does, whether it may be that of one that is not known)."""
+    if reading is None or not _is_script(model):
+        return (_importers(line, simple, targets, asked) if reading is not None else []), "imports", False
+    start = _line_start(reading, source, number)
+    said = _server("SCRIPTS").named_on(key, start, start + len(_line_text(source, start).encode("utf-8")), simple, targets) if start is not None else None
+    if said is None:
+        return [], "imports", False
+    return [node for node in said[0] if node.key in asked], "imports" if said[1] else "exports", said[2] and not said[0]
+
+
+def named_otherwise(root, node, hits):
+    """[(path, line, text of the line, name, column), ...] of the uses of the definition [node] of a script by another name than its own, which an import
+    gives it there: in the files of [hits], which have its name, and, for the default of a module, in those that name that module."""
+    if _family(node.lang) != "js" or node.scope or _server("SCRIPTS") is None:
+        return []
+    word = _server("SCRIPTS").default_of(node)
+    paths = {*hits, *(grep_names(root, [word]) if word else ())}
+    found = []
+    for path, at, name in _server("SCRIPTS").under_other_names(node, sorted(paths)):
+        reading, source = _reading(path, {"lang": _language(path)}, None)
+        number = source.count(b"\n", 0, at) + 1
+        start = _line_start(reading, source, number)
+        found.append((path, number, _line_text(source, start), name, len(source[start:at].decode("utf-8", "replace"))))
     return found
 
 
@@ -2353,6 +2395,10 @@ def reference_labels(simple, qualifier, base, matches, wanted=(), on_line=None):
         return {}, False, set(), 0
     for node in targets:
         _target_models()[node.path] = models[node.path]
+    renamed = _kept("named otherwise")
+    for node in (node for node in targets if node.key in asked):
+        for path, number, text, name, column in named_otherwise(base, node, paths):
+            renamed.setdefault((path, number), (text, []))[1].append((node, name, column))
     word = re.compile(r"(?<![\w$])" + re.escape(simple) + r"(?![\w$])")
     labels, lines_of, reads, others, read = {}, {}, {}, set(), 0
     for path, number, text, _ in matches:
@@ -2381,7 +2427,7 @@ def reference_labels(simple, qualifier, base, matches, wanted=(), on_line=None):
         by_tree = bool(sites) or (reading is not None and not reading["err"])
         if not by_tree:
             sites = _pattern_calls(model, key, number, line, simple, word)
-        imported = _importers(line, simple, targets, asked) if reading is not None else []
+        imported, brings, unsure = _brought_on(key, model, reading, source, number, line, simple, targets, asked)
         best = _best_use(sites, targets, families, asked, model, base)
         if best is not None:
             _, target, site, edge, caller, meant = best
@@ -2389,10 +2435,25 @@ def reference_labels(simple, qualifier, base, matches, wanted=(), on_line=None):
             also = f" (likely {meant.label})" if by_tree and meant is not None else ""
             here[number] = f"{_how_sure(site, target, edge, by_tree)} {target.label}{where}{also}"
         elif imported:
-            here[number] = f"imports {imported[0].label}"
-        if by_tree and asked and not imported and (best is None or (best[1].key not in asked and best[5] is None)):
+            here[number] = f"{brings} {imported[0].label}"
+        # What a page's script calls may be Kotlin's (a bridge of a WebView): no tree says that it is not.
+        foreign = _is_script(model) and not any(_family(node.lang) == "js" for node in targets if node.key in asked)
+        if by_tree and asked and not foreign and not imported and not unsure and (best is None or (best[1].key not in asked and best[5] is None)):
             others.add((path, number))  # no use of the definition asked about: another symbol's, or nothing the tree reads as a use
+    for (path, number), (_, places) in renamed.items():
+        model = models_for([path])[path]
+        reading, source = _reading(path, model, _tree_until())
+        for node, name, column in places if number not in labels.get(path, {}) else ():
+            hit = _tree_hit(path, model, reading, source, number, name, column) if reading is not None else None
+            if hit is not None:
+                where = f" in {Node(path, hit[1], model['lang']).label}" if hit[1] is not None else ""
+                labels.setdefault(path, {})[number] = f"{_how_sure(hit[0], node, 3, True)} {node.label}{where}"
     return labels, bool(asked), others, read
+
+
+def lines_named_otherwise():
+    """{(path, line): text} of the lines that the last reference_labels of this tool call found besides: what uses the definition by another name."""
+    return {place: text for place, (text, _) in _kept("named otherwise").items()}
 
 
 # ----------------------------------------------------------------------------- formatting
@@ -2999,8 +3060,11 @@ def _another_symbol(site, candidate):
     0 where the tree reads the use [site] as another symbol's than [candidate] by what the use is alone (see
     _shadowed; _qualified_into; and by its kind): a type named is a class's, never a function's or a value's; a
     value read is a property's or a variable's, or a class's standing before its member (``Holder.make()``,
-    ``Color.RED``, ``Widget::class``), never a function's or a method's. None where the tree does not say so.
+    ``Color.RED``, ``Widget::class``), never a function's or a method's. None where the tree does not say so, and for a
+    script, where a function is a value like another: andcode-files-js.py says all of that.
     """
+    if _is_script(site["model"]):
+        return None
     shadowed = _shadowed(site)
     if shadowed is not None:
         return shadowed
@@ -3021,6 +3085,8 @@ def _tree_level(site, candidate, unique, evidence, peers=()):
     declares no such member); None where the tree has no say and the line patterns' evidence decides. [peers] are the
     definitions of the name in the project.
     """
+    if _is_script(site["model"]):
+        return _server("SCRIPTS").level(site, candidate, peers)
     steps = site["use"][3]
     another = _another_symbol(site, candidate)
     if another is not None:
@@ -3037,6 +3103,11 @@ def _tree_level(site, candidate, unique, evidence, peers=()):
         return _by_its_chain(site, candidate, unique, peers)
     level = _typed_level(declared, candidate, unique, site)
     return 0 if level == 1 and known else level
+
+
+def _is_script(model):
+    """Whether the file of [model] is one whose names andcode-files-js.py follows."""
+    return _family(model["lang"]) == "js" and _server("SCRIPTS") is not None
 
 
 def _by_its_chain(site, candidate, unique, peers):
@@ -4406,7 +4477,7 @@ def tool_callees(args):
                 model = _agreed_model(node.path, model)
             read = _tree_sites(node, model, reading, source) if reading is not None else None
             if read is not None:
-                sites += [(node, site, name) for site, name in read]
+                sites += [(node, site, _server("SCRIPTS").real_name(site) if _is_script(model) else name) for site, name in read]
                 continue
             _, _, masked = _scan(text, model["lang"])
             lines = S.text_lines(masked)
@@ -5024,6 +5095,33 @@ class _Impl:
         self.depth, self.level, self.via, self.node, self.end, self.text = depth, level, via, node, end, text
 
 
+def _subtypes_read(path, model, frontier):
+    """
+    [(node or None, label, (kind, line, last line), parent's name, confidence, text of the line where there is no node), ...] of what stands on one of [frontier] in the file [path], by its syntax
+    tree; None where andcode-files-js.py does not follow the names of that file, for the line patterns to answer.
+    """
+    parents = {name: node for name, (node, _, _) in frontier.items() if _family(node.lang) == "js"}
+    if not _is_script(model) or not parents:
+        return None
+    rows = _server("SCRIPTS").subtypes(path, parents)
+    if rows is None:
+        return None
+    reading, source = _reading(path, model, None)
+    found = []
+    for at, kind, parent, sure in rows:
+        symbol = _symbol_of(model, reading, at)
+        line = source.count(b"\n", 0, at) + 1
+        if symbol is not None:
+            node = Node(path, symbol, model["lang"])
+            found.append((node, node.label, (symbol["k"], node.line, node.end), parent, sure, ""))
+            continue
+        text = _line_text(source, _line_start(reading, source, line)).strip()
+        named, owner = _BOUND_NAME.search(text), _enclosing(model, line)
+        found.append((None, named.group(1) if named else f"in {_label(owner)}" if owner else "at top level", (kind, line, None), parent, sure, text))
+    return found
+
+
+# A search per kind of subtype, of the patterns and of the tree; the complexity predates the syntax trees of scripts. skipcq: PY-R1000
 def _find_subtypes(root, target, target_model, max_depth, limit):
     """Every subtype of [target] (a class Node) up to [max_depth] levels, as [_Impl], plus the search notes."""
     found = []
@@ -5039,6 +5137,19 @@ def _find_subtypes(root, target, target_model, max_depth, limit):
         for path in sorted(models):
             model = models[path]
             family = _family(model["lang"])
+            read = _subtypes_read(path, model, frontier)
+            for node, label, kind, sup, sure, text in read or ():
+                parent, _, parent_level = frontier[sup]
+                key = node.key if node is not None else (path, label, kind)
+                if key in seen:
+                    continue
+                seen.add(key)
+                line, end = kind[1:]
+                found.append(_Impl(path, line, label, kind[0], depth, min(sure, parent_level), parent.label, node, end if node is not None else None, text))
+                if node is not None:
+                    following.setdefault(node.name, (node, model, min(sure, parent_level)))
+            if read is not None:
+                continue
             for cls, supers in model.get("sup", {}).items():
                 for sup in supers:
                     if sup not in frontier:

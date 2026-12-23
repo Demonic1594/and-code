@@ -57,9 +57,9 @@ class FilesGraphReceiverCallScriptTest : FilesGraphProject() {
             val callees = tool("files_callees", """{"symbol": "Disposable.dispose", "file": "web/lifecycle.ts"}""", bare)
             assertTrue(callees, callees.startsWith("What method Disposable.dispose (web/lifecycle.ts:5-8) calls:"))
             assertTrue(callees, callees.contains("exact    line 6: web/lifecycle.ts:12 method DisposableStore.dispose"))
-            // makeSink() does not say what class _late has: the only flush stays likely, as it was.
-            assertTrue(callees, callees.contains("likely   line 7: web/lifecycle.ts:29 method Sink.flush"))
-            assertFalse("a field whose class the file does not say", callees.contains("exact    line 7:"))
+            // What class _late has only makeSink() says, which a tree reads: without one the only flush stays likely, as it was.
+            val sure = if (readsScriptsByTree()) "exact   " else "likely  "
+            assertTrue(callees, callees.contains("$sure line 7: web/lifecycle.ts:29 method Sink.flush"))
 
             val impact = tool("files_impact", """{"symbol": "DisposableStore.dispose", "file": "web/lifecycle.ts", "depth": 1}""", bare)
             assertTrue(impact, impact.contains("    6 exact: Disposable.dispose — this._store.dispose();"))

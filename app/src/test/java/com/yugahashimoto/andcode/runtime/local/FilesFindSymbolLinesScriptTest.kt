@@ -51,7 +51,9 @@ class FilesFindSymbolLinesScriptTest : FilesMcpScriptHarness() {
                 "    ('type Disposable interface {}', 'go'),",
                 "]]))",
             )
-        assertEquals("[true, false, false, false, true, true, true, true]", judged)
+        // Where a tree reads scripts, what stands right before and after the name tells: what a class stands on defines nothing.
+        val extended = !readsScriptsByTree()
+        assertEquals("[$extended, false, false, false, true, true, true, true]", judged)
     }
 
     @Test
@@ -73,8 +75,10 @@ class FilesFindSymbolLinesScriptTest : FilesMcpScriptHarness() {
                 "with_ = m._defining_candidates(Path(r'''${project.canonicalPath}'''), 'User')",
                 "print(json.dumps([sorted(key.name for key in without), sorted(key.name for key in with_)]))",
             )
-        // app.ts defines User and the other two have a defining word before it on a line; onlyUse.ts only uses it.
-        assertEquals("[[\"app.ts\", \"bundle.js\", \"uses.ts\"], [\"app.ts\", \"bundle.js\", \"uses.ts\"]]", kept)
+        // app.ts defines User and the other two have a defining word before it on a line, which is not all that is asked
+        // where a tree reads scripts; onlyUse.ts only uses it.
+        val files = if (readsScriptsByTree()) "[\"app.ts\"]" else "[\"app.ts\", \"bundle.js\", \"uses.ts\"]"
+        assertEquals("[$files, $files]", kept)
     }
 
     @Test
@@ -111,7 +115,7 @@ class FilesFindSymbolLinesScriptTest : FilesMcpScriptHarness() {
     }
 
     @Test
-    fun `top-level values are definitions, locals and fields are not`() {
+    fun `top-level values are definitions and locals are not, and a field is one where a tree reads it`() {
         write(
             "web/dep.ts",
             "export let globalVersion = 0",
@@ -136,6 +140,7 @@ class FilesFindSymbolLinesScriptTest : FilesMcpScriptHarness() {
             ),
             found.take(3),
         )
-        assertTrue(found.drop(3).toString(), found.drop(3).all { it.startsWith("No definition of") })
+        assertTrue(found.toString(), found.subList(3, 5).all { it.startsWith("No definition of") })
+        assertEquals(readsScriptsByTree(), found.last() == "1 definition(s) of 'version'")
     }
 }
