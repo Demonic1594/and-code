@@ -17,7 +17,7 @@ class FilesMapScriptTest : FilesScriptProject() {
         needsRipgrep()
         app()
 
-        val map = tool(MAP, """{"max_files": 4}""")
+        val map = tool(MAP, FOUR)
 
         assertEquals(
             """
@@ -67,7 +67,7 @@ class FilesMapScriptTest : FilesScriptProject() {
         app()
         val bare = mapOf("PATH" to folder.newFolder("bare").path)
 
-        assertEquals(tool(MAP, """{"max_files": 4}"""), tool(MAP, """{"max_files": 4}""", bare))
+        assertEquals(tool(MAP, FOUR), tool(MAP, FOUR, bare))
         val map =
             python(
                 "import os",
@@ -177,6 +177,7 @@ class FilesMapScriptTest : FilesScriptProject() {
 
     private companion object {
         const val MAP = "files_project_map"
+        const val FOUR = """{"max_files": 4}"""
         const val DEMO = "package demo"
         const val UI = "package demo.ui"
         const val STORE = "import demo.data.Store"
