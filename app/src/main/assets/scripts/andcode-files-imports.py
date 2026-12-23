@@ -45,6 +45,11 @@ def _nearest(names, folder):
     return sorted(names, key=lambda name: (-common(name), name.count("/"), name))[:1]
 
 
+def _first_words(names):
+    """The names among [names], ``a as b, c``, as they are where they come from."""
+    return [each.split()[0] for each in names.split(",") if each.strip()]
+
+
 class Imports:
     """The files that import each other among the source files [names] of the project at [root], given by their paths below
     it. [languages] says what language a suffix is, [packages] is a Packages of andcode-files-packages.py or None, and
@@ -137,23 +142,21 @@ class Imports:
         return sorted(held, key=lambda name: name.endswith(".d.ts"))[:1]
 
     def _python(self, line, folder):
-        found, targets = _PY_FROM.match(line), []
+        found = _PY_FROM.match(line)
         if found is None:
             named = _PY_IMPORT.match(line)
-            return [name for each in named.group(1).split(",") for name in self._module(each.split()[0] if each.split() else "", folder)] if named else []
+            return [name for each in _first_words(named.group(1)) for name in self._module(each, folder)] if named else []
         dots, module, names = found.groups()
         start = folder
         for _ in dots[1:]:
             start = start.rpartition("/")[0]
-        whole = False  # something of the module itself, not a module below it
-        for each in names.split(",") if names.strip() else [""]:
-            inner = ".".join(part for part in (module, each.split()[0] if each.split() else "") if part)
-            below = [] if not each.strip() else self._module_at(_joined(start, inner.replace(".", "/"))) if dots else self._module(inner, folder)
-            targets += below
-            whole |= not below
-        if whole:
-            targets += self._module_at(_joined(start, module.replace(".", "/"))) if dots else self._module(module, folder)
-        return targets
+
+        def files(inner):
+            return self._module_at(_joined(start, inner.replace(".", "/"))) if dots else self._module(inner, folder)
+
+        below = [files(f"{module}.{each}".lstrip(".")) for each in _first_words(names)]
+        # What is no module below it is something of the module itself.
+        return [name for each in below for name in each] + ([] if below and all(below) else files(module))
 
     def _module_at(self, path):
         return [name for name in (f"{path}/__init__.py".lstrip("/"), f"{path}.py") if name in self.names][:1]
