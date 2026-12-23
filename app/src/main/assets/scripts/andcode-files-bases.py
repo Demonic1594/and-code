@@ -1,9 +1,9 @@
 """
-Which classes of a project the header of a class names, whatever it calls them there: ``class Request(lib.Request)``,
+Which class of a project a name of a file is, in the header of a class or before a call, whatever the file calls it: ``class Request(lib.Request)``,
 ``from lib import Request as Base``, a name that a package's ``__init__`` or an index file passes on, ``typealias Base =
 a.Builder``, ``implements a.Builder<One>`` in a class that is called Builder itself.
 
-The names of a header are followed to where each is declared, as a type checker does it (what a file binds a name to, then
+A name is followed to where each is declared, as a type checker does it (what a file binds the name to, then
 what the module that this is from binds it to), with one difference: nothing is run and no library is read. So there are three
 answers for a name: the classes of the project it is, with how sure that is; that it is from elsewhere; or that it is the
 project's and not seen to be a class, which is for whoever asks to pass on as a question.
@@ -11,6 +11,7 @@ project's and not seen to be a class, which is for whoever asks to pass on as a 
 andcode-files-mcp.py loads this file; it has no tools of its own.
 """
 
+import bisect
 import builtins
 import os
 import re
@@ -25,9 +26,11 @@ _JVM_NAME = re.compile(r"(?<![\w$.])(?:[\w$]+\s*\.\s*)*[_$]*[A-Z][\w$]*")
 _JVM_END = re.compile(r"\b(?:permits|where)\b")
 _JS_STANDS = re.compile(r"\b(?:extends|implements)\b")
 _BRACKETS = re.compile(r"<[^<>]*>")
+_JS_SUFFIX = re.compile(r"(?:\.d)?\.[cm]?[jt]sx?$")
 _JS_ITEM = re.compile(r"(?:type\s+)?([\w$]+)(?:\s+as\s+([\w$]+))?$")
 _JS_GIVES = re.compile(r"\bexport\s+(?:type\s+)?(?:\{([^{}]*)\}|\*\s*(?:as\s+([\w$]+)\s*)?)(?:\s*from\s*['\"]([^'\"\n]+)['\"])?")
 _JS_DEFAULT = re.compile(rf"\bexport\s+default\s+(?:abstract\s+)?(?:class|interface)\s+([\w$]+)|(?:\bexport\s+default|\bmodule\.exports\s*=|\bexport\s*=)\s*({_DOTTED})\s*(?:;|$)", re.MULTILINE)
+_GIVES_A_NAME = re.compile(r"=|\bas\s|\bdefault\b")  # what every line has that calls a class something else as well
 _KNOWN_ROOTS = {"Any", "Object", "object"}
 
 
@@ -92,7 +95,10 @@ class Bases:
 
     def __init__(self, graph, files, root, model_of):
         self.graph, self.files, self.root, self.model_of = graph, files, root, model_of
-        self._of, self._classes, self._texts, self._modules, self._js, self._scripts = {}, {}, {}, {}, None, None
+        self._of, self._classes, self._texts, self._modules, self._named = {}, {}, {}, {}, {}
+        self._names = {}
+        self._where = {}  # name -> the lines with it, see _look_for
+        self._js = self._scripts = None
 
     # -- what is read of a file
 
@@ -124,6 +130,11 @@ class Bases:
 
     def names(self, node):
         """[(the words of a name, whether it is a base itself)] of the header of the class [node]."""
+        if node.key not in self._names:
+            self._names[node.key] = self._read_names(node)
+        return self._names[node.key]
+
+    def _read_names(self, node):
         lines = self.files.text_lines(self.files._read_text(node.path) or "")  # skipcq: PYL-W0212
         text = "\n".join(lines[node.line - 1 : node.line + 200])
         family = self.graph._family(node.lang)  # skipcq: PYL-W0212
@@ -163,6 +174,40 @@ class Bases:
         said = self._jvm(node, words, steps) if family == "jvm" else self._bound(node.path, words, node, steps) if family in ("python", "js") else ([], False)
         return said
 
+    def named(self, path, words, scope=""):
+        """[(class, how sure)] that [words] are in the class [scope] of the file [path], or that class of it which a name and its line say."""
+        key = path, words, scope
+        if key not in self._named:
+            if isinstance(words[-1], int):
+                own = [each for each in self.model_of(path)["syms"] if each["n"] == words[0] and self._is_class(each) and each["s"] <= words[-1] <= each["e"]]
+                self._named[key] = [(self._node(path, each), EXACT) for each in own[-1:]]
+            else:
+                self._named[key] = self.meant(self.graph.Node(path, {"n": "", "k": "class", "s": 0, "e": 0, "sc": scope}, self.graph._language(path)), words)[0]  # skipcq: PYL-W0212
+        return self._named[key]
+
+    def in_order(self, node, around=()):
+        """The class [node] and those it stands on in the order Python asks them for a method, [] where there is none; one that is
+        only perhaps among them comes as if it were."""
+        if node.key in around:
+            return []
+        lines = [self.in_order(each, (*around, node.key)) for each, _ in self.of(node)[0].values()]
+        lines = [line for line in lines if line]
+        after = self._merged([*lines, [line[0] for line in lines]])
+        return [] if after is None else [node, *after]
+
+    @staticmethod
+    def _merged(lines):
+        """The classes of [lines] in one line that keeps the order of each, None where there is none."""
+        order = []
+        while any(lines):
+            later = {each.key for line in lines for each in line[1:]}
+            first = next((line[0] for line in lines if line and line[0].key not in later), None)
+            if first is None:
+                return None
+            order.append(first)
+            lines = [[each for each in line if each.key != first.key] for line in lines]
+        return order
+
     # -- Kotlin, Java, Scala
 
     def _package(self, path):
@@ -173,27 +218,40 @@ class Bases:
         return [each for each in self.classes(full.rpartition(".")[2], "jvm") if each.key != but and f"{self._package(each.path)}.{each.label}".lstrip(".") == full]
 
     def _jvm(self, node, words, steps):
-        brings, written = self.model_of(node.path).get("imp", []), ".".join(words)
-        brought = [fq for fq, alias, wildcard in brings if not wildcard and (alias or fq.rpartition(".")[2]) == words[0]]
-        if brought:
-            found = [each for fq in brought for each in self._whole(".".join([fq, *words[1:]]), node.key)]
-            return self._through(found or [each for fq in brought for each in self._inherited(fq, words[1:], node)], EXACT if found else UNSURE, steps), False
-        around = node.scope.split(".") if node.scope else []
-        package = self._package(node.path)
+        found, sure = self._by_an_import(node, words) or self._beside(node, words) or self._by_a_wildcard(node, words) or self._by_the_name(node, words)
+        return self._through(found, sure, steps), False
+
+    def _by_an_import(self, node, words):
+        """(the classes that [words] are by an import of the first of them, how sure), None where there is no such import."""
+        brought = [fq for fq, alias, wildcard in self.model_of(node.path).get("imp", []) if not wildcard and (alias or fq.rpartition(".")[2]) == words[0]]
+        found = [each for fq in brought for each in self._whole(".".join([fq, *words[1:]]), node.key)]
+        if not brought or found:
+            return (found, EXACT) if found else None
+        return [each for fq in brought for each in self._inherited(fq, words[1:], node)], UNSURE
+
+    def _beside(self, node, words):
+        """The same by the classes around the class [node], its file and its package, whichever has it first."""
+        around, package = node.scope.split(".") if node.scope else [], self._package(node.path)
         for size in range(len(around), -1, -1):
-            label = ".".join([*around[:size], written])
+            label = ".".join([*around[:size], *words])
             found = self._in_file(node.path, label, node.key) or self._whole(f"{package}.{label}".lstrip("."), node.key)
             if found:
-                return self._through(found, EXACT, steps), False
-        found = [each for fq, _, wildcard in brings if wildcard for each in self._whole(f"{fq}.{written}", node.key)]
-        if found:
-            return self._through(found, LIKELY, steps), False
+                return found, EXACT
+        return None
+
+    def _by_a_wildcard(self, node, words):
+        """The same by what the file imports all of."""
+        found = [each for fq, _, wildcard in self.model_of(node.path).get("imp", []) if wildcard for each in self._whole(".".join([fq, *words]), node.key)]
+        return (found, LIKELY) if found else None
+
+    def _by_the_name(self, node, words):
+        """The same by the whole name, or by the name alone where nothing says which one of the project it is."""
         if len(words) > 1:
-            found = self._whole(written, node.key)
-            return self._through(found or self._inherited(f"{package}.{words[0]}".lstrip("."), words[1:], node), EXACT if found else UNSURE, steps), False
+            found = self._whole(".".join(words), node.key)
+            return (found, EXACT) if found else (self._inherited(f"{self._package(node.path)}.{words[0]}".lstrip("."), words[1:], node), UNSURE)
         named = [each for each in self.classes(words[0], "jvm") if each.key != node.key]
         near = [each for each in named if each.path == node.path]
-        return self._through(near or named, LIKELY if near else UNSURE, steps), False
+        return (near, LIKELY) if near else (named, UNSURE)
 
     def _inherited(self, full, rest, node):
         """The classes that [rest] may be of the class [full], where that has them from what it stands on: ``Sub.Builder``."""
@@ -221,19 +279,23 @@ class Bases:
         if steps > MAX_STEPS:
             return [], True
         python = self.graph._family(self.graph._language(path)) == "python"  # skipcq: PYL-W0212
-        around = node.scope.split(".") if node is not None and node.scope else []
-        but = node.key if node is not None else None
-        ways = [([(each, EXACT)], True) for size in range(len(around), -1, -1) for each in self._in_file(path, ".".join([*around[:size], *words]), but)][:1]
-        ways = [(self._through([each for each, _ in found], EXACT, steps), ours) for found, ours in ways]
+        ways = self._its_own(path, words, node, steps)
         for module, what in self._brings(path, words[0], python):
             ways.append(self._from(path, module, [*filter(None, [what]), *words[1:]], steps + 1))
         given = self._given(path, words[0], python)
         ways += [self._bound(path, (*each, *words[1:]), node, steps + 1) for each in given if each != words[:1]]
-        if not ways and python:
-            ways = self._by_a_star(path, words, steps)
-        if not ways:
-            return [], self._is_a_value(path, words[0], python)
-        return self._either(ways)
+        if python and self.model_of(path).get("star"):
+            ways += [way for way in self._by_a_star(path, words, steps) if not ways or way[0]]
+        return self._either(ways) if ways else ([], self._is_a_value(path, words[0], python))
+
+    def _its_own(self, path, words, node, steps):
+        """The way that [words] are a class of the file [path] itself, in the class around [node] first, as a list."""
+        around, but = (node.scope.split(".") if node.scope else [], node.key) if node is not None else ([], None)
+        for size in range(len(around), -1, -1):
+            found = self._in_file(path, ".".join([*around[:size], *words]), but)
+            if found:
+                return [(self._through(found, EXACT, steps), True)]
+        return []
 
     @staticmethod
     def _either(ways):
@@ -289,10 +351,20 @@ class Bases:
         key = module, os.path.dirname(path)
         if key not in self._modules:
             if self._scripts is None:
-                self._scripts = [(str(each), self.graph._parts_without_suffix(str(each), self.root)) for each in self.files.list_files(self.root) if str(each).endswith((".py", ".pyi"))]  # skipcq: PYL-W0212
-            found = [each for each, parts in self._scripts if self.graph._py_module_matches(module, path, parts, self.root)]  # skipcq: PYL-W0212
+                self._scripts = self._python_files()
+            found = [each for each, parts in self._scripts.get(module.rpartition(".")[2], ()) if self.graph._py_module_matches(module, path, parts, self.root)]  # skipcq: PYL-W0212
             self._modules[key] = [each for each in found if not (each.endswith(".pyi") and each[:-1] in found)]
         return self._modules[key]
+
+    def _python_files(self):
+        """{the last part of the name of a module: [(its file, all the parts)]}, and all of them for ""."""
+        found = {}
+        for each in map(str, self.files.list_files(self.root)):
+            if each.endswith((".py", ".pyi")):
+                parts = self.graph._parts_without_suffix(each, self.root)  # skipcq: PYL-W0212
+                for name in {"", *parts[-1:]}:
+                    found.setdefault(name, []).append((each, parts))
+        return found
 
     # -- what a module of JavaScript gives others
 
@@ -307,62 +379,87 @@ class Bases:
     def _js_files(self, spec, path):
         """The files of the project that [spec] is to the file [path]."""
         key = spec, os.path.dirname(path)
-        if key in self._modules:
-            return self._modules[key]
-        if self._js is None:
-            self._js = {}
-            for each in map(str, self.files.list_files(self.root)):
-                if self.graph._family(self.graph._language(each)) == "js":  # skipcq: PYL-W0212
-                    stem = re.sub(r"(?:\.d)?\.[cm]?[jt]sx?$", "", each)
-                    self._js.setdefault(stem, []).append(each)
-                    if os.path.basename(stem) == "index":
-                        self._js.setdefault(os.path.dirname(stem), []).append(each)
+        if key not in self._modules:
+            if self._js is None:
+                self._js = self._js_modules()
+            found = list(dict.fromkeys(self._js_found(spec, path)))
+            self._modules[key] = [each for each in found if not (re.search(r"\.d\.[cm]?ts$", each) and len(found) > 1)]
+        return self._modules[key]
+
+    def _js_modules(self):
+        """{a file of the project without what says that it is one of JavaScript, or a folder with an index file: [such files]}."""
+        found = {}
+        for each in map(str, self.files.list_files(self.root)):
+            if self.graph._family(self.graph._language(each)) == "js":  # skipcq: PYL-W0212
+                stem = _JS_SUFFIX.sub("", each)
+                found.setdefault(stem, []).append(each)
+                if os.path.basename(stem) == "index":
+                    found.setdefault(os.path.dirname(stem), []).append(each)
+        return found
+
+    def _js_found(self, spec, path):
+        """The same as [_js_files], each as often as it is found."""
+        if spec.startswith("."):
+            return self._js.get(_JS_SUFFIX.sub("", os.path.normpath(os.path.join(os.path.dirname(path), spec))), [])
         packages = self.graph._js_packages(self.root)  # skipcq: PYL-W0212
         inside = packages.inside(spec, path) if packages is not None else None
-        if spec.startswith("."):
-            found = self._js.get(re.sub(r"(?:\.d)?\.[cm]?[jt]sx?$", "", os.path.normpath(os.path.join(os.path.dirname(path), spec))), [])
-        elif inside:
-            found = [each for stem in inside for each in self._js.get(stem, [])]
-        elif inside is not None or packages is not None and packages.outside(spec, path):
-            found = []
-        else:
-            found = [each for files in self._js.values() for each in files if self.graph._js_spec_matches(spec, path, each, self.root)]  # skipcq: PYL-W0212
-        found = list(dict.fromkeys(found))
-        self._modules[key] = [each for each in found if not (re.search(r"\.d\.[cm]?ts$", each) and len(found) > 1)]
-        return self._modules[key]
+        if inside is not None or packages is not None and packages.outside(spec, path):
+            return [each for stem in inside or () for each in self._js.get(stem, [])]
+        return [each for files in self._js.values() for each in files if self.graph._js_spec_matches(spec, path, each, self.root)]  # skipcq: PYL-W0212
 
     def _js_gives(self, path, names, steps):
         """What the module [path] exports as the first of [names], and the rest of them in that."""
         if steps > MAX_STEPS:
             return [], True
-        name, rest, text, stars = names[0], names[1:], self._text(path), []
-        if name == "default":
-            given = _JS_DEFAULT.search(text)
-            if given:
-                return self._bound(path, (*_words(given.group(1) or given.group(2)), *rest), None, steps + 1)
-        for listed, whole, spec in _JS_GIVES.findall(text):
-            if whole == name:
-                return self._from_js(path, spec, ["*", *rest], steps + 1)
-            for each in filter(None, map(_JS_ITEM.match, map(str.strip, listed.split(",")))):
-                if (each.group(2) or each.group(1)) == name:
-                    return self._from_js(path, spec, [each.group(1), *rest], steps + 1) if spec else self._bound(path, (each.group(1), *rest), None, steps + 1)
-            if spec and not listed and not whole:
-                stars.append(spec)
+        name, rest, text = names[0], names[1:], self._text(path)
+        given = _JS_DEFAULT.search(text) if name == "default" else None
+        if given:
+            return self._bound(path, (*_words(given.group(1) or given.group(2)), *rest), None, steps + 1)
+        listed, stars = self._js_listed(text, name)
+        if listed:
+            what, spec = listed
+            return self._from_js(path, spec, [what, *rest], steps + 1) if spec else self._bound(path, (what, *rest), None, steps + 1)
         own = self._bound(path, tuple(names), None, steps + 1)
         ways = [] if own[0] else [way for way in (self._from_js(path, spec, list(names), steps + 1) for spec in stars) if way[0]]
         return self._either(ways) if ways else (own[0], True)
 
+    @staticmethod
+    def _js_listed(text, name):
+        """((what the module with the [text] exports as [name], the module that it has that from or ""), None for no such line, and
+        the modules that it exports all of)."""
+        stars = []
+        for listed, whole, spec in _JS_GIVES.findall(text):
+            if whole == name:
+                return ("*", spec), stars
+            for each in filter(None, map(_JS_ITEM.match, map(str.strip, listed.split(",")))):
+                if (each.group(2) or each.group(1)) == name:
+                    return (each.group(1), spec), stars
+            if spec and not listed and not whole:
+                stars.append(spec)
+        return None, stars
+
     # -- downwards
+
+    def _look_for(self, names):
+        """Finds the lines of the project with each of [names] that was not looked for yet: [_where] has them, {path: {line: its text}}."""
+        new = sorted({name for name in names if name not in self._where})
+        self._where.update((name, {}) for name in new)
+        for path, lines in (self.graph.grep_names(self.root, new) if new else {}).items():
+            for number, text, here in lines:
+                for name, _ in here:
+                    self._where[name].setdefault(path, {})[number] = text
 
     def _called(self, names):
         """The [names] with those that a file of the project gives the same class for itself or for others."""
         found, todo = set(names), sorted(names)
         for _ in range(MAX_STEPS):
             new = set()
-            for path, lines in self.graph.grep_names(self.root, todo).items():
-                for _, text, here in lines:
-                    for name in {name for name, _ in here if name in found}:
-                        new |= self._other_names(path, text, re.escape(name))
+            self._look_for(todo)
+            for name in todo:
+                for path, lines in self._where[name].items():
+                    for text in lines.values():
+                        if _GIVES_A_NAME.search(text):
+                            new |= self._other_names(path, text, re.escape(name))
             todo = sorted(new - found)[: max(0, MAX_CALLED - len(found))]
             if not todo:
                 break
@@ -379,7 +476,7 @@ class Bases:
 
     def _by_default(self, path):
         """The names that other files import what the module [path] gives by default under."""
-        stem = re.sub(r"(?:\.d)?\.[cm]?[jt]sx?$", "", path)
+        stem = _JS_SUFFIX.sub("", path)
         last = os.path.basename(stem) if os.path.basename(stem) != "index" else os.path.basename(os.path.dirname(stem))
         word = re.split(r"[^\w$]", last)[0]
         taken = re.compile(rf"\bimport\s+(?:type\s+)?([\w$]+)\s*(?:,[^'\"]*)?from\s*['\"][^'\"]*\b{re.escape(word)}\b|\b(?:const|let|var)\s+([\w$]+)\s*=\s*require\s*\(\s*['\"][^'\"]*\b{re.escape(word)}\b")
@@ -392,34 +489,47 @@ class Bases:
         wanted = {node.key: node for node in nodes}
         families = {self.graph._family(node.lang) for node in nodes}  # skipcq: PYL-W0212
         names = self._called({node.name for node in nodes})
-        hits = self.graph.grep_names(self.root, sorted(names))
         found, nameless = [], []
-        for path in sorted(hits):
-            if self.graph._family(self.graph._language(path)) not in families:  # skipcq: PYL-W0212
-                continue
-            numbers = sorted({number for number, _, _ in hits[path]})
-            for symbol in filter(self._is_class, self.model_of(path).get("syms", ())):
-                if any(symbol["s"] <= number <= symbol["s"] + 200 for number in numbers):
-                    node = self._node(path, symbol)
+        for path, here in self._lines_with(names):
+            if self.graph._family(self.graph._language(path)) in families:  # skipcq: PYL-W0212
+                for node in self._standing_on(path, sorted({number for lines in here.values() for number in lines}), names):
                     found += [(node, sure, wanted[key]) for key, (_, sure) in self.of(node)[0].items() if key in wanted]
-            nameless += [(path, *each) for each in self._nameless(path, hits[path], names, wanted)]
+                nameless += [(path, *each) for each in self._nameless(path, here, wanted)]
         return found, nameless
 
-    def _nameless(self, path, lines, names, wanted):
+    def _lines_with(self, names):
+        """(a file of the project, {name: {line: its text}}) of each file with one of [names]."""
+        self._look_for(names)
+        for path in sorted({path for name in names for path in self._where[name]}):
+            yield path, {name: self._where[name][path] for name in sorted(names) if path in self._where[name]}
+
+    def _standing_on(self, path, numbers, names):
+        """The classes of the file [path] whose header has one of [names], each of which is on one of the lines [numbers]."""
+        for symbol in filter(self._is_class, self.model_of(path).get("syms", ())):
+            at = bisect.bisect_left(numbers, symbol["s"])
+            if at < len(numbers) and numbers[at] <= symbol["s"] + 200:
+                node = self._node(path, symbol)
+                if any(words[-1] in names for words, _ in self.names(node)):
+                    yield node
+
+    def _stand_in(self, path, number):
+        """What stands on line [number] of the file [path] without a name, as a class in the one around it."""
+        around = [each for each in self.model_of(path).get("syms", ()) if self._is_class(each) and each["s"] <= number <= (each["e"] or 0)]
+        scope = self.graph._label(max(around, key=lambda each: each["s"])) if around else ""  # skipcq: PYL-W0212
+        return self.graph.Node(path, {"n": "", "k": "object", "s": number, "e": number, "sc": scope}, self.graph._language(path))  # skipcq: PYL-W0212
+
+    def _nameless(self, path, here, wanted):
         """(line, its text, what it is, how sure, the one of [wanted]) of each object without a name in the file [path] that is made of
         one of those: ``object : Shape { ... }``, ``new Shape() { ... }``, ``const square: Shape = { ... }``."""
         lang, model = self.graph._language(path), self.model_of(path)  # skipcq: PYL-W0212
         shapes = [(self.graph._ANON.get(lang), "anonymous object"), (self.graph._TS_LITERAL if lang == "typescript" else None, "object literal")]  # skipcq: PYL-W0212
-        for number, text, here in lines:
-            for name in {name for name, _ in here if name in names}:
+        for name, lines in here.items():
+            for number, text in lines.items():
                 kind = next((kind for shape, kind in shapes if shape and re.search(shape.format(name=re.escape(name)), text)), None)
                 if kind is None or self.graph._quiet(model, number):  # skipcq: PYL-W0212
                     continue
                 written = re.search(rf"(?<![\w$.])(?:[\w$]+\s*\.\s*)*{re.escape(name)}(?![\w$])", text)
-                around = [each for each in model.get("syms", ()) if self._is_class(each) and each["s"] <= number <= (each["e"] or 0)]
-                scope = self.graph._label(max(around, key=lambda each: each["s"])) if around else ""  # skipcq: PYL-W0212
-                stand = self.graph.Node(path, {"n": "", "k": "object", "s": number, "e": number, "sc": scope}, lang)
-                for each, sure in self.meant(stand, _words(written.group()))[0] if written else ():
+                for each, sure in self.meant(self._stand_in(path, number), _words(written.group()))[0] if written else ():
                     if each.key in wanted:
                         yield number, text, kind, sure, wanted[each.key]
 

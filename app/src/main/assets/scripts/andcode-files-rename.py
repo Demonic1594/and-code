@@ -175,6 +175,7 @@ def _module(name, what):
 # ----------------------------------------------------------------------------- the names of a Python file
 
 
+MAX_STEPS = 8  # names that stand for another, followed one after the other
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
@@ -191,6 +192,12 @@ def _own_nodes(node):
         yield each
         if not isinstance(each, (*_FUNCTIONS, ast.ClassDef, *_COMPREHENSIONS)):
             todo.extend(ast.iter_child_nodes(each))
+
+
+@functools.lru_cache(maxsize=64)
+def _nodes_of(scope):
+    """The same as a list, kept while the names of that scope are asked for."""
+    return list(_own_nodes(scope))
 
 
 def _binds(node, name):
@@ -212,7 +219,7 @@ def _brings_in(node, name):
 
 def _bound(function, name):
     """Whether [name] is a function's own there: a parameter or a local. None where it says nothing of it."""
-    return _bound_among(list(_own_nodes(function)), name)
+    return _bound_among(_nodes_of(function), name)
 
 
 def _bound_among(nodes, name):
@@ -271,6 +278,144 @@ def _written_before(node):
     return ["<text>" if isinstance(node, written) else "<expr>"]
 
 
+def _type_named(node):
+    """The names of the class that the annotation [node] says a value is of, (): ``Report``, ``"lib.Report"``, ``Report | None``."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.fullmatch(r"\w+(?:\.\w+)*", node.value):
+        return tuple(node.value.split("."))
+    if isinstance(node, ast.Subscript) and (_dotted(node.value) or [""])[-1] == "Optional":
+        return _type_named(node.slice)
+    if isinstance(node, ast.BinOp):
+        sides = [side for side in (node.left, node.right) if not isinstance(side, ast.Constant) or side.value is not None]
+        return _type_named(sides[0]) if len(sides) == 1 else ()
+    return tuple(_dotted(node))
+
+
+def _made_by(node):
+    """{the names of what the value [node] is called for, or of the value that it is itself, () for another}: ``Report()``, ``lib.Report``;
+    each that it may be, ``Report() if new else old``, and none for None."""
+    if isinstance(node, (ast.IfExp, ast.BoolOp)):
+        return set().union(*map(_made_by, node.values if isinstance(node, ast.BoolOp) else (node.body, node.orelse)))
+    if isinstance(node, ast.Constant) and node.value is None:
+        return set()
+    return {tuple(_dotted(node.func if isinstance(node, ast.Call) else node))}
+
+
+def _targets(node):
+    """What the assignment [node] gives its value."""
+    return node.targets if isinstance(node, ast.Assign) else [node.target]
+
+
+def _given_by(node):
+    """The same as [_made_by] of what the assignment [node] gives, or of what it declares that to be."""
+    made = _made_by(node.value) if node.value is not None else set()
+    sure = isinstance(node.value, ast.Call) and all(words and words[-1][:1].isupper() for words in made)
+    return {_type_named(node.annotation)} if isinstance(node, ast.AnnAssign) and not sure else made
+
+
+def _said_of_field(owner, name):
+    """The same as [_said_of] of the field [name] of the class [owner]: what its body says of it, and what its methods give ``self.name``."""
+    said = _said_of(_nodes_of(owner), name)
+    for function in (node for node in ast.walk(owner) if isinstance(node, _FUNCTIONS)):
+        said |= _given_to_field(_nodes_of(function), name)
+    return said
+
+
+def _given_to_field(own, name):
+    """What a method with the nodes [own] gives the field [name] of its object; () for one that nothing is said of."""
+    said, seen = set(), set()
+    for node in own:
+        targets = [id(each) for each in _targets(node) if _is_field(each, name)] if isinstance(node, (ast.Assign, ast.AnnAssign)) else []
+        seen.update(targets)
+        for words in _given_by(node) if targets else ():
+            said |= _said_of(own, words[0]) if len(words) == 1 and _bound_among(own, words[0]) else {words}
+        if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store) and _is_field(node, name) and id(node) not in seen:
+            said.add(())
+    return said
+
+
+def _is_field(node, name):
+    return _dotted(node) in (["self", name], ["cls", name])
+
+
+def _said_of(nodes, name):
+    """{the names of each class, or of another value, that a scope with the [nodes] says its [name] is of: () for one it says nothing
+    of}, a name that the scope imports as it is written there, and a class that it has itself with the line of that."""
+    said, seen = set(), set()
+    for node in nodes:
+        given, places = _said_by(node, name)
+        said |= given
+        seen.update(places)
+        if _brings_in(node, name):
+            said.add((name,))
+        elif _binds(node, name) and id(node) not in seen and not isinstance(getattr(node, "ctx", None), ast.Del):
+            said.add((name, node.lineno) if isinstance(node, ast.ClassDef) else ())
+    return said
+
+
+def _said_by(node, name):
+    """({what the statement or the parameters [node] say of [name]}, the places of the name that this is all of)."""
+    if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+        targets = [id(each) for each in _targets(node) if isinstance(each, ast.Name) and each.id == name]
+        return _given_by(node) if targets else set(), targets
+    if isinstance(node, ast.withitem) and isinstance(node.optional_vars, ast.Name) and node.optional_vars.id == name:
+        return _made_by(node.context_expr) if isinstance(node.context_expr, ast.Call) else {()}, [id(node.optional_vars)]
+    if isinstance(node, ast.arguments):
+        arg = next((each for each in _parameters(node) if each.arg == name), None)
+        return (_said_of_a_parameter(node, arg), [id(arg)]) if arg else (set(), [])
+    return set(), []
+
+
+def _parameters(node):
+    return [*node.posonlyargs, *node.args, *node.kwonlyargs, *filter(None, (node.vararg, node.kwarg))]
+
+
+def _said_of_a_parameter(node, arg):
+    """The same of the parameter [arg] of [node]: what it is declared as, or made where none is given."""
+    if arg.annotation:
+        return {_type_named(arg.annotation)}
+    given = [*node.posonlyargs, *node.args]
+    stands = next((value for each, value in [*zip(reversed(given), reversed(node.defaults)), *zip(node.kwonlyargs, node.kw_defaults)] if each is arg), None)
+    return _made_by(stands) if isinstance(stands, ast.Call) else {()}
+
+
+def _said_in(scope, name):
+    return _said_of(_nodes_of(scope), name)
+
+
+def _is_all_of_it(text, end):
+    """Whether what is called at [end] of [text], ``Report(...)``, is not only asked for something else: ``Report(...).title``."""
+    opened = re.compile(r"\s*(?:<[^()\n]*>)?\s*\(").match(text, end)
+    if opened is None:
+        return True
+    depth, end = 1, opened.end()
+    for found in re.compile(r"[()]").finditer(text, end, end + 5_000):
+        depth, end = depth + (1 if found.group() == "(" else -1), found.end()
+        if not depth:
+            break
+    return re.compile(r"\s*[?!]*\.(?!\s*(?:apply|also)\b)").match(text, end) is None
+
+
+def _declared_as(lang, text, name):
+    """The names of each class that the [text] of Kotlin or Java declares a value [name] as, or gives it an object of."""
+    dotted = r"((?:[\w$]+\s*\.\s*)*[A-Z][\w$]*)"
+    if lang == "java":
+        said = re.findall(rf"(?<![\w$.@]){dotted}\s*(?:<[^;(){{}}]*>)?(?:\s*\.\.\.\s*|\s+){name}\s*(?=[=;:,)&|]|$)", text, re.MULTILINE)
+        made = re.finditer(rf"\bvar\s+{name}\s*=\s*new\s+{dotted}", text)
+    else:
+        said = re.findall(rf"(?<![\w$.]){name}\s*:\s*{dotted}", text)
+        made = re.finditer(rf"\bva[lr]\s+{name}\s*=\s*{dotted}(?=\s*(?:<[^()\n]*>)?\()", text)
+    said += [found.group(1) for found in made if _is_all_of_it(text, found.end())]
+    return {tuple(re.split(r"\s*\.\s*", words)) for words in said}
+
+
+_BLOCKS_OF_A_VALUE = ("apply", "run", "with")
+
+
+def _handed_to(called, before, given):
+    """The Kotlin code of the value that the function [called] runs its block on, one of _BLOCKS_OF_A_VALUE."""
+    return given.strip() if called == "with" else re.sub(r"\s*\??\.\s*$", "", before)
+
+
 class _PythonNames(ast.NodeVisitor):
     """
     What each place of [name] in a Python file is, by the standard library's parser: (line, byte column) -> (role,
@@ -293,7 +438,11 @@ class _PythonNames(ast.NodeVisitor):
         self.handed = set()  # (name, the function as in [brings]) where one inside gives that function's name a value
         self.inside = {}  # (line, column) -> the function that what stands there is read in
         self.before = {}  # (line, column) of an "attr" -> the names before the dot, see _written_before
+        self.made = {}  # the same place -> the names called for the object before the dot: ``lib.Report().name``
         self.scopes = {}  # the same place -> the functions and comprehensions around it, see _is_own
+        self.owners = {}  # the same place -> the class around it, None for none
+        self.owner = None
+        self.told = {}  # (the scope, a name) -> what it says of it, see _said_of
         self.open_scopes = ()
         self.has_new = False  # whether the file uses [new] for something no function of it has for itself
         self.local = {name: False, new: False}
@@ -304,11 +453,52 @@ class _PythonNames(ast.NodeVisitor):
         # The only lines there is something on, or that give all of the file what a function imports.
         shares = _PY_SHARED.search(text) is not None
         self.rows = [number for number, line in enumerate(self.lines, 1) if either.search(line) or shares and _PY_SHARED.search(line)]
-        tree = ast.parse(text)
+        self.tree = tree = ast.parse(text)
         self.visit(tree)
         # What the file gives a value at its top besides what it imports, of the names that something after a dot is asked of.
         asked = {names[0] for names in self.before.values()}
         self.valued = _given_values(tree, asked) | {name for name, within in self.handed if not within}
+
+    def classes_at(self, place):
+        """What may be the class of the object before the dot at [place], each by its names from the first one of the file on:
+        that called for it, ``lib.Report().go()``, itself, ``Report.go``, or what the scope of its name says it is; () for one that
+        nothing says anything of, and none at all for what is no name."""
+        made, around = self.made.get(place), self.scopes.get(place, ())
+        words = tuple(made or self.before.get(place) or ("<expr>",))
+        if words[0].startswith("<"):
+            return set()
+        if words[0] in ("self", "cls"):
+            return self._told(self.owners[place], words[1], _said_of_field) if len(words) == 2 and not made and self.owners.get(place) else set()
+        if len(words) == 1 and not made:
+            return self._said_near(around, words[0])
+        ways = self._ways(around, words)
+        return ways if made or ways != {()} else set()
+
+    def _said_near(self, around, name):
+        """What the scope of [name] in the functions [around] says that it is of, by the names of each class as the file has them."""
+        scope, found = _whose_own(around, name), set()
+        for each in self._told(scope or self.tree, name, _said_in):
+            found |= {each} if each[:1] == (name,) else self._ways(around if scope else (), each)
+        return found or {(name,)}
+
+    def _ways(self, around, words, steps=0):
+        """[words] of a place in the functions [around] as the file has them, each way that the first of them is another name for."""
+        scope = _whose_own(around, words[0]) if words else None
+        if scope is None or isinstance(words[-1], int) or steps > MAX_STEPS:
+            return {words}
+        found = set()
+        for each in self._told(scope, words[0], _said_in):
+            if each[:1] == words[:1]:
+                found.add(each if len(words) == 1 else () if isinstance(each[-1], int) else words)
+            else:
+                found |= self._ways(around, (*each, *words[1:]) if each else (), steps + 1)
+        return found
+
+    def _told(self, scope, name, reads):
+        """What [reads] says of the [name] of [scope], read once."""
+        if (id(scope), name) not in self.told:
+            self.told[id(scope), name] = reads(scope, name)
+        return self.told[id(scope), name]
 
     def visit(self, node):
         """Reads [node], or of a statement without either name only what it imports, and of a function or a class nothing."""
@@ -376,10 +566,10 @@ class _PythonNames(ast.NodeVisitor):
     def visit_ClassDef(self, node):
         for each in [*node.decorator_list, *node.bases, *node.keywords]:
             self.visit(each)
-        outer = self.in_class, self.given
+        outer, owner, self.owner = (self.in_class, self.given), self.owner, node
         self.in_class = False  # so that what this class gives the name is told from what the one around it does
         self._within(node, node.body, {}, any(_binds(each, self.name) or _brings_in(each, self.name) for each in _own_nodes(node)))
-        self.in_class, self.given = outer[0], outer[1] or node.name == self.name
+        self.in_class, self.given, self.owner = outer[0], outer[1] or node.name == self.name, owner
 
     def _comprehension(self, node):
         targets = [each for part in node.generators for each in ast.walk(part.target)]
@@ -431,6 +621,8 @@ class _PythonNames(ast.NodeVisitor):
             place = node.end_lineno, node.end_col_offset - len(self.name.encode())
             self._put(*place, "attr")
             self.before[place], self.scopes[place] = _written_before(node.value), self.open_scopes
+            self.made[place] = _dotted(node.value.func) if isinstance(node.value, ast.Call) else []
+            self.owners[place] = self.owner
         self.visit(node.value)
 
     def visit_keyword(self, node):
@@ -1037,6 +1229,7 @@ class _Family:
         self.rows = {(target.path, line): EXACT for line in target.lines}
         self.nodes = [target]
         self.types = {}
+        self.levels = {}  # how sure each of them is one, by the same key
         self.outside = set()
         self.notes = []
         self.overrides = False  # whether a class above declares it
@@ -1145,6 +1338,20 @@ class _Family:
                     todo.append((parent, min(level, sure)))
         return found, outside
 
+    def has_it(self, node):
+        """How sure it is that what an object of the class [node] has of the name is the renamed method, OTHER where it is not, by the
+        class that comes first of those it stands on; None where none of the project's is seen to have one."""
+        if self._declared(node):
+            return max(self.rows.get((node.path, symbol["s"]), OTHER) for symbol in self._declared(node))
+        above = self.above(node)[0]
+        said = {min(sure, max(self.rows.get((each.path, symbol["s"]), OTHER) for symbol in self._declared(each))) for each, sure in above if self._declared(each)}
+        if len(said) < 2:
+            return next(iter(said), None)
+        if any(sure == UNSURE for _, sure in above):
+            return UNSURE
+        first = next((each for each in self.bases.in_order(node)[1:] if self._declared(each)), None)
+        return None if first is None else self.has_it(first)
+
     def unseen_above(self, node):
         """The names of the project's that the class [node] stands on, whatever is between, and that are not seen to be a class."""
         return {name for each in (node, *(up for up, _ in self.above(node)[0])) for name in self.bases.of(each)[1]}
@@ -1154,9 +1361,17 @@ class _Family:
         name = self.target.name
         return [s for s in self._model(node.path)["syms"] if s["n"] == name and s["sc"] == node.label and s["k"] not in self.graph.CLASS_KINDS]
 
+    def _count_in(self, node, level):
+        self.types[node.path, node.label] = node
+        self.levels[node.path, node.label] = max(level, self.levels.get((node.path, node.label), level))
+
+    def is_unsure(self, node):
+        """Whether the class [node] is one of those that the method may be of, and not surely."""
+        return self.levels.get((node.path, node.label), EXACT) == UNSURE
+
     def _take(self, node, level):
         """Counts the class [node] in, and the method where it declares it; whether it does."""
-        self.types[node.path, node.label] = node
+        self._count_in(node, level)
         mine = self._declared(node)
         for symbol in mine:
             place = (node.path, symbol["s"])
@@ -1179,7 +1394,7 @@ class _Family:
             for parent, sure in parents:
                 if self._declared(parent):
                     todo.append((parent, min(level, sure)))
-                self.types[parent.path, parent.label] = parent
+                self._count_in(parent, min(level, sure))
             if declares and node.key not in self._searched:
                 todo += self._below(node, level)
 
@@ -1245,6 +1460,8 @@ class _Rename:
         self._embeds = None  # see _embedded
         self._values = None  # see _has_values
         self._named = {}  # see _naming
+        self._declared_as = {}  # see _said_of_js
+        self._bodies = {}  # see _body_of
         self._ours = {}  # see _is_ours
         self._tops = {}  # see _has_the_name
         self.facade = self._facade()
@@ -2289,13 +2506,161 @@ class _Rename:
 
     def _weighed(self, file, site, caller):
         nodes = self.family.nodes if self.target.scope else self.homes
-        known = self._in_a_block(file, site) or self._of_another_kind(site, nodes) or self._brought(file, site, caller) or self._by_receiver(file, site, caller)
+        known = (
+            self._in_a_block(file, site, caller) or self._of_another_kind(site, nodes) or self._brought(file, site, caller)
+            or self._on_a_class(file, site, caller) or self._by_receiver(file, site, caller)
+        )
         if known is not None:
             return known
         mine = max(self._rate(site, node, file, caller) for node in nodes)
         verdict = self._against_rivals(file, site, caller, mine)
         fits = self.extension and not self.target.scope and site["receiver"] and (verdict[0] or 0) > UNSURE
         return self._of_an_extension(file, site) or verdict if fits else verdict
+
+    def _on_a_class(self, file, site, caller):
+        """The verdict on a method called on a class of the project, or on an object of one, by which class the file means by its name;
+        None where nothing says that it is one, or where that has no such method."""
+        member = self.typed and not self.extension if self.kin == "jvm" else self.method and self.kin in TYPED
+        if not member or site["receiver"] is None or site["receiver"] in self.graph.itself(file.lang):
+            return None
+        reads = {"python": self._classes_in_python, "js": self._classes_in_js, "jvm": self._classes_in_jvm}[self.kin]
+        ways = reads(file, site, caller)
+        said = self._by_classes(file, ways)
+        if said is None and () in ways:
+            said = self._called_like_its_class(file, site["receiver"])
+            if said is None:
+                site["receiver"] = "<expr>"  # another scope of the file may say what its own value of that name is, and not of this one
+        return said
+
+    def _by_classes(self, file, ways, scope=""):
+        """The verdict on a method called on an object of one of the classes that the file calls by the names [ways], see
+        [_PythonNames.classes_at], in its class [scope]; None where they do not say."""
+        said = {self._has_it_there(each) for words in ways for each, _ in (self.family.bases.named(file.path, words, scope) if words else ()) or [(None, None)]}
+        if said and None not in said and (len(said) == 1 or OTHER not in said):  # more than one: a class that each flavour of an app has its own of
+            return self._as_sure_as(min(said))
+        return (UNSURE, "it may be of one class or of another") if said - {None} else None
+
+    def _classes_in_python(self, file, site, _):
+        return file.python.classes_at(file.parsed_at(site["line"], site["at"]))
+
+    def _called_like_its_class(self, file, name):
+        """The verdict on a value whose scope says nothing of it, by the class that all others called [name] in the file
+        are of, where its name says so too: ``option`` for an Option. None for another."""
+        declared = file.model["vars"].get(name)
+        if not declared or len(name) < 3 or not declared.lower().endswith(name.lower().replace("_", "")):
+            return None
+        said = {self._has_it_there(each) for each, _ in self.family.bases.named(file.path, (declared,))}
+        return self._as_sure_as(min(LIKELY, *said)) if len(said) == 1 and None not in said else None
+
+    @staticmethod
+    def _as_sure_as(level):
+        """The verdict on a use of a method that is the renamed one as surely as [level]."""
+        return (level, "") if level != UNSURE else (UNSURE, "the class it stands on is not surely the one meant")
+
+    def _has_it_there(self, node):
+        """How sure it is that an object of the class [node] has the renamed method, None where that is not known: for no class, for one that only
+        those below it have, and for one that answers for a name it does not have."""
+        if node is None:
+            return None
+        has = self.family.has_it(node)
+        if has is not None or (node.path, node.label) in self.family.types:
+            return has
+        if self.kin == "jvm":  # what else gives it one, an extension or a companion, is asked for by the name of the class
+            named = {each.name for each in self.family.types.values()} | self.graph._owners(self.target)  # skipcq: PYL-W0212
+            return None if node.name not in named or self._is_an_owner(node) else UNSURE
+        above, outside = self.family.above(node)
+        lines = [line for each in (node, *(up for up, _ in above)) for line in (S._read_text(each.path) or "").split("\n")[each.line - 1 : each.end]]  # skipcq: PYL-W0212
+        own = re.compile(rf"\b__getattr|\bProxy\b|^\s*(?:[\w ]*\.)?{re.escape(self.name)}\s*[=:]")
+        return OTHER if outside and not any(map(own.search, lines)) and not self.family.unseen_above(node) else UNSURE
+
+    def _is_an_owner(self, node):
+        """Whether the class [node] is what Kotlin calls the renamed method of its companion on."""
+        return any(node.path == each.path and node.label.split(".") in map(list, S.scope_variants(each.scope, each.companion)) for each in self.family.nodes)
+
+    def _classes_in_js(self, file, site, caller):
+        """The same as [_PythonNames.classes_at] of a file of JavaScript, whose own text says it."""
+        before = site["text"][: site["at"]]
+        made = re.search(r"\bnew\s+([\w$]+(?:\.[\w$]+)*)\s*(?:\([^()]*\)\s*)?\)?\s*[?!]?\.\s*$", before)
+        found = made or re.search(r"(?<![\w$)\].])([A-Za-z_$][\w$]*(?:\.[\w$]+)*)\s*[?!]?\.\s*$", before)
+        words = tuple(found.group(1).split(".")) if found else ()
+        if words[:1] == ("this",):
+            around = self._class_around(file, caller) if len(words) == 2 else None
+            return self._given_in("\n".join(file.lines[around.line - 1 : around.end]), rf"(?<![\w$.])(?:this\s*\.\s*)?#?{re.escape(words[1])}") if around is not None else set()
+        if len(words) != 1 or made:
+            return {words} - {()}
+        return self._said_of_js(file, words[0], before, caller)
+
+    def _said_of_js(self, file, name, before, caller):
+        """The same of the value [name] with [before] in its line, by the function in the line, that around it, [caller], or the file."""
+        value = rf"(?<![\w$.]){re.escape(name)}"
+        if re.search(rf"(?:^|[(,=:?\s]){re.escape(name)}\s*(?:[,:?][^()]*)?\)?\s*(?::[^()=]*)?=>", before):
+            return self._given_in(before, value) or {()}
+        if self._declares(file, caller, name):
+            return self._given_in("\n".join(file.lines[caller.line - 1 : caller.end]), value) or {()}
+        last = file.model["vars"].get(name)
+        if not last:
+            return {(name,)}
+        if (file.path, name) not in self._declared_as:
+            self._declared_as[file.path, name] = {each for each in self._given_in(file.text, value) if each[-1] == last}
+        return self._declared_as[file.path, name]
+
+    @staticmethod
+    def _given_in(text, value):
+        """The names of each class that the [text] of a file of JavaScript declares what matches [value] as, or gives it an object of."""
+        dotted = r"([A-Za-z_$][\w$]*(?:\.[\w$]+)*)"
+        said = [found.group(1) for found in re.finditer(rf"{value}\s*[?!]?:\s*{dotted}", text)]
+        said += [found.group(1) for found in re.finditer(rf"{value}\s*[?!]?(?::[^=\n]*)?=\s*new\s+{dotted}", text) if _is_all_of_it(text, found.end())]
+        return {tuple(words.split(".")) for words in said}
+
+    def _classes_in_jvm(self, file, site, caller):
+        """The same as [_PythonNames.classes_at] of a file of Kotlin or Java."""
+        before = site["text"][: site["at"]]
+        what = re.sub(r"\s*(?:[?!]*\.|::)\s*$", "", before)
+        if what == before:
+            return set()
+        ways = self._classes_of(file, what, site, caller)
+        read = self.graph._receiver_type(site["reading"], site["use"]) if "use" in site else None  # skipcq: PYL-W0212
+        if read is None or any(words and words[-1] == read for words in ways):
+            return {words for words in ways if read is None or words and words[-1] == read}
+        return {tuple(words.split(".")) for words in re.findall(rf"(?<![\w$.])(?:[\w$]+\.)*{re.escape(read)}(?![\w$])", file.plain)}
+
+    def _classes_of(self, file, what, site, caller):
+        """The same of the value that the Kotlin or Java code [what] before the [site] ends with."""
+        dotted = r"((?:[\w$]+\s*\.\s*)*[A-Z][\w$]*)"
+        made = re.search(rf"{'' if file.lang == 'kotlin' else 'new +'}(?<![\w$.)\]]){dotted}\s*(?:<[^()]*>)?\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*\)?$", what)
+        found = made or re.search(rf"(?<![\w$.)\]]){dotted}$", what)
+        if found:
+            return {tuple(re.split(r"\s*\.\s*", found.group(1)))}
+        named = re.search(r"(?<![\w$.)\]])(this\s*\.\s*)?([\w$]+)$", what)
+        return self._declared_near(file, named.group(2), site, caller, field=bool(named.group(1))) if named else set()
+
+    def _declared_near(self, file, name, site, caller, field):
+        """The names of each class that the nearest scope around the [site] which declares a value [name] says it is of; () for one it
+        says nothing of, and none at all where no scope declares one. Of a [field] only the classes around are asked."""
+        name = re.escape(name)
+        if not field:
+            block = re.search(rf"(?:^|[^\w$.]){name}\s*->", site["text"][: site["at"]])
+            own = set() if caller.kind == "file" or caller.is_class else _declared_as(file.lang, "\n".join(file.lines[caller.line - 1 : caller.end]), name)
+            if block or own:
+                return own if own and not block else {()}
+        for around in self._classes_around(file, caller):
+            own = _declared_as(file.lang, self._body_of(file, around), name)
+            if own:
+                return own
+        return set() if field or file.lang == "java" else _declared_as(file.lang, self._body_of(file, None), name)
+
+    def _body_of(self, file, around):
+        """The text of the class [around], or of the file for None, without the functions and the classes in it."""
+        key = file.path, around and around.key
+        if key not in self._bodies:
+            first, last = (around.line, around.end) if around else (1, len(file.lines))
+            lines = file.lines[first - 1 : last]
+            for symbol in file.model["syms"]:
+                inner = symbol["k"] in self.graph.CLASS_KINDS or symbol["k"] in ("function", "method", "constructor")
+                if inner and first <= symbol["s"] and (symbol["e"] or 0) <= last and (around is None or symbol["s"] > first):
+                    lines[symbol["s"] - first : (symbol["e"] or symbol["s"]) + 1 - first] = [""] * ((symbol["e"] or symbol["s"]) + 1 - symbol["s"])
+            self._bodies[key] = "\n".join(lines)
+        return self._bodies[key]
 
     def _of_another_kind(self, site, nodes):
         """OTHER for a value or a type of the name, which none of [nodes] is."""
@@ -2555,28 +2920,45 @@ class _Rename:
             self.handed = self.handed or (file.path, site["line"], around.label)
             return OTHER, ""
         if self._has_it(around):
-            return (EXACT, "") if self.kin == "jvm" or self.family.has_from_above(around) else self._of_a_mixin(around)
+            return self._in_one_that_has_it(around)
         if site["receiver"] is None and self.target.lang != "java":
             return None
         _, outside = self.family.above(around)
         return None if outside or "." in around.label else (OTHER, "")
 
-    def _in_a_block(self, file, site):
+    def _in_one_that_has_it(self, around):
+        """The verdict on a use through this in the class [around] of the family, as sure as it is one."""
+        said = (EXACT, "") if self.kin == "jvm" or self.family.has_from_above(around) else self._of_a_mixin(around)
+        return self._as_sure_as(UNSURE) if self.family.is_unsure(around) and said[0] else said
+
+    def _in_a_block(self, file, site, caller):
         """The verdict on the name alone in a block of Kotlin that runs on an object, ``JSONObject().apply { put(name, it) }``: that
         has the first word on what it means there. None outside of one, and where the tree tells what each block runs on."""
         if file.lang != "kotlin" or site["receiver"] is not None or self.target.is_class or self.local:
             return None
-        if "use" in site and self.graph._on_chain_time(lambda: next(iter(self.graph._claims(file.path, file.reading, site["use"][1], self.name)), ())) is not None:  # skipcq: PYL-W0212
+        if "use" in site and self._is_claimed(file, site):
             return None
         near = {node.name for node in self.family.types.values()} | (self.graph._owners(self.target) if self.target.scope else set())  # skipcq: PYL-W0212
-        for called, before, given in file.blocks_around(file.offset(site["line"], site["at"]) if "offset" not in site else site["offset"]):
-            on = self._runs_on(file, called, before, given)
-            if on in near:
-                return (EXACT, "") if self.target.member else None
-            said = self._has_first(on) if on is not None else None
-            if said is not None:
-                return said
-        return None
+        at = site["offset"] if "offset" in site else file.offset(site["line"], site["at"])
+        said = (self._in_block(file, block, site, caller, near) for block in file.blocks_around(at))
+        return next(filter(None, said), (None,))[0]
+
+    def _in_block(self, file, block, site, caller, near):
+        """(the verdict on it in the one [block], or None where that leaves it to what stands around all of them,), and None where the
+        block says nothing; the classes called [near] have what is renamed."""
+        on = self._runs_on(file, *block)
+        if on is None:
+            return None
+        by_class = on and self.typed and block[0] in _BLOCKS_OF_A_VALUE
+        said = self._by_classes(file, self._classes_of(file, _handed_to(*block), site, caller)) if by_class else None
+        if said is None and on in near:
+            return ((EXACT, "") if self.target.member else None,)
+        said = said or self._has_first(on)
+        return None if said is None else (said,)
+
+    def _is_claimed(self, file, site):
+        """Whether the tree tells what each block around the [site] runs on."""
+        return self.graph._on_chain_time(lambda: next(iter(self.graph._claims(file.path, file.reading, site["use"][1], self.name)), ())) is not None  # skipcq: PYL-W0212
 
     def _has_first(self, name):
         """The verdict on the name in a block that runs on a class [name] without what is renamed; None where that has nothing of the name."""
@@ -2588,8 +2970,8 @@ class _Rename:
     def _runs_on(self, file, called, before, given):
         """The class of what the block given to the function [called] runs on, by what stands [before] its name and in its brackets,
         [given]; "" where nothing tells, and None where it runs on nothing."""
-        if called in ("apply", "run", "with"):
-            what = given.strip() if called == "with" else re.sub(r"\s*\??\.\s*$", "", before)
+        if called in _BLOCKS_OF_A_VALUE:
+            what = _handed_to(called, before, given)
             if called == "run" and what == before or re.search(r"(?:^|[^\w.])this$", what):
                 return None  # ``run { ... }``: there is nothing it would run on but what is around it
             return self._class_of(file, what)
