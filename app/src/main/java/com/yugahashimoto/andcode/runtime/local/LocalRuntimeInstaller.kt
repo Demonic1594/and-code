@@ -1024,6 +1024,7 @@ class LocalRuntimeInstaller(
             "andcode-files-lsp.py" to "andcode-files-lsp.py",
             "andcode-files-grep.py" to "andcode-files-grep.py",
             "andcode-files-syntax.py" to "andcode-files-syntax.py",
+            "andcode-files-syntax-java.py" to "andcode-files-syntax-java.py",
             "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
             "andcode-sessions-mcp.py" to "andcode-sessions-mcp.py",
             "andcode-checkpoint-mcp.py" to "andcode-checkpoint-mcp.py",

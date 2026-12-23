@@ -56,7 +56,7 @@ class FilesSyntaxReadingScriptTest : FilesScriptProject() {
                 "    for kind, size in children:",
                 "        nodes += [N(type=kind, start_byte=at, end_byte=at + size)] if kind else []",
                 "        at += size",
-                "    return sorted(m.SYNTAX._left_out(N(root_node=N(children=nodes)), b'x' * at))",
+                "    return sorted(m.SYNTAX._left_out(N(root_node=N(children=nodes)), b'x' * at, m.SYNTAX._AT_THE_TOP))",
                 "known = ('function_declaration', 10)",
                 "print(misread(known, ('call_expression', 5), known))",
                 "print(misread(known, ('', 7)))",
