@@ -1412,7 +1412,10 @@ def _rg_split_candidates(root, name):
     gated = sorted(ext for ext, language in SOURCE_EXTENSIONS.items() if language in _SYMBOL_GATES)
     others = sorted(ext for ext, language in SOURCE_EXTENSIONS.items() if language not in _SYMBOL_GATES)
     found = {}
-    outside_git = _git_dot(root) is None
+    dot = _git_dot(root)
+    outside_git = dot is None
+    if not outside_git:
+        _tracked_ignored(root, dot)  # both searches need it, and git looks at every file for it
 
     def search(key, needles, fixed, extensions):
         if not extensions:
