@@ -23,7 +23,7 @@ class FilesCanonicalPathScriptTest : FilesMcpScriptHarness() {
 
     @Before
     fun addLinks() {
-        elsewhere = folder.newFolder("elsewhere").apply { resolve("x.txt").writeText("x") }
+        elsewhere = folder.newFolder("elsewhere").apply { resolve(OUTSIDE).writeText("x") }
         link = File(folder.root, "link")
         fileLink = File(project, "f.txt")
         dangling = File(project, "dangling.txt")
@@ -31,7 +31,7 @@ class FilesCanonicalPathScriptTest : FilesMcpScriptHarness() {
         links =
             runCatching {
                 Files.createSymbolicLink(link.toPath(), elsewhere.toPath())
-                Files.createSymbolicLink(fileLink.toPath(), File(elsewhere, "x.txt").toPath())
+                Files.createSymbolicLink(fileLink.toPath(), File(elsewhere, OUTSIDE).toPath())
                 Files.createSymbolicLink(dangling.toPath(), File(folder.root, "nowhere.txt").toPath())
             }.isSuccess
     }
@@ -58,7 +58,7 @@ class FilesCanonicalPathScriptTest : FilesMcpScriptHarness() {
         val same =
             JSONArray(
                 python(
-                    "import json, os",
+                    IMPORTS,
                     "from pathlib import Path",
                     "os.chdir(r'''${project.canonicalPath}''')",
                     "asked = json.loads(r'''${JSONArray(asked)}''')",
@@ -78,7 +78,7 @@ class FilesCanonicalPathScriptTest : FilesMcpScriptHarness() {
         val asked =
             JSONArray(
                 python(
-                    "import json, os",
+                    IMPORTS,
                     "from pathlib import Path",
                     "real = os.path.islink",
                     "count = [0]",
@@ -106,12 +106,12 @@ class FilesCanonicalPathScriptTest : FilesMcpScriptHarness() {
     fun `a listing looks at each folder once, and lists what asking about each file would`() {
         assumeTrue("needs symbolic links", links)
         repeat(6) { write("gen/File$it.ts", "export const v = $it") }
-        Files.createSymbolicLink(File(project, "gen/linked.ts").toPath(), File(elsewhere, "x.txt").toPath())
+        Files.createSymbolicLink(File(project, "gen/linked.ts").toPath(), File(elsewhere, OUTSIDE).toPath())
         Files.createSymbolicLink(File(project, "gen/folder").toPath(), elsewhere.toPath())
         val asked =
             JSONArray(
                 python(
-                    "import json, os",
+                    IMPORTS,
                     "root = m.Path(r'''${project.canonicalPath}''')",
                     // As git lists them: with one deleted since, one in a folder that is gone, links, and a repository of its own.
                     "names = ['gen/File%d.ts' % it for it in range(7)] + ['gen/linked.ts', 'gen/folder', 'f.txt', 'gone/a.ts', 'gen/']",
@@ -186,5 +186,10 @@ class FilesCanonicalPathScriptTest : FilesMcpScriptHarness() {
     fun `a file name that is no text is shown with a replacement character`() {
         val shown = python("print(ascii(m._tool_reply(1, 'a\\udcff.kt', False)['result']['content'][0]['text']))")
         assertEquals("'a\\ufffd.kt'", shown)
+    }
+
+    private companion object {
+        const val OUTSIDE = "x.txt"
+        const val IMPORTS = "import json, os"
     }
 }
