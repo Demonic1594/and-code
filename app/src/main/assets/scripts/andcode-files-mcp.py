@@ -2493,7 +2493,8 @@ def _searched_files(root, args, skipped):
 def _brought_back(root, names):
     """The hidden files and folders among [names], files git lists below [root], and the folders on the way to them that
     the last line of a .gitignore to fit them brings back (``!.env.example``): ripgrep searches those. All of them where
-    it hides [root] itself: git looks at no line for what is in there, and lists what was added to it all the same."""
+    it hides [root] itself: git looks at no line for what is in there, and lists what was added to it all the same. All
+    of them too where git doesn't say, so that none is left out without a word."""
     hidden = {name[: at.end()] for name in names for at in re.finditer(r"(?:^|(?<=/))\.[^/]*", name)}
     if not hidden:
         return ()
@@ -2502,8 +2503,8 @@ def _brought_back(root, names):
     if lines is None:
         # It answers for none where one is behind a link, as the files of a folder are that a link has taken the place of.
         reached = [name for name in sorted(hidden) if not any((root / folder).is_symlink() for folder in Path(name).parents)]
-        lines = _ignore_lines(root, itself + reached) or {}
-    if not lines.get(str(root), "!").startswith("!"):
+        lines = _ignore_lines(root, itself + reached)
+    if lines is None or not lines.get(str(root), "!").startswith("!"):
         return hidden
     return {name for name, line in lines.items() if line.startswith("!")}
 
@@ -2512,11 +2513,12 @@ def _ignore_lines(root, names):
     """{name: the last line of a .gitignore to fit it} for those of [names], paths below [root], that one fits; None where git
     fails to say."""
     cmd = ["git", "-C", str(root), "check-ignore", "-v", "-z", "--no-index", "--stdin"]
-    result = _run(cmd, stdin="".join(f"{name}\0" for name in names))
+    asked = {name if name.startswith("/") else f"./{name}": name for name in names}  # ":!name" alone is a pattern to git
+    result = _run(cmd, stdin="".join(f"{name}\0" for name in asked))
     if result is None or result[0] not in (0, 1):
         return None
     fields = result[1].split("\0")  # its file, the line's number, the line, the name
-    return dict(zip(fields[3::4], fields[2::4]))
+    return {asked.get(name, name): line for name, line in zip(fields[3::4], fields[2::4])}
 
 
 def _keep(rows, kept):

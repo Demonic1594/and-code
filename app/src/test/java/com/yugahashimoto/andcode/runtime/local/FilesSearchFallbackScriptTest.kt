@@ -128,6 +128,8 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
         inGit()
         write(IGNORE, ".env*", "!.env.example", "!/.hid", "/config/")
         write("web/.env.example", NEEDLE)
+        // A name that git reads as a pattern where it stands alone.
+        write(":!odd/.env.example", NEEDLE)
         val none = mapOf("PATH" to gitAlone())
         // Git still lists the file that was in the folder.
         write("gone/.keep", NEEDLE)
@@ -146,6 +148,17 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
             assertTrue(reply, reply.contains(".env.example") && !reply.contains(".travis.yml"))
             assertEquals(reply, path == ".", reply.contains(".hid/four.kt"))
         }
+    }
+
+    @Test
+    fun `no hidden file is left out where git does not say what a gitignore does with it`() {
+        val kept =
+            python(
+                "m._ignore_lines = lambda root, names: None",
+                "print(sorted(m._brought_back(m.Path('.'), ['a/.b/c', 'd'])))",
+            )
+
+        assertEquals("['a/.b']", kept.trim())
     }
 
     @Test
