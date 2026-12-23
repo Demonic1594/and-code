@@ -387,6 +387,12 @@ import できるとき、Kotlinファイルの定義を行パターンでなく�
 答える。木のないファイルと同じである。レシーバーに束縛された関数参照（`store::save`、`this::save`）は
 参照として読まれ、何に束縛されているかを保持する。
 
+Javaの文法 `tree-sitter-java` もimportできれば、Javaファイルも同じように読む（`andcode-files-syntax-java.py`）。
+フィールド、修飾子のないメソッド、メソッドの中で宣言された型が定義になる。使用の行き先は、レシーバーの宣言された型と
+importで決める。`Instant.now()` や `Math.max()` のようなJava自身の型の呼び出しは、プロジェクトの同じ名前のメソッドの
+ものとは数えない。アプリが導入するアーカイブに入るのは `file-tools-deps-v2` からで、それまでは従来どおり
+行パターンで読む。
+
 - **導入元**: どの配布版にもパッケージがなく、PyPIには電話のゲスト（Alpine arm64）向けのビルドがなく、
   1つのCPython向けにビルドしたwheelは別のバージョンでは読めないため、このリポジトリのCI
   （`.github/workflows/file-tools-deps.yml`）がsdistからビルドする。`file-tools-deps-vN` タグの

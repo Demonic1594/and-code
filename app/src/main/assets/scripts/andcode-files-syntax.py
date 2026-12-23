@@ -2,7 +2,7 @@
 
 Loaded by ``andcode-files-mcp.py`` from the same folder, like the language-server client. It adds
 no tools. Where the guest's Python can import the ``tree-sitter`` package and the grammar package
-of a language (``tree_sitter_kotlin`` reads Kotlin), that language's definitions come from a real
+of a language (``tree_sitter_kotlin``, ``tree_sitter_java``), that language's definitions come from a real
 parse rather than from the line patterns, and every tool that lists, finds or reads a definition
 gets what the parse says:
 
