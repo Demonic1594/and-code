@@ -1746,6 +1746,8 @@ class Walk:
         families, everyone = {}, {}
         for name, found_defs in defs.items():
             langs = models_for(sorted({d[0] for d in found_defs}))
+            for path, model in langs.items():
+                _target_models().setdefault(path, model)  # a class that overrides the method says there what it stands on
             for path, _ in found_defs:
                 family = _family(langs.get(path, {}).get("lang"))
                 families[(name, family)] = families.get((name, family), 0) + 1

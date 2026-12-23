@@ -34,19 +34,19 @@ class FilesRenameReadingScriptTest : FilesScriptProject() {
         return JSONArray("[$output]").getString(0)
     }
 
-    private fun graph(vararg lines: String): String = python("graph = m.MODULES['andcode_files_graph']", *lines)
+    private fun graph(vararg lines: String): String = python(listOf("graph = m.MODULES['andcode_files_graph']") + lines)
 
     @Test
     fun `an expression in a string is code and a string in it is text again`() {
         val cases =
             listOf(
                 Triple(
-                    "kotlin",
+                    KOTLIN,
                     "val a = \"x \${if (b) \"none\" else name(1)} y \$name z\" + name",
                     "val a = ·····if (b) ······ else name(1)·····name··· + name",
                 ),
                 Triple(
-                    "javascript",
+                    JS,
                     "const a = `x \${xs.map(x => `\${name(x)} name`)} name`;",
                     "const a = ·····xs.map(x => ···name(x)·······)·······;",
                 ),
@@ -72,11 +72,11 @@ class FilesRenameReadingScriptTest : FilesScriptProject() {
 
     @Test
     fun `a comment in a comment, a quote between quotes and a name between backquotes`() {
-        assertEquals("························ name ·······", codeOf("kotlin", "/* one /* two */ name */ name // name"))
-        assertEquals("when (c) { ··· -> name; ···· -> `my name` }", codeOf("kotlin", "when (c) { '\"' -> name; '\\'' -> `my name` }"))
+        assertEquals("························ name ·······", codeOf(KOTLIN, "/* one /* two */ name */ name // name"))
+        assertEquals("when (c) { ··· -> name; ···· -> `my name` }", codeOf(KOTLIN, "when (c) { '\"' -> name; '\\'' -> `my name` }"))
         assertEquals(
             "val raw = ················name(···)······· + name",
-            codeOf("kotlin", "val raw = \"\"\"a \"quoted\" \${name(\"b\")} \\\"\"\"\" + name"),
+            codeOf(KOTLIN, "val raw = \"\"\"a \"quoted\" \${name(\"b\")} \\\"\"\"\" + name"),
         )
     }
 
@@ -84,11 +84,11 @@ class FilesRenameReadingScriptTest : FilesScriptProject() {
     fun `a slash divides or begins an expression, and an angle compares or begins a tag`() {
         assertEquals(
             "const r = a / name / b; const q = ········.test(name);",
-            codeOf("javascript", "const r = a / name / b; const q = /name\"/g.test(name);"),
+            codeOf(JS, "const r = a / name / b; const q = /name\"/g.test(name);"),
         )
         assertEquals(
             "return ··········.test(name) ? ······ : name;",
-            codeOf("javascript", "return /[/\"]name/.test(name) ? \"name\" : name;"),
+            codeOf(JS, "return /[/\"]name/.test(name) ? \"name\" : name;"),
         )
         val typed = "const f = <T,>(x: T) => name; const g = a < name && b > c;"
         assertEquals(typed, codeOf("typescript", typed, markup = true))
@@ -96,10 +96,10 @@ class FilesRenameReadingScriptTest : FilesScriptProject() {
 
     @Test
     fun `a file that begins with a tag or an expression is read to its end`() {
-        assertEquals("<b>····</b>", codeOf("javascript", "<b>name</b>", markup = true))
-        assertEquals("······.test(name)", codeOf("javascript", "/name/.test(name)"))
+        assertEquals("<b>····</b>", codeOf(JS, "<b>name</b>", markup = true))
+        assertEquals("······.test(name)", codeOf(JS, "/name/.test(name)"))
         val unclosed = "<b>{name ".repeat(40)
-        assertEquals(unclosed, codeOf("javascript", unclosed, markup = true))
+        assertEquals(unclosed, codeOf(JS, unclosed, markup = true))
     }
 
     @Test
@@ -123,7 +123,7 @@ class FilesRenameReadingScriptTest : FilesScriptProject() {
             );
             """.trimIndent()
 
-        assertEquals(code, codeOf("javascript", source, markup = true))
+        assertEquals(code, codeOf(JS, source, markup = true))
     }
 
     @Test
@@ -151,9 +151,9 @@ class FilesRenameReadingScriptTest : FilesScriptProject() {
                 Triple("#db", "core", "packages/core/src/db/web"),
                 Triple("@/list", "web", "packages/web/src/list"),
                 Triple("@/kit/row", "web", "packages/kit/row"),
-                Triple("react", "web", "elsewhere"),
-                Triple("node:fs", "web", "elsewhere"),
-                Triple("path", "web", "elsewhere"),
+                Triple("react", "web", ELSEWHERE),
+                Triple("node:fs", "web", ELSEWHERE),
+                Triple("path", "web", ELSEWHERE),
                 Triple("#db", "web", "unknown"),
                 Triple("react", "core", "unknown"),
             )
@@ -167,7 +167,7 @@ class FilesRenameReadingScriptTest : FilesScriptProject() {
                 "for spec, folder, module in json.loads(r'''$requests'''):",
                 "    caller = f'{root}/packages/{folder}/src/a.ts'",
                 "    inside = packages.inside(spec, caller)",
-                "    elsewhere = 'elsewhere' if packages.outside(spec, caller) else 'unknown'",
+                "    elsewhere = '$ELSEWHERE' if packages.outside(spec, caller) else 'unknown'",
                 "    named = sorted(os.path.relpath(each, root) for each in inside or ())",
                 "    print(spec, folder, module if module in named else named or elsewhere)",
             )
@@ -233,5 +233,11 @@ class FilesRenameReadingScriptTest : FilesScriptProject() {
         val reply = tool("files_find_symbol", """{"name": "where", "path": "kit.py"}""")
 
         assertEquals(reply, listOf("4", "10"), Regex("""kit\.py:(\d+)""").findAll(reply).map { it.groupValues[1] }.toList())
+    }
+
+    companion object {
+        private const val JS = "javascript"
+        private const val KOTLIN = "kotlin"
+        private const val ELSEWHERE = "elsewhere"
     }
 }
