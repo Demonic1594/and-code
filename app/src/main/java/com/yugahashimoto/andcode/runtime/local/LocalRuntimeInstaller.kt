@@ -1020,6 +1020,7 @@ class LocalRuntimeInstaller(
             "andcode-files-rename.py" to "andcode-files-rename.py",
             "andcode-files-profile.py" to "andcode-files-profile.py",
             "andcode-files-lsp.py" to "andcode-files-lsp.py",
+            "andcode-files-grep.py" to "andcode-files-grep.py",
             "andcode-files-syntax.py" to "andcode-files-syntax.py",
             "andcode-chat-mcp.py" to "andcode-chat-mcp.py",
             "andcode-sessions-mcp.py" to "andcode-sessions-mcp.py",

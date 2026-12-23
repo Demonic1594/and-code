@@ -316,7 +316,7 @@ class FilesMcpScriptTest : FilesMcpScriptHarness() {
                 "def hit(name):",
                 "    data = {'path': {'text': str(top / name)}, 'lines': {'text': 'andcode-sync-x'}, 'line_number': 1, 'submatches': []}",
                 "    return json.dumps({'type': 'match', 'data': data}, separators=(',', ':')).encode()",
-                "m._rg_lines = lambda cmd, cwd: (hit(name) for name in ('.andcode-index-sync-1-ab', 'real.py'))",
+                "m._rg_lines = lambda cmd, cwd, given=None: (hit(name) for name in ('.andcode-index-sync-1-ab', 'real.py'))",
                 "found, note = m._grep(top, top, ['-F'], 'andcode-sync-x', None)",
                 "shown = [os.path.basename(match[0]) for match in found]",
                 "shown += [os.path.basename(path) for path in m._search(top, {'pattern': 'andcode-sync-x'}, 0, lambda *_: True)[0].counts]",
