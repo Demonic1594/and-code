@@ -3115,6 +3115,7 @@ const fs = require("fs"), path = require("path"), vm = require("vm");
 const [major, minor] = process.versions.node.split(".").map(Number);
 // Whether this node looks into a file that no package.json says the kind of.
 const looks = major > 22 || (major === 22 && minor >= 7) || (major === 20 && minor >= 19);
+const utf8 = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
 const kinds = new Map();
 function kindIn(folder) {
   if (kinds.has(folder)) return kinds.get(folder);
@@ -3122,9 +3123,13 @@ function kindIn(folder) {
   let kind;
   try {
     if (path.basename(folder) === "node_modules") kind = "none";
-    else kind = JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8")).type || "none";
+    else {
+      const said = JSON.parse(utf8.decode(fs.readFileSync(path.join(folder, "package.json"))));
+      const plain = said !== null && typeof said === "object" && !Array.isArray(said);
+      kind = !plain || !["undefined", "string"].includes(typeof said.type) ? "unknown" : said.type || "none";
+    }
   } catch (e) {
-    kind = !e.code ? "unknown" : above === folder ? "none" : kindIn(above);
+    kind = !e.syscall ? "unknown" : above === folder ? "none" : kindIn(above); // not one it can read, or none here
   }
   kinds.set(folder, kind);
   return kind;
@@ -3133,25 +3138,46 @@ const given = ["exports", "require", "module", "__filename", "__dirname"];
 const compiles = (make) => { try { make(); return true; } catch (e) { return false; } };
 const left = [];
 for (const file of JSON.parse(fs.readFileSync(0, "utf8"))) {
-  let text;
+  let text, real; // the kind goes by where a link leads
   try {
     if (fs.statSync(file).size > Number(process.argv[1])) continue;
     text = fs.readFileSync(file, "utf8");
+    real = fs.realpathSync(file);
   } catch (e) { left.push(file); continue; }
   if (text.startsWith("#!")) text = "//" + text;
   const script = () => vm.compileFunction(text, given, {filename: file});
   const module = () => new vm.SourceTextModule(text, {identifier: file});
-  const suffix = path.extname(file).toLowerCase();
-  const kind = suffix === ".mjs" ? "module" : suffix === ".cjs" ? "commonjs" : kindIn(path.dirname(file));
+  const suffix = path.extname(real).toLowerCase();
+  const kind = suffix === ".mjs" ? "module" : suffix === ".cjs" ? "commonjs" : suffix === ".js" ? kindIn(path.dirname(real)) : "unknown";
   const fine = kind === "module" ? compiles(module)
     : kind === "commonjs" ? compiles(script)
-    : kind === "none" && (compiles(script) || (looks && compiles(module)));
+    : kind === "none" && (compiles(script) || (looks && !(major === 20 && /\bfor\s+await\b/.test(text)) && compiles(module))); // node 20 takes none at the top there
   if (!fine) left.push(file);
 }
 process.stdout.write(JSON.stringify(left));
 """
-# Fewer than this are as soon checked one by one.
+# Fewer than this are as soon checked one by one, and one process is given no more than this many or this much text, as it keeps
+# four times its size in memory.
 JS_TOGETHER = 3
+JS_AT_ONCE = 2000
+JS_AT_ONCE_BYTES = 40_000_000
+
+
+def _in_batches(paths):
+    """[paths] in lists of at most JS_AT_ONCE files and about JS_AT_ONCE_BYTES."""
+    batch, size = [], 0
+    for path in paths:
+        try:
+            more = os.stat(path).st_size
+        except OSError:
+            more = 0
+        if batch and (len(batch) == JS_AT_ONCE or size + more > JS_AT_ONCE_BYTES):
+            yield batch
+            batch, size = [], 0
+        batch.append(path)
+        size += more
+    if batch:
+        yield batch
 
 
 def _uncompiled(paths):
@@ -3160,8 +3186,7 @@ def _uncompiled(paths):
     if len(paths) < JS_TOGETHER:
         return set(paths)
     command = [_which("node"), "--experimental-vm-modules", "--no-warnings", "-e", JS_COMPILE_SCRIPT, str(MAX_PARSE_BYTES)]
-    for start in range(0, len(paths), 2000):
-        batch = paths[start : start + 2000]
+    for batch in _in_batches(paths):
         try:
             result = _run(command, stdin=json.dumps([str(path) for path in batch]), timeout=60)
             left.update(batch if result is None or result[0] != 0 else map(Path, json.loads(result[1])))
@@ -3171,7 +3196,7 @@ def _uncompiled(paths):
 
 
 # What node --check says: the file and the line, that line, a mark below it, and then the error.
-_NODE_SAYS = re.compile(r"\A[^\n]*:(\d+)\n(?:[^\n]*\n)*?(?:\w*Error): ([^\n]+)")
+_NODE_SAYS = re.compile(r"\A([^\n]*):(\d+)\n(?:[^\n]*\n)*?(?:\w*Error): ([^\n]+)")
 
 
 def _check_javascript(path, _text):
@@ -3180,7 +3205,13 @@ def _check_javascript(path, _text):
     if said is None or said[0] == 0:
         return None
     found = _NODE_SAYS.match(said[2])
-    return _shorten(f"line {found[1]}: {found[2]}" if found else " ".join(said[2].split()) or f"exit {said[0]}", 400)
+    where = found[1] if found else ""
+    if where.startswith("file://"):
+        from urllib.parse import unquote  # here, as few calls come to a module that is broken
+
+        where = unquote(where[len("file://") :])
+    # A line of another file is none of this one's: node's own, where it says that a package.json is broken.
+    return _shorten(f"line {found[2]}: {found[3]}" if where in (str(path), os.path.realpath(path)) else " ".join(said[2].split()) or f"exit {said[0]}", 400)
 
 
 def _checker_for(path):
@@ -3570,7 +3601,7 @@ def _run_step(step, deadline, trusted):
 
 
 # Linters that run side by side, as most use one core: two, and one where less than this is free, as pyright and ktlint
-# take half a gigabyte each.
+# take half a gigabyte each. Never the same one twice: two of mypy wait for each other's cache, tens of seconds long.
 LINTERS_AT_ONCE = 2
 LINT_ALONE_BELOW_MB = 2048
 
@@ -3578,14 +3609,30 @@ LINT_ALONE_BELOW_MB = 2048
 def _run_steps(steps, deadline, trusted):
     """What _run_step gives for each of [steps], in their order. A linter that checks a whole project comes after the others,
     alone: it takes the memory of several."""
-    import concurrent.futures  # here, as most calls run no linter and this takes a phone a while to load
+    waiting, found, free = {}, {}, _available_mb()
+    for number, step in enumerate(steps):
+        if not isinstance(step, str) and not step[0].get("project"):
+            waiting.setdefault(step[0]["name"], []).append(number)
+    waiting = list(waiting.values())
 
-    given, free = {}, _available_mb()
-    with concurrent.futures.ThreadPoolExecutor(1 if free is not None and free < LINT_ALONE_BELOW_MB else LINTERS_AT_ONCE) as pool:
-        for number, step in enumerate(steps):
-            if not isinstance(step, str) and not step[0].get("project"):
-                given[number] = pool.submit(_run_step, step, deadline, trusted)
-    return [given[number].result() if number in given else _run_step(step, deadline, trusted) for number, step in enumerate(steps)]
+    def work():
+        while waiting:
+            try:
+                numbers = waiting.pop(0)
+            except IndexError:  # the other one took it
+                return
+            for number in numbers:
+                found[number] = _run_step(steps[number], deadline, trusted)
+
+    # Daemons, as those of a pool are not: a server that is told to end would first run all that waits.
+    at_once = 1 if free is not None and free < LINT_ALONE_BELOW_MB else LINTERS_AT_ONCE
+    workers = [threading.Thread(target=work, daemon=True) for _ in range(min(at_once, len(waiting)))]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    # What an error kept from being run is run here, where the caller hears of it.
+    return [found[number] if number in found else _run_step(step, deadline, trusted) for number, step in enumerate(steps)]
 
 
 def _linter_groups(linter, own, base, trusted, missing, unconfigured):

@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 
 /**
  * What `files_check` starts for many files (`andcode-files-mcp.py`): one Node process for all JavaScript files, with
@@ -46,6 +47,101 @@ class FilesCheckTogetherScriptTest : FilesMcpScriptHarness() {
 
         assertEquals("Checked 3 file(s) (3 javascript); 1 problem(s)", report.lines().first())
         assertEquals("js/b.cjs", report.lines()[1].substringBefore(": "))
+    }
+
+    @Test
+    fun `a link is checked as what it leads to`() {
+        assumeTrue("needs node", starts("node", "--version"))
+        for (name in listOf("a", "b", "c")) write("linked/$name.js", "let $name = 1")
+        write("lib/package.json", "{\"type\": \"module\"}")
+        write("lib/returns.js", "const b = 1", "return b")
+        Files.createSymbolicLink(File(project, "linked/link.js").toPath(), File(project, "lib/returns.js").toPath())
+
+        val report = tool(CHECK, """{"paths": ["linked"], "lint": false}""")
+
+        assertEquals("Checked 4 file(s) (4 javascript); 1 problem(s)", report.lines().first())
+        assertEquals("lib/returns.js: javascript syntax: line 2: Illegal return statement", report.lines()[1])
+    }
+
+    @Test
+    fun `a package json that node cannot take is left to it, and its own lines are none of the file's`() {
+        assumeTrue("needs node", starts("node", "--version"))
+        for (name in listOf("a", "b", "c")) write("js/$name.js", "let $name = 1")
+
+        for (broken in listOf("{\"type\":", "{\"type\": null}", "[]")) {
+            write("js/package.json", broken)
+            val checked = tool(CHECK, """{"paths": ["js/a.js", "js/b.js", "js/c.js"], "lint": false}""", setup = counting())
+
+            assertFalse(checked, Regex("""syntax: line \d""").containsMatchIn(checked))
+        }
+
+        assertEquals(
+            "abcabcabc",
+            File(folder.root, "started").readLines().filter { it != "together" }.joinToString("") { it.first().toString() },
+        )
+    }
+
+    @Test
+    fun `the files of one linter are checked one batch after the other`() {
+        val bin = folder.newFolder("bin")
+        write("tools/other.py", "x = 1")
+        fake(
+            File(bin, "ruff"),
+            "mkdir '$bin/busy' || { echo 'two at once' >&2; exit 2; }",
+            "sleep 0.3; rmdir '$bin/busy'; echo ran >> '$bin/log'; printf '[]'",
+        )
+        val asked = """{"paths": ["tools/report.py", "tools/other.py"], "linters": ["ruff"]}"""
+
+        assertEquals(
+            "Checked 2 file(s) (2 python); 0 problem(s); linted with ruff (2)",
+            tool(
+                CHECK,
+                asked,
+                path = "${bin.absolutePath}:${System.getenv("PATH")}",
+                setup = "m._available_mb = lambda: 4000; m.LINT_BATCH = 1",
+            ),
+        )
+        assertEquals(2, File(bin, "log").readLines().size)
+    }
+
+    @Test
+    fun `a server that is told to end starts no linter that waits`() {
+        val bin = folder.newFolder("bin")
+        for (name in listOf("one", "two", "three")) write("tools/$name.py", "x = 1")
+        fake(File(bin, "ruff"), "echo ran >> '$bin/log'", "sleep 4; printf '[]'")
+
+        val ended =
+            python(
+                "import json, os, signal, subprocess, sys, time",
+                "code = r'''",
+                "import importlib.util, sys",
+                "spec = importlib.util.spec_from_file_location('srv', sys.argv[1])",
+                "srv = importlib.util.module_from_spec(spec)",
+                "spec.loader.exec_module(srv)",
+                "srv.LINT_BATCH = 1",
+                "srv.main()",
+                "'''",
+                "server = subprocess.Popen(",
+                "    [sys.executable, '-I', '-B', '-c', code, m.__file__], cwd=r'''${project.canonicalPath}''',",
+                "    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,",
+                "    env={**os.environ, 'PATH': r'''${bin.absolutePath}''' + ':' + os.environ['PATH']},",
+                ")",
+                "asked = {'paths': [r'''${project.canonicalPath}/tools'''], 'linters': ['ruff']}",
+                "call = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': '$CHECK', 'arguments': asked}}",
+                "server.stdin.write((json.dumps(call) + '\\n').encode())",
+                "server.stdin.flush()",
+                "until = time.monotonic() + 20",
+                "while not os.path.exists(r'''$bin/log''') and time.monotonic() < until: time.sleep(0.05)",
+                "server.send_signal(signal.SIGTERM)",
+                "try:",
+                "    print('exit', server.wait(timeout=3))",
+                "except subprocess.TimeoutExpired:",
+                "    server.kill()",
+                "    print('still running')",
+            )
+
+        assertEquals("exit 0", ended.lines().last())
+        assertEquals(1, File(bin, "log").readLines().size)
     }
 
     @Test
