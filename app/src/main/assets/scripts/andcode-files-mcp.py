@@ -211,6 +211,10 @@ class ToolError(RuntimeError):
     pass
 
 
+class SearchFailed(ToolError):
+    """ripgrep said that it could not search, or not all of it."""
+
+
 def _which(*names):
     for name in names:
         found = shutil.which(name)
@@ -1352,30 +1356,32 @@ def _rg_files_cmd(root, needles, case_sensitive, flags, fixed=True, files=None):
 FIRST_MATCH = ("--json", "--max-count", "1")
 
 
+def _rg_events(cmd, root, begins, take):
+    """[[take](data) of each line that [begins] so of what [cmd], a ripgrep with --json, writes]; None when it can't say. Read
+    as it comes, as each match comes with the whole line it is in: of minified files that is all of them."""
+    try:
+        with contextlib.closing(_rg_lines(cmd, str(root))) as lines:
+            return [take(json.loads(line)["data"]) for line in lines if line.startswith(begins)]
+    except (FileNotFoundError, SearchFailed):
+        return None
+
+
 def _rg_names(cmd, root):
     """The names of the files that [cmd], a ripgrep with FIRST_MATCH, finds something in, as it gives them; None when it
     can't say, or without a [cmd]."""
-    result = _run(cmd, cwd=str(root)) if cmd is not None else None
-    if result is None or result[0] not in (0, 1):
-        return None
-    begins = FILE_BEGINS.decode()
-    # Not splitlines(), which ends a line at characters that JSON leaves as they are.
-    return [os.fsdecode(_json_bytes(json.loads(line)["data"]["path"])) for line in result[1].split("\n") if line.startswith(begins)]
+    return None if cmd is None else _rg_events(cmd, root, FILE_BEGINS, lambda data: os.fsdecode(_json_bytes(data["path"])))
 
 
-def _rg_texts(cmd, root):
-    """(path, the lines with a match, the text of each match in them) of what [cmd], a ripgrep with --json, finds, a place at
-    a time; None when it can't say."""
-    result = _run(cmd, cwd=str(root))
-    if result is None or result[0] not in (0, 1):
-        return None
-    begins, found = MATCH_BEGINS.decode(), []
-    for line in result[1].split("\n"):
-        if line.startswith(begins):
-            data = json.loads(line)["data"]
-            matches = [_json_bytes(match["match"]).decode("utf-8", "replace") for match in data["submatches"]]
-            found.append((os.path.join(root, os.fsdecode(_json_bytes(data["path"]))), _json_bytes(data["lines"]).decode("utf-8", "replace"), matches))
-    return found
+def _rg_texts(cmd, root, longest=None):
+    """(path, [text, ...]) of each place that [cmd], a ripgrep with --json, finds: the text of each match there, or with
+    [longest] the line it is in, where that has no more bytes. None when it can't say."""
+
+    def texts(data):
+        line = b"" if longest is None else _json_bytes(data["lines"]).rstrip(b"\r\n")
+        parts = [_json_bytes(match["match"]) for match in data["submatches"]] if longest is None else [line] if len(line) <= longest else []
+        return os.path.join(root, os.fsdecode(_json_bytes(data["path"]))), [part.decode("utf-8", "replace") for part in parts]
+
+    return _rg_events(cmd, root, MATCH_BEGINS, texts)
 
 
 def _rg_candidates(root, needles, case_sensitive):
@@ -1609,7 +1615,7 @@ def _rg_lines(cmd, cwd, given=subprocess.DEVNULL):
             raise ToolError(f"{name} took longer than {COMMAND_TIMEOUT_S} s; narrow the path or pattern")
         if code not in (0, 1):
             errors.seek(0)
-            raise ToolError(errors.read().decode("utf-8", "replace").strip() or f"{name} exited with {code}")
+            raise SearchFailed(errors.read().decode("utf-8", "replace").strip() or f"{name} exited with {code}")
 
 
 def _rg_matches(cmd, cwd):
@@ -4216,8 +4222,12 @@ def _warm_language_server(name, args):
         pass
 
 
+# What Python makes of a byte of a file's name that is no UTF-8: no character, so that some clients drop a reply that has it.
+_NO_CHARACTER = re.compile("[\ud800-\udfff]")
+
+
 def _tool_reply(mid, text, is_error):
-    result = {"content": [{"type": "text", "text": text}]}
+    result = {"content": [{"type": "text", "text": _NO_CHARACTER.sub("\ufffd", text)}]}
     if is_error:
         result["isError"] = True
     return {"jsonrpc": "2.0", "id": mid, "result": result}

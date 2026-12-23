@@ -748,7 +748,8 @@ def _top_for(directory):
         if current.parent == current:
             break
         current = current.parent
-    _top_of_dir.update(dict.fromkeys(passed, found))  # the folders between have the same one: none of them has a .git
+    # The folders between have the same one, as none of them has a .git; outside of any, one of them may still get it.
+    _top_of_dir.update(dict.fromkeys(passed if found is not None else [key], found))
     return found
 
 

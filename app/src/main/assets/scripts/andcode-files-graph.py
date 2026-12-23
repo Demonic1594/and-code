@@ -2928,9 +2928,14 @@ def _declaring():
     return held["all"]
 
 
+# Bytes of a line that is read for what it declares. A longer one is a text or was made by a tool, and the patterns take
+# time by the square of its length.
+LONGEST_DECLARATION = 400
+
+
 def _lines_with(pattern):
-    """(path, line) of each line of a Kotlin or a Java file of the project that has [pattern] in it, and with no ripgrep
-    of every line of them."""
+    """(path, line) of each line of a Kotlin or a Java file of the project that has [pattern] in it, none longer than
+    LONGEST_DECLARATION, and with no ripgrep of every line of them."""
     root = getattr(_TREE_CALL, "root", None)
     if root is None:
         raise _TimeUp  # no tool that says where to look
@@ -2939,11 +2944,11 @@ def _lines_with(pattern):
     if rg:
         cmd = [rg, "--json", "--no-messages", "--max-filesize", "1M", "-g", "*.kt", "-g", "*.kts", "-g", "*.java", "-e", pattern, "--", str(root)]
         try:
-            found = S._rg_texts(cmd, root)  # skipcq: PYL-W0212
+            found = S._rg_texts(cmd, root, LONGEST_DECLARATION)  # skipcq: PYL-W0212
         except S.ToolError as exc:  # it took too long
             raise _TimeUp from exc
         if found is not None:
-            yield from ((path, text.rstrip("\r\n")) for path, text, _ in found)
+            yield from ((path, text) for path, texts in found for text in texts)
             return
     for path in S.list_files(root):
         _check_time()
@@ -3061,8 +3066,8 @@ def _words_at(pattern, language, *globs):
         except S.ToolError as exc:  # it took too long
             raise _TimeUp from exc
         if found is not None:
-            for path, _, matches in found:
-                for match in filter(None, (re.match(pattern, text) for text in matches)):
+            for path, texts in found:
+                for match in filter(None, (re.match(pattern, text) for text in texts)):
                     yield path, "".join(filter(None, match.groups()))
             return
     for path in S.list_files(root):

@@ -150,4 +150,41 @@ class FilesCanonicalPathScriptTest : FilesMcpScriptHarness() {
         val odd = "[\"a b.kt\", \"line\\nbreak.kt\"]"
         assertEquals("[$odd, $odd]", found)
     }
+
+    @Test
+    fun `of a line that ripgrep finds only what is asked for is kept`() {
+        assumeTrue("needs ripgrep", python("print(m._rg() is not None)") == "True")
+        write("made/min.js", "wanted(1);" + "x".repeat(900))
+        write("made/short.js", "wanted(2)")
+        val found =
+            python(
+                "root = r'''${project.canonicalPath}/made'''",
+                "cmd = [m._rg(), '--json', '--sort', 'path', '-e', 'wanted', '--', root]",
+                "matches, lines = m._rg_texts(cmd, root), m._rg_texts(cmd, root, 400)",
+                "print([texts for _, texts in matches], [texts for _, texts in lines])",
+                "print(m._rg_texts([m._rg(), '--json', '-e', '(', '--', root], root), m._rg_texts(['no-such-program'], root))",
+            )
+        assertEquals("[['wanted'], ['wanted']] [[], ['wanted(2)']]\nNone None", found)
+    }
+
+    @Test
+    fun `a folder that becomes a repository is known as one`() {
+        write("later/app/src/a/A.kt", "class A")
+        write("later/app/src/b/B.kt", "class B")
+        val found =
+            python(
+                "import os",
+                "profile, app = m.PROFILE_TOOLS, m.Path(r'''${project.canonicalPath}''') / 'later/app'",
+                "before = profile._top_for(app / 'src/a')",
+                "os.mkdir(app / '.git')",
+                "print(before == app, [profile._top_for(app / name) == app for name in ('src/b', 'src')])",
+            )
+        assertEquals("False [True, True]", found)
+    }
+
+    @Test
+    fun `a file name that is no text is shown with a replacement character`() {
+        val shown = python("print(ascii(m._tool_reply(1, 'a\\udcff.kt', False)['result']['content'][0]['text']))")
+        assertEquals("'a\\ufffd.kt'", shown)
+    }
 }
