@@ -99,6 +99,7 @@ class Imports:
                 folder = os.path.relpath(os.path.dirname(path), root).replace(os.sep, "/")
                 self.homes.setdefault(kind, []).append((called.group(1) if called else "", "" if folder == "." else folder))
         self.modules = sorted(self.homes.get("go.mod", ()), key=lambda each: -len(each[0]))
+        self.gems = {home for _, home in self.homes.get("gemspec", ())}
         self.exist, self.opened = {}, ("", "", 0)
         self.called, self.stems, self.folders, self.declared = {}, {}, {}, {}
         for name in names:
@@ -326,14 +327,13 @@ class Imports:
         path = found.group(1) if found.group(1).endswith(".rb") else found.group(1) + ".rb"
         if path.startswith(".") or re.match(r"\s*require_relative\b", line):
             return [name for name in dict.fromkeys((_joined(folder, path), _joined("", path))) if name in self.names][:1]
-        held = {name for name in self.called.get(path.rpartition("/")[2], ()) if name.endswith("/" + path)}
-        return [name for name in self._ruby_places(path, folder) if name in held][:1] if held else []
-
-    def _ruby_places(self, path, folder):
-        """Where Ruby may find the [path] for a file in the [folder]: in the project or a gem around that, or in another gem."""
-        around = [folder[:at] for at in (0, *(found.start() for found in re.finditer("/", folder)), len(folder))]
-        gems = [home for _, home in self.homes.get("gemspec", ())]
-        return [_joined(home, f"{top}/{path}") for home in dict.fromkeys((*reversed(around), *gems)) for top in ("lib", "test", "spec")]
+        places = []
+        for name in self.called.get(path.rpartition("/")[2], ()):
+            home, _, top = name[: -len(path) - 1].rpartition("/")
+            around = f"{folder}/".startswith(f"{home}/") or not home
+            if name.endswith("/" + path) and top in ("lib", "test", "spec") and (around or home in self.gems):
+                places.append((not around, -len(home), top, name))
+        return [min(places)[3]] if places else []
 
     def _dart(self, line, folder):
         found = _QUOTED.search(line)
