@@ -1415,22 +1415,35 @@ def _has_in_c(name, asked):
 
 
 def at_the_top(text, name):
-    """(whether the Python file of [text] gives something the [name] at its top, the modules that it takes all of)."""
+    """(whether the Python file of [text] gives something the [name] at its top, the modules that it takes all of). One that is only
+    declared, for who reads the types, or that is taken away again is not there as the program runs."""
     if not re.search(rf"\b{re.escape(name)}\b|\*", text):
         return False, []
     try:
         todo = [ast.parse(text)]
     except (SyntaxError, ValueError, RecursionError):
         return True, []
-    given, stars = re.search(rf"^[ \t]+global\b[^\n#]*\b{re.escape(name)}\b", text, re.MULTILINE) is not None, []
+    given, gone, stars = 0, 0, []  # the last lines that give it and that take it away
     while todo:
         node = todo.pop()
-        given = given or _gives_it(node, name)
-        if isinstance(node, ast.ImportFrom) and node.names[0].name == "*":
+        if _gives_it(node, name):
+            given = max(given, node.lineno)
+        elif isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Del):
+            gone = max(gone, node.lineno)
+        elif isinstance(node, ast.ImportFrom) and node.names[0].name == "*":
             stars.append("." * node.level + (node.module or ""))
         if not isinstance(node, _OF_THEIR_OWN):
-            todo.extend(ast.iter_child_nodes(node))
-    return given, stars
+            todo.extend(_as_it_runs(node))
+    return given > gone or re.search(rf"^[ \t]+global\b[^\n#]*\b{re.escape(name)}\b", text, re.MULTILINE) is not None, stars
+
+
+def _as_it_runs(node):
+    """What is in the [node] of a Python file, without what stands there for the types alone."""
+    if isinstance(node, ast.AnnAssign) and node.value is None:
+        return []
+    if isinstance(node, ast.If) and getattr(node.test, "attr", getattr(node.test, "id", "")) == "TYPE_CHECKING":
+        return node.orelse
+    return ast.iter_child_nodes(node)
 
 
 _OF_THEIR_OWN = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
@@ -1441,7 +1454,7 @@ def _gives_it(node, name):
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         return any((each.asname or each.name.partition(".")[0]) == name for each in node.names)
     if isinstance(node, ast.Name):
-        return node.id == name and not isinstance(node.ctx, ast.Load)
+        return node.id == name and isinstance(node.ctx, ast.Store)
     return getattr(node, "name", None) == name  # a function, a class, what an ``except`` or a ``case`` holds
 
 
@@ -1465,11 +1478,33 @@ def _is_started_in(folder, root):
     held = _kept("python starts")
     if (root, folder) not in held:
         here = Path(root, *folder)
-        beside = _only_there(here, root)
-        asks = re.compile(rf"^[ \t]*(from|import)[ \t]+((?:{'|'.join(map(re.escape, beside))})(?:\.\w+)*)(?!\w)(?:[ \t]+import[ \t]*\(?([^#)]*?)(?:[#)]|$)|[ \t]+as[ \t]+(\w+))?", re.MULTILINE)
+        # By the name of a module that imports the same name itself a library is meant: ``from celery import Celery`` in ``celery.py``.
+        beside = [name for name in _only_there(here, root) if not (here / f"{name}.py").is_file() or name not in _tops_brought(here / f"{name}.py", name)]
         below = [str(each) for each in S.list_files(root) if beside and str(each).endswith(".py") and str(each).startswith(f"{here}{os.sep}")]
-        held[root, folder] = any(_has_what_is_asked(here, found, text) for text in (S._read_text(each) or "" for each in below) for found in asks.finditer(text))  # skipcq: PYL-W0212
+        either = "|".join(map(re.escape, beside))
+        held[root, folder] = any(
+            module.partition(".")[0] in beside and _has_what_is_asked(here, module, asked) for path in below for module, asked in _brought_in_full(path, either)
+        )
     return held[root, folder]
+
+
+def _tops_brought(path, either):
+    return {module.partition(".")[0] for module, _ in _brought_in_full(path, either)}
+
+
+def _brought_in_full(path, either):
+    """[(module, what is asked of it), ...] of the imports by their whole name in the Python file [path], if one
+    may be of [either] of some modules, a pattern; what is asked is None where that is all, or where nobody can tell."""
+    text = S._read_text(str(path)) or ""  # skipcq: PYL-W0212
+    if not re.search(rf"^[ \t]*(?:from[ \t]+|import[ \t]+(?:[^#\n]{{0,300}}?[ \t,])?)(?:{either})\b", text, re.MULTILINE):
+        return []
+    try:
+        nodes = list(ast.walk(ast.parse(text)))
+    except (SyntaxError, ValueError, RecursionError):  # such as one of Python 2
+        return [(module, None) for module in re.findall(r"^[ \t]*(?:from|import)[ \t]+([\w.]+)", text, re.MULTILINE)]
+    found = [(node.module, None if node.names[0].name == "*" else [each.name for each in node.names]) for node in nodes if isinstance(node, ast.ImportFrom) and not node.level]
+    whole = [(each.name, each.asname) for node in nodes if isinstance(node, ast.Import) for each in node.names]
+    return found + [(name, re.findall(rf"(?<![\w.]){re.escape(alias or name)}\.(\w+)", text)) for name, alias in whole]
 
 
 def _only_there(here, root):
@@ -1478,12 +1513,12 @@ def _only_there(here, root):
     return [name for name in sorted(names) if not any(Path(root, first, f"{name}{end}").exists() for first in ("", "src", "lib") for end in ("", ".py"))]
 
 
-def _has_what_is_asked(here, found, text):
-    """Whether the module in the folder [here] that an import, [found] in the [text] of a file, names has what that file asks of it."""
-    kind, module, names, alias = found.groups()
+def _has_what_is_asked(here, module, asked):
+    """Whether the [module] in the folder [here] has one of the names that are [asked] of it, or is there where None says which."""
     file = here.joinpath(*module.split("."))
-    asked = re.findall(r"(\w+)(?:\s+as\s+\w+)?\s*(?:,|$)", names or "") if kind == "from" else re.findall(rf"(?<![\w.]){re.escape(alias or module)}\.(\w+)", text)
     held = [S._read_text(str(each)) or "" for each in (file.with_suffix(".py"), file / "__init__.py") if each.is_file()]  # skipcq: PYL-W0212
+    if asked is None:
+        return bool(held)
     return any(at_the_top(each, name)[0] for name in dict.fromkeys(asked) for each in held) or any((file / f"{name}.py").is_file() for name in asked)
 
 
