@@ -28,7 +28,7 @@ object CodexMcp {
      * outside Codex's sandbox and the fork never asks, so a tool that writes or runs the project's code
      * (files_lint, the editing tools, files_repo_note and any later one) must stay out. What stays in
      * writes only under the app's own state folder, or a marker file it removes at once: the search
-     * tools' marker at the project's top, and files_repo_profile's profile and symbol cache.
+     * tools' marker at the project's top, and files_repo_profile's symbol cache.
      * Language servers, which can run the project's programs, are turned off for the fork
      * (`ANDCODE_LSP=0` in [codexSideForkParams]), so these tools keep to their name-based answers there.
      * FilesMcpScriptTest checks this list against the tools the script marks read-only.
