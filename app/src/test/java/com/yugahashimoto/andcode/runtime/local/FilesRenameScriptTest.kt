@@ -20,7 +20,7 @@ class FilesRenameScriptTest : FilesScriptProject() {
     ): String {
         val arguments = JSONObject().put(SYMBOL, symbol).put(NEW_NAME, to)
         more.forEach { (key, value) -> arguments.put(key, value) }
-        return callTool("files_rename_symbol", arguments.toString())
+        return callTool(RENAME, arguments.toString())
     }
 
     /** The lines of the reply that name a place still to be decided. */
@@ -296,7 +296,7 @@ class FilesRenameScriptTest : FilesScriptProject() {
         shapes()
         val calls =
             listOf(JSONObject().put(SYMBOL, "Shape").put(NEW_NAME, "Figure"), JSONObject().put(SYMBOL, CIRCLE_AREA).put(NEW_NAME, SURFACE))
-                .map { JSONObject().put("name", "files_rename_symbol").put("arguments", it.put("dry_run", false)) }
+                .map { JSONObject().put("name", RENAME).put("arguments", it.put("dry_run", false)) }
 
         val reply =
             python(
@@ -378,7 +378,154 @@ class FilesRenameScriptTest : FilesScriptProject() {
         assertTrue(read(DRAW).contains("fun called(text: String)") && read("src/demo/Main.kt").contains("Pen.called("))
     }
 
+    @Test
+    fun `a class nested in another one is not what its name alone means outside of it`() {
+        write(
+            SHAPES,
+            DEMO,
+            "",
+            "sealed interface Part {",
+            "    data class Text(val text: String) : Part",
+            "",
+            "    fun twin(): Part = Text(\"twin\")",
+            "}",
+            "",
+            "fun first(): Part = Part.Text(\"first\")",
+        )
+        write(
+            DRAW,
+            DEMO,
+            "",
+            "import kit.Text",
+            "",
+            "fun draw(part: Part) {",
+            "    if (part is Part.Text) {",
+            "        Text(part.text)",
+            "    }",
+            "}",
+        )
+        write("src/demo/More.kt", DEMO, "", "import demo.Part.Text", "", "fun more(): Part = Text(\"more\")")
+
+        for (environment in READ_BOTH_WAYS) {
+            val reply = tool(RENAME, """{"symbol": "Part.Text", "new_name": "Words"}""", environment)
+
+            assertEquals(reply, emptyList<String>(), open(reply))
+            assertTrue(reply, reply.contains("+    fun twin(): Part = Words(") && reply.contains("+    if (part is Part.Words)"))
+            assertTrue(reply, reply.contains("+fun more(): Part = Words(") && !reply.contains("+        Words(part.text)"))
+        }
+    }
+
+    @Test
+    fun `a type that something is declared on is renamed there`() {
+        write(SHAPES, DEMO, "", "class Part", "", "fun Part.id() = 1", "", "val Part?.size get() = 2", "", "fun List<Part>.all() = 3")
+
+        for (environment in READ_BOTH_WAYS) {
+            val reply = tool(RENAME, """{"symbol": "Part", "new_name": "Piece"}""", environment)
+
+            assertEquals(reply, emptyList<String>(), open(reply))
+            for (line in listOf("class Piece", "fun Piece.id() = 1", "val Piece?.size get() = 2", "fun List<Piece>.all() = 3")) {
+                assertTrue(reply, reply.contains("+$line"))
+            }
+        }
+    }
+
+    @Test
+    fun `a name after an arrow is called on nothing, and one before it is the lambda's own`() {
+        write(SHAPES, DEMO, "", "class Part", "", "fun show(part: Part) = 1")
+        write(
+            DRAW,
+            DEMO,
+            "",
+            "fun draw(part: Any) =",
+            "    when (part) {",
+            "        is Part -> show(part)",
+            "        else -> listOf(1).map { show -> show + 1 }.map { it -> show(Part()) }",
+            "    }",
+        )
+
+        for (environment in READ_BOTH_WAYS) {
+            val reply = tool(RENAME, """{"symbol": "show", "new_name": "render"}""", environment)
+
+            assertEquals(reply, emptyList<String>(), open(reply))
+            assertTrue(reply, reply.contains("+        is Part -> render(part)"))
+            assertTrue(reply, reply.contains("+        else -> listOf(1).map { show -> show + 1 }.map { it -> render(Part()) }"))
+        }
+    }
+
+    @Test
+    fun `a private function of another file is not one that a call may mean`() {
+        write(
+            SHAPES,
+            DEMO,
+            "",
+            "object Rows {",
+            "    fun first(rows: List<String>): String {",
+            "        val row = rows[0]",
+            "        return row.short()",
+            "    }",
+            "",
+            "    private fun String.short() = take(3)",
+            "}",
+        )
+        write(DRAW, DEMO, "", "private fun String.short() = take(5)", "", "fun draw(text: String) = text.short()")
+
+        for (environment in READ_BOTH_WAYS) {
+            val reply = tool(RENAME, """{"symbol": "Rows.short", "new_name": "brief"}""", environment)
+
+            assertEquals(reply, emptyList<String>(), open(reply))
+            assertTrue(reply, reply.contains("+        return row.brief()") && !reply.contains("+++ b/$DRAW"))
+        }
+    }
+
+    @Test
+    fun `an extension is asked about where it is called on something else`() {
+        write(SHAPES, DEMO, "", "class Effort(val id: String)", "", "fun Effort.fits(text: String) = id == text")
+        write(
+            DRAW,
+            DEMO,
+            "",
+            "class Rule {",
+            "    fun fits(text: String) = true",
+            "}",
+            "",
+            "class Drawing(val tag: Regex) {",
+            "    fun draw(effort: Effort, text: String) = effort.fits(text)",
+            "    fun check(text: String) = tag.fits(text)",
+            "}",
+        )
+
+        val reply = tool(RENAME, """{"symbol": "fits", "file": "$SHAPES", "new_name": "suits"}""", LINE_PATTERNS)
+
+        assertEquals(reply, listOf("$DRAW:9"), open(reply))
+        assertTrue(reply, reply.contains("it is called on a Regex") && reply.contains("= effort.suits(text)"))
+    }
+
+    @Test
+    fun `a class with a long constructor holds what follows it`() {
+        write(
+            LONG,
+            DEMO,
+            "",
+            "class Runtime(",
+            "    val folder: String,",
+            "    val token: () -> String? = { null },",
+            ") {",
+            "    private val live = mutableListOf<Session>()",
+            "",
+            "    private class Session(val id: String)",
+            "}",
+        )
+
+        val reply = tool(RENAME, """{"symbol": "Runtime.Session", "new_name": "Run"}""", LINE_PATTERNS)
+
+        assertEquals(reply, emptyList<String>(), open(reply))
+        assertTrue(reply, reply.contains("+    private val live = mutableListOf<Run>()"))
+    }
+
     private companion object {
+        const val RENAME = "files_rename_symbol"
+        val LINE_PATTERNS = mapOf("ANDCODE_SYNTAX" to "off")
+        val READ_BOTH_WAYS = listOf(emptyMap(), LINE_PATTERNS)
         val WRITE = "dry_run" to false
         const val SYMBOL = "symbol"
         const val NEW_NAME = "new_name"

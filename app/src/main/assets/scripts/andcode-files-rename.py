@@ -41,6 +41,8 @@ TYPED = ("jvm", "python", "js")  # the languages whose files say what a class st
 
 _IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 _DECLARES = re.compile(r"\b(?:val|var|let|const|fun|def|func|fn|function|class|interface|object|struct|enum|trait|type|typealias)\s+$")
+_EXTENDS = re.compile(r"`?\s*(?:<[^()=]*>)?\s*\??\s*\.")  # what follows a type that something is declared on: ``fun Event.id()``
+_NO_CALL = re.compile(r"`?\s*[^\s({<@/`]")  # what never follows a function's name in Kotlin or Java but where it stands between two values
 _JVM_IMPORT = re.compile(r"^\s*import\s+(?:static\s+)?((?:`[^`]+`|[\w$]+)(?:\s*\.\s*(?:`[^`]+`|[\w$]+))*)")
 _PY_FROM_LINE = re.compile(r"^\s*from\s+(\.*[\w.]*)\s+import\b")
 _JS_IMPORT = re.compile(
@@ -513,11 +515,13 @@ class _Rename:
         self.extension = bool(re.search(rf"\bfun\b[^(=]*\.\s*{re.escape(self.name)}\s*[(<]", self._line_of(target)))
         self.method = self._is_method([""] * (target.line - 1) + [self._line_of(target)], target.kind, target.scope, target.line)
         self.local = self._local_to(model)
-        before = self._line_of(target).partition(target.name)[0]
-        self.private = self.kin == "jvm" and re.search(r"\bprivate\b", before) is not None
+        self.private = self._is_private(target)
+        self.infix = re.search(r"\binfix\b", self._line_of(target).partition(target.name)[0]) is not None
+        self.shut = {(node.path, node.line) for node in self.rivals if self._is_private(node)}
         self.tests_only = self.kin == "jvm" and all(graph._is_test(node.path, root) for node in self.family.nodes)  # skipcq: PYL-W0212
         self.homes = [target]
         self._modules = None
+        self.types = {}  # name -> what the definitions of the project called so are, as asked for
         if not target.scope and self.kin in ("python", "js"):
             self._follow_exports()
 
@@ -525,6 +529,14 @@ class _Rename:
     def _line_of(node):
         lines = (S._read_text(node.path) or "").split("\n")  # skipcq: PYL-W0212
         return lines[node.line - 1] if node.line <= len(lines) else ""
+
+    def _is_private(self, node):
+        """Whether the definition [node] of Kotlin or Java is one that only its own file can name."""
+        return self.kin == "jvm" and re.search(r"\bprivate\b", self._line_of(node).partition(node.name)[0]) is not None
+
+    def _can_name(self, path, node):
+        """Whether the file [path] can name the definition [node], another one of the name: not a private one elsewhere."""
+        return path == node.path or (node.path, node.line) not in self.shut
 
     def _local_to(self, model):
         """(first line, last line) of the function that the renamed one is declared in, outside of which nothing can name
@@ -764,7 +776,7 @@ class _Rename:
     def _as_form(self, file, number, column):
         line = file.line(number)
         before, after = line[:column], line[column + len(self.name) :]
-        if _DECLARES.search(before):
+        if _DECLARES.search(before) and not (file.lang == "kotlin" and _EXTENDS.match(after)):
             return OTHER, ""
         if file.lang == "kotlin":
             return self._kotlin_label(file, number, before)
@@ -835,15 +847,15 @@ class _Rename:
             return None, (UNSURE, "not readable as a use")
         if file.lang == "python" and re.search(r"\bsuper\s*\([^()]*\)\s*\.\s*$", line[:column]):
             site["receiver"] = "super"
-        site["dotted"] = re.search(r"(?:\.|->)\s*$", line[:column]) is not None
+        site["dotted"] = re.search(r"(?:\.|->)\s*$" if file.lang in graph.ARROW_MEMBERS else r"\.\s*$", line[:column]) is not None
         return site, self._caller(file, number, graph._enclosing(file.model, number))  # skipcq: PYL-W0212
 
     def _no_function(self, file, line, column):
         """Whether the name at [column] of [line] is a value's or a parameter's where a function of Kotlin or Java is renamed:
-        one is called or referred to after ``::``, and nothing of what it has follows its own name."""
-        if not {file.lang, self.target.lang} <= {"kotlin", "java"} or self.target.kind not in ("function", "method"):
+        one is called, or referred to after ``::``, and only an infix one stands between two values."""
+        if not {file.lang, self.target.lang} <= {"kotlin", "java"} or self.target.kind not in ("function", "method") or self.infix:
             return False
-        return bool(re.match(r"`?\s*(?:\?\.|\.|!!|\?:|[,)\];:=])", line[column + len(self.name) :])) and not re.search(r"::\s*`?$", line[:column])
+        return bool(_NO_CALL.match(line, column + len(self.name))) and not re.search(r"::\s*`?$", line[:column])
 
     def _caller(self, file, number, symbol):
         caller = self.graph.Node(file.path, symbol, file.lang)
@@ -859,7 +871,9 @@ class _Rename:
         if known is not None:
             return known
         mine = max(self._rate(site, node, file, caller) for node in nodes)
-        return self._against_rivals(file, site, caller, mine)
+        verdict = self._against_rivals(file, site, caller, mine)
+        fits = self.extension and not self.target.scope and site["receiver"] and (verdict[0] or 0) > UNSURE
+        return self._of_an_extension(file, site) or verdict if fits else verdict
 
     def _against_rivals(self, file, site, caller, mine):
         """The verdict on a use that the graph gives to what is renamed as surely as [mine], by what it gives the others."""
@@ -878,6 +892,8 @@ class _Rename:
 
     def _rate(self, site, node, file, caller):
         """How sure the graph is that the use [site] reaches the definition [node]."""
+        if not self._can_name(site["path"], node):
+            return OTHER
         everyone = [*self.family.nodes, *self.rivals]
         edge = self.graph._tree_edge(site, node, self.alone, everyone, everyone)  # skipcq: PYL-W0212
         if edge is None:
@@ -895,7 +911,7 @@ class _Rename:
             return self._of_a_method(file, site, caller)
         if self.kin not in TYPED and not self.target.is_class:
             return self._untyped(site) or self._of_a_function(file, site)
-        return self._renamed_here(file, site) if receiver is None else self._of_a_function(file, site)
+        return self._renamed_here(file, site) or self._of_a_nested(file, site, caller) if receiver is None else self._of_a_function(file, site)
 
     def _of_a_method(self, file, site, caller):
         """The same for a method, in a language whose files say what a receiver is."""
@@ -928,10 +944,51 @@ class _Rename:
             fits = self.kin not in TYPED or named.split(".")[0] in file.model.get("py" if self.kin == "python" else "js", {})
         return None if fits else (OTHER, "")
 
+    def _of_an_extension(self, file, site):
+        """The verdict on what may be a call of an extension of a class of the project by what it is called on, None where
+        that fits: ``TAG.matches(text)`` is a pattern's where TAG is one. UNSURE where only a line pattern says what it is, and
+        where nothing does and others have the name."""
+        extended = self._extended_class()
+        if extended is None or site["receiver"] in ("this", "self"):
+            return None
+        read = self.graph._receiver_type(site["reading"], site["use"]) if "use" in site else None  # skipcq: PYL-W0212
+        declared = read or file.model["vars"].get(site["receiver"])
+        if declared is None or read and any(read == name for name, _, _ in site["reading"]["own"]):
+            return (UNSURE, "nothing says what it is called on") if self.rivals else None
+        if declared == extended or self.graph._is_subtype(declared, extended, file.model, self.target):  # skipcq: PYL-W0212
+            return None
+        return (OTHER, "") if read and not self._defined(read) else (UNSURE, f"it is called on a {declared}")
+
+    def _extended_class(self):
+        """The name of the class of the project that the renamed extension is of; None for one of anything else."""
+        found = re.search(rf"\bfun\s+(?:<[^()]*>\s*)?(?:\w+\.)*(\w+)(?:<[^()]*>)?\??\s*\.\s*`?{re.escape(self.name)}\b", self._line_of(self.target))
+        kinds = self._defined(found.group(1)) if found else set()
+        return found.group(1) if kinds and "typealias" not in kinds else None
+
+    def _defined(self, name):
+        """What the types of the project called [name] are: a class, an interface, a typealias."""
+        if name not in self.types:
+            found = self.graph.definitions_in(self.graph.grep_names(self.root, [name]), [name])[name]
+            self.types[name] = {symbol["k"] for path, symbol in found if self.graph._family(self.graph._language(path)) == self.kin}  # skipcq: PYL-W0212
+        return self.types[name] & {*self.graph.CLASS_KINDS, "typealias"}
+
     def _renamed_here(self, file, site):
         """OTHER for a name of a JavaScript file that its import gives to something exported under another name."""
         entry = file.model.get("js", {}).get(self.name) if self.kin == "js" else None
         return (OTHER, "") if entry and entry[1] != self.name and site["path"] != self.target.path else None
+
+    def _of_a_nested(self, file, site, caller):
+        """OTHER for the name alone of a class nested in another one, in Kotlin or Java and where no tree read the use, unless
+        it stands in that other class or one below it, or the file imports it: nothing else reaches it by its name."""
+        if self.kin != "jvm" or not self.target.scope or "use" in site:
+            return None
+        brought = [fq.split(".") + ([self.name] if wildcard else []) for fq, alias, wildcard in file.model.get("imp", []) if not alias]
+        if any(map(self._full_name, brought)):
+            return None
+        owners = self.graph._owners(self.target)  # skipcq: PYL-W0212
+        around = [] if caller.kind == "file" else caller.label.split(".")
+        inside = any(name in owners or self.graph._is_subtype(name, owner, file.model, self.target) for name in around for owner in owners)  # skipcq: PYL-W0212
+        return None if inside else (OTHER, "")
 
     def _within(self, file, site, caller):
         """The verdict on a use through this, or by the name alone where that may mean it, by the class it stands in."""
@@ -991,7 +1048,8 @@ class _Rename:
     def _extended(self, file, caller):
         """LIKELY for a call on anything of an extension that a class has for itself, ``private fun String.short()``, inside
         that class: nothing but a member of what it is called on, by the same name, would come before it."""
-        around = self._class_around(file, caller) if self.extension and not self.rivals else None
+        rivals = [node for node in self.rivals if self._can_name(file.path, node)] if self.extension else ()
+        around = self._class_around(file, caller) if self.extension and not rivals else None
         return (LIKELY, "") if around is not None and self._has_it(around) else None
 
     def _project_kinds(self, name):

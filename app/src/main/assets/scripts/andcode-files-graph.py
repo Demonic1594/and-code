@@ -60,7 +60,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 8
+MODEL_VERSION = 9
 VALUE_KINDS = {"property", "variable"}  # definitions that are no node of a call graph: nothing calls them
 TREE_BUDGET_S = 2.0  # what one tool call spends on files not yet read by tree before the rest answer by line pattern
 # What one tool call besides spends on reading the files that define the names it resolves (andcode-files-syntax.py,
@@ -104,6 +104,8 @@ C_LIKE = {"kotlin", "java", "javascript", "typescript", "go", "rust", "swift", "
 COMMENTS_SURE = {"kotlin", "java", "go"}
 CHAR_QUOTE = {"kotlin", "java", "rust", "c", "cpp", "csharp", "go", "scala"}
 TRAILING_LAMBDA = {"kotlin", "swift", "scala", "groovy"}
+# Where "->" is for a member; elsewhere what follows it is a branch's or a lambda's: ``is Quote -> render(it)``.
+ARROW_MEMBERS = {"c", "cpp", "php"}
 CLASS_KINDS = {"class", "interface", "object", "struct", "enum", "trait", "record", "type", "typealias", "protocol", "union"}
 
 KEYWORDS = set(
@@ -233,7 +235,7 @@ def _assign_ends(symbols, lines, pairs, lang):
     for symbol in symbols:
         if symbol.get("e"):
             continue
-        start = symbol["s"]
+        start = _after_parameters(lines, symbol["s"]) if lang in C_LIKE else symbol["s"]
         later = starts[bisect.bisect_right(starts, start) :]
         bound = later[0] if later else len(lines) + 1
         end = None
@@ -254,6 +256,19 @@ def _assign_ends(symbols, lines, pairs, lang):
                 else:
                     break
         symbol["e"] = max(end, start)
+
+
+def _after_parameters(lines, start):
+    """The line that ends the parameters of what line [start] declares, where they stand on lines of their own after it: a
+    block that one of them is given is not the body. [start] where they do not."""
+    if start > len(lines) or not lines[start - 1].rstrip().endswith("("):
+        return start
+    base = _indent(lines[start - 1])
+    for number in range(start + 1, len(lines) + 1):
+        line = lines[number - 1]
+        if line.strip() and _indent(line) <= base:
+            return number if line.lstrip().startswith(")") else start
+    return start
 
 
 _KT_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)", re.MULTILINE)
@@ -1414,7 +1429,7 @@ def classify(model, path, number, text, name, column):
         kind = "use"
     receiver = None
     own = False
-    match = _RECEIVER.search(pre)
+    match = _RECEIVER.search(pre) if lang in ARROW_MEMBERS or not stripped.endswith("->") else None
     built = _CTOR_CHAIN.search(pre)
     if built:
         receiver = "<new>:" + built.group(1)
