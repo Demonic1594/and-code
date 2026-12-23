@@ -25,6 +25,9 @@ this is how they fit together and what their answers mean.
 | A shape of code, not its text | `files_structural_search` |
 | To know that an edit is sound | `files_check` with `changed: true`, then `files_run_tests` |
 
+The map of a large project shows the files it starts in and those most others import, then how many
+files each other folder has: pass one of those folders as `path` for its own map.
+
 Relative paths start at the current directory. Everything honours `.gitignore`. A reply that had to
 leave something out says so and says how to get it: a larger `max_chars`, a narrower `path`, a `file`.
 
@@ -81,8 +84,12 @@ skipped unless `linters` names it.
   context or the right line then.
 - `files_structural_replace` makes one change of shape in many places, and leaves comments and strings
   alone.
-- `files_rename_symbol` renames a definition and the uses that belong to it. Look at the places it lists
-  and does not change: a string, a document or a build file may need the new name too.
+- `files_rename_symbol` renames a definition, for a method also those it overrides and those that
+  override it, and the uses that belong to them. While it cannot settle some use, `dry_run: false` writes
+  nothing and the reply lists those places with the reason. Read them, then pass the ones that belong to
+  it as `also` (`path:line`) and `leave_unsure: true` for the rest, or `confidence: "possible"` to take
+  them all. Strings, comments, documents and build files are listed and not changed: name in `also`
+  those that need the new name.
 - The replace and the rename show a diff first and write with `dry_run: false`.
 
 ## Running tests
