@@ -685,7 +685,25 @@ def _bare_methods(masked, lang, syms):
 
 _CLASS_HEAD = re.compile(r"\b(?:class|interface|object|struct|trait|enum\s+class|enum(?!\s+class\b)|record)\s+([A-Za-z_$][\w$]*)")
 MAX_HEADER = 12_000  # characters of a class's header read: a constructor with many parameters is thousands long
-_SUPER_NAME = re.compile(r"(?:[\w$]+\.)*([A-Z][\w$]*)")
+_SUPER_NAME = re.compile(r"(?<![\w$])(?:[\w$]+\.)*([_$]*[A-Z][\w$]*)")
+_PY_SUPER_NAME = re.compile(r"(?:^|,)\s*(?:\w+\s*\.\s*)*([A-Za-z_]\w*)\s*(?=,|$)")  # any name: a class of Python may be a lower-case one
+
+
+def _python_bases(header):
+    """What stands in the brackets after the name of a Python class, without what is in brackets there: ``Base[T]`` is Base."""
+    header, depth = header.strip(), 0
+    for at, sign in enumerate(header):
+        depth += (sign in "([") - (sign in ")]")
+        if not depth and header[0] == "[" and sign == "]":
+            return _python_bases(header[at + 1 :])  # ``class Box[T](Base):``
+        if not depth:
+            inner = header[1:at]
+            while True:
+                bare = re.sub(r"\[[^\[\]()]*\]|\([^\[\]()]*\)", "", inner)
+                if bare == inner:
+                    return inner
+                inner = bare
+    return ""
 
 
 # Each language's way to write a header; the complexity predates the longer ones being read. skipcq: PY-R1000
@@ -709,12 +727,12 @@ def _supers(masked, lang):
                 break
             elif depth <= 0 and ch == "\n":
                 so_far, rest = masked[i:j].rstrip(), masked[j:stop].lstrip()
-                if not so_far.endswith((",", ":")) and not rest.startswith((":", ",", "extends", "implements")):
+                if not so_far.endswith((",", ":", " extends", " implements")) and so_far not in ("extends", "implements") and not rest.startswith((":", ",", "extends", "implements")):
                     break
             j += 1
         header = masked[i:j]
         if family == "python":
-            names = header.strip().lstrip("(").split(")")[0] if header.strip().startswith("(") else ""
+            names = _python_bases(header)
         elif family == "js":
             names = " ".join(re.findall(r"\b(?:extends|implements)\s+([^{]+)", header))
         else:
@@ -732,7 +750,7 @@ def _supers(masked, lang):
             names += " " + " ".join(re.findall(r"\b(?:extends|implements)\s+([^{]+)", header))
         names = re.sub(r"<[^<>]*>", "", re.sub(r"<[^<>]*>", "", names))
         names = re.sub(r"\([^()]*\)", "", names)
-        supers = {m.group(1) for m in _SUPER_NAME.finditer(names)} - {match.group(1)}
+        supers = {m.group(1) for m in (_PY_SUPER_NAME if family == "python" else _SUPER_NAME).finditer(names)} - {match.group(1), "object"}
         supers -= {"extends", "implements", "by"}
         if supers:
             found.setdefault(match.group(1), []).extend(sorted(supers))
@@ -1389,7 +1407,7 @@ def assess(site, target, model, caller, root, unique):
 
     if target.member:
         owners = _owners(target)
-        if receiver in (None, "this", "self", "super", "cls", "static") or receiver in owners:
+        if receiver is None or receiver in itself(target.lang) or receiver in owners:
             if receiver in owners or (same_file and owners.intersection(caller_scope)):
                 level = 3
             elif same_file and receiver is None and family == "jvm":
@@ -1492,6 +1510,12 @@ def _target_models():
     """{path: model} of the files that this tool call has read so far for the definitions it asks about. No longer than
     that: a file that is changed between two calls would be answered from what it said before."""
     return _kept("targets")
+
+
+def itself(lang):
+    """What a file of [lang] calls the object, or the class, that a method runs on: elsewhere it may be a variable like another."""
+    family = _family(lang)
+    return ("self", "cls", "super") if family == "python" else ("this", "super") if family in ("jvm", "js") else ("this", "self", "super", "cls", "static")
 
 
 def _receiver_before(pre, lang):

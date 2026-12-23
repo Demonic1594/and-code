@@ -621,6 +621,8 @@ def _python_symbols(text, values=None):
                     }
                 )
                 visit(child, f"{scope}.{child.name}" if scope else child.name)
+            elif isinstance(child, (ast.stmt, ast.ExceptHandler)) or type(child).__name__ == "match_case":
+                visit(child, scope)  # an if, a try or a with around a definition is no scope of its own
 
     visit(tree, "")
     return found
