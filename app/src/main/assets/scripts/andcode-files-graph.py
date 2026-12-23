@@ -594,6 +594,66 @@ def _extra_methods(masked, lang, syms, lines, pairs):
         syms.sort(key=lambda s: s["s"])
 
 
+# Methods that neither of those finds, for whoever has to know each place a class declares one: without a body, with one on
+# their own line, and functions kept in a field. Searched for in a class's body with all that is in braces there blank.
+_GIVEN = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"  # what a method is given, brackets in brackets included
+_BARE_METHODS = {
+    "javascript": re.compile(
+        r"(?:(?<=[;{},\n])|^)[ \t]*(?:@[\w.]+(?:" + _GIVEN + r")?\s*)*(?:(?:public|private|protected|static|async|get|set|override|readonly|abstract|declare|accessor)[ \t]+)*\*?[ \t]*"
+        r"(?P<name>[A-Za-z_$#][\w$]*)[ \t]*[?!]?[ \t]*(?:(?:<[^()=;]*>)?" + _GIVEN + r"[ \t]*(?=[:;,{}\n]|$)"
+        r"|(?::[^=;\n]*)?=\s*(?:async\b\s*)?(?:function\b|(?:<[^()=;]*>)?" + _GIVEN + r"\s*(?::[^=;]*)?=>|[\w$]+\s*=>)|:\s*(?:<[^()=;]*>)?" + _GIVEN + r"\s*=>)"
+    ),
+    "java": re.compile(
+        r"(?:(?<=[;{}\n])|^)\s*(?:(?:@[\w.]+(?:" + _GIVEN + r")?|public|protected|private|abstract|static|default|final|synchronized|native|strictfp)\s+)*"
+        r"(?:<[^()=;]*>\s*)?(?P<type>[A-Za-z_$][\w.$]*(?:\s*<[^()=;]*>)?(?:\s*\[\s*\])*)\s+(?P<name>[A-Za-z_$][\w$]*)\s*" + _GIVEN + r"[^;{}=()]*[;{]"
+    ),
+}
+_BARE_METHODS["typescript"] = _BARE_METHODS["javascript"]
+
+
+def _own_text(masked, opened):
+    """What stands in the braces opened at [opened], at the same places after them, with all that is in braces there blank."""
+    kept, depth, last = [], 0, opened + 1
+    for brace in re.compile(r"[{}]").finditer(masked, opened):
+        depth += 1 if brace.group() == "{" else -1
+        if depth == (2 if brace.group() == "{" else 0):
+            kept.append(masked[last : brace.end()])
+        elif depth == 1 and brace.start() != opened:
+            kept.append(re.sub(r"[^\n]", " ", masked[last : brace.start()]) + "}")
+        else:
+            continue
+        last = brace.end()
+        if not depth:
+            break
+    return "".join(kept)
+
+
+def _bare_methods(masked, lang, syms):
+    """The methods of the classes in [syms] that [syms] has not, see _BARE_METHODS."""
+    pattern = _BARE_METHODS.get(lang)
+    taken = {(s["s"], s["n"]) for s in syms}
+    found = []
+    for owner in [s for s in syms if s["k"] in CLASS_KINDS] if pattern is not None else ():
+        start = 0
+        for _ in range(owner["s"] - 1):
+            start = masked.find("\n", start) + 1
+        named = re.compile(rf"(?<![\w$]){re.escape(owner['n'])}(?![\w$])").search(masked, start)
+        opened = masked.find("{", named.end() if named else start)
+        if opened < 0:
+            continue
+        body = _own_text(masked, opened)
+        for match in pattern.finditer(body):
+            name = match.group("name")
+            before = body[: match.start("name")].rstrip()[-1:] if lang != "java" else ""
+            if name in KEYWORDS - {"get", "set", "print", "match", "use", "init", "where", "from", "of"} or before in "=+-?:(&|<." and before or lang == "java" and match.group("type") in KEYWORDS:
+                continue
+            number = masked.count("\n", 0, opened + 1 + match.start("name")) + 1
+            if (number, name) not in taken:
+                taken.add((number, name))
+                found.append({"n": name, "k": "method", "s": number, "e": number, "sc": _label(owner)})
+    return found
+
+
 _CLASS_HEAD = re.compile(r"\b(?:class|interface|object|struct|trait|enum\s+class|enum(?!\s+class\b)|record)\s+([A-Za-z_$][\w$]*)")
 MAX_HEADER = 12_000  # characters of a class's header read: a constructor with many parameters is thousands long
 _SUPER_NAME = re.compile(r"(?:[\w$]+\.)*([A-Z][\w$]*)")
@@ -665,6 +725,9 @@ def _build_model(text, lang, symbols):
     model = {"v": MODEL_VERSION, "lang": lang, "syms": syms, "quiet": quiet, "vars": _vars(masked, lang), "sup": _supers(masked, lang)}
     if values:
         model["vals"] = values
+    bare = _bare_methods(masked, lang, syms)
+    if bare:
+        model["bare"] = bare  # for a rename, which must know them all; the walk takes them for no code it can call
     model["fields"] = _fields(masked, lang, syms)
     model.update(_imports(masked if lang not in ("javascript", "typescript", "go") else text, lang))
     return model
@@ -1833,7 +1896,7 @@ def _listed(path, root):
 
 
 # Each way of naming a definition, each with its errors; the complexity predates the syntax trees. skipcq: PY-R1000
-def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_arg="line"):
+def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_arg="line", bare=False):
     """
     (nodes for the definition of [symbol], the grep hits for its name) or a ToolError.
 
@@ -1841,6 +1904,7 @@ def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_ar
     relative to the project [root], relative to the current directory, or absolute, symlinks followed;
     a relative path that fits a defining file in both places is an error that asks for the absolute one.
     [file_arg] and [line_arg] are the arguments the caller reads them from, named in the list of definitions.
+    With [bare], methods of an interface or without a body count as definitions in every language (see _bare_methods).
     """
     symbol = str(symbol or "").strip()
     if not symbol:
@@ -1864,7 +1928,7 @@ def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_ar
             # their file always is (see _reading), on a cold cache as on a warm one.
             if _answered_by_pattern(path) and any(sym["n"] == name for sym in model["syms"]):
                 model = _agreed_model(path, model)
-            for sym in model["syms"]:
+            for sym in [*model["syms"], *(model.get("bare", ()) if bare else ())]:
                 if sym["n"] != name:
                     continue
                 node = Node(path, sym, model["lang"])

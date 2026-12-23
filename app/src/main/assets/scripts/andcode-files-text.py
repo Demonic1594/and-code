@@ -33,19 +33,27 @@ class _Rules:
 
 _JVM = [('"""', '"""', True, False), ('"', '"', True, True)]
 _QUOTES = [('"""', '"""', True, True), ("'''", "'''", True, True), ('"', '"', True, True), ("'", "'", True, True)]
-_JS = _Rules([("`", "`", True, True), ('"', '"', False, True), ("'", "'", False, True)], "${", comments="//|/\\*|/|<")
-RULES = {
-    "kotlin": _Rules(_JVM, "${", simple=True, nested=True, char=True),
-    "scala": _Rules(_JVM, "${", simple=True, nested=True, char=True),
-    "groovy": _Rules([_QUOTES[0], ("'''", "'''", False, True), _QUOTES[2], ("'", "'", False, True)], "${", simple=True),
-    "dart": _Rules([*((f"r{q}", q, False, False) for q in ('"""', "'''", '"', "'")), *_QUOTES], "${", simple=True, nested=True),
-    "swift": _Rules([('"""', '"""', True, True), ('"', '"', True, True)], "\\(", ")", nested=True),
-    "ruby": _Rules([('"', '"', True, True), ("`", "`", True, True), ("'", "'", False, True)], "#{", comments="#"),
-    "php": _Rules([('"', '"', True, True), ("'", "'", False, True)], "{$", comments="//|/\\*|#"),
-    "csharp": _Rules([('$"', '"', True, True), ('"', '"', False, True)], "{", char=True, doubled=True),
-    "javascript": _JS,
-    "typescript": _JS,
+_MADE = {}
+RULES = {  # each made when a file of the language is read first
+    "kotlin": lambda: _Rules(_JVM, "${", simple=True, nested=True, char=True),
+    "scala": lambda: _Rules(_JVM, "${", simple=True, nested=True, char=True),
+    "groovy": lambda: _Rules([_QUOTES[0], ("'''", "'''", False, True), _QUOTES[2], ("'", "'", False, True)], "${", simple=True),
+    "dart": lambda: _Rules([*((f"r{q}", q, False, False) for q in ('"""', "'''", '"', "'")), *_QUOTES], "${", simple=True, nested=True),
+    "swift": lambda: _Rules([('"""', '"""', True, True), ('"', '"', True, True)], "\\(", ")", nested=True),
+    "ruby": lambda: _Rules([('"', '"', True, True), ("`", "`", True, True), ("'", "'", False, True)], "#{", comments="#"),
+    "php": lambda: _Rules([('"', '"', True, True), ("'", "'", False, True)], "{$", comments="//|/\\*|#"),
+    "csharp": lambda: _Rules([('$"', '"', True, True), ('"', '"', False, True)], "{", char=True, doubled=True),
+    "javascript": lambda: _Rules([("`", "`", True, True), ('"', '"', False, True), ("'", "'", False, True)], "${", comments="//|/\\*|/|<"),
 }
+RULES["typescript"] = RULES["javascript"]
+
+
+def _rules(language):
+    if language not in _MADE:
+        _MADE[language] = RULES[language]() if language in RULES else None
+    return _MADE[language]
+
+
 _REGEX = re.compile(r"/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/[A-Za-z]*")
 _OPERAND = re.compile(r"(?:[(\[{,;=:?!&|+\-*%~^<>]|(?<![\w$.])(?:return|typeof|case|in|of|delete|void|throw|new|else|do|yield|await|default))$")  # what a value comes after
 _TAG = re.compile(r"<(?:>|[A-Za-z_$][\w$.:-]*(?![\w$.:-])(?!\s*(?:,|extends\b|=)))")  # not ``<T,>(x: T) =>``, a type parameter
@@ -56,9 +64,8 @@ _FAR = 200  # nested expressions followed: a file with more is no source anybody
 
 
 class _Reader:
-    def __init__(self, source, rules, markup, plain):
-        self.source, self.rules, self.markup, self.plain = source, rules, markup, plain
-        self.script = rules is _JS
+    def __init__(self, source, rules, script, markup, plain):
+        self.source, self.rules, self.script, self.markup, self.plain = source, rules, script, markup, plain
         self.text = []  # (start, end, kind): "comment", "string" or "markup"
         self.code = []  # (start, end) of each expression in a string or in markup
         self.depth = 0
@@ -213,10 +220,10 @@ def parts(source, language, markup=False):
     ([(start, end, kind)], [(start, end)]): the texts of [source], comments, strings and with [markup] the text between the
     tags of JSX, and the expressions inside strings or markup, each in the order it starts. (None, None) for a language this does not read.
     """
-    rules, plain = RULES.get(language), set()
+    rules, plain = _rules(language), set()
     while rules is not None and len(plain) < 50:
         try:
-            read = _Reader(source, rules, markup, plain)
+            read = _Reader(source, rules, language in ("javascript", "typescript"), markup, plain)
         except _Plain as mark:
             plain.add(mark.args[0])
         except RecursionError:

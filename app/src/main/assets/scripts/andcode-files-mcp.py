@@ -4038,6 +4038,9 @@ LSP = _load_module("andcode-files-lsp.py", "andcode_files_lsp")
 # The search where no program can do it (no tools of its own).
 GREP = _load_module("andcode-files-grep.py", "andcode_files_grep")
 
+# What of a source file is text and what is code, strings with expressions in them included (no tools of its own).
+TEXT = _load_module("andcode-files-text.py", "andcode_files_text")
+
 # Syntax trees (no tools of its own): None without the file, and no language read by tree where the guest's
 # Python lacks tree-sitter or a grammar. Every such language answers by line pattern, as it always did.
 SYNTAX = _load_module("andcode-files-syntax.py", "andcode_files_syntax")
