@@ -50,6 +50,7 @@ _DECLARED = """
 (method_definition) @decl
 (pair) @decl
 (expression_statement (assignment_expression) @decl)
+(function_expression name: (identifier)) @decl
 (class_static_block) @block
 (ERROR) @error
 """
@@ -275,6 +276,8 @@ def _kind(source, node):
         return _TYPES[kind]
     if kind in _NAMED_FUNCTIONS:
         return "function"
+    if kind == "function_expression":  # what holds it is the definition, where something does
+        return "function" if _bare_parent(node).type not in _HOLD_FUNCTIONS else None
     if kind == "variable_declarator":
         return "function" if _holds_function(node) else "variable" if _at_the_top(node) else None
     if kind == "assignment_expression":
@@ -283,10 +286,19 @@ def _kind(source, node):
     return _member_kind(source, node)
 
 
+# What a function that is written as a value is known by.
+_HOLD_FUNCTIONS = {"variable_declarator", "assignment_expression", "pair", "public_field_definition", "field_definition"}
+
+
 def _scope_of(source, node, around):
     """The scope of what the declaration [node] declares, [around] being that of what it stands in."""
     on = _on_what(source, node) if node.type == "assignment_expression" else None
     return on[0][0] if on and on[0] else around
+
+
+def _does_nothing(node):
+    """Whether the definition [node] only says that there is one: a signature, or ``const list: () => void`` in a declaration file."""
+    return node.type in _SIGNATURES or node.type == "property_signature" or node.type == "variable_declarator" and node.child_by_field_name("value") is None
 
 
 def _declared(source, declared):
@@ -308,7 +320,8 @@ def _declared(source, declared):
             continue
         scope, called = _scope_of(source, node, scope), _name(source, name)
         symbol = {"name": called, "kind": kind, "line": name.start_point.row + 1, "end": node.end_point.row + 1, "scope": scope, "signature": ""}
-        if node.type in _SIGNATURES or node.type == "property_signature":
+        symbol["placed"] = True  # in what holds it, which no line has to tell
+        if _does_nothing(node):
             symbol["bodiless"] = True
         symbols.append(symbol)
         groups.append((node, kind, name))
@@ -727,7 +740,9 @@ class _Reader(_Types):
 
     @staticmethod
     def _home(node):
-        """The block that a declaration [node] is known in: ``var`` in all of its function."""
+        """The block that a declaration [node] is known in: ``var`` in all of its function, a function that is a value in itself alone."""
+        if node.type == "function_expression":
+            return node
         var = node.type == "variable_declarator" and node.parent.type == "variable_declaration"
         return _around(node, _WHOLE_FUNCTION if var else _BLOCKS)
 
@@ -948,9 +963,9 @@ class _Reader(_Types):
             self._local(node, self._home(outer), self.type_of(outer))
         return True
 
-    def _import(self, name, module, what, around=None):
+    def _import(self, name, module, what, around=None, how="import"):
         self.bound.append((name, _BOTH, around.start_byte if around is not None and around.type != "program" else 0,
-                           around.end_byte if around is not None and around.type != "program" else _FAR, "import", len(self.imports)))
+                           around.end_byte if around is not None and around.type != "program" else _FAR, how, len(self.imports)))
         self.imports.append((module, what))
 
     def _local(self, node, around, typed, space=_VALUE):
@@ -977,7 +992,8 @@ class _Reader(_Types):
         home = self._home(holder) if holder.type == "variable_declarator" else self._where(holder)
         module = self._module_of(holder) if len(steps) == 1 and steps[0][0] == "get" else None
         if module is not None:
-            self._import(self.text(node), module, steps[0][1], home)
+            awaited = holder.child_by_field_name("value").type == "await_expression"  # ``require`` brings the name in as an import does
+            self._import(self.text(node), module, steps[0][1], home, "taken" if awaited else "import")
         else:
             self._local(node, home, _down(typed, steps))
         return True
@@ -1377,7 +1393,7 @@ def _specified(source, clause, module):
 
 def _bodiless(groups):
     """The first bytes of the definitions that do nothing: what an interface asks for, one more way to call a function."""
-    return {node.start_byte for node, _, _ in groups if node.type in _SIGNATURES or node.type == "property_signature"}
+    return {node.start_byte for node, _, _ in groups if _does_nothing(node)}
 
 
 def reading(source, declared, captured, broken, language):

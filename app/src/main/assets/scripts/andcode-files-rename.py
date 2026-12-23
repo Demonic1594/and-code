@@ -963,7 +963,7 @@ def _in_what_holds_them(symbols, classes):
         holder = next((each for each in reversed(around) if each[1] < symbol["s"] or each[3]), None)
         is_class = symbol["k"] in classes
         if not is_class:
-            scope = holder[2] if holder else ""
+            scope = symbol["sc"] if symbol.get("at") else holder[2] if holder else ""
             symbol = dict(symbol, sc=scope, k="method" if scope and symbol["k"] == "function" else "function" if not scope and symbol["k"] == "method" else symbol["k"])
         found.append(symbol)
         around.append((symbol["e"], symbol["s"], f"{symbol['sc']}.{symbol['n']}" if symbol["sc"] else symbol["n"], is_class))
@@ -2223,6 +2223,8 @@ class _Rename:
 
     def _weighed(self, file, site, caller):
         nodes = self.family.nodes if self.target.scope else self.homes
+        if self.kin == "js" and "use" in site and not self.target.scope and not self.graph.keeps_its_name(site):
+            return OTHER, ""
         known = self._in_a_block(file, site) or self._of_another_kind(site, nodes) or self._brought(file, site, caller) or self._by_receiver(file, site, caller)
         if known is not None:
             return known

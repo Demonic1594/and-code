@@ -160,7 +160,7 @@ def _of_the_space(targets, space):
 def _targets(path, row):
     """What the [row] of a name of the file [path] stands for: [("at", file, place), ("all", file), ("is", file, type), _OUTSIDE or None, ...]."""
     how, where = row[4:]
-    if how == "import":
+    if how in ("import", "taken"):
         return _follow(path, *_read(path)["imports"][where])
     return [("at" if how == "at" else "alias" if how == "alias" else "local", path, where)]
 
@@ -632,6 +632,46 @@ def level(site, candidate, peers):
     or none of the project's; None where the time for it is spent, or no tree read the candidate, and the line patterns decide.
     """
     return _asked(_level, site, candidate, peers)
+
+
+def is_by_its_own_name(site):
+    """Whether the use [site] has its name from the definition: not where a pattern takes that out of a module (``const { load } = await import("./list")``),
+    or a module hands it on under this name (``export { default as load } from``). There a rename of the definition leaves it. True where nothing says so."""
+    return _asked(_is_by_its_own_name, site) is not False
+
+
+def _is_by_its_own_name(site):
+    name, at, kind, steps, _ = site["use"]
+    path = site["path"]
+    if _read(path) is None or kind == "t" and steps:
+        return True
+    if not steps:
+        rows = _row_of(path, at, name, "t" if kind == "t" else "v")
+        return not rows or any(_row_keeps(path, row, name) for row in rows)
+    modules = [value[1] for value in _means(path, _read(path)["before"].get(at) or _names_before(site)) if value is not None and value[0] == "all"]
+    return not modules or any(_export_keeps(module, name) for module in modules)
+
+
+def _row_keeps(path, row, name):
+    """Whether what the [row] of [name] binds in the file [path] is called so all the way to its definition."""
+    if row[4] != "import":
+        return row[4] != "taken"
+    module, what = _read(path)["imports"][row[5]]
+    return what in ("*", "=") or what == name and any(_export_keeps(file, name) for file in _modules(module, path) or [path])
+
+
+def _export_keeps(path, name, seen=()):
+    """As _row_keeps, for what the module [path] exports as [name]; True where it is not seen to have that."""
+    said = _read(path)
+    if said is None or path in seen:
+        return said is None
+    given = [(how, what) for exported, how, what in said["exports"] if exported == name]
+    for how, what in given:
+        if how == "of" and what[1] == name and any(_export_keeps(file, name, (*seen, path)) for file in _modules(what[0], path) or ()):
+            return True
+        if how == "by" and what == name and any(_row_keeps(path, row, name) for row in said["by"].get(name, ()) if row[3] == _FAR) or how == "at":
+            return True
+    return not given
 
 
 def real_name(site):

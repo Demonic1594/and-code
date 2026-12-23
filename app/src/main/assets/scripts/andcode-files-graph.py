@@ -884,6 +884,8 @@ def _build_model(text, lang, symbols):
         if s.get("bodiless"):
             compact["sig"] = True  # what an interface asks for, or one of the ways to call a function
         (values if s["kind"] in VALUE_KINDS else syms).append(compact)
+        if s.get("placed"):
+            compact["at"] = True  # its scope is what a tree says that it stands in
     _assign_ends(syms, lines, pairs, lang)
     _extra_methods(masked, lang, syms, lines, pairs)
     model = {"v": MODEL_VERSION, "lang": lang, "syms": syms, "quiet": quiet, "vars": _vars(flat, lang), "sup": _supers(flat, lang)}
@@ -3108,6 +3110,11 @@ def _tree_level(site, candidate, unique, evidence, peers=()):
 def _is_script(model):
     """Whether the file of [model] is one whose names andcode-files-js.py follows."""
     return _family(model["lang"]) == "js" and _server("SCRIPTS") is not None
+
+
+def keeps_its_name(site):
+    """Whether the use [site] of a script would be called otherwise, were the definition that it reaches."""
+    return not _is_script(site["model"]) or _server("SCRIPTS").is_by_its_own_name(site)
 
 
 def _by_its_chain(site, candidate, unique, peers):
