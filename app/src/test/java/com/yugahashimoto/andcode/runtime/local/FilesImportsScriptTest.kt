@@ -147,7 +147,7 @@ class FilesImportsScriptTest : FilesScriptProject() {
 
     @Test
     fun `a module of Rust is found from its crate, from the module around it or in another crate`() {
-        write("src/lib.rs", "pub mod a;", "mod net;", "pub(crate) mod util;", "use crate::a::b::Thing;")
+        write(CRATE_TOP, "pub mod a;", "mod net;", "pub(crate) mod util;", "use crate::a::b::Thing;")
         write("src/a.rs", "pub mod b;", "use super::util::go;", "use std::fmt;")
         write("src/a/b.rs", "use crate::{net::Conn, util};")
         write("src/net/mod.rs", "use super::util;", "use serde::Serialize;")
@@ -173,7 +173,7 @@ class FilesImportsScriptTest : FilesScriptProject() {
     @Test
     fun `a list of names in Rust goes on over lines, and what a module has itself is of its file`() {
         write("Cargo.toml", CRATE, "name = \"shop\"")
-        write("src/lib.rs", "pub mod cart;", "mod item;", "pub struct Root;")
+        write(CRATE_TOP, "pub mod cart;", "mod item;", "pub struct Root;")
         write("src/main.rs", "use shop::cart::Cart;")
         write(
             "src/cart.rs",
@@ -196,6 +196,61 @@ class FilesImportsScriptTest : FilesScriptProject() {
             src/cart.rs <- src/lib.rs src/main.rs tests/all.rs
             src/item.rs <- src/cart.rs src/lib.rs tests/all.rs
             src/lib.rs <- src/cart.rs src/item.rs
+            """.trimIndent(),
+            imported(),
+        )
+    }
+
+    @Test
+    fun `a namespace of PHP is in the folder that composer json gives it`() {
+        write("composer.json", """{"autoload": {"psr-4": {"Acme\\Http\\": "src/", "Acme\\Data\\": ["db/one", "db/two/"]}}}""")
+        write("src/Utils.php", PHP)
+        write("src/Log/File.php", PHP, "use Acme\\Http\\Utils;", "use Acme\\Data\\Row;", "use Other\\Utils;")
+        write("db/two/Row.php", PHP, "use Acme\\Http\\{Utils, Log\\File as F};", "use Acme\\Data\\Gone;")
+        write("lib/Data/Gone.php", PHP)
+        write("other/composer.json", "[]")
+
+        assertEquals(
+            """
+            db/two/Row.php <- src/Log/File.php
+            src/Log/File.php <- db/two/Row.php
+            src/Utils.php <- db/two/Row.php src/Log/File.php
+            """.trimIndent(),
+            imported(),
+        )
+    }
+
+    @Test
+    fun `a line that only looks like an import, or a comment in a list of names, takes nothing else away`() {
+        write("shop/__init__.py", "")
+        write("shop/a.py", "")
+        write("shop/b.py", "")
+        write(
+            "shop/gen.py",
+            "GO = \"\"\"",
+            "import (",
+            "\t\"fmt\"",
+            ")",
+            "\"\"\"",
+            "# from x import(A,",
+            "from . import (",
+            "    a,  # first (see b)",
+            "    b,",
+            ")",
+        )
+        write(CRATE_TOP, "mod x;", "mod y;", "use crate::{", "    x::A, // first; then", "    y::B,", "};")
+        write("src/x.rs", "")
+        write("src/y.rs", "use crate::x::A;")
+        write("app/Types.scala", CORE, "case class User(a: Int)", "class Cart")
+        write("app/Use.scala", UI, "import x.core.{Cart => C, User}")
+
+        assertEquals(
+            """
+            app/Types.scala <- app/Use.scala
+            shop/a.py <- shop/gen.py
+            shop/b.py <- shop/gen.py
+            src/x.rs <- src/lib.rs src/y.rs
+            src/y.rs <- src/lib.rs
             """.trimIndent(),
             imported(),
         )
@@ -338,6 +393,7 @@ class FilesImportsScriptTest : FilesScriptProject() {
         const val PHP = "<?php"
         const val SCRIPT = "export const x = 1"
         const val CRATE = "[package]"
+        const val CRATE_TOP = "src/lib.rs"
         const val RUBYS_JSON = "require 'json'"
     }
 }

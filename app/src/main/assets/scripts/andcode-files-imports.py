@@ -9,6 +9,7 @@ names that goes on below such a line; what a JavaScript project calls its own mo
 andcode-files-mcp.py loads this file; it has no tools of its own.
 """
 
+import json
 import os
 import re
 import sys
@@ -25,7 +26,7 @@ _SCRIPT = re.compile(r"(?:\bfrom|\brequire\(|\bimport(?:\(|\b))\s*[\"'`]([^\"'`]
 _SCRIPT_SUFFIX = re.compile(r"(?:\.d)?\.[cm]?[jt]sx?$")
 _PY_FROM = re.compile(r"\s*from\s+(\.*)\s*([\w.]*)\s+import\b\s*\(?([^#)]*)")
 _PY_IMPORT = re.compile(r"\s*import\s+([^#;]+)")
-_JVM_IMPORT = re.compile(r"\s*import\s+(?:static\s+)?([\w.$]+)(?:\.\{([^}]*)\})?")
+_JVM_IMPORT = re.compile(r"\s*import\s+(?:static\s+)?([\w$]+(?:\.[\w$]+)*)(?:\.\{([^}]*)\})?")
 _JVM_NAMED = re.compile(  # of ``enum class Mode`` and ``fun interface Listener`` too, which begin like an enum and a function
     r"\b(?:enum\s+|fun\s+)?(?:class|interface)\s+(\w+)|\b(?:object|typealias|trait|enum|record)\s+(\w+)|\b(?:fun|val|var)\s+(?:<.*?>\s*)?(?:[\w<>?,* ]+\.)*(\w+)"
 )
@@ -34,7 +35,7 @@ _RUST_MOD = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;")
 _RUST_USE = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?use\s+(.*)")
 _PHP_USE = re.compile(r"\s*use\s+(?:function\s+|const\s+)?([\w\\{].*)")
 # The files that say what a project calls its own modules: Go's, Rust's, Dart's and Ruby's.
-MANIFESTS = re.compile(r"(?:go\.mod|Cargo\.toml|pubspec\.yaml|[\w.-]+\.gemspec)$")
+MANIFESTS = re.compile(r"(?:go\.mod|Cargo\.toml|pubspec\.yaml|composer\.json|[\w.-]+\.gemspec)$")
 _CALLED = {
     "go.mod": re.compile(r"^module\s+\"?([^\s\"]+)", re.MULTILINE),
     "Cargo.toml": re.compile(r"^\[package\][^\n]*(?:\n(?!\[)[^\n]*)*?\nname\s*=\s*[\"']([^\"']+)", re.MULTILINE),
@@ -87,8 +88,11 @@ class Imports:
     def __init__(self, root, names, languages, packages=None, manifests=(), read=lambda name: None):
         self.root, self.names, self.languages, self.packages, self.read = root, set(names), languages, packages, read
         self.homes = {}  # "go.mod" -> [(what the project calls it, the folder it is in)], and so for the others
+        self.spaces = {}  # a namespace of PHP, with the last "\\", -> the folders that composer.json gives it
         for path, text in manifests:
             kind = os.path.basename(path) if not path.endswith(".gemspec") else "gemspec"
+            if kind == "composer.json":
+                self._name_spaces(text, os.path.relpath(os.path.dirname(path), root).replace(os.sep, "/"))
             called = _RUST_LIB.search(text) if kind == "Cargo.toml" else None
             called = called or _CALLED[kind].search(text) if kind in _CALLED else None
             if called or kind == "gemspec":
@@ -106,6 +110,17 @@ class Imports:
             # A module of Python by the last part of its name, any other file by its own.
             own = (folder.rpartition("/")[2] if file == "__init__.py" else file[:-3]) if language == "python" else file
             self.called.setdefault(own, []).append(name)
+
+    def _name_spaces(self, text, folder):
+        """Notes the namespaces that the [text] of a composer.json in the [folder] says the places of."""
+        try:
+            said = json.loads(text)
+            held = [(space, places) for part in ("autoload", "autoload-dev") for space, places in said.get(part, {}).get("psr-4", {}).items()]
+        except (ValueError, AttributeError, RecursionError):  # none, or of another form
+            return
+        for space, places in held:
+            for place in places if isinstance(places, list) else [places]:
+                self.spaces.setdefault(space, []).append(_joined(folder, str(place)))
 
     def language(self, name):
         return self.languages.get(os.path.splitext(name)[1].lower())
@@ -145,9 +160,9 @@ class Imports:
             line = self._until(name, line, ";") if re.match(r"[^;]*\buse\s[^;]*$", line) else line
             # In a module inside of the file, as tests are, ``super`` is that file.
             return re.sub(r"^(\s+use\s+)super\b", r"\1self", line)
-        if language == "python" and re.search(r"\bimport\s*\([^)]*$", line):
-            dots, module, _ = _PY_FROM.match(line).groups()
-            last = module.rpartition(".")[2]
+        started = _PY_FROM.match(line) if language == "python" and re.search(r"\bimport\s*\([^)]*$", line) else None
+        if started is not None:
+            last = started.group(2).rpartition(".")[2]
             # What a package has is a module of its own or not; what a module has says nothing more.
             if not last or any(each.rpartition("/")[2] == last for each in self.folders):
                 return self._until(name, line, ")")
@@ -157,7 +172,10 @@ class Imports:
         """The [line] of the file [name] and what follows up to the next [end]. The lines of a file come in their order."""
         text, at = self.opened[1:] if self.opened[0] == name else (self.read(name) or "", 0)
         start = text.find(line.strip(), at)
-        stop = text.find(end, start)
+        stop, comment = text.find(end, start), "#" if end == ")" else "//"
+        while stop >= 0 and comment in text[text.rfind("\n", 0, stop) + 1 : stop]:  # one in a comment is no end
+            after = text.find("\n", stop)
+            stop = text.find(end, after) if after >= 0 else -1
         if start < 0 or stop < 0:
             return line
         self.opened = name, text, stop
@@ -289,7 +307,16 @@ class Imports:
         if used is None:
             return self._path(line, folder)
         named = [name.split("\\") for name in _spread(used.group(1).partition(";")[0], "\\")]
-        return [name for parts in named if len(parts) > 1 for name in self._ending("/".join(parts[-2:]) + ".php", folder)]
+        return [name for parts in named if len(parts) > 1 for name in self._of_a_space(parts, folder)]
+
+    def _of_a_space(self, parts, folder):
+        """The file of the class of PHP called by all of [parts]: where composer.json puts the longest start of that, or by its end."""
+        for size in range(len(parts) - 1, 0, -1):
+            places = self.spaces.get("\\".join(parts[:size]) + "\\")
+            if places:
+                inner = "/".join(parts[size:]) + ".php"
+                return _nearest([path for path in (_joined(place, inner) for place in places) if path in self.names], folder)
+        return self._ending("/".join(parts[-2:]) + ".php", folder)
 
     def _ruby(self, line, folder):
         """What ``require`` names, below one of the folders that Ruby is told to look in, or ``require_relative``, beside the file."""
@@ -299,11 +326,14 @@ class Imports:
         path = found.group(1) if found.group(1).endswith(".rb") else found.group(1) + ".rb"
         if path.startswith(".") or re.match(r"\s*require_relative\b", line):
             return [name for name in dict.fromkeys((_joined(folder, path), _joined("", path))) if name in self.names][:1]
+        held = {name for name in self.called.get(path.rpartition("/")[2], ()) if name.endswith("/" + path)}
+        return [name for name in self._ruby_places(path, folder) if name in held][:1] if held else []
+
+    def _ruby_places(self, path, folder):
+        """Where Ruby may find the [path] for a file in the [folder]: in the project or a gem around that, or in another gem."""
         around = [folder[:at] for at in (0, *(found.start() for found in re.finditer("/", folder)), len(folder))]
         gems = [home for _, home in self.homes.get("gemspec", ())]
-        held = self.called.get(path.rpartition("/")[2], ())
-        places = [_joined(home, f"{top}/{path}") for home in dict.fromkeys((*reversed(around), *gems)) for top in ("lib", "test", "spec")]
-        return [name for name in places if name in held][:1]
+        return [_joined(home, f"{top}/{path}") for home in dict.fromkeys((*reversed(around), *gems)) for top in ("lib", "test", "spec")]
 
     def _dart(self, line, folder):
         found = _QUOTED.search(line)
