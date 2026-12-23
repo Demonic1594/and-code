@@ -1304,3 +1304,164 @@ export const all = {
   re: /x/,
   name: 3,
 }
+
+#### a class is followed to the one it stands on, whatever its header calls that
+$ {"file": "base.ts", "symbol": "Request.send"}
+---- base.ts
+export class Request {
+  send() {
+    return 1;
+  }
+}
+---- other.ts
+export class Request {
+  send() {
+    return 2;
+  }
+}
+---- index.ts
+export { Request as Passed } from "./base";
+export * as whole from "./base";
+---- alias.ts
+import { Request as Base } from "./base";
+
+export class Alias extends Base {
+  send() {
+    return 3;
+  }
+}
+---- module.ts
+import * as base from "./base";
+
+export class Request extends base.Request {
+  send() {
+    return 4;
+  }
+}
+---- passed.ts
+import { Passed, whole } from "./index";
+
+export class Last extends Passed {
+  send() {
+    return 5;
+  }
+}
+
+export class Whole extends whole.Request {
+  send() {
+    return 6;
+  }
+}
+---- library.ts
+import { Request as Base } from "lib";
+
+export class Library extends Base {
+  send() {
+    return 7;
+  }
+}
+---- elsewhere.ts
+import { Request as Base } from "./other";
+
+export class Elsewhere extends Base {
+  send() {
+    return 8;
+  }
+}
+++++ base.ts
+export class Request {
+  zzNew() {
+    return 1;
+  }
+}
+++++ alias.ts
+import { Request as Base } from "./base";
+
+export class Alias extends Base {
+  zzNew() {
+    return 3;
+  }
+}
+++++ module.ts
+import * as base from "./base";
+
+export class Request extends base.Request {
+  zzNew() {
+    return 4;
+  }
+}
+++++ passed.ts
+import { Passed, whole } from "./index";
+
+export class Last extends Passed {
+  zzNew() {
+    return 5;
+  }
+}
+
+export class Whole extends whole.Request {
+  zzNew() {
+    return 6;
+  }
+}
+
+#### a method is renamed on what is of its class, and not on what is of another class of that name
+$ {"file": "base.ts", "symbol": "Request.send"}
+---- base.ts
+export class Request {
+  send() {
+    return 1;
+  }
+}
+---- other.ts
+export class Request {
+  send() {
+    return 2;
+  }
+}
+---- app.ts
+import { Request as Base } from "./base";
+import { Request } from "./other";
+
+export function made() {
+  return [new Base().send(), new Request().send()];
+}
+
+export function told(request: Base, second: Request) {
+  return request.send() + second.send();
+}
+
+export class Box {
+  first = new Base();
+  second = new Request();
+
+  go() {
+    return [this.first.send(), this.second.send()];
+  }
+}
+++++ base.ts
+export class Request {
+  zzNew() {
+    return 1;
+  }
+}
+++++ app.ts
+import { Request as Base } from "./base";
+import { Request } from "./other";
+
+export function made() {
+  return [new Base().zzNew(), new Request().send()];
+}
+
+export function told(request: Base, second: Request) {
+  return request.zzNew() + second.send();
+}
+
+export class Box {
+  first = new Base();
+  second = new Request();
+
+  go() {
+    return [this.first.zzNew(), this.second.send()];
+  }
+}

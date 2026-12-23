@@ -1468,3 +1468,293 @@ fun Screen(rows: List<Int>) {
 }
 ???? asks about
 A.kt:9
+
+#### Java: a class is followed to the one it stands on, whatever its header calls that
+$ {"file": "a/Builder.java", "symbol": "Builder.build"}
+---- a/Builder.java
+package a;
+
+public interface Builder<T> {
+    T build();
+}
+---- c/Builder.java
+package c;
+
+public interface Builder<T> {
+    T build();
+}
+---- b/One.java
+package b;
+
+import c.Builder;
+
+public class One {
+    public static class Mine implements a.Builder<One> {
+        @Override
+        public One build() {
+            return null;
+        }
+    }
+
+    public static class Other implements Builder<One> {
+        @Override
+        public One build() {
+            return null;
+        }
+    }
+
+    public static class Library implements org.x.Builder<One> {
+        @Override
+        public One build() {
+            return null;
+        }
+    }
+}
+---- b/Two.java
+package b;
+
+public class Two {
+    public static class Builder implements a.Builder<Two> {
+        @Override
+        public Two build() {
+            return null;
+        }
+    }
+}
+++++ a/Builder.java
+package a;
+
+public interface Builder<T> {
+    T zzNew();
+}
+++++ b/One.java
+package b;
+
+import c.Builder;
+
+public class One {
+    public static class Mine implements a.Builder<One> {
+        @Override
+        public One zzNew() {
+            return null;
+        }
+    }
+
+    public static class Other implements Builder<One> {
+        @Override
+        public One build() {
+            return null;
+        }
+    }
+
+    public static class Library implements org.x.Builder<One> {
+        @Override
+        public One build() {
+            return null;
+        }
+    }
+}
+++++ b/Two.java
+package b;
+
+public class Two {
+    public static class Builder implements a.Builder<Two> {
+        @Override
+        public Two zzNew() {
+            return null;
+        }
+    }
+}
+
+#### Java: a method is renamed on what is of its class, and not on what is of another class of that name
+$ {"file": "a/Request.java", "symbol": "Request.send"}
+---- a/Request.java
+package a;
+
+public class Request {
+    public int send() {
+        return 1;
+    }
+}
+---- c/Request.java
+package c;
+
+public class Request {
+    public int send() {
+        return 2;
+    }
+}
+---- b/App.java
+package b;
+
+import c.Request;
+import java.util.function.ToIntFunction;
+
+public class App {
+    private final a.Request first = new a.Request();
+    private final Request second = new Request();
+
+    int made() {
+        return new a.Request().send() + new Request().send();
+    }
+
+    int told(a.Request one, Request two) {
+        return one.send() + two.send() + this.first.send() + this.second.send();
+    }
+
+    int refer() {
+        ToIntFunction<a.Request> mine = a.Request::send;
+        ToIntFunction<Request> other = Request::send;
+        return mine.applyAsInt(first) + other.applyAsInt(second);
+    }
+}
+++++ a/Request.java
+package a;
+
+public class Request {
+    public int zzNew() {
+        return 1;
+    }
+}
+++++ b/App.java
+package b;
+
+import c.Request;
+import java.util.function.ToIntFunction;
+
+public class App {
+    private final a.Request first = new a.Request();
+    private final Request second = new Request();
+
+    int made() {
+        return new a.Request().zzNew() + new Request().send();
+    }
+
+    int told(a.Request one, Request two) {
+        return one.zzNew() + two.send() + this.first.zzNew() + this.second.send();
+    }
+
+    int refer() {
+        ToIntFunction<a.Request> mine = a.Request::zzNew;
+        ToIntFunction<Request> other = Request::send;
+        return mine.applyAsInt(first) + other.applyAsInt(second);
+    }
+}
+
+#### Kotlin: a class is followed to the one it stands on, whatever its header calls that
+$ {"file": "a/Builder.kt", "symbol": "Builder.build"}
+---- a/Builder.kt
+package a
+
+interface Builder<T> {
+    fun build(): T
+}
+---- c/Builder.kt
+package c
+
+interface Builder<T> {
+    fun build(): T
+}
+---- b/Names.kt
+package b
+
+typealias Named<T> = a.Builder<T>
+---- b/One.kt
+package b
+
+import a.Builder as Base
+import c.Builder
+
+class Mine : Base<Int> {
+    override fun build() = 1
+}
+
+class ByAlias : Named<Int> {
+    override fun build() = 2
+}
+
+class Other : Builder<Int> {
+    override fun build() = 3
+}
+
+class Library : org.x.Builder<Int> {
+    override fun build() = 4
+}
+++++ a/Builder.kt
+package a
+
+interface Builder<T> {
+    fun zzNew(): T
+}
+++++ b/One.kt
+package b
+
+import a.Builder as Base
+import c.Builder
+
+class Mine : Base<Int> {
+    override fun zzNew() = 1
+}
+
+class ByAlias : Named<Int> {
+    override fun zzNew() = 2
+}
+
+class Other : Builder<Int> {
+    override fun build() = 3
+}
+
+class Library : org.x.Builder<Int> {
+    override fun build() = 4
+}
+
+#### Kotlin: a method is renamed on what is of its class, and not on what is of another class of that name
+$ {"file": "a/Request.kt", "symbol": "Request.send"}
+---- a/Request.kt
+package a
+
+class Request {
+    fun send() = 1
+}
+---- c/Request.kt
+package c
+
+class Request {
+    fun send() = 2
+}
+---- b/App.kt
+package b
+
+import a.Request as Mine
+import c.Request
+
+class App(private val first: Mine, private val second: Request) {
+    fun made() = Mine().send() + Request().send() + a.Request().send()
+
+    fun told(one: Mine, two: Request) = one.send() + two.send() + this.first.send() + this.second.send()
+
+    fun blocks() = Mine().run { send() } + Request().run { send() } + with(Request()) { send() }
+
+    fun refer() = listOf(Mine::send, Request::send)
+}
+++++ a/Request.kt
+package a
+
+class Request {
+    fun zzNew() = 1
+}
+++++ b/App.kt
+package b
+
+import a.Request as Mine
+import c.Request
+
+class App(private val first: Mine, private val second: Request) {
+    fun made() = Mine().zzNew() + Request().send() + a.Request().zzNew()
+
+    fun told(one: Mine, two: Request) = one.zzNew() + two.send() + this.first.zzNew() + this.second.send()
+
+    fun blocks() = Mine().run { zzNew() } + Request().run { send() } + with(Request()) { send() }
+
+    fun refer() = listOf(Mine::zzNew, Request::send)
+}

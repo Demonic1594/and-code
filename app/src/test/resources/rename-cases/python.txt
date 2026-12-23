@@ -2613,3 +2613,271 @@ config = config.load()
 print(config.get())
 ???? asks about
 app.py:4
+
+#### a class is followed to the one it stands on, whatever its header calls that
+$ {"file": "base.py", "symbol": "Request.send"}
+---- base.py
+class Request:
+    def send(self):
+        return 1
+---- other.py
+class Request:
+    def send(self):
+        return 2
+---- mid.py
+from base import Request as Passed
+---- alias.py
+from base import Request as Base
+
+
+class Alias(Base):
+    def send(self):
+        return 3
+---- module.py
+import base as b
+
+
+class Request(b.Request):
+    def send(self):
+        return 4
+---- star.py
+from base import *
+
+
+class Star(Request):
+    def send(self):
+        return 5
+---- passed.py
+from mid import Passed
+
+
+class Last(Passed):
+    def send(self):
+        return 6
+---- given.py
+import base
+
+Base = base.Request
+
+
+class Given(Base):
+    def send(self):
+        return 7
+---- library.py
+import requests
+
+
+class Library(requests.Request):
+    def send(self):
+        return 8
+---- elsewhere.py
+from other import Request as Base
+
+
+class Elsewhere(Base):
+    def send(self):
+        return 9
+++++ base.py
+class Request:
+    def zzNew(self):
+        return 1
+++++ alias.py
+from base import Request as Base
+
+
+class Alias(Base):
+    def zzNew(self):
+        return 3
+++++ module.py
+import base as b
+
+
+class Request(b.Request):
+    def zzNew(self):
+        return 4
+++++ star.py
+from base import *
+
+
+class Star(Request):
+    def zzNew(self):
+        return 5
+++++ passed.py
+from mid import Passed
+
+
+class Last(Passed):
+    def zzNew(self):
+        return 6
+++++ given.py
+import base
+
+Base = base.Request
+
+
+class Given(Base):
+    def zzNew(self):
+        return 7
+
+#### a method is renamed on what is of its class, and not on what is of another class of that name
+$ {"file": "base.py", "symbol": "Request.send"}
+---- base.py
+class Request:
+    def send(self):
+        return 1
+---- other.py
+class Request:
+    def send(self):
+        return 2
+---- app.py
+import base
+import other as o
+from base import Request as Base
+from other import Request
+
+
+def made():
+    return base.Request().send(), Request().send(), o.Request().send()
+
+
+def told(request: Base, second: Request):
+    return request.send() + second.send()
+
+
+class Box:
+    third: "base.Request"
+
+    def __init__(self, given):
+        self.first = Base()
+        self.second = Request()
+        self.third = given
+
+    def go(self):
+        return self.first.send(), self.second.send(), self.third.send()
+
+
+print(Base.send(Base()), Request.send(Request()))
+++++ base.py
+class Request:
+    def zzNew(self):
+        return 1
+++++ app.py
+import base
+import other as o
+from base import Request as Base
+from other import Request
+
+
+def made():
+    return base.Request().zzNew(), Request().send(), o.Request().send()
+
+
+def told(request: Base, second: Request):
+    return request.zzNew() + second.send()
+
+
+class Box:
+    third: "base.Request"
+
+    def __init__(self, given):
+        self.first = Base()
+        self.second = Request()
+        self.third = given
+
+    def go(self):
+        return self.first.zzNew(), self.second.send(), self.third.zzNew()
+
+
+print(Base.zzNew(Base()), Request.send(Request()))
+
+#### a class in a function is meant only there
+$ {"file": "app.py", "symbol": "Request.send", "line": 2}
+---- app.py
+class Request:
+    def send(self):
+        return 1
+
+
+def inner():
+    class Request:
+        def send(self):
+            return 2
+
+    return Request().send()
+
+
+def outer():
+    return Request().send()
+++++ app.py
+class Request:
+    def zzNew(self):
+        return 1
+
+
+def inner():
+    class Request:
+        def send(self):
+            return 2
+
+    return Request().send()
+
+
+def outer():
+    return Request().zzNew()
+
+#### what may be of the class or of another is asked about
+$ {"file": "base.py", "symbol": "Request.send"}
+---- base.py
+class Request:
+    def send(self):
+        return 1
+---- other.py
+class Request:
+    def send(self):
+        return 2
+---- app.py
+from base import Request as Base
+from other import Request
+
+
+def one(flag):
+    request = Base() if flag else Request()
+    return request.send()
+
+
+def two(request):
+    return request.send()
+
+
+def three():
+    request = Request()
+    return request.send()
+???? asks about
+app.py:7
+app.py:11
+
+#### a field that is given what is of another class than it is declared as is asked about
+$ {"file": "base.py", "symbol": "Request.send"}
+---- base.py
+class Request:
+    def send(self):
+        return 1
+---- other.py
+class Request:
+    def send(self):
+        return 2
+---- app.py
+import base
+import other
+
+
+class Box:
+    mine: base.Request
+
+    def __init__(self):
+        self.mine = other.Request()
+
+    def go(self):
+        return self.mine.send()
+???? asks about
+app.py:12

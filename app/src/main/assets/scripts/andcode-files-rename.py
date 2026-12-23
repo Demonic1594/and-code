@@ -317,7 +317,14 @@ def _said_of_field(owner, name):
     said = _said_of(_nodes_of(owner), name)
     for function in (node for node in ast.walk(owner) if isinstance(node, _FUNCTIONS)):
         said |= _given_to_field(_nodes_of(function), name)
-    return said
+    return said - {()} if _declares_field(owner, name) else said
+
+
+def _declares_field(owner, name):
+    """Whether the class [owner] declares what its field [name] is: that holds for what is given to it and says nothing itself."""
+    body = [each for each in owner.body if isinstance(each, ast.AnnAssign) and isinstance(each.target, ast.Name) and each.target.id == name]
+    own = [each for each in ast.walk(owner) if isinstance(each, ast.AnnAssign) and _is_field(each.target, name)]
+    return any(_type_named(each.annotation) for each in [*body, *own])
 
 
 def _given_to_field(own, name):
