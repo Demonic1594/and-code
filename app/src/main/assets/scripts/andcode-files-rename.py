@@ -86,8 +86,8 @@ _PY_ASKED = {"getattr", "hasattr", "setattr", "delattr", "object", "reload", "di
 _PY_MAY_IMPORT = re.compile(r"\bimport\b|^[\w\s,()\\]*(?:[#;].*)?$")  # a line of an import, or one of the names between its brackets
 _PY_NAMES_ONE = re.compile(r"(?:[^\n]*/)?[\w.:-]*\w")  # a string that may be the name of a module, or of its file
 _PY_SHARED = re.compile(r"\b(?:global|nonlocal)[ \t]+\w")
-_PY_IN_ITS_PLACE = re.compile(r"\bsys\s*\.\s*modules\s*\[")
-_PY_ANSWERS = re.compile(r"^def __getattr__\b", re.MULTILINE)
+_PY_IN_ITS_PLACE = re.compile(r"\bmodules\s*(?:\[[^\]\n]*\]\s*(?:\.\s*__class__\s*)?=(?!=)|\.\s*(?:setdefault|update)\b)|^__class__\s*=|^\w+\.__class__\s*=", re.MULTILINE)
+_PY_CLASS = re.compile(r"[A-Z]\w*[a-z]")  # a name written like that of a class, and not like that of a constant
 _PY_WHOLE = re.compile(r"\bglobals\(\)(?!\s*(?:\[|\.))|\bsys\s*\.\s*modules\s*\[\s*__name__\s*\]")
 _ENUM_ENTRY = re.compile(r"(?:[{,]|\bcase|@\w+(?:\([^()]*\))?)\s*$")
 _ANYTHING = {"Any", "any", "unknown", "object", "Object", "ModuleType"}  # types that say nothing of what a value has
@@ -205,6 +205,11 @@ def _binds(node, name):
     return type(node).__name__ in ("MatchAs", "MatchStar") and node.name == name
 
 
+def _brings_in(node, name):
+    """Whether the statement [node] imports something as [name]."""
+    return isinstance(node, (ast.Import, ast.ImportFrom)) and any((each.asname or each.name) == name for each in node.names)
+
+
 def _bound(function, name):
     """Whether [name] is a function's own there: a parameter or a local. None where it says nothing of it."""
     return _bound_among(list(_own_nodes(function)), name)
@@ -219,17 +224,30 @@ def _bound_among(nodes, name):
 
 
 def _given_values(node, names):
-    """Those of [names] that the scope of [node] gives a value, an import aside."""
+    """Those of [names] that the scope of [node] gives a value that may be an object of a class, an import aside: ``log = None``,
+    where a library is missing, gives none, but a parameter may be one whatever stands for it where it is not given."""
     own = list(_own_nodes(node)) if names else ()
-    return {name for name in names if any(_binds(each, name) for each in own)}
+    return {name for name in names if _gives_among(own, name)}
 
 
-def _is_own(scopes, name):
-    """Whether one of [scopes], the functions and comprehensions around a place, has a [name] of its own."""
-    return any(
-        _bound(each, name) if isinstance(each, _FUNCTIONS) else any(_binds(target, name) for part in each.generators for target in ast.walk(part.target))
-        for each in scopes
-    )
+def _gives_among(nodes, name):
+    """The same of one [name], by the [nodes] of the scope."""
+    said = [node for node in nodes if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, (ast.Constant, type(None)))]
+    plain = {id(target) for node in said for target in (node.targets if isinstance(node, ast.Assign) else [node.target])}
+    return any(_binds(node, name) and id(node) not in plain and not isinstance(getattr(node, "ctx", None), ast.Del) for node in nodes)
+
+
+def _whose_own(scopes, name):
+    """The innermost of [scopes], the functions and comprehensions around a place, that has a [name] of its own; None where the
+    name is the file's."""
+    for each in reversed(scopes):
+        if isinstance(each, _FUNCTIONS):
+            own = _bound(each, name)
+        else:
+            own = any(_binds(target, name) for part in each.generators for target in ast.walk(part.target)) or None
+        if own is not None:
+            return each if own else None
+    return None
 
 
 def _dotted(node):
@@ -269,9 +287,10 @@ class _PythonNames(ast.NodeVisitor):
         self.modules = {}  # (line, column) of a "from" -> the module as written
         self.given_as = {}  # the same place -> the name it is given there: "" for none, and "=" for the place that gives it the same one
         self.mixed = set()  # those of them in a function that has a value of its own under the name as well
-        self.brings = {}  # name -> {the function it is imported in, by its first and last line, or None: [(module, what it is there), ...]}
-        self.within = None  # that function, of what is being read
-        self.shared = {}  # the names it gives to others by ``global`` or ``nonlocal`` -> the function that has them, None for the file
+        self.brings = {}  # name -> {the function it is imported in, see [within]: [(module, what it is there), ...]}
+        self.within = ()  # that function, of what is being read, after those around it; none for the file
+        self.shared = {}  # the names it gives to others by ``global`` or ``nonlocal`` -> the function that has them, as in [brings]
+        self.handed = set()  # (name, the function as in [brings]) where one inside gives that function's name a value
         self.inside = {}  # (line, column) -> the function that what stands there is read in
         self.before = {}  # (line, column) of an "attr" -> the names before the dot, see _written_before
         self.scopes = {}  # the same place -> the functions and comprehensions around it, see _is_own
@@ -289,7 +308,7 @@ class _PythonNames(ast.NodeVisitor):
         self.visit(tree)
         # What the file gives a value at its top besides what it imports, of the names that something after a dot is asked of.
         asked = {names[0] for names in self.before.values()}
-        self.valued = _given_values(tree, asked)
+        self.valued = _given_values(tree, asked) | {name for name, within in self.handed if not within}
 
     def visit(self, node):
         """Reads [node], or of a statement without either name only what it imports, and of a function or a class nothing."""
@@ -334,11 +353,17 @@ class _PythonNames(ast.NodeVisitor):
                 self._put(arg.lineno, arg.col_offset, "local")
         body = node.body if isinstance(node.body, list) else [node.body]
         outer, own = (self.within, self.shared, self.open_scopes), list(_own_nodes(node))
-        self.shared = {name: self.within if isinstance(each, ast.Nonlocal) else None for each in own if isinstance(each, (ast.Global, ast.Nonlocal)) for name in each.names}
-        self.within, self.open_scopes = (node.lineno, node.end_lineno), (*self.open_scopes, node)
+        self.shared = self._shared_by(own)
+        self.within, self.open_scopes = (*self.within, node), (*self.open_scopes, node)
         self._within(node, body, {name: _bound_among(own, name) for name in self.local})
         self.within, self.shared, self.open_scopes = outer
         self.given = self.given or getattr(node, "name", "") == self.name
+
+    def _shared_by(self, own):
+        """The names that a function with the nodes [own] shares with one around it or with the file, see [shared]."""
+        found = {name: self._whose(name) if isinstance(each, ast.Nonlocal) else () for each in own if isinstance(each, (ast.Global, ast.Nonlocal)) for name in each.names}
+        self.handed.update((name, whose) for name, whose in found.items() if _gives_among(own, name))
+        return found
 
     def _within(self, node, body, bound, in_class=False):
         before = self.around
@@ -353,7 +378,7 @@ class _PythonNames(ast.NodeVisitor):
             self.visit(each)
         outer = self.in_class, self.given
         self.in_class = False  # so that what this class gives the name is told from what the one around it does
-        self._within(node, node.body, {}, any(_binds(each, self.name) for each in _own_nodes(node)))
+        self._within(node, node.body, {}, any(_binds(each, self.name) or _brings_in(each, self.name) for each in _own_nodes(node)))
         self.in_class, self.given = outer[0], outer[1] or node.name == self.name
 
     def _comprehension(self, node):
@@ -427,11 +452,16 @@ class _PythonNames(ast.NodeVisitor):
     def _brings(self, name, module, what):
         self.brings.setdefault(name, {}).setdefault(self.shared.get(name, self.within), []).append((module, what))
 
+    def _whose(self, name):
+        """The function around the one being entered that has the [name] which that calls ``nonlocal``."""
+        owner = _whose_own(self.within, name)
+        return self.within[: self.within.index(owner) + 1] if owner else self.within
+
     def brought(self, name, place):
         """(the function around [place] that imports [name] for itself, None for the file, what it imports it from)."""
-        held, around = self.brings.get(name, {}), self.inside.get(place)
-        within = max((each for each in held if each and around and each[0] <= around[0] and around[1] <= each[1]), default=None)
-        return within, list(dict.fromkeys(held.get(within, ())))
+        held, around = self.brings.get(name, {}), self.inside.get(place, ())
+        within = next((around[:count] for count in range(len(around), 0, -1) if around[:count] in held), ())
+        return within[-1] if within else None, list(dict.fromkeys(held.get(within, ())))
 
     def _alias(self, alias):
         if alias.asname == self.name:
@@ -442,6 +472,7 @@ class _PythonNames(ast.NodeVisitor):
         for alias in node.names:
             self._alias(alias)
             self._brings(alias.asname or alias.name, module, alias.name)
+            self.given = self.given or (alias.asname or alias.name) == self.name
             if alias.name != self.name:
                 continue
             places = [(alias.lineno, alias.col_offset)]
@@ -451,7 +482,7 @@ class _PythonNames(ast.NodeVisitor):
                 self._put(*place, "from")
                 self.modules[place] = module
                 self.given_as[place] = "=" if place != places[0] else alias.asname or ""
-                if self.local[self.name]:
+                if self.local[self.name] or self.in_class:
                     self.mixed.add(place)
 
     def _scoped(self, node):
@@ -1234,6 +1265,7 @@ class _Rename:
         self._values = None  # see _has_values
         self._named = {}  # see _naming
         self._ours = {}  # see _is_ours
+        self._tops = {}  # see _has_the_name
         self.facade = self._facade()
         self.types = {}  # name -> what the definitions of the project called so are, as asked for
         self.added = set()  # the types added to the module from other files, see _take_added
@@ -1565,13 +1597,13 @@ class _Rename:
 
     def _unless_pythons_own(self, module, path):
         """The verdict that [module] may be, to the Python file [path], the one that comes with Python as well as one of [homes], which is
-        called the same and not below a package; or None."""
+        called the same; or None."""
         names = tuple(module.split("."))
         if self.kin != "python" or not self.graph._is_pythons_own(names, self.name):  # skipcq: PYL-W0212
             return None
         for home in self.homes:
             parts = self.graph._parts_without_suffix(home.path, self.root)  # skipcq: PYL-W0212
-            if tuple(parts[-len(names) :]) == names and not Path(self.root).joinpath(*parts[: -len(names)], "__init__.py").exists():
+            if tuple(parts[-len(names) :]) == names and self._is_module(module, path, home.path):
                 sure = self.graph._py_module_matches(module, path, parts, self.root, self.name, sure=True)  # skipcq: PYL-W0212
                 return None if sure else (UNSURE, f"'{module}' may be the module that comes with Python")
         return None
@@ -1608,9 +1640,13 @@ class _Rename:
             self._ours[key] = self._is_one_of_ours(module, path)
         return self._ours[key]
 
+    def _files_of(self, module, path):
+        """The files of the project that [module] is to the Python file [path], one or more that are called so."""
+        return [each for each, parts in self._python_modules() if self.graph._py_module_matches(module, path, parts, self.root)]  # skipcq: PYL-W0212
+
     def _is_one_of_ours(self, module, path):
         if self.kin == "python":
-            return any(self.graph._py_module_matches(module, path, parts, self.root) for parts in self._python_modules())  # skipcq: PYL-W0212
+            return bool(self._files_of(module, path))
         packages = self.graph._js_packages(self.root)  # skipcq: PYL-W0212
         if packages is not None and packages.inside(module, path) is not None:
             return True
@@ -1618,7 +1654,7 @@ class _Rename:
 
     def _python_modules(self):
         if self._modules is None:
-            self._modules = [self.graph._parts_without_suffix(str(each), self.root) for each in S.list_files(self.root) if str(each).endswith((".py", ".pyi"))]  # skipcq: PYL-W0212
+            self._modules = [(str(each), self.graph._parts_without_suffix(str(each), self.root)) for each in S.list_files(self.root) if str(each).endswith((".py", ".pyi"))]  # skipcq: PYL-W0212
         return self._modules
 
     # -- one place after another
@@ -1799,7 +1835,7 @@ class _Rename:
             module = found.group(1) if found else None
         if module is None:
             return None
-        said = (OTHER, "") if self.target.scope else self._from(module, file.path)
+        said = self._method_from(module, file.path) if self.target.scope else self._from(module, file.path)
         place = file.parsed_at(number, column)
         alias = file.python.given_as[place] if role is not None else (re.match(r"\s+as\s+(\w+)", file.line(number)[column + len(self.name) :]) or [""])[-1]
         if said[0] != EXACT or alias not in ("", "="):
@@ -1810,6 +1846,12 @@ class _Rename:
             return OTHER, ""
         self.keyed[file.path, number, column] = "as"
         return said
+
+    def _method_from(self, module, path):
+        """The verdict on what the Python file [path] takes from [module] under the name of what is a method, or inside a function: a
+        module that is not seen to have it may give that of an object."""
+        asks = self.target.member and self._is_ours(module, path) and self._answers_itself(module, path)
+        return (UNSURE, f"'{module}' is not seen to have {_one(self.name)} of its own") if asks else (OTHER, "")
 
     def _js_import(self, file, number, column):
         offset = file.offset(number, column)
@@ -2050,7 +2092,7 @@ class _Rename:
             said = self._unless_pythons_own(module, file.path) if before or what == self.name else None
             if said is not None:
                 return said
-        return self._by_the_first_name(file, number, column, before, brought) if before else self._by_its_own_import(file, within, brought)
+        return self._by_the_first_name(file, number, column, before, within, brought) if before else self._by_its_own_import(file, within, brought)
 
     @staticmethod
     def _by_each(first, brought, said):
@@ -2069,24 +2111,58 @@ class _Rename:
             return []
         return file.python.before.get(file.parsed_at(number, column)) or None if role[0] == "attr" else None
 
-    def _by_the_first_name(self, file, number, column, before, brought):
+    def _by_the_first_name(self, file, number, column, before, within, brought):
         """The verdict on what follows the names [before], by the first of them: it may be the function's own, whatever the file imports
         as that, or a module, which has nothing of a class of the project, or a value of a library, which may be of one: ``current_user``.
         None where neither is seen."""
         if file.python is None:
             return None
-        if _is_own(file.python.scopes.get(file.parsed_at(number, column), ()), before[0]):
-            return self._as_the_model_says(file, number, column, {before[0]: None})
-        if not self.target.member or not brought or before[0] in file.python.valued:
+        said = self._by_its_owner(file, number, column, before[0], within, brought)
+        if said is not None:
+            return said
+        if not self.target.member or not brought:
             return None
+        if before[0] in file.python.valued:
+            return self._value_or_import(file, number, column, before, brought)
+        return self._of_what_is_brought(file, number, column, before, brought)
+
+    def _of_what_is_brought(self, file, number, column, before, brought):
+        """The verdict on a method that follows the names [before], where the first of them is what is [brought] from somewhere, a
+        module or something of one; None where the project has that and says what it is."""
         whole = [((*module.split("."), what, *before[1:]) if what else (*module.split("."), *before[1:]), module, what) for module, what in brought]
         if all(self._is_no_object(names, module, what, file.path) for names, module, what in whole):
             return OTHER, ""
         library = next((module for _, module, _ in whole if not self._is_ours(module, file.path)), None)
-        if library is None:
+        if library is None and any(what or len(names) != module.count(".") + 1 for names, module, what in whole):
             return None
-        said = self._as_the_model_says(file, number, column)
-        return said if said[0] == OTHER else (UNSURE, f"{'.'.join(before)} is a value of '{library}', which may be of a class of the project")
+        said, first = self._as_the_model_says(file, number, column), ".".join(before)
+        if library is None:  # modules of the project that may have it from an object, whatever else of that name stands in their files
+            return (UNSURE, f"{first} may have it from elsewhere than its own file") if said[0] == OTHER else None
+        return said if said[0] == OTHER else (UNSURE, f"{first} is a value of '{library}', which may be of a class of the project")
+
+    def _by_its_owner(self, file, number, column, first, within, brought):
+        """The verdict on what follows [first] where a function around it has that for its own; None where it is what is [brought]
+        by the function [within], or by the file."""
+        scopes = file.python.scopes.get(file.parsed_at(number, column), ())
+        owner = _whose_own(scopes, first)
+        if owner is not None and (within is None or scopes.index(owner) > scopes.index(within)):
+            return self._as_the_model_says(file, number, column, {first: None})
+        if within is None:
+            return None
+        if owner is within and any(self._is_ours(module, file.path) for module, _ in brought):
+            return UNSURE, f"{first} is a value of its own there as well as an import"
+        given = _given_values(within, {first}) or any(name == first and whose and whose[-1] is within for name, whose in file.python.handed)
+        return self._value_or_import(file, number, column, [first], brought) if given else None
+
+    def _value_or_import(self, file, number, column, before, brought):
+        """The verdict on what follows the names [before], the first of which is given a value as well as [brought] from somewhere: what
+        is of no class of the project as the one may be of one as the other. None where both are the project's, which the model of the
+        file knows."""
+        ours = all(self._is_ours(module, file.path) for module, _ in brought)
+        if ours and self._of_what_is_brought(file, number, column, before, brought) != (OTHER, ""):
+            return None
+        said = self._as_the_model_says(file, number, column, {before[0]: None})
+        return said if said[0] == OTHER else (UNSURE, f"{before[0]} is a value of its own there as well as an import")
 
     def _is_no_object(self, names, module, what, path):
         """Whether what the Python file [path] calls by all of [names], and has by importing [what] of [module], is of no class of the
@@ -2096,18 +2172,27 @@ class _Rename:
         if self.graph._is_pythons_own(names):  # skipcq: PYL-W0212
             return True
         beyond = names[module.count(".") + 1 :]
-        return not beyond or len(beyond) == 1 and (beyond[0][:1].isupper() or names[0] not in ("sys", "builtins") and bool(what) and self.graph._is_pythons_own(names[:-1]))  # skipcq: PYL-W0212
+        return not beyond or len(beyond) == 1 and (_PY_CLASS.match(beyond[0]) is not None or names[0] not in ("sys", "builtins") and bool(what) and self.graph._is_pythons_own(names[:-1]))  # skipcq: PYL-W0212
 
     def _answers_itself(self, module, path):
-        """Whether [module] of the project puts an object in its own place, or gives what it is asked for under the name by a function,
-        having nothing called so itself."""
-        for each, model in self.models.items():
-            if each.endswith((".py", ".pyi")) and self._is_module(module, path, each):
-                text = S._read_text(each) or ""  # skipcq: PYL-W0212
-                has_it = self.name in model.get("py", {}) or any(symbol["n"] == self.name and not symbol["sc"] for symbol in model["syms"])
-                if _PY_IN_ITS_PLACE.search(text) or not has_it and _PY_ANSWERS.search(text):
-                    return True
-        return False
+        """Whether what [module] of the project has under the name may be of an object: one that it puts in its own place, or one that
+        it asks for what itself has not, as nothing says what else it has under it."""
+        files = self._files_of(module, path)
+        files = [each for each in files if each[-1] != "i" or each[:-1] not in files]  # not the types of one that is there itself
+        return not self._is_ours(f"{module}{'' if module.endswith('.') else '.'}{self.name}", path) and not any(self._has_the_name(each) for each in files) or any(
+            _PY_IN_ITS_PLACE.search(S._read_text(each) or "") for each in files  # skipcq: PYL-W0212
+        )
+
+    def _has_the_name(self, path, seen=None):
+        """Whether the Python file [path] has something under the name at its top, or takes all of a module of the project that has,
+        besides those [seen]."""
+        seen = set() if seen is None else seen
+        seen.add(path)
+        if path not in self._tops:
+            text = S._read_text(path) or ""  # skipcq: PYL-W0212
+            self._tops[path] = self.graph.at_the_top(text, self.name)
+        has_it, stars = self._tops[path]
+        return has_it or any(self._has_the_name(each, seen) for module in stars for each in self._files_of(module, path) if each not in seen)
 
     def _by_its_own_import(self, file, within, brought):
         """The verdict on the name alone, by the imports [brought] of the function [within] around it; None where that has none."""
