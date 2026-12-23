@@ -852,6 +852,7 @@ def _source_globs():
     return globs
 
 
+# One pass over ripgrep's rows or over the files; the complexity predates paths being listed in fewer calls. skipcq: PY-R1000
 def grep_names(root, names):
     """{path: [(line, text, [(name, column), ...])]} for every whole-word use of [names] under [root]."""
     names = sorted({n for n in names if n})
@@ -868,7 +869,7 @@ def grep_names(root, names):
             code, out, err = result
             if code not in (0, 1):
                 raise S.ToolError(err.strip() or f"ripgrep exited with {code}")
-            for raw in out.splitlines():
+            for raw in out.split("\n"):
                 if not raw.startswith('{"type":"match"'):
                     continue
                 try:
@@ -2936,17 +2937,13 @@ def _lines_with(pattern):
     _check_time()
     rg = S._rg()  # skipcq: PYL-W0212 - the server's ripgrep, as grep_names runs it
     if rg:
-        cmd = [rg, "--no-heading", "--with-filename", "--no-line-number", "--null", "--color", "never", "--no-messages",
-               "--max-columns", "400", "--max-filesize", "1M", "-g", "*.kt", "-g", "*.kts", "-g", "*.java", "-e", pattern, "--", str(root)]
+        cmd = [rg, "--json", "--no-messages", "--max-filesize", "1M", "-g", "*.kt", "-g", "*.kts", "-g", "*.java", "-e", pattern, "--", str(root)]
         try:
-            result = S._run(cmd, cwd=str(root))  # skipcq: PYL-W0212
+            found = S._rg_texts(cmd, root)  # skipcq: PYL-W0212
         except S.ToolError as exc:  # it took too long
             raise _TimeUp from exc
-        if result is not None and result[0] in (0, 1):
-            for row in result[1].splitlines():
-                path, _, text = row.partition("\0")
-                if text:
-                    yield (path if os.path.isabs(path) else str(Path(root, path))), text
+        if found is not None:
+            yield from ((path, text.rstrip("\r\n")) for path, text, _ in found)
             return
     for path in S.list_files(root):
         _check_time()
@@ -3058,17 +3055,15 @@ def _words_at(pattern, language, *globs):
     _check_time()
     rg = S._rg()  # skipcq: PYL-W0212
     if rg:
-        groups = "".join(f"${{{number}}}" for number in range(1, re.compile(pattern).groups + 1)) + "|"  # an empty row is not printed
-        cmd = [rg, "-U", "-o", "-r", groups, "--no-heading", "--with-filename", "--null", "--no-line-number", "--color", "never", "--no-messages",
-               "--max-filesize", "1M", *(part for glob in globs for part in ("-g", glob)), "-e", pattern, "--", str(root)]
+        cmd = [rg, "--json", "-U", "--no-messages", "--max-filesize", "1M", *(part for glob in globs for part in ("-g", glob)), "-e", pattern, "--", str(root)]
         try:
-            result = S._run(cmd, cwd=str(root))  # skipcq: PYL-W0212
+            found = S._rg_texts(cmd, root)  # skipcq: PYL-W0212
         except S.ToolError as exc:  # it took too long
             raise _TimeUp from exc
-        if result is not None and result[0] in (0, 1):
-            for row in result[1].splitlines():
-                path, _, word = row.rstrip("|").partition("\0")
-                yield (path if os.path.isabs(path) else str(Path(root, path))), word
+        if found is not None:
+            for path, _, matches in found:
+                for match in filter(None, (re.match(pattern, text) for text in matches)):
+                    yield path, "".join(filter(None, match.groups()))
             return
     for path in S.list_files(root):
         _check_time()

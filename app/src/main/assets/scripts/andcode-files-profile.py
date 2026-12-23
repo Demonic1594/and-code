@@ -736,15 +736,19 @@ def _top_for(directory):
     if key in _top_of_dir:
         return _top_of_dir[key]
     found = None
-    current = directory
+    current, passed = directory, []
     for _ in range(64):
+        if str(current) in _top_of_dir:
+            found = _top_of_dir[str(current)]
+            break
+        passed.append(str(current))
         if (current / ".git").exists():
             found = current
             break
         if current.parent == current:
             break
         current = current.parent
-    _top_of_dir[key] = found
+    _top_of_dir.update(dict.fromkeys(passed, found))  # the folders between have the same one: none of them has a .git
     return found
 
 

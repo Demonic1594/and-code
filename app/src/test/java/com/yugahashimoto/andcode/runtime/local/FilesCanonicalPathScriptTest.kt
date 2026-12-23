@@ -101,4 +101,53 @@ class FilesCanonicalPathScriptTest : FilesMcpScriptHarness() {
         assertTrue(asked.toString(), asked.getBoolean(0))
         assertTrue(asked.toString(), asked.getInt(1) <= 2)
     }
+
+    @Test
+    fun `a listing looks at each folder once, and lists what asking about each file would`() {
+        assumeTrue("needs symbolic links", links)
+        repeat(6) { write("gen/File$it.ts", "export const v = $it") }
+        Files.createSymbolicLink(File(project, "gen/linked.ts").toPath(), File(elsewhere, "x.txt").toPath())
+        Files.createSymbolicLink(File(project, "gen/folder").toPath(), elsewhere.toPath())
+        val asked =
+            JSONArray(
+                python(
+                    "import json, os",
+                    "root = m.Path(r'''${project.canonicalPath}''')",
+                    // As git lists them: with one deleted since, one in a folder that is gone, links, and a repository of its own.
+                    "names = ['gen/File%d.ts' % it for it in range(7)] + ['gen/linked.ts', 'gen/folder', 'f.txt', 'gone/a.ts', 'gen/']",
+                    "real, count = os.stat, [0]",
+                    "",
+                    "def counting(*args, **kwargs):",
+                    "    count[0] += 1",
+                    "    return real(*args, **kwargs)",
+                    "",
+                    "each = sorted(path for path in (root / name for name in names) if path.is_file())",
+                    "os.stat = counting",
+                    "listed = m._existing(root, names)",
+                    "asked = count[0]",
+                    "resolved = [str(m._canonical(path)) for path in listed]",
+                    "os.stat = real",
+                    "print(json.dumps([listed == each, len(listed), asked, resolved == [str(path.resolve()) for path in listed]]))",
+                ),
+            )
+        // Six files of one folder and a link need no question; the deleted one, the one of the folder that is gone and f.txt do.
+        assertEquals("[true,8,3,true]", asked.toString())
+    }
+
+    @Test
+    fun `ripgrep names the files that hold a text whatever they are called`() {
+        assumeTrue("needs ripgrep", python("print(m._rg() is not None)") == "True")
+        write("odd/a b.kt", "val wanted = 1\nval more = wanted")
+        write("odd/line\nbreak.kt", "val wanted = 1 // \u2028 wanted")
+        write("odd/none.kt", "val other = 1")
+        val found =
+            python(
+                "import json",
+                "root = m.Path(r'''${project.canonicalPath}''')",
+                "names = [m._rg_candidates(root, ['wanted'], True), sorted(m._rg_split_candidates(root, 'wanted'))]",
+                "print(json.dumps([[path.name for path in found] for found in names]))",
+            )
+        val odd = "[\"a b.kt\", \"line\\nbreak.kt\"]"
+        assertEquals("[$odd, $odd]", found)
+    }
 }
