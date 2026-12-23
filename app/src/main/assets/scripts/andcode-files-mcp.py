@@ -3561,6 +3561,7 @@ def tool_lint(args):
     return tool_check(args, trusted=True)
 
 
+# Each kind of file with its own check; the complexity predates the byte order mark being left out. skipcq: PY-R1000
 def tool_check(args, trusted=False):
     started = time.monotonic()
     root = _resolve(args.get("path"))

@@ -153,6 +153,16 @@ class Packages:
     def _find(self, spec, folder):
         if spec.startswith((".", "/")):
             return None
+        set_down = self._set_down(spec, folder)
+        if set_down:
+            return set_down
+        name, inner = _named(spec)
+        if name in self.packages:
+            return {module for package, manifest in self.packages[name] for module in _sources(package, manifest, inner)}
+        return set() if re.match(r"[@~#]/", spec) else None
+
+    def _set_down(self, spec, folder):
+        """What the imports of a package.json or the paths of a tsconfig.json around [folder] say that [spec] is; none without any."""
         for around, table in self.imports if spec.startswith("#") else ():
             said = _meant(table, spec) if _within(folder, around) else []
             if said:
@@ -161,10 +171,7 @@ class Packages:
             said = _meant(table, spec) if _within(folder, around) else []
             if said:
                 return {stem(os.path.normpath(os.path.join(base, each))) for each in said}
-        name, inner = _named(spec)
-        if name in self.packages:
-            return {module for package, manifest in self.packages[name] for module in _sources(package, manifest, inner)}
-        return set() if re.match(r"[@~#]/", spec) else None
+        return set()
 
     def outside(self, spec, caller):
         """Whether [spec] is a package from elsewhere in the file [caller]: one of Node, or one that a package.json around it names."""

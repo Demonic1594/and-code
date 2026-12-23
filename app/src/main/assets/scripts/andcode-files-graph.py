@@ -311,6 +311,47 @@ def in_code(pattern, text, masked):
             yield match
 
 
+def _js_imports(text, masked):
+    """{name: [module, what it is there]} for each name that a JavaScript file imports or requires; "*" for all of the module."""
+    names = {}
+    for match in list(in_code(_JS_IMPORT, text, masked)) + list(in_code(_JS_REQUIRE, text, masked)):
+        clause, spec = match.group(1).strip(), match.group(2)
+        braced = re.search(r"\{([^}]*)\}", clause)
+        if braced:
+            for item in braced.group(1).split(","):
+                bits = item.replace("type ", "").split()
+                if bits:
+                    names[bits[2] if len(bits) >= 3 and bits[1] == "as" else bits[0].rstrip(":")] = [spec, bits[0].rstrip(":")]
+            clause = clause.replace(braced.group(0), "")
+        star = re.search(r"\*\s*as\s+([\w$]+)", clause)
+        if star:
+            names[star.group(1)] = [spec, "*"]
+            clause = clause.replace(star.group(0), "")
+        default = re.search(r"[\w$]+", clause)
+        if default:
+            names[default.group(0)] = [spec, "default" if match.re is _JS_IMPORT else "*"]
+    return names
+
+
+def _python_imports(text):
+    """({name: [module, what it is there]}, the modules that all is imported from) of a Python file; "" for a module itself."""
+    names, star = {}, []
+    for match in _PY_IMPORT.finditer(text):
+        for bits in filter(None, map(str.split, match.group(1).split(","))):
+            if len(bits) >= 3 and bits[1] == "as":
+                names[bits[2]] = [bits[0], ""]
+            else:
+                top = bits[0].split(".")[0]
+                names[top] = [top, ""]
+    for match in _PY_FROM.finditer(text):
+        for bits in filter(None, map(str.split, match.group(2).strip("() \t\n").replace("\n", ",").split(","))):
+            if bits[0] == "*":
+                star.append(match.group(1))
+            else:
+                names[bits[2] if len(bits) >= 3 and bits[1] == "as" else bits[0]] = [match.group(1), bits[0]]
+    return names, star
+
+
 def _imports(text, lang, masked):
     model = {}
     family = FAMILY.get(lang, lang)
@@ -326,50 +367,9 @@ def _imports(text, lang, masked):
             items += [[m.group(2), m.group(1) or ""] for m in _GO_IMPORT_ITEM.finditer(block.group(1))]
         model["imp"] = items
     elif lang == "python":
-        names = {}
-        star = []
-        for match in _PY_IMPORT.finditer(text):
-            for item in match.group(1).split(","):
-                bits = item.split()
-                if not bits:
-                    continue
-                if len(bits) >= 3 and bits[1] == "as":
-                    names[bits[2]] = [bits[0], ""]
-                else:
-                    top = bits[0].split(".")[0]
-                    names[top] = [top, ""]
-        for match in _PY_FROM.finditer(text):
-            module = match.group(1)
-            for item in match.group(2).strip("() \t\n").replace("\n", ",").split(","):
-                bits = item.split()
-                if not bits:
-                    continue
-                if bits[0] == "*":
-                    star.append(module)
-                    continue
-                alias = bits[2] if len(bits) >= 3 and bits[1] == "as" else bits[0]
-                names[alias] = [module, bits[0]]
-        model["py"] = names
-        model["star"] = star
+        model["py"], model["star"] = _python_imports(text)
     elif family == "js":
-        names = {}
-        for match in list(in_code(_JS_IMPORT, text, masked)) + list(in_code(_JS_REQUIRE, text, masked)):
-            clause, spec = match.group(1).strip(), match.group(2)
-            braced = re.search(r"\{([^}]*)\}", clause)
-            if braced:
-                for item in braced.group(1).split(","):
-                    bits = item.replace("type ", "").split()
-                    if bits:
-                        names[bits[2] if len(bits) >= 3 and bits[1] == "as" else bits[0].rstrip(":")] = [spec, bits[0].rstrip(":")]
-                clause = clause.replace(braced.group(0), "")
-            star = re.search(r"\*\s*as\s+([\w$]+)", clause)
-            if star:
-                names[star.group(1)] = [spec, "*"]
-                clause = clause.replace(star.group(0), "")
-            default = re.search(r"[\w$]+", clause)
-            if default:
-                names[default.group(0)] = [spec, "default" if match.re is _JS_IMPORT else "*"]
-        model["js"] = names
+        model["js"] = _js_imports(text, masked)
     return model
 
 
@@ -699,24 +699,35 @@ def _whole_matches(pattern, body):
         match = pattern.search(body, match.end() if whole else match.end("name"))
 
 
+def _body_at(masked, owner):
+    """Where the braces of the class [owner] open, or -1 for a type without a body."""
+    start = 0
+    for _ in range(owner["s"] - 1):
+        start = masked.find("\n", start) + 1
+    named = re.compile(rf"(?<![\w$]){re.escape(owner['n'])}(?![\w$])").search(masked, start)
+    opened = masked.find("{", named.end() if named else start)
+    return opened if opened >= 0 and owner["s"] + masked.count("\n", start, opened) <= owner["e"] else -1
+
+
+def _is_a_head(match, body, lang):
+    """Whether [match] of _BARE_METHODS in [body] is a method, and no part of a value or a statement that looks like one."""
+    if lang == "java":
+        return match.group("name") not in _NO_METHOD[lang] and match.group("type") not in KEYWORDS
+    before = body[: match.start("name")].rstrip()[-1:]
+    return match.group("name") not in _NO_METHOD[lang] - _NAMED_AFTER_A_WORD and not (before and before in "=+-?:(&|<.")
+
+
 def _bare_methods(masked, lang, syms):
     """The methods of the classes in [syms] that [syms] has not, see _BARE_METHODS."""
     pattern = _BARE_METHODS.get(lang)
     taken = {(s["s"], s["n"]) for s in syms}
     found = []
     for owner in [s for s in syms if s["k"] in CLASS_KINDS] if pattern is not None else ():
-        start = 0
-        for _ in range(owner["s"] - 1):
-            start = masked.find("\n", start) + 1
-        named = re.compile(rf"(?<![\w$]){re.escape(owner['n'])}(?![\w$])").search(masked, start)
-        opened = masked.find("{", named.end() if named else start)
-        if opened < 0 or owner["s"] + masked.count("\n", start, opened) > owner["e"]:
-            continue  # a type without a body
-        body = _own_text(masked, opened)
+        opened = _body_at(masked, owner)
+        body = _own_text(masked, opened) if opened >= 0 else ""
         for match in _whole_matches(pattern, body):
             name = match.group("name")
-            before = body[: match.start("name")].rstrip()[-1:] if lang != "java" else ""
-            if name in _NO_METHOD[lang] - (_NAMED_AFTER_A_WORD if lang != "java" else set()) or before in "=+-?:(&|<." and before or lang == "java" and match.group("type") in KEYWORDS:
+            if not _is_a_head(match, body, lang):
                 continue
             number = masked.count("\n", 0, opened + 1 + match.start("name")) + 1
             if (number, name) not in taken:
@@ -1301,8 +1312,8 @@ def _js_packages(root):
     """What the project calls its own JavaScript modules besides their paths, for this tool call; None without the helper."""
     held = _kept("js packages")
     if root not in held and S.PACKAGES is not None:
-        listed = S._git_files(Path(root))
-        names = listed if listed is not None else (_show_below(path, root) for path in S._regular_files(Path(root)))
+        listed = S._git_files(Path(root))  # skipcq: PYL-W0212
+        names = listed if listed is not None else (_show_below(path, root) for path in S._regular_files(Path(root)))  # skipcq: PYL-W0212
         held[root] = S.PACKAGES.Packages(str(root), [name for name in names if S.PACKAGES.MANIFESTS.search(name)], S.read_settings)
     return held.get(root)
 
