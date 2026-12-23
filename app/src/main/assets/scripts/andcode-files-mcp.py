@@ -766,10 +766,22 @@ _SYMBOL_WORDS = {
 }
 _SYMBOL_GATES = {language: re.compile(r"\b(?:" + "|".join(words) + r")\b").search for language, words in _SYMBOL_WORDS.items()}
 
+# What stands before and after a name that a line defines, for a language whose tree finds definitions that none of the words
+# above tells; written for ripgrep as well.
+_DEFINED_BETWEEN = {}
+
+
+@functools.lru_cache(maxsize=64)
+def _between(language, name):
+    """The search for a line that can define [name] in a [language] of _DEFINED_BETWEEN."""
+    before, after = _DEFINED_BETWEEN[language]
+    return re.compile(before + re.escape(name) + after).search
 
 
 def _may_define_line(line, language, name):
     """Whether [line] can hold a definition of [name]: the name as a whole word, after one of the words above."""
+    if name and language in _DEFINED_BETWEEN:
+        return _between(language, name)(line) is not None
     gate = _SYMBOL_GATES.get(language)
     if gate is None or not name:
         return True
@@ -1459,9 +1471,10 @@ def _rg_candidates(root, needles, case_sensitive):
 
 def _defining_line_pattern(name):
     """A ripgrep pattern for a line _may_define_line may keep for [name]: a defining word, then the name."""
-    words = sorted({word for language in _SYMBOL_GATES for word in _SYMBOL_WORDS[language]})
+    words = sorted({word for language in _SYMBOL_GATES if language not in _DEFINED_BETWEEN for word in _SYMBOL_WORDS[language]})
     # The name's own edges count $ as part of a name, as the gate does: \b would miss $foo and foo$.
-    return r"\b(?:" + "|".join(words) + r")\b[^\n]*[^\w$\n]" + re.escape(name) + r"(?:[^\w$]|$)"
+    found = r"\b(?:" + "|".join(words) + r")\b[^\n]*[^\w$\n]" + re.escape(name) + r"(?:[^\w$]|$)"
+    return "|".join([found, *(before + re.escape(name) + after for before, after in _DEFINED_BETWEEN.values())])
 
 
 def _any_case(ch):
@@ -4306,6 +4319,16 @@ def _exec_cached(spec, module):
 
 
 
+def _load_syntax():
+    """The syntax trees, with each language that a module of its own reads; None without the file."""
+    syntax = _load_module("andcode-files-syntax.py", "andcode_files_syntax")
+    java = _load_module("andcode-files-syntax-java.py", "andcode_files_syntax_java")
+    if syntax is not None and java is not None:
+        java.register(syntax)
+        syntax.add("java", java)
+    return syntax
+
+
 # The language-server client (no tools of its own); None on an older guest without the file.
 LSP = _load_module("andcode-files-lsp.py", "andcode_files_lsp")
 
@@ -4318,8 +4341,14 @@ PACKAGES = _load_module("andcode-files-packages.py", "andcode_files_packages")
 
 # Syntax trees (no tools of its own): None without the file, and no language read by tree where the guest's
 # Python lacks tree-sitter or a grammar. Every such language answers by line pattern, as it always did.
-SYNTAX = _load_module("andcode-files-syntax.py", "andcode_files_syntax")
+SYNTAX = _load_syntax()
 TREE_LANGUAGES = SYNTAX.languages() if SYNTAX is not None else ()
+if "java" in TREE_LANGUAGES:
+    # A parse finds a field or a method that no modifier stands before: what tells its line is the type before the name,
+    # which may end the line above, or another name of the same declaration, and what follows the name. Of the words that may
+    # stand before a use, `new` and `return` are told apart by their letters, as ripgrep looks at nothing behind a match.
+    word = r"(?:[^\Wnw]|\$|" + "|".join(rf"(?:^|[^{each[-1 - at]}])" + each[len(each) - at :] for each in ("new", "return") for at in range(1, len(each))) + r"|[\w$](?:new|return))\s"
+    _DEFINED_BETWEEN["java"] = (r"(?:^|" + word + r"|[>\],]|\.\.\.|\*/)\s*", r"\s*(?:$|[(=;,)\[{<@/]|(?:extends|implements|permits)\b)")
 if "kotlin" in TREE_LANGUAGES:
     # A parse also finds a property of a class and a value of a file, so a line may define a name after
     # val or var: the line patterns alone never can, and the gate stays as it was where there is no tree.

@@ -354,10 +354,10 @@ _AT_THE_TOP = {"package_header", "import", "class_declaration", "object_declarat
                "type_alias", "file_annotation", "shebang", "line_comment", "block_comment"}
 
 
-def _left_out(tree, source):
+def _left_out(tree, source, at_the_top):
     """[(first byte, last byte), ...] of what is misread at the top of a file without an error node of its own: the parts that
     no node holds, as the parser leaves out the rest where it finds no way on after something it misread, and the statements
-    beside such a part or an error node, as they are what it made of the declarations there."""
+    beside such a part or an error node, as they are what it made of the declarations there. [at_the_top] is what may stand there."""
     rows, run, wrong, at = [], [], False, 0
     for child in [*tree.root_node.children, None]:
         gap = (at, child.start_byte if child is not None else len(source))
@@ -365,7 +365,7 @@ def _left_out(tree, source):
         if left:
             rows.append(gap)
             wrong = True
-        if child is None or child.type in _AT_THE_TOP:
+        if child is None or child.type in at_the_top:
             rows += run if wrong else []
             run, wrong = [], left  # what follows the gap is beside it too
         else:
@@ -375,7 +375,7 @@ def _left_out(tree, source):
     return rows
 
 
-def _declarations(core, query, tree, source):
+def _declarations(core, query, tree, source, at_the_top):
     """
     ([(first byte, last byte, node, is a definition, declares a type), ...], whole, [(first byte, last
     byte), ...]) of one file's declarations in document order, and of the error nodes the grammar left and what it left out.
@@ -385,7 +385,7 @@ def _declarations(core, query, tree, source):
     `@Preview\n@Composable\nprivate fun CardPreview() { ... }`. One of annotations alone is harmless.
     """
     declared, broken, loose = _found(core, query, tree)
-    broken = [*broken, *_left_out(tree, source)]
+    broken = [*broken, *_left_out(tree, source, at_the_top)]
     # What lies in an error node was not read as written, so its nesting is unknown: the line patterns read it.
     declared = [item for item in declared if not any(low <= item[0] < high for low, high in broken)]
     declared.sort(key=lambda item: item[0])
@@ -1127,7 +1127,7 @@ def _kotlin_declared(source, declared):
 def _kotlin(loaded, source, fallback):
     core, language, query, _ = loaded
     tree = core.Parser(language).parse(source)
-    declared, whole, _ = _declarations(core, query, tree, source)
+    declared, whole, _ = _declarations(core, query, tree, source, _AT_THE_TOP)
     symbols = _kotlin_declared(source, declared)[0]
     return _completed(symbols, whole, fallback)
 
@@ -1136,13 +1136,33 @@ def _kotlin_reading(loaded, source):
     """The reading of one file: what _kotlin_uses gives, parsed for it (a tool that lists definitions never asks)."""
     core, language, query, _ = loaded
     tree = core.Parser(language).parse(source)
-    declared, _, broken = _declarations(core, query, tree, source)
+    declared, _, broken = _declarations(core, query, tree, source, _AT_THE_TOP)
     _, groups, locals_, named, anonymous = _kotlin_declared(source, declared)
     return _kotlin_uses(loaded, tree, source, (groups, named, locals_, anonymous), broken)
 
 
 _READERS = {"kotlin": _kotlin}
 _READINGS = {"kotlin": _kotlin_reading}
+
+
+# ----------------------------------------------------------------------------- the languages read by a module beside this one
+
+
+node_text, misread, Open = _text, _misread, _Open  # what those modules take from here
+
+
+def add(language, module):
+    """Reads [language] with [module], which stands beside this one: it names the grammar's package, has the queries and
+    says what the nodes of a file mean."""
+    GRAMMARS[language], _QUERIES[language], IDENTIFIERS[language] = module.GRAMMAR, module.DECLARATIONS, module.IDENTIFIERS
+
+    def definitions_of(loaded, source, fallback):
+        core, parsed, query, _ = loaded
+        tree = core.Parser(parsed).parse(source)
+        declared, whole, _ = _declarations(core, query, tree, source, module.AT_THE_TOP)
+        return _completed(module.definitions(source, declared), whole, fallback)
+
+    _READERS[language] = definitions_of
 
 
 def scope_variants(scope, companion=None):
