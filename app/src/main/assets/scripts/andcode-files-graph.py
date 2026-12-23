@@ -3175,31 +3175,32 @@ def _declaring():
     return held["all"]
 
 
+# Bytes of a line that is read for what it declares. A longer one is a text or was made by a tool, and the patterns take
+# time by the square of its length.
+LONGEST_DECLARATION = 400
+
+
 def _lines_with(pattern):
-    """(path, line) of each line of a Kotlin or a Java file of the project that has [pattern] in it, and with no ripgrep
-    of every line of them."""
+    """(path, line) of each line of a Kotlin or a Java file of the project that has [pattern] in it, none longer than
+    LONGEST_DECLARATION, and with no ripgrep of every line of them."""
     root = getattr(_TREE_CALL, "root", None)
     if root is None:
         raise _TimeUp  # no tool that says where to look
     _check_time()
     rg = S._rg()  # skipcq: PYL-W0212 - the server's ripgrep, as grep_names runs it
     if rg:
-        cmd = [rg, "--no-heading", "--with-filename", "--no-line-number", "--null", "--color", "never", "--no-messages",
-               "--max-columns", "400", "--max-filesize", "1M", "-g", "*.kt", "-g", "*.kts", "-g", "*.java", "-e", pattern, "--", str(root)]
+        cmd = [rg, "--json", "--no-messages", "--max-filesize", "1M", "-g", "*.kt", "-g", "*.kts", "-g", "*.java", "-e", pattern, "--", str(root)]
         try:
-            result = S._run(cmd, cwd=str(root))  # skipcq: PYL-W0212
+            found = S._rg_texts(cmd, root, LONGEST_DECLARATION)  # skipcq: PYL-W0212
         except S.ToolError as exc:  # it took too long
             raise _TimeUp from exc
-        if result is not None and result[0] in (0, 1):
-            for row in result[1].splitlines():
-                path, _, text = row.partition("\0")
-                if text:
-                    yield (path if os.path.isabs(path) else str(Path(root, path))), text
+        if found is not None:
+            yield from ((path, text) for path, texts in found for text in texts)
             return
     for path in S.list_files(root):
         _check_time()
         if _language(path) in ("kotlin", "java"):
-            for text in (S._read_text(path) or "").splitlines():  # skipcq: PYL-W0212
+            for text in S.text_lines(S._read_text(path) or ""):  # skipcq: PYL-W0212
                 yield str(path), text
 
 
@@ -3306,17 +3307,15 @@ def _words_at(pattern, language, *globs):
     _check_time()
     rg = S._rg()  # skipcq: PYL-W0212
     if rg:
-        groups = "".join(f"${{{number}}}" for number in range(1, re.compile(pattern).groups + 1)) + "|"  # an empty row is not printed
-        cmd = [rg, "-U", "-o", "-r", groups, "--no-heading", "--with-filename", "--null", "--no-line-number", "--color", "never", "--no-messages",
-               "--max-filesize", "1M", *(part for glob in globs for part in ("-g", glob)), "-e", pattern, "--", str(root)]
+        cmd = [rg, "--json", "-U", "--no-messages", "--max-filesize", "1M", *(part for glob in globs for part in ("-g", glob)), "-e", pattern, "--", str(root)]
         try:
-            result = S._run(cmd, cwd=str(root))  # skipcq: PYL-W0212
+            found = S._rg_texts(cmd, root)  # skipcq: PYL-W0212
         except S.ToolError as exc:  # it took too long
             raise _TimeUp from exc
-        if result is not None and result[0] in (0, 1):
-            for row in result[1].splitlines():
-                path, _, word = row.rstrip("|").partition("\0")
-                yield (path if os.path.isabs(path) else str(Path(root, path))), word
+        if found is not None:
+            for path, texts in found:
+                for match in filter(None, (re.match(pattern, text) for text in texts)):
+                    yield path, "".join(filter(None, match.groups()))
             return
     for path in S.list_files(root):
         _check_time()

@@ -591,7 +591,7 @@ def tool_read_symbol(args):
 
     def lines_of(path):
         if path not in texts:
-            texts[path] = S.text_lines(S._read_text(path) or "")
+            texts[path] = S.text_lines(S._read_text(path) or "")  # skipcq: PYL-W0212
         return texts[path]
 
     chosen = []

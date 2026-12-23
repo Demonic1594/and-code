@@ -1310,13 +1310,12 @@ class _Rename:
     def _loaders(self):
         """The files that load a module by a name that only the program knows, wherever they are. Without ripgrep none: it would
         take reading every file."""
-        cmd = S._rg_files_cmd(self.root, [_LOADERS[self.kin]], True, ["--files-with-matches", "--null"], fixed=False)  # skipcq: PYL-W0212
+        cmd = S._rg_files_cmd(self.root, [_LOADERS[self.kin]], True, S.FIRST_MATCH, fixed=False)  # skipcq: PYL-W0212
         try:
-            result = S._run(cmd, cwd=str(self.root)) if cmd is not None else None  # skipcq: PYL-W0212
+            found = S._rg_names(cmd, self.root) or []  # skipcq: PYL-W0212
         except S.ToolError:
             return []
-        found = [str(Path(self.root, entry)) for entry in result[1].split("\0") if entry] if result is not None and result[0] in (0, 1) else []
-        return [path for path in found if self.graph._family(self.graph._language(path)) == self.kin]  # skipcq: PYL-W0212
+        return [path for path in (str(Path(self.root, entry)) for entry in found) if self.graph._family(self.graph._language(path)) == self.kin]  # skipcq: PYL-W0212
 
     def _may_be_loaded(self, path, home, near, start):
         """Whether a module that the file [path] loads by a name of which only the [start] is known may be the one [home] is. Where
@@ -2527,13 +2526,10 @@ def _non_source_mentions(root, name):
     rg = S._rg()  # skipcq: PYL-W0212
     if not rg:
         return _non_source_mentions_slow(root, name)
-    cmd = [rg, "-l", "-w", "-F", "--no-messages", "--max-filesize", "1M"]
+    cmd = [rg, *S.FIRST_MATCH, "-w", "-F", "--no-messages", "--max-filesize", "1M"]
     for ext in sorted(S.SOURCE_EXTENSIONS):
         cmd += ["-g", f"!*{ext}"]
-    result = S._run(cmd + ["-e", name, "--", str(root)], cwd=str(root))  # skipcq: PYL-W0212
-    if result is None or result[0] not in (0, 1):
-        return []
-    return sorted(line for line in result[1].splitlines() if line.strip())
+    return sorted(S._rg_names([*cmd, "-e", name, "--", str(root)], root) or [])  # skipcq: PYL-W0212
 
 
 def _non_source_mentions_slow(root, name, limit=1_000_000):
