@@ -22,7 +22,7 @@ class FilesSyntaxJavaScriptTest : FilesScriptProject() {
     fun `an outline lists fields, methods without a modifier, and what is declared in a method`() {
         write(
             STORE,
-            "package demo;",
+            DEMO,
             "",
             "@Deprecated",
             "class Store<T extends Comparable<T>> extends Base implements Sink {",
@@ -74,7 +74,7 @@ class FilesSyntaxJavaScriptTest : FilesScriptProject() {
     fun `a definition that no word of Java's stands before is found by its name`() {
         write(
             STORE,
-            "package demo;",
+            DEMO,
             "class Store {",
             "    int size;",
             "    int first, second;",
@@ -84,8 +84,8 @@ class FilesSyntaxJavaScriptTest : FilesScriptProject() {
         )
         write(
             USER,
-            "package demo;",
-            "class User {",
+            DEMO,
+            A_USER,
             "    int size(Store s) { return s.size; }",
             "    String other() { return label(); }",
             "}",
@@ -96,8 +96,10 @@ class FilesSyntaxJavaScriptTest : FilesScriptProject() {
         // The line that may define a name is told by what stands around it there, and so is every other one.
         val asked =
             listOf(
-                "for line in ('int size;', 'int a, size = 2', 'List<T> size(', 'int[] size)', 'T... size)', 'size() {', 'class size<T>', 'int size // it',",
-                "             'x.size()', 'new size()', 'return size;', 'f(size)', 'if (size == 2)', 'renew size;', 'sizes = 1', 'int resize;'):",
+                "for line in ('int size;', 'int a, size = 2', 'List<T> size(', 'int[] size)', 'T... size)', 'size() {',",
+                "             'class size<T>', 'int size // it',",
+                "             'x.size()', 'new size()', 'return size;', 'f(size)', 'if (size == 2)', 'renew size;', 'sizes = 1',",
+                "             'int resize;'):",
                 "    print(m._may_define_line('    ' + line, 'java', 'size'), end=' ')",
             )
         val yes = List(8) { "True" }
@@ -107,14 +109,14 @@ class FilesSyntaxJavaScriptTest : FilesScriptProject() {
 
     @Test
     fun `a use is of the class its receiver is declared as, and never a local's or a library's`() {
-        write(STORE, "package demo;", "class Store extends Base {", "    void save() { flush(); }", "    void flush() {}", "}")
-        write("src/demo/Base.java", "package demo;", "class Base {", "    void close() {}", "}")
-        write("src/other/Store.java", "package other;", "public class Store {", "    public void save() {}", "}")
+        write(STORE, DEMO, "class Store extends Base {", "    void save() { flush(); }", "    void flush() {}", "}")
+        write(BASE, DEMO, "class Base {", "    void close() {}", "}")
+        write(OTHER_STORE, "package other;", "public class Store {", "    public void save() {}", "}")
         write(
             USER,
-            "package demo;",
+            DEMO,
             "import java.io.Writer;",
-            "class User {",
+            A_USER,
             "    private Store store;",
             "    void one(Writer save) { store.save(); this.store.save(); }",
             "    void two(Writer store) { store.save(); }",
@@ -125,7 +127,7 @@ class FilesSyntaxJavaScriptTest : FilesScriptProject() {
         )
         write(
             "src/demo/Far.java",
-            "package demo;",
+            DEMO,
             "import other.Store;",
             "class Far {",
             "    void six(Store store) { store.save(); }",
@@ -138,20 +140,40 @@ class FilesSyntaxJavaScriptTest : FilesScriptProject() {
                 "8: calls Store.save in User.four",
                 "9: uses Store.save in User.five",
             ),
-            uses("Store.save", STORE, 3)[USER],
+            uses(SAVE, STORE, 3)[USER],
         )
         // The other class of the name is there with its definition only.
-        assertEquals(setOf(STORE, USER, "src/other/Store.java"), uses("Store.save", STORE, 3).keys)
-        assertEquals(listOf("4: calls Store.save in Far.six"), uses("Store.save", "src/other/Store.java", 3)["src/demo/Far.java"])
+        assertEquals(setOf(STORE, USER, OTHER_STORE), uses(SAVE, STORE, 3).keys)
+        assertEquals(listOf("4: calls Store.save in Far.six"), uses(SAVE, OTHER_STORE, 3)["src/demo/Far.java"])
         // Inherited: the file of the class it is called on says nothing of it.
-        assertEquals(listOf("9: calls Base.close in User.five"), uses("Base.close", "src/demo/Base.java", 3)[USER])
+        assertEquals(listOf("9: calls Base.close in User.five"), uses("Base.close", BASE, 3)[USER])
+    }
+
+    @Test
+    fun `a constructor is a use of its class, and a method hides the inherited one that takes the same`() {
+        write(
+            STORE,
+            DEMO,
+            "record Store(int size) {",
+            "    Store {",
+            "        if (size < 0) throw new IllegalArgumentException(); }",
+            "    Store(String text) { this(text.length()); }",
+            "}",
+        )
+        val listed = uses("Store", STORE, 2)[STORE].orEmpty()
+        assertEquals(listOf("3: uses Store in Store", "5: uses Store in Store"), listed.drop(1))
+        write(BASE, DEMO, "class Base {", "    void open(int at) {}", "    void open(String at) {}", "}")
+        write(USER, DEMO, "class User extends Base {", "    void open(int at) {}", "    void one() { open(1); }", "}")
+        // No @Override says so, and what takes a text is still there.
+        assertEquals(null, uses("Base.open", BASE, 3)[USER]?.firstOrNull { it.startsWith("4") && "Base.open" in it })
+        assertEquals("4: calls User.open in User.one", uses("User.open", USER, 3)[USER]?.last())
     }
 
     @Test
     fun `a class before the dot is taken for that class, and one of Java's own for no other`() {
         write(
             CLOCK,
-            "package demo;",
+            DEMO,
             "class Clock {",
             "    static long now() { return 0; }",
             "    static int max(int a, int b) { return a; }",
@@ -159,9 +181,9 @@ class FilesSyntaxJavaScriptTest : FilesScriptProject() {
         )
         write(
             USER,
-            "package demo;",
+            DEMO,
             "import java.time.Instant;",
-            "class User {",
+            A_USER,
             "    long one() { return Clock.now(); }",
             "    Object two() { return Instant.now(); }",
             "    int three() { return Math.max(1, 2); }",
@@ -175,7 +197,7 @@ class FilesSyntaxJavaScriptTest : FilesScriptProject() {
     fun `where the grammar misreads a part of a file the line patterns add what they find there`() {
         write(
             STORE,
-            "package demo;",
+            DEMO,
             "class Store {",
             "    int kept;",
             "    public void broken( {",
@@ -219,7 +241,12 @@ class FilesSyntaxJavaScriptTest : FilesScriptProject() {
     private companion object {
         const val STORE = "src/demo/Store.java"
         const val USER = "src/demo/User.java"
+        const val BASE = "src/demo/Base.java"
         const val CLOCK = "src/demo/Clock.java"
+        const val OTHER_STORE = "src/other/Store.java"
+        const val DEMO = "package demo;"
+        const val A_USER = "class User {"
+        const val SAVE = "Store.save"
         const val FALSE = "False"
         val WITHOUT_TREES = mapOf("ANDCODE_SYNTAX" to "off")
     }

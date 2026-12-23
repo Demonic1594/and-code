@@ -117,6 +117,7 @@ _NAMED_TYPES = {"type_identifier", "scoped_type_identifier", "generic_type", "an
 _NOT_USES = {"package_declaration", "import_declaration", "scoped_identifier", "labeled_statement", "break_statement", "continue_statement",
              "module_declaration", "requires_module_directive", "exports_module_directive", "opens_module_directive"}
 _ANNOTATIONS = {"marker_annotation", "annotation"}
+_CONSTRUCTORS = {"constructor_declaration", "compact_constructor_declaration"}
 _WRAPPERS = {"parenthesized_expression"}
 # The expressions whose type is plain: the one they name, or this.
 _MADE = {"object_creation_expression": "", "cast_expression": "", "string_literal": "String", "class_literal": "Class"}
@@ -299,8 +300,8 @@ def _use(source, node):
         return told
     if kind == "scoped_identifier":
         return _annotation_use(source, node, parent)
-    if kind in _ANNOTATIONS or kind == "record_pattern":
-        return name, "t", ""
+    if kind in _ANNOTATIONS or kind in _CONSTRUCTORS or kind == "record_pattern":
+        return name, "t", ""  # a constructor has the name of its class, and is no definition here
     if kind == "element_value_pair" and _is(parent, "key", node):
         return name, "m", _annotated(source, parent)
     if kind == "switch_label":
@@ -469,7 +470,7 @@ def reading(source, declared, captured, broken):
         row = _local(source, node)
         if row is not None:
             locals_.append(row)
-        use = _use(source, node) if row is None and at not in named and not _declares(node) else None
+        use = _use(source, node) if row is None and at not in named and node.parent.type != "enum_constant" else None
         if use is not None:
             uses.append(f"{use[0]}\t{at}\t{use[1]}\t{use[2]}\t{around.around(at)}")
     return {
@@ -489,8 +490,3 @@ def _defined(source, groups):
             last = node.end_byte if name is not None and text == names[-1][0] else name.parent.end_byte
             defined[first] = [text, line, kind, last, *_details(source, node, name, kind)]
     return defined
-
-
-def _declares(node):
-    """Whether the identifier [node] names a constructor or an enum's constant, which are no definitions here."""
-    return node.parent.type in ("constructor_declaration", "compact_constructor_declaration", "enum_constant") and _is(node.parent, "name", node)

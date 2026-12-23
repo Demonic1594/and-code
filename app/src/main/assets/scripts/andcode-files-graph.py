@@ -3946,13 +3946,17 @@ def _companions(typed, each):
 
 def _not_overridden(rows, nearer):
     """Those of the functions [rows], of one type, that none of the [nearer] ones overrides, by the types of what they take;
-    or by how many where that is no question: what is a type parameter further up may have a type nearer."""
-    def takes(row):
-        return [part.partition(":")[2] for part in row[2][4].split(",") if part]
+    or by how many where that is no question: what is a type parameter further up may have a type nearer. In Java what takes
+    the same types overrides, or hides a static one, without saying so."""
+    said, here = [_takes(row) for row in nearer if "override" in row[2][9].split(",")], [len(_takes(row)) for row in rows]
+    counts = {len(each) for each in said if here.count(len(each)) == 1}
+    over = said + [_takes(row) for row in nearer if str(row[0]).endswith(".java")]
+    return [row for row in rows if row[2][2] in ("function", "method") and _takes(row) not in over and len(_takes(row)) not in counts]
 
-    over, here = [takes(row) for row in nearer if "override" in row[2][9].split(",")], [takes(row) for row in rows]
-    counts = {len(each) for each in over if sum(len(other) == len(each) for other in here) == 1}
-    return [row for row in rows if row[2][2] in ("function", "method") and takes(row) not in over and len(takes(row)) not in counts]
+
+def _takes(row):
+    """The types of what the function of [row], one of those of _members, takes."""
+    return [part.partition(":")[2] for part in row[2][4].split(",") if part]
 
 
 def _misread(path, start):

@@ -774,8 +774,7 @@ _DEFINED_BETWEEN = {}
 @functools.lru_cache(maxsize=64)
 def _between(language, name):
     """The search for a line that can define [name] in a [language] of _DEFINED_BETWEEN."""
-    before, after = _DEFINED_BETWEEN[language]
-    return re.compile(before + re.escape(name) + after).search
+    return re.compile(_defining_line_pattern(name, language)).search
 
 
 def _may_define_line(line, language, name):
@@ -1469,12 +1468,15 @@ def _rg_candidates(root, needles, case_sensitive):
     return names if names is None else sorted({root / name for name in names})
 
 
-def _defining_line_pattern(name):
-    """A ripgrep pattern for a line _may_define_line may keep for [name]: a defining word, then the name."""
-    words = sorted({word for language in _SYMBOL_GATES if language not in _DEFINED_BETWEEN for word in _SYMBOL_WORDS[language]})
+def _defining_line_pattern(name, language=None):
+    """A ripgrep pattern for a line _may_define_line may keep for [name]: a defining word, then the name, or in a [language]
+    of _DEFINED_BETWEEN the name with what stands around it there."""
+    if language is not None:
+        before, after = _DEFINED_BETWEEN[language]
+        return before + re.escape(name) + after
+    words = sorted({word for each in _SYMBOL_GATES if each not in _DEFINED_BETWEEN for word in _SYMBOL_WORDS[each]})
     # The name's own edges count $ as part of a name, as the gate does: \b would miss $foo and foo$.
-    found = r"\b(?:" + "|".join(words) + r")\b[^\n]*[^\w$\n]" + re.escape(name) + r"(?:[^\w$]|$)"
-    return "|".join([found, *(before + re.escape(name) + after for before, after in _DEFINED_BETWEEN.values())])
+    return r"\b(?:" + "|".join(words) + r")\b[^\n]*[^\w$\n]" + re.escape(name) + r"(?:[^\w$]|$)"
 
 
 def _any_case(ch):
@@ -1512,13 +1514,15 @@ def _rg_split_candidates(root, name):
     Files of a language with defining words (see _SYMBOL_WORDS) are searched for a line that can define
     [name]; the other source files for [name] at all. The two searches cover different files and run side
     by side. Searching every file for the name first and then the files it found for a defining line read
-    each such file twice: 15 s of the 23 s files_find_symbol took for Disposable in vscode.
+    each such file twice: 15 s of the 23 s files_find_symbol took for Disposable in vscode. Only of a language
+    of _DEFINED_BETWEEN those that hold the name are searched again, for what defines it there.
     """
     rg = _rg()
     if rg is None or not root.is_dir() or not name:
         return None
-    gated = sorted(ext for ext, language in SOURCE_EXTENSIONS.items() if language in _SYMBOL_GATES)
-    others = sorted(ext for ext, language in SOURCE_EXTENSIONS.items() if language not in _SYMBOL_GATES)
+    by_words = _SYMBOL_GATES.keys() - _DEFINED_BETWEEN.keys()
+    gated = sorted(ext for ext, language in SOURCE_EXTENSIONS.items() if language in by_words)
+    others = sorted(ext for ext, language in SOURCE_EXTENSIONS.items() if language not in by_words)
     found = {}
     dot = _git_dot(root)
     outside_git = dot is None
@@ -1538,7 +1542,15 @@ def _rg_split_candidates(root, name):
         worker.join()
     if found.get("defining") is None or found.get("mentioning") is None:
         return None
-    return sorted(found["defining"] | found["mentioning"])
+    mentioning = _less_undefining(root, name, found["mentioning"])
+    return None if mentioning is None else sorted(found["defining"] | mentioning)
+
+
+def _less_undefining(root, name, files):
+    """[files], which hold [name], less those of a language of _DEFINED_BETWEEN with no line that can define it; None where ripgrep fails."""
+    told = {path for path in files if SOURCE_EXTENSIONS.get(path.suffix.lower()) in _DEFINED_BETWEEN}
+    defining = _rg_defining_files(root, name, told) if told else told
+    return None if defining is None else files - (told - defining)
 
 
 def _rg_defining_files(root, name, files):
@@ -1552,8 +1564,16 @@ def _rg_defining_files(root, name, files):
     rg = _rg()
     if rg is None or not root.is_dir() or not name or not files:
         return None
-    names = _rg_names(_rg_files_cmd(root, [_defining_line_pattern(name)], True, FIRST_MATCH, fixed=False, files=files), root)
-    return names if names is None else {root / entry for entry in names}
+    found, groups = set(), {}
+    for path in files:
+        language = SOURCE_EXTENSIONS.get(path.suffix.lower())
+        groups.setdefault(language if language in _DEFINED_BETWEEN else None, []).append(path)
+    for language, paths in groups.items():
+        names = _rg_names(_rg_files_cmd(root, [_defining_line_pattern(name, language)], True, FIRST_MATCH, fixed=False, files=paths), root)
+        if names is None:
+            return None
+        found.update(root / entry for entry in names)
+    return found
 
 
 def _defining_candidates(root, name):
@@ -2458,6 +2478,7 @@ def tool_find_references(args):
     # text: true lists every line that mentions the name, as it does when a language server is on.
     text_only = args.get("text") is True
     files_all = len({m[0] for m in matches})
+    read_as = {SOURCE_EXTENSIONS.get(Path(m[0]).suffix.lower()) for m in matches}.intersection(TREE_LANGUAGES)
     if others and not text_only:
         matches = [m for m in matches if (m[0], m[1]) not in others]
     # Said once: a language server that was not asked for the same reason says it in its own note.
@@ -2478,7 +2499,7 @@ def tool_find_references(args):
         + (f", first {max_results} shown" if len(matches) > max_results else "")
     ]
     if by_tree:
-        langs = ", ".join(sorted(lang.capitalize() for lang in TREE_LANGUAGES))
+        langs = " and ".join(sorted(lang.capitalize() for lang in read_as))
         reading = (
             f"{langs} files were read from their syntax trees where the guest has them ({by_tree} of the {files_all} file(s) here): "
             f"{TREE_LISTING_TEXT if text_only else TREE_LISTING}."
