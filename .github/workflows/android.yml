@@ -103,7 +103,7 @@ jobs:
         # The files server reads the syntax tree of a Kotlin or a Java file where python3 can import tree-sitter
         # and the language's grammar (andcode-files-syntax.py). FilesSyntaxTreeScriptTest,
         # FilesSyntaxReadingScriptTest and FilesSyntaxReferencesScriptTest need Kotlin's, FilesSyntaxJavaScriptTest
-        # Java's; every other test answers the same without them.
+        # and FilesSyntaxJavaGraphScriptTest Java's; every other test answers the same without them.
         run: python -m pip install --disable-pip-version-check tree-sitter==0.27.0 tree-sitter-kotlin==1.1.0 tree-sitter-java==0.23.5
 
       - name: Set up ripgrep

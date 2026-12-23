@@ -2632,7 +2632,7 @@ class _Rename:
     def _nearer_than_the_class(self, file, site, around):
         """The verdict that something between the use and the class [around] it gives: what claims the name there, or an object."""
         said = self._claimed(file, site) if "use" in site and site["receiver"] is None else None
-        if said is None and file.lang == "java" and "offset" in site:
+        if said is None and file.lang == "java":
             said = self._in_an_object(file, site, around)
         return said
 
@@ -2644,7 +2644,7 @@ class _Rename:
     def _in_an_object(self, file, site, around):
         """The verdict on a use in the body of an object without a name in a file of Java, ``new Style() { ... }``: that object is
         what ``this`` and ``super`` are, and what has the name first. None outside of one, or where none of those around has it."""
-        offset = site["offset"]
+        offset = site["offset"] if "offset" in site else file.offset(site["line"], site["at"])
         for name, opened in file.objects_around(offset, file.offset(around.line, 0) if around is not None else 0):
             meant = [node for node, _ in self.family._meant(name, file.path, file.model)]  # skipcq: PYL-W0212
             if any(map(self._has_it, meant)) or self._declared_in(file, opened, self.family.rows):

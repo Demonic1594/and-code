@@ -1195,6 +1195,14 @@ def _definition_hint(name, lang=None):
     return regex
 
 
+def _may_define(name, lang, text):
+    """Whether the line [text] of a [lang] file may define [name]: by the server's own search for a language whose tree finds
+    what the words of the hint do not tell (``ImmutablePair<L, R> of(`` of Java, a field), else by the hint."""
+    if lang in _server("_DEFINED_BETWEEN", ()):
+        return S._may_define_line(text, lang, name)  # skipcq: PYL-W0212 - the gate the server's own search goes by
+    return _definition_hint(name, lang).search(text) is not None
+
+
 def definitions_in(hits, names):
     """{name: [(path, symbol)]} for the definitions of [names] among the files in [hits]."""
     candidates = set()
@@ -1205,7 +1213,7 @@ def definitions_in(hits, names):
                 # A call statement, `track(1);`: no declaration the symbol index reads starts with the bare
                 # name and ends in a semicolon. Revisit if a language with such declarations is indexed.
                 continue
-            if any(_definition_hint(name, lang).search(text) for name, _ in found):
+            if any(_may_define(name, lang, text) for name, _ in found):
                 candidates.add(path)
                 break
     defs = {name: [] for name in names}
@@ -3139,22 +3147,88 @@ def _tree_level(site, candidate, unique, evidence, peers=()):
     declares no such member); None where the tree has no say and the line patterns' evidence decides. [peers] are the
     definitions of the name in the project.
     """
-    steps = site["use"][3]
     another = _another_symbol(site, candidate)
     if another is not None:
         return another
+    if site["model"]["lang"] != "java":
+        return _by_its_steps(site, candidate, unique, evidence, peers)
+    if site["use"][3] and site["use"][3] not in _ON_ITSELF:
+        return _java_level(site, candidate, unique, evidence, peers)
+    level = _on_chain_time(_java_own_level, site, candidate) if not candidate.is_class else None
+    return level if level is not None or site["use"][3] == (("super", ""),) else _by_its_steps(site, candidate, unique, evidence, peers)
+
+
+def _by_its_steps(site, candidate, unique, evidence, peers):
+    """As _tree_level, by what stands before the dot alone."""
+    steps = site["use"][3]
     if not steps or steps == (("this", ""),):
         level = _member_level(site, candidate)
         return _package_level(site, candidate, peers) if level is None and not steps else level
     if steps == (("super", ""),):
         return _super_level(site, candidate)
-    if site["model"]["lang"] == "java":
-        return _java_level(site, candidate, unique, evidence, peers)
     declared, known = evidence
     if declared is None:
         return _by_its_chain(site, candidate, unique, peers)
     level = _typed_level(declared, candidate, unique, site)
     return 0 if level == 1 and known else level
+
+
+# What stands before the dot of a use that is asked of the object the code is in.
+_ON_ITSELF = ((("this", ""),), (("super", ""),))
+
+
+def _java_own_level(site, candidate):
+    """
+    For a use of Java by its name alone, or through this or super: 3 for [candidate] where it is one of the members that
+    _java_own finds, in whatever file, 1 for one further up than another that takes something else; 0 where it is another
+    class's and no class below that either, as Java looks no further out than the first class that has the name. None where
+    that cannot be told, and where [candidate] may override it.
+    """
+    if "members" not in site:
+        site["members"] = _java_own(site)
+    found, typed = site["members"]
+    reading = _read_of(candidate)[0]
+    if not found or reading is None:
+        return None
+    mine = {(candidate.path, start) for line in candidate.lines for start, _ in _defined(reading, candidate.name, line)}
+    hit = next((row for row in found if row[:2] in mine), None)
+    if hit is not None:
+        return 3 if _declarer(hit).same(_declarer(found[0])) else 1
+    if site["use"][3] == (("super", ""),):
+        return 0
+    return 0 if mine and not _may_stand_below(mine, reading, typed or _declarer(found[0])) else None
+
+
+def _may_stand_below(mine, reading, typed):
+    """Whether a class that declares one of [mine], the (path, first byte) of what a [reading] has, stands on [typed], or may."""
+    return any(_stands_on(_Typed("", path, _nesting(reading)[start]), typed) is not False for path, start in mine if _in_a_type(reading, start))
+
+
+def _java_own(site):
+    """([(path, first byte, what the reading says of it), ...] of the members that the use [site] by its name alone, or through
+    this or super, may be, [] or None where that cannot be told; what ``this`` is, for a use through it)."""
+    name, offset, _, steps, _ = site["use"]
+    around = [_Typed("", site["path"], start) for start, kind, _ in _scopes(site["reading"], offset) if kind in ("type", "object")]
+    if steps == (("super", ""),):
+        around = _stood_on(around[0]) if around else []
+    elif steps:
+        around = around[:1]
+    for typed in around:
+        found = _members(typed, name) if typed is not None else None
+        if found != []:
+            return found, typed if steps else None
+    return [], None
+
+
+def _in_a_type(reading, start):
+    """Whether what is declared at the first byte [start] stands straight in a type or an anonymous object."""
+    around = _nesting(reading)[start]
+    return around in reading["anon"] or reading["def"].get(around, ("",) * 3)[2] in _TYPES_READ
+
+
+def _declarer(row):
+    """The type that the member [row], one of those of _members, is declared in."""
+    return _Typed("", row[0], _nesting(_file_read(row[0])[1])[row[1]])
 
 
 def _by_its_chain(site, candidate, unique, peers):
@@ -3174,12 +3248,26 @@ def _java_level(site, candidate, unique, evidence, peers):
         return 0
     level = _typed_level(declared, candidate, unique, site)
     if level != 1:
-        return level
-    if known or _of_the_library(site, declared):
+        return 0 if level == 2 and _out_of_static_reach(declared, candidate, peers) else level
+    if known or any(declared in _owners(peer) for peer in peers if peer.member) or _of_the_library(site, declared):
         return 0
     # The type is declared in a file that says nothing of this name, as one that only stands on what declares it does.
     followed = _on_chain_time(_chain_level, site, candidate, unique, peers)
     return level if followed is None else followed
+
+
+def _out_of_static_reach(declared, candidate, peers):
+    """Whether [candidate] is a static method that no use on the class [declared] is one of, as none is looked for in what a value
+    turns out to be: one of a class below it, or one that [declared] hides by its own of the same types, among the [peers]."""
+    mine = _signatures(candidate.path, candidate.name, candidate.lines)
+    owners = _owners(candidate)
+    if declared in owners or not mine or not all("static" in modifiers for _, modifiers in mine.values()):
+        return False
+    reading, model = _read_of(candidate)[0], _target_models().get(candidate.path)
+    if model is not None and any(_inherits(reading, owner, declared, model, candidate) for owner in owners):
+        return True
+    own = [takes for peer in peers if declared in _owners(peer) for takes, _ in _signatures(peer.path, peer.name, peer.lines).values()]
+    return all(takes in own for takes, _ in mine.values())
 
 
 def _named_class(step):
@@ -5251,6 +5339,61 @@ def _overrides(impls, member):
     return result
 
 
+def _overriding(method, impls, found):
+    """
+    The lines [found] of _overrides for the [impls], less those of a method of Java that its parameters tell from [method], as
+    only a tree reads them. A static or a private one overrides nothing. What no tree read stays.
+    """
+    if method.lang != "java":
+        return found
+    model = models_for([method.path])[method.path]
+    overloads = [sym["s"] for sym in model["syms"] if sym["n"] == method.name and sym["sc"] == method.scope]
+    known = _overridable(method.path, method.name, overloads)
+    if not known:
+        return found
+    asked = [takes for line, takes in known.items() if line in method.lines and takes is not None]
+    beside = [takes for line, takes in known.items() if line not in method.lines]
+    return {id(impl): _overriding_lines(impl.path, method.name, found.get(id(impl), []), asked, beside) for impl in impls}
+
+
+def _overriding_lines(path, name, lines, asked, beside):
+    """Those of the [lines] of the file [path], each with a method [name], whose method overrides one that takes the types
+    [asked] and none that takes those of an overload [beside] it, or that no tree read."""
+    told = _overridable(path, name, lines) if path.endswith(".java") else {}
+    left = [takes for takes in asked if takes not in told.values()]  # what no line has the very types of
+    return [line for line in lines if line not in told or _overrides_one(told[line], asked, left, beside)]
+
+
+def _overrides_one(takes, asked, left, beside):
+    """Whether what [takes] these types, None for what overrides nothing, overrides one that takes the types [asked]: by the very
+    same ones, or, unless those are of an overload [beside] it, by what the type parameters of one of [left] may have become."""
+    return takes is not None and (takes in asked or (takes not in beside and any(_fits(takes, each) for each in left)))
+
+
+def _fits(takes, general):
+    """Whether the types a method [takes] are the [general] ones, but for a type parameter there, which any type may stand for."""
+    return len(takes) == len(general) and all(now == before or (not before.strip("[]") and now.endswith(before)) for now, before in zip(takes, general))
+
+
+def _overridable(path, name, lines):
+    """As _signatures, the types alone; None for a static or a private one, which neither overrides nor is overridden."""
+    return {line: None if modifiers & {"static", "private"} else takes for line, (takes, modifiers) in _signatures(path, name, lines).items()}
+
+
+def _signatures(path, name, lines):
+    """{line: ([the last name of each type it takes, "" for a type parameter's, ...], {modifier, ...})} of the methods [name] at
+    the [lines] of the file [path], those that a tree read."""
+    model = models_for([path]).get(path)
+    reading = _reading(path, model, _tree_until())[0] if model is not None else None
+    told = {}
+    for line in lines if reading is not None else ():
+        for start, held in _defined(reading, name, line):
+            own = {each for each, low, high in reading["own"] if low <= start <= high}
+            takes = [each[len(each.rstrip("[]")):] if each.rstrip("[]") in own else each.rpartition(".")[2] for each in _takes((path, start, held))]
+            told[line] = takes, set(held[9].split(","))
+    return told
+
+
 def tool_implementations(args):
     root = _project_root(args)
     max_depth = S._int(args, "depth", 3, high=6)
@@ -5283,7 +5426,7 @@ def tool_implementations(args):
     if not impls:
         extra = f" {hidden} below min_confidence are left out." if hidden else ""
         return f"{head}: none found within {max_depth} level(s).{extra} files_find_references lists every use of the name."
-    overrides = _overrides(impls, member) if member else {}
+    overrides = _overriding(method, impls, _overrides(impls, member)) if member else {}
     by_depth = {}
     for impl in impls:
         by_depth.setdefault(impl.depth, []).append(impl)
