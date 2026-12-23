@@ -639,9 +639,14 @@ class FilesEditScriptTest : FilesScriptProject() {
         assertTrue("the call on the Circle was left behind: $text", text.contains("println(c.surfaceArea())"))
         assertFalse(text, text.contains("area()"))
     }
-
-    private companion object {
-        const val RENAME = "files_rename_symbol"
-        const val SHAPES = "src/demo/Shapes.kt"
-    }
 }
+
+private const val DEF_G = "def f(G):"
+private const val DEF_X = "def f(x):"
+private const val FIRST = "    first()"
+private const val IF_X = "    if x:"
+private const val RENAME = "files_rename_symbol"
+private const val RETURN_X = "        return x"
+private const val SECOND = "    second()"
+private const val SHAPES = "src/demo/Shapes.kt"
+private const val WINDOWS = "crlf.txt"
