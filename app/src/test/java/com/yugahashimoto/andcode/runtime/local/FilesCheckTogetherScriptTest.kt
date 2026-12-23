@@ -14,7 +14,7 @@ import java.nio.file.Files
 class FilesCheckTogetherScriptTest : FilesMcpScriptHarness() {
     @Test
     fun `JavaScript files are compiled in one process, and only what fails there is checked on its own`() {
-        assumeTrue("needs node", starts("node", "--version"))
+        needsNode()
         write("js/a.cjs", "#!/usr/bin/env node", "const fs = require('fs')", "return")
         write("js/b.mjs", "import fs from 'fs'", "export const now = await fs.promises.stat('.')")
         write("js/typed/package.json", "{\"type\": \"module\"}")
@@ -34,13 +34,13 @@ class FilesCheckTogetherScriptTest : FilesMcpScriptHarness() {
                 "js/typed/deep/d.js: javascript syntax: line 2: Unexpected end of input",
             report,
         )
-        assertEquals(listOf("d.js", "f.js", "together"), File(folder.root, "started").readLines().sorted())
+        assertEquals(listOf("d.js", "f.js", TOGETHER), File(folder.root, "started").readLines().sorted())
         assertFalse(File(project, "ran").exists())
     }
 
     @Test
     fun `where the files cannot be compiled together each is checked on its own`() {
-        assumeTrue("needs node", starts("node", "--version"))
+        needsNode()
         for (name in listOf("a", "b", "c")) write("js/$name.cjs", if (name == "b") "let x = ;" else "let x = 1")
 
         val report = tool(CHECK, """{"paths": ["js"], "lint": false}""", setup = "m.JS_COMPILE_SCRIPT = 'process.exit(3)'")
@@ -51,7 +51,7 @@ class FilesCheckTogetherScriptTest : FilesMcpScriptHarness() {
 
     @Test
     fun `a link is checked as what it leads to`() {
-        assumeTrue("needs node", starts("node", "--version"))
+        needsNode()
         for (name in listOf("a", "b", "c")) write("linked/$name.js", "let $name = 1")
         write("lib/package.json", "{\"type\": \"module\"}")
         write("lib/returns.js", "const b = 1", "return b")
@@ -65,7 +65,7 @@ class FilesCheckTogetherScriptTest : FilesMcpScriptHarness() {
 
     @Test
     fun `a package json that node cannot take is left to it, and its own lines are none of the file's`() {
-        assumeTrue("needs node", starts("node", "--version"))
+        needsNode()
         for (name in listOf("a", "b", "c")) write("js/$name.js", "let $name = 1")
 
         for (broken in listOf("{\"type\":", "{\"type\": null}", "[]")) {
@@ -77,7 +77,7 @@ class FilesCheckTogetherScriptTest : FilesMcpScriptHarness() {
 
         assertEquals(
             "abcabcabc",
-            File(folder.root, "started").readLines().filter { it != "together" }.joinToString("") { it.first().toString() },
+            File(folder.root, "started").readLines().filter { it != TOGETHER }.joinToString("") { it.first().toString() },
         )
     }
 
@@ -97,7 +97,7 @@ class FilesCheckTogetherScriptTest : FilesMcpScriptHarness() {
             tool(
                 CHECK,
                 asked,
-                path = "${bin.absolutePath}:${System.getenv("PATH")}",
+                path = before(bin),
                 setup = "m._available_mb = lambda: 4000; m.LINT_BATCH = 1",
             ),
         )
@@ -157,7 +157,7 @@ class FilesCheckTogetherScriptTest : FilesMcpScriptHarness() {
             RUFF_REST,
         )
         fake(File(bin, "shellcheck"), waitFor("$bin/one"), "echo 'run.sh:1:1: warning: odd [SC1]'", "touch '$bin/done'", "exit 1")
-        val path = "${bin.absolutePath}:${System.getenv("PATH")}"
+        val path = before(bin)
         val asked = """{"paths": ["tools/report.py", "run.sh"], "linters": ["ruff", "shellcheck"]}"""
 
         assertEquals(
@@ -180,24 +180,30 @@ class FilesCheckTogetherScriptTest : FilesMcpScriptHarness() {
 
         assertEquals(
             "Checked 2 file(s) (1 python, 1 shell); 0 problem(s); linted with ruff (1), shellcheck (1)",
-            tool(CHECK, asked, path = "${bin.absolutePath}:${System.getenv("PATH")}", setup = "m._available_mb = lambda: 1000"),
+            tool(CHECK, asked, path = before(bin), setup = "m._available_mb = lambda: 1000"),
         )
     }
+
+    private fun needsNode() = assumeTrue("needs node", starts("node", "--version"))
+
+    /** The PATH with the programs of [bin] before all others. */
+    private fun before(bin: File) = "${bin.absolutePath}:${System.getenv("PATH")}"
 
     /** Up to five seconds, so that a run where the two are not side by side ends without what is asserted. */
     private fun waitFor(file: String) = "for i in ${'$'}(seq 100); do [ -e '$file' ] && break; sleep 0.05; done"
 
     private companion object {
         const val CHECK = "files_check"
+        const val TOGETHER = "together"
         const val RUFF_REST = "printf '\"message\": \"unused import\", \"location\": {\"row\": 1, \"column\": 8}}]'; exit 1"
     }
 
-    /** Writes down each Node process that is started: "together", or the file it is to check. */
+    /** Writes down each Node process that is started: [TOGETHER], or the file it is to check. */
     private fun counting() =
         "real = m._run\n" +
             "def _counting(cmd, *args, **kwargs):\n" +
             "    if 'node' in cmd[0]:\n" +
-            "        name = m.Path(cmd[-1]).name if '--check' in cmd else 'together'\n" +
+            "        name = m.Path(cmd[-1]).name if '--check' in cmd else '$TOGETHER'\n" +
             "        with open(r'''${folder.root.canonicalPath}/started''', 'a') as log:\n" +
             "            log.write(name + '\\n')\n" +
             "    return real(cmd, *args, **kwargs)\n" +
