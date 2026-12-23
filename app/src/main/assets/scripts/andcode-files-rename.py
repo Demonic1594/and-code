@@ -43,6 +43,8 @@ TYPED = ("jvm", "python", "js")  # the languages whose files say what a class st
 
 _IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 _DECLARES = re.compile(r"\b(?:val|var|let|const|fun|def|func|fn|function|class|interface|object|struct|enum|trait|type|typealias)\s+$")
+_TS_TOP = r"(?:(?:export|default|declare|abstract|async)\s+)*(?:const|let|var|function\s*\*?|class|interface|type|enum|namespace)\s+"
+_TS_TYPES = {"any", "bigint", "boolean", "never", "null", "number", "object", "string", "symbol", "undefined", "unknown", "void"}  # a function may have such a name
 _EXTENDS = re.compile(r"`?\s*(?:<[^()=]*>)?\s*\??\s*\.")  # what follows a type that something is declared on: ``fun Event.id()``
 _NO_CALL = re.compile(r"`?\s*[^\s({<@/`]")  # what never follows a function's name in Kotlin or Java but where it stands between two values
 _JVM_IMPORT = re.compile(r"^\s*import\s+(?:static\s+)?((?:`[^`]+`|[\w$]+)(?:\s*\.\s*(?:`[^`]+`|[\w$]+))*)")
@@ -51,12 +53,15 @@ _JS_IMPORT = re.compile(
     r"\b(?:import|export)\b(?P<names>[\w$*{}\s,]*?)\bfrom\s*['\"](?P<spec>[^'\"\n]+)['\"]"
     r"|\b(?:const|let|var|import)\s+(?P<required>\{[^{}]*\}|[\w$]+)\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*['\"](?P<from>[^'\"\n]+)['\"]\s*\)"
 )
-_JS_WHOLE = re.compile(r"\*\s*as\s+([\w$]+)|^\s*(?:type\s+)?([\w$]+)\s*(?:,|$)")  # the names of an import that are the module itself
+_JS_WHOLE = re.compile(r"\*\s*as\s+([\w$]+)|^\s*(?:type\s+)?([\w$]+)\s*(?:,|$)")  # the names of an import that are the module itself, or its default
 _JS_LOADS = re.compile(r"\b(?:require|import)(?:Actual)?\s*\(\s*['\"`]([^'\"`\n]+)['\"`]\s*\)")
-_JS_KEPT = re.compile(r"\s*(?:\?\.|\.|\[|=(?![=>]))")  # after the name of a module: it is asked for something, or given its value
+_JS_KEPT = re.compile(r"\s*(?:\?\.|\.|\[|\(|=(?![=>]))")  # after the name of a module: it is asked for something, called, or given its value
+_JS_DEFAULT = re.compile(r"\bexport\s+default\s+(?:(\{)|([\w$]+)\s*(?:;|\n|$))|\bmodule\.exports\b|(?<![\w$.])exports\.")
 _JS_ASKED = re.compile(r"\b(?:spyOn|mocked|keys|unmock|doMock|mock)\s*\(\s*$")
 _JS_MEMBER = re.compile(r"(?:^|[{},;])\s*(?:(?:static|async|get|set|public|private|protected|readonly|abstract|override|declare)\s+|\*\s*)*$")  # before a member's name
-_FUNCTION_VALUE = re.compile(r"\s*\??:\s*(?:async\b\s*)?(?:function\b|\(|[\w$]+\s*=>|<)")
+_NO_FUNCTION = re.compile(  # after a property's name: a value written out, or a plain type
+    r"\s*\??:\s*(?:[-+]?\d[\w.]*|(?:true|false|null|undefined|string|number|boolean|bigint|symbol|Date)\b(?:\[\])*|[\"'`][^\"'`]*[\"'`]|\[[^\]]*\]|new\s[^;,]*|/[^/]+/\w*)\s*(?:[,;}|]|$)|\s*\??:\s*[{\[]"
+)
 _PY_LOADS = re.compile(r"\b(?:import_module|__import__|spec_from_file_location|SourceFileLoader|exec_module|run_path|run_module)\b")
 # What a module is given to without being kept: the name asked for stands beside it, or none does.
 _PY_ASKED = {"getattr", "hasattr", "setattr", "delattr", "object", "reload", "dir", "vars", "repr", "print", "getsource", "getmembers", "getfile"}
@@ -330,24 +335,34 @@ def _python_hands_on(text, is_home, files):
     return min(lines, default=0)
 
 
-def _js_modules(text):
+def _js_modules(text, default=True):
     """{name: module} for each name of a JavaScript file that is a whole module: ``import * as core from "./core"``,
-    ``const core = await import("./core")``."""
+    ``const core = await import("./core")``; with [default], for each that is what one exports by default as well."""
     found = {}
     for each in _JS_IMPORT.finditer(text):
         if each.group("names"):
-            found.update({whole.group(1) or whole.group(2): each.group("spec") for whole in _JS_WHOLE.finditer(each.group("names"))})
+            found.update({whole.group(1) or whole.group(2): each.group("spec") for whole in _JS_WHOLE.finditer(each.group("names")) if whole.group(1) or default})
         elif (each.group("required") or "{")[0] != "{":
             found[each.group("required")] = each.group("from")
     return found
 
 
-def _js_hands_on(file, is_home):
-    """The same as _python_hands_on for a JavaScript [file]: by a name of the module, or by loading it as a value."""
+def _js_gives_an_object(text):
+    """Whether what a JavaScript module exports by default may have what it declares under its name: ``export default { name }``."""
+    for each in _JS_DEFAULT.finditer(text):
+        name = each.group(2)
+        if name is None or not re.search(rf"\b(?:function\s*\*?|class)\s+{re.escape(name)}(?![\w$])|\b(?:const|let|var)\s+{re.escape(name)}\s*(?::[^=]*)?=\s*(?:async\b\s*)?(?:function\b|\([^()]*\)\s*(?::[^=]*)?=>)", text):
+            return True
+    return False
+
+
+def _js_hands_on(file, is_home, by_default):
+    """The same as _python_hands_on for a JavaScript [file]: by a name of the module, or by loading it as a value; where
+    [by_default], by a name of what it exports by default as well."""
     text, code = file.text, file.masked
     brought = [each.span() for each in _JS_IMPORT.finditer(text)]
     places = []
-    for name in [name for name, module in _js_modules(text).items() if is_home(module)]:
+    for name in [name for name, module in _js_modules(text, by_default).items() if is_home(module)]:
         for each in re.finditer(rf"(?<![\w$])(?:(?<!\.)|(?<=\.\.\.)){re.escape(name)}(?![\w$])", code):
             key = re.match(r"\s*:", code[each.end() : each.end() + 20]) and re.search(r"[{,]\s*$", code[max(0, each.start() - 200) : each.start()])
             if not (key or _JS_KEPT.match(code, each.end()) or _JS_ASKED.search(code, max(0, each.start() - 40), each.start())):
@@ -535,13 +550,52 @@ class _File:
         return "", -1
 
 
-def _whole(model):
-    """[model] with the methods among its symbols that the graph keeps apart: those without a body, or on one line."""
-    return dict(model, syms=sorted([*model["syms"], *model["bare"]], key=lambda symbol: symbol["s"])) if model.get("bare") else model
+def _whole(graph, model):
+    """[model] with the methods among its symbols that the graph keeps apart: those without a body, or on one line; and each
+    function of a JavaScript file in the scope of what it stands in: the line patterns go by how deep a line is, and take a
+    function in a method for a method, and one after a class for one of it."""
+    symbols = sorted([*model.get("syms", ()), *model.get("bare", ())], key=lambda symbol: (symbol["s"], -symbol["e"]))
+    if model.get("lang") in ("javascript", "typescript"):
+        symbols = _in_what_holds_them(symbols, graph.CLASS_KINDS)
+    elif not model.get("bare"):
+        return model
+    return dict(model, syms=symbols)
+
+
+def _in_what_holds_them(symbols, classes):
+    """[symbols], in the order of their lines, with the scope of each function that of the innermost one around it."""
+    found, around = [], []  # around: (last line, first line, label, whether a class)
+    for symbol in symbols:
+        while around and around[-1][0] < symbol["s"]:
+            around.pop()
+        holder = next((each for each in reversed(around) if each[1] < symbol["s"] or each[3]), None)
+        is_class = symbol["k"] in classes
+        if not is_class:
+            scope = holder[2] if holder else ""
+            symbol = dict(symbol, sc=scope, k="method" if scope and symbol["k"] == "function" else "function" if not scope and symbol["k"] == "method" else symbol["k"])
+        found.append(symbol)
+        around.append((symbol["e"], symbol["s"], f"{symbol['sc']}.{symbol['n']}" if symbol["sc"] else symbol["n"], is_class))
+    return found
+
+
+def _as_it_stands(target, model):
+    """[target] by its file's whole [model]: in the scope it is in and, for a function of TypeScript, with its overloads, which
+    are one function."""
+    here = [symbol for symbol in model.get("syms", ()) if symbol["n"] == target.name and symbol["s"] in target.lines]
+    if target.lang in ("javascript", "typescript") and here:
+        target.scope, target.kind = here[0]["sc"], here[0]["k"]
+        if target.kind in ("function", "method"):
+            same = {symbol["s"] for symbol in model["syms"] if (symbol["n"], symbol["sc"], symbol["k"]) == (target.name, target.scope, target.kind)}
+            target.lines = tuple(sorted({*target.lines, *same}))
+        if target.lang == "typescript" and not target.scope:  # a type and a value of one name go by one import
+            lines = (S._read_text(target.path) or "").split("\n")  # skipcq: PYL-W0212
+            merged = re.compile(_TS_TOP + re.escape(target.name) + r"(?![\w$])")
+            target.lines = tuple(sorted({*target.lines, *(number for number, line in enumerate(lines, start=1) if merged.match(line))}))
+    return target
 
 
 def _models(graph, paths):
-    return {path: _whole(model) for path, model in graph.models_for(paths).items()}
+    return {path: _whole(graph, model) for path, model in graph.models_for(paths).items()}
 
 
 # ----------------------------------------------------------------------------- what is renamed with it
@@ -743,9 +797,9 @@ class _Rename:
         self.graph, self.root, self.target, self.hits, self.new = graph, root, target, hits, new
         self.name = target.name
         self.kin = graph._family(target.lang)  # skipcq: PYL-W0212
-        model = _whole(graph._agreed_model(target.path, graph.models_for([target.path]).get(target.path, {})))  # skipcq: PYL-W0212
+        model = _whole(graph, graph._agreed_model(target.path, graph.models_for([target.path]).get(target.path, {})))  # skipcq: PYL-W0212
         graph._target_models()[target.path] = model  # skipcq: PYL-W0212
-        self.family = _Family(graph, root, target, model)
+        self.family = _Family(graph, root, _as_it_stands(target, model), model)
         self.models = _models(graph, sorted(hits))
         self._take_twins()
         self.rivals = self._rivals()
@@ -785,6 +839,8 @@ class _Rename:
         body of Python has for its own is told apart before (see _PythonNames)."""
         if self.kin not in ("python", "js") or not node.scope:
             return False
+        if self.kin == "js" and not re.search(rf"\b(?:function\s*\*?|const|let|var|class)\s+{re.escape(self.name)}(?![\w$])", self._line_of(node)):
+            return True
         model = self.graph._target_models().get(node.path) or self.models.get(node.path, {})  # skipcq: PYL-W0212
         return any(s["k"] in self.graph.CLASS_KINDS and self.graph._label(s) == node.scope for s in model.get("syms", ()))  # skipcq: PYL-W0212
 
@@ -793,7 +849,7 @@ class _Rename:
         it; None for one that is no function's own: a class's, a file's, an object's without a name."""
         line = self._line_of(self.target)
         around = next((s for s in model["syms"] if s["k"] not in self.graph.CLASS_KINDS and self.graph._label(s) == self.target.scope), None)  # skipcq: PYL-W0212
-        if around is None or not re.search(rf"\b(?:fun|def|function)\s+{re.escape(self.name)}\b", line):
+        if around is None or not re.search(rf"\b(?:fun|def|function\s*\*?|const|let|var)\s+{re.escape(self.name)}\b", line):
             return None
         written = (S._read_text(self.target.path) or "").split("\n")[around["s"] - 1 : self.target.line]  # skipcq: PYL-W0212
         return None if re.search(r"\bobject\s*[:{]", "\n".join(written)) else (around["s"], around["e"])
@@ -870,7 +926,8 @@ class _Rename:
     def _handing_on(self):
         until = time.monotonic() + READ_BUDGET_S
         for home in self.homes:
-            whole = _PY_WHOLE.search(S._read_text(home.path) or "") if self.kin == "python" else None  # skipcq: PYL-W0212
+            text = S._read_text(home.path) or ""  # skipcq: PYL-W0212
+            whole, by_default = _PY_WHOLE.search(text) if self.kin == "python" else None, self.kin == "js" and _js_gives_an_object(text)
             if whole:
                 yield f"{_label(home.path)}:{whole.string.count(chr(10), 0, whole.start()) + 1}"
             at = Path(home.path)
@@ -883,7 +940,7 @@ class _Rename:
                 else:
                     model = _models(self.graph, [path]).get(path)
                     file = _File(self.graph, path, model, 0, (self.name, self.new)) if model else None
-                    line = _js_hands_on(file, lambda spec, path=path, home=home: self.graph._js_spec_matches(spec, path, home.path, self.root)) if file else 0  # skipcq: PYL-W0212
+                    line = _js_hands_on(file, lambda spec, path=path, home=home: self.graph._js_spec_matches(spec, path, home.path, self.root), by_default) if file else 0  # skipcq: PYL-W0212
                 if line:
                     yield f"{_label(path)}:{line}"
 
@@ -1121,6 +1178,11 @@ class _Rename:
         return (OTHER, "") if self.target.is_class else (UNSURE, "a label of the call or function around it")
 
     def _js_form(self, file, number, column, before, after):
+        if self.name in _TS_TYPES and file.lang == "typescript" and not self.target.scope and re.search(r"[:<|&,=>]\s*$|\b(?:is|as|extends)\s+$", before) and not re.match(r"\s*\(", after):
+            return UNSURE, "a type of the language has the name too"
+        return self._js_member(file, number, column, before, after)
+
+    def _js_member(self, file, number, column, before, after):
         home = any(file.path == each.path for each in self.homes) and not self.target.scope
         offset = file.offset(number, column)
         if home and (re.search(r"\bexports\s*\.\s*$", before) or any(m.start() < offset < m.end() for m in _JS_EXPORTED.finditer(file.text))):
@@ -1128,17 +1190,17 @@ class _Rename:
         sign, opened = file.opened_by(offset) if _JS_MEMBER.search(before) else ("", -1)
         if sign != "{":
             return None
-        form = file.is_object(opened)
+        form, held = file.is_object(opened), self.target.member and not self.local
         if re.match(r"\s*\??:", after):  # an object's own key, or a property
-            return (UNSURE, "a function that an object has under that name") if self.target.member and _FUNCTION_VALUE.match(after) else (OTHER, "")
+            return (UNSURE, "what an object has under that name") if held and not _NO_FUNCTION.match(after) else (OTHER, "")
         if form == "block":
             return None
         if re.match(r"\s*(?:[,}]|$)", after):
-            return (UNSURE, "both the value and the key of an object") if form == "object" else (OTHER, "")
+            return (UNSURE, "both the value and the key of an object") if form == "object" else (UNSURE, "a property of that name") if held else (OTHER, "")
         given = re.match(r"\s*\??\s*(?:<[^<>]*>)?\s*\(", after)
         if given is None or form == "object" and not re.match(r"\)\s*(?::[^;{}=]*)?\{", file.masked[file.closed_at(offset + len(self.name) + given.end() - 1) :][:400]):
             return None
-        return (UNSURE, "a method that an object has under that name") if self.target.member and form == "object" else (OTHER, "")
+        return (UNSURE, "a method that an object has under that name") if held else (OTHER, "")
 
     # -- uses
 
@@ -1233,6 +1295,8 @@ class _Rename:
         if self.kin != "jvm" or site["receiver"] is not None or self.typed and "use" in site or not (self.target.is_class or site["kind"] in ("call", "ref")):
             return None
         how = self._imports_it(file)
+        if any(node.scope == self.target.scope and self._package(node) == self._package(self.target) for node in self.rivals):
+            return None  # the same import brings that one in
         if not how or "use" in site and self.graph._shadowed(site) is not None:  # skipcq: PYL-W0212
             return None
         near = {key for node in self._classes_around(file, caller) for key in [(node.path, node.label), *((each.path, each.label) for each, _ in self.family.above(node)[0])]}
@@ -1308,6 +1372,8 @@ class _Rename:
             return self._on_the_facade(file, named)
         if site["receiver"] is None or self.target.scope or self._is_home(file, site, named):
             return None
+        if self.kin == "js" and named in ("exports", "module.exports", "console", "Math", "JSON", "Object", "Array", "Promise", "document", "process"):
+            return OTHER, ""
         if self.kin not in ("python", "js") or named in ("self", "cls", "this", "super", "<text>") or site["receiver"].startswith("<new>:"):
             return OTHER, ""
         declared = {file.model["vars"].get(f"{before}{site['receiver']}") for before in ("", "self.", "this.")} - {None}
@@ -1505,7 +1571,7 @@ class _Rename:
         if file.python is not None or self.target.is_class or caller.kind == "file" or caller.is_class:
             return False
         name = re.escape(self.name)
-        lines = file.lines[caller.line - 1 : caller.end]
+        lines = ["" if (file.path, number) in self.family.rows else file.lines[number - 1] for number in range(caller.line, min(caller.end, len(file.lines)) + 1)]
         head = "\n".join(lines[:6]).split("{")[0]
         return bool(
             re.search(rf"[(,]\s*(?:[\w$<>\[\].?]+\s+)?{name}\s*[,):=?]", head)

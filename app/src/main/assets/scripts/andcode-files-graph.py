@@ -628,6 +628,34 @@ def _own_text(masked, opened):
     return "".join(kept)
 
 
+def _closing(masked, opened):
+    """Where the brace at [opened] is closed, or the end of the text."""
+    depth = 0
+    for brace in re.compile(r"[{}]").finditer(masked, opened):
+        depth += 1 if brace.group() == "{" else -1
+        if not depth:
+            return brace.start()
+    return len(masked)
+
+
+def _method_end(masked, at):
+    """Where a method ends whose name and what it is given end at [at]: with its body, or with what it answers where it has none."""
+    depth = 0
+    while at < len(masked):
+        sign, at = masked[at], at + 1
+        if sign == "{":
+            at = _closing(masked, at - 1) + 1
+            if not depth and masked[at : at + 80].split("\n")[0].strip()[:1] not in ("{", "|", "&", "[", ">", "="):
+                return at - 1  # it was no type written in braces: ``size(): { a: number } {``
+        elif sign in "([<":
+            depth += 1
+        elif sign in ")]" or sign == ">" and masked[at - 2] != "=":
+            depth -= 1
+        elif depth <= 0 and (sign in ";}" or sign == "\n" and re.compile(r"\s*[\w$@#*}]").match(masked, at) and masked[max(0, at - 200) : at].rstrip()[-1:] not in tuple(":=|&,>")):
+            return at - 1
+    return len(masked)
+
+
 def _bare_methods(masked, lang, syms):
     """The methods of the classes in [syms] that [syms] has not, see _BARE_METHODS."""
     pattern = _BARE_METHODS.get(lang)
@@ -639,8 +667,8 @@ def _bare_methods(masked, lang, syms):
             start = masked.find("\n", start) + 1
         named = re.compile(rf"(?<![\w$]){re.escape(owner['n'])}(?![\w$])").search(masked, start)
         opened = masked.find("{", named.end() if named else start)
-        if opened < 0:
-            continue
+        if opened < 0 or owner["s"] + masked.count("\n", start, opened) > owner["e"]:
+            continue  # a type without a body
         body = _own_text(masked, opened)
         for match in pattern.finditer(body):
             name = match.group("name")
@@ -650,7 +678,8 @@ def _bare_methods(masked, lang, syms):
             number = masked.count("\n", 0, opened + 1 + match.start("name")) + 1
             if (number, name) not in taken:
                 taken.add((number, name))
-                found.append({"n": name, "k": "method", "s": number, "e": number, "sc": _label(owner)})
+                end = _method_end(masked, opened + 1 + match.end() - (lang == "java"))
+                found.append({"n": name, "k": "method", "s": number, "e": number + masked.count("\n", opened + 1 + match.start("name"), end), "sc": _label(owner)})
     return found
 
 
