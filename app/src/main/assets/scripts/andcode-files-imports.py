@@ -90,14 +90,7 @@ class Imports:
         self.homes = {}  # "go.mod" -> [(what the project calls it, the folder it is in)], and so for the others
         self.spaces = {}  # a namespace of PHP, with the last "\\", -> the folders that composer.json gives it
         for path, text in manifests:
-            kind = os.path.basename(path) if not path.endswith(".gemspec") else "gemspec"
-            if kind == "composer.json":
-                self._name_spaces(text, os.path.relpath(os.path.dirname(path), root).replace(os.sep, "/"))
-            called = _RUST_LIB.search(text) if kind == "Cargo.toml" else None
-            called = called or _CALLED[kind].search(text) if kind in _CALLED else None
-            if called or kind == "gemspec":
-                folder = os.path.relpath(os.path.dirname(path), root).replace(os.sep, "/")
-                self.homes.setdefault(kind, []).append((called.group(1) if called else "", "" if folder == "." else folder))
+            self._manifest(path, text, _joined("", os.path.relpath(os.path.dirname(path), root)))
         self.modules = sorted(self.homes.get("go.mod", ()), key=lambda each: -len(each[0]))
         self.gems = {home for _, home in self.homes.get("gemspec", ())}
         self.exist, self.opened = {}, ("", "", 0)
@@ -111,6 +104,16 @@ class Imports:
             # A module of Python by the last part of its name, any other file by its own.
             own = (folder.rpartition("/")[2] if file == "__init__.py" else file[:-3]) if language == "python" else file
             self.called.setdefault(own, []).append(name)
+
+    def _manifest(self, path, text, folder):
+        """Notes what the [text] of the file [path] that MANIFESTS takes, in the [folder], calls the project or a part of it."""
+        kind = os.path.basename(path) if not path.endswith(".gemspec") else "gemspec"
+        if kind == "composer.json":
+            self._name_spaces(text, folder)
+        called = _RUST_LIB.search(text) if kind == "Cargo.toml" else None
+        called = called or _CALLED[kind].search(text) if kind in _CALLED else None
+        if called or kind == "gemspec":
+            self.homes.setdefault(kind, []).append((called.group(1) if called else "", folder))
 
     def _name_spaces(self, text, folder):
         """Notes the namespaces that the [text] of a composer.json in the [folder] says the places of."""
