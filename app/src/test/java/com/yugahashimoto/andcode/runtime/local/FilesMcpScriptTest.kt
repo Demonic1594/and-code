@@ -34,7 +34,7 @@ class FilesMcpScriptTest : FilesMcpScriptHarness() {
         val included = tool("files_project_map", """{"include": ["*.py"]}""")
         assertTrue(included, included.startsWith("1 source files under ."))
         val clipped = tool("files_project_map", """{"max_chars": 500, "max_files": 1}""")
-        assertTrue(clipped, clipped.startsWith("3 source files under . (first 1 shown)\napp/Greeter.kt"))
+        assertTrue(clipped, clipped.startsWith("3 source files under . (1 shown: ") && clipped.contains("\nweb/app.ts\n"))
     }
 
     @Test

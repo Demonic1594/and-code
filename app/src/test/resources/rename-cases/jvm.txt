@@ -1,0 +1,1250 @@
+#### Java calls a function of a Kotlin file through the class of that file
+$ {"symbol": "fmt"}
+---- p/Util.kt
+package p
+
+fun fmt(a: Int) = a
+---- q/A.java
+package q;
+
+import p.UtilKt;
+
+class A {
+    int t() {
+        return UtilKt.fmt(1);
+    }
+}
+---- q/B.java
+package q;
+
+import static p.UtilKt.fmt;
+
+class B {
+    int t() {
+        return fmt(1);
+    }
+}
+++++ p/Util.kt
+package p
+
+fun zzNew(a: Int) = a
+++++ q/A.java
+package q;
+
+import p.UtilKt;
+
+class A {
+    int t() {
+        return UtilKt.zzNew(1);
+    }
+}
+++++ q/B.java
+package q;
+
+import static p.UtilKt.zzNew;
+
+class B {
+    int t() {
+        return zzNew(1);
+    }
+}
+
+#### the class of a Kotlin file may have a name of its own for Java
+$ {"symbol": "fmt"}
+---- p/Util.kt
+@file:JvmName("Tools")
+
+package p
+
+fun fmt(a: Int) = a
+---- q/A.java
+package q;
+
+import p.Tools;
+
+class A {
+    int t() {
+        return Tools.fmt(1);
+    }
+}
+++++ p/Util.kt
+@file:JvmName("Tools")
+
+package p
+
+fun zzNew(a: Int) = a
+++++ q/A.java
+package q;
+
+import p.Tools;
+
+class A {
+    int t() {
+        return Tools.zzNew(1);
+    }
+}
+
+#### a static method called through a class below
+$ {"symbol": "Outer.help"}
+---- p/Outer.java
+package p;
+
+public class Outer {
+    protected static int help(int a) {
+        return a;
+    }
+}
+---- p/Sub.java
+package p;
+
+class Sub extends Outer {
+    int t() {
+        return help(1) + super.help(3) + Sub.help(4) + Outer.help(5);
+    }
+}
+---- p/Own.java
+package p;
+
+class Own extends Outer {
+    protected static int help(int a) {
+        return 2;
+    }
+
+    int t() {
+        return help(1);
+    }
+}
+++++ p/Outer.java
+package p;
+
+public class Outer {
+    protected static int zzNew(int a) {
+        return a;
+    }
+}
+++++ p/Sub.java
+package p;
+
+class Sub extends Outer {
+    int t() {
+        return zzNew(1) + super.zzNew(3) + Sub.zzNew(4) + Outer.zzNew(5);
+    }
+}
+
+#### a static method that another class imports
+$ {"symbol": "Util.join"}
+---- p/Util.java
+package p;
+
+public class Util {
+    public static String join(String a) {
+        return a;
+    }
+}
+---- q/A.java
+package q;
+
+import static p.Util.join;
+
+class A {
+    String s = join("a");
+}
+---- q/B.java
+package q;
+
+import static p.Util.*;
+
+class B {
+    String t() {
+        return join("a");
+    }
+}
+++++ p/Util.java
+package p;
+
+public class Util {
+    public static String zzNew(String a) {
+        return a;
+    }
+}
+++++ q/A.java
+package q;
+
+import static p.Util.zzNew;
+
+class A {
+    String s = zzNew("a");
+}
+++++ q/B.java
+package q;
+
+import static p.Util.*;
+
+class B {
+    String t() {
+        return zzNew("a");
+    }
+}
+
+#### the nested classes of a sealed class, imported all at once
+$ {"symbol": "Ev.Done"}
+---- p/A.kt
+package p
+
+sealed interface Ev {
+    data class Done(val n: Int) : Ev
+
+    data object No : Ev
+}
+---- q/C.kt
+package q
+
+import p.Ev
+import p.Ev.*
+
+fun f(e: Ev) =
+    when (e) {
+        is Done -> e.n
+        No -> 0
+    }
+
+fun g(): Ev = Done(1)
+++++ p/A.kt
+package p
+
+sealed interface Ev {
+    data class zzNew(val n: Int) : Ev
+
+    data object No : Ev
+}
+++++ q/C.kt
+package q
+
+import p.Ev
+import p.Ev.*
+
+fun f(e: Ev) =
+    when (e) {
+        is zzNew -> e.n
+        No -> 0
+    }
+
+fun g(): Ev = zzNew(1)
+
+#### the nested objects of a sealed class, imported all at once
+$ {"symbol": "Ev.No"}
+---- p/A.kt
+package p
+
+sealed interface Ev {
+    data class Done(val n: Int) : Ev
+
+    data object No : Ev
+}
+---- q/C.kt
+package q
+
+import p.Ev
+import p.Ev.*
+
+fun f(e: Ev) =
+    when (e) {
+        is Done -> e.n
+        No -> 0
+    }
+++++ p/A.kt
+package p
+
+sealed interface Ev {
+    data class Done(val n: Int) : Ev
+
+    data object zzNew : Ev
+}
+++++ q/C.kt
+package q
+
+import p.Ev
+import p.Ev.*
+
+fun f(e: Ev) =
+    when (e) {
+        is Done -> e.n
+        zzNew -> 0
+    }
+
+#### a nested class, imported with all the others of its class
+$ {"symbol": "Outer.State"}
+---- p/Outer.kt
+package p
+
+class Outer {
+    class State(val a: Int)
+}
+---- q/C.kt
+package q
+
+import p.Outer.*
+
+fun f(s: State): State = State(s.a)
+---- r/D.kt
+package r
+
+class State
+
+fun d(s: State) = s
+++++ p/Outer.kt
+package p
+
+class Outer {
+    class zzNew(val a: Int)
+}
+++++ q/C.kt
+package q
+
+import p.Outer.*
+
+fun f(s: zzNew): zzNew = zzNew(s.a)
+
+#### a class of the same package comes before one that a star imports
+$ {"symbol": "Outer.State"}
+---- p/Outer.kt
+package p
+
+class Outer {
+    class State(val a: Int)
+}
+---- q/C.kt
+package q
+
+import p.Outer.*
+
+fun f(s: State): State = State(s.a)
+---- q/D.kt
+package q
+
+class State(val a: Int)
+++++ p/Outer.kt
+package p
+
+class Outer {
+    class zzNew(val a: Int)
+}
+
+#### a nested class of Java, imported with all the others of its class
+$ {"symbol": "Outer.State"}
+---- p/Outer.java
+package p;
+
+public class Outer {
+    public static class State {
+    }
+}
+---- q/C.java
+package q;
+
+import p.Outer.*;
+
+class C {
+    State s = new State();
+}
+++++ p/Outer.java
+package p;
+
+public class Outer {
+    public static class zzNew {
+    }
+}
+++++ q/C.java
+package q;
+
+import p.Outer.*;
+
+class C {
+    zzNew s = new zzNew();
+}
+
+#### an infix function between two values
+$ {"symbol": "plusX"}
+---- A.kt
+package p
+
+infix fun Int.plusX(o: Int) = this + o
+---- B.kt
+package p
+
+fun t() = 1 plusX 2
+++++ A.kt
+package p
+
+infix fun Int.zzNew(o: Int) = this + o
+++++ B.kt
+package p
+
+fun t() = 1 zzNew 2
+
+#### an infix method is asked about where the first value has no known type
+$ {"symbol": "V.dot"}
+---- A.kt
+package p
+
+class V(val x: Int) {
+    infix fun dot(o: V) = x * o.x
+}
+---- B.kt
+package p
+
+fun t(a: V, b: V, dot: Int) = a dot b
+???? asks about
+B.kt:3
+
+#### an expression in a string of Kotlin is code, the text around it is not
+$ {"symbol": "fmt"}
+---- A.kt
+package p
+
+fun fmt(a: Int) = "$a"
+---- B.kt
+package p
+
+fun t(xs: List<Int>) = "x ${if (xs.isEmpty()) "none" else fmt(1)} y fmt"
+
+fun u(xs: List<Int>) = "${xs.filter { it > 1 }.joinToString { fmt(it) }}"
+++++ A.kt
+package p
+
+fun zzNew(a: Int) = "$a"
+++++ B.kt
+package p
+
+fun t(xs: List<Int>) = "x ${if (xs.isEmpty()) "none" else zzNew(1)} y fmt"
+
+fun u(xs: List<Int>) = "${xs.filter { it > 1 }.joinToString { zzNew(it) }}"
+
+#### a Kotlin file with a byte order mark
+$ {"symbol": "render"}
+---- A.kt
+package p
+
+fun render(a: Int) = a
+---- B.kt
+<BOM>package p
+
+fun t() = render(2)
+++++ A.kt
+package p
+
+fun zzNew(a: Int) = a
+++++ B.kt
+<BOM>package p
+
+fun t() = zzNew(2)
+
+#### a declaration on the line of the byte order mark
+$ {"symbol": "render"}
+---- A.kt
+<BOM>fun render(a: Int) = a
+---- B.kt
+fun t() = render(2)
+++++ A.kt
+<BOM>fun zzNew(a: Int) = a
+++++ B.kt
+fun t() = zzNew(2)
+
+#### a method of a Java interface and all that implement it
+$ {"symbol": "Sq.area"}
+---- p/Shape.java
+package p;
+
+interface Shape {
+    double area();
+}
+---- p/Sq.java
+package p;
+
+class Sq implements Shape {
+    public double area() {
+        return 1;
+    }
+}
+---- p/Ci.java
+package p;
+
+class Ci implements Shape {
+    public double area() {
+        return 2;
+    }
+}
+---- p/T.java
+package p;
+
+class T {
+    double t(Shape s) {
+        return s.area();
+    }
+}
+++++ p/Shape.java
+package p;
+
+interface Shape {
+    double zzNew();
+}
+++++ p/Sq.java
+package p;
+
+class Sq implements Shape {
+    public double zzNew() {
+        return 1;
+    }
+}
+++++ p/Ci.java
+package p;
+
+class Ci implements Shape {
+    public double zzNew() {
+        return 2;
+    }
+}
+++++ p/T.java
+package p;
+
+class T {
+    double t(Shape s) {
+        return s.zzNew();
+    }
+}
+
+#### a Java method that says it overrides
+$ {"symbol": "Sq.area"}
+---- p/Shape.java
+package p;
+
+interface Shape {
+    double area();
+}
+---- p/Sq.java
+package p;
+
+class Sq implements Shape {
+    @Override
+    public double area() {
+        return 1;
+    }
+}
+++++ p/Shape.java
+package p;
+
+interface Shape {
+    double zzNew();
+}
+++++ p/Sq.java
+package p;
+
+class Sq implements Shape {
+    @Override
+    public double zzNew() {
+        return 1;
+    }
+}
+
+#### a Java method renamed where the interface declares it
+$ {"symbol": "Shape.area"}
+---- p/Shape.java
+package p;
+
+interface Shape {
+    double area();
+}
+---- p/Sq.java
+package p;
+
+class Sq implements Shape {
+    public double area() {
+        return 1;
+    }
+}
+++++ p/Shape.java
+package p;
+
+interface Shape {
+    double zzNew();
+}
+++++ p/Sq.java
+package p;
+
+class Sq implements Shape {
+    public double zzNew() {
+        return 1;
+    }
+}
+
+#### the entry of a Java enum is not the class
+$ {"symbol": "Item"}
+---- p/Item.java
+package p;
+
+public class Item {
+}
+---- p/Kind.java
+package p;
+
+public enum Kind {
+    Item, Other
+}
+---- p/T.java
+package p;
+
+class T {
+    Kind k = Kind.Item;
+    Item i = new Item();
+}
+++++ p/Item.java
+package p;
+
+public class zzNew {
+}
+++++ p/T.java
+package p;
+
+class T {
+    Kind k = Kind.Item;
+    zzNew i = new zzNew();
+}
+
+#### the entry of a Kotlin enum is not the class
+$ {"symbol": "Item"}
+---- p/Item.kt
+package p
+
+class Item
+---- p/Kind.kt
+package p
+
+enum class Kind { Item, Other }
+
+enum class Named(val s: String) {
+    First("b"),
+    Item("a"),
+    ;
+
+    fun make() = Item()
+}
+---- p/T.kt
+package p
+
+val k = Kind.Item
+val i = Item()
+++++ p/Item.kt
+package p
+
+class zzNew
+++++ p/Kind.kt
+package p
+
+enum class Kind { Item, Other }
+
+enum class Named(val s: String) {
+    First("b"),
+    Item("a"),
+    ;
+
+    fun make() = zzNew()
+}
+++++ p/T.kt
+package p
+
+val k = Kind.Item
+val i = zzNew()
+
+#### an override of Kotlin with the interface above it
+$ {"symbol": "Sq.area"}
+---- A.kt
+package p
+
+interface Shape {
+    fun area(): Int
+}
+
+class Sq : Shape {
+    override fun area() = 1
+}
+
+class Page {
+    fun area() = 2
+}
+
+fun t(s: Sq, p: Page) = s.area() + p.area()
+++++ A.kt
+package p
+
+interface Shape {
+    fun zzNew(): Int
+}
+
+class Sq : Shape {
+    override fun zzNew() = 1
+}
+
+class Page {
+    fun area() = 2
+}
+
+fun t(s: Sq, p: Page) = s.zzNew() + p.area()
+
+#### a method of a Java object without a class of its own
+$ {"symbol": "walk", "file": "p/A.java", "line": 17}
+---- p/A.java
+package p;
+
+import java.util.Iterator;
+
+class A {
+    Iterator<String> t() {
+        return new Iterator<String>() {
+            public boolean hasNext() {
+                walk(1);
+                return false;
+            }
+
+            public String next() {
+                return null;
+            }
+
+            private void walk(int x) {
+                walk(x - 1);
+            }
+        };
+    }
+}
+++++ p/A.java
+package p;
+
+import java.util.Iterator;
+
+class A {
+    Iterator<String> t() {
+        return new Iterator<String>() {
+            public boolean hasNext() {
+                zzNew(1);
+                return false;
+            }
+
+            public String next() {
+                return null;
+            }
+
+            private void zzNew(int x) {
+                zzNew(x - 1);
+            }
+        };
+    }
+}
+
+#### a Java method that overrides one of a library is refused
+$ {"symbol": "A.nextIndex"}
+---- p/A.java
+package p;
+
+import java.util.ListIterator;
+
+class A implements ListIterator<String> {
+    @Override
+    public int nextIndex() {
+        return 1;
+    }
+}
+!!!! refuses
+overrides a method that no class of the project declares
+
+#### an extension of anything, called on a new object
+$ {"symbol": "twice"}
+---- a.kt
+package p
+
+class Box(val n: Int)
+
+fun Any.twice() = 2
+
+val x = Box(1).twice()
+++++ a.kt
+package p
+
+class Box(val n: Int)
+
+fun Any.zzNew() = 2
+
+val x = Box(1).zzNew()
+
+#### an extension of a type parameter, called on a new object
+$ {"symbol": "applyIf"}
+---- a.kt
+package p
+
+class Box(val n: Int)
+
+fun <T> T.applyIf(b: Boolean, f: (T) -> T): T = if (b) f(this) else this
+
+val x = Box(1).applyIf(true) { it }
+++++ a.kt
+package p
+
+class Box(val n: Int)
+
+fun <T> T.zzNew(b: Boolean, f: (T) -> T): T = if (b) f(this) else this
+
+val x = Box(1).zzNew(true) { it }
+
+#### an extension called on a new object of its class
+$ {"symbol": "twice"}
+---- a.kt
+package p
+
+class Box(val n: Int)
+
+fun Box.twice() = 2
+
+val x = Box(1).twice()
+++++ a.kt
+package p
+
+class Box(val n: Int)
+
+fun Box.zzNew() = 2
+
+val x = Box(1).zzNew()
+
+#### an extension of a class of the library, called on a new object
+$ {"symbol": "readSafe"}
+---- a.kt
+package p
+
+import java.io.File
+
+fun File.readSafe() = 2
+
+val x = File("b").readSafe()
+++++ a.kt
+package p
+
+import java.io.File
+
+fun File.zzNew() = 2
+
+val x = File("b").zzNew()
+
+#### a static method of Java on a value that has no known type
+$ {"symbol": "A.of"}
+---- A.java
+public class A {
+    public static A of(int x) {
+        return new A();
+    }
+    public A self() {
+        return this;
+    }
+}
+---- B.java
+class B {
+    void f() {
+        A a = new A();
+        A g = a.self().of(6);
+    }
+}
+???? asks about
+B.java:4
+
+#### a static method of a class that no value is of
+$ {"symbol": "U.of"}
+---- U.java
+public final class U {
+    private U() {}
+    public static int of(int x) {
+        return x;
+    }
+}
+---- B.java
+class B {
+    Object f(java.util.List<String> all) {
+        all.stream().of(1);
+        return U.of(1);
+    }
+}
+++++ U.java
+public final class U {
+    private U() {}
+    public static int zzNew(int x) {
+        return x;
+    }
+}
+++++ B.java
+class B {
+    Object f(java.util.List<String> all) {
+        all.stream().of(1);
+        return U.zzNew(1);
+    }
+}
+
+#### a carriage return in a comment of Java
+$ {"symbol": "A.total"}
+---- A.java
+public class A {
+    public int total(int x) {
+        return x;
+    }
+}
+---- C.java
+// a<CR>class C {
+    int f(A a) {
+        return a.total(1);
+    }
+}
+++++ A.java
+public class A {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ C.java
+// a<CR>class C {
+    int f(A a) {
+        return a.zzNew(1);
+    }
+}
+
+#### a carriage return above the definition
+$ {"symbol": "A.total"}
+---- A.java
+// y<CR><CR>
+public class A {
+    public int total(int x) {
+        return x;
+    }
+}
+---- C.java
+class C {
+    int f(A a) {
+        return a.total(1);
+    }
+}
+++++ A.java
+// y<CR><CR>
+public class A {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ C.java
+class C {
+    int f(A a) {
+        return a.zzNew(1);
+    }
+}
+
+#### a file whose lines end in carriage returns alone
+$ {"symbol": "render"}
+---- a.kt
+package p<CR><CR>fun render(x: Int) = x<CR><CR>val y = render(1)<CR>
+++++ a.kt
+package p<CR><CR>fun zzNew(x: Int) = x<CR><CR>val y = zzNew(1)<CR>
+
+#### a block that builds a map has a method of the name
+$ {"symbol": "Cache.put"}
+---- a.kt
+package p
+
+class Cache {
+    fun put(k: String, v: Int) {}
+
+    fun map() = buildMap { put("a", 1) }
+}
+???? asks about
+a.kt:6
+
+#### a block on an object of a library may have a method of the name
+$ {"symbol": "Cache.put"}
+---- a.kt
+package p
+
+import org.json.JSONObject
+
+class Cache {
+    fun put(k: String, v: Int) {}
+
+    fun map() = JSONObject().apply { put("a", 1) }
+
+    fun other(o: JSONObject) = with(o) { put("b", 1) }
+
+    fun mine(l: List<Int>) = l.forEach { put("c", it) }
+}
+???? asks about
+a.kt:10
+a.kt:8
+
+#### a block that builds a string has a method of the name
+$ {"symbol": "append"}
+---- a.kt
+package p
+
+fun append(x: Int) {}
+
+fun f() = buildString { append("a") }
+???? asks about
+a.kt:5
+
+#### an extension of a library class called on another one
+$ {"symbol": "read"}
+---- a.kt
+package p
+
+import java.io.File
+import java.io.InputStream
+
+fun File.read(): Int = 1
+
+fun f(s: InputStream, buf: ByteArray, g: File) = s.read(buf) + g.read()
+???? asks about
+a.kt:8
+
+#### a value of a Kotlin enum with the name of a class
+$ {"symbol": "Item"}
+---- a.kt
+package p
+
+enum class Kind {
+    Item, Other;
+
+    fun isItem() = this == Item
+}
+
+class Item(val n: Int)
+
+val x = Item(1)
+++++ a.kt
+package p
+
+enum class Kind {
+    Item, Other;
+
+    fun isItem() = this == Item
+}
+
+class zzNew(val n: Int)
+
+val x = zzNew(1)
+
+#### a value of a Java enum with the name of a class
+$ {"symbol": "Item", "file": "Item.java"}
+---- Kind.java
+enum Kind {
+    Item, Other;
+
+    boolean isItem() {
+        return this == Item;
+    }
+}
+---- Item.java
+class Item {
+    static int f(Kind k) {
+        switch (k) {
+            case Item:
+                return 1;
+            default:
+                return 2;
+        }
+    }
+}
+++++ Item.java
+class zzNew {
+    static int f(Kind k) {
+        switch (k) {
+            case Item:
+                return 1;
+            default:
+                return 2;
+        }
+    }
+}
+
+#### a function in a block on an object of a library, and in one on nothing
+$ {"symbol": "put"}
+---- a.kt
+package p
+
+fun put(k: String) = k
+
+fun go(j: org.json.JSONObject) {
+    with(j) {
+        put("a")
+    }
+    listOf(1).forEach {
+        put("b")
+    }
+}
+???? asks about
+a.kt:7
+
+#### a function in blocks that run on nothing
+$ {"symbol": "put"}
+---- a.kt
+package p
+
+fun put(k: String) = k
+
+fun go() {
+    listOf(1).forEach {
+        put("b")
+    }
+    val x = lazy { put("c") }
+    if (true) {
+        put("d")
+    }
+}
+++++ a.kt
+package p
+
+fun zzNew(k: String) = k
+
+fun go() {
+    listOf(1).forEach {
+        zzNew("b")
+    }
+    val x = lazy { zzNew("c") }
+    if (true) {
+        zzNew("d")
+    }
+}
+
+#### a function in a block on a class of the project without the name
+$ {"symbol": "put"}
+---- a.kt
+package p
+
+class Box {
+    var n = 1
+}
+
+fun put(k: String) = k
+
+fun go() = Box().apply {
+    put("b")
+}
+++++ a.kt
+package p
+
+class Box {
+    var n = 1
+}
+
+fun zzNew(k: String) = k
+
+fun go() = Box().apply {
+    zzNew("b")
+}
+
+#### a method in a block on an object of its class
+$ {"symbol": "Box.put"}
+---- a.kt
+package p
+
+class Box {
+    fun put(k: String) = k
+}
+
+fun go() = Box().apply {
+    put("b")
+}
+++++ a.kt
+package p
+
+class Box {
+    fun zzNew(k: String) = k
+}
+
+fun go() = Box().apply {
+    zzNew("b")
+}
+
+#### a function in a block that runs on an interface of the project
+$ {"symbol": "item"}
+---- a.kt
+package p
+
+fun item(k: String) = k
+
+fun Screen(content: ListScope.() -> Unit) = 1
+
+interface ListScope {
+    fun other()
+}
+
+fun go() {
+    Screen(content = {
+        item("b")
+    })
+}
+++++ a.kt
+package p
+
+fun zzNew(k: String) = k
+
+fun Screen(content: ListScope.() -> Unit) = 1
+
+interface ListScope {
+    fun other()
+}
+
+fun go() {
+    Screen(content = {
+        zzNew("b")
+    })
+}
+
+#### a function in the block of a list of Compose
+$ {"symbol": "item"}
+---- a.kt
+package p
+
+fun item(k: String) = k
+
+fun go() {
+    LazyColumn(modifier = M) {
+        item("b")
+    }
+}
+???? asks about
+a.kt:7
+
+#### a class next to the value of an enum of its name
+$ {"symbol": "Item", "file": "p/Item.java"}
+---- p/Kind.java
+package p;
+
+public enum Kind { Item, Other }
+---- p/Item.java
+package p;
+
+public class Item {
+    Item() {}
+    Kind k = Kind.Item;
+    Item me() { return new Item(); }
+}
+++++ p/Item.java
+package p;
+
+public class zzNew {
+    zzNew() {}
+    Kind k = Kind.Item;
+    zzNew me() { return new zzNew(); }
+}
+
+#### a method of a class that stands on one of a library of its name
+$ {"symbol": "A.go"}
+---- A.java
+class A extends lib.A {
+    void go() {}
+    void b() { go(); }
+}
+++++ A.java
+class A extends lib.A {
+    void zzNew() {}
+    void b() { zzNew(); }
+}

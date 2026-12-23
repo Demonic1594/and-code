@@ -105,7 +105,7 @@ server is always used, so the screen offers removal rather than a connect toggle
 AndCode's built-in servers are not written to `config.toml` either. Codex gets all eleven the other agents
 get (`LocalRuntimeInstaller.BUILT_IN_MCPS`): `and-code-files` (read-only but for `files_lint`, the test
 runner, the editing tools and `files_repo_note`, which saves a note for later chats; its search tools write
-and at once remove a small marker file at the project's top, and `files_repo_profile` keeps its profile and
+and at once remove a small marker file at the project's top, and `files_repo_profile` keeps a
 symbol cache under the app's own state folder), `and-code-run` (kept processes and `run_shell`; only
 `run_environment`, `run_list` and `run_logs` are marked read-only), `and-code-chat`, `and-code-sessions`,
 `and-code-watch` (waiting for PR checks, merges and other events), `and-code-checkpoints`, `and-code-deps`,
@@ -353,7 +353,7 @@ follows Codex's own `/side`:
    asks, so `files_lint`, which runs the project's own code, and the editing tools stay out
    (`codexSideForkParams`). Of the tools left in, the search tools write a marker file at the project's top
    and remove it again within milliseconds (about 1.5 seconds at most), to wait for the search index, and
-   `files_repo_profile` keeps its profile and a symbol cache under the app's state folder (see the privacy
+   `files_repo_profile` keeps a symbol cache under the app's state folder (see the privacy
    notice). The same override turns every other built-in server off for the fork: the run server starts,
    stops and runs commands, none of which a side question should do, a message to the user would never be
    shown, a watch could wake the parent chat, and the rest act on the device, the browser, the app's

@@ -50,9 +50,6 @@ import threading
 import time
 
 SYNTAX_ENV = "ANDCODE_SYNTAX"
-# Line breaks str.splitlines() honours besides \n, by which the server numbers a file's lines; the parse
-# counts \n alone, so a file holding one is left to the line patterns.
-_ODD_BREAKS = re.compile("[\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
 CACHE_ENTRIES = 2000  # files whose definitions are kept in memory, the least recently asked for first to go
 
 # The grammar package of each language read by tree, under the name SOURCE_EXTENSIONS gives the language.
@@ -138,15 +135,12 @@ def definitions(language, text, fallback=None):
     The definitions of [text], written in [language], as the server's symbol dicts, or None for a language
     read without a tree. Where the grammar misread part of the file, [fallback] (a function giving the
     line patterns' symbols of the same text) adds what it finds and the parse lacks; where the parse
-    itself fails, or the file has a line break the parse and the server count differently, [fallback]
-    alone answers. Each call gets lists of its own. A member of a companion object carries the object's
+    itself fails, [fallback] alone answers. Each call gets lists of its own. A member of a companion object carries the object's
     name as "companion": Kotlin reaches it as Outer.member, whatever the object is called.
     """
     loaded = _load(language)
     if loaded is None:
         return None
-    if _ODD_BREAKS.search(text):
-        return _own(fallback)
     source = text.encode("utf-8", "replace")
     key = (language, hashlib.blake2b(source, digest_size=16).digest())
     with _LOCK:
@@ -169,14 +163,14 @@ def definitions(language, text, fallback=None):
 def details(language, text, until=None):
     """
     What a parse says about [text], written in [language], beyond its definitions: taken the first time a tool asks
-    for it and kept for the server's life, like the definitions; None where the language has no tree, the file has a
-    line break the parse and the server count differently, the parse fails, or [until] (time.monotonic()) has passed,
+    for it and kept for the server's life, like the definitions; None where the language has no tree,
+    the parse fails, or [until] (time.monotonic()) has passed,
     where a call's tree budget gives one. To be read, never changed: all but "def" are packed rows, a line each and a
     tab between the fields; "def" is what each definition declares, keyed by the first byte of its
     declaration. unpacked turns it into tuples.
     """
     loaded = _load(language)
-    if loaded is None or _ODD_BREAKS.search(text):
+    if loaded is None:
         return None
     source = text.encode("utf-8", "replace")
     key = (language, hashlib.blake2b(source, digest_size=16).digest())
@@ -289,7 +283,7 @@ _VALUE_KEYWORDS = {"val", "var"}  # what makes a constructor parameter a propert
 _TYPE_SYNTAX = {"user_type", "nullable_type", "parenthesized_type", "constructor_invocation"}  # how a type is written
 _BLOCKS = {"block", "function_body", "lambda_literal", "control_structure_body", "when_entry", "class_body", "enum_class_body",
            "annotated_lambda", "source_file"}  # what a local declared straight inside lives in, to its last byte
-_NOT_USES = {"import", "package_header", "qualified_identifier", "type_parameter", "label", "labeled_expression",
+_NOT_USES = {"import", "enum_entry", "package_header", "qualified_identifier", "type_parameter", "label", "labeled_expression",
              "this_expression", "super_expression", "jump_expression", "class_body", "enum_class_body", "source_file",
              "type_constraint", "when_condition"}  # parents of an identifier that is no use of anything
 _WORDS = {"null", "true", "false", "it", "field"}  # what the grammar writes as an identifier and no declaration names
@@ -355,16 +349,43 @@ def _found(core, query, tree):
     return declared, broken, loose
 
 
-def _declarations(core, query, tree):
+# What stands at the top of a Kotlin file that is no script: anything else there is a statement.
+_AT_THE_TOP = {"package_header", "import", "class_declaration", "object_declaration", "function_declaration", "property_declaration",
+               "type_alias", "file_annotation", "shebang", "line_comment", "block_comment"}
+
+
+def _left_out(tree, source):
+    """[(first byte, last byte), ...] of what is misread at the top of a file without an error node of its own: the parts that
+    no node holds, as the parser leaves out the rest where it finds no way on after something it misread, and the statements
+    beside such a part or an error node, as they are what it made of the declarations there."""
+    rows, run, wrong, at = [], [], False, 0
+    for child in [*tree.root_node.children, None]:
+        gap = (at, child.start_byte if child is not None else len(source))
+        left = bool(source[slice(*gap)].strip(b"\xef\xbb\xbf \t\r\n\f;"))
+        if left:
+            rows.append(gap)
+            wrong = True
+        if child is None or child.type in _AT_THE_TOP:
+            rows += run if wrong else []
+            run, wrong = [], left  # what follows the gap is beside it too
+        else:
+            run.append((child.start_byte, child.end_byte))
+            wrong = wrong or child.type == "ERROR"
+        at = child.end_byte if child is not None else at
+    return rows
+
+
+def _declarations(core, query, tree, source):
     """
     ([(first byte, last byte, node, is a definition, declares a type), ...], whole, [(first byte, last
-    byte), ...]) of one file's declarations in document order, and of the error nodes the grammar left.
+    byte), ...]) of one file's declarations in document order, and of the error nodes the grammar left and what it left out.
     [whole] is False when the grammar misread part of the file: an error node, or an annotated expression
     where a declaration should stand. The grammar takes a function that has two annotations of its own and
     a modifier, and more than a comment after it, for an annotated expression:
     `@Preview\n@Composable\nprivate fun CardPreview() { ... }`. One of annotations alone is harmless.
     """
     declared, broken, loose = _found(core, query, tree)
+    broken = [*broken, *_left_out(tree, source)]
     # What lies in an error node was not read as written, so its nesting is unknown: the line patterns read it.
     declared = [item for item in declared if not any(low <= item[0] < high for low, high in broken)]
     declared.sort(key=lambda item: item[0])
@@ -1106,7 +1127,7 @@ def _kotlin_declared(source, declared):
 def _kotlin(loaded, source, fallback):
     core, language, query, _ = loaded
     tree = core.Parser(language).parse(source)
-    declared, whole, _ = _declarations(core, query, tree)
+    declared, whole, _ = _declarations(core, query, tree, source)
     symbols = _kotlin_declared(source, declared)[0]
     return _completed(symbols, whole, fallback)
 
@@ -1115,7 +1136,7 @@ def _kotlin_reading(loaded, source):
     """The reading of one file: what _kotlin_uses gives, parsed for it (a tool that lists definitions never asks)."""
     core, language, query, _ = loaded
     tree = core.Parser(language).parse(source)
-    declared, _, broken = _declarations(core, query, tree)
+    declared, _, broken = _declarations(core, query, tree, source)
     _, groups, locals_, named, anonymous = _kotlin_declared(source, declared)
     return _kotlin_uses(loaded, tree, source, (groups, named, locals_, anonymous), broken)
 

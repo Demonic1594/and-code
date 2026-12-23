@@ -296,6 +296,17 @@ class FilesSyntaxChainDoubtsScriptTest : FilesChainProject() {
         assertEquals("4 likely", reached("copy", 4, CROWDS))
     }
 
+    @Test
+    fun `a text of one very long line does not take the time a chain has`() {
+        source("Boxes", "class PenBox(val tool: Pen)")
+        source("Use", "class Screen(val box: PenBox) {\n    fun one() = listOf(1).map { box.tool.paint() }\n}")
+        val said = "Det var en gang en liten by. Den var ikke stor, men alle var glade i den. ".repeat(800)
+        write("src/demo/Notes.java", "class Notes { static final String T = \"The class of 0. $said\"; }")
+
+        assertEquals("3 exact", reached(PEN))
+        assertEquals("", reached(BRUSH))
+    }
+
     private companion object {
         const val CROWDS = "Crowds"
     }

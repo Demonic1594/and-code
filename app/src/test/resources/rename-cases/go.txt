@@ -1,0 +1,112 @@
+#### a field of a Go struct is not the function
+$ {"symbol": "Render"}
+---- go.mod
+module ex
+
+go 1.21
+---- core/c.go
+package core
+
+func Render(a int) int { return a }
+
+type T struct {
+	Render func(int) int
+}
+
+var X = T{Render: Render}
+---- main.go
+package main
+
+import "ex/core"
+
+func main() {
+	core.X.Render(1)
+	core.Render(2)
+}
+++++ core/c.go
+package core
+
+func zzNew(a int) int { return a }
+
+type T struct {
+	Render func(int) int
+}
+
+var X = T{Render: zzNew}
+++++ main.go
+package main
+
+import "ex/core"
+
+func main() {
+	core.X.Render(1)
+	core.zzNew(2)
+}
+
+#### a package of Go imported with a dot
+$ {"symbol": "Render"}
+---- go.mod
+module ex.com/m
+---- core/core.go
+package core
+
+func Render(x int) int { return x }
+---- a/a.go
+package a
+
+import . "ex.com/m/core"
+
+var X = Render(1)
+++++ core/core.go
+package core
+
+func zzNew(x int) int { return x }
+++++ a/a.go
+package a
+
+import . "ex.com/m/core"
+
+var X = zzNew(1)
+
+#### the field that an embedded type of Go is
+$ {"symbol": "Item"}
+---- go.mod
+module ex.com/m
+---- a.go
+package m
+
+type Item struct{ N int }
+
+type Box struct {
+	Item
+}
+
+func f(b Box) int { return b.Item.N }
+
+var B = Box{Item: Item{1}}
+???? asks about
+a.go:11
+a.go:9
+
+#### a struct of Go made with the field of an embedded type
+$ {"symbol": "Item"}
+---- go.mod
+module m
+---- a.go
+package m
+
+type Item struct{}
+
+type Box struct {
+	Item
+	N int
+}
+
+func f() int {
+	b := Box{Item: Item{}, N: 1}
+	_ = b.Item
+	return 1
+}
+???? asks about
+a.go:11
+a.go:12

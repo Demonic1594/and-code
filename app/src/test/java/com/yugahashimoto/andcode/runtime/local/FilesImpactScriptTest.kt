@@ -33,7 +33,7 @@ class FilesImpactScriptTest : FilesGraphProject() {
         )
         write("tools/new.py", "def fresh():", "    return 1")
 
-        val change = tool("files_impact", "{}")
+        val change = tool(IMPACT, "{}")
         // The old name, no longer listed, still answers.
         val timing = Regex("""\(\d+\.\d s\)""")
         assertEquals(change.replace(timing, ""), tool("files_change_impact", "{}").replace(timing, ""))
@@ -61,10 +61,22 @@ class FilesImpactScriptTest : FilesGraphProject() {
         File(project, "app/src/main/kotlin/demo/Store.kt").delete()
         File(project, "app/src/main/kotlin/demo/Top.kt").delete()
 
-        val change = tool("files_impact", "{}")
+        val change = tool(IMPACT, "{}")
 
         assertTrue(change, change.contains("app/src/main/kotlin/demo/Kept.kt:4 Kept.go still uses removed Store.save"))
         assertTrue(change, change.contains("app/src/main/kotlin/demo/Use.kt:3 use still uses removed top"))
+    }
+
+    @Test
+    fun `a call on a class that overrides the method is one of the method above`() {
+        write("app/src/main/kotlin/demo/Source.kt", "package demo\n\ninterface Source {\n    fun load(): String\n}")
+        write("app/src/main/kotlin/demo/Remote.kt", "package demo\n\nclass Remote : Source {\n    override fun load() = \"a\"\n}")
+        write("app/src/main/kotlin/demo/Loader.kt", "package demo\n\nclass Loader(val from: Remote) {\n    fun go() = from.load()\n}")
+
+        val impact = tool(IMPACT, """{"symbol": "Source.load"}""")
+
+        // The only file that says what Remote stands on is the one that overrides the method.
+        assertTrue(impact, impact.contains("4 likely: Loader.go — fun go() = from.load()"))
     }
 
     @Test
@@ -73,7 +85,7 @@ class FilesImpactScriptTest : FilesGraphProject() {
         write("app/src/loadTest/runner.py", "from app.net import measure", "", "", "def drive():", "    return measure()")
         write("checks/flow.py", "from app.src.loadTest.runner import drive", "", "", "def follow():", "    return drive()")
 
-        val reply = tool("files_impact", """{"symbol": "measure", "file": "app/net.py", "depth": 2}""")
+        val reply = tool(IMPACT, """{"symbol": "measure", "file": "app/net.py", "depth": 2}""")
 
         assertTrue(reply, reply.contains("app/src/loadTest/runner.py"))
         assertTrue(reply, reply.contains("checks/flow.py"))
@@ -107,7 +119,7 @@ class FilesImpactScriptTest : FilesGraphProject() {
         val comment = "/* loud() named in a comment\n       is still not a call */"
         greeter.writeText(greeter.readText().replace("// loud() in a comment is not a call", comment))
 
-        val quiet = tool("files_impact", "{}")
+        val quiet = tool(IMPACT, "{}")
         assertTrue(quiet, quiet.contains("tools/report.py: only docstrings, comments or blank lines in Report.render"))
         assertTrue(quiet, quiet.contains("app/src/main/kotlin/demo/Greeter.kt: only docstrings, comments or blank lines in Greeter.loud"))
         assertTrue(quiet, quiet.contains("No callers affected: the changes touch only docstrings, comments or blank lines."))
@@ -115,13 +127,13 @@ class FilesImpactScriptTest : FilesGraphProject() {
 
         // A change outside every definition is not called comment-only.
         File(project, "tools/limits.py").writeText("LIMIT = 99\n")
-        val mixed = tool("files_impact", "{}")
+        val mixed = tool(IMPACT, "{}")
         assertTrue(mixed, mixed.contains("No callers traced: the changes in definitions touch only docstrings, comments or blank lines,"))
         assertFalse(mixed, mixed.contains("No callers affected"))
 
         // A string is code: changing one is traced.
         greeter.writeText(greeter.readText().replace("\"shout() in a string\"", "\"shout() in a string!\""))
-        val string = tool("files_impact", "{}")
+        val string = tool(IMPACT, "{}")
         assertTrue(string, string.contains("app/src/main/kotlin/demo/Greeter.kt: changed Greeter.loud"))
         assertTrue(string, string.contains("Depth 1, direct callers"))
 
@@ -130,7 +142,7 @@ class FilesImpactScriptTest : FilesGraphProject() {
         script.writeText(script.readText().replace("-gt 0", "-gt 1"))
         val urlFile = File(project, "app/src/main/kotlin/demo/Url.kt")
         urlFile.writeText(urlFile.readText().replace("\$host\"", "\$host/api\""))
-        val loud = tool("files_impact", "{}")
+        val loud = tool(IMPACT, "{}")
         assertTrue(loud, loud.contains("app/src/main/kotlin/demo/Greeter.kt: changed Greeter.loud"))
         assertTrue(loud, loud.contains("tools/run.sh: changed run_it"))
         assertTrue(loud, loud.contains("app/src/main/kotlin/demo/Url.kt: changed url"))
@@ -148,7 +160,7 @@ class FilesImpactScriptTest : FilesGraphProject() {
         val changed = shape.map { it.replace("# c", "# c2").replace("y = 1", "y = 2") }
         write("lib/shape.py", *(changed + setter).toTypedArray())
 
-        val reply = tool("files_impact", "{}")
+        val reply = tool(IMPACT, "{}")
         assertTrue(reply, reply.contains("lib/shape.py: changed C.x"))
         assertFalse(reply, reply.contains("only docstrings, comments or blank lines"))
         assertFalse(reply, reply.contains("No callers affected"))
@@ -163,7 +175,7 @@ class FilesImpactScriptTest : FilesGraphProject() {
         commitAll()
         write("lib/core.py", *(dispatch + listOf("def f():", "    return \"two\"")).toTypedArray())
 
-        val reply = tool("files_impact", "{}")
+        val reply = tool(IMPACT, "{}")
         assertTrue(reply, reply.contains("lib/core.py: changed f"))
         assertFalse(reply, reply.contains("RecursionError"))
     }
@@ -177,7 +189,7 @@ class FilesImpactScriptTest : FilesGraphProject() {
 
         // First, while no file that calls it has been read (and cached) yet.
         write("lib/core.py", "def popular():", "    return 2")
-        val timed = tool("files_impact", "{}", setup = listOf("$graph.IMPACT_BUDGET_S = 0"))
+        val timed = tool(IMPACT, "{}", setup = listOf("$graph.IMPACT_BUDGET_S = 0"))
         assertTrue(timed, timed.contains("lib/core.py: changed popular"))
         assertTrue(
             timed,
@@ -190,13 +202,13 @@ class FilesImpactScriptTest : FilesGraphProject() {
         assertTrue(timed, timed.indexOf("Incomplete:") < timed.indexOf("Found so far: "))
         assertTrue(timed, timed.contains("To narrow it, pass depth: 1, symbol (with file) to trace one definition,"))
 
-        val full = tool("files_impact", """{"symbol": "popular"}""")
+        val full = tool(IMPACT, """{"symbol": "popular"}""")
         assertTrue(full, full.contains("31 caller(s) in 31 file(s)"))
         assertTrue(full, full.contains("Depth 2, indirect"))
         assertFalse(full, full.contains("Incomplete"))
         assertFalse(full, full.contains("Found so far"))
 
-        val capped = tool("files_impact", """{"symbol": "popular"}""", setup = listOf("$graph.MAX_CALLERS = 10"))
+        val capped = tool(IMPACT, """{"symbol": "popular"}""", setup = listOf("$graph.MAX_CALLERS = 10"))
         assertTrue(capped, capped.contains("Found so far: 30 caller(s) in 30 file(s)"))
         assertTrue(capped, capped.contains("Incomplete: 30 callers to depth 1 of 2 passed the limit of 10,"))
         assertTrue(capped, capped.contains("so deeper callers were not traced"))
@@ -205,7 +217,7 @@ class FilesImpactScriptTest : FilesGraphProject() {
 
         // Far more callers at one depth than the limit: matching stops inside that depth too.
         val fewer = listOf("$graph.MAX_CALLERS = 2", "$graph.CALLERS_IN_LEVEL_FACTOR = 5")
-        val crowded = tool("files_impact", """{"symbol": "popular"}""", setup = fewer)
+        val crowded = tool(IMPACT, """{"symbol": "popular"}""", setup = fewer)
         assertTrue(crowded, crowded.contains("Found so far: 10 caller(s) in 10 file(s)"))
         assertTrue(crowded, crowded.contains("Incomplete: more than 10 callers were found at depth 1 of 2,"))
         assertTrue(crowded, crowded.contains("so the rest of that depth and deeper callers were not traced"))
@@ -231,7 +243,7 @@ class FilesImpactScriptTest : FilesGraphProject() {
                 "    return {}",
                 "$graph.models_for = _skipping",
             )
-        val reply = tool("files_impact", """{"symbol": "popular", "depth": 2}""", setup = skipAtDepth2)
+        val reply = tool(IMPACT, """{"symbol": "popular", "depth": 2}""", setup = skipAtDepth2)
         assertTrue(reply, reply.contains("Incomplete: the 10 s time budget ran out at depth 2 of 2, with "))
         assertTrue(reply, reply.contains(" not read yet"))
         assertFalse(reply, reply.contains("that mention 'popular'"))
@@ -247,5 +259,9 @@ class FilesImpactScriptTest : FilesGraphProject() {
             write("app/use_$i.py", "from lib.core import popular", "", "", "def use_$i():", "    return popular()")
         }
         write("app/top.py", "from app.use_0 import use_0", "", "", "def top():", "    return use_0()")
+    }
+
+    companion object {
+        private const val IMPACT = "files_impact"
     }
 }

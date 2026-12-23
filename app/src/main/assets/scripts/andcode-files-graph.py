@@ -60,7 +60,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 7
+MODEL_VERSION = 16
 VALUE_KINDS = {"property", "variable"}  # definitions that are no node of a call graph: nothing calls them
 TREE_BUDGET_S = 2.0  # what one tool call spends on files not yet read by tree before the rest answer by line pattern
 # What one tool call besides spends on reading the files that define the names it resolves (andcode-files-syntax.py,
@@ -104,6 +104,10 @@ C_LIKE = {"kotlin", "java", "javascript", "typescript", "go", "rust", "swift", "
 COMMENTS_SURE = {"kotlin", "java", "go"}
 CHAR_QUOTE = {"kotlin", "java", "rust", "c", "cpp", "csharp", "go", "scala"}
 TRAILING_LAMBDA = {"kotlin", "swift", "scala", "groovy"}
+# Where backquotes stand around a name, not around a string: ``Mockito.`when`(x)``.
+QUOTES_NAMES = {"kotlin", "scala", "swift"}
+# Where "->" is for a member; elsewhere what follows it is a branch's or a lambda's: ``is Quote -> render(it)``.
+ARROW_MEMBERS = {"c", "cpp", "php"}
 CLASS_KINDS = {"class", "interface", "object", "struct", "enum", "trait", "record", "type", "typealias", "protocol", "union"}
 
 KEYWORDS = set(
@@ -115,6 +119,18 @@ KEYWORDS = set(
     print println require init constructor get set where match loop unsafe impl pub use mod go defer select
     """.split()
 )
+
+# The words no method of the language can have for a name, where a line that only looks like a method's head may start with
+# one: KEYWORDS has those of other languages too, and Java and JavaScript have many a method called open, match or require.
+_NO_METHOD = {
+    "java": set(
+        "abstract assert break case catch class continue default do else enum extends final finally for if implements import instanceof "
+        "interface native new package private protected public return static super switch synchronized this throw throws try void volatile while".split()
+    ),
+    "javascript": set("await break case catch class const constructor continue default do else export extends finally for function if import in new return super switch throw try typeof var void while with".split()),
+}
+_NO_METHOD["typescript"] = _NO_METHOD["javascript"]
+_NAMED_AFTER_A_WORD = {"catch", "finally", "return", "throw"}  # what JavaScript lets a method be called, in the body of a class
 
 _RECEIVER = re.compile(r"([\w$]+)\s*(?:\?\.|!!\.|\.|::|->)\s*$")
 _QUALIFIED = re.compile(r"((?:[\w$]+\.)+)\s*$")
@@ -161,9 +177,9 @@ def _token_regex(lang):
         return regex
     parts = []
     if lang in C_LIKE:
-        parts += [r"/\*[\s\S]*?(?:\*/|\Z)", r"//[^\n]*"]
+        parts += [r"/\*[\s\S]*?(?:\*/|\Z)", r"//[^\r\n]*"]
     if lang in ("python", "ruby", "shell", "php"):
-        parts.append(r"#[^\n]*")
+        parts.append(r"#[^\r\n]*")
     if lang == "python":
         parts += [r'"""[\s\S]*?(?:"""|\Z)', r"'''[\s\S]*?(?:'''|\Z)"]
     if lang in ("kotlin", "java", "swift", "scala", "dart"):
@@ -227,13 +243,21 @@ def _scan(text, lang):
     return quiet, pairs, "".join(masked)
 
 
+def without_comments(text, lang):
+    """[text] of a language of C_LIKE with its comments blank and its strings as they are, every place where it was."""
+    return _token_regex(lang).sub(lambda match: re.sub(r"[^\n]", " ", match.group(0)) if match.group(0)[0] == "/" else match.group(0), text)
+
+
 def _assign_ends(symbols, lines, pairs, lang):
     """Fills each symbol's last line: its brace block in brace languages, else its indented body."""
     starts = sorted({s["s"] for s in symbols})
     for symbol in symbols:
         if symbol.get("e"):
             continue
-        start = symbol["s"]
+        start = _after_parameters(lines, symbol["s"]) if lang in C_LIKE else symbol["s"]
+        if start != symbol["s"] and not _goes_on(lines, start):
+            symbol["e"] = start
+            continue
         later = starts[bisect.bisect_right(starts, start) :]
         bound = later[0] if later else len(lines) + 1
         end = None
@@ -242,18 +266,41 @@ def _assign_ends(symbols, lines, pairs, lang):
                 if number in pairs:
                     end = max(pairs[number])
                     break
-        if end is None:
-            base = _indent(lines[start - 1]) if start - 1 < len(lines) else 0
-            end = start
-            for number in range(start + 1, len(lines) + 1):
-                line = lines[number - 1]
-                if not line.strip():
-                    continue
-                if _indent(line) > base:
-                    end = number
-                else:
-                    break
-        symbol["e"] = max(end, start)
+        symbol["e"] = max(_indented_end(lines, start) if end is None else end, start)
+
+
+def _indented_end(lines, start):
+    """The last line of what is indented deeper than line [start], from there on."""
+    base = _indent(lines[start - 1]) if start - 1 < len(lines) else 0
+    end = start
+    for number in range(start + 1, len(lines) + 1):
+        line = lines[number - 1]
+        if not line.strip():
+            continue
+        if _indent(line) <= base:
+            break
+        end = number
+    return end
+
+
+def _after_parameters(lines, start):
+    """The line that ends the parameters of what line [start] declares, where they stand on lines of their own after it: a
+    block that one of them is given is not the body. [start] where they do not."""
+    if start > len(lines) or not lines[start - 1].rstrip().endswith("("):
+        return start
+    base = _indent(lines[start - 1])
+    for number in range(start + 1, len(lines) + 1):
+        line = lines[number - 1]
+        if line.strip() and _indent(line) <= base:
+            return number if line.lstrip().startswith(")") else start
+    return start
+
+
+def _goes_on(lines, number):
+    """Whether what line [number] ends the parameters of may have a body: one opens there, or the line or the next one says
+    more of the declaration."""
+    line, after = lines[number - 1].rstrip(), next((each.strip() for each in lines[number:] if each.strip()), "")
+    return "{" in line or line.endswith((*":,=([<|&?", "->", "=>")) or re.match(r"[{:=|&?]|->|(?:where|throws|extends|implements)\b", after) is not None
 
 
 _KT_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)", re.MULTILINE)
@@ -268,7 +315,57 @@ _JS_IMPORT = re.compile(r"\bimport\s+(?:type\s+)?([\w$*{}\s,]+?)\s+from\s+['\"](
 _JS_REQUIRE = re.compile(r"\b(?:const|let|var)\s+(\{[^}]*\}|[\w$]+)\s*=\s*require\(\s*['\"]([^'\"]+)['\"]\s*\)")
 
 
-def _imports(text, lang):
+def in_code(pattern, text, masked):
+    """The matches of [pattern] in [text] that start in code, by [masked], where comments and strings are blank: an example in
+    the comment above a function imports nothing."""
+    for match in pattern.finditer(text):
+        at = match.start() + len(match.group(0)) - len(match.group(0).lstrip())
+        if not masked[at : at + 1].isspace():
+            yield match
+
+
+def _js_imports(text, masked):
+    """{name: [module, what it is there]} for each name that a JavaScript file imports or requires; "*" for all of the module."""
+    names = {}
+    for match in list(in_code(_JS_IMPORT, text, masked)) + list(in_code(_JS_REQUIRE, text, masked)):
+        clause, spec = match.group(1).strip(), match.group(2)
+        braced = re.search(r"\{([^}]*)\}", clause)
+        if braced:
+            for item in braced.group(1).split(","):
+                bits = item.replace("type ", "").split()
+                if bits:
+                    names[bits[2] if len(bits) >= 3 and bits[1] == "as" else bits[0].rstrip(":")] = [spec, bits[0].rstrip(":")]
+            clause = clause.replace(braced.group(0), "")
+        star = re.search(r"\*\s*as\s+([\w$]+)", clause)
+        if star:
+            names[star.group(1)] = [spec, "*"]
+            clause = clause.replace(star.group(0), "")
+        default = re.search(r"[\w$]+", clause)
+        if default:
+            names[default.group(0)] = [spec, "default" if match.re is _JS_IMPORT else "*"]
+    return names
+
+
+def _python_imports(text):
+    """({name: [module, what it is there]}, the modules that all is imported from) of a Python file; "" for a module itself."""
+    names, star = {}, []
+    for match in _PY_IMPORT.finditer(text):
+        for bits in filter(None, map(str.split, match.group(1).split(","))):
+            if len(bits) >= 3 and bits[1] == "as":
+                names[bits[2]] = [bits[0], ""]
+            else:
+                top = bits[0].split(".")[0]
+                names[top] = [top, ""]
+    for match in _PY_FROM.finditer(text):
+        for bits in filter(None, map(str.split, match.group(2).strip("() \t\n").replace("\n", ",").split(","))):
+            if bits[0] == "*":
+                star.append(match.group(1))
+            else:
+                names[bits[2] if len(bits) >= 3 and bits[1] == "as" else bits[0]] = [match.group(1), bits[0]]
+    return names, star
+
+
+def _imports(text, lang, masked):
     model = {}
     family = FAMILY.get(lang, lang)
     if family == "jvm":
@@ -278,55 +375,14 @@ def _imports(text, lang):
     elif lang == "go":
         package = _GO_PACKAGE.search(text)
         model["pkg"] = package.group(1) if package else ""
-        items = [[m.group(2), m.group(1) or ""] for m in _GO_IMPORT_ONE.finditer(text)]
-        for block in _GO_IMPORT_BLOCK.finditer(text):
+        items = [[m.group(2), m.group(1) or ""] for m in in_code(_GO_IMPORT_ONE, text, masked)]
+        for block in in_code(_GO_IMPORT_BLOCK, text, masked):
             items += [[m.group(2), m.group(1) or ""] for m in _GO_IMPORT_ITEM.finditer(block.group(1))]
         model["imp"] = items
     elif lang == "python":
-        names = {}
-        star = []
-        for match in _PY_IMPORT.finditer(text):
-            for item in match.group(1).split(","):
-                bits = item.split()
-                if not bits:
-                    continue
-                if len(bits) >= 3 and bits[1] == "as":
-                    names[bits[2]] = [bits[0], ""]
-                else:
-                    top = bits[0].split(".")[0]
-                    names[top] = [top, ""]
-        for match in _PY_FROM.finditer(text):
-            module = match.group(1)
-            for item in match.group(2).strip("() \t\n").replace("\n", ",").split(","):
-                bits = item.split()
-                if not bits:
-                    continue
-                if bits[0] == "*":
-                    star.append(module)
-                    continue
-                alias = bits[2] if len(bits) >= 3 and bits[1] == "as" else bits[0]
-                names[alias] = [module, bits[0]]
-        model["py"] = names
-        model["star"] = star
+        model["py"], model["star"] = _python_imports(text)
     elif family == "js":
-        names = {}
-        for match in list(_JS_IMPORT.finditer(text)) + list(_JS_REQUIRE.finditer(text)):
-            clause, spec = match.group(1).strip(), match.group(2)
-            braced = re.search(r"\{([^}]*)\}", clause)
-            if braced:
-                for item in braced.group(1).split(","):
-                    bits = item.replace("type ", "").split()
-                    if bits:
-                        names[bits[2] if len(bits) >= 3 and bits[1] == "as" else bits[0].rstrip(":")] = [spec, bits[0].rstrip(":")]
-                clause = clause.replace(braced.group(0), "")
-            star = re.search(r"\*\s*as\s+([\w$]+)", clause)
-            if star:
-                names[star.group(1)] = [spec, "*"]
-                clause = clause.replace(star.group(0), "")
-            default = re.search(r"[\w$]+", clause)
-            if default:
-                names[default.group(0)] = [spec, "default" if match.re is _JS_IMPORT else "*"]
-        model["js"] = names
+        model["js"] = _js_imports(text, masked)
     return model
 
 
@@ -562,7 +618,7 @@ def _extra_methods(masked, lang, syms, lines, pairs):
         name = match.group(match.lastindex)
         if lang == "java" and match.group(1) in KEYWORDS | {"return", "new", "else", "throw"}:
             continue
-        if name in KEYWORDS:
+        if name in _NO_METHOD[lang]:
             continue
         number = masked.count("\n", 0, match.start()) + 1
         owners = [c for c in classes if c["s"] < number <= c["e"]]
@@ -577,10 +633,149 @@ def _extra_methods(masked, lang, syms, lines, pairs):
         syms.sort(key=lambda s: s["s"])
 
 
+# Methods that neither of those finds, for whoever has to know each place a class declares one: without a body, with one on
+# their own line, and functions kept in a field. Searched for in a class's body with all that is in braces there blank, which
+# may be a hundred thousand spaces: no two parts of a pattern that follow each other may both take them.
+_GIVEN = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"  # what a method is given, brackets in brackets included
+_BARE_METHODS = {
+    "javascript": re.compile(
+        r"(?:(?<=[;{},\n])|^)[ \t]*(?:@[\w.]+(?:" + _GIVEN + r")?\s*)*(?:(?:public|private|protected|static|async|get|set|override|readonly|abstract|declare|accessor)[ \t]+)*(?:\*[ \t]*)?"
+        r"(?P<name>[A-Za-z_$#][\w$]*)[ \t]*(?:[?!][ \t]*)?(?:(?:<[^();]*>)?" + _GIVEN + r"[ \t]*(?=[:;,{}\n]|$)"
+        r"|(?::[^=;\n]*)?=\s*(?:async\b\s*)?(?:function\b|(?:<[^()=;]*>)?" + _GIVEN + r"\s*(?::[^=;]*)?=>|[\w$]+\s*=>)|:\s*(?:<[^()=;]*>)?" + _GIVEN + r"\s*=>)"
+    ),
+    "java": re.compile(
+        r"(?:(?<=[;{}\n])|^)[ \t]*(?:(?:@[\w.]+(?:" + _GIVEN + r")?|public|protected|private|abstract|static|default|final|synchronized|native|strictfp)\s+)*"
+        r"(?:<[^()=;]*>\s*)?(?P<type>[A-Za-z_$][\w.$]*(?:\s*<[^()=;]*>)?(?:\s*\[\s*\])*)\s+(?P<name>[A-Za-z_$][\w$]*)\s*" + _GIVEN + r"[^;{}=()]*[;{]"
+    ),
+}
+_BARE_METHODS["typescript"] = _BARE_METHODS["javascript"]
+
+
+def _own_text(masked, opened):
+    """What stands in the braces opened at [opened], at the same places after them, with all that is in braces there blank."""
+    kept, depth, last = [], 0, opened + 1
+    for brace in re.compile(r"[{}]").finditer(masked, opened):
+        depth += 1 if brace.group() == "{" else -1
+        if depth == (2 if brace.group() == "{" else 0):
+            kept.append(masked[last : brace.end()])
+        elif depth == 1 and brace.start() != opened:
+            kept.append(re.sub(r"[^\n]", " ", masked[last : brace.start()]) + "}")
+        else:
+            continue
+        last = brace.end()
+        if not depth:
+            break
+    return "".join(kept)
+
+
+def _closing(masked, opened):
+    """Where the brace at [opened] is closed, or the end of the text."""
+    depth = 0
+    for brace in re.compile(r"[{}]").finditer(masked, opened):
+        depth += 1 if brace.group() == "{" else -1
+        if not depth:
+            return brace.start()
+    return len(masked)
+
+
+def _method_end(masked, at):
+    """Where a method ends whose name and what it is given end at [at]: with its body, or with what it answers where it has none."""
+    depth = 0
+    while at < len(masked):
+        sign, at = masked[at], at + 1
+        if sign == "{":
+            at = _closing(masked, at - 1) + 1
+            if not depth and masked[at : at + 80].split("\n")[0].strip()[:1] not in ("{", "|", "&", "[", ">", "="):
+                return at - 1  # it was no type written in braces: ``size(): { a: number } {``
+        elif sign in "([<":
+            depth += 1
+        elif sign in ")]" or sign == ">" and masked[at - 2] != "=":
+            depth -= 1
+        elif depth <= 0 and (sign in ";}" or sign == "\n" and re.compile(r"\s*[\w$@#*}]").match(masked, at) and masked[max(0, at - 200) : at].rstrip()[-1:] not in tuple(":=|&,>")):
+            return at - 1
+    return len(masked)
+
+
+def _whole_matches(pattern, body):
+    """The matches of [pattern] in [body], without those whose first angle bracket is closed before the last one: what follows
+    the name in ``Entries<Item<T>, Id>`` is no list of type parameters."""
+    match = pattern.search(body)
+    while match:
+        after, depth = body[match.end("name") : match.end()].lstrip(" \t?!"), 0
+        for at, sign in enumerate(after) if after.startswith("<") else ():
+            depth += (sign == "<") - (sign == ">" and after[at - 1] != "=")
+            if not depth:
+                after = after[at + 1 :].lstrip()
+                break
+        whole = after[:1] not in (",", ">", "[", "|", "&")
+        if whole:
+            yield match
+        match = pattern.search(body, match.end() if whole else match.end("name"))
+
+
+def _body_at(masked, owner, starts):
+    """Where the braces of the class [owner] open, or -1 for a type without a body; [starts] is where each line does."""
+    start = starts[min(owner["s"], len(starts)) - 1]
+    named = re.compile(rf"(?<![\w$]){re.escape(owner['n'])}(?![\w$])").search(masked, start)
+    opened = masked.find("{", named.end() if named else start)
+    return opened if opened >= 0 and owner["s"] + masked.count("\n", start, opened) <= owner["e"] else -1
+
+
+def _is_a_head(match, body, lang):
+    """Whether [match] of _BARE_METHODS in [body] is a method, and no part of a value or a statement that looks like one."""
+    if lang == "java":
+        return match.group("name") not in _NO_METHOD[lang] and match.group("type") not in KEYWORDS
+    before = body[: match.start("name")].rstrip()[-1:]
+    return match.group("name") not in _NO_METHOD[lang] - _NAMED_AFTER_A_WORD and not (before and before in "=+-?:(&|<.")
+
+
+def _bare_methods(masked, lang, syms):
+    """The methods of the classes in [syms] that [syms] has not, see _BARE_METHODS."""
+    pattern = _BARE_METHODS.get(lang)
+    owners = [s for s in syms if s["k"] in CLASS_KINDS] if pattern is not None else []
+    taken = {(s["s"], s["n"]) for s in syms}
+    starts = [0, *(each.end() for each in re.finditer("\n", masked))] if owners else []
+    found = []
+    for owner in owners:
+        opened = _body_at(masked, owner, starts)
+        body = _own_text(masked, opened) if opened >= 0 else ""
+        for match in _whole_matches(pattern, body):
+            name = match.group("name")
+            if not _is_a_head(match, body, lang):
+                continue
+            number = bisect.bisect_right(starts, opened + 1 + match.start("name"))
+            if (number, name) not in taken:
+                taken.add((number, name))
+                end = _method_end(masked, opened + 1 + match.end() - (lang == "java"))
+                found.append({"n": name, "k": "method", "s": number, "e": number + masked.count("\n", opened + 1 + match.start("name"), end), "sc": _label(owner)})
+    return found
+
+
 _CLASS_HEAD = re.compile(r"\b(?:class|interface|object|struct|trait|enum\s+class|enum(?!\s+class\b)|record)\s+([A-Za-z_$][\w$]*)")
-_SUPER_NAME = re.compile(r"(?:[\w$]+\.)*([A-Z][\w$]*)")
+_HEADER_MARK = re.compile(r"[(<)>{;=\n]")  # what may open or end a part of a class's header, or the header itself
+MAX_HEADER = 12_000  # characters of a class's header read: a constructor with many parameters is thousands long
+_SUPER_NAME = re.compile(r"(?<![\w$])(?:[\w$]+\.)*([_$]*[A-Z][\w$]*)")
+_PY_SUPER_NAME = re.compile(r"(?:^|,)\s*(?:\w+\s*\.\s*)*([A-Za-z_]\w*)\s*(?=,|$)")  # any name: a class of Python may be a lower-case one
 
 
+def _python_bases(header):
+    """What stands in the brackets after the name of a Python class, without what is in brackets there: ``Base[T]`` is Base."""
+    header, depth = header.strip(), 0
+    for at, sign in enumerate(header):
+        depth += (sign in "([") - (sign in ")]")
+        if not depth and header[0] == "[" and sign == "]":
+            return _python_bases(header[at + 1 :])  # ``class Box[T](Base):``
+        if not depth:
+            inner = header[1:at]
+            while True:
+                bare = re.sub(r"\[[^\[\]()]*\]|\([^\[\]()]*\)", "", inner)
+                if bare == inner:
+                    return inner
+                inner = bare
+    return ""
+
+
+# Each language's way to write a header; the complexity predates the longer ones being read. skipcq: PY-R1000
 def _supers(masked, lang):
     """Class name -> the simple names of the types it extends or implements, read from its header."""
     family = FAMILY.get(lang, lang)
@@ -588,25 +783,27 @@ def _supers(masked, lang):
         return {}
     found = {}
     for match in _CLASS_HEAD.finditer(masked):
-        i = j = match.end()
-        stop, depth = min(len(masked), i + 600), 0
+        i = match.end()
+        j = stop = min(len(masked), i + MAX_HEADER)
+        depth = 0
         # Read up to the body; generic parameters and a Kotlin primary constructor can span lines.
-        while j < stop:
-            ch = masked[j]
+        for mark in _HEADER_MARK.finditer(masked, i, stop):
+            ch, at = mark.group(), mark.start()
             if ch in "(<":
                 depth += 1
-            elif ch == ")" or (ch == ">" and masked[j - 1] != "-"):
+            elif ch == ")" or (ch == ">" and masked[at - 1] != "-"):
                 depth -= 1
             elif depth <= 0 and ch in "{;=":
+                j = at
                 break
             elif depth <= 0 and ch == "\n":
-                so_far, rest = masked[i:j].rstrip(), masked[j:stop].lstrip()
-                if not so_far.endswith((",", ":")) and not rest.startswith((":", ",", "extends", "implements")):
+                so_far, rest = masked[i:at].rstrip(), masked[at:stop].lstrip()
+                if not so_far.endswith((",", ":", " extends", " implements")) and so_far not in ("extends", "implements") and not rest.startswith((":", ",", "extends", "implements")):
+                    j = at
                     break
-            j += 1
         header = masked[i:j]
         if family == "python":
-            names = header.strip().lstrip("(").split(")")[0] if header.strip().startswith("(") else ""
+            names = _python_bases(header)
         elif family == "js":
             names = " ".join(re.findall(r"\b(?:extends|implements)\s+([^{]+)", header))
         else:
@@ -624,7 +821,7 @@ def _supers(masked, lang):
             names += " " + " ".join(re.findall(r"\b(?:extends|implements)\s+([^{]+)", header))
         names = re.sub(r"<[^<>]*>", "", re.sub(r"<[^<>]*>", "", names))
         names = re.sub(r"\([^()]*\)", "", names)
-        supers = {m.group(1) for m in _SUPER_NAME.finditer(names)} - {match.group(1)}
+        supers = {m.group(1) for m in (_PY_SUPER_NAME if family == "python" else _SUPER_NAME).finditer(names)} - {match.group(1), "object"}
         supers -= {"extends", "implements", "by"}
         if supers:
             found.setdefault(match.group(1), []).extend(sorted(supers))
@@ -632,8 +829,9 @@ def _supers(masked, lang):
 
 
 def _build_model(text, lang, symbols):
-    lines = text.splitlines()
+    lines = S.text_lines(text)
     quiet, pairs, masked = _scan(text, lang)
+    flat = masked.replace("\r", "\n")  # for what is read whatever its line: a carriage return ends one to a compiler
     syms, values = [], []
     for s in symbols:
         # A property or a value is kept apart from the symbols the walk takes for code it can call: files_read_symbol lists both.
@@ -643,11 +841,14 @@ def _build_model(text, lang, symbols):
         (values if s["kind"] in VALUE_KINDS else syms).append(compact)
     _assign_ends(syms, lines, pairs, lang)
     _extra_methods(masked, lang, syms, lines, pairs)
-    model = {"v": MODEL_VERSION, "lang": lang, "syms": syms, "quiet": quiet, "vars": _vars(masked, lang), "sup": _supers(masked, lang)}
+    model = {"v": MODEL_VERSION, "lang": lang, "syms": syms, "quiet": quiet, "vars": _vars(flat, lang), "sup": _supers(flat, lang)}
     if values:
         model["vals"] = values
+    bare = _bare_methods(masked, lang, syms)
+    if bare:
+        model["bare"] = bare  # for a rename, which must know them all; the walk takes them for no code it can call
     model["fields"] = _fields(masked, lang, syms)
-    model.update(_imports(masked if lang not in ("javascript", "typescript", "go") else text, lang))
+    model.update(_imports(flat if lang not in ("javascript", "typescript", "go") else without_comments(text, lang).replace("\r", "\n"), lang, flat))
     return model
 
 
@@ -852,6 +1053,7 @@ def _source_globs():
     return globs
 
 
+# One pass over ripgrep's rows or over the files; the complexity predates paths being listed in fewer calls. skipcq: PY-R1000
 def grep_names(root, names):
     """{path: [(line, text, [(name, column), ...])]} for every whole-word use of [names] under [root]."""
     names = sorted({n for n in names if n})
@@ -868,7 +1070,7 @@ def grep_names(root, names):
             code, out, err = result
             if code not in (0, 1):
                 raise S.ToolError(err.strip() or f"ripgrep exited with {code}")
-            for raw in out.splitlines():
+            for raw in out.split("\n"):
                 if not raw.startswith('{"type":"match"'):
                     continue
                 try:
@@ -897,7 +1099,7 @@ def grep_names(root, names):
         text = S._read_text(path)
         if text is None:
             continue
-        for number, line in enumerate(text.splitlines(), start=1):
+        for number, line in enumerate(S.text_lines(text), start=1):
             found = [(m.group(1), m.start()) for m in pattern.finditer(line)]
             if found:
                 hits.setdefault(str(path), []).append((number, line, found))
@@ -1125,15 +1327,36 @@ def _py_module_matches(module, caller_path, target_parts, root):
     return bool(rest) and target_parts[-len(rest) :] == rest
 
 
+def _js_packages(root):
+    """What the project calls its own JavaScript modules besides their paths, for this tool call; None without the helper."""
+    held = _kept("js packages")
+    if root not in held and S.PACKAGES is not None:
+        listed = S._git_files(Path(root))  # skipcq: PYL-W0212
+        names = listed if listed is not None else (_show_below(path, root) for path in S._regular_files(Path(root)))  # skipcq: PYL-W0212
+        held[root] = S.PACKAGES.Packages(str(root), [name for name in names if S.PACKAGES.MANIFESTS.search(name)], S.read_settings, S._read_text)  # skipcq: PYL-W0212
+    return held.get(root)
+
+
+def _show_below(path, root):
+    return os.path.relpath(path, root).replace(os.sep, "/")
+
+
 def _js_spec_matches(spec, caller_path, target_path, root):
     target = Path(target_path).with_suffix("")
+    if target.name.endswith(".d"):
+        target = target.with_name(target.name[:-2])  # list.d.ts says what list.js has
     targets = {str(target)}
     if target.name == "index":
         targets.add(str(target.parent))
     if spec.startswith("."):
         resolved = os.path.normpath(os.path.join(os.path.dirname(caller_path), spec))
-        resolved = re.sub(r"\.[cm]?[jt]sx?$", "", resolved)
+        resolved = re.sub(r"(?:\.d)?\.[cm]?[jt]sx?$", "", resolved)
         return resolved in targets
+    packages = _js_packages(root)
+    if packages is not None:
+        inside = packages.inside(spec, caller_path)
+        if inside or inside is None and packages.outside(spec, caller_path):
+            return bool(inside) and not targets.isdisjoint(inside)
     parts = [p for p in re.sub(r"^[@~#]/", "", spec).split("/") if p]
     target_parts = _parts_without_suffix(target_path, root)
     return bool(parts) and (target_parts[-len(parts) :] == parts or list(target.parts[-len(parts) :]) == parts)
@@ -1161,9 +1384,9 @@ def _jvm_visibility(model, package, top_name):
 
 def _is_subtype(name, cls, model, target):
     """Whether class [name] extends or implements [cls], directly or through other known classes."""
-    tables = [model.get("sup", {}), _TARGET_MODELS.get(target.path, {}).get("sup", {})]
+    tables = [model.get("sup", {}), _target_models().get(target.path, {}).get("sup", {})]
     # list(): one step, so another worker thread adding a model cannot change the dict mid-loop.
-    tables += [m.get("sup", {}) for m in list(_TARGET_MODELS.values())]
+    tables += [m.get("sup", {}) for m in list(_target_models().values())]
     seen, todo = set(), [name]
     while todo:
         current = todo.pop()
@@ -1189,7 +1412,7 @@ def _declared_level(declared, cls, model, target, unique):
     go by, a single definition of the name makes it likely and several leave it possible."""
     if declared == cls:
         return 3
-    if declared and declared in _TARGET_MODELS.get(target.path, {}).get("sup", {}).get(cls, ()):
+    if declared and declared in _target_models().get(target.path, {}).get("sup", {}).get(cls, ()):
         # Called through an interface or base class the target's class implements.
         return 2
     if declared and _is_subtype(declared, cls, model, target):
@@ -1249,7 +1472,7 @@ def _field_level(model, receiver, caller, site, target, root, unique):
     kinds = _field_types(model, receiver, caller)
     if not kinds:
         return 0
-    target_model = _TARGET_MODELS.get(target.path) or models_for([target.path]).get(target.path, {})
+    target_model = _target_models().get(target.path) or models_for([target.path]).get(target.path, {})
     declaring = next((s for s in target_model.get("syms", ()) if s["k"] in CLASS_KINDS and _label(s) == target.scope), None)
     # How surely the caller's file means the target's class by that name, taken as certain when the model
     # does not list the class.
@@ -1278,7 +1501,7 @@ def assess(site, target, model, caller, root, unique):
 
     if target.member:
         owners = _owners(target)
-        if receiver in (None, "this", "self", "super", "cls", "static") or receiver in owners:
+        if receiver is None or receiver in itself(target.lang) or receiver in owners:
             if receiver in owners or (same_file and owners.intersection(caller_scope)):
                 level = 3
             elif same_file and receiver is None and family == "jvm":
@@ -1306,7 +1529,7 @@ def assess(site, target, model, caller, root, unique):
     if receiver and receiver.startswith("<new>:"):
         return None
     if family == "jvm":
-        package = _TARGET_MODELS.get(target.path, {}).get("pkg", "")
+        package = _target_models().get(target.path, {}).get("pkg", "")
         top = target.scope.split(".")[0] if target.scope else target.name
         if qualified and package and qualified.rstrip(".") in (package, f"{package}.{top}"):
             return 3
@@ -1315,7 +1538,7 @@ def assess(site, target, model, caller, root, unique):
             return 3
         if receiver and receiver[:1].islower() and receiver not in model["vars"]:
             # `other.greetAll()` names another package's function, not this one.
-            packages = {m.get("pkg", "").split(".")[0] for m in list(_TARGET_MODELS.values())}
+            packages = {m.get("pkg", "").split(".")[0] for m in list(_target_models().values())}
             packages.update(fq.split(".")[0] for fq, _, _ in model.get("imp", []))
             if receiver in packages - {""}:
                 return None
@@ -1361,14 +1584,13 @@ def assess(site, target, model, caller, root, unique):
     if lang == "go":
         if os.path.dirname(site["path"]) == os.path.dirname(target.path):
             return 3 if receiver is None else 2
-        if receiver is None:
-            return None
         target_dir = Path(S._rel(os.path.dirname(target.path), root)).parts
+        if receiver is None:  # ``import . "path"`` brings in all the names of a package
+            return 3 if any(alias == "." and _is_go_package(path, target_dir) for path, alias in model.get("imp", [])) else None
         for path, alias in model.get("imp", []):
             name = alias or path.rsplit("/", 1)[-1]
             if name == receiver:
-                tail = path.split("/")[-min(3, len(target_dir)) :] if target_dir else []
-                return 3 if tail and list(target_dir[-len(tail) :]) == tail else None
+                return 3 if _is_go_package(path, target_dir) else None
         # A method on a value (Go methods are top-level functions with a receiver).
         return 2 if unique else 1
     # Other languages: name only.
@@ -1377,7 +1599,52 @@ def assess(site, target, model, caller, root, unique):
     return 2 if unique else 1
 
 
-_TARGET_MODELS = {}
+def _is_go_package(path, folder):
+    """Whether the import [path] of a file of Go is the package in [folder], the parts of its path below the project's root."""
+    tail = path.split("/")[-min(3, len(folder)) :] if folder else []
+    return bool(tail) and list(folder[-len(tail) :]) == tail
+
+
+def _target_models():
+    """{path: model} of the files that this tool call has read so far for the definitions it asks about. No longer than
+    that: a file that is changed between two calls would be answered from what it said before."""
+    return _kept("targets")
+
+
+def itself(lang):
+    """What a file of [lang] calls the object, or the class, that a method runs on: elsewhere it may be a variable like another."""
+    family = _family(lang)
+    return ("self", "cls", "super") if family == "python" else ("this", "super") if family in ("jvm", "js") else ("this", "self", "super", "cls", "static")
+
+
+def _receiver_before(pre, lang):
+    """(what a name is taken from, by the text [pre] before it on its line, None for nothing; whether that is reached through
+    this or self)."""
+    built = _CTOR_CHAIN.search(pre)
+    if built:
+        return "<new>:" + built.group(1), False
+    match = _RECEIVER.search(pre) if lang in ARROW_MEMBERS or not pre.rstrip().endswith("->") else None
+    if match:
+        return match.group(1), bool(_OWN_FIELD.search(pre[: match.start(1)]))
+    return "<expr>" if _CHAIN.search(pre) else None, False
+
+
+def _kind_of_use(pre, post, lang):
+    """How a line uses a name, by the text before it, [pre], and after it, [post]: a "ref" (``::name``), a "call" or another
+    "use"."""
+    if pre.rstrip().endswith("::"):
+        return "ref"
+    called = _CALL_AFTER.match(post) or re.search(r"\bnew\s+$", pre)
+    block = lang in TRAILING_LAMBDA and _LAMBDA_AFTER.match(post) and not re.search(r"\b(?:class|object|interface)\b", pre)
+    return "call" if called or block else "use"
+
+
+def _in_text(pre, lang):
+    """Whether what follows [pre], the text before it on its line, is in a string or a comment."""
+    cleaned = _STRINGS_IN_LINE.sub('""', pre)
+    if re.search(r"[\"'`]", cleaned.replace('""', "")):
+        return True
+    return (lang in C_LIKE and ("//" in cleaned or "/*" in cleaned)) or (lang in ("python", "ruby", "shell") and "#" in cleaned)
 
 
 def classify(model, path, number, text, name, column):
@@ -1385,39 +1652,16 @@ def classify(model, path, number, text, name, column):
     if _quiet(model, number):
         return None
     pre, post = text[:column], text[column + len(name) :]
-    cleaned = _STRINGS_IN_LINE.sub('""', pre)
-    if re.search(r"[\"'`]", cleaned.replace('""', "")):
-        return None
     lang = model["lang"]
-    if (lang in C_LIKE and ("//" in cleaned or "/*" in cleaned)) or (lang in ("python", "ruby", "shell") and "#" in cleaned):
-        return None
-    if _IMPORT_LINE.search(text):
+    if lang in QUOTES_NAMES and pre.endswith("`") and post.startswith("`"):
+        pre, post = pre[:-1], post[1:]
+    if _in_text(pre, lang) or _IMPORT_LINE.search(text):
         return None
     for symbol in model["syms"]:
         if symbol["s"] == number and symbol["n"] == name:
             return None
-    stripped = pre.rstrip()
-    if stripped.endswith("::"):
-        kind = "ref"
-    elif (
-        _CALL_AFTER.match(post)
-        or re.search(r"\bnew\s+$", pre)
-        or (lang in TRAILING_LAMBDA and _LAMBDA_AFTER.match(post) and not re.search(r"\b(?:class|object|interface)\b", pre))
-    ):
-        kind = "call"
-    else:
-        kind = "use"
-    receiver = None
-    own = False
-    match = _RECEIVER.search(pre)
-    built = _CTOR_CHAIN.search(pre)
-    if built:
-        receiver = "<new>:" + built.group(1)
-    elif match:
-        receiver = match.group(1)
-        own = bool(_OWN_FIELD.search(pre[: match.start(1)]))
-    elif _CHAIN.search(pre):
-        receiver = "<expr>"
+    kind = _kind_of_use(pre, post, lang)
+    receiver, own = _receiver_before(pre, lang)
     qualified = None
     dotted = _QUALIFIED.search(pre)
     if dotted and dotted.group(1).count(".") > 1:
@@ -1505,7 +1749,7 @@ class Walk:
             self.level[node.key] = 3
             model = models_for([node.path]).get(node.path)
             if model:
-                _TARGET_MODELS[node.path] = model
+                _target_models()[node.path] = model
 
     # Each hit of the names, placed by the tree where there is one and by the patterns elsewhere, each target weighed both ways; the complexity predates the syntax trees. skipcq: PY-R1000
     def callers(self, frontier, depth, hits=None):
@@ -1515,13 +1759,15 @@ class Walk:
             node = self.nodes[key]
             names.setdefault(node.search_name, []).append(node)
         for path, model in models_for(sorted({n.path for nodes in names.values() for n in nodes})).items():
-            _TARGET_MODELS.setdefault(path, model)
+            _target_models().setdefault(path, model)
         if hits is None or set(hits_names(hits)) - set(names):
             hits = grep_names(self.root, names)
         defs = definitions_in(hits, list(names))
         families, everyone = {}, {}
         for name, found_defs in defs.items():
             langs = models_for(sorted({d[0] for d in found_defs}))
+            for path, model in langs.items():
+                _target_models().setdefault(path, model)  # a class that overrides the method says there what it stands on
             for path, _ in found_defs:
                 family = _family(langs.get(path, {}).get("lang"))
                 families[(name, family)] = families.get((name, family), 0) + 1
@@ -1804,7 +2050,7 @@ def _listed(path, root):
 
 
 # Each way of naming a definition, each with its errors; the complexity predates the syntax trees. skipcq: PY-R1000
-def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_arg="line"):
+def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_arg="line", bare=False):
     """
     (nodes for the definition of [symbol], the grep hits for its name) or a ToolError.
 
@@ -1812,6 +2058,7 @@ def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_ar
     relative to the project [root], relative to the current directory, or absolute, symlinks followed;
     a relative path that fits a defining file in both places is an error that asks for the absolute one.
     [file_arg] and [line_arg] are the arguments the caller reads them from, named in the list of definitions.
+    With [bare], methods of an interface or without a body count as definitions in every language (see _bare_methods).
     """
     symbol = str(symbol or "").strip()
     if not symbol:
@@ -1835,7 +2082,7 @@ def resolve_targets(root, symbol, file=None, line=None, file_arg="file", line_ar
             # their file always is (see _reading), on a cold cache as on a warm one.
             if _answered_by_pattern(path) and any(sym["n"] == name for sym in model["syms"]):
                 model = _agreed_model(path, model)
-            for sym in model["syms"]:
+            for sym in [*model["syms"], *(model.get("bare", ()) if bare else ())]:
                 if sym["n"] != name:
                     continue
                 node = Node(path, sym, model["lang"])
@@ -1913,7 +2160,7 @@ def _importers(text, simple, targets, asked):
     for node in targets:
         if node.key not in asked:
             continue
-        package = _TARGET_MODELS.get(node.path, {}).get("pkg", "").split(".")
+        package = _target_models().get(node.path, {}).get("pkg", "").split(".")
         chains = [[part for part in package + scope + [node.name] if part] for scope in S.scope_variants(node.scope, node.companion)]
         if any(parts[at: at + len(chain)] == chain for chain in chains for at in range(len(parts) - len(chain) + 1)):
             found.append(node)
@@ -2028,7 +2275,7 @@ def reference_labels(simple, qualifier, base, matches, wanted=(), on_line=None):
     if not targets:
         return {}, False, set(), 0
     for node in targets:
-        _TARGET_MODELS[node.path] = models[node.path]
+        _target_models()[node.path] = models[node.path]
     word = re.compile(r"(?<![\w$])" + re.escape(simple) + r"(?![\w$])")
     labels, lines_of, reads, others, read = {}, {}, {}, set(), 0
     for path, number, text, _ in matches:
@@ -2038,8 +2285,8 @@ def reference_labels(simple, qualifier, base, matches, wanted=(), on_line=None):
             continue
         if key not in lines_of:
             source = S._read_text(key)  # skipcq: PYL-W0212 - the server's reader, as models_for reads files by it
-            lines_of[key] = source.splitlines() if source is not None else []
-            _TARGET_MODELS.setdefault(key, model)
+            lines_of[key] = S.text_lines(source) if source is not None else []
+            _target_models().setdefault(key, model)
             reads[key] = _reading(key, model, _tree_until())
             read += reads[key][0] is not None
         raw = lines_of[key]
@@ -2424,7 +2671,8 @@ def _tree_hit(path, model, reading, source, number, name, column):
     start = _line_start(reading, source, number)
     if start is None:
         return None
-    use = _use_at(reading, start + len(_line_text(source, start)[:column].encode("utf-8")), name)
+    at = start + len(_line_text(source, start)[:column].encode("utf-8"))
+    use = _use_at(reading, at, name) or (_use_at(reading, at - 1, name) if source[at - 1 : at] == b"`" else None)
     if use is None:
         return None
     return _site_of(path, source, use, model, reading), _enclosing_of(model, reading, number, use[4])
@@ -2638,7 +2886,7 @@ def _class_paths(candidate):
     in a companion object under the object's name with nothing to tell it was one, so for a candidate whose file was
     so read in this call the path without the object's is taken as well; one read by tree tells, and needs it not.
     """
-    package = _TARGET_MODELS.get(candidate.path, {}).get("pkg", "").split(".")
+    package = _target_models().get(candidate.path, {}).get("pkg", "").split(".")
     scopes = S.scope_variants(candidate.scope, candidate.companion)
     paths = [[part for part in package + list(scope) + [candidate.name] if part] for scope in scopes]
     short = [scope for scope in scopes if scope and not candidate.companion] if _answered_by_pattern(candidate.path) else []
@@ -2717,14 +2965,14 @@ def _read_of(candidate):
     (the reading of the file [candidate] is defined in, [(first byte, what it says of it), ...] of its definitions
     there); (None, []) where the language has no tree or the call's budget for such files (CANDIDATE_BUDGET_S) is spent.
     """
-    model = _TARGET_MODELS.get(candidate.path) or models_for([candidate.path]).get(candidate.path)
+    model = _target_models().get(candidate.path) or models_for([candidate.path]).get(candidate.path)
     reading = _reading(candidate.path, model, _candidates_until())[0] if model is not None else None
     return reading, _defined(reading, candidate.name, candidate.line) if reading is not None else []
 
 
 def _project_type(name):
     """Whether a class called [name] is declared in one of the files this call holds a model of."""
-    return any(symbol["n"] == name and symbol["k"] in CLASS_KINDS for model in list(_TARGET_MODELS.values()) for symbol in model.get("syms", []))
+    return any(symbol["n"] == name and symbol["k"] in CLASS_KINDS for model in list(_target_models().values()) for symbol in model.get("syms", []))
 
 
 def _extension_reaches(site, candidate):
@@ -2739,7 +2987,7 @@ def _extension_reaches(site, candidate):
         return False
     if candidate.scope:
         return _imports_member(site["model"], candidate)
-    package = _TARGET_MODELS.get(candidate.path, {}).get("pkg", "")
+    package = _target_models().get(candidate.path, {}).get("pkg", "")
     return _jvm_visibility(site["model"], package, candidate.name) in ("explicit", "package", "wildcard")
 
 
@@ -2772,7 +3020,7 @@ def _typed_level(declared, candidate, unique, site):
         return _extension_level(declared, site, candidate, mine)
     owners = _owners(candidate)
     if owners:
-        return max(_declared_level(declared, owner, _TARGET_MODELS.get(candidate.path, {}), candidate, unique) for owner in owners)
+        return max(_declared_level(declared, owner, _target_models().get(candidate.path, {}), candidate, unique) for owner in owners)
     return 0 if mine else None
 
 
@@ -2927,31 +3175,32 @@ def _declaring():
     return held["all"]
 
 
+# Bytes of a line that is read for what it declares. A longer one is a text or was made by a tool, and the patterns take
+# time by the square of its length.
+LONGEST_DECLARATION = 400
+
+
 def _lines_with(pattern):
-    """(path, line) of each line of a Kotlin or a Java file of the project that has [pattern] in it, and with no ripgrep
-    of every line of them."""
+    """(path, line) of each line of a Kotlin or a Java file of the project that has [pattern] in it, none longer than
+    LONGEST_DECLARATION, and with no ripgrep of every line of them."""
     root = getattr(_TREE_CALL, "root", None)
     if root is None:
         raise _TimeUp  # no tool that says where to look
     _check_time()
     rg = S._rg()  # skipcq: PYL-W0212 - the server's ripgrep, as grep_names runs it
     if rg:
-        cmd = [rg, "--no-heading", "--with-filename", "--no-line-number", "--null", "--color", "never", "--no-messages",
-               "--max-columns", "400", "--max-filesize", "1M", "-g", "*.kt", "-g", "*.kts", "-g", "*.java", "-e", pattern, "--", str(root)]
+        cmd = [rg, "--json", "--no-messages", "--max-filesize", "1M", "-g", "*.kt", "-g", "*.kts", "-g", "*.java", "-e", pattern, "--", str(root)]
         try:
-            result = S._run(cmd, cwd=str(root))  # skipcq: PYL-W0212
+            found = S._rg_texts(cmd, root, LONGEST_DECLARATION)  # skipcq: PYL-W0212
         except S.ToolError as exc:  # it took too long
             raise _TimeUp from exc
-        if result is not None and result[0] in (0, 1):
-            for row in result[1].splitlines():
-                path, _, text = row.partition("\0")
-                if text:
-                    yield (path if os.path.isabs(path) else str(Path(root, path))), text
+        if found is not None:
+            yield from ((path, text) for path, texts in found for text in texts)
             return
     for path in S.list_files(root):
         _check_time()
         if _language(path) in ("kotlin", "java"):
-            for text in (S._read_text(path) or "").splitlines():  # skipcq: PYL-W0212
+            for text in S.text_lines(S._read_text(path) or ""):  # skipcq: PYL-W0212
                 yield str(path), text
 
 
@@ -3058,17 +3307,15 @@ def _words_at(pattern, language, *globs):
     _check_time()
     rg = S._rg()  # skipcq: PYL-W0212
     if rg:
-        groups = "".join(f"${{{number}}}" for number in range(1, re.compile(pattern).groups + 1)) + "|"  # an empty row is not printed
-        cmd = [rg, "-U", "-o", "-r", groups, "--no-heading", "--with-filename", "--null", "--no-line-number", "--color", "never", "--no-messages",
-               "--max-filesize", "1M", *(part for glob in globs for part in ("-g", glob)), "-e", pattern, "--", str(root)]
+        cmd = [rg, "--json", "-U", "--no-messages", "--max-filesize", "1M", *(part for glob in globs for part in ("-g", glob)), "-e", pattern, "--", str(root)]
         try:
-            result = S._run(cmd, cwd=str(root))  # skipcq: PYL-W0212
+            found = S._rg_texts(cmd, root)  # skipcq: PYL-W0212
         except S.ToolError as exc:  # it took too long
             raise _TimeUp from exc
-        if result is not None and result[0] in (0, 1):
-            for row in result[1].splitlines():
-                path, _, word = row.rstrip("|").partition("\0")
-                yield (path if os.path.isabs(path) else str(Path(root, path))), word
+        if found is not None:
+            for path, texts in found:
+                for match in filter(None, (re.match(pattern, text) for text in texts)):
+                    yield path, "".join(filter(None, match.groups()))
             return
     for path in S.list_files(root):
         _check_time()
@@ -3931,7 +4178,7 @@ def _package_of(path):
     """The package of the file [path], kept for the tool call: a use is weighed against every definition of its name."""
     known = _kept("packages")
     if path not in known:
-        known[path] = (_TARGET_MODELS.get(path) or models_for([path]).get(path, {})).get("pkg", "")
+        known[path] = (_target_models().get(path) or models_for([path]).get(path, {})).get("pkg", "")
     return known[path]
 
 
@@ -3991,7 +4238,7 @@ def tool_callees(args):
             text = S._read_text(node.path)
             if model is None or text is None:
                 continue
-            _TARGET_MODELS[node.path] = model
+            _target_models()[node.path] = model
             # The definition asked about is read by tree whatever the call has spent on finding it: on a cold cache,
             # finding its name among many files spends the tree budget before this point.
             reading, source = _reading(node.path, model, None)
@@ -4002,8 +4249,8 @@ def tool_callees(args):
                 sites += [(node, site, name) for site, name in read]
                 continue
             _, _, masked = _scan(text, model["lang"])
-            lines = masked.splitlines()
-            raw = text.splitlines()
+            lines = S.text_lines(masked)
+            raw = S.text_lines(text)
             nested = [s for s in model["syms"] if s["s"] > min(node.lines) and s["e"] <= node.end and not (s["s"] in node.lines)]
             for number in range(min(node.lines), min(node.end, len(lines)) + 1):
                 if any(s["s"] <= number <= s["e"] for s in nested):
@@ -4031,7 +4278,7 @@ def tool_callees(args):
                 if lang:
                     candidates.append(Node(path, symbol, lang))
             for candidate in candidates:
-                _TARGET_MODELS.setdefault(candidate.path, models_for([candidate.path]).get(candidate.path, {}))
+                _target_models().setdefault(candidate.path, models_for([candidate.path]).get(candidate.path, {}))
             unique = len([c for c in candidates if _family(c.lang) == _family(model["lang"])]) <= 1
             evidence = _receiver_evidence(site, candidates) if "use" in site else None
             matched = False
@@ -4388,7 +4635,7 @@ def _changed_definitions(root, base):
                     removed_nodes.append(node)
                     removed.append(node.label)
             if entry["new"] is None or not new_model:
-                _TARGET_MODELS[entry["old"]] = old_model
+                _target_models()[entry["old"]] = old_model
         if names or new_names or removed or quiet_names:
             bits = []
             if names:
@@ -4700,6 +4947,7 @@ def _block_end(path, lang, line):
     return line
 
 
+# A search per kind of implementation; the complexity predates lines being numbered one way. skipcq: PY-R1000
 def _overrides(impls, member):
     """{id(impl): [(line, label)]} for the methods named [member] each implementation declares."""
     paths = sorted({impl.path for impl in impls})
@@ -4721,7 +4969,7 @@ def _overrides(impls, member):
                     rows.append(sym["s"])
             if not rows:
                 # Members of an anonymous body are often not listed as symbols: look for the declaration itself.
-                lines = (S._read_text(impl.path) or "").splitlines()
+                lines = S.text_lines(S._read_text(impl.path) or "")  # skipcq: PYL-W0212
                 declare = re.compile(r"\b(?:fun|def|function|override)\b[^\n(]*\b" + re.escape(member) + r"\s*[(<]|^\s*(?:@\w+\s+)*(?:public\s+|protected\s+)?[\w<>\[\],.?]+\s+" + re.escape(member) + r"\s*\(")
                 for number in range(impl.line, min(end, len(lines)) + 1):
                     if declare.search(lines[number - 1]) and not _quiet(model, number):
