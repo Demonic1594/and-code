@@ -79,8 +79,10 @@ _QUERIES = {
 """,
 }
 
-# Every identifier of a file: each is a declaration's name, a local's, or a use, as its parent says.
-IDENTIFIERS = {"kotlin": "(identifier) @id"}
+# Every identifier of a file: each is a declaration's name, a local's, or a use, as its parent says; each function
+# written as a value, whose own receiver may be what a name in it means; and each enum entry with a body.
+IDENTIFIERS = {"kotlin": "(identifier) @id (lambda_literal) @lambda (anonymous_function) @function (enum_entry) @entry"
+               " (getter) @accessor (setter) @accessor"}
 
 BUNDLE_ENV = "ANDCODE_SYNTAX_HOME"
 BUNDLE = "/usr/local/lib/andcode/syntax"  # where AndCode unpacks the packages it builds for the guest
@@ -169,8 +171,8 @@ def details(language, text, until=None):
     What a parse says about [text], written in [language], beyond its definitions: taken the first time a tool asks
     for it and kept for the server's life, like the definitions; None where the language has no tree, the file has a
     line break the parse and the server count differently, the parse fails, or [until] (time.monotonic()) has passed,
-    where a call's tree budget gives one. To be read, never changed: "use", "loc" and "err" are packed rows, a line
-    each and a tab between the fields; "def" is what each definition declares, keyed by the first byte of its
+    where a call's tree budget gives one. To be read, never changed: all but "def" are packed rows, a line each and a
+    tab between the fields; "def" is what each definition declares, keyed by the first byte of its
     declaration. unpacked turns it into tuples.
     """
     loaded = _load(language)
@@ -200,30 +202,75 @@ def details(language, text, until=None):
 _STEPS = {"": ("call", ""), "?": ("expr", ""), "this": ("this", ""), "super": ("super", "")}
 
 
+def _step(at, part):
+    """The step that [part] of a packed chain stands for, the [at]th from the outermost (see unpacked)."""
+    if part.startswith("this@"):
+        return "this", part[5:]
+    return _STEPS.get(part, ("name" if at == 0 else "member", part))
+
+
 def unpacked(extra):
     """
     [extra], what details gives, as tuples. "use": (name, first byte, kind, steps, owner) of each use, where the kind
     is "c" a call, "m" a member called, "r" a member read, "t" a type, "v" a value, "f" a function reference; the steps
     are what stands before the dot, outermost first: ("name", n) a name used on its own, ("member", n) what follows a
-    dot, ("call", "") a name called for what it returns, ("this", ""), ("super", "") or ("expr", "") what no
-    declaration tells; and the owner is the first byte of the definition the use sits in, -1 at the top of a file.
+    dot, ("call", "") a name called for what it returns, ("this", "") or ("this", label) for ``this@label``,
+    ("super", "") or ("expr", "") what no declaration tells; and the owner is the first byte of the definition the use
+    sits in, -1 at the top of a file.
     "loc": (name, type, first byte, last byte, callable) of each parameter and each value declared in a function, the
     callable being "f" where a call calls the value (a function's type, a lambda, a function reference, a lambda's
     parameter) and "" elsewhere. "def": the first byte of each declaration -> (name, line, kind, last byte, parameters,
     return type, type, receiver, supertypes, modifiers), where parameters are "name:Type" joined by commas and an
     absent part is "". "err": (first byte, last byte) of each part the grammar misread, from which no use is taken;
-    a file that has none was read whole.
+    a file that has none was read whole. "anon": the first byte of each anonymous object, and of each enum entry with a
+    body -> (last byte, supertypes).
+    "lam": (first byte, last byte, (name, ...)) of each function written as a value that may have a receiver: the names
+    are those of what it is given to, "." before one that follows a dot, "?" among them where that is not said, and there are none where it has a receiver for certain (a
+    lambda given to apply, run, with, buildList; ``fun Other.() { }``). "own": (name, first byte, last
+    byte) of each type parameter, and of each constructor parameter that is no property, in the declaration it belongs
+    to. "bare": as _without_this gives them. "cast": the first byte of each place where ``this`` is asked what it is, or
+    taken for something else, and "is": where anything is. Every type is its last name alone; where one is written with more,
+    "full" has it: (first byte of the declaration or of the anonymous object, last name) -> as written, or "" where the
+    same declaration writes two types that end alike; a local's under ("loc", its first byte, its name).
     """
-    uses = []
-    for line in extra["use"].split("\n") if extra["use"] else []:
-        name, offset, kind, chain, owner = line.split("\t")
-        steps = tuple(_STEPS.get(part, ("name" if at == 0 else "member", part)) for at, part in enumerate(chain.split(".")))
-        steps = steps if chain else ()
-        uses.append((name, int(offset), kind, steps, int(owner)))
-    locals_ = [tuple(row[:2]) + (int(row[2]), int(row[3])) + (row[4],) for row in (line.split("\t") for line in extra["loc"].split("\n") if line)]
-    defs = {int(start): (values[0], values[1], values[2], values[3]) + tuple(values[4:]) for start, values in extra["def"].items()}
-    errors = [tuple(int(part) for part in row.split("\t")) for row in extra["err"].split("\n")] if extra["err"] else []
-    return {"use": uses, "loc": locals_, "def": defs, "err": errors}
+    uses = [(name, int(offset), kind, _steps(chain), int(owner)) for name, offset, kind, chain, owner in _rows(extra["use"])]
+    full = {}
+    locals_ = []
+    for name, typed, first, last, callable_ in _rows(extra["loc"]):
+        if "." in typed:
+            full["loc", int(first), name] = typed
+        locals_.append((name, typed.rpartition(".")[2], int(first), int(last), callable_))
+    defs = {int(start): tuple(values[:4]) + _bare(int(start), values[4:9], full) + tuple(values[9:]) for start, values in extra["def"].items()}
+    anonymous = {int(start): (int(end), *_bare(int(start), [supers], full)) for start, end, supers in _rows(extra["anon"])}
+    lambdas = [(int(first), int(last), tuple(names.split(",")) if names else ()) for first, last, names in _rows(extra["lam"])]
+    own = [(name, int(first), int(last)) for name, first, last in _rows(extra["own"])]
+    errors, bare, cast, asked = ([tuple(map(int, row)) for row in _rows(extra[key])] for key in ("err", "bare", "cast", "is"))
+    return {"use": uses, "loc": locals_, "def": defs, "err": errors, "anon": anonymous, "lam": lambdas, "own": own, "full": full,
+            "bare": bare, "cast": [offset for offset, in cast], "is": [offset for offset, in asked]}
+
+
+def _rows(packed):
+    """The parts of each line of [packed], a list as details packs it."""
+    return [line.split("\t") for line in packed.split("\n") if line]
+
+
+def _steps(chain):
+    """The steps before the dot of a use, as unpacked gives them."""
+    return tuple(_step(at, part) for at, part in enumerate(chain.split("."))) if chain else ()
+
+
+def _bare(start, parts, full):
+    """[parts], the types a declaration at the byte [start] writes, each as its last name alone; the others go to [full]
+    (see unpacked)."""
+    if not any("." in part for part in parts):
+        return tuple(parts)
+    written = [each.rpartition(":")[2] for part in parts for each in part.split(",") if each]
+    for each in written:
+        last = each.rpartition(".")[2]
+        if "." in each or (start, last) in full:
+            alike = {other for other in written if other.rpartition(".")[2] == last}
+            full[start, last] = each if len(alike) == 1 else ""
+    return tuple(re.sub(r"[^,:]*\.", "", part) for part in parts)
 
 
 def _own(fallback):
@@ -431,14 +478,14 @@ def _name_nodes(node):
 
 
 def _simple_type(source, node):
-    """The base name of a type as [node] writes it: `Map<String, Int>?` gives Map; None where it is not written as a
-    name (a function type, a ``*``)."""
+    """The name of a type as [node] writes it: `Map<String, Int>?` gives Map, `Coordinator.State` both of its names
+    (unpacked parts them); None where it is not written as a name (a function type, a ``*``)."""
     while node is not None and node.type in ("nullable_type", "parenthesized_type", "constructor_invocation"):
         node = node.named_children[0] if node.named_children else None
     if node is None or node.type != "user_type":
         return None
     names = [child for child in node.children if child.type == "identifier"]
-    return _text(source, names[-1]) if names else None
+    return ".".join(_text(source, name) for name in names) if names else None
 
 
 def _type_node(node):
@@ -522,13 +569,19 @@ def _kotlin_supertypes(source, node):
     return [name for name in names if name]
 
 
+def _extended_type(source, named):
+    """The type an extension is written for, which stands before the dot at the node [named] (``fun Type.name``,
+    ``val Type.name``); "" where the declaration is none."""
+    before = named.prev_named_sibling if named is not None else None
+    if before is not None and before.type in _TYPE_SYNTAX and source[before.end_byte: before.end_byte + 1] == b".":
+        return _simple_type(source, before) or ""
+    return ""
+
+
 def _function_detail(source, node, parts):
     """Fills [parts] with what the function [node] declares: its parameters as ``name:Type``, its return type and, for an
     extension, the type it is written for (``fun Type.name``)."""
-    named = node.child_by_field_name("name")
-    before = named.prev_named_sibling
-    if before is not None and before.type in _TYPE_SYNTAX and source[before.end_byte: before.end_byte + 1] == b".":
-        parts[3] = _simple_type(source, before) or ""
+    parts[3] = _extended_type(source, node.child_by_field_name("name"))
     parameters = next((child for child in node.named_children if child.type == "function_value_parameters"), None)
     if parameters is not None:
         parts[0] = ",".join(_kotlin_parameter(source, each) for each in parameters.named_children if each.type == "parameter")
@@ -564,6 +617,7 @@ def _kotlin_detail(source, node):
         parts[4] = ",".join([name for name in [_alias_target(source, node)] if name])
     else:
         parts[2] = _value_detail(source, node)
+        parts[3] = _extended_type(source, next((child for child in node.named_children if child.type == "variable_declaration"), None))
     return parts
 
 
@@ -601,7 +655,7 @@ def _function_end(node):
     no value of the function around it.
     """
     owner = node.parent
-    while owner is not None and owner.type not in ("function_declaration", "secondary_constructor", "function_type"):
+    while owner is not None and owner.type not in ("function_declaration", "anonymous_function", "secondary_constructor", "function_type"):
         owner = owner.parent
     if owner is None:
         return _FOREVER
@@ -619,19 +673,31 @@ def _kotlin_value(source, node):
     outer = node.parent.parent
     if outer is None:
         return None
-    name = _text(source, node)
+    if outer.type == "multi_variable_declaration" and outer.parent is not None and outer.parent.type == "for_statement":
+        outer = outer.parent  # `for ((key, value) in map)`
+    scope = _value_scope(node, outer)
+    if scope is None:
+        return None
     typed = _type_after(source, node) or _made_type(source, node.parent) or ""
-    callable_ = "f" if outer.type == "lambda_parameters" or _callable_type(_type_node(node)) or _callable_value(node.parent) else ""
+    called = outer.type == "lambda_parameters" or _callable_type(_type_node(node)) or _callable_value(node.parent)
+    return (_text(source, node), typed, *scope, "f" if called and outer.type != "for_statement" else "")
+
+
+def _value_scope(node, outer):
+    """(first byte, last byte) of where the value of _kotlin_value is in scope, declared in the construct [outer]; None
+    where that is none that declares one."""
     if outer.type == "lambda_parameters":
-        lam = outer.parent
-        return name, typed, node.start_byte, lam.end_byte if lam is not None else _FOREVER, callable_
+        return node.start_byte, outer.parent.end_byte if outer.parent is not None else _FOREVER
     if outer.type == "for_statement":
-        return name, typed, outer.start_byte, outer.end_byte, ""
+        # In scope in what is repeated: `for (item in item.children)` goes through those of an outer item.
+        return next((child.end_byte for child in outer.children if child.type == ")"), outer.start_byte), outer.end_byte
+    if outer.type == "when_subject":  # `when (val result = load()) { ... }`
+        return outer.end_byte, outer.parent.end_byte
     if outer.type in ("property_declaration", "multi_variable_declaration"):
         # A value declared in a function is in scope from the end of its own declaration: `val x = x + 1` reads
         # an outer x, and `val hunks = hunks(lines)` calls the function.
         held = outer if outer.type == "property_declaration" else outer.parent
-        return name, typed, held.end_byte if held is not None else node.start_byte, _scope_end(node.parent), callable_
+        return held.end_byte if held is not None else node.start_byte, _scope_end(node.parent)
     return None
 
 
@@ -639,7 +705,7 @@ def _kotlin_local(source, node):
     """
     [(name, type, first byte, last byte, callable)] of the parameter, the caught value or the declared value the
     identifier [node] names, and where it goes out of scope; [] where it names none. A parameter lives to the end of
-    its function, a caught value to the end of its block.
+    its function, a caught value to the end of its block, and what a setter is given has the property's type.
     """
     if node is None:
         return []
@@ -653,14 +719,19 @@ def _kotlin_local(source, node):
         row = (_text(source, node), _type_after(source, node) or "", node.start_byte, end, callable_) if end is not None else None
     elif parent.type == "variable_declaration":
         row = _kotlin_value(source, node)
+    elif parent.type == "setter" and node == parent.named_children[0]:
+        row = (_text(source, node), _type_after(source, node) or _value_detail(source, parent.parent), node.start_byte, parent.end_byte, "")
     return [row] if row else []
+
+
+_LABELLED = re.compile(r"this@\w+")
 
 
 def _chain(source, node):
     """
     What stands before the dot of a member use whose base is [node], outermost first, joined by dots: a name, a
-    member, ``this``, ``super``, nothing after a name that is called for what it returns (``foo..bar``), or ``?``
-    for a receiver no declaration tells.
+    member, ``this`` (with its label: ``this@Outer``), ``super``, nothing after a name that is called for what it
+    returns (``foo..bar``), or ``?`` for a receiver no declaration tells.
     """
     steps = []
     while True:
@@ -669,7 +740,10 @@ def _chain(source, node):
             steps.append(_text(source, node))
             break
         if kind in ("this_expression", "super_expression"):
-            steps.append("this" if kind == "this_expression" else "super")
+            # `this@Outer` keeps its label: it is not the innermost class. A label of odd spelling tells nothing.
+            written = _text(source, node)
+            labelled = "@" in written and kind == "this_expression"
+            steps.append(kind.split("_")[0] if not labelled else written if _LABELLED.fullmatch(written) else "?")
             break
         if kind == "navigation_expression" and node.named_children:
             steps.append(_text(source, node.named_children[-1]).lstrip(":"))
@@ -803,6 +877,135 @@ class _Open:
         return self.stack[-1][2] if self.stack else -1
 
 
+# Kotlin's own functions whose lambda has a receiver, as _callees gives them: a name in it, or `this`, may be that one's.
+# (That of `sequence` has nothing but `yield`.)
+_RECEIVER_LAMBDAS = {".apply", ".run", ".runCatching", "with", "buildList", "buildMap", "buildSet", "buildString"}
+
+
+def _callees(source, node):
+    """[name, ...] of what the expression [node] names last, "." before one that follows a dot: of a call what it calls,
+    of ``f<T>`` (which the grammar reads as a comparison) and of an infix call each of the names."""
+    kind = node.type
+    if kind == "identifier":
+        return [_text(source, node)]
+    if kind == "navigation_expression" and node.named_children:
+        return ["." + _text(source, node.named_children[-1]).lstrip(":")]
+    if kind == "call_expression" or kind in _WRAPPERS:
+        return _callees(source, node.named_children[0]) if node.named_children else []
+    if kind in ("binary_expression", "infix_expression"):
+        return [name for child in node.named_children for name in _callees(source, child)]
+    return []
+
+
+def _called_with(source, call, given):
+    """What _callees gives for the [call] that [given] is an argument of, "?" besides where it calls no name but a value
+    (``slots.first()({ })``, ``(slots.last()) { }``, ``(one ?: slots.first()) { }``); the lambda after the arguments of a
+    call (``slots.first(1) { }``), which the grammar reads as a call of that call, is given to what that one calls."""
+    called = call.named_children[0]
+    if given.type == "annotated_lambda" and called.type == "call_expression":
+        called = called.named_children[0]
+    return _callees(source, called) + ([] if called.type in ("identifier", "navigation_expression") else ["?"])
+
+
+def _given_to(source, made):
+    """
+    [name, ...] of what the function written as a value [made] is given to, as _callees gives them: the function or the
+    constructor it is an argument of. Whatever else it is put in, by an operator, by an assignment, as the value of a
+    declaration, as a function's result or as a parameter's default, has a type that no name says: "?" is among them.
+    """
+    names, node, outer = [], made, made.parent
+    while outer is not None and outer.type != "source_file":
+        kind = outer.type
+        if kind == "call_expression":
+            if outer.named_children[0] != node:
+                return names + _called_with(source, outer, node)
+        elif kind in ("binary_expression", "infix_expression", "assignment"):
+            names += ["?", *(name for child in outer.named_children if child.end_byte <= node.start_byte for name in _callees(source, child))]
+            if kind == "assignment":
+                return names
+        elif kind in _HOLDS | {"class_parameter"}:
+            return [*names, "?"]
+        node, outer = outer, outer.parent
+    return names
+
+
+def _within_lambda(made):
+    """Whether the function written as a value [made] is what another one gives back, and no argument of a call in it."""
+    node = made.parent
+    while node is not None and node.type not in ("value_arguments", "call_expression", "lambda_literal", "anonymous_function", *_HOLDS):
+        node = node.parent
+    return node is not None and node.type in ("lambda_literal", "anonymous_function")
+
+
+def _function_values(source, captured, broken):
+    """The rows ("lam", see unpacked) of the lambdas and the functions without a name that the query [captured], outside
+    of what the grammar misread ([broken])."""
+    rows = []
+    for made in captured.get("function", []):
+        parameters = next((child for child in made.named_children if child.type == "function_value_parameters"), None)
+        if _extended_type(source, parameters) and not _misread(made.start_byte, broken):
+            rows.append(f"{made.start_byte}\t{made.end_byte}\t")
+    for made in captured.get("lambda", []):
+        names = _given_to(source, made)
+        if not _misread(made.start_byte, broken):
+            said = set(names) if _RECEIVER_LAMBDAS.isdisjoint(names) else set()
+            if not names or said and _within_lambda(made):  # what the lambda around it is given to says nothing of what it gives back
+                said.add("?")
+            said = ",".join(sorted(said))
+            rows.append(f"{made.start_byte}\t{made.end_byte}\t{said}")
+    return rows
+
+
+# Where ``this`` is asked what it is, or taken for something: what follows may see it as that type (a smart cast).
+_THIS_CHECKED = re.compile(rb"\bthis(?:@\w+)?\s*(?:!?\bis\b|\bas\b|[=!]==?)|\bwhen\s*\(\s*(?:val\s+\w+\s*=\s*)?this\b"
+                           rb"|=\s*this(?:@\w+)?[ \t]*(?:$|[;})]|//|/\*)", re.M)
+
+
+_CHECKED = re.compile(rb"\b(?:is|as)\b")  # and where anything is
+
+
+def _without_this(groups, anonymous, captured):
+    """
+    [(first byte, last byte, first byte of a type), ...] of the parts of a file in which that type, or that anonymous
+    object, has no instance yet, so that a name there is no member of it: what it says before its body (its parameters'
+    defaults and what it gives the class it stands on), and for an enum class what its entries are made with.
+    """
+    held = [node for node, _, _ in groups if node.type in _TYPES] + anonymous
+    rows = [(node.start_byte, _body_start(node), node.start_byte) for node in held]
+    for node in captured.get("entry", []):
+        rows += [(node.start_byte, _body_start(node), start) for start in (_type_around(node), node.start_byte)]
+    return rows
+
+
+def _type_around(node):
+    """The first byte of the declaration of the type around [node]; that of the file where there is none."""
+    while node.parent is not None and node.type not in _TYPES:
+        node = node.parent
+    return node.start_byte
+
+
+def _body_start(node):
+    """The first byte of the body of the type or the enum entry [node]; its end where it has none."""
+    return next((child.start_byte for child in node.children if child.type in ("class_body", "enum_class_body")), node.end_byte)
+
+
+def _own_name(source, node):
+    """(name, first byte, last byte) where the identifier [node] names a type parameter, or a constructor's parameter
+    that is no property, and the declaration it belongs to: a name that means nothing else there; else None."""
+    parent = node.parent
+    if parent.type == "class_parameter":
+        plain = not any(child.type in _VALUE_KEYWORDS for child in parent.children)
+        first = next((child for child in parent.children if child.type == "identifier"), node)
+        if not plain or first.start_byte != node.start_byte:
+            return None
+    elif parent.type != "type_parameter":
+        return None
+    owner = parent.parent
+    while owner is not None and owner.type not in _HOLDS | {"type_alias"}:
+        owner = owner.parent
+    return (_text(source, node), owner.start_byte, owner.end_byte) if owner is not None else None
+
+
 def _details_of(source, groups):
     """{first byte of its declaration: [name, line, kind, last byte, ...what it declares]} of the definitions [groups]
     ((node, kind, [(name, line), ...])) tells of."""
@@ -812,18 +1015,23 @@ def _details_of(source, groups):
 
 def _kotlin_uses(loaded, tree, source, held, broken):
     """
-    {"use": ..., "loc": ..., "def": ..., "err": ...} of one file, as details gives it: its uses as packed rows; the
-    locals, those [held] ((groups, named, locals), what _kotlin_declared keeps besides the symbols) starts and those
-    the identifiers name; what each definition declares, keyed by the first byte of its declaration; and the bytes of
-    what the grammar misread ([broken]). A use keeps the first byte of the definition it sits in, the innermost as the
+    {"use": ..., "loc": ..., "def": ..., "err": ..., "anon": ..., "lam": ..., "own": ..., "bare": ..., "cast": ..., "is": ...} of one file,
+    as details gives it: its uses as packed rows; the locals, those [held] ((groups, named, locals, anonymous objects), what _kotlin_declared keeps
+    besides the symbols) starts and those the identifiers name; what each definition declares, keyed by the first byte
+    of its declaration; the bytes of what the grammar misread ([broken]); and those of what gives a name another
+    meaning: the anonymous objects, the functions written as values, and what _own_name, _without_this, _THIS_CHECKED and _CHECKED tell. A use keeps the first byte of the definition it sits in, the innermost as the
     source nests them, and nothing is taken from what the grammar misread: where a file has any, a tool that asks
     whether a name is used there lets the line patterns answer for what the reading does not hold.
     """
     core, _, _, identifiers = loaded
-    groups, named, locals_ = held
-    caps = sorted(core.QueryCursor(identifiers).captures(tree.root_node).get("id", []), key=lambda node: node.start_byte)
-    open_, uses = _Open(groups), []
+    groups, named, locals_, anonymous = held
+    captured = core.QueryCursor(identifiers).captures(tree.root_node)
+    caps = sorted(captured.get("id", []), key=lambda node: node.start_byte)
+    open_, uses, own = _Open(groups), [], []
     for node in caps:
+        hidden = _own_name(source, node)
+        if hidden is not None:
+            own.append("\t".join(map(str, hidden)))
         if node.start_byte in named:
             continue
         rows = _kotlin_local(source, node)
@@ -833,24 +1041,53 @@ def _kotlin_uses(loaded, tree, source, held, broken):
         use = _kotlin_use(source, node)
         if use is not None and not _misread(node.start_byte, broken):
             uses.append(f"{use[0]}\t{node.start_byte}\t{use[1]}\t{use[2]}\t{open_.around(node.start_byte)}")
+    locals_.extend(_kept_values(source, captured, broken))
     locals_.sort(key=lambda row: row[2])  # a function's parameters and the values it declares, as the file orders them
     rows = "\n".join(f"{row[0]}\t{row[1] or ''}\t{row[2]}\t{row[3]}\t{row[4]}" for row in locals_)
     errors = "\n".join(f"{low}\t{high}" for low, high in broken)
-    return {"use": "\n".join(uses), "loc": rows, "def": _details_of(source, groups), "err": errors}
+    return {"use": "\n".join(uses), "loc": rows, "def": _details_of(source, groups), "err": errors,
+            "anon": "\n".join(_anonymous(source, anonymous, captured, broken)),
+            "lam": "\n".join(_function_values(source, captured, broken)), "own": "\n".join(own),
+            "bare": "\n".join("\t".join(map(str, row)) for row in _without_this(groups, anonymous, captured)),
+            "cast": _starts(_THIS_CHECKED, source), "is": _starts(_CHECKED, source)}
+
+
+def _starts(pattern, source):
+    return "\n".join(str(found.start()) for found in pattern.finditer(source))
+
+
+def _kept_values(source, captured, broken):
+    """The rows of `field`, which in what reads or writes a property is what it keeps, for each such accessor of [captured]."""
+    return [("field", _value_detail(source, node.parent), node.start_byte, node.end_byte, "")
+            for node in captured.get("accessor", []) if not _misread(node.start_byte, broken)]
+
+
+def _anonymous(source, anonymous, captured, broken):
+    """The rows of the [anonymous] objects, and of each entry of an enum class with a body
+    (``ON { override fun next() = OFF }``), which is an object of its own that stands on that class."""
+    rows = [f"{node.start_byte}\t{node.end_byte}\t{','.join(_kotlin_supertypes(source, node))}" for node in anonymous]
+    for entry in captured.get("entry", []):
+        if not _misread(entry.start_byte, broken) and entry.children[-1].type == "class_body":
+            names = ",".join(_text(source, name) for name in _name_nodes(entry.parent.parent))
+            rows.append(f"{entry.start_byte}\t{entry.end_byte}\t{names}")
+    return rows
 
 
 def _kotlin_declared(source, declared):
     """
-    (symbols, groups, locals, named) of one file's declarations [(first byte, last byte, node, is a definition,
-    declares a type), ...] in document order: the symbol dicts; (node, kind, [(name, line), ...]) of each declaration
-    that gave symbols; (name, type, first byte, last byte) of each value declared in a function; and the first bytes
-    of the identifiers that name a declaration (a node's id is not its identity: two wrappers of one node differ).
+    (symbols, groups, locals, named, anonymous objects) of one file's declarations [(first byte, last byte, node, is a
+    definition, declares a type), ...] in document order: the symbol dicts; (node, kind, [(name, line), ...]) of each
+    declaration that gave symbols; (name, type, first byte, last byte) of each value declared in a function; the first
+    bytes of the identifiers that name a declaration (a node's id is not its identity: two wrappers of one node
+    differ); and the node of each object literal.
     """
-    symbols, groups, locals_, named = [], [], [], set()
+    symbols, groups, locals_, named, anonymous = [], [], [], set(), []
     open_by = []  # what _container gives, for each declaration still open
     for start, end, node, definition, declares_type in declared:
         scope, in_type, companion = _open(open_by, start)
         if not definition:
+            if node.type == "object_literal":
+                anonymous.append(node)
             open_by.append([end, scope, declares_type, None])
             continue
         kind, values = _kotlin_symbol(source, node, in_type, not open_by)
@@ -863,7 +1100,7 @@ def _kotlin_declared(source, declared):
         elif node.type == "property_declaration":
             locals_.extend(_kotlin_local_values(source, node))  # a value declared in a function is no symbol
         named.update(child.start_byte for child in _name_nodes(node))
-    return symbols, groups, locals_, named
+    return symbols, groups, locals_, named, anonymous
 
 
 def _kotlin(loaded, source, fallback):
@@ -879,8 +1116,8 @@ def _kotlin_reading(loaded, source):
     core, language, query, _ = loaded
     tree = core.Parser(language).parse(source)
     declared, _, broken = _declarations(core, query, tree)
-    _, groups, locals_, named = _kotlin_declared(source, declared)
-    return _kotlin_uses(loaded, tree, source, (groups, named, locals_), broken)
+    _, groups, locals_, named, anonymous = _kotlin_declared(source, declared)
+    return _kotlin_uses(loaded, tree, source, (groups, named, locals_, anonymous), broken)
 
 
 _READERS = {"kotlin": _kotlin}
