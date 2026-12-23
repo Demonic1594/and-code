@@ -2235,7 +2235,7 @@ def _candidates_until():
 def _reading(path, model, until):
     """
     (what the tree said of the file [path] beyond its definitions, as the syntax module's unpacked gives it, the
-    file's bytes), or (None, None) where the language has no tree, the file is not one, or the call's budget [until]
+    file's bytes), or (None, None) where the language has no tree, the file is not one or is gone, or the call's budget [until]
     is spent (see _tree_until, _candidates_until and CHAIN_BUDGET_S; None, no budget). Read once a tool call. What the grammar
     misread is in the reading under "err": no use is taken from there, and what asks whether a name is used lets the
     line patterns answer for a hit the reading does not hold in a file that has any.
@@ -2247,8 +2247,11 @@ def _reading(path, model, until):
     if held is None:
         held = _TREE_CALL.readings = {}
     if path not in held or (held[path][0] is None and held[path][2] and (until is None or time.monotonic() < until)):
-        # The server's own reader, as models_for reads files by it: this module is the server's helper, not its client.
-        text = S._read_text(path)  # skipcq: PYL-W0212
+        try:
+            # The server's own reader, as models_for reads files by it: this module is the server's helper, not its client.
+            text = S._read_text(path)  # skipcq: PYL-W0212
+        except OSError:
+            text = None  # gone: what a change took away is known by its old version, as a definition a use may have meant
         extra = syntax.details(model["lang"], text, until) if text is not None else None
         source = text.encode("utf-8", "replace") if text is not None else b""
         # One the budget of this asker refused may still be read for another, which has its own (the last part).
