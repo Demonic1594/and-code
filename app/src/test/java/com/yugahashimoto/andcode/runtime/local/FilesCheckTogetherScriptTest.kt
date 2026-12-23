@@ -30,7 +30,7 @@ class FilesCheckTogetherScriptTest : FilesMcpScriptHarness() {
         assertEquals(
             "Checked 9 file(s) (7 javascript, 2 json); 2 problem(s)\n" +
                 "js/plain/f.js: javascript syntax: line 2: Unexpected token ';'\n" +
-                "js/typed/deep/d.js: javascript syntax: line 1: Unexpected end of input",
+                "js/typed/deep/d.js: javascript syntax: line 2: Unexpected end of input",
             report,
         )
         assertEquals(listOf("d.js", "f.js", "together"), File(folder.root, "started").readLines().sorted())
