@@ -263,9 +263,67 @@ class FilesRenameReadingScriptTest : FilesScriptProject() {
         assertTrue(kotlin, kotlin.contains("@@ -3,5 +3,5 @@"))
     }
 
+    @Test
+    fun `a definition is read whole after a form feed, a line separator or a carriage return`() {
+        write("A.java", "package p;\n\u000C\n\u000C\npublic class A {\n    public int alpha() {\n        return 1;\n    }\n}")
+        write("s.ts", "const sep = 'a\u2028b'\n// one\rtwo\n\nexport function beta() {\n  return 2\n}")
+
+        val java = tool("files_read_symbol", """{"name": "A.alpha"}""")
+        val script = tool("files_read_symbol", """{"name": "beta"}""")
+
+        assertTrue(java, "return 1;" in java && "5-7" in java)
+        assertTrue(script, "return 2" in script && "4-6" in script)
+    }
+
+    @Test
+    fun `a declaration with its parameters below it ends with them where it has no body`() {
+        write("Log.kt", LOG)
+        write(
+            "s.ts",
+            "export function build(\n  a: number,\n): [\n  number,\n  string,\n] {\n  return [a, '']\n}\n\n" +
+                "export type Make = (\n  a: number,\n) => void\n\nexport const rest = { make: 1 }",
+        )
+
+        val kotlin = tool("files_outline", """{"path": "Log.kt"}""")
+        val script = tool("files_outline", """{"path": "s.ts"}""")
+        val used = tool("files_impact", """{"symbol": "Log.Entry"}""")
+
+        assertTrue(kotlin, "[4-8]" in kotlin)
+        assertTrue(script, "[1-8]" in script)
+        assertTrue(used, "10 exact: Log (use)" in used)
+    }
+
+    @Test
+    fun `no definition is called constructor in a script`() {
+        write("a.ts", "export class A {\n  constructor(x: number) {\n    this.x = x\n  }\n  self(): A {\n    return this\n  }\n}")
+        write("b.ts", "import { A } from './a'\n\nexport const one = new A(1)")
+
+        val refusal = runCatching { tool("files_impact", """{"symbol": "A.constructor"}""") }.exceptionOrNull()?.message.orEmpty()
+
+        assertTrue(refusal, "No definition of 'A.constructor' found" in refusal)
+    }
+
     companion object {
         private const val JS = "javascript"
         private const val KOTLIN = "kotlin"
         private const val ELSEWHERE = "elsewhere"
+        private val LOG =
+            """
+            package p
+
+            class Log {
+                data class Entry(
+                    val a: Int = 0,
+                    val b: Int = 1,
+                    val c: Int = 2,
+                )
+
+                private val all = mutableListOf<Entry>()
+
+                init {
+                    all.clear()
+                }
+            }
+            """.trimIndent()
     }
 }

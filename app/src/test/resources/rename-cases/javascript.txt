@@ -583,3 +583,469 @@ declare module 'kit' {
   }
 }
 export const m = {} as zzNew;
+
+#### a function taken out of its module keeps its name in the file
+$ {"symbol": "render"}
+---- core.js
+export function render(x) {
+  return x;
+}
+---- app.js
+import * as core from "./core.js";
+const { render } = core;
+render(1);
+++++ core.js
+export function zzNew(x) {
+  return x;
+}
+++++ app.js
+import * as core from "./core.js";
+const { zzNew: render } = core;
+render(1);
+
+#### a function taken out of its module under another name
+$ {"symbol": "render"}
+---- core.js
+export function render(x) {
+  return x;
+}
+---- app.js
+import * as core from "./core.js";
+const { render: r } = core;
+r(1);
+++++ core.js
+export function zzNew(x) {
+  return x;
+}
+++++ app.js
+import * as core from "./core.js";
+const { zzNew: r } = core;
+r(1);
+
+#### a function taken out of a module that is required
+$ {"symbol": "render"}
+---- core.js
+function render(x) {
+  return x;
+}
+module.exports = { render };
+---- app.js
+const core = require("./core");
+const { render } = core;
+render(1);
+++++ core.js
+function zzNew(x) {
+  return x;
+}
+module.exports = { zzNew };
+++++ app.js
+const core = require("./core");
+const { zzNew: render } = core;
+render(1);
+
+#### a method taken out of an object of its class
+$ {"symbol": "Sq.area"}
+---- s.ts
+export class Sq {
+  area() {
+    return 1;
+  }
+}
+const s = new Sq();
+const { area } = s;
+area();
+++++ s.ts
+export class Sq {
+  zzNew() {
+    return 1;
+  }
+}
+const s = new Sq();
+const { zzNew: area } = s;
+area();
+
+#### a method taken out of a value of its interface
+$ {"symbol": "Store.dispatch"}
+---- s.ts
+export interface Store {
+  dispatch(x: number): void;
+}
+export function go(store: Store) {
+  const { dispatch } = store;
+  dispatch(1);
+}
+++++ s.ts
+export interface Store {
+  zzNew(x: number): void;
+}
+export function go(store: Store) {
+  const { zzNew: dispatch } = store;
+  dispatch(1);
+}
+
+#### a module that another one hands on under a name
+$ {"symbol": "render"}
+---- core.ts
+export function render(x: number) {
+  return x;
+}
+---- index.ts
+export { render } from "./core";
+export * as core from "./core";
+---- a.ts
+import { core } from "./index";
+core.render(1);
+++++ core.ts
+export function zzNew(x: number) {
+  return x;
+}
+++++ index.ts
+export { zzNew } from "./core";
+export * as core from "./core";
+++++ a.ts
+import { core } from "./index";
+core.zzNew(1);
+
+#### a module loaded twice when it is needed, as a value and taken apart
+$ {"symbol": "render"}
+---- core.js
+export function render(x) {
+  return x;
+}
+---- a.js
+export async function go() {
+  const mod = await import("./core.js");
+  const { render } = await import("./core.js");
+  return [render(1), mod.render(2)];
+}
+++++ core.js
+export function zzNew(x) {
+  return x;
+}
+++++ a.js
+export async function go() {
+  const mod = await import("./core.js");
+  const { zzNew: render } = await import("./core.js");
+  return [render(1), mod.zzNew(2)];
+}
+
+#### the object that stands in for a module in a test
+$ {"symbol": "render"}
+---- core.js
+export function render(x) {
+  return x;
+}
+---- a.test.js
+import { render } from "./core.js";
+jest.mock("./core.js", () => ({ render: jest.fn() }));
+render(1);
+++++ core.js
+export function zzNew(x) {
+  return x;
+}
+++++ a.test.js
+import { zzNew } from "./core.js";
+jest.mock("./core.js", () => ({ zzNew: jest.fn() }));
+zzNew(1);
+
+#### a value of the type of a module
+$ {"symbol": "render"}
+---- core.ts
+export function render(x: number) {
+  return x;
+}
+---- a.ts
+import * as core from "./core";
+type Api = typeof core;
+function use(api: Api) {
+  return api.render(1);
+}
+use(core);
+???? asks about
+a.ts:4
+
+#### this in an object that has the function
+$ {"symbol": "render"}
+---- core.js
+function render(x) {
+  return x;
+}
+module.exports = {
+  render,
+  go() {
+    return this.render(2);
+  },
+};
+???? asks about
+core.js:7
+
+#### an import of a package that is a folder of the project
+$ {"symbol": "render"}
+---- package.json
+{"dependencies": {"core": "file:./packages/core"}}
+---- packages/core/package.json
+{"name": "@acme/core", "main": "index.js"}
+---- packages/core/index.js
+export function render(x) {
+  return x;
+}
+---- app.js
+import { render } from "core";
+render(1);
+++++ packages/core/index.js
+export function zzNew(x) {
+  return x;
+}
+++++ app.js
+import { zzNew } from "core";
+zzNew(1);
+
+#### an import of a package of the workspace under another name
+$ {"symbol": "render"}
+---- package.json
+{"dependencies": {"core": "workspace:@acme/core@*"}}
+---- packages/core/package.json
+{"name": "@acme/core", "main": "index.js"}
+---- packages/core/index.js
+export function render(x) {
+  return x;
+}
+---- app.js
+import { render } from "core";
+render(1);
+++++ packages/core/index.js
+export function zzNew(x) {
+  return x;
+}
+++++ app.js
+import { zzNew } from "core";
+zzNew(1);
+
+#### an import of a linked package that is not there
+$ {"symbol": "render"}
+---- package.json
+{"dependencies": {"core": "link:./else/core"}}
+---- src/core.js
+export function render(x) {
+  return x;
+}
+---- app.js
+import { render } from "core";
+render(1);
+???? asks about
+app.js:1
+app.js:2
+
+#### an import of a linked package outside the project
+$ {"symbol": "render"}
+---- package.json
+{"dependencies": {"core": "link:../else/core"}}
+---- src/core.js
+export function render(x) {
+  return x;
+}
+---- app.js
+import { render } from "core";
+render(1);
+++++ src/core.js
+export function zzNew(x) {
+  return x;
+}
+
+#### an import by an alias of a bundler
+$ {"symbol": "render"}
+---- package.json
+{"dependencies": {"core": "^1.0.0"}}
+---- vite.config.ts
+export default { resolve: { alias: { core: '/src/shim.js' } } };
+---- src/shim.js
+export function render(x) {
+  return x;
+}
+---- app.js
+import { render } from "core";
+render(1);
+???? asks about
+app.js:1
+app.js:2
+
+#### an import of a library with the name of a folder
+$ {"symbol": "render"}
+---- package.json
+{"dependencies": {"core": "^1.0.0"}}
+---- src/core.js
+export function render(x) {
+  return x;
+}
+---- app.js
+import { render } from "core";
+render(1);
+++++ src/core.js
+export function zzNew(x) {
+  return x;
+}
+
+#### a carriage return in a comment of JavaScript
+$ {"symbol": "render"}
+---- core.js
+export function render(x) {
+  return x;
+}
+---- a.js
+// a<CR>import { render } from "./core.js";
+
+export const f = () => render(1);
+++++ core.js
+export function zzNew(x) {
+  return x;
+}
+++++ a.js
+// a<CR>import { zzNew } from "./core.js";
+
+export const f = () => zzNew(1);
+
+#### a division after an increment
+$ {"symbol": "render"}
+---- core.js
+export function render(x) {
+  return x;
+}
+---- a.js
+import { render } from "./core.js";
+let a = 4;
+const g = 2;
+console.log(a++ / render(2) / g);
+++++ core.js
+export function zzNew(x) {
+  return x;
+}
+++++ a.js
+import { zzNew } from "./core.js";
+let a = 4;
+const g = 2;
+console.log(a++ / zzNew(2) / g);
+
+#### a default that a barrel passes on under a name of its own
+$ {"symbol": "Btn"}
+---- Btn.js
+export default function Btn() {
+  return 1;
+}
+---- index.js
+export { default as Btn } from "./Btn.js";
+---- a.js
+import { Btn } from "./index.js";
+Btn();
+++++ Btn.js
+export default function zzNew() {
+  return 1;
+}
+
+#### a module that another one hands on under a name, kept as a value
+$ {"symbol": "render"}
+---- core.js
+export function render(x) {
+  return x
+}
+---- all.js
+export * as core from "./core"
+---- u.js
+import { core } from "./all"
+
+use(core)
+---- v.js
+export function draw(it) {
+  return it.render(1)
+}
+???? asks about
+v.js:2
+
+#### a function called on what a barrel calls its module
+$ {"symbol": "render"}
+---- core.js
+export function render(x) {
+  return x
+}
+---- all.js
+export * as core from "./core"
+---- u.js
+import { core } from "./all"
+
+core.render(1)
+++++ core.js
+export function zzNew(x) {
+  return x
+}
+++++ u.js
+import { core } from "./all"
+
+core.zzNew(1)
+
+#### a module exported under another name and taken apart
+$ {"symbol": "render"}
+---- core.js
+export function render(x) {
+  return x
+}
+---- all.js
+import * as c from "./core"
+export { c as core }
+---- u.js
+import { core } from "./all"
+
+core.render(1)
+const { render } = core
+render(2)
+++++ core.js
+export function zzNew(x) {
+  return x
+}
+++++ u.js
+import { core } from "./all"
+
+core.zzNew(1)
+const { zzNew: render } = core
+render(2)
+
+#### a module that may be loaded by a path put together
+$ {"symbol": "render"}
+---- src/x/core.js
+export function render(x) {
+  return x
+}
+---- a.js
+module.exports = (n) => require(`./src/x/${n}`)
+---- v.js
+exports.draw = (it) => it.render(1)
+???? asks about
+v.js:1
+
+#### a path put together that is of another folder
+$ {"symbol": "render"}
+---- src/x/core.js
+export function render(x) {
+  return x
+}
+---- a.js
+module.exports = (n) => require(`./lib/${n}`)
+---- v.js
+exports.draw = (it) => it.render(1)
+++++ src/x/core.js
+export function zzNew(x) {
+  return x
+}
+
+#### all modules of a folder loaded by name
+$ {"symbol": "render"}
+---- plug/core.js
+exports.render = render
+function render(x) {
+  return x
+}
+---- plug/index.js
+const fs = require("fs")
+for (const f of fs.readdirSync(__dirname)) exports[f] = require(require("path").join(__dirname, f))
+---- v.js
+exports.draw = (it) => it.render(1)
+???? asks about
+v.js:1

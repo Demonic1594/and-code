@@ -17,7 +17,7 @@ import java.io.File
  * - `???? asks about`: the places, one per line, that the reply asks about; nothing is written.
  * - `!!!! refuses`: what the reply says; nothing is written.
  *
- * `<BOM>` stands for a byte order mark.
+ * `<BOM>` stands for a byte order mark, and `<CR>` for a carriage return.
  */
 class FilesRenameCasesScriptTest : FilesScriptProject() {
     private class Case(text: String) {
@@ -37,7 +37,7 @@ class FilesRenameCasesScriptTest : FilesScriptProject() {
 
     private fun cases(group: String): List<Case> {
         val resource = checkNotNull(javaClass.classLoader?.getResource("rename-cases/$group.txt")) { group }
-        val text = resource.readText().replace("<BOM>", "\uFEFF")
+        val text = resource.readText().replace("<BOM>", "\uFEFF").replace("<CR>", "\r")
         return text.split(Regex("(?m)^#### ")).filter(String::isNotBlank).map(::Case)
     }
 
@@ -98,16 +98,16 @@ class FilesRenameCasesScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `Python`() = check("python", count = 18)
+    fun `Python`() = check("python", count = 34)
 
     @Test
-    fun `JavaScript and TypeScript`() = check("javascript", count = 27)
+    fun `JavaScript and TypeScript`() = check("javascript", count = 52)
 
     @Test
-    fun `Kotlin and Java`() = check("jvm", count = 22)
+    fun `Kotlin and Java`() = check("jvm", count = 45)
 
     @Test
-    fun `Go`() = check("go", count = 1)
+    fun `Go`() = check("go", count = 4)
 
     companion object {
         /** Before each part of a case but the first. */
