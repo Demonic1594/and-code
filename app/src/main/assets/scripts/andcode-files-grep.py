@@ -96,10 +96,11 @@ class Chooser:
     Which files a search with ripgrep's [globs], of the type [kind] ("" for any), takes; the hidden ones too with
     [hidden]. A glob is one of a .gitignore: one without a "/" is of names in any folder, "*" stays within a name, "**"
     does not, "!" excludes, and the last that fits decides, before the type and whether the file is hidden are asked. A
-    file of the type is taken hidden or not. ValueError for a glob that cannot be read.
+    file of the type is taken hidden or not, and so is what is in [shown]: the hidden ones that a .gitignore has with a
+    "!". ValueError for a glob that cannot be read.
     """
 
-    def __init__(self, globs, kind="", hidden=False):
+    def __init__(self, globs, kind="", hidden=False, shown=()):
         self.rules = []  # (whether it excludes, whether it is of folders only, its pattern), the last first
         for glob in reversed(globs):
             bare = glob.removeprefix("!")
@@ -110,6 +111,7 @@ class Chooser:
         self.names_some = any(not excludes for excludes, _, _ in self.rules)
         self.kinds = [re.compile(_glob_regex(glob)) for glob in FILE_TYPES[kind]] if kind else []
         self.hidden = hidden
+        self.shown = shown
 
     def takes(self, path, is_folder):
         """Whether the file or the folder at [path] below the searched one, written with "/", is searched where the folder
@@ -119,7 +121,7 @@ class Chooser:
                 return not excludes
         if not is_folder and (self.names_some or self.kinds):
             return not self.names_some and any(regex.fullmatch(path) for regex in self.kinds)
-        return self.hidden or not path.rpartition("/")[2].startswith(".")
+        return self.hidden or not path.rpartition("/")[2].startswith(".") or path in self.shown
 
     def takes_file(self, path):
         """Whether the file at [path] is searched: the folders on the way to it are, and it is."""

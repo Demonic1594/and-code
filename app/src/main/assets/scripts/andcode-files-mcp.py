@@ -2416,22 +2416,23 @@ def _search(root, args, context, wanted):
         given.write(b"\0".join([json.dumps(job).encode("ascii"), *map(os.fsencode, paths)]))
         given.seek(0)
         found = _rg_first([sys.executable, "-I", GREP.__file__], base, _FirstRows(wanted, base, pattern), given)
-    return found, _without_ripgrep(skipped, not (by_git or root.is_file()) and _gitignored(root))
+    return found, _without_ripgrep(skipped, () if root.is_file() else _unread(root, by_git))
 
 
-def _gitignored(root):
-    """Whether a .gitignore is there for [root]: in a git work tree one of the folders up to its top, else one of its own."""
+def _unread(root, by_git):
+    """The names of the files with lines like a .gitignore's that ripgrep would have read for [root], unless git did: one is
+    in a folder up to the top of the git work tree, or in one of its own."""
     dot = _git_dot(root)
     above = _own_folders(root) if dot is None else [folder for folder in (root, *root.parents) if folder == dot.parent or dot.parent in folder.parents]
-    return any((folder / ".gitignore").is_file() for folder in above)
+    return [name for name in (() if by_git else (".gitignore",)) + (".ignore", ".rgignore") if any((folder / name).is_file() for folder in above)]
 
 
 def _without_ripgrep(skipped, unread):
-    """What a search that had to do without ripgrep left out ([skipped], names of folders) or let in (a .gitignore is
-    [unread]), for its reply; "" for nothing."""
+    """What a search that had to do without ripgrep left out ([skipped], names of folders) or let in ([unread], names of
+    files that would have hidden some), for its reply; "" for nothing."""
     said = [f"left out the folders {', '.join(sorted(skipped))}"] if skipped else []
     if unread:
-        said.append("did not read .gitignore")
+        said.append(f"did not read {', '.join(unread)}")
     return f"ripgrep is not installed; the search without it {' and '.join(said)}." if said else ""
 
 
@@ -2478,14 +2479,27 @@ def _searched_files(root, args, skipped):
         raise ToolError(f"file_type {kind!r} needs ripgrep, which is not installed here; use glob, e.g. ['*.{kind}']")
     if root.is_file():
         return [root], False  # one that is named is searched whatever it is
+    names = _git_files(root)
+    hidden = args.get("hidden") is True
     try:
-        chooser = GREP.Chooser(_search_globs(args), kind, args.get("hidden") is True)
+        chooser = GREP.Chooser(_search_globs(args), kind, hidden, () if hidden else _brought_back(root, names or ()))
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
-    names = _git_files(root)
     if names is None:
         return sorted(_regular_files(root, chooser.takes, skipped)), False
     return sorted(path for path in (root / name for name in names if chooser.takes_file(name)) if path.is_file()), True
+
+
+def _brought_back(root, names):
+    """The hidden files and folders among [names], files git lists below [root], and the folders on the way to them that
+    the last line of a .gitignore to fit them brings back (``!.env.example``): ripgrep searches those."""
+    hidden = {name[: at.end()] for name in names for at in re.finditer(r"(?:^|(?<=/))\.[^/]*", name)}
+    if not hidden:
+        return ()
+    cmd = ["git", "-C", str(root), "check-ignore", "-v", "-z", "--no-index", "--stdin"]
+    result = _run(cmd, stdin="".join(f"{name}\0" for name in sorted(hidden)))
+    fields = result[1].split("\0") if result is not None and result[0] == 0 else []  # its file, the line's number, the line, the name
+    return {name for line, name in zip(fields[2::4], fields[3::4]) if line.startswith("!")}
 
 
 def _keep(rows, kept):

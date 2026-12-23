@@ -90,6 +90,7 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
         write("web/build/x.js", "one")
         val folders = tool(SEARCH, ONE, none)
         write(IGNORE, "a/")
+        write(".ignore", "b/")
         val ignored = tool(SEARCH, ONE, none)
 
         assertEquals("ERROR file_type 'zig' needs ripgrep, which is not installed here; use glob, e.g. ['*.zig']", type)
@@ -100,7 +101,7 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
         assertFalse(nothing, nothing.contains("ripgrep"))
         val said = "ripgrep is not installed; the search without it left out the folders build, node_modules"
         assertEquals("$nothing\n$said.", folders)
-        assertEquals("$nothing\n$said and did not read .gitignore.", ignored)
+        assertEquals("$nothing\n$said and did not read .gitignore, .ignore.", ignored)
     }
 
     @Test
@@ -119,6 +120,24 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
         assertEquals("5 match(es) in 4 file(s)\na/one.kt\nci.yml\nnotes.md\nprofile", before)
         assertEquals("8 match(es) in 7 file(s)\n.env\n.hid/four.kt\n.travis.yml\na/one.kt\nci.yml\nnotes.md\nprofile", hidden)
         assertEquals("1 match(es) in 1 file(s)\n.git/notes", named)
+    }
+
+    @Test
+    fun `hidden files that a gitignore brings back are searched`() {
+        assumeTrue(NEEDS, starts("rg", VERSION))
+        inGit()
+        write(IGNORE, ".env*", "!.env.example", "!/.hid")
+        write("web/.env.example", NEEDLE)
+        val none = mapOf("PATH" to gitAlone())
+
+        for (path in listOf(".", "web")) {
+            val arguments = """{"pattern": "needle", "output": "files", "path": "$path"}"""
+            val reply = tool(SEARCH, arguments, none)
+
+            assertEquals(tool(SEARCH, arguments), reply)
+            assertTrue(reply, reply.contains(".env.example") && !reply.contains(".travis.yml"))
+            assertEquals(reply, path == ".", reply.contains(".hid/four.kt"))
+        }
     }
 
     @Test
