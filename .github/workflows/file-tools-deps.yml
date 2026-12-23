@@ -1,16 +1,17 @@
 name: Syntax tree packages
 
-# The Python packages the files server reads Kotlin with: tree-sitter and its Kotlin grammar, built
-# from their sdists for the four Linux guests AndCode sets up (Alpine and Debian, arm64 and x86_64),
-# one archive per guest, attached to a pre-release that the tag names. The app pins the release and
+# The Python packages the files server reads source code with: tree-sitter and its grammars, built
+# from their published sources for the four Linux guests AndCode sets up (Alpine and Debian, arm64 and
+# x86_64), one archive per guest, attached to a pre-release that the tag names. The app pins the release and
 # each archive's digest (GuestSearchTools.kt), so a release is never rebuilt under the same name: a
-# new build is a new tag.
+# new build is a new tag. An archive and the marker in it carry the tag's vN, not the versions, which
+# are ten by now; the marker's text lists them.
 #
-# Why the fork builds them: PyPI has no musl arm64 build of either package, and that is the phone; a
-# wheel built for one CPython loads in no other, so each archive carries the tree-sitter binding for
-# CPython 3.11 to 3.15 beside the grammar, which is built once against the stable ABI. Both are C,
-# built in the official python images, which carry Python's headers (and a compiler on Debian): so
-# no Rust and no Node anywhere.
+# Why the fork builds them: PyPI has no musl arm64 build of tree-sitter itself, nor of the Kotlin,
+# Java, TypeScript and C++ grammars, and that is the phone; a wheel built for one CPython loads in no
+# other, so each archive carries the tree-sitter binding for CPython 3.11 to 3.15 beside the grammars,
+# each built once against the stable ABI. All are C, built in the official python images, which carry
+# Python's headers (and a compiler on Debian): so no Rust and no Node anywhere.
 #
 #   tag a commit on main  file-tools-deps-vN   builds and attaches, to a pre-release of that name
 #   run by hand            the tag as input    the same, for a release that is still without its archives
@@ -23,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "The release to attach the archives to, e.g. file-tools-deps-v1; made when missing"
+        description: "The release to attach the archives to, e.g. file-tools-deps-v2; made when missing"
         required: true
       replace:
         description: "Replace archives that are already there. Only for a release no app pins yet."
@@ -37,18 +38,24 @@ concurrency:
 
 env:
   TREE_SITTER: "0.27.0"
-  TREE_SITTER_KOTLIN: "1.1.0"
-  # What each is built with, pinned by digest: the sdists (PyPI's own digests for them), the build
-  # backend's wheel, and the two tree-sitter core headers the grammar's binding is written against
+  # What each is built with, pinned by digest: the sdists and the crates (PyPI's and
+  # crates.io's own digests for them) and the build backend's wheel
   # (scripts/build_syntax_trees.sh).
   TREE_SITTER_SHA256: "5ac47f29033af9c01b034f79f0234cde40d73a36976bce05256b3dbf05a2db4b"
-  TREE_SITTER_KOTLIN_SHA256: "322a35bdae75e25ae64dae6027be609c5422fab282084117816c4ebcda6168da"
+  # Each grammar: the name after tree-sitter-, the version, the sdist's digest, the crate and its digest.
+  GRAMMARS: |
+    kotlin 1.1.0 322a35bdae75e25ae64dae6027be609c5422fab282084117816c4ebcda6168da tree-sitter-kotlin-ng e800ebbda938acfbf224f4d2c34947a31994b1295ee6e819b65226c7b51b4450
+    java 0.23.5 f5cd57b8f1270a7f0438878750d02ccc79421d45cca65ff284f1527e9ef02e38 tree-sitter-java 0aa6cbcdc8c679b214e616fd3300da67da0e492e066df01bcf5a5921a71e90d6
+    python 0.25.0 b13e090f725f5b9c86aa455a268553c65cadf325471ad5b65cd29cac8a1a68ac tree-sitter-python 6bf85fd39652e740bf60f46f4cda9492c3a9ad75880575bf14960f775cb74a1c
+    javascript 0.25.0 329b5414874f0588a98f1c291f1b28138286617aa907746ffe55adfdcf963f38 tree-sitter-javascript 68204f2abc0627a90bdf06e605f5c470aa26fdcb2081ea553a04bdad756693f5
+    typescript 0.23.2 7b167b5827c882261cb7a50dfa0fb567975f9b315e87ed87ad0a0a3aedb3834d tree-sitter-typescript 6c5f76ed8d947a75cc446d5fccd8b602ebf0cde64ccf2ffa434d873d7a575eff
+    go 0.25.0 a7466e9b8d94dda94cae8d91629f26edb2d26166fd454d4831c3bf6dfa2e8d68 tree-sitter-go c8560a4d2f835cc0d4d2c2e03cbd0dde2f6114b43bc491164238d333e28b16ea
+    rust 0.24.2 54fb02a5911e345308b405174465112479f56dc39e3f1e7744d7568595f00db9 tree-sitter-rust 439e577dbe07423ec2582ac62c7531120dbfccfa6e5f92406f93dd271a120e45
+    c 0.24.2 1628584df0299b5a340aa63f8e67b6c97c91517f52fa7e7a4c557e40adb330a9 tree-sitter-c a9b2eb57a55fed6b00812912e730b7a275cf4fe98bfd6a5d76263d4438371728
+    cpp 0.23.4 6a59c4cebb1ad1dc2e8d586cf8a72b39d21b8108b7b139d089719e81a339e41d tree-sitter-cpp df2196ea9d47b4ab4a31b9297eaa5a5d19a0b121dceb9f118f6790ad0ab94743
+    c-sharp 0.23.5 2635c7d5ec93e59f2e831b571bed99c4cc68a5d183a0994020aa769e1b990a71 tree-sitter-c-sharp c1aac67f1ad71de1d6d39708d34811081c26dfa495658de6c14c34200849357c
   SETUPTOOLS: "84.2.1"
   SETUPTOOLS_SHA256: "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2"
-  TREE_SITTER_HEADERS_URL: "https://raw.githubusercontent.com/tree-sitter/tree-sitter/v0.22.6"
-  TREE_SITTER_HEADERS_SHA256: |
-    a3eb18ef034b3f4255b965a26caa276f9cfe13a79573b402f1a12dc5018052aa  parser.h
-    ee9f5c2e18b27aecdeb9144f187334a98856ddb97fb594d956812f24978d8b11  api.h
 
 jobs:
   build:
@@ -91,22 +98,30 @@ jobs:
       - name: Build the tree-sitter binding in each CPython's image
         run: |
           for image in ${{ matrix.images }}; do
-            docker run --rm -v "$PWD:/work" -w /work -e TREE_SITTER -e TREE_SITTER_KOTLIN -e TREE_SITTER_SHA256 -e TREE_SITTER_KOTLIN_SHA256 \
-              -e TREE_SITTER_HEADERS_URL -e TREE_SITTER_HEADERS_SHA256 -e SETUPTOOLS -e SETUPTOOLS_SHA256 \
+            docker run --rm -v "$PWD:/work" -w /work -e TREE_SITTER -e TREE_SITTER_SHA256 -e SETUPTOOLS -e SETUPTOOLS_SHA256 \
               "python:$image" sh scripts/build_syntax_trees.sh tree-sitter
           done
 
-      - name: Build the Kotlin grammar once
+      - name: Build each grammar once
         run: |
-          docker run --rm -v "$PWD:/work" -w /work -e TREE_SITTER -e TREE_SITTER_KOTLIN -e TREE_SITTER_SHA256 -e TREE_SITTER_KOTLIN_SHA256 \
-              -e TREE_SITTER_HEADERS_URL -e TREE_SITTER_HEADERS_SHA256 -e SETUPTOOLS -e SETUPTOOLS_SHA256 \
-            "python:${IMAGE%% *}" sh scripts/build_syntax_trees.sh grammar
+          docker run --rm -v "$PWD:/work" -w /work -e GRAMMARS \
+            -e SETUPTOOLS -e SETUPTOOLS_SHA256 "python:${IMAGE%% *}" sh scripts/build_syntax_trees.sh grammars
         env:
           IMAGE: ${{ matrix.images }}
 
+      - name: Read a line with every grammar in each CPython's image
+        run: |
+          for image in ${{ matrix.images }}; do
+            docker run --rm --network none -e GRAMMARS -v "$PWD:/work:ro" -w /work "python:$image" sh scripts/build_syntax_trees.sh check
+          done
+
       - name: Pack the archive
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
+          # Only a release of these packages: an app release's tag must never be given them.
+          [[ "$TAG" =~ ^file-tools-deps-v[0-9]+$ ]] || { echo "not a release of the syntax tree packages: $TAG" >&2; exit 1; }
           # root inside the images owns what it built; the runner copies what it can read and adds the marker.
           bundle=syntax-trees/bundle
           count=$(ls -d "$bundle"/cp*/ | wc -l)
@@ -115,13 +130,13 @@ jobs:
           out="$RUNNER_TEMP/out"
           rm -rf "$stage" "$out" && mkdir -p "$stage" "$out"
           cp -R "$bundle/." "$stage/"
-          name="syntax-trees-$TREE_SITTER-kotlin-$TREE_SITTER_KOTLIN-${{ matrix.libc }}-${{ matrix.arch }}"
-          marker="tree-sitter-$TREE_SITTER+kotlin-$TREE_SITTER_KOTLIN"
+          marker="syntax-trees-${TAG##*-}"
+          name="$marker-${{ matrix.libc }}-${{ matrix.arch }}"
           # The marker last in the archive: one that did not unpack whole is never taken for the whole.
-          echo "tree-sitter $TREE_SITTER, tree-sitter-kotlin $TREE_SITTER_KOTLIN, ${{ matrix.libc }} ${{ matrix.arch }}" > "$stage/$marker"
+          { echo "${{ matrix.libc }} ${{ matrix.arch }}"; echo "tree-sitter $TREE_SITTER"; printf '%s' "$GRAMMARS" | sed 's/^/tree-sitter-/; s/ [0-9a-f]\{64\} .*//'; } > "$stage/$marker"
           # Nothing of the machine or the moment in it, so the same inputs give the same archive.
           (cd "$stage" && tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf - \
-            tree_sitter_kotlin tree_sitter_kotlin-*.dist-info cp*/ "$marker" | gzip -9n) > "$out/$name.tar.gz"
+            tree_sitter_* cp*/ "$marker" | gzip -9n) > "$out/$name.tar.gz"
           (cd "$out" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256" && ls -l && cat "$name.tar.gz.sha256")
 
       - name: Keep the archive
@@ -152,15 +167,14 @@ jobs:
         run: |
           set -euo pipefail
           # Only a release of these packages: an app release's tag must never be given them.
-          printf '%s\n' "$TAG" | grep -q '^file-tools-deps-v[0-9]\+$' \
-            || { echo "not a release of the syntax tree packages: $TAG" >&2; exit 1; }
+          [[ "$TAG" =~ ^file-tools-deps-v[0-9]+$ ]] || { echo "not a release of the syntax tree packages: $TAG" >&2; exit 1; }
           cd archives
           cat ./*.sha256 > SHA256SUMS
           {
-            echo "The Python packages the files server reads Kotlin with, built from their sdists by this repository's CI"
+            echo "The Python packages the files server reads source code with, built from their published sources (PyPI and crates.io) by this repository's CI"
             echo "for the four Linux guests AndCode sets up. Not a release of the app."
             echo
-            echo "- tree-sitter $TREE_SITTER (the binding, for CPython 3.11 to 3.15) and tree-sitter-kotlin $TREE_SITTER_KOTLIN, both MIT; each archive carries their licences."
+            echo "- tree-sitter $TREE_SITTER (the binding, for CPython 3.11 to 3.15) and the grammars $(printf '%s' "$GRAMMARS" | sed 's/ [0-9a-f]\{64\} .*//' | paste -sd, - | sed 's/,/, /g'), all MIT; each archive carries their licences."
             echo "- One archive per guest, \`<libc>-<arch>\` as \`uname -m\` and the guest's C library name it: \`musl-aarch64\` is the phone's Alpine."
             echo "- An archive unpacks into \`/usr/local/lib/andcode/syntax\`. The app checks it against the digest pinned in \`GuestSearchTools.kt\`, so this release is never rebuilt under its name: a new build is a new \`file-tools-deps-vN\`."
             echo "- Built by \`.github/workflows/file-tools-deps.yml\` at $GITHUB_SHA."
