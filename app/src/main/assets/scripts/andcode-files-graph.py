@@ -60,7 +60,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 10
+MODEL_VERSION = 12
 VALUE_KINDS = {"property", "variable"}  # definitions that are no node of a call graph: nothing calls them
 TREE_BUDGET_S = 2.0  # what one tool call spends on files not yet read by tree before the rest answer by line pattern
 # What one tool call besides spends on reading the files that define the names it resolves (andcode-files-syntax.py,
@@ -119,6 +119,18 @@ KEYWORDS = set(
     print println require init constructor get set where match loop unsafe impl pub use mod go defer select
     """.split()
 )
+
+# The words no method of the language can have for a name, where a line that only looks like a method's head may start with
+# one: KEYWORDS has those of other languages too, and Java and JavaScript have many a method called open, match or require.
+_NO_METHOD = {
+    "java": set(
+        "abstract assert break case catch class continue default do else enum extends final finally for if implements import instanceof "
+        "interface native new package private protected public return static super switch synchronized this throw throws try void volatile while".split()
+    ),
+    "javascript": set("await break case catch class const continue default do else export extends finally for function if import in new return super switch throw try typeof var void while with".split()),
+}
+_NO_METHOD["typescript"] = _NO_METHOD["javascript"]
+_NAMED_AFTER_A_WORD = {"catch", "finally", "return", "throw"}  # what JavaScript lets a method be called, in the body of a class
 
 _RECEIVER = re.compile(r"([\w$]+)\s*(?:\?\.|!!\.|\.|::|->)\s*$")
 _QUALIFIED = re.compile(r"((?:[\w$]+\.)+)\s*$")
@@ -579,7 +591,7 @@ def _extra_methods(masked, lang, syms, lines, pairs):
         name = match.group(match.lastindex)
         if lang == "java" and match.group(1) in KEYWORDS | {"return", "new", "else", "throw"}:
             continue
-        if name in KEYWORDS:
+        if name in _NO_METHOD[lang]:
             continue
         number = masked.count("\n", 0, match.start()) + 1
         owners = [c for c in classes if c["s"] < number <= c["e"]]
@@ -656,6 +668,23 @@ def _method_end(masked, at):
     return len(masked)
 
 
+def _whole_matches(pattern, body):
+    """The matches of [pattern] in [body], without those whose first angle bracket is closed before the last one: what follows
+    the name in ``Entries<Item<T>, Id>`` is no list of type parameters."""
+    match = pattern.search(body)
+    while match:
+        after, depth = body[match.end("name") : match.end()].lstrip(" \t?!"), 0
+        for at, sign in enumerate(after) if after.startswith("<") else ():
+            depth += (sign == "<") - (sign == ">")
+            if not depth:
+                after = after[at + 1 :].lstrip()
+                break
+        whole = after[:1] not in (",", ">", "[", "|", "&")
+        if whole:
+            yield match
+        match = pattern.search(body, match.end() if whole else match.end("name"))
+
+
 def _bare_methods(masked, lang, syms):
     """The methods of the classes in [syms] that [syms] has not, see _BARE_METHODS."""
     pattern = _BARE_METHODS.get(lang)
@@ -670,10 +699,10 @@ def _bare_methods(masked, lang, syms):
         if opened < 0 or owner["s"] + masked.count("\n", start, opened) > owner["e"]:
             continue  # a type without a body
         body = _own_text(masked, opened)
-        for match in pattern.finditer(body):
+        for match in _whole_matches(pattern, body):
             name = match.group("name")
             before = body[: match.start("name")].rstrip()[-1:] if lang != "java" else ""
-            if name in KEYWORDS - {"get", "set", "print", "match", "use", "init", "where", "from", "of"} or before in "=+-?:(&|<." and before or lang == "java" and match.group("type") in KEYWORDS:
+            if name in _NO_METHOD[lang] - (_NAMED_AFTER_A_WORD if lang != "java" else set()) or before in "=+-?:(&|<." and before or lang == "java" and match.group("type") in KEYWORDS:
                 continue
             number = masked.count("\n", 0, opened + 1 + match.start("name")) + 1
             if (number, name) not in taken:
@@ -1254,15 +1283,36 @@ def _py_module_matches(module, caller_path, target_parts, root):
     return bool(rest) and target_parts[-len(rest) :] == rest
 
 
+def _js_packages(root):
+    """What the project calls its own JavaScript modules besides their paths, for this tool call; None without the helper."""
+    held = _kept("js packages")
+    if root not in held and S.PACKAGES is not None:
+        listed = S._git_files(Path(root))
+        names = listed if listed is not None else (_show_below(path, root) for path in S._regular_files(Path(root)))
+        held[root] = S.PACKAGES.Packages(str(root), [name for name in names if S.PACKAGES.MANIFESTS.search(name)], S.read_settings)
+    return held.get(root)
+
+
+def _show_below(path, root):
+    return os.path.relpath(path, root).replace(os.sep, "/")
+
+
 def _js_spec_matches(spec, caller_path, target_path, root):
     target = Path(target_path).with_suffix("")
+    if target.name.endswith(".d"):
+        target = target.with_name(target.name[:-2])  # list.d.ts says what list.js has
     targets = {str(target)}
     if target.name == "index":
         targets.add(str(target.parent))
     if spec.startswith("."):
         resolved = os.path.normpath(os.path.join(os.path.dirname(caller_path), spec))
-        resolved = re.sub(r"\.[cm]?[jt]sx?$", "", resolved)
+        resolved = re.sub(r"(?:\.d)?\.[cm]?[jt]sx?$", "", resolved)
         return resolved in targets
+    packages = _js_packages(root)
+    if packages is not None:
+        inside = packages.inside(spec, caller_path)
+        if inside or inside is None and packages.outside(spec, caller_path):
+            return bool(inside) and not targets.isdisjoint(inside)
     parts = [p for p in re.sub(r"^[@~#]/", "", spec).split("/") if p]
     target_parts = _parts_without_suffix(target_path, root)
     return bool(parts) and (target_parts[-len(parts) :] == parts or list(target.parts[-len(parts) :]) == parts)

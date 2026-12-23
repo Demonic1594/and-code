@@ -2970,6 +2970,17 @@ def _without_json_comments(text):
 _TRAILING_COMMA = re.compile(r",(?=[ \t\r\n]*[}\]])")
 
 
+def read_settings(path):
+    """What a package.json or a tsconfig.json says, comments and commas before a closing bracket allowed, or None."""
+    try:
+        text = _read_text(path) or ""
+        with contextlib.suppress(json.JSONDecodeError):
+            return json.loads(text)
+        return json.loads(_TRAILING_COMMA.sub("", _without_json_comments(text)))
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
 def _check_json(path, text):
     try:
         json.loads(text)
@@ -4042,6 +4053,7 @@ GREP = _load_module("andcode-files-grep.py", "andcode_files_grep")
 
 # What of a source file is text and what is code, strings with expressions in them included (no tools of its own).
 TEXT = _load_module("andcode-files-text.py", "andcode_files_text")
+PACKAGES = _load_module("andcode-files-packages.py", "andcode_files_packages")
 
 # Syntax trees (no tools of its own): None without the file, and no language read by tree where the guest's
 # Python lacks tree-sitter or a grammar. Every such language answers by line pattern, as it always did.
