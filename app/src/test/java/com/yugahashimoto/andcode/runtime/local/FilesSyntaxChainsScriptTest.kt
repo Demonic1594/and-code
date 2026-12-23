@@ -43,12 +43,14 @@ class FilesSyntaxChainsScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `a step that tells no type, or a type that is not Kotlin's, leaves the call possible`() {
+    fun `a step that tells no type leaves the call possible, and so does a type of Java that no tree is read of`() {
         writeModel()
         write("src/demo/Old.java", "package demo;", "public class Old {", "}")
-        listOf("state.guessed.isBusy()", "state.old.isBusy()").forEach { call ->
+        val readsJava = starts("python3", "-I", "-c", "import tree_sitter_java")
+        listOf("state.guessed.isBusy()" to false, "state.old.isBusy()" to readsJava).forEach { (call, known) ->
             writeScreen("        $call")
-            listOf(BUSY, "Widget.isBusy").forEach { symbol -> assertEquals(listOf("6 possible: $DRAW — $call"), rows(symbol)) }
+            val expected = if (known) emptyList() else listOf("6 possible: $DRAW — $call")
+            listOf(BUSY, "Widget.isBusy").forEach { symbol -> assertEquals(expected, rows(symbol)) }
         }
     }
 
