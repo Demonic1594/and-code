@@ -1,5 +1,5 @@
 #### a field of a Go struct is not the function
-$ {"symbol": "Render"}
+$ {"symbol": "Render", "new_name": "ZzNew"}
 ---- go.mod
 module ex
 
@@ -26,13 +26,13 @@ func main() {
 ++++ core/c.go
 package core
 
-func zzNew(a int) int { return a }
+func ZzNew(a int) int { return a }
 
 type T struct {
 	Render func(int) int
 }
 
-var X = T{Render: zzNew}
+var X = T{Render: ZzNew}
 ++++ main.go
 package main
 
@@ -40,11 +40,11 @@ import "ex/core"
 
 func main() {
 	core.X.Render(1)
-	core.zzNew(2)
+	core.ZzNew(2)
 }
 
 #### a package of Go imported with a dot
-$ {"symbol": "Render"}
+$ {"symbol": "Render", "new_name": "ZzNew"}
 ---- go.mod
 module ex.com/m
 ---- core/core.go
@@ -60,16 +60,16 @@ var X = Render(1)
 ++++ core/core.go
 package core
 
-func zzNew(x int) int { return x }
+func ZzNew(x int) int { return x }
 ++++ a/a.go
 package a
 
 import . "ex.com/m/core"
 
-var X = zzNew(1)
+var X = ZzNew(1)
 
 #### the field that an embedded type of Go is
-$ {"symbol": "Item"}
+$ {"symbol": "Item", "new_name": "ZzNew"}
 ---- go.mod
 module ex.com/m
 ---- a.go
@@ -89,7 +89,7 @@ a.go:11
 a.go:9
 
 #### a struct of Go made with the field of an embedded type
-$ {"symbol": "Item"}
+$ {"symbol": "Item", "new_name": "ZzNew"}
 ---- go.mod
 module m
 ---- a.go
@@ -110,3 +110,121 @@ func f() int {
 ???? asks about
 a.go:11
 a.go:12
+
+#### a function of a package that has a method of the name
+$ {"symbol": "Info", "file": "lg/lg.go", "line": 7, "new_name": "ZzNew"}
+---- go.mod
+module example.com/x
+
+go 1.21
+---- lg/lg.go
+package lg
+
+type Logger struct{ n int }
+
+var std = &Logger{}
+
+func Info(s string) { std.Info(s) }
+
+func (l *Logger) Info(s string) { l.n++ }
+
+func New() *Logger { return &Logger{} }
+---- app/main.go
+package main
+
+import "example.com/x/lg"
+
+func main() {
+	lg.Info("a")
+	l := lg.New()
+	l.Info("b")
+}
+++++ lg/lg.go
+package lg
+
+type Logger struct{ n int }
+
+var std = &Logger{}
+
+func ZzNew(s string) { std.Info(s) }
+
+func (l *Logger) Info(s string) { l.n++ }
+
+func New() *Logger { return &Logger{} }
+++++ app/main.go
+package main
+
+import "example.com/x/lg"
+
+func main() {
+	lg.ZzNew("a")
+	l := lg.New()
+	l.Info("b")
+}
+
+#### a local with the name of the package
+$ {"symbol": "Info", "file": "lg/lg.go", "line": 7, "new_name": "ZzNew"}
+---- go.mod
+module example.com/x
+
+go 1.21
+---- lg/lg.go
+package lg
+
+type Logger struct{ n int }
+
+var std = &Logger{}
+
+func Info(s string) { std.Info(s) }
+
+func (l *Logger) Info(s string) { l.n++ }
+
+func New() *Logger { return &Logger{} }
+---- app/main.go
+package main
+
+import "example.com/x/lg"
+
+func other(lg *lg.Logger) {
+	lg.Info("d")
+}
+
+func third() {
+	lg, ok := lg.New(), 1
+	_ = ok
+	lg.Info("e")
+}
+???? asks about
+app/main.go:6
+app/main.go:12
+
+#### a small letter first, for what other packages use
+$ {"symbol": "Info", "file": "lg/lg.go", "line": 7, "new_name": "zznew"}
+---- go.mod
+module example.com/x
+
+go 1.21
+---- lg/lg.go
+package lg
+
+type Logger struct{ n int }
+
+var std = &Logger{}
+
+func Info(s string) { std.Info(s) }
+
+func (l *Logger) Info(s string) { l.n++ }
+
+func New() *Logger { return &Logger{} }
+---- app/main.go
+package main
+
+import "example.com/x/lg"
+
+func main() {
+	lg.Info("a")
+	l := lg.New()
+	l.Info("b")
+}
+!!!! refuses
+from another package

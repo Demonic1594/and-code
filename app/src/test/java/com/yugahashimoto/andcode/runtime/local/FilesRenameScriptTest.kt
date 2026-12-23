@@ -87,6 +87,21 @@ class FilesRenameScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `a method of a Python class with a base from a library is renamed with a word about that`() {
+        write(
+            "kinds.py",
+            "import click\n\n\nclass Kind(click.ParamType):\n    def convert(self, value):\n        return value\n\n\n" +
+                "class Own:\n    def turn(self):\n        return 1",
+        )
+
+        val inherited = tool(RENAME, """{"symbol": "convert", "new_name": "changed"}""")
+        val own = tool(RENAME, """{"symbol": "turn", "new_name": "changed"}""")
+
+        assertTrue(inherited, "The classes that have convert stand on types outside the project (ParamType)" in inherited)
+        assertFalse(own, "outside the project" in own)
+    }
+
+    @Test
     fun `nothing is written while a use is not settled, until the caller decides on it`() {
         shapes()
         write(DRAW, DEMO, "", "fun draw(all: Drawings) {", "    all.first().area()", "    all.last().area()", "}")

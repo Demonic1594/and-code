@@ -69,6 +69,7 @@ class _Reader:
         self.source, self.rules, self.script, self.markup, self.plain = source, rules, script, markup, plain
         self.text = []  # (start, end, kind): "comment", "string" or "markup"
         self.code = []  # (start, end) of each expression in a string or in markup
+        self.names = []  # (start, end) of what an opening tag has besides its name and what its attributes are given
         self.depth = 0
         self.gaps = {}  # end of a comment -> its start
         first = source.find("\n") if source.startswith("#!") else 0  # the line that names a script's interpreter
@@ -210,6 +211,7 @@ class _Reader:
             return at, False
         while True:
             found = _IN_TAG.search(self.source, at)
+            self.names.append((at, found.start() if found else len(self.source)))
             if found is None:
                 return len(self.source), False
             sign, at = found.group(), found.end()
@@ -225,10 +227,11 @@ class _Plain(Exception):
     """A ``<`` that opened no element after all."""
 
 
-def parts(source, language, markup=False):
+def parts(source, language, markup=False, names=None):
     """
     ([(start, end, kind)], [(start, end)]): the texts of [source], comments, strings and with [markup] the text between the
     tags of JSX, and the expressions inside strings or markup, each in the order it starts. (None, None) for a language this does not read.
+    [names], a list, takes in the (start, end) of where the opening tags of JSX have the names of their attributes.
     """
     rules, plain = _rules(language), set()
     while rules is not None and len(plain) < 50:
@@ -239,5 +242,7 @@ def parts(source, language, markup=False):
         except RecursionError:
             break
         else:
+            if names is not None:
+                names += sorted(read.names)
             return sorted(read.text), sorted(read.code)
     return None, None
