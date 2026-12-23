@@ -249,7 +249,29 @@ class FilesImpactScriptTest : FilesGraphProject() {
 
         assertTrue("    4 exact: view — return draw_all(1)" in tool(IMPACT, """{"symbol": "draw_all"}"""))
         assertTrue("    4 exact: route — " in tool(IMPACT, """{"symbol": "month", "file": "backend/calendar.py"}"""))
-        assertTrue("No callers found" in tool(IMPACT, """{"symbol": "month", "file": "pack/calendar.py"}"""))
+        assertTrue("No callers found" in tool(IMPACT, PACKED_MONTH))
+    }
+
+    @Test
+    fun `a module in a package called as one of Python's own is meant by what Python's has not, or where a program starts beside it`() {
+        write("pack/__init__.py")
+        write("pack/statistics.py", "def total(x): pass")
+        write("pack/calendar.py", MONTH)
+        write(
+            "pack/api/routes.py",
+            "from statistics import total",
+            "import calendar",
+            "",
+            "def route():",
+            "    return total(1), calendar.month(1)",
+        )
+
+        // Python's own has the word in its text, as a variable of a function.
+        assertTrue("    5 exact: route — " in tool(IMPACT, """{"symbol": "total", "file": "pack/statistics.py"}"""))
+        assertTrue("No callers found" in tool(IMPACT, PACKED_MONTH))
+
+        write("pack/manage.py", "from api.routes import route", "", "route()")
+        assertTrue("    5 exact: route — " in tool(IMPACT, PACKED_MONTH))
     }
 
     @Test
@@ -292,6 +314,7 @@ class FilesImpactScriptTest : FilesGraphProject() {
     companion object {
         private const val IMPACT = "files_impact"
         private const val MONTH = "def month(x): pass"
+        private const val PACKED_MONTH = """{"symbol": "month", "file": "pack/calendar.py"}"""
         private const val FROM_MODELS = "from two.models import Fake, Session"
     }
 }

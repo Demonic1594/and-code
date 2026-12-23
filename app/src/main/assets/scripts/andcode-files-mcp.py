@@ -4371,6 +4371,7 @@ GREP = _load_module("andcode-files-grep.py", "andcode_files_grep")
 # What of a source file is text and what is code, strings with expressions in them included (no tools of its own).
 TEXT = _load_module("andcode-files-text.py", "andcode_files_text")
 PACKAGES = _load_module("andcode-files-packages.py", "andcode_files_packages")
+BASES = _load_module("andcode-files-bases.py", "andcode_files_bases")
 
 # What a name of a TypeScript or a JavaScript file reaches in the others (no tools of its own); None without the file.
 SCRIPTS = _load_module("andcode-files-js.py", "andcode_files_js")
