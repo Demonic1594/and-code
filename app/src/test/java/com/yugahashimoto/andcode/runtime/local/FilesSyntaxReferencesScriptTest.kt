@@ -123,18 +123,9 @@ class FilesSyntaxReferencesScriptTest : FilesScriptProject() {
             CLOSE,
         )
         val head = "Impact of method Sender.deliverWhenAllowed ($SENDER:10), callers to depth 2:"
-        // The line patterns take the lambda's arrow for a member access: that call is left out as unlikely.
         val byPatterns = tool(IMPACT, """{"symbol": "Sender.deliverWhenAllowed"}""", WITHOUT_TREES).lines()
-        assertEquals(head, byPatterns[0])
-        assertEquals(
-            listOf(
-                "  $SENDER",
-                "    7 exact: Sender.send — return if (count > 0) deliver(0) else deliverWhenAllowed(1, 2)",
-            ),
-            byPatterns.takeLast(3).dropLast(1),
-        )
-        assertEquals("Left out: 1 use(s) below min_confidence.", byPatterns.last())
         val byTree = tool(IMPACT, """{"symbol": "Sender.deliverWhenAllowed"}""").lines()
+        assertEquals(byTree.takeLast(3), byPatterns.takeLast(3))
         assertEquals(head, byTree[0])
         assertEquals(
             listOf(

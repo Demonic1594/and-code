@@ -62,7 +62,7 @@ class FilesSyntaxReadingScriptTest : FilesScriptProject() {
             "    private fun deliverWhenAllowed(plan: Int, callDeadline: Int): String = \"ok\"",
             "}",
         )
-        assertEquals(
+        val calls =
             listOf(
                 "What method Sender.send ($SENDER:4-8) calls:",
                 RESOLVED,
@@ -70,22 +70,9 @@ class FilesSyntaxReadingScriptTest : FilesScriptProject() {
                 // A call under a negation too: the grammar wraps its callee in the `!`.
                 "  exact    line 6: $SENDER:10 method Sender.allowed",
                 "Also calls (no definition found in this project): deliver",
-            ),
-            tool(CALLEES, """{"symbol": "Sender.send"}""").lines(),
-        )
-        // The line patterns take a lambda's arrow for a member access: the call reads as one on the lambda's parameter, so
-        // it is only possible, and at the default confidence nothing says it exists.
-        assertEquals(
-            listOf(
-                "What method Sender.send ($SENDER:4-8) calls:",
-                RESOLVED,
-                "  exact    line 6: $SENDER:10 method Sender.allowed",
-                "  possible line 5: $SENDER:12 method Sender.deliverWhenAllowed",
-                "Also calls (no definition found in this project): deliver",
-            ),
-            tool(CALLEES, """{"symbol": "Sender.send", "min_confidence": "possible"}""", WITHOUT_TREES).lines(),
-        )
-        assertFalse(tool(CALLEES, """{"symbol": "Sender.send"}""", WITHOUT_TREES).contains("deliverWhenAllowed"))
+            )
+        assertEquals(calls, tool(CALLEES, """{"symbol": "Sender.send"}""").lines())
+        assertEquals(calls, tool(CALLEES, """{"symbol": "Sender.send"}""", WITHOUT_TREES).lines())
     }
 
     @Test

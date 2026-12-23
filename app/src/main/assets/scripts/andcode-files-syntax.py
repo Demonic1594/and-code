@@ -355,16 +355,27 @@ def _found(core, query, tree):
     return declared, broken, loose
 
 
-def _declarations(core, query, tree):
+def _left_out(tree, source):
+    """[(first byte, last byte), ...] of the parts of a file that no node of its top holds: where the parser finds no way
+    on after something it misread, it leaves them out and says no more of it."""
+    rows, at = [], 0
+    for child in tree.root_node.children:
+        rows.append((at, child.start_byte))
+        at = max(at, child.end_byte)
+    return [(low, high) for low, high in [*rows, (at, len(source))] if source[low:high].strip(b"\xef\xbb\xbf \t\r\n\f")]
+
+
+def _declarations(core, query, tree, source):
     """
     ([(first byte, last byte, node, is a definition, declares a type), ...], whole, [(first byte, last
-    byte), ...]) of one file's declarations in document order, and of the error nodes the grammar left.
+    byte), ...]) of one file's declarations in document order, and of the error nodes the grammar left and what it left out.
     [whole] is False when the grammar misread part of the file: an error node, or an annotated expression
     where a declaration should stand. The grammar takes a function that has two annotations of its own and
     a modifier, and more than a comment after it, for an annotated expression:
     `@Preview\n@Composable\nprivate fun CardPreview() { ... }`. One of annotations alone is harmless.
     """
     declared, broken, loose = _found(core, query, tree)
+    broken = [*broken, *_left_out(tree, source)]
     # What lies in an error node was not read as written, so its nesting is unknown: the line patterns read it.
     declared = [item for item in declared if not any(low <= item[0] < high for low, high in broken)]
     declared.sort(key=lambda item: item[0])
@@ -1106,7 +1117,7 @@ def _kotlin_declared(source, declared):
 def _kotlin(loaded, source, fallback):
     core, language, query, _ = loaded
     tree = core.Parser(language).parse(source)
-    declared, whole, _ = _declarations(core, query, tree)
+    declared, whole, _ = _declarations(core, query, tree, source)
     symbols = _kotlin_declared(source, declared)[0]
     return _completed(symbols, whole, fallback)
 
@@ -1115,7 +1126,7 @@ def _kotlin_reading(loaded, source):
     """The reading of one file: what _kotlin_uses gives, parsed for it (a tool that lists definitions never asks)."""
     core, language, query, _ = loaded
     tree = core.Parser(language).parse(source)
-    declared, _, broken = _declarations(core, query, tree)
+    declared, _, broken = _declarations(core, query, tree, source)
     _, groups, locals_, named, anonymous = _kotlin_declared(source, declared)
     return _kotlin_uses(loaded, tree, source, (groups, named, locals_, anonymous), broken)
 

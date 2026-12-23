@@ -635,6 +635,31 @@ class FilesRenameScriptTest : FilesScriptProject() {
         }
     }
 
+    @Test
+    fun `what the grammar leaves out of a class after something it misreads is read by line`() {
+        write(SHAPES, DEMO, "", "class Receipt")
+        // `open` is a word of the language too, which stops the grammar there.
+        write(
+            DRAW,
+            DEMO,
+            "",
+            "class Opener {",
+            "    fun first() {",
+            "        open(\"secure\", broken = true)",
+            BLOCK_END,
+            "",
+            "    fun later(each: Receipt): Receipt? = each",
+            "}",
+        )
+
+        for (environment in READ_BOTH_WAYS) {
+            val reply = tool(RENAME, """{"symbol": "Receipt", "new_name": "Bill"}""", environment)
+
+            assertEquals(reply, emptyList<String>(), open(reply))
+            assertTrue(reply, reply.contains("+    fun later(each: Bill): Bill? = each"))
+        }
+    }
+
     private companion object {
         const val BLOCK_END = "    }"
         const val RENAME = "files_rename_symbol"
