@@ -421,14 +421,20 @@ def _is_binary(path):
     return head is None or b"\0" in head
 
 
-def _read_text(path):
-    """The file as text, like open(encoding="utf-8", errors="replace").read(), or None when it is too big or binary."""
+BYTE_ORDER_MARK = "\ufeff"
+
+
+def _read_text(path, marked=False):
+    """The file as text, like open(encoding="utf-8", errors="replace").read(), or None when it is too big or binary. Without
+    the byte order mark some editors start a file with, as ripgrep gives its first line, unless [marked]."""
     if os.path.getsize(path) > MAX_PARSE_BYTES:
         return None
     data = _read_bytes(path, MAX_PARSE_BYTES)
     if data is None or b"\0" in data[:BINARY_SNIFF_BYTES]:
         return None
     text = data.decode("utf-8", errors="replace")
+    if not marked:
+        text = text.removeprefix(BYTE_ORDER_MARK)
     return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
 
 
@@ -3568,7 +3574,7 @@ def tool_check(args, trusted=False):
     ts_errors = _check_typescript(typescript) if typescript else {}
     unparsed_ts = len(typescript) if ts_errors is None else 0
     for path in files[:max_files]:
-        text = _read_text(path)
+        text = _read_text(path, marked=path.suffix.lower() != ".py")  # which Python allows, and JSON does not
         if text is None:
             skipped += 1
             continue

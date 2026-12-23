@@ -126,22 +126,24 @@ def _bound(function, name):
 class _PythonNames(ast.NodeVisitor):
     """
     What each place of [name] in a Python file is, by the standard library's parser: (line, byte column) -> (role,
-    whether [new] is a local there). The roles: "name", the file's or a builtin; "local", a function's own; "class", a
-    name of the class body it stands in; "attr", what follows a dot; "from", what a ``from`` line imports; "all", a string of ``__all__``;
-    "none", a keyword argument, a module's name or an alias. What it does not hold is no name to the parser, or one whose
-    place it does not tell.
+    whether [new] is a local there, the class around it). The roles: "name", the file's or a builtin; "local", a function's
+    own; "class", a name of the class body it stands in; "attr", what follows a dot; "from", what a ``from`` line imports;
+    "all", a string of ``__all__``; "none", a keyword argument, a module's name or an alias. What it does not hold is no name
+    to the parser, or one whose place it does not tell.
     """
 
-    def __init__(self, tree, name, new):
+    def __init__(self, text, name, new):
         self.name, self.new = name, new
+        self.lines = text.split("\n")
         self.at = {}
         self.modules = {}  # (line, column) of a "from" -> the module as written
         self.local = {name: False, new: False}
         self.in_class = False
-        self.visit(tree)
+        self.around = ()  # the classes and functions around, by name
+        self.visit(ast.parse(text))
 
     def _put(self, line, column, role):
-        self.at[line, column] = (role, self.local[self.new])
+        self.at[line, column] = (role, self.local[self.new], ".".join(self.around))
 
     def _role(self):
         return "local" if self.local[self.name] else "class" if self.in_class else "name"
@@ -165,14 +167,20 @@ class _PythonNames(ast.NodeVisitor):
             if arg.arg == self.name:
                 self._put(arg.lineno, arg.col_offset, "local")
         body = node.body if isinstance(node.body, list) else [node.body]
-        self._inside(body, {name: _bound(node, name) for name in self.local})
+        self._within(node, body, {name: _bound(node, name) for name in self.local})
+
+    def _within(self, node, body, bound, in_class=False):
+        before = self.around
+        self.around = (*before, getattr(node, "name", "<lambda>"))
+        self._inside(body, bound, in_class)
+        self.around = before
 
     visit_FunctionDef = visit_AsyncFunctionDef = visit_Lambda = _function
 
     def visit_ClassDef(self, node):
         for each in [*node.decorator_list, *node.bases, *node.keywords]:
             self.visit(each)
-        self._inside(node.body, {}, any(_binds(each, self.name) for each in _own_nodes(node)))
+        self._within(node, node.body, {}, any(_binds(each, self.name) for each in _own_nodes(node)))
 
     def _comprehension(self, node):
         targets = [each for part in node.generators for each in ast.walk(part.target)]
@@ -225,10 +233,25 @@ class _PythonNames(ast.NodeVisitor):
 
     def visit_ImportFrom(self, node):
         for alias in node.names:
-            if alias.name == self.name:
-                self._put(alias.lineno, alias.col_offset, "from")
-                self.modules[alias.lineno, alias.col_offset] = "." * node.level + (node.module or "")
             self._alias(alias)
+            if alias.name != self.name:
+                continue
+            places = [(alias.lineno, alias.col_offset)]
+            if alias.asname == self.name:  # ``import render as render`` hands the name on: both are its name
+                places.append((alias.end_lineno, alias.end_col_offset - len(self.name.encode())))
+            for place in places:
+                self._put(*place, "from")
+                self.modules[place] = "." * node.level + (node.module or "")
+
+    def _scoped(self, node):
+        """The names after ``global`` or ``nonlocal``, whose places the parser does not tell."""
+        if self.name in node.names:
+            line = self.lines[node.lineno - 1]
+            found = re.search(rf"(?<!\w){re.escape(self.name)}(?!\w)", line)
+            if found:
+                self._put(node.lineno, len(line[: found.start()].encode()), "name" if isinstance(node, ast.Global) else "local")
+
+    visit_Global = visit_Nonlocal = _scoped
 
     def _assigned(self, node):
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -269,7 +292,7 @@ class _File:
 
     def _parsed(self, name, new):
         try:
-            return _PythonNames(ast.parse(self.text), name, new)
+            return _PythonNames(self.text, name, new)
         except (SyntaxError, ValueError, RecursionError):
             return None
 
@@ -280,7 +303,8 @@ class _File:
         return self.starts[number - 1] + column
 
     def role(self, number, column):
-        """(role, whether the new name is a local there) of a place in a Python file; None where the parser has none."""
+        """(role, whether the new name is a local there, the class or function around) of a place in a Python file; None where
+        the parser has none."""
         return self.python.at.get((number, len(self.line(number)[:column].encode()))) if self.python is not None else None
 
     def module_of(self, number, column):
@@ -815,7 +839,7 @@ class _Rename:
         if role is not None and (role[0] == "none" or (role[0] == "local" and not nested)):
             return OTHER, ""
         if role is not None and role[0] == "class":
-            return UNSURE, "a name of the class body around it"
+            return (EXACT, "") if (file.path, role[2]) in {*self.family.types, (self.target.path, self.target.scope)} else (OTHER, "")
         if role is None and file.python is not None:
             return UNSURE, "the parser does not say what it is"
         site, caller = self._site(file, number, column)
@@ -1278,11 +1302,13 @@ def _changes(edit, picked, name, new):
         # At "\n" only: splitlines() would also cut at a "\r", a form feed or U+2028 inside a line, and the
         # line numbers of the search would no longer line up.
         lines = edit._split_keep(before or "")  # skipcq: PYL-W0212
+        marked = (before or "").startswith(S.BYTE_ORDER_MARK)  # which the reader leaves out
         for place in sorted(places, key=lambda each: (each.number, -each.column)):
             line = lines[place.number - 1] if place.number <= len(lines) else ""
-            if line[place.column : place.column + len(name)] != name:
+            at = place.column + (marked and place.number == 1)
+            if line[at : at + len(name)] != name:
                 raise S.ToolError(f"{_label(path)}:{place.number} changed while it was read; nothing was written. Call the tool again.")
-            lines[place.number - 1] = line[: place.column] + new + line[place.column + len(name) :]
+            lines[place.number - 1] = line[:at] + new + line[at + len(name) :]
         change = edit.Change(Path(path), before, stamp)
         change.after = "\n".join(lines)
         changes.append(change)
