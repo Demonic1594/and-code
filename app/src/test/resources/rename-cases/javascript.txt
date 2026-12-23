@@ -1,0 +1,585 @@
+#### a function asked for through the type of its module
+$ {"symbol": "render"}
+---- core.ts
+export function render(x: number) { return x; }
+---- app.ts
+import * as core from "./core";
+export function use(api: typeof core) { return api.render(1); }
+use(core);
+???? asks about
+app.ts:2
+
+#### a module loaded when it is needed
+$ {"symbol": "render"}
+---- core.ts
+export function render(x: number) { return x; }
+---- app.ts
+export async function go() {
+  const mod = await import("./core");
+  return mod.render(2);
+}
+++++ core.ts
+export function zzNew(x: number) { return x; }
+++++ app.ts
+export async function go() {
+  const mod = await import("./core");
+  return mod.zzNew(2);
+}
+
+#### an expression in a template of JavaScript is code, the text around it is not
+$ {"symbol": "fmt"}
+---- a.js
+export function fmt(a) { return a; }
+---- b.js
+import { fmt } from "./a.js";
+const xs = [1];
+console.log(`${JSON.stringify({ a: 1 }) + fmt(3)}`);
+console.log(`${xs.length ? `(${xs.length})` : fmt(1)}`);
+console.log(`say fmt ${xs} and fmt`);
+++++ a.js
+export function zzNew(a) { return a; }
+++++ b.js
+import { zzNew } from "./a.js";
+const xs = [1];
+console.log(`${JSON.stringify({ a: 1 }) + zzNew(3)}`);
+console.log(`${xs.length ? `(${xs.length})` : zzNew(1)}`);
+console.log(`say fmt ${xs} and fmt`);
+
+#### a JavaScript name passed on as itself
+$ {"symbol": "render"}
+---- core.ts
+export function render(x) { return x; }
+---- index.ts
+export { render as render } from "./core";
+---- app.ts
+import { render } from "./index";
+render(1);
+++++ core.ts
+export function zzNew(x) { return x; }
+++++ index.ts
+export { zzNew as zzNew } from "./core";
+++++ app.ts
+import { zzNew } from "./index";
+zzNew(1);
+
+#### a method of a TypeScript interface and all that implement it
+$ {"symbol": "Sq.area"}
+---- a.ts
+export interface Shape {
+  area(): number;
+}
+export class Sq implements Shape {
+  area() { return 1; }
+}
+export class Ci implements Shape {
+  area() { return 2; }
+}
+export function t(s: Shape) { return s.area(); }
+++++ a.ts
+export interface Shape {
+  zzNew(): number;
+}
+export class Sq implements Shape {
+  zzNew() { return 1; }
+}
+export class Ci implements Shape {
+  zzNew() { return 2; }
+}
+export function t(s: Shape) { return s.zzNew(); }
+
+#### an abstract method of TypeScript without a body
+$ {"symbol": "Sq.area"}
+---- a.ts
+export abstract class Shape {
+  abstract area(): number;
+}
+export class Sq extends Shape {
+  area() { return 1; }
+}
+++++ a.ts
+export abstract class Shape {
+  abstract zzNew(): number;
+}
+export class Sq extends Shape {
+  zzNew() { return 1; }
+}
+
+#### a method of an object without a name is not the function
+$ {"symbol": "render", "file": "core.js", "line": 1}
+---- core.js
+export function render(x) { return x; }
+export const view = { render() { return 5; } };
+export const other = {
+  render(a) {
+    return a;
+  },
+};
+---- app.js
+import { render, view } from "./core.js";
+console.log(render(1), view.render());
+++++ core.js
+export function zzNew(x) { return x; }
+export const view = { render() { return 5; } };
+export const other = {
+  render(a) {
+    return a;
+  },
+};
+++++ app.js
+import { zzNew, view } from "./core.js";
+console.log(zzNew(1), view.render());
+
+#### the text between two tags is no code
+$ {"symbol": "Settings"}
+---- a.jsx
+export function Settings() {
+  return <h1>Settings</h1>;
+}
+export function Page() {
+  return (
+    <div className="a" onClick={() => 1}>
+      <Settings />
+      <h2>
+        Open Settings now
+      </h2>
+      <p title="x">Settings {Settings.name} Settings</p>
+    </div>
+  );
+}
+++++ a.jsx
+export function zzNew() {
+  return <h1>Settings</h1>;
+}
+export function Page() {
+  return (
+    <div className="a" onClick={() => 1}>
+      <zzNew />
+      <h2>
+        Open Settings now
+      </h2>
+      <p title="x">Settings {zzNew.name} Settings</p>
+    </div>
+  );
+}
+
+#### a module that passes on all of another one
+$ {"symbol": "render"}
+---- core.ts
+export function render(x) { return x; }
+---- index.ts
+export * from "./core";
+---- app.ts
+import { render } from "./index";
+render(1);
+++++ core.ts
+export function zzNew(x) { return x; }
+++++ app.ts
+import { zzNew } from "./index";
+zzNew(1);
+
+#### a call after the three dots of a spread
+$ {"symbol": "pack"}
+---- a.ts
+export function pack(x: number[]) { return x; }
+---- b.ts
+import { pack } from './a';
+export const t = [...pack([1])];
+export const u = Math.max(...pack([2]), 1);
+++++ a.ts
+export function zzNew(x: number[]) { return x; }
+++++ b.ts
+import { zzNew } from './a';
+export const t = [...zzNew([1])];
+export const u = Math.max(...zzNew([2]), 1);
+
+#### a value under a key of its name keeps the key
+$ {"symbol": "animate", "file": "a.ts", "line": 2}
+---- a.ts
+export function make() {
+  const animate = () => 1;
+  return { animate, x: animate() };
+}
+export const y = make().animate;
+++++ a.ts
+export function make() {
+  const zzNew = () => 1;
+  return { animate: zzNew, x: zzNew() };
+}
+export const y = make().animate;
+
+#### an imported value under a key of its name keeps the key
+$ {"symbol": "fmt", "leave_unsure": true}
+---- a.js
+export function fmt() { return 1; }
+---- b.js
+import { fmt } from './a.js';
+export const kit = { fmt, other: 1 };
+export function t({ fmt }) { return fmt; }
+++++ a.js
+export function zzNew() { return 1; }
+++++ b.js
+import { zzNew } from './a.js';
+export const kit = { fmt: zzNew, other: 1 };
+export function t({ fmt }) { return fmt; }
+
+#### a JavaScript method that overrides one of a library is refused
+$ {"symbol": "Page.render"}
+---- a.js
+import { View } from 'lib';
+export class Page extends View {
+  render() {
+    return super.render();
+  }
+}
+!!!! refuses
+overrides a method of a class outside the project (View)
+
+#### a type that adds to those of a library is asked about
+$ {"symbol": "SymbolConstructor"}
+---- a.ts
+declare global {
+  interface SymbolConstructor {
+    readonly observable: symbol;
+  }
+}
+export const x = 1;
+???? asks about
+a.ts:2
+
+#### an import by the name of a package of the project
+$ {"symbol": "fmt"}
+---- packages/core/package.json
+{"name": "@acme/core", "main": "dist/index.js", "exports": {".": {"types": "./dist/index.d.ts"}, "./fmt": "./dist/fmt.js"}}
+---- packages/core/src/index.ts
+export * from './fmt';
+---- packages/core/src/fmt.ts
+export function fmt(x: number) { return x; }
+---- packages/web/package.json
+{"name": "@acme/web", "dependencies": {"@acme/core": "*", "fmt": "1"}}
+---- packages/web/src/a.ts
+import { fmt } from "@acme/core";
+fmt(1);
+---- packages/web/src/b.ts
+import { fmt } from "@acme/core/fmt";
+fmt(2);
+---- packages/web/src/c.ts
+import { fmt } from "fmt";
+fmt(3);
+---- packages/web/src/d.ts
+export * from "@acme/core";
+---- packages/web/src/e.ts
+import { fmt } from "./d";
+fmt(4);
+++++ packages/core/src/fmt.ts
+export function zzNew(x: number) { return x; }
+++++ packages/web/src/a.ts
+import { zzNew } from "@acme/core";
+zzNew(1);
+++++ packages/web/src/b.ts
+import { zzNew } from "@acme/core/fmt";
+zzNew(2);
+++++ packages/web/src/e.ts
+import { zzNew } from "./d";
+zzNew(4);
+
+#### an import by a path of the TypeScript settings
+$ {"symbol": "fmt", "file": "src/kit/index.ts"}
+---- tsconfig.base.json
+{
+  // shared
+  "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./src/*"], "@kit": ["src/kit/index.ts"], } },
+}
+---- app/tsconfig.json
+{ "extends": "../tsconfig.base.json" }
+---- src/kit/index.ts
+export function fmt(x: number) { return x; }
+---- src/other/kit.ts
+export function fmt(x: string) { return x; }
+---- app/a.ts
+import { fmt } from "@kit";
+fmt(1);
+---- app/b.ts
+import { fmt } from "@/kit";
+fmt(2);
+---- app/c.ts
+import { fmt } from "@/other/kit";
+fmt("3");
+++++ src/kit/index.ts
+export function zzNew(x: number) { return x; }
+++++ app/a.ts
+import { zzNew } from "@kit";
+zzNew(1);
+++++ app/b.ts
+import { zzNew } from "@/kit";
+zzNew(2);
+
+#### an import of a package whose entry is not known is asked about
+$ {"symbol": "fmt"}
+---- packages/core/package.json
+{"name": "core-kit", "main": "bundle/all.js"}
+---- packages/core/code/fmt.ts
+export function fmt(x: number) { return x; }
+---- web/a.ts
+import { fmt } from "core-kit";
+fmt(1);
+???? asks about
+web/a.ts:1
+web/a.ts:2
+
+#### an import of a module of Node with the name of a file
+$ {"symbol": "format"}
+---- package.json
+{"name": "x"}
+---- src/util.ts
+export function format(x: number) { return x; }
+---- src/a.ts
+import { format } from "util";
+format(1);
+---- src/b.ts
+import { format } from "./util";
+format(2);
+++++ src/util.ts
+export function zzNew(x: number) { return x; }
+++++ src/b.ts
+import { zzNew } from "./util";
+zzNew(2);
+
+#### a declaration file next to a JavaScript module
+$ {"symbol": "List"}
+---- src/list.js
+export function List() {}
+export class Box {
+  open() {}
+}
+---- src/list.d.ts
+export const List: () => void;
+export class Box {
+  open(): void;
+}
+---- src/index.d.ts
+import { List } from './list';
+export { List } from './list';
+export type L = typeof List;
+---- src/index.js
+export { List } from './list';
+++++ src/list.js
+export function zzNew() {}
+export class Box {
+  open() {}
+}
+++++ src/list.d.ts
+export const zzNew: () => void;
+export class Box {
+  open(): void;
+}
+++++ src/index.d.ts
+import { zzNew } from './list';
+export { zzNew } from './list';
+export type L = typeof zzNew;
+++++ src/index.js
+export { zzNew } from './list';
+
+#### a method in the declaration file next to its module
+$ {"symbol": "Box.open", "file": "src/list.js"}
+---- src/list.js
+export class Box {
+  open() {}
+}
+---- src/list.d.ts
+export class Box {
+  open(): void;
+}
+++++ src/list.js
+export class Box {
+  zzNew() {}
+}
+++++ src/list.d.ts
+export class Box {
+  zzNew(): void;
+}
+
+#### a function in an arrow function, and a value of its name outside
+$ {"symbol": "hook", "file": "a.ts", "line": 9}
+---- a.ts
+export const build = <
+  A,
+>(
+  a: A,
+) => {
+  const make = (
+    b: number,
+  ) => {
+    function hook() {
+      return b;
+    }
+    return hook;
+  };
+  const hook =
+    make(1);
+  return { hook };
+};
+++++ a.ts
+export const build = <
+  A,
+>(
+  a: A,
+) => {
+  const make = (
+    b: number,
+  ) => {
+    function zzNew() {
+      return b;
+    }
+    return zzNew;
+  };
+  const hook =
+    make(1);
+  return { hook };
+};
+
+#### a type among the parameters of another one
+$ {"symbol": "State"}
+---- a.ts
+export interface State<T, I> { x: T; i: I }
+export interface Sel<T, S, I> { s: S }
+export interface Adapter<T, I> {
+  pick(
+    a?: undefined,
+  ): Sel<T, State<T, I>, I>
+  pick<V>(
+    a: (s: V) => State<T, I>,
+  ): Sel<T, V, I>
+}
+++++ a.ts
+export interface zzNew<T, I> { x: T; i: I }
+export interface Sel<T, S, I> { s: S }
+export interface Adapter<T, I> {
+  pick(
+    a?: undefined,
+  ): Sel<T, zzNew<T, I>, I>
+  pick<V>(
+    a: (s: V) => zzNew<T, I>,
+  ): Sel<T, V, I>
+}
+
+#### an import in a comment is none
+$ {"symbol": "pick", "file": "a.ts"}
+---- a.ts
+export function pick(x: number) { return x; }
+---- b.ts
+import { pick as first } from './a';
+
+/**
+ * ```ts
+ * import { pick } from './a';
+ * ```
+ */
+export const pick = first;
+---- c.ts
+import { pick } from './b';
+pick(1);
+++++ a.ts
+export function zzNew(x: number) { return x; }
+++++ b.ts
+import { zzNew as first } from './a';
+
+/**
+ * ```ts
+ * import { pick } from './a';
+ * ```
+ */
+export const pick = first;
+
+#### a method with a default for its type parameter
+$ {"symbol": "P.then"}
+---- a.ts
+export interface P<T> {
+  then<A = T, B = never>(
+    a: A,
+  ): B;
+}
+export function t(p: P<number>) { return p.then(1); }
+++++ a.ts
+export interface P<T> {
+  zzNew<A = T, B = never>(
+    a: A,
+  ): B;
+}
+export function t(p: P<number>) { return p.zzNew(1); }
+
+#### a comment between the names of an import
+$ {"symbol": "Plain"}
+---- a.ts
+export interface Plain { x: number }
+export interface Other { x: number }
+---- b.ts
+import type {
+  Other,
+  Plain, // for the extractor
+} from './a';
+export type P = Plain;
+++++ a.ts
+export interface zzNew { x: number }
+export interface Other { x: number }
+++++ b.ts
+import type {
+  Other,
+  zzNew, // for the extractor
+} from './a';
+export type P = zzNew;
+
+#### the name of a function expression is known only inside of it
+$ {"symbol": "add", "file": "a.ts", "line": 3}
+---- a.ts
+export function make() {
+  const add = Object.assign(
+    function add(x: number): number {
+      return x ? add(x - 1) : 0;
+    },
+    { again: () => add },
+  );
+  return { add, y: add(1) };
+}
+++++ a.ts
+export function make() {
+  const add = Object.assign(
+    function zzNew(x: number): number {
+      return x ? zzNew(x - 1) : 0;
+    },
+    { again: () => add },
+  );
+  return { add, y: add(1) };
+}
+
+#### what a file adds to a type of the project belongs to that type
+$ {"symbol": "Mods", "file": "src/types.ts"}
+---- package.json
+{"name": "kit", "main": "dist/index.js"}
+---- src/index.ts
+export * from './types';
+---- src/types.ts
+export interface Mods { core: number }
+---- src/more.ts
+import type { Mods } from 'kit';
+declare module 'kit' {
+  export interface Mods {
+    more: string;
+  }
+}
+export const m = {} as Mods;
+---- src/lib.ts
+declare module 'other' {
+  export interface Mods {
+    y: string;
+  }
+}
+++++ src/types.ts
+export interface zzNew { core: number }
+++++ src/more.ts
+import type { zzNew } from 'kit';
+declare module 'kit' {
+  export interface zzNew {
+    more: string;
+  }
+}
+export const m = {} as zzNew;

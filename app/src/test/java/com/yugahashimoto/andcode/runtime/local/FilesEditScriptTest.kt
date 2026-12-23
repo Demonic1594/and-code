@@ -595,11 +595,15 @@ class FilesEditScriptTest : FilesScriptProject() {
             "}",
         )
 
-        val reply = tool("files_rename_symbol", """{"symbol": "Shape.area", "new_name": "size", "dry_run": false}""")
+        val refused = callTool("files_rename_symbol", """{"symbol": "Shape.area", "new_name": "size", "dry_run": false}""")
+        assertTrue(refused, refused.startsWith("ERROR Nothing was written.") && refused.contains("Shapes.kt:11: return unit.area()"))
+        assertFalse(read("src/demo/Shapes.kt").contains("size"))
+
+        val reply = tool("files_rename_symbol", """{"symbol": "Shape.area", "new_name": "size", "dry_run": false, "leave_unsure": true}""")
         val text = read("src/demo/Shapes.kt")
 
         // The override has the enclosing function as its scope, not a class known as a subtype of Shape.
-        assertTrue(reply, reply.contains("2 occurrence(s) in 1 file(s) (1 exact, 1 likely)"))
+        assertTrue(reply, reply.contains("2 occurrence(s) in 1 file(s) (2 exact, 0 likely)"))
         assertTrue(text, text.contains("    fun size(): Double") && text.contains("override fun size(): Double = 1.0"))
         assertFalse("a left-behind override of a method that no longer exists would not compile: $text", text.contains("fun area"))
         // The call through the object is a name match only at this confidence, and is listed once for its line.

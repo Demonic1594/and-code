@@ -1,0 +1,44 @@
+#### a field of a Go struct is not the function
+$ {"symbol": "Render"}
+---- go.mod
+module ex
+
+go 1.21
+---- core/c.go
+package core
+
+func Render(a int) int { return a }
+
+type T struct {
+	Render func(int) int
+}
+
+var X = T{Render: Render}
+---- main.go
+package main
+
+import "ex/core"
+
+func main() {
+	core.X.Render(1)
+	core.Render(2)
+}
+++++ core/c.go
+package core
+
+func zzNew(a int) int { return a }
+
+type T struct {
+	Render func(int) int
+}
+
+var X = T{Render: zzNew}
+++++ main.go
+package main
+
+import "ex/core"
+
+func main() {
+	core.X.Render(1)
+	core.zzNew(2)
+}

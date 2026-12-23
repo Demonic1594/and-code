@@ -1,0 +1,388 @@
+#### a module kept in a field may be what a method is called on
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+import core
+
+
+class A:
+    def __init__(self):
+        self.core = core
+
+    def go(self):
+        return self.core.render(1)
+
+
+print(A().go())
+???? asks about
+app.py:9
+
+#### a module loaded by its name is asked about
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+import importlib
+
+mod = importlib.import_module("core")
+print(mod.render(1))
+print(importlib.import_module("core").render(2))
+???? asks about
+app.py:4
+app.py:5
+
+#### a method of a value that is no module stays
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+import core
+
+
+def go(page):
+    return core.render(page.render(1))
+++++ core.py
+def zzNew(x):
+    return x
+++++ app.py
+import core
+
+
+def go(page):
+    return core.zzNew(page.render(1))
+
+#### a Python file with a byte order mark
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+<BOM>from core import render
+print(render(1))
+++++ core.py
+def zzNew(x):
+    return x
+++++ app.py
+<BOM>from core import zzNew
+print(zzNew(1))
+
+#### a Python name passed on as itself
+$ {"symbol": "render"}
+---- pkg/core.py
+def render(x):
+    return x
+---- pkg/__init__.py
+from .core import render as render
+---- app.py
+from pkg import render
+
+print(render(1))
+++++ pkg/core.py
+def zzNew(x):
+    return x
+++++ pkg/__init__.py
+from .core import zzNew as zzNew
+++++ app.py
+from pkg import zzNew
+
+print(zzNew(1))
+
+#### a name passed on under another one
+$ {"symbol": "render"}
+---- pkg/core.py
+def render(x):
+    return x
+---- pkg/__init__.py
+from .core import render as draw
+---- app.py
+from pkg import draw
+
+print(draw(1))
+++++ pkg/core.py
+def zzNew(x):
+    return x
+++++ pkg/__init__.py
+from .core import zzNew as draw
+
+#### what a mixin calls is asked about where the classes below it disagree
+$ {"symbol": "Base.run"}
+---- a.py
+class Base:
+    def run(self):
+        return 1
+
+
+class Mixin:
+    def go(self):
+        return self.run()
+
+
+class C(Mixin, Base):
+    pass
+
+
+class D(Mixin):
+    def run(self):
+        return 2
+
+
+print(C().go(), D().go())
+???? asks about
+a.py:8
+
+#### what a mixin calls where one class alone can have it
+$ {"symbol": "Base.run"}
+---- a.py
+class Base:
+    def run(self):
+        return 1
+
+
+class Mixin:
+    def go(self):
+        return self.run()
+
+
+class C(Mixin, Base):
+    pass
+++++ a.py
+class Base:
+    def zzNew(self):
+        return 1
+
+
+class Mixin:
+    def go(self):
+        return self.zzNew()
+
+
+class C(Mixin, Base):
+    pass
+
+#### a package that passes on all of a module
+$ {"symbol": "render"}
+---- pkg/core.py
+def render(x):
+    return x
+---- pkg/__init__.py
+from .core import *
+---- app.py
+from pkg import render
+
+print(render(1))
+++++ pkg/core.py
+def zzNew(x):
+    return x
+++++ app.py
+from pkg import zzNew
+
+print(zzNew(1))
+
+#### a property with its setter
+$ {"symbol": "A.size", "line": 3, "file": "a.py"}
+---- a.py
+class A:
+    @property
+    def size(self):
+        return 1
+
+    @size.setter
+    def size(self, v):
+        pass
+
+
+class B:
+    size = 2
+    other = size
+++++ a.py
+class A:
+    @property
+    def zzNew(self):
+        return 1
+
+    @zzNew.setter
+    def zzNew(self, v):
+        pass
+
+
+class B:
+    size = 2
+    other = size
+
+#### a global that a function sets
+$ {"symbol": "render"}
+---- a.py
+def render():
+    return 1
+
+
+def swap():
+    global render
+    render = None
+++++ a.py
+def zzNew():
+    return 1
+
+
+def swap():
+    global zzNew
+    zzNew = None
+
+#### a function called in a class that has a method of the name
+$ {"symbol": "render", "file": "core.py"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+from core import render
+
+
+class A:
+    def render(self):
+        return render(1)
+++++ core.py
+def zzNew(x):
+    return x
+++++ app.py
+from core import zzNew
+
+
+class A:
+    def render(self):
+        return zzNew(1)
+
+#### a new name that the file uses for a builtin is refused
+$ {"symbol": "render", "new_name": "print"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+from core import render
+
+print(render(1))
+!!!! refuses
+print
+
+#### a Python method that overrides one of a library is refused
+$ {"symbol": "G.get_command"}
+---- a.py
+import click
+
+
+class G(click.Group):
+    def get_command(self, ctx, name):
+        return super().get_command(ctx, name)
+!!!! refuses
+overrides a method of a class outside the project (Group)
+
+#### a call through super of a class of the project
+$ {"symbol": "G.run"}
+---- a.py
+import click
+
+
+class B(click.Group):
+    def run(self):
+        return 1
+
+
+class G(B):
+    def run(self):
+        return super().run()
+++++ a.py
+import click
+
+
+class B(click.Group):
+    def zzNew(self):
+        return 1
+
+
+class G(B):
+    def zzNew(self):
+        return super().zzNew()
+
+#### a call through super that another class of the project answers
+$ {"symbol": "Mixin.save"}
+---- a.py
+class Base:
+    def save(self):
+        return 1
+
+
+class Mixin:
+    def save(self):
+        return super().save()
+
+
+class C(Mixin, Base):
+    pass
+++++ a.py
+class Base:
+    def zzNew(self):
+        return 1
+
+
+class Mixin:
+    def zzNew(self):
+        return super().zzNew()
+
+
+class C(Mixin, Base):
+    pass
+
+#### a function declared twice under a condition
+$ {"symbol": "getch"}
+---- a.py
+import sys
+
+if sys.platform == 'win32':
+    def getch():
+        return 1
+else:
+    def getch():
+        return 2
+
+print(getch())
+++++ a.py
+import sys
+
+if sys.platform == 'win32':
+    def zzNew():
+        return 1
+else:
+    def zzNew():
+        return 2
+
+print(zzNew())
+
+#### a class that stands on a private one
+$ {"symbol": "F.clamp"}
+---- a.py
+class _Base:
+    def clamp(self):
+        raise NotImplementedError
+
+    def go(self):
+        return self.clamp()
+
+
+class F(_Base, float):
+    def clamp(self):
+        return 1
+++++ a.py
+class _Base:
+    def zzNew(self):
+        raise NotImplementedError
+
+    def go(self):
+        return self.zzNew()
+
+
+class F(_Base, float):
+    def zzNew(self):
+        return 1

@@ -132,21 +132,22 @@ class FilesSyntaxTreeScriptTest : FilesScriptProject() {
                 "  method scale  [7-7]  fun scale(factor: Double): Shape",
                 "class Square  [10-27]  data class Square(",
                 "  method scale  [19-26]  override fun scale(factor: Double): Shape =",
-                "    method unit  [25-25]  fun unit() = Square(1.0)",
+                "  method unit  [25-25]  fun unit() = Square(1.0)",
                 "object Shapes  [29-31]  object Shapes {",
                 "  method all  [30-30]  fun all() = listOf(Square(2.0))",
             ),
             outline(SHAPES, WITHOUT_TREES),
         )
         assertEquals(
-            listOf("1 definition(s) of 'unit'", "src/demo/Shape.kt:25: method unit in Square.scale  fun unit() = Square(1.0)"),
+            listOf("1 definition(s) of 'unit'", "src/demo/Shape.kt:25: method unit in Square  fun unit() = Square(1.0)"),
             find("unit", WITHOUT_TREES).lines(),
         )
         for (name in listOf("area", LIMIT)) {
             assertEquals("No definition of '$name' found under ${project.canonicalPath}.", find(name, WITHOUT_TREES))
         }
-        // A form feed is a line break to the server and none to the parse: such a file is left to the patterns.
+        // A form feed ends no line, for the patterns as for the parse.
         write(ODD, "package demo", "", "class Odd {\n\u000C    fun f() = 1", "}")
+        assertEquals("  method f  [4-4]  fun f() = 1", outline(ODD).last())
         assertEquals(outline(ODD, WITHOUT_TREES), outline(ODD))
     }
 
@@ -215,7 +216,7 @@ class FilesSyntaxTreeScriptTest : FilesScriptProject() {
         assertTrue(
             rename.toString(),
             rename.contains(
-                "Rename method Holder.Factory.make (src/demo/Holder.kt:5) to create: 3 occurrence(s) in 2 file(s) (2 exact, 1 likely).",
+                "Rename method Holder.Factory.make (src/demo/Holder.kt:5) to create: 3 occurrence(s) in 2 file(s) (3 exact, 0 likely).",
             ),
         )
         assertTrue(rename.toString(), rename.contains("+import demo.Holder.create"))

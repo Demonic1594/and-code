@@ -33,17 +33,38 @@ class FilesSyntaxReadingScriptTest : FilesScriptProject() {
                 "text = pathlib.Path('src/demo/Read.kt').read_text()",
                 "print(sorted(m.SYNTAX.details('kotlin', text)))",
             )
-        assertEquals("['def', 'err', 'loc', 'use']", python(asked))
+        assertEquals("['anon', 'bare', 'cast', 'def', 'err', 'is', 'lam', 'loc', 'own', 'use']", python(asked))
         assertEquals("None", python(asked.take(2) + "print(m.SYNTAX.details('kotlin', text))", environment = WITHOUT_TREES))
-        // A line break the server counts and the parse does not, and a call whose tree budget is spent.
+        // A call whose tree budget is spent.
         val limits =
             listOf(
                 "import pathlib, time",
                 "text = pathlib.Path('src/demo/Read.kt').read_text()",
-                "odd = text + '\\f'",
-                "print(m.SYNTAX.details('kotlin', odd), m.SYNTAX.details('kotlin', text, time.monotonic() - 1))",
+                "print(m.SYNTAX.details('kotlin', text, time.monotonic() - 1))",
             )
-        assertEquals("None None", python(limits))
+        assertEquals("None", python(limits))
+    }
+
+    @Test
+    fun `what the parser leaves out of a file is misread, and so are the statements it made of the declarations beside that`() {
+        // How the grammar reads a file depends on its version, so the top of the file is given here: a number of characters each.
+        val asked =
+            listOf(
+                "from types import SimpleNamespace as N",
+                "def misread(*children):",
+                "    at, nodes = 0, []",
+                "    for kind, size in children:",
+                "        nodes += [N(type=kind, start_byte=at, end_byte=at + size)] if kind else []",
+                "        at += size",
+                "    return sorted(m.SYNTAX._left_out(N(root_node=N(children=nodes)), b'x' * at))",
+                "known = ('function_declaration', 10)",
+                "print(misread(known, ('call_expression', 5), known))",
+                "print(misread(known, ('', 7)))",
+                "print(misread(('call_expression', 5), known, ('infix_expression', 5), ('ERROR', 2), ('call_expression', 5), known))",
+                "print(misread(('call_expression', 5), ('', 7), ('call_expression', 5), known, ('call_expression', 5)))",
+            )
+        val expected = listOf("[]", "[(10, 17)]", "[(15, 20), (20, 22), (22, 27)]", "[(0, 5), (5, 12), (12, 17)]")
+        assertEquals(expected, python(asked).lines())
     }
 
     @Test
@@ -62,7 +83,7 @@ class FilesSyntaxReadingScriptTest : FilesScriptProject() {
             "    private fun deliverWhenAllowed(plan: Int, callDeadline: Int): String = \"ok\"",
             "}",
         )
-        assertEquals(
+        val calls =
             listOf(
                 "What method Sender.send ($SENDER:4-8) calls:",
                 RESOLVED,
@@ -70,22 +91,9 @@ class FilesSyntaxReadingScriptTest : FilesScriptProject() {
                 // A call under a negation too: the grammar wraps its callee in the `!`.
                 "  exact    line 6: $SENDER:10 method Sender.allowed",
                 "Also calls (no definition found in this project): deliver",
-            ),
-            tool(CALLEES, """{"symbol": "Sender.send"}""").lines(),
-        )
-        // The line patterns take a lambda's arrow for a member access: the call reads as one on the lambda's parameter, so
-        // it is only possible, and at the default confidence nothing says it exists.
-        assertEquals(
-            listOf(
-                "What method Sender.send ($SENDER:4-8) calls:",
-                RESOLVED,
-                "  exact    line 6: $SENDER:10 method Sender.allowed",
-                "  possible line 5: $SENDER:12 method Sender.deliverWhenAllowed",
-                "Also calls (no definition found in this project): deliver",
-            ),
-            tool(CALLEES, """{"symbol": "Sender.send", "min_confidence": "possible"}""", WITHOUT_TREES).lines(),
-        )
-        assertFalse(tool(CALLEES, """{"symbol": "Sender.send"}""", WITHOUT_TREES).contains("deliverWhenAllowed"))
+            )
+        assertEquals(calls, tool(CALLEES, """{"symbol": "Sender.send"}""").lines())
+        assertEquals(calls, tool(CALLEES, """{"symbol": "Sender.send"}""", WITHOUT_TREES).lines())
     }
 
     @Test
@@ -625,6 +633,8 @@ class FilesSyntaxReadingScriptTest : FilesScriptProject() {
                 "def|20|method|read|path:String,limit:Int|String||||",
                 "def|33|object|Companion||||||companion",
                 "def|34|property|LIMIT||||||const",
+                // An accessor may have a backing field.
+                "local|17|field|Int|17|",
                 "local|20|path|String|31|",
                 "local|20|limit|Int|31|",
                 "local|21|head||31|",

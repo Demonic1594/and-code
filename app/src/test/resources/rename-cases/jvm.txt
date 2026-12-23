@@ -1,0 +1,756 @@
+#### Java calls a function of a Kotlin file through the class of that file
+$ {"symbol": "fmt"}
+---- p/Util.kt
+package p
+
+fun fmt(a: Int) = a
+---- q/A.java
+package q;
+
+import p.UtilKt;
+
+class A {
+    int t() {
+        return UtilKt.fmt(1);
+    }
+}
+---- q/B.java
+package q;
+
+import static p.UtilKt.fmt;
+
+class B {
+    int t() {
+        return fmt(1);
+    }
+}
+++++ p/Util.kt
+package p
+
+fun zzNew(a: Int) = a
+++++ q/A.java
+package q;
+
+import p.UtilKt;
+
+class A {
+    int t() {
+        return UtilKt.zzNew(1);
+    }
+}
+++++ q/B.java
+package q;
+
+import static p.UtilKt.zzNew;
+
+class B {
+    int t() {
+        return zzNew(1);
+    }
+}
+
+#### the class of a Kotlin file may have a name of its own for Java
+$ {"symbol": "fmt"}
+---- p/Util.kt
+@file:JvmName("Tools")
+
+package p
+
+fun fmt(a: Int) = a
+---- q/A.java
+package q;
+
+import p.Tools;
+
+class A {
+    int t() {
+        return Tools.fmt(1);
+    }
+}
+++++ p/Util.kt
+@file:JvmName("Tools")
+
+package p
+
+fun zzNew(a: Int) = a
+++++ q/A.java
+package q;
+
+import p.Tools;
+
+class A {
+    int t() {
+        return Tools.zzNew(1);
+    }
+}
+
+#### a static method called through a class below
+$ {"symbol": "Outer.help"}
+---- p/Outer.java
+package p;
+
+public class Outer {
+    protected static int help(int a) {
+        return a;
+    }
+}
+---- p/Sub.java
+package p;
+
+class Sub extends Outer {
+    int t() {
+        return help(1) + super.help(3) + Sub.help(4) + Outer.help(5);
+    }
+}
+---- p/Own.java
+package p;
+
+class Own extends Outer {
+    protected static int help(int a) {
+        return 2;
+    }
+
+    int t() {
+        return help(1);
+    }
+}
+++++ p/Outer.java
+package p;
+
+public class Outer {
+    protected static int zzNew(int a) {
+        return a;
+    }
+}
+++++ p/Sub.java
+package p;
+
+class Sub extends Outer {
+    int t() {
+        return zzNew(1) + super.zzNew(3) + Sub.zzNew(4) + Outer.zzNew(5);
+    }
+}
+
+#### a static method that another class imports
+$ {"symbol": "Util.join"}
+---- p/Util.java
+package p;
+
+public class Util {
+    public static String join(String a) {
+        return a;
+    }
+}
+---- q/A.java
+package q;
+
+import static p.Util.join;
+
+class A {
+    String s = join("a");
+}
+---- q/B.java
+package q;
+
+import static p.Util.*;
+
+class B {
+    String t() {
+        return join("a");
+    }
+}
+++++ p/Util.java
+package p;
+
+public class Util {
+    public static String zzNew(String a) {
+        return a;
+    }
+}
+++++ q/A.java
+package q;
+
+import static p.Util.zzNew;
+
+class A {
+    String s = zzNew("a");
+}
+++++ q/B.java
+package q;
+
+import static p.Util.*;
+
+class B {
+    String t() {
+        return zzNew("a");
+    }
+}
+
+#### the nested classes of a sealed class, imported all at once
+$ {"symbol": "Ev.Done"}
+---- p/A.kt
+package p
+
+sealed interface Ev {
+    data class Done(val n: Int) : Ev
+
+    data object No : Ev
+}
+---- q/C.kt
+package q
+
+import p.Ev
+import p.Ev.*
+
+fun f(e: Ev) =
+    when (e) {
+        is Done -> e.n
+        No -> 0
+    }
+
+fun g(): Ev = Done(1)
+++++ p/A.kt
+package p
+
+sealed interface Ev {
+    data class zzNew(val n: Int) : Ev
+
+    data object No : Ev
+}
+++++ q/C.kt
+package q
+
+import p.Ev
+import p.Ev.*
+
+fun f(e: Ev) =
+    when (e) {
+        is zzNew -> e.n
+        No -> 0
+    }
+
+fun g(): Ev = zzNew(1)
+
+#### the nested objects of a sealed class, imported all at once
+$ {"symbol": "Ev.No"}
+---- p/A.kt
+package p
+
+sealed interface Ev {
+    data class Done(val n: Int) : Ev
+
+    data object No : Ev
+}
+---- q/C.kt
+package q
+
+import p.Ev
+import p.Ev.*
+
+fun f(e: Ev) =
+    when (e) {
+        is Done -> e.n
+        No -> 0
+    }
+++++ p/A.kt
+package p
+
+sealed interface Ev {
+    data class Done(val n: Int) : Ev
+
+    data object zzNew : Ev
+}
+++++ q/C.kt
+package q
+
+import p.Ev
+import p.Ev.*
+
+fun f(e: Ev) =
+    when (e) {
+        is Done -> e.n
+        zzNew -> 0
+    }
+
+#### a nested class, imported with all the others of its class
+$ {"symbol": "Outer.State"}
+---- p/Outer.kt
+package p
+
+class Outer {
+    class State(val a: Int)
+}
+---- q/C.kt
+package q
+
+import p.Outer.*
+
+fun f(s: State): State = State(s.a)
+---- r/D.kt
+package r
+
+class State
+
+fun d(s: State) = s
+++++ p/Outer.kt
+package p
+
+class Outer {
+    class zzNew(val a: Int)
+}
+++++ q/C.kt
+package q
+
+import p.Outer.*
+
+fun f(s: zzNew): zzNew = zzNew(s.a)
+
+#### a class of the same package comes before one that a star imports
+$ {"symbol": "Outer.State"}
+---- p/Outer.kt
+package p
+
+class Outer {
+    class State(val a: Int)
+}
+---- q/C.kt
+package q
+
+import p.Outer.*
+
+fun f(s: State): State = State(s.a)
+---- q/D.kt
+package q
+
+class State(val a: Int)
+++++ p/Outer.kt
+package p
+
+class Outer {
+    class zzNew(val a: Int)
+}
+
+#### a nested class of Java, imported with all the others of its class
+$ {"symbol": "Outer.State"}
+---- p/Outer.java
+package p;
+
+public class Outer {
+    public static class State {
+    }
+}
+---- q/C.java
+package q;
+
+import p.Outer.*;
+
+class C {
+    State s = new State();
+}
+++++ p/Outer.java
+package p;
+
+public class Outer {
+    public static class zzNew {
+    }
+}
+++++ q/C.java
+package q;
+
+import p.Outer.*;
+
+class C {
+    zzNew s = new zzNew();
+}
+
+#### an infix function between two values
+$ {"symbol": "plusX"}
+---- A.kt
+package p
+
+infix fun Int.plusX(o: Int) = this + o
+---- B.kt
+package p
+
+fun t() = 1 plusX 2
+++++ A.kt
+package p
+
+infix fun Int.zzNew(o: Int) = this + o
+++++ B.kt
+package p
+
+fun t() = 1 zzNew 2
+
+#### an infix method is asked about where the first value has no known type
+$ {"symbol": "V.dot"}
+---- A.kt
+package p
+
+class V(val x: Int) {
+    infix fun dot(o: V) = x * o.x
+}
+---- B.kt
+package p
+
+fun t(a: V, b: V, dot: Int) = a dot b
+???? asks about
+B.kt:3
+
+#### an expression in a string of Kotlin is code, the text around it is not
+$ {"symbol": "fmt"}
+---- A.kt
+package p
+
+fun fmt(a: Int) = "$a"
+---- B.kt
+package p
+
+fun t(xs: List<Int>) = "x ${if (xs.isEmpty()) "none" else fmt(1)} y fmt"
+
+fun u(xs: List<Int>) = "${xs.filter { it > 1 }.joinToString { fmt(it) }}"
+++++ A.kt
+package p
+
+fun zzNew(a: Int) = "$a"
+++++ B.kt
+package p
+
+fun t(xs: List<Int>) = "x ${if (xs.isEmpty()) "none" else zzNew(1)} y fmt"
+
+fun u(xs: List<Int>) = "${xs.filter { it > 1 }.joinToString { zzNew(it) }}"
+
+#### a Kotlin file with a byte order mark
+$ {"symbol": "render"}
+---- A.kt
+package p
+
+fun render(a: Int) = a
+---- B.kt
+<BOM>package p
+
+fun t() = render(2)
+++++ A.kt
+package p
+
+fun zzNew(a: Int) = a
+++++ B.kt
+<BOM>package p
+
+fun t() = zzNew(2)
+
+#### a declaration on the line of the byte order mark
+$ {"symbol": "render"}
+---- A.kt
+<BOM>fun render(a: Int) = a
+---- B.kt
+fun t() = render(2)
+++++ A.kt
+<BOM>fun zzNew(a: Int) = a
+++++ B.kt
+fun t() = zzNew(2)
+
+#### a method of a Java interface and all that implement it
+$ {"symbol": "Sq.area"}
+---- p/Shape.java
+package p;
+
+interface Shape {
+    double area();
+}
+---- p/Sq.java
+package p;
+
+class Sq implements Shape {
+    public double area() {
+        return 1;
+    }
+}
+---- p/Ci.java
+package p;
+
+class Ci implements Shape {
+    public double area() {
+        return 2;
+    }
+}
+---- p/T.java
+package p;
+
+class T {
+    double t(Shape s) {
+        return s.area();
+    }
+}
+++++ p/Shape.java
+package p;
+
+interface Shape {
+    double zzNew();
+}
+++++ p/Sq.java
+package p;
+
+class Sq implements Shape {
+    public double zzNew() {
+        return 1;
+    }
+}
+++++ p/Ci.java
+package p;
+
+class Ci implements Shape {
+    public double zzNew() {
+        return 2;
+    }
+}
+++++ p/T.java
+package p;
+
+class T {
+    double t(Shape s) {
+        return s.zzNew();
+    }
+}
+
+#### a Java method that says it overrides
+$ {"symbol": "Sq.area"}
+---- p/Shape.java
+package p;
+
+interface Shape {
+    double area();
+}
+---- p/Sq.java
+package p;
+
+class Sq implements Shape {
+    @Override
+    public double area() {
+        return 1;
+    }
+}
+++++ p/Shape.java
+package p;
+
+interface Shape {
+    double zzNew();
+}
+++++ p/Sq.java
+package p;
+
+class Sq implements Shape {
+    @Override
+    public double zzNew() {
+        return 1;
+    }
+}
+
+#### a Java method renamed where the interface declares it
+$ {"symbol": "Shape.area"}
+---- p/Shape.java
+package p;
+
+interface Shape {
+    double area();
+}
+---- p/Sq.java
+package p;
+
+class Sq implements Shape {
+    public double area() {
+        return 1;
+    }
+}
+++++ p/Shape.java
+package p;
+
+interface Shape {
+    double zzNew();
+}
+++++ p/Sq.java
+package p;
+
+class Sq implements Shape {
+    public double zzNew() {
+        return 1;
+    }
+}
+
+#### the entry of a Java enum is not the class
+$ {"symbol": "Item"}
+---- p/Item.java
+package p;
+
+public class Item {
+}
+---- p/Kind.java
+package p;
+
+public enum Kind {
+    Item, Other
+}
+---- p/T.java
+package p;
+
+class T {
+    Kind k = Kind.Item;
+    Item i = new Item();
+}
+++++ p/Item.java
+package p;
+
+public class zzNew {
+}
+++++ p/T.java
+package p;
+
+class T {
+    Kind k = Kind.Item;
+    zzNew i = new zzNew();
+}
+
+#### the entry of a Kotlin enum is not the class
+$ {"symbol": "Item"}
+---- p/Item.kt
+package p
+
+class Item
+---- p/Kind.kt
+package p
+
+enum class Kind { Item, Other }
+
+enum class Named(val s: String) {
+    First("b"),
+    Item("a"),
+    ;
+
+    fun make() = Item()
+}
+---- p/T.kt
+package p
+
+val k = Kind.Item
+val i = Item()
+++++ p/Item.kt
+package p
+
+class zzNew
+++++ p/Kind.kt
+package p
+
+enum class Kind { Item, Other }
+
+enum class Named(val s: String) {
+    First("b"),
+    Item("a"),
+    ;
+
+    fun make() = zzNew()
+}
+++++ p/T.kt
+package p
+
+val k = Kind.Item
+val i = zzNew()
+
+#### an override of Kotlin with the interface above it
+$ {"symbol": "Sq.area"}
+---- A.kt
+package p
+
+interface Shape {
+    fun area(): Int
+}
+
+class Sq : Shape {
+    override fun area() = 1
+}
+
+class Page {
+    fun area() = 2
+}
+
+fun t(s: Sq, p: Page) = s.area() + p.area()
+++++ A.kt
+package p
+
+interface Shape {
+    fun zzNew(): Int
+}
+
+class Sq : Shape {
+    override fun zzNew() = 1
+}
+
+class Page {
+    fun area() = 2
+}
+
+fun t(s: Sq, p: Page) = s.zzNew() + p.area()
+
+#### a method of a Java object without a class of its own
+$ {"symbol": "walk", "file": "p/A.java", "line": 17}
+---- p/A.java
+package p;
+
+import java.util.Iterator;
+
+class A {
+    Iterator<String> t() {
+        return new Iterator<String>() {
+            public boolean hasNext() {
+                walk(1);
+                return false;
+            }
+
+            public String next() {
+                return null;
+            }
+
+            private void walk(int x) {
+                walk(x - 1);
+            }
+        };
+    }
+}
+++++ p/A.java
+package p;
+
+import java.util.Iterator;
+
+class A {
+    Iterator<String> t() {
+        return new Iterator<String>() {
+            public boolean hasNext() {
+                zzNew(1);
+                return false;
+            }
+
+            public String next() {
+                return null;
+            }
+
+            private void zzNew(int x) {
+                zzNew(x - 1);
+            }
+        };
+    }
+}
+
+#### a Java method that overrides one of a library is refused
+$ {"symbol": "A.nextIndex"}
+---- p/A.java
+package p;
+
+import java.util.ListIterator;
+
+class A implements ListIterator<String> {
+    @Override
+    public int nextIndex() {
+        return 1;
+    }
+}
+!!!! refuses
+overrides a method that no class of the project declares
