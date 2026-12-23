@@ -120,6 +120,18 @@ environment set up before it joined the install. The version and the digests are
 |---|---|---|
 | `uv` and `uvx` | Release 0.14.0 archives from `github.com/astral-sh/uv/releases`: the musl build on Alpine, the glibc build on Debian, each checked against the SHA-256 digest pinned in the app | MIT OR Apache-2.0 |
 
+## Search programs for the files server (downloaded at runtime, not bundled)
+
+Not part of the APK. The and-code-files MCP server searches by the shape of code with `ast-grep`, and through an index
+of the project with `tgrep` where a repository is large. Both are installed into the guest at setup and again by the
+start-up check; the versions, and the digests of `tgrep`, are pinned in
+[`GuestSearchTools.kt`](app/src/main/java/com/yugahashimoto/andcode/runtime/local/GuestSearchTools.kt).
+
+| Component | Source | License |
+|---|---|---|
+| `ast-grep` | `@ast-grep/cli@0.51.3` from the npm registry, with the full development toolchain only | MIT |
+| `tgrep` | Release v1.3.0 archives from `github.com/microsoft/tgrep/releases`: the musl build, checked against the SHA-256 digest pinned in the app | MIT |
+
 ## Syntax trees for the files server (downloaded at runtime, not bundled)
 
 Not part of the APK. The and-code-files MCP server reads a Kotlin file's definitions from its syntax tree with

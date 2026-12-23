@@ -22,9 +22,10 @@ Update this file in the same PR that starts, finishes or drops an item.
 2. **Agent context: a short summary always, the details on demand** (steps 1 to 4 done:
    `docs/superpowers/plans/2026-12-11-agent-context-on-demand.md`).
    `and-code-agent-context.md`, loaded into every turn, keeps the hard rules and a line per tool
-   group; the how-to detail is in the Agent Skills `andcode-run`, `andcode-artifacts` and
-   `andcode-browser`. #172 to #182 each have their line. It is at about 4,500 characters, the whole
-   budget in `AgentContextAssetTest`, so the next tool group merges a line or raises the budget.
+   group; the how-to detail is in the Agent Skills `andcode-run`, `andcode-artifacts`,
+   `andcode-browser`, `andcode-tools` and `andcode-files`. #172 to #182 each have their line. It is at
+   about 4,900 characters of the 5,000 in `AgentContextAssetTest`, so the next tool group merges a line
+   or raises the budget.
    Left: the device check in the plan (each agent lists the skills and loads `andcode-run` for a
    dev server; which folder Antigravity's version reads).
 

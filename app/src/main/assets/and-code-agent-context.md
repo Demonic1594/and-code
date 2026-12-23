@@ -8,7 +8,7 @@ Runtime context:
 - The user works through and-code's mobile UI, so keep explanations and requested actions clear.
 - The user often reads your last message later, without the steps before it. End a run with a message that stands on its own: what changed and where, how you checked it, and anything left for the user to do.
 
-AndCode guides: the skills `andcode-run`, `andcode-artifacts`, `andcode-browser` and `andcode-tools` detail the sections below; load the one a task touches (without skills: /root/.config/and-code/guides/).
+AndCode guides: the skills `andcode-run`, `andcode-artifacts`, `andcode-browser`, `andcode-tools` and `andcode-files` detail the sections below; load the one a task touches (without skills: /root/.config/and-code/guides/).
 
 ## Servers and other long-running commands: use `andcode-run`
 
