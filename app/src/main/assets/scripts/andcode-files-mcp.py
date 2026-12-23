@@ -211,6 +211,10 @@ class ToolError(RuntimeError):
     pass
 
 
+class SearchFailed(ToolError):
+    """ripgrep said that it could not search, or not all of it."""
+
+
 def _which(*names):
     for name in names:
         found = shutil.which(name)
@@ -251,6 +255,8 @@ def _resolve(path):
 # file of a folder pays for the way there and the others ask about their own name alone.
 _RESOLVED: dict = {}
 MAX_RESOLVED = 8192
+# The files this call has listed whose folder says that they are no links: their own name needs no question either.
+_PLAIN: set = set()
 
 
 def _canonical(path):
@@ -263,7 +269,7 @@ def _canonical(path):
         given = os.path.join(os.getcwd(), given)
     parts = [part for part in given.split("/") if part and part != "."]
     stack, start = [], 0
-    for i in range(len(parts) - 1, 0, -1):
+    for i in range(len(parts), 0, -1):
         known = _RESOLVED.get(("/", *parts[:i]))
         if known is not None:
             stack, start = list(known), i
@@ -273,7 +279,7 @@ def _canonical(path):
             if stack:
                 stack.pop()
             continue
-        if os.path.islink("/" + "/".join(stack + [parts[i]])):
+        if not (i == len(parts) - 1 and given in _PLAIN) and os.path.islink("/" + "/".join(stack + [parts[i]])):
             return Path(given).resolve()
         stack.append(parts[i])
         if len(_RESOLVED) < MAX_RESOLVED:
@@ -422,10 +428,11 @@ def _is_binary(path):
 
 def _read_text(path):
     """The file as text, like open(encoding="utf-8", errors="replace").read(), or None when it is too big or binary."""
-    if os.path.getsize(path) > MAX_PARSE_BYTES:
-        return None
     data = _read_bytes(path, MAX_PARSE_BYTES)
-    if data is None or b"\0" in data[:BINARY_SNIFF_BYTES]:
+    if data is None:
+        os.stat(path)  # one that is not there is an error, and only then is the file system asked twice
+        return None
+    if b"\0" in data[:BINARY_SNIFF_BYTES]:
         return None
     text = data.decode("utf-8", errors="replace")
     return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
@@ -471,10 +478,44 @@ def _regular_files(root, takes=None, skipped=None):
                         pending.append(Path(entry.path))
                     elif entry.is_file():
                         found.append(Path(entry.path))
+                        if not entry.is_symlink():
+                            _PLAIN.add(entry.path)
         except OSError:
             # A folder that cannot be read, or that went away meanwhile, is left out, as os.walk left it.
             continue
     return found
+
+
+# From this many names in one folder on, one look at the folder is less work than a question about each of them.
+FOLDER_LOOK = 4
+
+
+def _existing(root, names):
+    """The files among [names], given relative to the folder [root], sorted. Git also lists what was deleted since, a
+    folder that is a repository of its own, and links to folders. A folder with several of the names is read once, as its
+    entries say what a file is: under PRoot each question about a path costs a system call, and a listing asked one for
+    every file."""
+    folders = {}
+    for name in names:
+        folder, _, own = name.rpartition("/")
+        folders.setdefault(folder, set()).add(own)
+    found = []
+    for folder, left in folders.items():
+        place = os.path.join(root, folder) if folder else os.fspath(root)
+        if len(left) >= FOLDER_LOOK:
+            with contextlib.suppress(OSError), os.scandir(place) as entries:
+                for entry in entries:
+                    if entry.name in left:
+                        left.discard(entry.name)
+                        if entry.is_file():
+                            found.append(Path(place, entry.name))
+                            if not entry.is_symlink():
+                                _PLAIN.add(os.path.join(place, entry.name))
+                    if not left:
+                        break
+        # What the folder has under no such name is asked for all the same: a file system may not tell case apart.
+        found.extend(path for path in (Path(place, name) for name in left if name) if path.is_file())
+    return sorted(found)
 
 
 def _git_files(root):
@@ -492,7 +533,7 @@ def list_files(root):
     if root.is_file():
         return [root]
     names = _git_files(root)
-    return sorted(_regular_files(root) if names is None else (path for path in (root / name for name in names) if path.is_file()))
+    return sorted(_regular_files(root)) if names is None else _existing(root, names)
 
 
 def _matches(path, base, globs):
@@ -1309,17 +1350,47 @@ def _rg_files_cmd(root, needles, case_sensitive, flags, fixed=True, files=None):
     return cmd + ["--", *(["."] if given is None else []), *named]
 
 
+# ripgrep's flags for "which files hold it": not --files-with-matches, with which it asks where every folder on the way to
+# each file it names leads (as for any output but this one, in 14 and 15): 12,000 system calls for the 1,250 Kotlin files
+# of this app's repository, and three times as long under PRoot.
+FIRST_MATCH = ("--json", "--max-count", "1")
+
+
+def _rg_events(cmd, root, begins, take):
+    """[[take](data) of each line that [begins] so of what [cmd], a ripgrep with --json, writes]; None when it can't say. Read
+    as it comes, as each match comes with the whole line it is in: of minified files that is all of them."""
+    try:
+        with contextlib.closing(_rg_lines(cmd, str(root))) as lines:
+            # A line without an end is what one that was stopped had written of it: _rg_lines says next why it was.
+            return [take(json.loads(line)["data"]) for line in lines if line.startswith(begins) and line.endswith(b"\n")]
+    except (FileNotFoundError, SearchFailed):
+        return None
+
+
+def _rg_names(cmd, root):
+    """The names of the files that [cmd], a ripgrep with FIRST_MATCH, finds something in, as it gives them; None when it
+    can't say, or without a [cmd]."""
+    return None if cmd is None else _rg_events(cmd, root, FILE_BEGINS, lambda data: os.fsdecode(_json_bytes(data["path"])))
+
+
+def _rg_texts(cmd, root, longest=None):
+    """(path, [text, ...]) of each place that [cmd], a ripgrep with --json, finds: the text of each match there, or with
+    [longest] the line it is in, where that has no more bytes. None when it can't say."""
+
+    def texts(data):
+        line = b"" if longest is None else _json_bytes(data["lines"]).rstrip(b"\r\n")
+        parts = [_json_bytes(match["match"]) for match in data["submatches"]] if longest is None else [line] if len(line) <= longest else []
+        return os.path.join(root, os.fsdecode(_json_bytes(data["path"]))), [part.decode("utf-8", "replace") for part in parts]
+
+    return _rg_events(cmd, root, MATCH_BEGINS, texts)
+
+
 def _rg_candidates(root, needles, case_sensitive):
     """The files under [root] ripgrep finds holding any of [needles], or None when it can't say. Under
     PRoot one ripgrep, which reads files on several threads, took 250 ms on this app's repository where
     listing the files and reading each in Python took 590 ms."""
-    cmd = _rg_files_cmd(root, needles, case_sensitive, ["--files-with-matches", "--null"])
-    if cmd is None:
-        return None
-    result = _run(cmd, cwd=str(root))
-    if result is None or result[0] not in (0, 1):
-        return None
-    return sorted({root / name for name in result[1].split("\0") if name})
+    names = _rg_names(_rg_files_cmd(root, needles, case_sensitive, FIRST_MATCH), root)
+    return names if names is None else sorted({root / name for name in names})
 
 
 def _defining_line_pattern(name):
@@ -1332,6 +1403,30 @@ def _defining_line_pattern(name):
 def _any_case(ch):
     """[ch] as a glob that matches it in either case."""
     return f"[{ch.lower()}{ch.upper()}]" if ch.lower() != ch.upper() else ch
+
+
+def _rg_sources(root, needles, fixed, extensions, outside_git):
+    """The files under [root] that end in one of [extensions] and match one of [needles]; None where ripgrep fails."""
+    if not extensions:
+        return set()
+    # A file type, not --glob: a glob is a whitelist that ripgrep applies over .gitignore and its hidden-file
+    # rule, so ignored sources (gen.js, *.min.js) came back that list_files leaves out.
+    # Its globs tell case apart, so each letter matches both (`.Js` as list_files takes it).
+    kinds = [arg for ext in extensions for arg in ("--type-add", "andcode:*" + "".join(_any_case(ch) for ch in ext))]
+    names = _rg_names(_rg_files_cmd(root, needles, True, [*FIRST_MATCH, *kinds, "--type", "andcode"], fixed=fixed), root)
+    if names is None:
+        return None
+    wanted = set(extensions)
+    hits = set()
+    for entry in names:
+        # Files named on the command line (tracked ones a .gitignore matches) are searched whatever the type.
+        if Path(entry).suffix.lower() not in wanted:
+            continue
+        # Outside git a type lets hidden files through as well, which list_files' own walk does not list.
+        if outside_git and any(part.startswith(".") and part not in SOURCE_DOT_DIRS for part in Path(entry).parts):
+            continue
+        hits.add(root / entry)
+    return hits
 
 
 def _rg_split_candidates(root, name):
@@ -1348,32 +1443,13 @@ def _rg_split_candidates(root, name):
     gated = sorted(ext for ext, language in SOURCE_EXTENSIONS.items() if language in _SYMBOL_GATES)
     others = sorted(ext for ext, language in SOURCE_EXTENSIONS.items() if language not in _SYMBOL_GATES)
     found = {}
-    outside_git = _git_dot(root) is None
+    dot = _git_dot(root)
+    outside_git = dot is None
+    if not outside_git:
+        _tracked_ignored(root, dot)  # both searches need it, and git looks at every file for it
 
-    def search(key, needles, fixed, extensions):
-        if not extensions:
-            found[key] = set()
-            return
-        # A file type, not --glob: a glob is a whitelist that ripgrep applies over .gitignore and its hidden-file
-        # rule, so ignored sources (gen.js, *.min.js) came back that list_files leaves out.
-        # Its globs tell case apart, so each letter matches both (`.Js` as list_files takes it).
-        kinds = [arg for ext in extensions for arg in ("--type-add", "andcode:*" + "".join(_any_case(ch) for ch in ext))]
-        cmd = _rg_files_cmd(root, needles, True, ["--files-with-matches", "--null", *kinds, "--type", "andcode"], fixed=fixed)
-        result = _run(cmd, cwd=str(root)) if cmd is not None else None
-        if result is None or result[0] not in (0, 1):
-            found[key] = None
-            return
-        wanted = set(extensions)
-        hits = set()
-        for entry in result[1].split("\0"):
-            # Files named on the command line (tracked ones a .gitignore matches) are searched whatever the type.
-            if not entry or Path(entry).suffix.lower() not in wanted:
-                continue
-            # Outside git a type lets hidden files through as well, which list_files' own walk does not list.
-            if outside_git and any(part.startswith(".") and part not in SOURCE_DOT_DIRS for part in Path(entry).parts):
-                continue
-            hits.add(root / entry)
-        found[key] = hits
+    def search(key, *asked):
+        found[key] = _rg_sources(root, *asked, outside_git)
 
     workers = [
         threading.Thread(target=search, args=("defining", [_defining_line_pattern(name)], False, gated), daemon=True),
@@ -1399,13 +1475,8 @@ def _rg_defining_files(root, name, files):
     rg = _rg()
     if rg is None or not root.is_dir() or not name or not files:
         return None
-    cmd = _rg_files_cmd(root, [_defining_line_pattern(name)], True, ["--files-with-matches", "--null"], fixed=False, files=files)
-    if cmd is None:
-        return None
-    result = _run(cmd, cwd=str(root))
-    if result is None or result[0] not in (0, 1):
-        return None
-    return {root / entry for entry in result[1].split("\0") if entry}
+    names = _rg_names(_rg_files_cmd(root, [_defining_line_pattern(name)], True, FIRST_MATCH, fixed=False, files=files), root)
+    return names if names is None else {root / entry for entry in names}
 
 
 def _defining_candidates(root, name):
@@ -1548,7 +1619,7 @@ def _rg_lines(cmd, cwd, given=subprocess.DEVNULL):
             raise ToolError(f"{name} took longer than {COMMAND_TIMEOUT_S} s; narrow the path or pattern")
         if code not in (0, 1):
             errors.seek(0)
-            raise ToolError(errors.read().decode("utf-8", "replace").strip() or f"{name} exited with {code}")
+            raise SearchFailed(errors.read().decode("utf-8", "replace").strip() or f"{name} exited with {code}")
 
 
 def _rg_matches(cmd, cwd):
@@ -2487,7 +2558,7 @@ def _searched_files(root, args, skipped):
         raise ToolError(str(exc)) from exc
     if names is None:
         return sorted(_regular_files(root, chooser.takes, skipped)), False
-    return sorted(path for path in (root / name for name in names if chooser.takes_file(name)) if path.is_file()), True
+    return _existing(root, [name for name in names if chooser.takes_file(name)]), True
 
 
 def _brought_back(root, names):
@@ -3144,13 +3215,17 @@ def _local_tool(name, start, stop, trusted=False):
 
     A project's own copy is a program the repository ships, so only files_lint, which is not read-only, runs it.
     """
-    if not trusted:
-        return _which(name)
-    for directory in _ancestors(start, stop):
+    for directory in _ancestors(start, stop) if trusted else ():
         for sub in ("node_modules/.bin", ".venv/bin", "venv/bin"):
             candidate = directory / sub / name
             if candidate.is_file() and os.access(candidate, os.X_OK):
                 return str(candidate)
+    return _installed(name)
+
+
+@functools.lru_cache(maxsize=256)
+def _installed(name):
+    """The [name] on PATH, looked for once in a files_check call and not for each folder with files for it."""
     return _which(name)
 
 
@@ -3397,6 +3472,7 @@ def _linter_env(linter):
     return env
 
 
+# Each linter with its settings, its limits and its failures; the complexity predates the paths being kept. skipcq: PY-R1000
 def _lint(files, base, wanted, deadline, trusted=False, named=frozenset()):
     """Runs each installed linter once per project on [files]; returns (problems, notes, ran).
 
@@ -3410,6 +3486,7 @@ def _lint(files, base, wanted, deadline, trusted=False, named=frozenset()):
     # The project may have changed since the last call; the caches only serve this one.
     _config_dir_from.cache_clear()
     _local_tool.cache_clear()
+    _installed.cache_clear()
     file_set = {_canonical(path) for path in files}
     present = set()
     for linter in LINTERS:
@@ -3478,7 +3555,7 @@ def _lint(files, base, wanted, deadline, trusted=False, named=frozenset()):
                 ran[linter["name"]] = ran.get(linter["name"], 0) + len(batch)
                 elsewhere = 0
                 for path, line, col, message in found:
-                    resolved = Path(path).resolve()
+                    resolved = _canonical(path)
                     if resolved not in file_set:
                         elsewhere += 1
                         continue
@@ -4087,6 +4164,7 @@ def handle(msg):
     if method == "tools/call":
         # The project may have changed since the last call: the real paths found below serve this one alone.
         _RESOLVED.clear()
+        _PLAIN.clear()
         params = msg.get("params") or {}
         name = params.get("name")
         handler = HANDLERS.get(name) if isinstance(name, str) else None
@@ -4148,8 +4226,12 @@ def _warm_language_server(name, args):
         pass
 
 
+# What Python makes of a byte of a file's name that is no UTF-8: no character, so that some clients drop a reply that has it.
+_NO_CHARACTER = re.compile("[\ud800-\udfff]")
+
+
 def _tool_reply(mid, text, is_error):
-    result = {"content": [{"type": "text", "text": text}]}
+    result = {"content": [{"type": "text", "text": _NO_CHARACTER.sub("\ufffd", text)}]}
     if is_error:
         result["isError"] = True
     return {"jsonrpc": "2.0", "id": mid, "result": result}
