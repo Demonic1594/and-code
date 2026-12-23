@@ -327,6 +327,10 @@ class Imports:
         path = found.group(1) if found.group(1).endswith(".rb") else found.group(1) + ".rb"
         if path.startswith(".") or re.match(r"\s*require_relative\b", line):
             return [name for name in dict.fromkeys((_joined(folder, path), _joined("", path))) if name in self.names][:1]
+        return self._below_a_load_folder(path, folder)
+
+    def _below_a_load_folder(self, path, folder):
+        """The file at [path] in the lib, test or spec of the innermost folder around [folder] that has it there, or else of a gem."""
         places = []
         for name in self.called.get(path.rpartition("/")[2], ()):
             home, _, top = name[: -len(path) - 1].rpartition("/")
