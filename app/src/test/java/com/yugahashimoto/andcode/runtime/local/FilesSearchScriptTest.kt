@@ -35,7 +35,7 @@ class FilesSearchScriptTest : FilesScriptProject() {
                 "    data = {'path': {'text': path}, 'lines': {'text': 'x' * (line % 9) + '\\n'}, 'line_number': line, 'submatches': []}",
                 "    return json.dumps({'type': kind, 'data': data}, separators=(',', ':')).encode()",
                 // Each file's lines come together, the files in any order.
-                "def written(cmd, cwd):",
+                "def written(cmd, cwd, given=None):",
                 "    for path in chance.sample(sorted(files), len(files)):",
                 "        yield event('begin', path)",
                 "        yield from (event('match', path, line) for line in range(1, files[path] + 1))",
