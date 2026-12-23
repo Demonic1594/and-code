@@ -131,10 +131,8 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
         assertEquals(listOf("1: imports load", "7: calls load in Row", "17: calls load in App"), uses("load", STORE, 21)[APP])
         assertEquals(listOf("15: calls load in App"), uses("load", LEGACY, 1)[APP])
         assertEquals(listOf("17: calls Row in App"), uses("Row", APP, 5)[APP]?.filterNot { DEFINITION in it })
-        assertEquals(
-            "App calls Row at $APP:17 (exact)",
-            tool("files_call_path", """{"from": "App", "to": "Log.write", "min_confidence": "exact"}""").lines()[1].trim().substringBefore(" —"),
-        )
+        val path = tool("files_call_path", """{"from": "App", "to": "Log.write", "min_confidence": "exact"}""")
+        assertEquals("App calls Row at $APP:17 (exact)", path.lines()[1].trim().substringBefore(" —"))
     }
 
     @Test
@@ -189,7 +187,13 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
             "other.shut();",
         )
         assertEquals(
-            listOf("function Box  [1-1]", "  method open  [2-2]", "  method shut  [3-3]", "function load  [4-4]", "function close  [6-6]"),
+            listOf(
+                "function Box  [1-1]",
+                "  method open  [2-2]",
+                "  method shut  [3-3]",
+                "function load  [4-4]",
+                "function close  [6-6]",
+            ),
             outline(LEGACY).filterNot { "other" in it },
         )
         assertEquals(
@@ -244,10 +248,25 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
         )
         val lines = uses("load", STORE, 21)[APP].orEmpty().joinToString("\n")
         assertTrue(lines, "2: calls load" in lines && "4: calls load" in lines)
-        val said = tool("files_find_references", """{"name": "load", "file": "$STORE", "line": 21}""")
+        val said = tool(REFERENCES, """{"name": "load", "file": "$STORE", "line": 21}""")
         assertTrue(said, "TypeScript files were read from their syntax trees" in said)
-        val without = tool("files_find_references", """{"name": "load", "file": "$STORE", "line": 21}""", WITHOUT_TREES)
+        val without = tool(REFERENCES, """{"name": "load", "file": "$STORE", "line": 21}""", WITHOUT_TREES)
         assertTrue(without, "these are name matches" in without)
+    }
+
+    @Test
+    fun `a line stays listed where the time to follow its names is spent`() {
+        writeStore()
+        write(APP, "import {", "  load,", "} from './lib';", "export const all = ['a'].map(load);", "load('b');", "// load")
+        val asked =
+            listOf(
+                "graph = m.MODULES['andcode_files_graph']",
+                "graph.CHAIN_BUDGET_S = 0",
+                "call = {'name': '$REFERENCES', 'arguments': {'name': 'load', 'file': '$STORE', 'line': 21}}",
+                "print(m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': call})['result']['content'][0]['text'])",
+            )
+        val lines = python(asked).lines().dropWhile { it != APP }.drop(1).takeWhile { it.startsWith("  ") }
+        assertEquals(listOf("2", "4", "5"), lines.map { it.trim().substringBefore(":") })
     }
 
     @Test
@@ -287,7 +306,7 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
     ): Map<String, List<String>> {
         val rows = linkedMapOf<String, MutableList<String>>()
         var path = ""
-        for (row in tool("files_find_references", """{"name": "$name", "file": "$file", "line": $line}""").lines()) {
+        for (row in tool(REFERENCES, """{"name": "$name", "file": "$file", "line": $line}""").lines()) {
             if (SOURCE.matches(row)) {
                 path = row
             } else if (row.startsWith("  ")) {
@@ -303,6 +322,7 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
         const val APP = "src/app.tsx"
         const val LEGACY = "src/legacy.js"
         const val DEFINITION = "[definition"
+        const val REFERENCES = "files_find_references"
         val SOURCE = Regex("""src/\S+\.(?:tsx?|js)""")
         val WITHOUT_TREES = mapOf("ANDCODE_SYNTAX" to "off")
     }

@@ -4157,7 +4157,7 @@ TOOLS = [
         "description": (
             "Every use of a name, grouped by file, definitions marked. Use instead of grep before renaming or changing a "
             "symbol. When language servers are on, lists what the compiler sees as references; where they are off and the "
-            "name is defined in a language whose syntax tree the runtime has (Kotlin), only the uses that reach the "
+            "name is defined in a language whose syntax tree the runtime has (Kotlin; Java, TypeScript and JavaScript with their grammars), only the uses that reach the "
             "definition, each with the definition using it; otherwise text matches, comments and strings included."
         ),
         "inputSchema": {

@@ -865,7 +865,7 @@ def _renamed_in(path, called, mine):
 def named_on(path, start, end, name, targets):
     """
     ([node, ...] among [targets] that an import or an export written between the bytes [start] and [end] of the file [path] names as [name], whether
-    it is an import, whether what it names is not known), or None where nothing there does.
+    it is an import, whether what it names is not known): ([], False, False) where nothing there does; None where the time for it is spent.
     """
     return _asked(_named_on, path, start, end, name, targets)
 
@@ -874,7 +874,7 @@ def _named_on(path, start, end, name, targets):
     said = _read(path)
     rows = [row for row in said["named"] if start <= row[0] <= end and row[1] == name] if said else []
     if not rows:
-        return None
+        return [], False, False
     reached = [target for _, _, module, there in rows for target in (_follow(path, module, there) if module else _given(path, "by", there))]
     found = _told(reached)[0]
     nodes = [node for node in targets if node.lang in LANGUAGES and found & {(node.path, place) for place in _alike(node.path, _place_of(node))}]

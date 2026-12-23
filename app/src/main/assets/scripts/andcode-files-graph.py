@@ -2392,8 +2392,14 @@ def _brought_on(key, model, reading, source, number, line, simple, targets, aske
     start = _line_start(reading, source, number)
     said = _server("SCRIPTS").named_on(key, start, start + len(_line_text(source, start).encode("utf-8")), simple, targets) if start is not None else None
     if said is None:
-        return [], "imports", False
+        return [], "imports", True
     return [node for node in said[0] if node.key in asked], "imports" if said[1] else "exports", said[2] and not said[0]
+
+
+def _told_apart(sites, mine, targets):
+    """Whether what the names of a script lead to says of each use among [sites] that it is of none of the definitions [mine], or which one it is; not where the
+    time for following them was spent before."""
+    return all(_tree_edge(site, node, False, targets, targets) is not None for site, _ in sites for node in mine if _family(node.lang) == "js")
 
 
 def named_otherwise(root, node, hits):
@@ -2564,6 +2570,7 @@ def reference_labels(simple, qualifier, base, matches, wanted=(), on_line=None):
             here[number] = f"{brings} {imported[0].label}"
         # What a page's script calls may be Kotlin's (a bridge of a WebView): no tree says that it is not.
         foreign = _is_script(model) and not any(_family(node.lang) == "js" for node in targets if node.key in asked)
+        unsure = unsure or _is_script(model) and not _told_apart(sites, [node for node in targets if node.key in asked], targets)
         if by_tree and asked and not foreign and not imported and not unsure and (best is None or (best[1].key not in asked and best[5] is None)):
             others.add((path, number))  # no use of the definition asked about: another symbol's, or nothing the tree reads as a use
     for (path, number), (_, places) in renamed.items():
