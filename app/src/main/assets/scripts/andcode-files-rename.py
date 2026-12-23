@@ -2386,11 +2386,24 @@ class _Rename:
     def _of_a_method(self, file, site, caller):
         """The same for a method, in a language whose files say what a receiver is."""
         receiver = site["receiver"]
+        said = self._of_java(site) if file.lang == "java" and "use" in site else None
+        if said is not None:
+            return said
         if receiver in self.graph.itself(file.lang) or (receiver is None and self.kin == "jvm"):
             said = self._within(file, site, caller)
             valued = said == (EXACT, "") and receiver != "super" and self._as_a_value(file, self._class_around(file, caller))
             return (UNSURE, "the class has a value of that name that may be called too") if valued else said
         return self._on_a_type(file, site) or self._on_a_value(file, site) or self._extended(file, caller) or (self._typed_elsewhere(site) if "use" in site else None)
+
+    def _of_java(self, site):
+        """The verdict on a use in a file of Java read by tree, by the members that its names lead to; None where they do not say."""
+        found = self.graph._java_found(site)  # skipcq: PYL-W0212
+        if not found:
+            return None
+        mine = sum((path, held[1]) in self.family.rows for path, _, held in found)
+        if mine in (0, len(found)):
+            return (EXACT, "") if mine else (OTHER, "")
+        return UNSURE, "another method of the name may take what it is given as well"
 
     def _on_a_value(self, file, site):
         """The verdict on what a file of Java calls on a value, where the renamed method is a static one: that is called on its class,

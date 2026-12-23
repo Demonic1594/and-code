@@ -2,21 +2,13 @@ package com.yugahashimoto.andcode.runtime.local
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
-import org.junit.Before
 import org.junit.Test
 
 /**
  * What files_impact, files_callees and files_find_implementations (`andcode-files-graph.py`) say of Java read from its
  * syntax tree: which class a use by a name alone or through super reaches, across files, and which methods override one.
- * Skipped where the host's python3 lacks tree-sitter or its Java grammar.
  */
-class FilesSyntaxJavaGraphScriptTest : FilesScriptProject() {
-    @Before
-    fun needsTrees() {
-        assumeTrue("needs tree-sitter and its Java grammar", starts("python3", "-I", "-c", "import tree_sitter, tree_sitter_java"))
-    }
-
+class FilesSyntaxJavaGraphScriptTest : FilesJavaProject() {
     @Test
     fun `a static method is the one of the class before the dot, whatever its return type is written like`() {
         write(PAIR, DEMO, "class Pair<L, R> {", "    static <L, R> Pair<L, R> of(L left, R right) { return null; }", "}")
@@ -73,10 +65,22 @@ class FilesSyntaxJavaGraphScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `an overload further up is no more than possible, and one the class has itself comes first`() {
+    fun `of several overloads the one that takes what is given is meant, further up as well`() {
         write(TOP, DEMO, A_TOP, SHUT, "    void shut(String why) {}", "}")
-        write(LOW, DEMO, "class Low extends Top {", SHUT, "    void end() { shut(); }", "}")
-        assertEquals(listOf("exact line 4: method Low.shut", "possible line 4: method Top.shut"), callees("Low.end"))
+        write(
+            LOW,
+            DEMO,
+            "class Low extends Top {",
+            "    void shut(int code) {}",
+            "    void one() { shut(); }",
+            "    void two() { shut(\"x\"); }",
+            "    void three(int code) { shut(code); }",
+            "    void four(Object any) { shut(any.hashCode()); }",
+            "}",
+        )
+        // What a call gives is not always plain: then the one further up is likely, as nothing rules it out.
+        assertEquals(listOf("4 exact: Low.one", "5 exact: Low.two", "7 likely: Low.four"), callers(TOP_SHUT).sorted())
+        assertEquals(listOf("6 exact: Low.three", "7 exact: Low.four"), callers("Low.shut").sorted())
     }
 
     @Test
@@ -92,7 +96,7 @@ class FilesSyntaxJavaGraphScriptTest : FilesScriptProject() {
             "    };",
             "}",
         )
-        assertEquals(listOf("5 exact: Low.shut"), callers(TOP_SHUT))
+        assertEquals(listOf("5 exact: Low.made.shut"), callers(TOP_SHUT))
         val renamed = """{"symbol": "$TOP_SHUT", "new_name": "close", "dry_run": false}"""
         assertTrue(tool("files_rename_symbol", renamed).contains("3 occurrence(s) in 2 file(s)"))
         assertTrue(read(LOW).contains("void close() { super.close(); }"))
@@ -127,15 +131,6 @@ class FilesSyntaxJavaGraphScriptTest : FilesScriptProject() {
         assertEquals("overrides take at 6", overrides("Sink.take", 5))
     }
 
-    private fun callees(symbol: String): List<String> =
-        tool("files_callees", """{"symbol": "$symbol", "min_confidence": "$LOWEST"}""").lines().filter { " line " in it }.map {
-            it.trim().replace(Regex(" +line "), " line ").replace(Regex(": \\S+ "), ": ")
-        }
-
-    private fun callers(symbol: String): List<String> =
-        tool("files_impact", """{"symbol": "$symbol", "depth": 1, "min_confidence": "$LOWEST"}""").lines()
-            .filter { it.startsWith("    ") }.map { it.trim().substringBefore(" — ") }
-
     private fun overrides(
         symbol: String,
         line: Int,
@@ -150,7 +145,5 @@ class FilesSyntaxJavaGraphScriptTest : FilesScriptProject() {
         const val SHUT = "    void shut() {}"
         const val TOP_SHUT = "Top.shut"
         const val PAIR = "src/demo/Pair.java"
-        const val DEMO = "package demo;"
-        const val LOWEST = "possible"
     }
 }
