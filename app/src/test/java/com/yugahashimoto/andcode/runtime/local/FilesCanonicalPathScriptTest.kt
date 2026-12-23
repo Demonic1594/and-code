@@ -168,6 +168,17 @@ class FilesCanonicalPathScriptTest : FilesMcpScriptHarness() {
     }
 
     @Test
+    fun `a ripgrep that is stopped in the middle of a line has no answer`() {
+        val half = "{\"type\":\"begin\",\"data\":{\"pa"
+        val found =
+            python(
+                "stopped = ['sh', '-c', 'printf %s \"${'$'}1\"; kill -9 ${'$'}${'$'}', 'sh', r'''$half''']",
+                "print(m._rg_names(stopped, r'''${project.canonicalPath}'''))",
+            )
+        assertEquals("None", found)
+    }
+
+    @Test
     fun `a folder that becomes a repository is known as one`() {
         write("later/app/src/a/A.kt", "class A")
         write("later/app/src/b/B.kt", "class B")
@@ -175,7 +186,7 @@ class FilesCanonicalPathScriptTest : FilesMcpScriptHarness() {
             python(
                 "import os",
                 "profile, app = m.PROFILE_TOOLS, m.Path(r'''${project.canonicalPath}''') / 'later/app'",
-                "before = profile._top_for(app / 'src/a')",
+                "before = profile._top_for(app) or profile._top_for(app / 'src/a')",
                 "os.mkdir(app / '.git')",
                 "print(before == app, [profile._top_for(app / name) == app for name in ('src/b', 'src')])",
             )

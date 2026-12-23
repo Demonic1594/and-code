@@ -1361,7 +1361,8 @@ def _rg_events(cmd, root, begins, take):
     as it comes, as each match comes with the whole line it is in: of minified files that is all of them."""
     try:
         with contextlib.closing(_rg_lines(cmd, str(root))) as lines:
-            return [take(json.loads(line)["data"]) for line in lines if line.startswith(begins)]
+            # A line without an end is what one that was stopped had written of it: _rg_lines says next why it was.
+            return [take(json.loads(line)["data"]) for line in lines if line.startswith(begins) and line.endswith(b"\n")]
     except (FileNotFoundError, SearchFailed):
         return None
 
