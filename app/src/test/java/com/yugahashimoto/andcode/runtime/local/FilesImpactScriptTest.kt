@@ -53,10 +53,10 @@ class FilesImpactScriptTest : FilesGraphProject() {
     @Test
     fun `what uses the definitions of a deleted file is told`() {
         assumeTrue("needs git", starts("git", "--version"))
-        write("app/src/main/kotlin/demo/Store.kt", "package demo", "", "class Store {", "    fun save() = 1", "}")
-        write("app/src/main/kotlin/demo/Top.kt", "package demo", "", "fun top() = 1")
-        write("app/src/main/kotlin/demo/Kept.kt", "package demo", "", "class Kept(val store: Store) {", "    fun go() = store.save()", "}")
-        write("app/src/main/kotlin/demo/Use.kt", "package demo", "", "fun use() = top()")
+        write("app/src/main/kotlin/demo/Store.kt", "package demo\n\nclass Store {\n    fun save() = 1\n}")
+        write("app/src/main/kotlin/demo/Top.kt", "package demo\n\nfun top() = 1")
+        write("app/src/main/kotlin/demo/Kept.kt", "package demo\n\nclass Kept(val store: Store) {\n    fun go() = store.save()\n}")
+        write("app/src/main/kotlin/demo/Use.kt", "package demo\n\nfun use() = top()")
         commitAll()
         File(project, "app/src/main/kotlin/demo/Store.kt").delete()
         File(project, "app/src/main/kotlin/demo/Top.kt").delete()
