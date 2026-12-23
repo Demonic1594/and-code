@@ -126,17 +126,19 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
     fun `hidden files that a gitignore brings back are searched`() {
         assumeTrue(NEEDS, starts("rg", VERSION))
         inGit()
-        write(IGNORE, ".env*", "!.env.example", "!/.hid")
+        write(IGNORE, ".env*", "!.env.example", "!/.hid", "/config/")
         write("web/.env.example", NEEDLE)
         val none = mapOf("PATH" to gitAlone())
         // Git still lists the file that was in the folder.
         write("gone/.keep", NEEDLE)
-        python("import subprocess", "subprocess.run(['git', 'add', 'gone'], check=True)")
+        // Git lists it as it was added, though its folder is ignored.
+        write("config/.env.example", NEEDLE)
+        python("import subprocess", "subprocess.run(['git', 'add', '-f', 'gone', 'config/.env.example'], check=True)")
         val elsewhere = folder.newFolder("elsewhere")
         File(project, "gone").renameTo(File(elsewhere, "gone"))
         Files.createSymbolicLink(File(project, "gone").toPath(), File(elsewhere, "gone").toPath())
 
-        for (path in listOf(".", "web")) {
+        for (path in listOf(".", "web", "config")) {
             val arguments = """{"pattern": "needle", "output": "files", "path": "$path"}"""
             val reply = tool(SEARCH, arguments, none)
 

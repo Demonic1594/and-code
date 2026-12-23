@@ -2492,16 +2492,31 @@ def _searched_files(root, args, skipped):
 
 def _brought_back(root, names):
     """The hidden files and folders among [names], files git lists below [root], and the folders on the way to them that
-    the last line of a .gitignore to fit them brings back (``!.env.example``): ripgrep searches those."""
+    the last line of a .gitignore to fit them brings back (``!.env.example``): ripgrep searches those. All of them where
+    it hides [root] itself: git looks at no line for what is in there, and lists what was added to it all the same."""
     hidden = {name[: at.end()] for name in names for at in re.finditer(r"(?:^|(?<=/))\.[^/]*", name)}
-    cmd = ["git", "-C", str(root), "check-ignore", "-v", "-z", "--no-index", "--stdin"]
-    result = _run(cmd, stdin="".join(f"{name}\0" for name in sorted(hidden))) if hidden else None
-    if result is not None and result[0] not in (0, 1):
+    if not hidden:
+        return ()
+    itself = [] if (root / ".git").exists() else [str(root)]
+    lines = _ignore_lines(root, itself + sorted(hidden))
+    if lines is None:
         # It answers for none where one is behind a link, as the files of a folder are that a link has taken the place of.
-        hidden = {name for name in hidden if not any((root / folder).is_symlink() for folder in Path(name).parents)}
-        result = _run(cmd, stdin="".join(f"{name}\0" for name in sorted(hidden)))
-    fields = result[1].split("\0") if result is not None and result[0] == 0 else []  # its file, the line's number, the line, the name
-    return {name for line, name in zip(fields[2::4], fields[3::4]) if line.startswith("!")}
+        reached = [name for name in sorted(hidden) if not any((root / folder).is_symlink() for folder in Path(name).parents)]
+        lines = _ignore_lines(root, itself + reached) or {}
+    if not lines.get(str(root), "!").startswith("!"):
+        return hidden
+    return {name for name, line in lines.items() if line.startswith("!")}
+
+
+def _ignore_lines(root, names):
+    """{name: the last line of a .gitignore to fit it} for those of [names], paths below [root], that one fits; None where git
+    fails to say."""
+    cmd = ["git", "-C", str(root), "check-ignore", "-v", "-z", "--no-index", "--stdin"]
+    result = _run(cmd, stdin="".join(f"{name}\0" for name in names))
+    if result is None or result[0] not in (0, 1):
+        return None
+    fields = result[1].split("\0")  # its file, the line's number, the line, the name
+    return dict(zip(fields[3::4], fields[2::4]))
 
 
 def _keep(rows, kept):
