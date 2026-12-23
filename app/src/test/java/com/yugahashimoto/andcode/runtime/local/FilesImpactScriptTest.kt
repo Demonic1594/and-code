@@ -51,6 +51,23 @@ class FilesImpactScriptTest : FilesGraphProject() {
     }
 
     @Test
+    fun `what uses the definitions of a deleted file is told`() {
+        assumeTrue("needs git", starts("git", "--version"))
+        write("app/src/main/kotlin/demo/Store.kt", "package demo\n\nclass Store {\n    fun save() = 1\n}")
+        write("app/src/main/kotlin/demo/Top.kt", "package demo\n\nfun top() = 1")
+        write("app/src/main/kotlin/demo/Kept.kt", "package demo\n\nclass Kept(val store: Store) {\n    fun go() = store.save()\n}")
+        write("app/src/main/kotlin/demo/Use.kt", "package demo\n\nfun use() = top()")
+        commitAll()
+        File(project, "app/src/main/kotlin/demo/Store.kt").delete()
+        File(project, "app/src/main/kotlin/demo/Top.kt").delete()
+
+        val change = tool("files_impact", "{}")
+
+        assertTrue(change, change.contains("app/src/main/kotlin/demo/Kept.kt:4 Kept.go still uses removed Store.save"))
+        assertTrue(change, change.contains("app/src/main/kotlin/demo/Use.kt:3 use still uses removed top"))
+    }
+
+    @Test
     fun `the callers of code in a folder that is only called as one of tests is are looked for`() {
         write("app/net.py", "def measure():", "    return 7")
         write("app/src/loadTest/runner.py", "from app.net import measure", "", "", "def drive():", "    return measure()")
