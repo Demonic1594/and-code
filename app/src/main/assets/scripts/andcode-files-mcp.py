@@ -3802,9 +3802,8 @@ TOOLS = [
         "name": "files_find_references",
         "description": (
             "Every use of a name, grouped by file, definitions marked. Use instead of grep before renaming or changing a "
-            "symbol. When language servers are on, lists what the compiler sees as references; where they are off and the "
-            "name is defined in a language whose syntax tree the runtime has (Kotlin), only the uses that reach the "
-            "definition, each with the definition using it; otherwise text matches, comments and strings included."
+            "symbol. With a language server on, or for a name defined in Kotlin where the runtime has its syntax tree, only "
+            "what is a use of the definition; otherwise text matches, comments and strings included."
         ),
         "inputSchema": {
             "type": "object",

@@ -33,6 +33,22 @@ class FilesContractScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `the tool list stays within its size, and every tool the skill names is there`() {
+        val listed =
+            python(
+                "import json",
+                "tools = m.handle({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']",
+                "print(len(json.dumps(tools, separators=(',', ':'), ensure_ascii=False)), *(t['name'] for t in tools))",
+            ).split(" ")
+        val skill = File(script.parentFile?.parentFile, "$AGENT_SKILLS_ASSET_DIR/andcode-files/SKILL.md").readText()
+        val named = Regex("""\bfiles_[a-z_]+""").findAll(skill).map { it.value }.toSet()
+
+        // An agent gets the list with every request it makes: what a tool needs said only once belongs in the skill.
+        assertTrue("the tool list has ${listed.first()} characters", listed.first().toInt() <= MAX_TOOL_LIST)
+        assertEquals(emptySet<String>(), named - listed.drop(1).toSet())
+    }
+
+    @Test
     fun `find_symbol takes a Class-dot-method name and, with exact false, any symbol containing the name in any case`() {
         val qualified = tool("files_find_symbol", """{"name": "Report.render"}""")
         assertTrue(qualified, qualified.startsWith("1 definition(s) of 'Report.render'"))
@@ -230,5 +246,10 @@ class FilesContractScriptTest : FilesScriptProject() {
         write("notes.txt", "untracked or not, a file")
 
         assertTrue(tool("files_repo_profile", "{}").contains("Files: 3 (tracked and new, not ignored);"))
+    }
+
+    companion object {
+        /** Characters of the compact JSON of all tools; a tool that needs more says so here. */
+        private const val MAX_TOOL_LIST = 33_000
     }
 }
