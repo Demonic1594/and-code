@@ -20,6 +20,7 @@ import json
 import os
 import re
 import sys
+import warnings
 
 # What file_type takes here, with the globs ripgrep 14 has for each (rg --type-list); the rest of its types need it.
 _TYPES = r"""
@@ -63,6 +64,7 @@ for _line in re.sub(r"\n +", " ", _TYPES).strip().split("\n"):
     _names, _, _of_them = _line.partition(": ")
     FILE_TYPES.update(dict.fromkeys(_names.split(), tuple(_of_them.split())))
 
+READ_BYTES = 262144
 BINARY_SNIFF_BYTES = 8192
 _GLOB_PART = re.compile(r"(?:^|(?<=/))\*\*(?:/|$)|\*+|\?|\[[!^]?\]?[^\]]*\]|\\.|.", re.DOTALL)
 _GLOB_SIGNS = {"**/": "(?:.*/)?", "?": "[^/]", "{": "(?:", "}": ")"}
@@ -124,14 +126,32 @@ class Chooser:
         return all(self.takes(path[: at.start()], True) for at in re.finditer("/", path)) and self.takes(path, False)
 
 
-def _text(path, limit):
-    """The file as text, each line ending a "\\n"; None for one over [limit] bytes, a binary one, and one that can't be read."""
+def _bytes(path, limit):
+    """What the file holds; None for one over [limit] bytes and one that can't be read. As the server's own reading, without
+    what Python's open() asks of each file first: under PRoot every system call costs."""
     try:
-        with open(path, "rb") as handle:
-            data = handle.read(limit + 1)
+        source = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
     except OSError:
         return None
-    if len(data) > limit or b"\0" in data[:BINARY_SNIFF_BYTES]:
+    try:
+        parts, left = [], limit + 1
+        while left > 0:
+            part = os.read(source, min(left, READ_BYTES))
+            if not part:
+                return b"".join(parts)
+            parts.append(part)
+            left -= len(part)
+        return None
+    except OSError:
+        return None
+    finally:
+        os.close(source)
+
+
+def _text(path, limit):
+    """The file as text, each line ending a "\\n"; None for one over [limit] bytes, a binary one, and one that can't be read."""
+    data = _bytes(path, limit)
+    if data is None or b"\0" in data[:BINARY_SNIFF_BYTES]:
         return None
     return data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
@@ -215,6 +235,8 @@ def main():
     """Searches the files named on the input, for the job it begins with."""
     job, *names = sys.stdin.buffer.read().split(b"\0")
     job = json.loads(job)
+    # Python warns of a set such as [[x], which means what it says; what is on stderr is taken for the reason of a failure.
+    warnings.filterwarnings("ignore", "Possible (?:nested set|set )", FutureWarning)
     regex = re.compile(job["pattern"], job["flags"])
     for name in names:
         path = name.decode("utf-8", "surrogateescape")
