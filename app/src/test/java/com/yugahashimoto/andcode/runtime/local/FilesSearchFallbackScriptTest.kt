@@ -48,7 +48,8 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
                 """{"glob": ["[a-n]*"]}""",
                 """{"file_type": "kotlin"}""",
                 """{"file_type": "markdown"}""",
-                """{"file_type": "sh"}""",
+                // ripgrep 15 takes .env for one of the shell's, and 14 does not.
+                """{"file_type": "sh", "glob": ["!.env"]}""",
                 """{"file_type": "yaml"}""",
                 """{"file_type": "py", "glob": ["*.kt"]}""",
                 """{"glob": [".env"]}""",

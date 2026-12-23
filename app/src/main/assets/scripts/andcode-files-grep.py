@@ -22,7 +22,7 @@ import re
 import sys
 import warnings
 
-# What file_type takes here, with the globs ripgrep 14 has for each (rg --type-list); the rest of its types need it.
+# What file_type takes here, with the globs ripgrep 15 has for each (rg --type-list); the rest of its types need it.
 _TYPES = r"""
 c: *.[chH] *.[chH].in *.cats
 cmake: *.cmake CMakeLists.txt
@@ -39,17 +39,17 @@ js: *.cjs *.js *.jsx *.mjs *.vue
 json: *.json *.sarif composer.lock
 kotlin: *.kt *.kts
 lua: *.lua
-make: *.mak *.mk [Gg][Nn][Uu]makefile [Gg][Nn][Uu]makefile.am [Gg][Nn][Uu]makefile.in [Mm]akefile [Mm]akefile.am
-    [Mm]akefile.in
+make: *.mak *.mk Makefile.* [Gg][Nn][Uu]makefile [Gg][Nn][Uu]makefile.am [Gg][Nn][Uu]makefile.in [Mm]akefile
+    [Mm]akefile.am [Mm]akefile.in
 markdown md: *.markdown *.md *.mdown *.mdwn *.mdx *.mkd *.mkdn
 php: *.php *.php3 *.php4 *.php5 *.php7 *.php8 *.pht *.phtml
 protobuf: *.proto
 py python: *.py *.pyi
-ruby: *.gemspec *.rb *.rbw .irbrc Gemfile Rakefile config.ru
+ruby: *.gemspec *.rake *.rb *.rbw .irbrc Gemfile Rakefile config.ru
 rust: *.rs
 scala: *.sbt *.scala
-sh: *.bash *.bashrc *.csh *.cshrc *.ksh *.kshrc *.sh *.tcsh *.zsh .bash_login .bash_logout .bash_profile .bashrc
-    .cshrc .kshrc .login .logout .profile .tcshrc .zlogin .zlogout .zprofile .zshenv .zshrc bash_login bash_logout
+sh: *.bash *.bashrc *.csh *.cshrc *.env *.ksh *.kshrc *.sh *.tcsh *.zsh .bash_login .bash_logout .bash_profile
+    .bashrc .cshrc .env .kshrc .login .logout .profile .tcshrc .zlogin .zlogout .zprofile .zshenv .zshrc bash_login bash_logout
     bash_profile bashrc profile zlogin zlogout zprofile zshenv zshrc
 sql: *.psql *.sql
 swift: *.swift
