@@ -1405,6 +1405,30 @@ def _any_case(ch):
     return f"[{ch.lower()}{ch.upper()}]" if ch.lower() != ch.upper() else ch
 
 
+def _rg_sources(root, needles, fixed, extensions, outside_git):
+    """The files under [root] that end in one of [extensions] and match one of [needles]; None where ripgrep fails."""
+    if not extensions:
+        return set()
+    # A file type, not --glob: a glob is a whitelist that ripgrep applies over .gitignore and its hidden-file
+    # rule, so ignored sources (gen.js, *.min.js) came back that list_files leaves out.
+    # Its globs tell case apart, so each letter matches both (`.Js` as list_files takes it).
+    kinds = [arg for ext in extensions for arg in ("--type-add", "andcode:*" + "".join(_any_case(ch) for ch in ext))]
+    names = _rg_names(_rg_files_cmd(root, needles, True, [*FIRST_MATCH, *kinds, "--type", "andcode"], fixed=fixed), root)
+    if names is None:
+        return None
+    wanted = set(extensions)
+    hits = set()
+    for entry in names:
+        # Files named on the command line (tracked ones a .gitignore matches) are searched whatever the type.
+        if Path(entry).suffix.lower() not in wanted:
+            continue
+        # Outside git a type lets hidden files through as well, which list_files' own walk does not list.
+        if outside_git and any(part.startswith(".") and part not in SOURCE_DOT_DIRS for part in Path(entry).parts):
+            continue
+        hits.add(root / entry)
+    return hits
+
+
 def _rg_split_candidates(root, name):
     """_defining_candidates' answer from one read of each file, or None without ripgrep.
 
@@ -1424,29 +1448,8 @@ def _rg_split_candidates(root, name):
     if not outside_git:
         _tracked_ignored(root, dot)  # both searches need it, and git looks at every file for it
 
-    def search(key, needles, fixed, extensions):
-        if not extensions:
-            found[key] = set()
-            return
-        # A file type, not --glob: a glob is a whitelist that ripgrep applies over .gitignore and its hidden-file
-        # rule, so ignored sources (gen.js, *.min.js) came back that list_files leaves out.
-        # Its globs tell case apart, so each letter matches both (`.Js` as list_files takes it).
-        kinds = [arg for ext in extensions for arg in ("--type-add", "andcode:*" + "".join(_any_case(ch) for ch in ext))]
-        names = _rg_names(_rg_files_cmd(root, needles, True, [*FIRST_MATCH, *kinds, "--type", "andcode"], fixed=fixed), root)
-        if names is None:
-            found[key] = None
-            return
-        wanted = set(extensions)
-        hits = set()
-        for entry in names:
-            # Files named on the command line (tracked ones a .gitignore matches) are searched whatever the type.
-            if Path(entry).suffix.lower() not in wanted:
-                continue
-            # Outside git a type lets hidden files through as well, which list_files' own walk does not list.
-            if outside_git and any(part.startswith(".") and part not in SOURCE_DOT_DIRS for part in Path(entry).parts):
-                continue
-            hits.add(root / entry)
-        found[key] = hits
+    def search(key, *asked):
+        found[key] = _rg_sources(root, *asked, outside_git)
 
     workers = [
         threading.Thread(target=search, args=("defining", [_defining_line_pattern(name)], False, gated), daemon=True),
