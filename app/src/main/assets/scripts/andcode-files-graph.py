@@ -60,7 +60,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 12
+MODEL_VERSION = 14
 VALUE_KINDS = {"property", "variable"}  # definitions that are no node of a call graph: nothing calls them
 TREE_BUDGET_S = 2.0  # what one tool call spends on files not yet read by tree before the rest answer by line pattern
 # What one tool call besides spends on reading the files that define the names it resolves (andcode-files-syntax.py,
@@ -243,6 +243,11 @@ def _scan(text, lang):
     return quiet, pairs, "".join(masked)
 
 
+def without_comments(text, lang):
+    """[text] of a language of C_LIKE with its comments blank and its strings as they are, every place where it was."""
+    return _token_regex(lang).sub(lambda match: re.sub(r"[^\n]", " ", match.group(0)) if match.group(0)[0] == "/" else match.group(0), text)
+
+
 def _assign_ends(symbols, lines, pairs, lang):
     """Fills each symbol's last line: its brace block in brace languages, else its indented body."""
     starts = sorted({s["s"] for s in symbols})
@@ -297,7 +302,16 @@ _JS_IMPORT = re.compile(r"\bimport\s+(?:type\s+)?([\w$*{}\s,]+?)\s+from\s+['\"](
 _JS_REQUIRE = re.compile(r"\b(?:const|let|var)\s+(\{[^}]*\}|[\w$]+)\s*=\s*require\(\s*['\"]([^'\"]+)['\"]\s*\)")
 
 
-def _imports(text, lang):
+def in_code(pattern, text, masked):
+    """The matches of [pattern] in [text] that start in code, by [masked], where comments and strings are blank: an example in
+    the comment above a function imports nothing."""
+    for match in pattern.finditer(text):
+        at = match.start() + len(match.group(0)) - len(match.group(0).lstrip())
+        if not masked[at : at + 1].isspace():
+            yield match
+
+
+def _imports(text, lang, masked):
     model = {}
     family = FAMILY.get(lang, lang)
     if family == "jvm":
@@ -307,8 +321,8 @@ def _imports(text, lang):
     elif lang == "go":
         package = _GO_PACKAGE.search(text)
         model["pkg"] = package.group(1) if package else ""
-        items = [[m.group(2), m.group(1) or ""] for m in _GO_IMPORT_ONE.finditer(text)]
-        for block in _GO_IMPORT_BLOCK.finditer(text):
+        items = [[m.group(2), m.group(1) or ""] for m in in_code(_GO_IMPORT_ONE, text, masked)]
+        for block in in_code(_GO_IMPORT_BLOCK, text, masked):
             items += [[m.group(2), m.group(1) or ""] for m in _GO_IMPORT_ITEM.finditer(block.group(1))]
         model["imp"] = items
     elif lang == "python":
@@ -339,7 +353,7 @@ def _imports(text, lang):
         model["star"] = star
     elif family == "js":
         names = {}
-        for match in list(_JS_IMPORT.finditer(text)) + list(_JS_REQUIRE.finditer(text)):
+        for match in list(in_code(_JS_IMPORT, text, masked)) + list(in_code(_JS_REQUIRE, text, masked)):
             clause, spec = match.group(1).strip(), match.group(2)
             braced = re.search(r"\{([^}]*)\}", clause)
             if braced:
@@ -612,7 +626,7 @@ _GIVEN = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"  # what a method is given, 
 _BARE_METHODS = {
     "javascript": re.compile(
         r"(?:(?<=[;{},\n])|^)[ \t]*(?:@[\w.]+(?:" + _GIVEN + r")?\s*)*(?:(?:public|private|protected|static|async|get|set|override|readonly|abstract|declare|accessor)[ \t]+)*\*?[ \t]*"
-        r"(?P<name>[A-Za-z_$#][\w$]*)[ \t]*[?!]?[ \t]*(?:(?:<[^()=;]*>)?" + _GIVEN + r"[ \t]*(?=[:;,{}\n]|$)"
+        r"(?P<name>[A-Za-z_$#][\w$]*)[ \t]*[?!]?[ \t]*(?:(?:<[^();]*>)?" + _GIVEN + r"[ \t]*(?=[:;,{}\n]|$)"
         r"|(?::[^=;\n]*)?=\s*(?:async\b\s*)?(?:function\b|(?:<[^()=;]*>)?" + _GIVEN + r"\s*(?::[^=;]*)?=>|[\w$]+\s*=>)|:\s*(?:<[^()=;]*>)?" + _GIVEN + r"\s*=>)"
     ),
     "java": re.compile(
@@ -675,7 +689,7 @@ def _whole_matches(pattern, body):
     while match:
         after, depth = body[match.end("name") : match.end()].lstrip(" \t?!"), 0
         for at, sign in enumerate(after) if after.startswith("<") else ():
-            depth += (sign == "<") - (sign == ">")
+            depth += (sign == "<") - (sign == ">" and after[at - 1] != "=")
             if not depth:
                 after = after[at + 1 :].lstrip()
                 break
@@ -805,7 +819,7 @@ def _build_model(text, lang, symbols):
     if bare:
         model["bare"] = bare  # for a rename, which must know them all; the walk takes them for no code it can call
     model["fields"] = _fields(masked, lang, syms)
-    model.update(_imports(masked if lang not in ("javascript", "typescript", "go") else text, lang))
+    model.update(_imports(masked if lang not in ("javascript", "typescript", "go") else without_comments(text, lang), lang, masked))
     return model
 
 

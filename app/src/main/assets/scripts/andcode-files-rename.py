@@ -48,6 +48,8 @@ _KNOWN_METHODS = set(
     "next notify notifyAll or remove reversed run spliterator test thenComparing toString wait".split()
 )
 _IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
+# Before the name of a function or a class that is a value where it stands, and no declaration.
+_EXPRESSED = re.compile(r"(?:[(,=:?\[&|!]|\b(?:return|new|await|typeof|void|yield))\s*(?:async\s+)?(?:function\s*\*?|class)\s+$")
 _DECLARATIONS = re.compile(r"\.d\.[cm]?ts$")
 _DECLARES = re.compile(r"\b(?:val|var|let|const|fun|def|func|fn|function|class|interface|object|struct|enum|trait|type|typealias)\s+$")
 _TS_TOP = r"(?:(?:export|default|declare|abstract|async)\s+)*(?:const|let|var|function\s*\*?|class|interface|type|enum|namespace)\s+"
@@ -347,7 +349,7 @@ def _python_hands_on(text, is_home, files):
 
 def _js_modules(text, default=True):
     """{name: module} for each name of a JavaScript file that is a whole module: ``import * as core from "./core"``,
-    ``const core = await import("./core")``; with [default], for each that is what one exports by default as well."""
+    ``const core = await import("./core")``, with [default], for each that is what one exports by default as well."""
     found = {}
     for each in _JS_IMPORT.finditer(text):
         if each.group("names"):
@@ -369,7 +371,7 @@ def _js_gives_an_object(text):
 def _js_hands_on(file, is_home, by_default):
     """The same as _python_hands_on for a JavaScript [file]: by a name of the module, or by loading it as a value; where
     [by_default], by a name of what it exports by default as well."""
-    text, code = file.text, file.masked
+    text, code = file.plain, file.masked
     brought = [each.span() for each in _JS_IMPORT.finditer(text)]
     places = []
     for name in [name for name, module in _js_modules(text, by_default).items() if is_home(module)]:
@@ -411,7 +413,7 @@ class _File:
         self.inside = inside or []
         self.tokens = [part[:2] for part in read] if self.split else [m.span() for m in graph._token_regex(self.lang).finditer(self.text) if m.group() not in "{}"]  # skipcq: PYL-W0212
         self.python = self._parsed(*names) if self.lang == "python" else None
-        self._masked = None
+        self._masked = self._plain = None
 
     def _parsed(self, name, new):
         try:
@@ -517,6 +519,19 @@ class _File:
         """The code before the brace at [opened], back to what ended the statement or the block before it."""
         before = self.masked[max(0, opened - 600) : opened]
         return re.split(r"[;{}]", before)[-1]
+
+    @property
+    def plain(self):
+        """The text with its comments blank."""
+        if self._plain is None:
+            self._plain = self.graph.without_comments(self.text, self.lang)
+        return self._plain
+
+    def module_added_to(self, offset):
+        """The module whose types the place [offset] of a TypeScript file adds to, right in a ``declare module "x" { ... }``; or ""."""
+        sign, opened = self.opened_by(offset)
+        found = re.search(r"\bdeclare\s+module\s+['\"]([^'\"\n]+)['\"]\s*$", self.text[max(0, opened - 300) : opened]) if sign == "{" else None
+        return found.group(1) if found else ""
 
     def in_a_namespace(self, offset):
         """Whether the place [offset] of a TypeScript file stands right in the braces of a namespace."""
@@ -883,6 +898,7 @@ class _Rename:
         self.keyed = set()  # (path, line, column) of what is an object's key too, see _as_key_and_value
         self.handed = None  # (path, line, class) of a call through super that only a class outside the project can take
         self._modules = None
+        self._valued = None  # see _with_a_value
         self._taken_for_values = None  # see _handed_on
         self.facade = self._facade()
         self.types = {}  # name -> what the definitions of the project called so are, as asked for
@@ -932,7 +948,10 @@ class _Rename:
         """The same for a function or a class of JavaScript, by the braces it is declared in: a function in a longer one, an
         arrow's body or an ``if``; None at the top of a file, or in a namespace or a class."""
         file = _File(self.graph, self.target.path, model, 0, (self.name, self.new))
-        found = self.word.search(file.line(self.target.line))
+        line = file.line(self.target.line)
+        found = self.word.search(line)
+        if found and _EXPRESSED.search(file.masked[max(0, file.offset(self.target.line, found.start()) - 200) : file.offset(self.target.line, found.start())]):
+            return self.target.line, max(self.target.end or 0, self.target.line)  # ``wrap(function name() { ... })``: only it knows its name
         sign, opened = file.opened_by(file.offset(self.target.line, found.start())) if found else ("", -1)
         if sign != "{" or file.is_object(opened) != "block" or re.search(r"\b(?:namespace|module|global)\b[^(){}]*$", file.text[max(0, opened - 200) : opened]):
             return None
@@ -1065,7 +1084,8 @@ class _Rename:
         entry = model.get("js", {}).get(self.name)
         if entry and entry[1] == self.name and self.graph._js_spec_matches(entry[0], path, home, self.root):  # skipcq: PYL-W0212
             return True
-        handed = _JS_REEXPORT.findall(S._read_text(path) or "")  # skipcq: PYL-W0212
+        text = S._read_text(path) or ""  # skipcq: PYL-W0212
+        handed = _JS_REEXPORT.findall(self.graph.without_comments(text, model["lang"])) if "export" in text else []
         return any((names == "*" or self.word.search(names)) and self.graph._js_spec_matches(spec, path, home, self.root) for names, spec in handed)  # skipcq: PYL-W0212
 
     def _is_module(self, module, path, home):
@@ -1080,8 +1100,21 @@ class _Rename:
             inside = self._is_ours(module, path) or module.startswith(".") and any(same(module, path, str(each), self.root) for each in S.list_files(self.root) if self.graph._language(each))  # skipcq: PYL-W0212
         else:
             inside = any(self.graph._py_module_matches(module, path, parts, self.root) for parts in self._python_modules())  # skipcq: PYL-W0212
-        own = any(same(module, path, node.path, self.root) if same else self._is_module(module, path, node.path) for node in self.rivals)
+        others = {node.path for node in self.rivals} | (self._with_a_value() if inside else set())
+        own = any(same(module, path, each, self.root) if same else self._is_module(module, path, each) for each in others)
         return (UNSURE, f"'{module}' is in the project and is not seen to define {self.name} or to pass it on") if inside and not own else (OTHER, "")
+
+    def _with_a_value(self):
+        """The files that give the name to a value of their own at their top: ``export const render = draw``, ``render = draw``."""
+        if self._valued is None:
+            name = re.escape(self.name)
+            given = rf"^{name}[ \t]*(?::[^=\n]+)?=(?!=)" if self.kin == "python" else rf"^export\s+(?:declare\s+)?(?:const|let|var)\s+{name}(?![\w$])"
+            homes, self._valued = {home.path for home in self.homes}, set()
+            for path, model in self.models.items():
+                text = S._read_text(path) or "" if self.graph._family(model["lang"]) == self.kin and path not in homes else ""  # skipcq: PYL-W0212
+                if re.search(given, text, re.MULTILINE) and re.search(given, self.graph._scan(text, model["lang"])[2], re.MULTILINE):  # skipcq: PYL-W0212
+                    self._valued.add(path)
+        return self._valued
 
     def _is_ours(self, module, path):
         """Whether the project calls one of its own modules [module] in the file [path], by a package's name or a path setting."""
@@ -1105,7 +1138,7 @@ class _Rename:
                 continue
             file = _File(self.graph, path, model, until, (self.name, self.new))
             if self.kin == "js" and file.family == "js":
-                file.model = dict(file.model, js={**{name: [module, "*"] for name, module in _js_modules(file.text).items()}, **file.model.get("js", {})})
+                file.model = dict(file.model, js={**{name: [module, "*"] for name, module in _js_modules(file.plain).items()}, **file.model.get("js", {})})
             self.graph._target_models().setdefault(path, file.model)  # skipcq: PYL-W0212
             for number in sorted({number for number, _, _ in lines}):
                 text = file.line(number)
@@ -1145,8 +1178,9 @@ class _Rename:
             return UNSURE, "it is declared in what adds to a library's types, which may have one of that name"
         if level is not None:
             return level, "the class it stands on is not surely the one meant" if level == UNSURE else ""
-        if any(self._renamed(file.path, symbol) for symbol in here):
-            return EXACT, ""
+        added = file.module_added_to(file.offset(number, column)) if level is None and self.target.is_class and self.kin == "js" else ""
+        if added or any(self._renamed(file.path, symbol) for symbol in here):
+            return self._from(added, file.path) if added else (EXACT, "")
         if self.kin not in TYPED and file.family == self.kin and self._is_method(file.lines, self.target.kind, self.target.scope, number) and self.method:
             return UNSURE, "a method of that name in another type: both may be of one interface"
         return OTHER, ""
@@ -1234,12 +1268,12 @@ class _Rename:
 
     def _js_import(self, file, number, column):
         offset = file.offset(number, column)
-        for found in _JS_IMPORT.finditer(file.text, max(0, offset - 4000)):
+        for found in _JS_IMPORT.finditer(file.plain, max(0, offset - 4000)):
             if found.start() > offset:
                 break
             if offset < found.end():
                 names = "names" if found.group("spec") else "required"
-                before = file.text[found.start(names) : offset]
+                before = file.plain[found.start(names) : offset]
                 item = re.split(r"[{,]", before)[-1]
                 given = re.match(r"\s*(?:type\s+)?([\w$]+)\s*(?:\bas\s|:)", item)  # this file's own name for it follows
                 if "{" not in before or given and given.group(1) != self.name or self.target.scope:
