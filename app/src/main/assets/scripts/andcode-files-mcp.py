@@ -2494,10 +2494,12 @@ def _brought_back(root, names):
     """The hidden files and folders among [names], files git lists below [root], and the folders on the way to them that
     the last line of a .gitignore to fit them brings back (``!.env.example``): ripgrep searches those."""
     hidden = {name[: at.end()] for name in names for at in re.finditer(r"(?:^|(?<=/))\.[^/]*", name)}
-    if not hidden:
-        return ()
     cmd = ["git", "-C", str(root), "check-ignore", "-v", "-z", "--no-index", "--stdin"]
-    result = _run(cmd, stdin="".join(f"{name}\0" for name in sorted(hidden)))
+    result = _run(cmd, stdin="".join(f"{name}\0" for name in sorted(hidden))) if hidden else None
+    if result is not None and result[0] not in (0, 1):
+        # It answers for none where one is behind a link, as the files of a folder are that a link has taken the place of.
+        hidden = {name for name in hidden if not any((root / folder).is_symlink() for folder in Path(name).parents)}
+        result = _run(cmd, stdin="".join(f"{name}\0" for name in sorted(hidden)))
     fields = result[1].split("\0") if result is not None and result[0] == 0 else []  # its file, the line's number, the line, the name
     return {name for line, name in zip(fields[2::4], fields[3::4]) if line.startswith("!")}
 

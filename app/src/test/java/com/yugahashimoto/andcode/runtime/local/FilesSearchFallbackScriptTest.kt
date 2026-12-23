@@ -129,6 +129,12 @@ class FilesSearchFallbackScriptTest : FilesScriptProject() {
         write(IGNORE, ".env*", "!.env.example", "!/.hid")
         write("web/.env.example", NEEDLE)
         val none = mapOf("PATH" to gitAlone())
+        // Git still lists the file that was in the folder.
+        write("gone/.keep", NEEDLE)
+        python("import subprocess", "subprocess.run(['git', 'add', 'gone'], check=True)")
+        val elsewhere = folder.newFolder("elsewhere")
+        File(project, "gone").renameTo(File(elsewhere, "gone"))
+        Files.createSymbolicLink(File(project, "gone").toPath(), File(elsewhere, "gone").toPath())
 
         for (path in listOf(".", "web")) {
             val arguments = """{"pattern": "needle", "output": "files", "path": "$path"}"""
