@@ -435,12 +435,12 @@ def _read_text(path, marked=False):
     text = data.decode("utf-8", errors="replace")
     if not marked:
         text = text.removeprefix(BYTE_ORDER_MARK)
-    return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
+    return text.replace("\r\n", "\n") if "\r" in text else text
 
 
 def text_lines(text):
     """The lines of [text], numbered as ripgrep, the parsers and the edit tools number them: only a newline ends one.
-    str.splitlines() also cuts at a form feed or U+2028, and every line after one had another number."""
+    str.splitlines() also cuts at a carriage return, a form feed or U+2028, and every line after one had another number."""
     lines = text.split("\n")
     if not lines[-1]:
         lines.pop()  # what the last newline ends, and not a line
@@ -596,6 +596,7 @@ def _python_symbols_by_line(text, error=None):
     return found
 
 
+# The classes, the functions and the assignments of one tree; the complexity predates the older syntax being read. skipcq: PY-R1000
 def _python_symbols(text, values=None):
     """The classes and functions of [text]; with [values], a list, the module's own assignments (name, line) are
     added to it too, from the same parse, and it is left untouched where the file does not parse."""
@@ -864,6 +865,20 @@ def name_parts(text, separators):
 
 
 def file_symbols(text, language, parsed=None, tree_until=None):
+    """What _file_symbols finds, also after a carriage return alone, which ends a line to a compiler: each on the line that
+    text_lines gives it."""
+    if "\r" not in text:
+        return _file_symbols(text, language, parsed, tree_until)
+    symbols, how = _file_symbols(text.replace("\r", "\n"), language, parsed, tree_until)
+    numbers = [number for number, line in enumerate(text.split("\n"), start=1) for _ in line.split("\r")]
+    for symbol in symbols or ():
+        symbol.update(line=numbers[symbol["line"] - 1], end=numbers[symbol["end"] - 1] if symbol.get("end") else symbol.get("end"))
+    if parsed:
+        parsed[:] = [each and (each[0], numbers[each[1] - 1]) for each in parsed]
+    return symbols, how
+
+
+def _file_symbols(text, language, parsed, tree_until):
     """
     (symbols, how they were read) for one file's [text] in [language]: by Python's own parser ("ast"),
     by a syntax tree ("tree") or by the line patterns ("pattern"); (None, "ctags") for a language only
