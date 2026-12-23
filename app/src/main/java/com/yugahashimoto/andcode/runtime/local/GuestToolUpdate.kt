@@ -164,8 +164,8 @@ internal object GuestToolUpdate {
     }
 
     /**
-     * The archive the syntax trees come from for [flavor] on [abi]
-     * (`syntax-trees-0.27.0-kotlin-1.1.0-musl-aarch64`), or null where none is built.
+     * The archive the syntax trees come from for [flavor] on [abi] (`syntax-trees-v2-musl-aarch64`), or null
+     * where none is built.
      */
     fun syntaxTreesTarget(
         flavor: Flavor,
@@ -174,7 +174,7 @@ internal object GuestToolUpdate {
         val arch = machine(abi) ?: return null
         if (arch !in GuestSearchTools.syntaxSha256(flavor)) return null
         val libc = if (flavor == Flavor.ALPINE) "musl" else "gnu"
-        return "syntax-trees-${GuestSearchTools.TREE_SITTER_VERSION}-kotlin-${GuestSearchTools.TREE_SITTER_KOTLIN_VERSION}-$libc-$arch"
+        return "${GuestSearchTools.SYNTAX_TREES_MARKER}-$libc-$arch"
     }
 
     /** The `uname -m` name of [abi], where tgrep and uv are published. */

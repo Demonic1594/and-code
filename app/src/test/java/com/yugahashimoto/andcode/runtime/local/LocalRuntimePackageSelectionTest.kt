@@ -87,8 +87,9 @@ class LocalRuntimePackageSelectionTest {
 
     @Test
     fun `the syntax trees come from this repository's pre-release, checked against its digest for both guests`() {
-        assertEquals("0.27.0", GuestSearchTools.TREE_SITTER_VERSION)
-        assertEquals("1.1.0", GuestSearchTools.TREE_SITTER_KOTLIN_VERSION)
+        // The workflow names the release, the archives and the last file in each by the tag's version.
+        assertEquals("file-tools-deps-v2", GuestSearchTools.SYNTAX_TREES_RELEASE)
+        assertEquals("syntax-trees-v2", GuestSearchTools.SYNTAX_TREES_MARKER)
         assertEquals(setOf(AARCH64, X86_64), GuestSearchTools.SYNTAX_TREES_SHA256_MUSL.keys)
         assertEquals(setOf(AARCH64, X86_64), GuestSearchTools.SYNTAX_TREES_SHA256_GNU.keys)
         mapOf(MUSL to GuestToolUpdate.Flavor.ALPINE, GNU to GuestToolUpdate.Flavor.DEBIAN).forEach { (libc, flavor) ->
@@ -98,7 +99,7 @@ class LocalRuntimePackageSelectionTest {
             assertTrue(
                 step,
                 step.contains(
-                    "releases/download/${GuestSearchTools.SYNTAX_TREES_RELEASE}/syntax-trees-0.27.0-kotlin-1.1.0-$libc-\$a.tar.gz",
+                    "releases/download/file-tools-deps-v2/syntax-trees-v2-$libc-\$a.tar.gz",
                 ),
             )
             assertTrue(step, step.contains("timeout 50 curl -fsSL -o \"\$d/syntax.tar.gz\" $DOWNLOAD_GUARDS \""))

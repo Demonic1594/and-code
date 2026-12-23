@@ -154,33 +154,35 @@ internal object GuestSearchTools {
             ENDING_WELL
     }
 
-    /** Pinned so every install gets the same syntax trees; bump the versions, the release and all four digests together. */
-    const val TREE_SITTER_VERSION = "0.27.0"
-    const val TREE_SITTER_KOTLIN_VERSION = "1.1.0"
+    /**
+     * Pinned so every install gets the same syntax trees; bump it and all four digests together. The archives, the
+     * marker in each and the release are all named by it. The versions of the packages stand in the marker's text.
+     */
+    const val SYNTAX_TREES_VERSION = "v2"
 
     /** The pre-release that .github/workflows/file-tools-deps.yml attaches the archives to. */
-    const val SYNTAX_TREES_RELEASE = "file-tools-deps-v1"
+    const val SYNTAX_TREES_RELEASE = "file-tools-deps-$SYNTAX_TREES_VERSION"
 
     /** SHA-256 of each Alpine archive of that release, the musl build, from the release's own SHA256SUMS. */
     val SYNTAX_TREES_SHA256_MUSL =
         mapOf(
-            AARCH64 to "51d59c8ddf3e8de748113a15b1d050f260a9a50381e31ea0361dda684976e786",
-            X86_64 to "afaff405b48c20a97b989a927bd17f48f1d822fd1cd5927aa8f588a9a38adadf",
+            AARCH64 to "85bfd47a4e476937875c3e35478fb4ba140428636fb8f600f67db195e0966a6d",
+            X86_64 to "960a1a6f075535d94d11ca0d6d6a67cd45602f57e6699dfacd844a3e23c70ffc",
         )
 
     /** SHA-256 of each Debian archive, the glibc build, from the release's own SHA256SUMS. */
     val SYNTAX_TREES_SHA256_GNU =
         mapOf(
-            AARCH64 to "2cf5f733936761f8a9f2c6bdb2a2fe4163c82f69a9307db172841949a4f93bdb",
-            X86_64 to "1c864b3279fde25b84156fde255ccb9dbc6456a36a82de5b9b8582d8ff079f33",
+            AARCH64 to "2dfbb5a01c4fa53bae9743605022ffc0e030ec4d72a4f2904955fed3d1086ee2",
+            X86_64 to "43dbe2c1e6f139beaf0ee518c7d72e31153150a8632b61dd64a192faef308fda",
         )
 
     /** Where an archive unpacks in the guest, and the file, last in the archive, whose presence says it unpacked whole. */
     const val SYNTAX_TREES_HOME = "/usr/local/lib/andcode/syntax"
-    const val SYNTAX_TREES_MARKER = "tree-sitter-$TREE_SITTER_VERSION+kotlin-$TREE_SITTER_KOTLIN_VERSION"
+    const val SYNTAX_TREES_MARKER = "syntax-trees-$SYNTAX_TREES_VERSION"
 
     /**
-     * The archive is about a megabyte. The step prints nothing, and an installer that sees no output for
+     * The archive is about 2.5 MB. The step prints nothing, and an installer that sees no output for
      * ten minutes gives up on the whole install: with tgrep's 300 and uv's 240 before it, 50 stays under that.
      */
     private const val SYNTAX_TREES_INSTALL_TIMEOUT_SECONDS = 50
@@ -203,7 +205,7 @@ internal object GuestSearchTools {
     fun syntaxStep(flavor: GuestToolUpdate.Flavor): String {
         val libc = if (flavor == GuestToolUpdate.Flavor.ALPINE) "musl" else "gnu"
         val digests = digestArms(syntaxSha256(flavor))
-        val archive = "syntax-trees-$TREE_SITTER_VERSION-kotlin-$TREE_SITTER_KOTLIN_VERSION-$libc-\$a"
+        val archive = "$SYNTAX_TREES_MARKER-$libc-\$a"
         val url = "${ProjectLinks.GITHUB_RELEASES}/download/$SYNTAX_TREES_RELEASE/$archive.tar.gz"
         return BY_MACHINE + digests + AFTER_THE_DIGEST +
             TO_A_FRESH_FOLDER +
