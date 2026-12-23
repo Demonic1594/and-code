@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 2026-12-16_
+_Last updated: 2026-12-23_
 
 This document describes what AndCode stores, what it sends off-device, and to whom. It describes
 the app as implemented in this repository, not aspirational behavior — where something is handled
@@ -175,7 +175,7 @@ any page you open would; AndCode does not relay them.
   commands after connecting; opening the MCP servers screen for OpenCode or Claude Code makes it
   check the configured servers.
 - **Repository profiles.** For a repository an agent asks the files server to profile, it keeps
-  that profile, the notes agents save with `files_repo_note` and a cache of the classes and
+  the notes agents save with `files_repo_note` and a cache of the classes and
   functions it found, in the runtime under `~/.local/share/andcode/repos`. Nothing leaves the
   device, and deleting that folder removes them.
 - If you enable a non-default text-to-speech provider (OpenAI TTS or ElevenLabs, configured in

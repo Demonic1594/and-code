@@ -148,6 +148,16 @@ class FilesProfileScriptTest {
     }
 
     @Test
+    fun `the CI commands there is no room for are counted, with the workflows they are in`() {
+        workflow("a", "on: pull_request", (1..15).joinToString("\n      - run: ") { "make a$it" })
+        workflow("b", "on: pull_request", "make b\n      - run: make check")
+
+        val profile = tool(PROFILE, "{}")
+
+        assertTrue(profile, profile.contains("\n  make a15  [a.yml]\n  make b  [b.yml]\n  … 4 more in b.yml, ci.yml\n"))
+    }
+
+    @Test
     fun `the triggers of a workflow are read in every way to write them, and one that can't be told comes last`() {
         val ways =
             mapOf(
@@ -160,12 +170,16 @@ class FilesProfileScriptTest {
                 "g" to "on: {push: {tags: ['v*']}}",
                 "h" to "on:\n  release: # not on pull_request",
                 "i" to "name: no triggers",
+                "j" to "on: *when",
+                "k" to "on:\n  <<: *when\n  release:",
+                "l" to "on: {push: {}, workflow_dispatch: {inputs: {tags: {type: string}}}}",
+                "m" to "on: {workflow_dispatch: {inputs: {push: {type: string}}}}",
             )
         ways.forEach { (name, on) -> workflow(name, on, "make $name") }
 
         val rows = tool(PROFILE, "{}").lines().filter { it.startsWith("  make ") }
 
-        assertEquals(listOf("a", "b", "c", "d", "e", "f", "i").map { "  make $it  [$it.yml]" }, rows)
+        assertEquals(listOf("a", "b", "c", "d", "e", "f", "l", "i", "j", "k").map { "  make $it  [$it.yml]" }, rows)
     }
 
     @Test
@@ -209,6 +223,19 @@ class FilesProfileScriptTest {
         assertEquals(listOf("  2. [?] a", "  3. [?] b", "  4. [?] c", "  5. [?] d"), rows)
         file.writeText("""{"notes": null}""")
         assertTrue(tool(PROFILE, "{}").contains(NO_NOTES))
+    }
+
+    @Test
+    fun `none of the notes that several chats save at once is lost, and many come after the commands`() {
+        val texts = (1..6).map { "note $it is as long as one may be: " + "x".repeat(230) }
+        texts.parallelStream().forEach { tool(NOTE, """{"add": "$it"}""") }
+
+        val all = tool(PROFILE, "{}")
+        val cut = tool(PROFILE, """{"max_chars": 2500}""")
+
+        assertEquals(all, (1..6).toList(), Regex("(?m)^  (\\d+)\\. .*note \\d").findAll(all).map { it.groupValues[1].toInt() }.toList())
+        assertTrue(all, all.indexOf("Notes saved") < all.indexOf("Commands CI runs"))
+        assertTrue(cut, cut.indexOf("Commands CI runs") in 1..<cut.indexOf("Notes saved"))
     }
 
     @Test

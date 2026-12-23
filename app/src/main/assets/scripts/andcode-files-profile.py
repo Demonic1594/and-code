@@ -22,9 +22,11 @@ deleted once the work tree is.
 
 Everything is kept under ~/.local/share/andcode/repos (``ANDCODE_REPO_PROFILES``
 overrides it), never inside the repository, so nothing shows up in git status.
-Work trees of one repository share its profile and notes.
+Work trees of one repository share its notes.
 """
 
+import contextlib
+import fcntl
 import hashlib
 import itertools
 import json
@@ -40,7 +42,7 @@ PROFILE_FORMAT = 1
 STORE_ENV = "ANDCODE_REPO_PROFILES"
 MAX_NOTES = 30
 MAX_NOTE_CHARS = 300
-MAX_CI_COMMANDS = 12
+MAX_CI_COMMANDS = 16
 MAX_ENTRY_POINTS = 10
 MAX_LAYOUT_ROWS = 18
 WARM_MAX_FILES = 6000
@@ -505,9 +507,21 @@ def _step_commands(block):
     return found[:3]
 
 
+def _items(written):
+    """The items of the list or mapping [written] within brackets, ``[push, pull_request]`` or ``{push: {…}}``."""
+    items, depth = [""], 0
+    for sign in written:
+        depth += (sign in "[{") - (sign in "]}")
+        if sign == "," and depth == 1:
+            items.append("")
+        else:
+            items[-1] += sign
+    return items
+
+
 def _triggers(text):
     """{event: the lines about it} of what the GitHub Actions workflow [text] runs on, in each of the ways to write it;
-    empty where that can't be told."""
+    empty where that can't be told, with an event "*" where some of it is written elsewhere (``on: *events``)."""
     found = re.search(r"^[\"']?on[\"']?[ \t]*:", text, re.MULTILINE)
     if not found:
         return {}
@@ -516,9 +530,10 @@ def _triggers(text):
     end = next((at for at, line in enumerate(lines) if at and re.match(r"[\w\"']", line)), len(lines))
     lines = [re.sub(r"^\s*&\S+", "", lines[0]), *lines[1:end]]
     written = "\n".join(lines).strip()
+    events, indent, event = {"*": ""} if re.search(r"(?:^|[\s\[{,])\*\w", written) else {}, None, None
     if lines[0].strip() or written[:1] in ("[", "{"):
-        return dict.fromkeys(re.findall(r"\w+", written), written)
-    events, indent, event = {}, None, None
+        named = ((re.search(r"\w+", item), item) for item in _items(written))
+        return {**events, **{name.group(): item for name, item in named if name}}
     for line in filter(str.strip, lines):
         deep = len(line) - len(line.lstrip())
         indent = deep if indent is None else indent
@@ -540,7 +555,7 @@ def _on_a_change(text):
         return 0
     pushed = events.get("push")
     if pushed is None or re.search(r"\btags(?:-ignore)?[\"']?\s*:", pushed) and not re.search(r"\bbranches(?:-ignore)?[\"']?\s*:", pushed):
-        return None
+        return 3 if "*" in events else None
     return 2 if re.search(r"\bpaths[\"']?\s*:", pushed) else 1
 
 
@@ -579,7 +594,14 @@ def _ci_commands(top):
                     index += 1
             for command in _step_commands(block):
                 unique.setdefault(command, name)
-    return [[command, source] for command, source in unique.items()][:MAX_CI_COMMANDS]
+    return list(unique.items())
+
+
+def _ci_rows(found):
+    """What a reply shows of the commands CI runs, [found]: the first ones, and which files have the rest."""
+    left = found[MAX_CI_COMMANDS:]
+    more = [f"… {len(left)} more in {', '.join(sorted({source for _, source in left}))}"] if left else []
+    return [f"{command}  [{source}]" for command, source in found[:MAX_CI_COMMANDS]] + more
 
 
 def _there(top, names, limit):
@@ -957,7 +979,7 @@ def _notes(repo):
         if type(number) is not int or number < 1 or number in taken:  # skipcq: PYL-C0123 - True is an int too
             note["number"] = None
         taken.add(note["number"])
-    free = max([data["next"] if isinstance(data.get("next"), int) else 1, *(number + 1 for number in taken if number)])
+    free = max([1, data["next"] if isinstance(data.get("next"), int) else 1, *(number + 1 for number in taken if number)])
     for note in notes:
         if note["number"] is None:
             note["number"], free = free, free + 1
@@ -982,8 +1004,9 @@ def _checkout(repo, remote):
     return [f"Checked out: {branch} at {head[:100]}" + (f"; origin {remote}" if remote else "")]
 
 
-def _render(repo, profile, notes, warming):
-    """The reply: where it is and what is there, then the notes and how to work in it."""
+def _render(repo, profile, notes, warming, max_chars):
+    """The reply, which is cut at [max_chars]: where it is and what is there, then the notes and how to work in it. Notes
+    that take more than a third of that come last, so that they push no command out."""
     out = [f"Repository profile: {_g['_show'](repo.top)}" + (" (git)" if repo.is_git else " (not a git repository)") + "."]
     out += _checkout(repo, profile["remote"])
     languages = ", ".join(f"{name} {count}" for name, count in profile["languages"])
@@ -995,17 +1018,19 @@ def _render(repo, profile, notes, warming):
         ("Build systems: ", profile["systems"], "; "),
     )
     out += [title + between.join(found) for title, found, between in lines if found]
-    out += _note_rows(notes)
+    said = _note_rows(notes)
+    many = len("\n".join(said)) > max_chars // 3
+    out += [] if many else said
     rows = (
         ("Commands the manifests declare (check them against CI before relying on one):", [f"{what}: {command}  [{source}]" for what, command, source in profile["commands"][:30]]),
-        ("Commands CI runs (.github/workflows), the checks a change must pass:", [f"{command}  [{source}]" for command, source in profile["ci"]]),
+        ("Commands CI runs (.github/workflows), the checks a change must pass:", _ci_rows(profile["ci"])),
     )
     for title, found in rows:
         out += [title, *(f"  {row}" for row in found)] if found else []
     if profile["entries"]:
         out.append("Entry points: " + ", ".join(profile["entries"]))
     out.append(f"Symbol index: {warming}.")
-    return "\n".join(out)
+    return "\n".join(out + (said if many else []))
 
 
 def tool_repo_profile(args):
@@ -1025,7 +1050,8 @@ def tool_repo_profile(args):
         warming = f"{cached} files cached, bringing the rest up to date in the background"
     else:
         warming = f"{cached} files cached, update in progress"
-    return _g["_clip"](_render(repo, profile, _notes(repo)[0], warming), _g["_int"](args, "max_chars", 12000, low=1000, high=100000))
+    max_chars = _g["_int"](args, "max_chars", 12000, low=1000, high=100000)
+    return _g["_clip"](_render(repo, profile, _notes(repo)[0], warming, max_chars), max_chars)
 
 
 def _note_text(add):
@@ -1056,6 +1082,17 @@ def _without(notes, remove):
     return [note for note in notes if note["number"] not in numbers], numbers
 
 
+@contextlib.contextmanager
+def _notes_held(repo):
+    """Holds the notes of [repo] for one change of them: the server of another chat may be saving one too."""
+    with _lock:
+        repo.home.mkdir(parents=True, exist_ok=True)
+        with (repo.home / "notes.lock").open("a") as held:
+            with contextlib.suppress(OSError):  # no worse than without where the file system has no locks
+                fcntl.flock(held, fcntl.LOCK_EX)
+            yield
+
+
 def tool_repo_note(args):
     repo = Repo(_g["_resolve"](args.get("path")))
     path = repo.home / "notes.json"
@@ -1063,7 +1100,7 @@ def tool_repo_note(args):
     remove = args.get("remove")
     if not add and not remove:
         raise _g["ToolError"]("give add (the note's text) or remove (note numbers from files_repo_profile)")
-    with _lock:
+    with _notes_held(repo):
         notes, number = _notes(repo)
         report = []
         text = _note_text(add) if add else None
