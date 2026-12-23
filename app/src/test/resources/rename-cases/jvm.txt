@@ -1248,3 +1248,177 @@ class A extends lib.A {
     void zzNew() {}
     void b() { zzNew(); }
 }
+
+#### a call in a block of a library's builder
+$ {"symbol": "Store.put"}
+---- a.kt
+package p
+
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+class Store {
+    private val m = HashMap<String, Int>()
+    fun put(k: String, v: Int) { m[k] = v }
+    fun json() = buildJsonObject { put("a", 1) }
+}
+???? asks about
+a.kt:9
+
+#### a call in a block that has no receiver, inside of a builder's
+$ {"symbol": "Store.put"}
+---- a.kt
+package p
+
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+class Store {
+    private val m = HashMap<String, Int>()
+    fun put(k: String, v: Int) { m[k] = v }
+    fun json() = buildJsonObject {
+        listOf(1).forEach { put("a", it) }
+    }
+    fun two() = listOf(1).forEach { put("a", it) }
+}
+???? asks about
+a.kt:10
+
+#### an imported function in the block of an unknown builder
+$ {"symbol": "Store.put"}
+---- a.kt
+package p
+
+import lib.jsonOf
+import lib.put
+
+class Store {
+    private val m = HashMap<String, Int>()
+    fun put(k: String, v: Int) { m[k] = v }
+    fun json() = jsonOf { put("a", 1) }
+}
+???? asks about
+a.kt:9
+
+#### a function with the name of a builder's own
+$ {"symbol": "Store.append"}
+---- a.kt
+package p
+
+import androidx.compose.ui.text.buildAnnotatedString
+
+class Store {
+    private val m = HashMap<String, Int>()
+    fun append(k: String, v: Int) { m[k] = v }
+    fun text() = buildAnnotatedString { append("a", 1) }
+}
+???? asks about
+a.kt:8
+
+#### a call in a block of Compose
+$ {"symbol": "Title"}
+---- a.kt
+package p
+
+import androidx.compose.foundation.layout.Column
+
+fun Title(k: Int) = k
+
+fun Go() { Column(Modifier) { Title(1) } }
+++++ a.kt
+package p
+
+import androidx.compose.foundation.layout.Column
+
+fun zzNew(k: Int) = k
+
+fun Go() { Column(Modifier) { zzNew(1) } }
+
+#### a call in the block of a function of the project
+$ {"symbol": "Box.put"}
+---- a.kt
+package p
+
+class Box {
+    fun put(k: String) = k
+}
+
+fun buildBox(block: Box.() -> Unit) = Box().apply(block)
+
+fun go() = buildBox { put("a") }
+++++ a.kt
+package p
+
+class Box {
+    fun zzNew(k: String) = k
+}
+
+fun buildBox(block: Box.() -> Unit) = Box().apply(block)
+
+fun go() = buildBox { zzNew("a") }
+
+#### a static import of a method and a field
+$ {"symbol": "size", "line": 6, "file": "p/A.java"}
+---- p/A.java
+package p;
+
+public class A {
+    public static int size = 3;
+
+    public static int size(int x) {
+        return size;
+    }
+}
+---- q/B.java
+package q;
+
+import static p.A.size;
+
+class B {
+    int f() {
+        return size(1) + size;
+    }
+}
+???? asks about
+q/B.java:3
+
+#### a static import of a method with a local of its name
+$ {"symbol": "size", "line": 4, "file": "p/A.java"}
+---- p/A.java
+package p;
+
+public class A {
+    public static int size(int x) {
+        int size = x;
+        return size;
+    }
+}
+---- q/B.java
+package q;
+
+import static p.A.size;
+
+class B {
+    int f() {
+        return size(1);
+    }
+}
+++++ p/A.java
+package p;
+
+public class A {
+    public static int zzNew(int x) {
+        int size = x;
+        return size;
+    }
+}
+++++ q/B.java
+package q;
+
+import static p.A.zzNew;
+
+class B {
+    int f() {
+        return zzNew(1);
+    }
+}
