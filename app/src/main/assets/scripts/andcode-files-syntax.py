@@ -355,14 +355,30 @@ def _found(core, query, tree):
     return declared, broken, loose
 
 
+# What stands at the top of a Kotlin file that is no script: anything else there is a statement.
+_AT_THE_TOP = {"package_header", "import", "class_declaration", "object_declaration", "function_declaration", "property_declaration",
+               "type_alias", "file_annotation", "shebang", "line_comment", "block_comment"}
+
+
 def _left_out(tree, source):
-    """[(first byte, last byte), ...] of the parts of a file that no node of its top holds: where the parser finds no way
-    on after something it misread, it leaves them out and says no more of it."""
-    rows, at = [], 0
-    for child in tree.root_node.children:
-        rows.append((at, child.start_byte))
-        at = max(at, child.end_byte)
-    return [(low, high) for low, high in [*rows, (at, len(source))] if source[low:high].strip(b"\xef\xbb\xbf \t\r\n\f")]
+    """[(first byte, last byte), ...] of what is misread at the top of a file without an error node of its own: the parts that
+    no node holds, as the parser leaves out the rest where it finds no way on after something it misread, and the statements
+    beside such a part or an error node, as they are what it made of the declarations there."""
+    rows, run, wrong, at = [], [], False, 0
+    for child in [*tree.root_node.children, None]:
+        gap = (at, child.start_byte if child is not None else len(source))
+        left = bool(source[slice(*gap)].strip(b"\xef\xbb\xbf \t\r\n\f;"))
+        if left:
+            rows.append(gap)
+            wrong = True
+        if child is None or child.type in _AT_THE_TOP:
+            rows += run if wrong else []
+            run, wrong = [], left  # what follows the gap is beside it too
+        else:
+            run.append((child.start_byte, child.end_byte))
+            wrong = wrong or child.type == "ERROR"
+        at = child.end_byte if child is not None else at
+    return rows
 
 
 def _declarations(core, query, tree, source):

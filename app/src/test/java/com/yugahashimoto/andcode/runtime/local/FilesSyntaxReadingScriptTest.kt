@@ -47,6 +47,28 @@ class FilesSyntaxReadingScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `what the parser leaves out of a file is misread, and so are the statements it made of the declarations beside that`() {
+        // How the grammar reads a file depends on its version, so the top of the file is given here: a number of characters each.
+        val asked =
+            listOf(
+                "from types import SimpleNamespace as N",
+                "def misread(*children):",
+                "    at, nodes = 0, []",
+                "    for kind, size in children:",
+                "        nodes += [N(type=kind, start_byte=at, end_byte=at + size)] if kind else []",
+                "        at += size",
+                "    return sorted(m.SYNTAX._left_out(N(root_node=N(children=nodes)), b'x' * at))",
+                "known = ('function_declaration', 10)",
+                "print(misread(known, ('call_expression', 5), known))",
+                "print(misread(known, ('', 7)))",
+                "print(misread(('call_expression', 5), known, ('infix_expression', 5), ('ERROR', 2), ('call_expression', 5), known))",
+                "print(misread(('call_expression', 5), ('', 7), ('call_expression', 5), known, ('call_expression', 5)))",
+            )
+        val expected = listOf("[]", "[(10, 17)]", "[(15, 20), (20, 22), (22, 27)]", "[(0, 5), (5, 12), (12, 17)]")
+        assertEquals(expected, python(asked).lines())
+    }
+
+    @Test
     fun `a call after a lambda's arrow is a call by name, and reaches the member of its class`() {
         kotlin(
             SENDER,
