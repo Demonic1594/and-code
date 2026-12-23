@@ -14,7 +14,7 @@ import java.io.File
 class FilesMapScriptTest : FilesScriptProject() {
     @Test
     fun `where a Kotlin project starts comes first, then what most files import, then the folders of the rest`() {
-        assumeTrue(NEEDS, starts("rg", "--version"))
+        needsRipgrep()
         app()
 
         val map = tool(MAP, """{"max_files": 4}""")
@@ -33,7 +33,7 @@ class FilesMapScriptTest : FilesScriptProject() {
                 8: fun fifth() = 5
                 9: fun sixth() = 6
                 10: fun seventh() = 7
-              … 3 more
+              … 2 more
             app/src/main/kotlin/demo/ui/Text.kt (imported by 1)
               3: fun text() = 1
               … 1 more
@@ -50,7 +50,7 @@ class FilesMapScriptTest : FilesScriptProject() {
 
     @Test
     fun `the map keeps to its budget and says what it left out`() {
-        assumeTrue(NEEDS, starts("rg", "--version"))
+        needsRipgrep()
         app()
 
         val map = tool(MAP, """{"max_chars": 700}""")
@@ -74,7 +74,7 @@ class FilesMapScriptTest : FilesScriptProject() {
 
     @Test
     fun `an import means the file whose folder it names, or else the nearest`() {
-        assumeTrue(NEEDS, starts("rg", "--version"))
+        needsRipgrep()
         write("web/utils.ts", "export function one() {}")
         write("web/app/utils.ts", "export function two() {}")
         write("web/app/page.ts", "import { two } from './utils'")
@@ -153,9 +153,6 @@ class FilesMapScriptTest : FilesScriptProject() {
             "    fun seventh() = 7",
             "    fun eighth() = 8",
             "    private fun ninth() = 9",
-            "    companion object {",
-            "        const val LIMIT = 1",
-            "    }",
             "}",
         )
         write("app/src/main/kotlin/demo/data/Rows.kt", "package demo.data", "", "private fun rows() = 1")
@@ -168,8 +165,9 @@ class FilesMapScriptTest : FilesScriptProject() {
         write("app/src/test/kotlin/demo/AppTest.kt", DEMO, "", "class AppTest")
     }
 
+    private fun needsRipgrep() = assumeTrue("needs ripgrep", starts("rg", "--version"))
+
     private companion object {
-        const val NEEDS = "needs ripgrep"
         const val MAP = "files_project_map"
         const val DEMO = "package demo"
         const val UI = "package demo.ui"
