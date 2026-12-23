@@ -205,7 +205,8 @@ class FilesImportsScriptTest : FilesScriptProject() {
     fun `a namespace of PHP is in the folder that composer json gives it`() {
         write(
             "composer.json",
-            """{"autoload": {"psr-4": {"Acme\\Http\\": "src/", "Acme\\Data\\": ["db/one", "db/two/"], "Acme\\": "main"}}, "autoload-dev": []}""",
+            """{"autoload": {"psr-4": {"Acme\\Http\\": "src/", "Acme\\Data\\": ["db/one", "db/two/"], "Acme\\": "main"}},""",
+            """"autoload-dev": []}""",
         )
         write("src/Utils.php", PHP)
         write("src/Log/File.php", PHP, "use Acme\\Http\\Utils;", "use Acme\\Data\\Row;", "use Other\\Utils;")
