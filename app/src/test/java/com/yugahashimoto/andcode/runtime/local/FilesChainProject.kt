@@ -4,7 +4,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 
 /** A project of two classes, Pen and Brush, which both have a `paint`, for asking which of them a chain of receivers reaches. */
-abstract class FilesChainProject : FilesScriptProject() {
+open class FilesChainProject : FilesScriptProject() {
     @Before
     fun writeTools() {
         assumeTrue("needs tree-sitter and its Kotlin grammar", starts("python3", "-I", "-c", "import tree_sitter, tree_sitter_kotlin"))
