@@ -137,8 +137,8 @@ class FilesCanonicalPathScriptTest : FilesMcpScriptHarness() {
     @Test
     fun `ripgrep names the files that hold a text whatever they are called`() {
         assumeTrue("needs ripgrep", python("print(m._rg() is not None)") == "True")
-        write("odd/a b.kt", "val wanted = 1\nval more = wanted")
-        write("odd/line\nbreak.kt", "val wanted = 1 // \u2028 wanted")
+        write("odd/a b.kt", "fun wanted() = 1\nval more = wanted()")
+        write("odd/line\nbreak.kt", "fun wanted() = 1 // \u2028 wanted")
         write("odd/none.kt", "val other = 1")
         val found =
             python(
