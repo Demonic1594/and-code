@@ -3369,7 +3369,9 @@ def _taken(name, path):
         names[""] = _taken_words()
     if name not in names:
         enums = any(name in _enum_words(at) for at in names[""].get("", ()))
-        names[name] = {"*": "anywhere"} if enums else {at: _takes_function(at, name) for at in sorted(names[""].get(name, ()))}
+        names[name] = {"*": "anywhere"} if enums else {
+            at: _takes_function(at, name) if _language(at) == "kotlin" else "anywhere" for at in sorted(names[""].get(name, ()))
+        }
     return any(seen == "anywhere" or at == path and seen for at, seen in names[name].items())
 
 
@@ -3413,9 +3415,9 @@ def _enum_values(masked, at):
 def _takes_function(path, name):
     """Where something that the file [path] declares as [name] may be given a function with a receiver, "here" for what is
     private, "anywhere", or "" for nowhere: any where the reading does not hold all that the text declares so, any type, a
-    function with such a parameter (_plain_parameters) and a value of any type but _NO_FUNCTION. What Java has may be one."""
+    function with such a parameter (_plain_parameters) and a value of any type but _NO_FUNCTION."""
     reading = _file_read(path)[1]
-    if reading is None or _language(path) != "kotlin" or "invoke" in _declaring()[2]:
+    if reading is None or "invoke" in _declaring()[2]:
         return "anywhere"
     text = S._read_text(path) or ""  # skipcq: PYL-W0212
     held = [(start, row) for start, row in reading["def"].items() if row[0] == name]
