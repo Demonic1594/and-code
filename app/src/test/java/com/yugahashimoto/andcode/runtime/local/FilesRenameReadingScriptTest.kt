@@ -3,7 +3,9 @@ package com.yugahashimoto.andcode.runtime.local
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * What a rename stands on: which characters of a file are code (`andcode-files-text.py`), which module of the project an import
@@ -233,6 +235,32 @@ class FilesRenameReadingScriptTest : FilesScriptProject() {
         val reply = tool("files_find_symbol", """{"name": "where", "path": "kit.py"}""")
 
         assertEquals(reply, listOf("4", "10"), Regex("""kit\.py:(\d+)""").findAll(reply).map { it.groupValues[1] }.toList())
+    }
+
+    @Test
+    fun `a form feed and a line separator end no line, neither for a definition nor for a use`() {
+        write(
+            "a.js",
+            "const t = 'a\u2028b'\n\u000C\nexport function show(x) { return x }\nexport const go = () => show('\u2028', show(1))",
+        )
+        write("K.kt", "package d\n\nval t = \"a\u2028b\"\n\u000C\nfun draw(x: Int) = x\n\nfun go() = \"\u2028\" + draw(draw(1))")
+
+        val outline = tool("files_outline", """{"path": "K.kt"}""")
+        val script = tool("files_rename_symbol", """{"symbol": "show", "new_name": "paint", "dry_run": false}""")
+        val kotlin = tool("files_rename_symbol", """{"symbol": "draw", "new_name": "paint", "dry_run": false}""")
+
+        assertTrue(outline, "function draw  [5-5]  fun draw(x: Int) = x" in outline.lines())
+        assertEquals(
+            script,
+            "const t = 'a\u2028b'\n\u000C\nexport function paint(x) { return x }\nexport const go = () => paint('\u2028', paint(1))\n",
+            File(project, "a.js").readText(),
+        )
+        assertEquals(
+            kotlin,
+            "package d\n\nval t = \"a\u2028b\"\n\u000C\nfun paint(x: Int) = x\n\nfun go() = \"\u2028\" + paint(paint(1))\n",
+            File(project, "K.kt").readText(),
+        )
+        assertTrue(kotlin, kotlin.contains("@@ -3,5 +3,5 @@"))
     }
 
     companion object {

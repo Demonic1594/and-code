@@ -50,9 +50,6 @@ import threading
 import time
 
 SYNTAX_ENV = "ANDCODE_SYNTAX"
-# Line breaks str.splitlines() honours besides \n, by which the server numbers a file's lines; the parse
-# counts \n alone, so a file holding one is left to the line patterns.
-_ODD_BREAKS = re.compile("[\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
 CACHE_ENTRIES = 2000  # files whose definitions are kept in memory, the least recently asked for first to go
 
 # The grammar package of each language read by tree, under the name SOURCE_EXTENSIONS gives the language.
@@ -138,15 +135,12 @@ def definitions(language, text, fallback=None):
     The definitions of [text], written in [language], as the server's symbol dicts, or None for a language
     read without a tree. Where the grammar misread part of the file, [fallback] (a function giving the
     line patterns' symbols of the same text) adds what it finds and the parse lacks; where the parse
-    itself fails, or the file has a line break the parse and the server count differently, [fallback]
-    alone answers. Each call gets lists of its own. A member of a companion object carries the object's
+    itself fails, [fallback] alone answers. Each call gets lists of its own. A member of a companion object carries the object's
     name as "companion": Kotlin reaches it as Outer.member, whatever the object is called.
     """
     loaded = _load(language)
     if loaded is None:
         return None
-    if _ODD_BREAKS.search(text):
-        return _own(fallback)
     source = text.encode("utf-8", "replace")
     key = (language, hashlib.blake2b(source, digest_size=16).digest())
     with _LOCK:
@@ -169,14 +163,14 @@ def definitions(language, text, fallback=None):
 def details(language, text, until=None):
     """
     What a parse says about [text], written in [language], beyond its definitions: taken the first time a tool asks
-    for it and kept for the server's life, like the definitions; None where the language has no tree, the file has a
-    line break the parse and the server count differently, the parse fails, or [until] (time.monotonic()) has passed,
+    for it and kept for the server's life, like the definitions; None where the language has no tree,
+    the parse fails, or [until] (time.monotonic()) has passed,
     where a call's tree budget gives one. To be read, never changed: all but "def" are packed rows, a line each and a
     tab between the fields; "def" is what each definition declares, keyed by the first byte of its
     declaration. unpacked turns it into tuples.
     """
     loaded = _load(language)
-    if loaded is None or _ODD_BREAKS.search(text):
+    if loaded is None:
         return None
     source = text.encode("utf-8", "replace")
     key = (language, hashlib.blake2b(source, digest_size=16).digest())

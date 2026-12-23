@@ -60,7 +60,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 14
+MODEL_VERSION = 15
 VALUE_KINDS = {"property", "variable"}  # definitions that are no node of a call graph: nothing calls them
 TREE_BUDGET_S = 2.0  # what one tool call spends on files not yet read by tree before the rest answer by line pattern
 # What one tool call besides spends on reading the files that define the names it resolves (andcode-files-syntax.py,
@@ -816,7 +816,7 @@ def _supers(masked, lang):
 
 
 def _build_model(text, lang, symbols):
-    lines = text.splitlines()
+    lines = S.text_lines(text)
     quiet, pairs, masked = _scan(text, lang)
     syms, values = [], []
     for s in symbols:
@@ -1039,6 +1039,7 @@ def _source_globs():
     return globs
 
 
+# One pass over ripgrep's rows or over the files; the complexity predates paths being listed in fewer calls. skipcq: PY-R1000
 def grep_names(root, names):
     """{path: [(line, text, [(name, column), ...])]} for every whole-word use of [names] under [root]."""
     names = sorted({n for n in names if n})
@@ -1055,7 +1056,7 @@ def grep_names(root, names):
             code, out, err = result
             if code not in (0, 1):
                 raise S.ToolError(err.strip() or f"ripgrep exited with {code}")
-            for raw in out.splitlines():
+            for raw in out.split("\n"):
                 if not raw.startswith('{"type":"match"'):
                     continue
                 try:
@@ -1084,7 +1085,7 @@ def grep_names(root, names):
         text = S._read_text(path)
         if text is None:
             continue
-        for number, line in enumerate(text.splitlines(), start=1):
+        for number, line in enumerate(S.text_lines(text), start=1):
             found = [(m.group(1), m.start()) for m in pattern.finditer(line)]
             if found:
                 hits.setdefault(str(path), []).append((number, line, found))
@@ -2265,7 +2266,7 @@ def reference_labels(simple, qualifier, base, matches, wanted=(), on_line=None):
             continue
         if key not in lines_of:
             source = S._read_text(key)  # skipcq: PYL-W0212 - the server's reader, as models_for reads files by it
-            lines_of[key] = source.splitlines() if source is not None else []
+            lines_of[key] = S.text_lines(source) if source is not None else []
             _target_models().setdefault(key, model)
             reads[key] = _reading(key, model, _tree_until())
             read += reads[key][0] is not None
@@ -4230,8 +4231,8 @@ def tool_callees(args):
                 sites += [(node, site, name) for site, name in read]
                 continue
             _, _, masked = _scan(text, model["lang"])
-            lines = masked.splitlines()
-            raw = text.splitlines()
+            lines = S.text_lines(masked)
+            raw = S.text_lines(text)
             nested = [s for s in model["syms"] if s["s"] > min(node.lines) and s["e"] <= node.end and not (s["s"] in node.lines)]
             for number in range(min(node.lines), min(node.end, len(lines)) + 1):
                 if any(s["s"] <= number <= s["e"] for s in nested):
@@ -4928,6 +4929,7 @@ def _block_end(path, lang, line):
     return line
 
 
+# A search per kind of implementation; the complexity predates lines being numbered one way. skipcq: PY-R1000
 def _overrides(impls, member):
     """{id(impl): [(line, label)]} for the methods named [member] each implementation declares."""
     paths = sorted({impl.path for impl in impls})
@@ -4949,7 +4951,7 @@ def _overrides(impls, member):
                     rows.append(sym["s"])
             if not rows:
                 # Members of an anonymous body are often not listed as symbols: look for the declaration itself.
-                lines = (S._read_text(impl.path) or "").splitlines()
+                lines = S.text_lines(S._read_text(impl.path) or "")  # skipcq: PYL-W0212
                 declare = re.compile(r"\b(?:fun|def|function|override)\b[^\n(]*\b" + re.escape(member) + r"\s*[(<]|^\s*(?:@\w+\s+)*(?:public\s+|protected\s+)?[\w<>\[\],.?]+\s+" + re.escape(member) + r"\s*\(")
                 for number in range(impl.line, min(end, len(lines)) + 1):
                     if declare.search(lines[number - 1]) and not _quiet(model, number):

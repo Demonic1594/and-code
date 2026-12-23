@@ -438,6 +438,15 @@ def _read_text(path, marked=False):
     return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
 
 
+def text_lines(text):
+    """The lines of [text], numbered as ripgrep, the parsers and the edit tools number them: only a newline ends one.
+    str.splitlines() also cuts at a form feed or U+2028, and every line after one had another number."""
+    lines = text.split("\n")
+    if not lines[-1]:
+        lines.pop()  # what the last newline ends, and not a line
+    return lines
+
+
 def _git_root(path):
     start = path if path.is_dir() else path.parent
     result = _run(["git", "-C", str(start), "rev-parse", "--show-toplevel"], timeout=15)
@@ -773,7 +782,7 @@ def _regex_symbols(text, language):
     gate = _SYMBOL_GATES.get(language)
     found = []
     stack = []  # (name, indent, line where it is a Kotlin function) of the enclosing definitions
-    lines = text.splitlines()
+    lines = text_lines(text)
     for number, line in enumerate(lines, start=1):
         if gate is not None and not gate(line):
             continue
@@ -818,8 +827,6 @@ _MODULE_VALUES = {
 _MODULE_VALUES["typescript"] = _MODULE_VALUES["javascript"]
 # Words the Python pattern could take for a name when the file does not parse (`print = ...` is Python 2 only).
 PYTHON_NOT_VALUES = {"if", "elif", "else", "for", "while", "with", "try", "except", "finally", "return", "assert", "del", "print"}
-# Line breaks str.splitlines() honours besides \n, by which symbol lines are numbered.
-_ODD_BREAKS = re.compile("[\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
 
 
 def _module_values(text, language, symbols, parsed=None):
@@ -842,11 +849,6 @@ def _module_values(text, language, symbols, parsed=None):
     if parsed:
         for name, number in parsed[1:]:
             add(name, number)
-    elif _ODD_BREAKS.search(text):
-        for number, line in enumerate(text.splitlines(), start=1):
-            match = pattern.match(line)
-            if match is not None:
-                add(match.group(1), number)
     else:
         number, counted = 1, 0
         for match in pattern.finditer(text):
@@ -931,7 +933,7 @@ def _line_of(path, number, cache):
     lines = cache.get(path)
     if lines is None:
         text = _read_text(path) or ""
-        lines = cache[path] = text.splitlines()
+        lines = cache[path] = text_lines(text)
     if 0 < number <= len(lines):
         return lines[number - 1].strip()
     return ""

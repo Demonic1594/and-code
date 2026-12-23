@@ -145,8 +145,9 @@ class FilesSyntaxTreeScriptTest : FilesScriptProject() {
         for (name in listOf("area", LIMIT)) {
             assertEquals("No definition of '$name' found under ${project.canonicalPath}.", find(name, WITHOUT_TREES))
         }
-        // A form feed is a line break to the server and none to the parse: such a file is left to the patterns.
+        // A form feed ends no line, for the patterns as for the parse.
         write(ODD, "package demo", "", "class Odd {\n\u000C    fun f() = 1", "}")
+        assertEquals("  method f  [4-4]  fun f() = 1", outline(ODD).last())
         assertEquals(outline(ODD, WITHOUT_TREES), outline(ODD))
     }
 

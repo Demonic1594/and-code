@@ -372,8 +372,8 @@ def _label(path):
 
 
 def _diff(change):
-    before = [] if change.before is None else change.before.splitlines(keepends=True)
-    after = [] if change.after is None else change.after.splitlines(keepends=True)
+    # Each with its line end, and cut at those alone, as everywhere the lines of a file are numbered.
+    before, after = [re.findall(r"[^\n]*\n|[^\n]+", text or "") for text in (change.before, change.after)]
     name = _label(change.path)
     modes = ""
     if change.before is not None and change.after is not None and change.mode not in (None, change.had):

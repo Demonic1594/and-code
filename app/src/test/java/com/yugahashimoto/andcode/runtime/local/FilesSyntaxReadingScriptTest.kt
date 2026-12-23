@@ -35,15 +35,14 @@ class FilesSyntaxReadingScriptTest : FilesScriptProject() {
             )
         assertEquals("['anon', 'bare', 'cast', 'def', 'err', 'is', 'lam', 'loc', 'own', 'use']", python(asked))
         assertEquals("None", python(asked.take(2) + "print(m.SYNTAX.details('kotlin', text))", environment = WITHOUT_TREES))
-        // A line break the server counts and the parse does not, and a call whose tree budget is spent.
+        // A call whose tree budget is spent.
         val limits =
             listOf(
                 "import pathlib, time",
                 "text = pathlib.Path('src/demo/Read.kt').read_text()",
-                "odd = text + '\\f'",
-                "print(m.SYNTAX.details('kotlin', odd), m.SYNTAX.details('kotlin', text, time.monotonic() - 1))",
+                "print(m.SYNTAX.details('kotlin', text, time.monotonic() - 1))",
             )
-        assertEquals("None None", python(limits))
+        assertEquals("None", python(limits))
     }
 
     @Test
