@@ -418,12 +418,12 @@ _VAR_PATTERNS = {
 _KOTLIN_LAMBDA_ALIAS = re.compile(r"\b([a-z_]\w*)\s*\??\.\s*(?:let|also|takeIf|takeUnless)\s*\{\s*([a-z_]\w*)\s*->")
 
 
-_PY_ELSE = re.compile(r"\s+if\b(?:[^\n\[({]|[\[({][^\[\](){}]*[\])}])*?\belse\s+(?!None\b)(\w*)")
+_PY_ELSE = re.compile(r"\s+if\b(?:[^\n\[({]|[\[({][^\[\](){}]*[\])}])*?\belse\s+(?:\w+\.)*([A-Z]\w*)\s*\(")
 
 
 def _made_or_else(masked, match, made):
     """Whether [made], the class that a Python [match] ends with the bracket of, is one of two that a name may be of:
-    ``A() if new else B()``."""
+    ``A() if new else B()``, and not ``A() if given is None else given``, where it is what the name is meant to be of."""
     if not match.group().endswith("("):
         return False
     depth = 0
@@ -1359,7 +1359,9 @@ def _parts_without_suffix(path, root):
     return parts
 
 
-def _py_module_matches(module, caller_path, target_parts, root):
+def _py_module_matches(module, caller_path, target_parts, root, name="", sure=False):
+    """Whether [module], of which the Python file [caller_path] asks for [name], is the file of [target_parts], or with [sure]
+    whether nothing speaks against it: the module that comes with Python and is called the same."""
     dots = len(module) - len(module.lstrip("."))
     rest = [p for p in module.lstrip(".").split(".") if p]
     if dots:
@@ -1369,17 +1371,37 @@ def _py_module_matches(module, caller_path, target_parts, root):
         rest = base + rest
     if not rest or target_parts[-len(rest) :] != rest:
         return False
-    return bool(dots) or rest[0] not in _PYTHONS_OWN or _stands_before_pythons_own(target_parts[: -len(rest)], caller_path, root)
+    return bool(dots) or not _is_pythons_own(tuple(rest), name) or _stands_before_pythons_own(target_parts[: -len(rest)], caller_path, root, sure)
 
 
 _PYTHONS_OWN = getattr(sys, "stdlib_module_names", frozenset())
+_PYTHONS_FOLDER = Path(os.__file__).parent
 
 
-def _stands_before_pythons_own(folder, caller_path, root):
+@functools.lru_cache(maxsize=4096)
+def _is_pythons_own(names, asked=""):
+    """Whether Python comes with a module called [names], ("os", "path"), that may have what is [asked] of it: one that has nothing
+    called ``render`` is not what ``from profile import render`` means."""
+    if names[0] not in _PYTHONS_OWN:
+        return False
+    if names == ("os", "path") or not (_PYTHONS_FOLDER / "os.py").is_file():
+        return True
+    file = _PYTHONS_FOLDER.joinpath(*names)
+    texts = [S._read_text(str(each)) for each in (file.with_name(f"{names[-1]}.py"), file / "__init__.py") if each.is_file()]  # skipcq: PYL-W0212
+    if not texts:
+        return len(names) == 1  # one written in C, whose names no file tells
+    return not asked or any(re.search(rf"\b{re.escape(asked)}\b", text or asked) for text in texts) or file.joinpath(f"{asked}.py").is_file()
+
+
+def _stands_before_pythons_own(folder, caller_path, root, sure=False):
     """Whether a module of the project in [folder], the parts of its path below the project's root, is found before the one of
-    that name that comes with Python: ``import json`` is not the ``json.py`` of a package, which is imported by more of its name."""
-    beside = tuple(folder) == Path(S._rel(caller_path, root)).parent.parts  # skipcq: PYL-W0212
-    return tuple(folder) in ((), ("src",), ("lib",)) or beside and not Path(caller_path).with_name("__init__.py").exists()
+    that name that comes with Python: ``import json`` is not the ``json.py`` of a package, which is imported by more of its name.
+    A folder that is no package may be where the program is started from; whether it is, is not [sure]."""
+    if tuple(folder) in ((), ("src",), ("lib",)):
+        return True
+    if Path(root).joinpath(*folder, "__init__.py").exists():
+        return False
+    return not sure or tuple(folder) == Path(S._rel(caller_path, root)).parent.parts  # skipcq: PYL-W0212
 
 
 def _js_packages(root):
@@ -1612,18 +1634,18 @@ def assess(site, target, model, caller, root, unique):
         if receiver is None:
             entry = imported.get(target.name)
             if entry:
-                return 3 if entry[1] == target.name and _py_module_matches(entry[0], site["path"], target_parts, root) else None
-            if any(_py_module_matches(m, site["path"], target_parts, root) for m in model.get("star", [])):
+                return 3 if entry[1] == target.name and _py_module_matches(entry[0], site["path"], target_parts, root, target.name) else None
+            if any(_py_module_matches(m, site["path"], target_parts, root, target.name) for m in model.get("star", [])):
                 return 2
             return None
         if receiver.startswith("<new>:"):
             return None
-        if qualified and _py_module_matches(qualified.rstrip("."), site["path"], target_parts, root):
+        if qualified and _py_module_matches(qualified.rstrip("."), site["path"], target_parts, root, target.name):
             return 3
         entry = imported.get(receiver)
         if entry:
             module = entry[0] + ("" if not entry[1] else ("" if entry[0].endswith(".") else ".") + entry[1])
-            return 3 if _py_module_matches(module, site["path"], target_parts, root) else None
+            return 3 if _py_module_matches(module, site["path"], target_parts, root, target.name) else None
         return 1
     if family == "js":
         imported = model.get("js", {})
@@ -4973,17 +4995,12 @@ def _sees_type(model, path, target, root, target_model):
             return None
         # Another package sees the type only through an import (or a qualified name, which the header loses).
         return {"explicit": 3, "package": 3, "wildcard": 2}.get(seen, 1)
+    entry = model.get({"js": "js", "python": "py"}.get(family, ""), {}).get(top)
+    if entry is None:
+        return 2
     if family == "js":
-        entry = model.get("js", {}).get(top)
-        if entry is None:
-            return 2
         return 3 if _js_spec_matches(entry[0], path, target.path, root) else None
-    if family == "python":
-        entry = model.get("py", {}).get(top)
-        if entry is None:
-            return 2
-        return 3 if _py_module_matches(entry[0], path, _parts_without_suffix(target.path, root), root) else None
-    return 2
+    return 3 if _py_module_matches(entry[0], path, _parts_without_suffix(target.path, root), root, top) else None
 
 
 def _class_symbol(model, name, line=None):
