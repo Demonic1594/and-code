@@ -1084,14 +1084,17 @@ class A:
 ---- core.py
 from a import A
 it = A()
+
+def dumps(x):
+    return x
 ---- b.py
 import json
 import os.path
 import core
-from lib import client
+from lib import Client
 from core import it
 
-print(json.dumps(1), os.path.dumps(2), client.dumps(3), core.dumps(4))
+print(json.dumps(1), os.path.dumps(2), Client.dumps(3), core.dumps(4))
 ++++ a.py
 class A:
     def zzNew(self, x):
@@ -1204,3 +1207,1409 @@ class D:
 ???? asks about
 a.py:11
 a.py:22
+
+#### a value of a library may be of a class of the project
+$ {"symbol": "User.follow"}
+---- models.py
+class User:
+    def follow(self, x):
+        return x
+---- a.py
+from flask_login import current_user
+
+print(current_user.follow(1))
+???? asks about
+a.py:3
+
+#### what hangs on a value of a library may be of a class of the project
+$ {"symbol": "User.follow"}
+---- models.py
+class User:
+    def follow(self, x):
+        return x
+---- a.py
+from flask import current_app, g, request
+
+print(g.user.follow(1))
+print(request.user.follow(2))
+print(current_app.follow(3))
+???? asks about
+a.py:3
+a.py:4
+a.py:5
+
+#### what a library's own module has is none of the project's
+$ {"symbol": "Store.dumps"}
+---- models.py
+class Store:
+    def dumps(self, x):
+        return x
+---- app.py
+import json
+import json as j
+import os.path
+import xml.etree.ElementTree as ET
+import concurrent.futures
+from json import JSONEncoder
+from models import Store
+
+print(json.dumps(1), j.dumps(2))
+print(Store().dumps(1))
+++++ models.py
+class Store:
+    def zzNew(self, x):
+        return x
+++++ app.py
+import json
+import json as j
+import os.path
+import xml.etree.ElementTree as ET
+import concurrent.futures
+from json import JSONEncoder
+from models import Store
+
+print(json.dumps(1), j.dumps(2))
+print(Store().zzNew(1))
+
+#### a module of a module of a library is none of the project's
+$ {"symbol": "Store.join"}
+---- models.py
+class Store:
+    def join(self, x):
+        return x
+---- app.py
+import os
+import os.path
+import urllib.parse
+from os import path
+from models import Store
+
+print(os.path.join("a", "b"), path.join("a", "b"))
+print(Store().join(1))
+++++ models.py
+class Store:
+    def zzNew(self, x):
+        return x
+++++ app.py
+import os
+import os.path
+import urllib.parse
+from os import path
+from models import Store
+
+print(os.path.join("a", "b"), path.join("a", "b"))
+print(Store().zzNew(1))
+
+#### something put on a module of a library
+$ {"symbol": "Svc.go"}
+---- svc.py
+class Svc:
+    def go(self):
+        return 1
+---- app.py
+import logging
+
+from svc import Svc
+
+logging.svc = Svc()
+print(logging.svc.go())
+???? asks about
+app.py:6
+
+#### a module that is a value of a class itself
+$ {"symbol": "A.go"}
+---- svc.py
+import sys
+
+
+class A:
+    def go(self):
+        return 1
+
+
+sys.modules[__name__] = A()
+---- app.py
+import svc
+
+print(svc.go())
+???? asks about
+app.py:3
+
+#### a module that answers for a value of a class
+$ {"symbol": "A.go"}
+---- svc.py
+class A:
+    def go(self):
+        return 1
+
+
+def __getattr__(name):
+    return getattr(A(), name)
+---- app.py
+import svc
+
+print(svc.go())
+???? asks about
+app.py:3
+
+#### a package below another folder with the name of one of Python's own
+$ {"symbol": "render"}
+---- backend/profile/__init__.py
+
+---- backend/profile/models.py
+def render(x):
+    return x
+---- backend/views/__init__.py
+
+---- backend/views/a.py
+from profile.models import render
+
+
+def v():
+    return render(1)
+---- backend/manage.py
+from views.a import v
+
+print(v())
+++++ backend/profile/models.py
+def zzNew(x):
+    return x
+++++ backend/views/a.py
+from profile.models import zzNew
+
+
+def v():
+    return zzNew(1)
+
+#### a module below another folder with the name of one of Python's own, which has nothing of that name
+$ {"symbol": "render"}
+---- backend/calendar.py
+def render(x):
+    return x
+---- backend/api/__init__.py
+
+---- backend/api/routes.py
+from calendar import render
+
+
+def v():
+    return render(1)
+---- backend/api/other.py
+import calendar
+
+
+def w():
+    return calendar.render(2)
+---- backend/manage.py
+from api.other import w
+from api.routes import v
+
+print(v(), w())
+++++ backend/calendar.py
+def zzNew(x):
+    return x
+++++ backend/api/routes.py
+from calendar import zzNew
+
+
+def v():
+    return zzNew(1)
+++++ backend/api/other.py
+import calendar
+
+
+def w():
+    return calendar.zzNew(2)
+
+#### a module below another folder with the name of one of Python's own, which has the name as well
+$ {"symbol": "dumps", "file": "backend/json.py"}
+---- backend/json.py
+def dumps(x):
+    return x
+---- backend/api/__init__.py
+
+---- backend/api/routes.py
+from json import dumps
+
+
+def v():
+    return dumps(1)
+---- backend/manage.py
+from api.routes import v
+
+print(v())
+???? asks about
+backend/api/routes.py:1
+backend/api/routes.py:5
+
+#### a module of a package with the name of one of Python's own
+$ {"symbol": "dumps", "file": "pkg/json.py"}
+---- pkg/__init__.py
+
+---- pkg/json.py
+def dumps(x):
+    return x
+---- pkg/a.py
+import json
+from json import dumps
+
+print(json.dumps(1), dumps(2))
+---- app.py
+import json
+
+import pkg.a
+from pkg import json as own
+from pkg.json import dumps
+
+print(json.dumps(1), own.dumps(2), dumps(3))
+++++ pkg/json.py
+def zzNew(x):
+    return x
+++++ app.py
+import json
+
+import pkg.a
+from pkg import json as own
+from pkg.json import zzNew
+
+print(json.dumps(1), own.zzNew(2), zzNew(3))
+
+#### an import in a function for all of the file
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+render = None
+
+
+def load():
+    global render
+    if render is None:
+        from core import render
+
+
+def go():
+    load()
+    return render(1)
+
+
+print(go())
+++++ core.py
+def zzNew(x):
+    return x
+++++ app.py
+zzNew = None
+
+
+def load():
+    global zzNew
+    if zzNew is None:
+        from core import zzNew
+
+
+def go():
+    load()
+    return zzNew(1)
+
+
+print(go())
+
+#### an import in a function for all of the file, without a value before
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+def load():
+    global render
+    from core import render
+
+
+load()
+print(render(1))
+++++ core.py
+def zzNew(x):
+    return x
+++++ app.py
+def load():
+    global zzNew
+    from core import zzNew
+
+
+load()
+print(zzNew(1))
+
+#### a module imported in a function for all of the file
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+def load():
+    global core
+    import core
+
+
+def go():
+    return core.render(1)
+
+
+load()
+print(go())
+++++ core.py
+def zzNew(x):
+    return x
+++++ app.py
+def load():
+    global core
+    import core
+
+
+def go():
+    return core.zzNew(1)
+
+
+load()
+print(go())
+
+#### an import in a function for the one around it
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+def go():
+    render = None
+
+    def load():
+        nonlocal render
+        from core import render
+
+    load()
+    return render(1)
+
+
+print(go())
+++++ core.py
+def zzNew(x):
+    return x
+++++ app.py
+def go():
+    render = None
+
+    def load():
+        nonlocal render
+        from core import zzNew as render
+
+    load()
+    return render(1)
+
+
+print(go())
+
+#### a value given where a function is made is what the name is outside of it
+$ {"symbol": "render", "file": "core.py"}
+---- core.py
+def render(x):
+    return x
+---- other.py
+def render(x):
+    return -x
+---- app.py
+from core import render
+
+
+def f(x=render(1)):
+    from other import render
+
+    return x + render(2)
+
+
+print(f())
+++++ core.py
+def zzNew(x):
+    return x
+++++ app.py
+from core import zzNew
+
+
+def f(x=zzNew(1)):
+    from other import render
+
+    return x + render(2)
+
+
+print(f())
+
+#### a module loaded by a name that is put together with a sign for it
+$ {"symbol": "render"}
+---- pkg/__init__.py
+
+---- pkg/core.py
+def render(x):
+    return x
+---- app.py
+import importlib
+
+P = "pkg"
+m = importlib.import_module("%s.core" % P)
+print(m.render(1))
+???? asks about
+app.py:5
+
+#### a module handed on by a line that goes on after it
+$ {"symbol": "render"}
+---- pkg/__init__.py
+
+---- pkg/core.py
+def render(x):
+    return x
+---- pkg/api.py
+from pkg import \
+    core as engine; X = 1
+---- app.py
+from pkg.api import engine
+
+print(engine.render(1))
+++++ pkg/core.py
+def zzNew(x):
+    return x
+++++ app.py
+from pkg.api import engine
+
+print(engine.zzNew(1))
+
+#### an import in a function that has a value of the name as well
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+def go(fast):
+    render = None
+    if fast:
+        from core import render
+    return render(1) if render else 0
+
+
+def stay():
+    count = 0
+
+    def add():
+        global render
+        nonlocal count
+        count += 1
+        from core import render as render
+
+    add()
+    return render(count)
+
+
+print(go(True), go(False), stay())
+++++ core.py
+def zzNew(x):
+    return x
+++++ app.py
+def go(fast):
+    render = None
+    if fast:
+        from core import zzNew as render
+    return render(1) if render else 0
+
+
+def stay():
+    count = 0
+
+    def add():
+        global zzNew
+        nonlocal count
+        count += 1
+        from core import zzNew as zzNew
+
+    add()
+    return zzNew(count)
+
+
+print(go(True), go(False), stay())
+
+#### a module that answers for an object of a class in another file
+$ {"symbol": "A.go"}
+---- impl.py
+class A:
+    def go(self):
+        return 1
+---- svc.py
+from impl import A
+
+_a = A()
+
+
+def __getattr__(n):
+    return getattr(_a, n)
+---- app.py
+import svc
+
+print(svc.go())
+???? asks about
+app.py:3
+
+#### a package that answers for an object
+$ {"symbol": "A.go"}
+---- impl.py
+class A:
+    def go(self):
+        return 1
+---- pkg/__init__.py
+from impl import A
+
+__getattr__ = lambda n: getattr(A(), n)
+---- app.py
+import pkg
+
+print(pkg.go())
+???? asks about
+app.py:3
+
+#### an object in the place of its module, by the modules under another name
+$ {"symbol": "A.go"}
+---- svc.py
+import sys as _sys
+
+
+class A:
+    def go(self):
+        return 1
+
+
+_sys.modules[__name__] = A()
+---- other.py
+from sys import modules
+from svc2 import A
+
+modules[__name__] = A()
+---- svc2.py
+class A:
+    pass
+---- app.py
+import svc
+
+print(svc.go())
+???? asks about
+app.py:3
+
+#### a module that is given all that an object has
+$ {"symbol": "A.go"}
+---- svc.py
+class A:
+    def go(self):
+        return 1
+
+
+_a = A()
+globals().update({n: getattr(_a, n) for n in dir(_a) if n[0] != "_"})
+---- app.py
+import svc
+
+print(svc.go())
+???? asks about
+app.py:3
+
+#### a constant that a module gives which is not in the project
+$ {"symbol": "A.go"}
+---- impl.py
+class A:
+    def go(self):
+        return 1
+---- a.py
+import builtins
+from builtins import SVC
+
+import confy
+from impl import A
+from local_settings import MAILER
+from local_settings import Mailer
+
+print(MAILER.go())
+print(builtins.SVC.go())
+print(SVC.go())
+confy.X = A()
+print(confy.X.go())
+print(Mailer.go())
+???? asks about
+a.py:9
+a.py:10
+a.py:11
+a.py:13
+
+#### a module of a package called as one of Python's own, whose name is only a word in that
+$ {"symbol": "total"}
+---- backend/__init__.py
+
+---- backend/statistics.py
+def total(x):
+    return x
+---- backend/api/__init__.py
+
+---- backend/api/r.py
+from statistics import total
+
+
+def v():
+    return total(1)
+---- backend/manage.py
+from api.r import v
+
+print(v())
+++++ backend/statistics.py
+def zzNew(x):
+    return x
+++++ backend/api/r.py
+from statistics import zzNew
+
+
+def v():
+    return zzNew(1)
+
+#### a module called as one of Python's own that hands on a name which that has not
+$ {"symbol": "total"}
+---- core.py
+def total(x):
+    return x
+---- backend/__init__.py
+
+---- backend/statistics.py
+from core import total
+---- backend/api.py
+from statistics import total
+
+print(total(1))
+++++ core.py
+def zzNew(x):
+    return x
+++++ backend/statistics.py
+from core import zzNew
+++++ backend/api.py
+from statistics import zzNew
+
+print(zzNew(1))
+
+#### a module of a package called as one of Python's own, in a folder that the program starts in
+$ {"symbol": "month"}
+---- backend/__init__.py
+
+---- backend/calendar.py
+def month(x):
+    return x
+---- backend/api/__init__.py
+
+---- backend/api/r.py
+from calendar import month
+
+
+def v():
+    return month(1)
+---- backend/manage.py
+from api.r import v
+
+print(v())
+???? asks about
+backend/api/r.py:1
+backend/api/r.py:5
+
+#### a module that a function in a function imports for it
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+def f(x):
+    core = None
+
+    def load():
+        nonlocal core
+        import core
+
+    load()
+    return core.render(x)
+
+
+print(f(1))
+???? asks about
+app.py:9
+
+#### an import in a class
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+class K:
+    render = None
+    from core import render
+
+    size = render(2)
+
+
+class L:
+    from core import render
+
+
+print(K.render(1), L.render(3), K.size)
+++++ core.py
+def zzNew(x):
+    return x
+++++ app.py
+class K:
+    render = None
+    from core import zzNew as render
+
+    size = render(2)
+
+
+class L:
+    from core import zzNew as render
+
+
+print(K.render(1), L.render(3), K.size)
+
+#### a function without a name in what a parameter has when it is not given
+$ {"symbol": "render", "file": "core.py"}
+---- core.py
+def render(x):
+    return x
+---- other.py
+def render(x):
+    return -x
+---- app.py
+from core import render
+
+
+def f(x, g=lambda y=render(1): render(y)):
+    from other import render
+
+    return render(x) + g()
+
+
+print(f(2))
+++++ core.py
+def zzNew(x):
+    return x
+++++ app.py
+from core import zzNew
+
+
+def f(x, g=lambda y=zzNew(1): zzNew(y)):
+    from other import render
+
+    return render(x) + g()
+
+
+print(f(2))
+
+#### the same function gives the module's name a value
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+def f(x):
+    core = None
+    if x:
+        import core
+    return core.render(x)
+
+
+print(f(1))
+???? asks about
+app.py:5
+
+#### a function in a function whose parameter is called as the module
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+def f(core):
+    def g():
+        import core
+
+        return core.render(1)
+
+    return g()
+
+
+print(f(1))
+++++ core.py
+def zzNew(x):
+    return x
+++++ app.py
+def f(core):
+    def g():
+        import core
+
+        return core.zzNew(1)
+
+    return g()
+
+
+print(f(1))
+
+#### a module imported by a function two deep for one around both
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- app.py
+def f(x):
+    core = None
+
+    def load():
+        def now():
+            nonlocal core
+            import core
+
+        now()
+
+    load()
+    return core.render(x)
+
+
+print(f(1))
+???? asks about
+app.py:12
+
+#### a module that has the name of a method from elsewhere, or as a module below it
+$ {"symbol": "A.go"}
+---- impl.py
+class A:
+    def go(self):
+        return 1
+
+
+print(A().go())
+---- more.py
+def go():
+    return 2
+---- svc.py
+from more import *
+---- low.py
+if True:
+    go = lambda: 3
+---- pkg/__init__.py
+
+---- pkg/go.py
+def run():
+    return 4
+---- app.py
+import low
+import pkg.go
+import svc
+
+print(svc.go(), low.go(), pkg.go.run())
+++++ impl.py
+class A:
+    def zzNew(self):
+        return 1
+
+
+print(A().zzNew())
+
+#### a module of the project that is not seen to have it
+$ {"symbol": "A.go"}
+---- impl.py
+class A:
+    def go(self):
+        return 1
+---- pkg/__init__.py
+---- pkg/svc.py
+from impl import A
+
+_a = A()
+
+
+def __getattr__(n):
+    return getattr(_a, n)
+---- app.py
+import pkg.svc
+import pkg.svc as s
+from pkg import svc
+
+print(svc.go())
+print(s.go())
+print(pkg.svc.go())
+???? asks about
+app.py:5
+app.py:6
+app.py:7
+
+#### what a module gives by a function, imported by its name
+$ {"symbol": "A.go"}
+---- impl.py
+class A:
+    def go(self):
+        return 1
+---- svc.py
+from impl import A
+
+_a = A()
+
+
+def __getattr__(n):
+    return getattr(_a, n)
+---- app.py
+from svc import go
+
+print(go())
+???? asks about
+app.py:1
+
+#### a package with modules called as one of Python's own and nearly as a library
+$ {"symbol": "dumps"}
+---- web/__init__.py
+from .cli import run
+---- web/cli.py
+import json
+
+
+def run():
+    import click
+    import redis
+
+    return json.dumps(1), click.echo(2), redis.connect()
+---- web/redis.py
+def ping():
+    return 1
+---- web/json.py
+import json as _json
+
+
+def dumps(x):
+    return _json.dumps(x)
+---- app.py
+import web.json
+
+print(web.json.dumps(1))
+++++ web/json.py
+import json as _json
+
+
+def zzNew(x):
+    return _json.dumps(x)
+++++ app.py
+import web.json
+
+print(web.json.zzNew(1))
+
+#### a module that only looks others up among those loaded
+$ {"symbol": "A.go"}
+---- impl.py
+class A:
+    def go(self):
+        return 1
+---- svc.py
+import sys
+
+
+def go():
+    return sys.modules[__name__]
+---- app.py
+import svc
+
+print(svc.go().__name__)
+++++ impl.py
+class A:
+    def zzNew(self):
+        return 1
+
+#### an object given the place of its module by the class of that
+$ {"symbol": "A.go"}
+---- svc.py
+import sys
+from types import ModuleType
+
+
+class A(ModuleType):
+    def go(self):
+        return 1
+
+
+sys.modules[__name__].__class__ = A
+---- app.py
+import svc
+
+print(svc.go())
+???? asks about
+app.py:3
+
+#### a function that takes a class of the project where a library is missing
+$ {"symbol": "Log.info"}
+---- impl.py
+class Log:
+    def info(self, x):
+        return x
+---- app.py
+from impl import Log
+
+
+def f():
+    try:
+        import structlogx as log
+    except ImportError:
+        log = Log()
+    return log.info(3)
+
+
+def g(k):
+    if k:
+        import logging as log
+    else:
+        log = Log()
+
+    def inner():
+        return log.info(4)
+
+    return inner()
+
+
+print(f(), g(False))
+???? asks about
+app.py:9
+app.py:19
+
+#### a parameter that a function imports where it is not given
+$ {"symbol": "Fast.dumps"}
+---- impl.py
+class Fast:
+    def dumps(self, x):
+        return x
+---- app.py
+from impl import Fast
+
+
+def save(x, json=None):
+    if json is None:
+        import json
+    return json.dumps(x)
+
+
+print(save(1), save(1, Fast()))
+???? asks about
+app.py:7
+
+#### a library that is None where it is missing
+$ {"symbol": "Log.info"}
+---- impl.py
+class Log:
+    def info(self, x):
+        return x
+
+
+print(Log().info(1))
+---- app.py
+import impl
+
+try:
+    import yamlx as top
+except ImportError:
+    top = None
+
+
+def f():
+    try:
+        import structlogx as log
+    except ImportError:
+        log = None
+    return log and log.info(3), top and top.info(4)
+
+
+print(f())
+++++ impl.py
+class Log:
+    def zzNew(self, x):
+        return x
+
+
+print(Log().zzNew(1))
+
+#### a function that gives the file's name for a library another value
+$ {"symbol": "Fast.dumps"}
+---- impl.py
+class Fast:
+    def dumps(self, x):
+        return x
+---- app.py
+import json
+
+from impl import Fast
+
+
+def faster():
+    global json
+    json = Fast()
+
+
+faster()
+print(json.dumps(1))
+???? asks about
+app.py:12
+
+#### a module that only says what it has, and not where
+$ {"symbol": "A.go"}
+---- impl.py
+class A:
+    def go(self):
+        return 1
+---- one.py
+from typing import Callable
+
+from impl import A
+
+_a = A()
+go: Callable[[], int]
+
+
+def __getattr__(n):
+    return getattr(_a, n)
+---- two.py
+from typing import TYPE_CHECKING
+
+from impl import A
+
+_a = A()
+if TYPE_CHECKING:
+
+    def go() -> int: ...
+
+
+def __getattr__(n):
+    return getattr(_a, n)
+---- three.py
+from impl import A
+
+_a = A()
+go = None
+del go
+
+
+def __getattr__(n):
+    return getattr(_a, n)
+---- four.py
+from impl import A
+
+_a = A()
+
+
+def __getattr__(n):
+    return getattr(_a, n)
+---- four.pyi
+def go() -> int: ...
+---- app.py
+import four
+import one
+import three
+import two
+
+print(one.go())
+print(two.go())
+print(three.go())
+print(four.go())
+???? asks about
+app.py:6
+app.py:7
+app.py:8
+app.py:9
+
+#### a package with modules called as the libraries they use
+$ {"symbol": "dumps"}
+---- proj/__init__.py
+
+---- proj/json.py
+def dumps(x):
+    return x
+---- proj/celery.py
+from celery import Celery
+
+app = Celery()
+---- proj/requests.py
+import requests
+
+
+def get(url):
+    return requests.get(url)
+---- proj/client.py
+"""How to use it::
+
+from views import v
+"""
+
+
+def ask(url):
+    import requests
+    from celery import Celery
+
+    return requests.get(url), Celery
+---- proj/views.py
+import json
+
+
+def v():
+    return json.dumps(1)
+---- app.py
+from proj.json import dumps
+from proj.views import v
+
+print(dumps(1), v())
+++++ proj/json.py
+def zzNew(x):
+    return x
+++++ app.py
+from proj.json import zzNew
+from proj.views import v
+
+print(zzNew(1), v())
+
+#### a package that a program starts in, by a list of names over lines
+$ {"symbol": "month"}
+---- backend/__init__.py
+
+---- backend/calendar.py
+def month(x):
+    return x
+---- backend/api/__init__.py
+
+---- backend/api/r.py
+from calendar import month
+
+
+def v():
+    return month(1)
+---- backend/manage.py
+from api.r import (
+    v,
+)
+
+print(v())
+???? asks about
+backend/api/r.py:1
+backend/api/r.py:5
+
+#### a package that a program starts in, by all of a module and by the second of a line
+$ {"symbol": "month"}
+---- backend/__init__.py
+
+---- backend/calendar.py
+def month(x):
+    return x
+---- backend/views.py
+from calendar import month
+
+
+def v():
+    return month(1)
+---- backend/models.py
+def v():
+    return 1
+---- backend/manage.py
+import os, models
+
+import views
+
+print(views.v(), models.v())
+???? asks about
+backend/views.py:1
+backend/views.py:5
+
+#### modules that take all of each other
+$ {"symbol": "A.go"}
+---- impl.py
+class A:
+    def go(self):
+        return 1
+---- m1.py
+from m2 import *
+from m3 import *
+from m4 import *
+from m5 import *
+from m6 import *
+---- m2.py
+from m1 import *
+from m3 import *
+from m4 import *
+from m5 import *
+from m6 import *
+---- m3.py
+from m1 import *
+from m2 import *
+from m4 import *
+from m5 import *
+from m6 import *
+---- m4.py
+from m1 import *
+from m2 import *
+from m3 import *
+from m5 import *
+from m6 import *
+---- m5.py
+from m1 import *
+from m2 import *
+from m3 import *
+from m4 import *
+from m6 import *
+---- m6.py
+from m1 import *
+from m2 import *
+from m3 import *
+from m4 import *
+from m5 import *
+
+def last():
+    return 1
+---- app.py
+import m1
+
+print(m1.last(), hasattr(m1, "x") and m1.go())
+???? asks about
+app.py:3
+
+#### a library or a value of the project at the top of the file
+$ {"symbol": "Fast.dumps"}
+---- impl.py
+class Fast:
+    def dumps(self, x):
+        return x
+---- app.py
+from impl import Fast
+
+try:
+    import jsonx as json
+except ImportError:
+    json = Fast()
+
+print(json.dumps(1))
+???? asks about
+app.py:8
+
+#### a module of the project that a value takes the name of
+$ {"symbol": "Store.get"}
+---- config.py
+from impl import Store
+
+
+def load():
+    return Store()
+
+
+def get():
+    return 1
+---- impl.py
+class Store:
+    def get(self):
+        return 2
+---- app.py
+import config
+
+config = config.load()
+print(config.get())
+???? asks about
+app.py:4

@@ -21,7 +21,7 @@ class FilesMapScriptTest : FilesScriptProject() {
 
         assertEquals(
             """
-            10 source files under . (4 shown: where it starts, then what most others import; at most 8 definitions each)
+            10 source files under . (4 shown: where it starts, then what most others import; of each its first definitions)
             app/src/main/kotlin/demo/DemoApplication.kt
               3: class DemoApplication
             app/src/main/kotlin/demo/data/Store.kt (imported by 3)
@@ -33,10 +33,11 @@ class FilesMapScriptTest : FilesScriptProject() {
                 8: fun fifth() = 5
                 9: fun sixth() = 6
                 10: fun seventh() = 7
-              … 2 more
+                11: fun eighth() = 8
+                12: private fun ninth() = 9
             app/src/main/kotlin/demo/ui/Text.kt (imported by 1)
               3: fun text() = 1
-              … 1 more
+              4: private fun inner() = 2
             app/src/main/kotlin/demo/data/Rows.kt
               3: private fun rows() = 1
             Not shown, by folder (pass one as path for its map):
@@ -58,7 +59,7 @@ class FilesMapScriptTest : FilesScriptProject() {
         assertTrue(map, map.length <= 700)
         assertTrue(map, map.contains("DemoApplication.kt") && map.contains("Not shown, by folder") && map.contains("  app/src/"))
         assertFalse(map, map.contains("cut at"))
-        val whole = tool(MAP, "{}")
+        val whole = tool(MAP, NOTHING)
         assertTrue(whole, whole.startsWith("10 source files under .\napp/build.gradle.kts\n") && !whole.contains("Not shown"))
     }
 
@@ -80,43 +81,54 @@ class FilesMapScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `an import means the file whose folder it names, or else the nearest`() {
-        needsRipgrep()
-        write("web/utils.ts", "export function one() {}")
-        write("web/app/utils.ts", "export function two() {}")
-        write("web/app/page.ts", "import { two } from './utils'")
-        write("web/app/list.tsx", "import {", "  two,", "} from './utils'", "import { useState } from 'react'")
-        write("web/home.js", "const { one } = require('./utils')")
-        write("web/parts/index.ts", "export function part() {}")
-        write("web/side.ts", "import { part } from './parts'")
-        write("tool/pkg/__init__.py")
-        write("tool/pkg/rows.py", "def rows(): pass")
-        write("tool/run.py", "from pkg.rows import rows")
-        write("tool/more.py", "from .pkg import rows")
-        write("srv/store/a.go", "package store", "", "func A() {}")
-        write("srv/store/b.go", "package store", "", "func B() {}")
-        write("srv/main.go", "package main", "", "import (", "\t\"fmt\"", "\t\"example.com/srv/store\"", ")")
+    fun `what has no room at first gets what is left of it, the files that come first before the others`() {
+        File(project, "src").deleteRecursively()
+        for (name in listOf("a", "b", "c")) {
+            write("$name.py", (0 until 40).joinToString("\n") { "def ${name}_$it(): pass" })
+        }
+        val whole = tool(MAP, NOTHING)
+        val shown = { limit: Int ->
+            val map = tool(MAP, """{"max_chars": $limit}""")
+            assertTrue(map, map.length <= limit)
+            listOf("a", "b", "c").map { name -> Regex("def ${name}_").findAll(map).count() }
+        }
 
-        val counted =
-            python(
-                "from pathlib import Path",
-                "root = Path.cwd()",
-                "names = sorted(str(path.relative_to(root)) for path in m.list_files(root))",
-                "for name, found in sorted(m._imported_by(root, names).items()):",
-                "    print(name, len(found))",
-            )
+        assertEquals(listOf(40, 40, 40), shown(whole.length))
+        assertEquals(listOf(40, 40, 32), shown(whole.length - 1))
+        assertEquals(listOf(32, 16, 16), shown(whole.length * 3 / 5))
+    }
+
+    @Test
+    fun `a file with nothing in it takes no other's place, but one where the program starts is named`() {
+        needsRipgrep()
+        File(project, "src").deleteRecursively()
+        for (folder in listOf("a", "b")) {
+            write("src/$folder/index.ts", "export * from './one'")
+            write("src/$folder/one.ts", "import { x } from '../a'", "import { y } from '../b'", "export function one() {}")
+        }
+        write("src/main.ts", "createApp(App).mount('#app')")
+        write("src/Sizes.kt", "package src", "", "val Small = 1")
+        write("src/Use.kt", "package use", "", "import src.Small", "", "fun use() = Small")
+
+        val map = tool(MAP, FOUR)
 
         assertEquals(
             """
-            srv/store/a.go 1
-            srv/store/b.go 1
-            tool/pkg/__init__.py 2
-            tool/pkg/rows.py 2
-            web/app/utils.ts 2
-            web/parts/index.ts 1
-            web/utils.ts 1
+            7 source files under . (4 shown: where it starts, then what most others import; of each its first definitions)
+            src/main.ts (no symbols found)
+            src/Sizes.kt (imported by 1)
+              3: val Small = 1
+            src/a/one.ts (imported by 1)
+              3: export function one() {}
+            src/b/one.ts (imported by 1)
+              3: export function one() {}
+            Not shown, by folder (pass one as path for its map):
+              src/ (1)
+              src/a/ (1)
+              src/b/ (1)
             """.trimIndent(),
-            counted,
+            // Without a tree a Kotlin value is no definition, and the file is named alone.
+            map.replace("Sizes.kt (no symbols found) (imported by 1)\n", "Sizes.kt (imported by 1)\n  3: val Small = 1\n"),
         )
     }
 
@@ -177,6 +189,7 @@ class FilesMapScriptTest : FilesScriptProject() {
 
     private companion object {
         const val MAP = "files_project_map"
+        const val NOTHING = "{}"
         const val FOUR = """{"max_files": 4}"""
         const val DEMO = "package demo"
         const val UI = "package demo.ui"
