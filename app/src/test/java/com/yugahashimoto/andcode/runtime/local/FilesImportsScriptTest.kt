@@ -74,7 +74,7 @@ class FilesImportsScriptTest : FilesScriptProject() {
         write("packages/core/package.json", """{"name": "@acme/core", "main": "src/index.ts"}""")
         write("packages/core/src/index.ts", "export * from './from'", "export { x } from './utils.js'")
         write("packages/core/src/from.ts", "import fs from 'fs'")
-        write("packages/core/src/utils.ts", "export const x = 1")
+        write("packages/core/src/utils.ts", SCRIPT)
         write("packages/core/src/utils/index.ts", "export const x = 2")
         write("src/a.ts", "import { x } from '@acme/core'", "const B = lazy(() => import('@/b'))")
         write("src/b.tsx", "import {", "  a,", "} from './a'", "const u = require('./c.helpers')", "import { from } from 'rxjs'")
@@ -152,7 +152,7 @@ class FilesImportsScriptTest : FilesScriptProject() {
         write("src/a/b.rs", "use crate::{net::Conn, util};")
         write("src/net/mod.rs", "use super::util;", "use serde::Serialize;")
         write("src/util.rs", "")
-        write("crates/my-core/Cargo.toml", "[package]", "authors = [\"me\"]", "name = \"my-core\"")
+        write("crates/my-core/Cargo.toml", CRATE, "authors = [\"me\"]", "name = \"my-core\"")
         write("crates/my-core/src/lib.rs", "pub mod x;")
         write("crates/my-core/src/x.rs", "")
         write("crates/app/src/main.rs", "use my_core::x::Y;", "use my_core::Z;")
@@ -172,7 +172,7 @@ class FilesImportsScriptTest : FilesScriptProject() {
 
     @Test
     fun `a list of names in Rust goes on over lines, and what a module has itself is of its file`() {
-        write("Cargo.toml", "[package]", "name = \"shop\"")
+        write("Cargo.toml", CRATE, "name = \"shop\"")
         write("src/lib.rs", "pub mod cart;", "mod item;", "pub struct Root;")
         write("src/main.rs", "use shop::cart::Cart;")
         write(
@@ -203,8 +203,8 @@ class FilesImportsScriptTest : FilesScriptProject() {
 
     @Test
     fun `what comes with Ruby or in a package of Dart is no file of the project that is called the same`() {
-        write("lib/shop.rb", "require 'json'", "require 'logger'", "require 'shop/json'")
-        write("lib/shop/json.rb", "require 'json'")
+        write("lib/shop.rb", RUBYS_JSON, "require 'logger'", "require 'shop/json'")
+        write("lib/shop/json.rb", RUBYS_JSON)
         write("lib/shop/logger.rb", "require 'set'", "require './run'")
         write("lib/shop/vendor/set/lib/set.rb", "")
         write("run.rb", "require 'core'")
@@ -238,7 +238,7 @@ class FilesImportsScriptTest : FilesScriptProject() {
     @Test
     fun `a folder of a project imports by the names that hold at the top of that`() {
         write("tsconfig.json", """{"compilerOptions": {"paths": {"@/*": ["./app/src/*"]}}}""")
-        write("app/src/lib/utils.ts", "export const x = 1")
+        write("app/src/lib/utils.ts", SCRIPT)
         write("app/src/lib/index.ts", "export const y = 1")
         write("app/src/c/a.ts", "import { x } from '@/lib/utils'")
         write("app/src/c/b.ts", "import { x } from '../lib/utils'", "import { y } from '../../lib'")
@@ -247,7 +247,7 @@ class FilesImportsScriptTest : FilesScriptProject() {
         write("app/src/models.py", "")
         write("app/src/views.py", "from app.src.models import A")
         write("app/src/urls.py", "from . import (", "    models,  # and more", "    views as v,", ")")
-        write("Cargo.toml", "[package]", "name = \"shop\"")
+        write("Cargo.toml", CRATE, "name = \"shop\"")
         write("app/src/net.rs", "use shop::app::A;")
         write("go.mod", "module shop")
         write("app/src/cmd/a.go", "package cmd", "import \"shop/app/src/cmd/x\"")
@@ -271,7 +271,7 @@ class FilesImportsScriptTest : FilesScriptProject() {
         write("c/src/a.h", "#pragma once")
         write("c/src/string.h", "")
         write("c/other/a.h", "")
-        write("rb/lib/shop/cart.rb", "require 'json'", "require_relative 'item'")
+        write("rb/lib/shop/cart.rb", RUBYS_JSON, "require_relative 'item'")
         write("rb/lib/shop/item.rb", "")
         write("rb/lib/shop.rb", "require 'shop/cart'")
         write("php/src/Model/User.php", PHP)
@@ -300,7 +300,7 @@ class FilesImportsScriptTest : FilesScriptProject() {
 
     @Test
     fun `only the files asked for count`() {
-        write("packages/a/utils.ts", "export const x = 1")
+        write("packages/a/utils.ts", SCRIPT)
         write("packages/a/use.ts", "import { x } from './utils'")
         write("packages/b/utils.ts", "export const x = 2")
         write("packages/b/use.ts", "import { x } from './utils'", "import { y } from '../a/utils'")
@@ -336,5 +336,8 @@ class FilesImportsScriptTest : FilesScriptProject() {
         const val UI = "package x.ui"
         const val PACKAGE_HTTP = "package http"
         const val PHP = "<?php"
+        const val SCRIPT = "export const x = 1"
+        const val CRATE = "[package]"
+        const val RUBYS_JSON = "require 'json'"
     }
 }
