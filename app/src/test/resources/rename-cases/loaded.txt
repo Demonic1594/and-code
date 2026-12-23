@@ -1,0 +1,94 @@
+#### a module of Python that another file loads by its name
+$ {"symbol": "save"}
+---- backends/__init__.py
+
+---- backends/disk.py
+def save(x):
+    return x
+---- settings.py
+BACKEND = "backends.disk"
+---- loading.py
+from importlib import import_module
+
+def load(path):
+    return import_module(path)
+---- app.py
+import settings
+from loading import load
+
+backend = load(settings.BACKEND)
+print(backend.save(1))
+???? asks about
+app.py:5
+
+#### a file that another one loads by its name
+$ {"symbol": "save"}
+---- backends/disk.py
+def save(x):
+    return x
+---- settings.py
+BACKEND = "backends.disk"
+---- loading.py
+from importlib import import_module
+
+def load(path):
+    return import_module(path)
+---- app.py
+import settings
+from loading import load
+
+backend = load(settings.BACKEND)
+print(backend.save(1))
+???? asks about
+app.py:5
+
+#### a module of JavaScript that another file loads by its name
+$ {"symbol": "save"}
+---- backends/disk.js
+export function save(x) {
+  return x;
+}
+---- load.js
+export const load = (path) => import(path);
+---- app.js
+import { load } from "./load.js";
+
+const b = await load("./backends/disk.js");
+console.log(b.save(1));
+???? asks about
+app.js:4
+
+#### a module of JavaScript whose name goes through a third file
+$ {"symbol": "save"}
+---- backends/disk.js
+export function save(x) {
+  return x;
+}
+---- load.js
+export const load = (path) => import(path);
+---- conf.js
+export default { backend: "./backends/disk.js" };
+---- app.js
+import { load } from "./load.js";
+import conf from "./conf.js";
+
+const b = await load(conf.backend);
+console.log(b.save(1));
+???? asks about
+app.js:5
+
+#### a module of JavaScript that a folder's file loads by its name
+$ {"symbol": "save"}
+---- backends/disk.js
+export function save(x) {
+  return x;
+}
+---- lib/load.js
+module.exports = (path) => require(path);
+---- app.js
+const load = require("./lib/load");
+
+const b = load("../backends/disk");
+console.log(b.save(1));
+???? asks about
+app.js:4

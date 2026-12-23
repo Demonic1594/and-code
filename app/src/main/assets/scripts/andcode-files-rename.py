@@ -83,6 +83,8 @@ _NO_FUNCTION = re.compile(  # after a property's name: a value written out, or a
 _PY_LOADS = re.compile(r"\bsys\s*\.\s*modules\b|\b(?:import_module|__import__|spec_from_file_location|SourceFileLoader|exec_module|run_path|run_module)\b")
 # What a module is given to without being kept: the name asked for stands beside it, or none does.
 _PY_ASKED = {"getattr", "hasattr", "setattr", "delattr", "object", "reload", "dir", "vars", "repr", "print", "getsource", "getmembers", "getfile"}
+_PY_MAY_IMPORT = re.compile(r"\bimport\b|^[\w\s,()\\]*(?:#.*)?$")  # a line of an import, or one of the names between its brackets
+_PY_NAMES_ONE = re.compile(r"(?:[^\n]*/)?[\w.:-]*\w")  # a string that may be the name of a module, or of its file
 _PY_WHOLE = re.compile(r"\bglobals\(\)(?!\s*(?:\[|\.))|\bsys\s*\.\s*modules\s*\[\s*__name__\s*\]")
 _ENUM_ENTRY = re.compile(r"(?:[{,]|\bcase|@\w+(?:\([^()]*\))?)\s*$")
 _ANYTHING = {"Any", "any", "unknown", "object", "Object", "ModuleType"}  # types that say nothing of what a value has
@@ -93,6 +95,8 @@ _JS_GIVEN = re.compile(r"\bexport\s*\{([^{}]*)\}(?!\s*from\b)")  # what a file e
 _JS_COMPUTED = re.compile(  # a module loaded by a name that only the program knows, by what is known of its start
     r"(?:\b(?:require|import)\s*\(|\bimport\.meta\.glob\s*(?:<[^()]*>)?\(|\brequire\.context\s*\()\s*(?!(['\"])[^'\"\n*]*\1\s*\))(?:['\"`]([^'\"`\n$*]*))?"
 )
+_JS_PATH = re.compile(r"(?<![\w$)\]])['\"`]((?:\.{1,2}/|[\w@~#])[^'\"`\s]*/?[^'\"`\s]*)['\"`]")  # a string that may be a module's path or name
+_JS_LOADED_BY = re.compile(r"(?:\b(?:from|import)|\b(?:require|import|resolve)(?:Actual)?\s*(?:<[^()]*>\s*)?\(|[mM]ock\w*(?:\.module)?\s*(?:<[^()]*>\s*)?\()\s*$")  # what loads the one after it by name
 # The lines of the files that may load a module by such a name, for ripgrep.
 _LOADERS = {
     "python": r"\b(import_module|__import__|spec_from_file_location|SourceFileLoader)\s*\(",
@@ -109,7 +113,25 @@ _ABOVE = {
     "StateFlow": {"SharedFlow", "Flow"}, "MutableStateFlow": {"StateFlow", "MutableSharedFlow", "SharedFlow", "Flow"}, "SharedFlow": {"Flow"}, "MutableSharedFlow": {"SharedFlow", "Flow"},
 }
 # Functions of Kotlin that run a block on an object, which has the first word for the block's calls: by what the object is.
-_BLOCKS_ON = {"buildList": "MutableList", "buildMap": "MutableMap", "buildSet": "MutableSet", "buildString": "StringBuilder"}
+_BLOCKS_ON = {
+    "buildList": "MutableList", "buildMap": "MutableMap", "buildSet": "MutableSet", "buildString": "StringBuilder",
+    **dict.fromkeys(("buildJsonObject", "putJsonObject", "addJsonObject"), "JsonObjectBuilder"), **dict.fromkeys(("buildJsonArray", "putJsonArray", "addJsonArray"), "JsonArrayBuilder"),
+    "buildAnnotatedString": "AnnotatedString.Builder", "routing": "Route", "route": "Route", "authenticate": "Route",
+    "Canvas": "DrawScope", "drawBehind": "DrawScope", "drawWithContent": "DrawScope",
+}
+# All that some of those have; the others are known to have more than anybody would list.
+_BLOCKS_WITH = {
+    "JsonObjectBuilder": {"build", "put", "putAll", "putJsonArray", "putJsonObject"}, "JsonArrayBuilder": {"add", "addAll", "addJsonArray", "addJsonObject", "build"},
+    "AnnotatedString.Builder": set("addLink addStringAnnotation addStyle addTtsAnnotation append appendInlineContent appendLine appendRange length pop pushLink pushStringAnnotation "
+                                   "pushStyle pushTtsAnnotation toAnnotatedString withAnnotation withLink withStyle".split()),
+    "Route": set("accept application attributes authenticate contentType createChild delete environment get handle head header host install intercept localPort method optionalParam options param "
+                 "parent patch pluginOrNull port post put resource route sse static staticFiles staticResources webSocket webSocketRaw".split()),
+    "DrawScope": set("center clipPath clipRect density drawArc drawCircle drawContent drawContext drawImage drawIntoCanvas drawLayer drawLine drawOutline drawOval drawPath drawPoints drawRect "
+                     "drawRoundRect drawText fontScale inset layoutDirection record rotate rotateRad roundToPx scale size toComposeSize toDp toDpSize toIntSize toOffset toPx toSize toSp translate withTransform".split()),
+}
+# Functions of Kotlin and its libraries that hand a block what it works on, or nothing, besides those that the graph knows.
+_PLAIN_BLOCKS = set("catch collect collectLatest execute lazy measureTime measureTimeMillis onClick onCompletion onSuccess onFailure post postDelayed runCatching runOnUiThread submit "
+                    "suspendCancellableCoroutine suspendCoroutine synchronized thread use withLock withPermit withReentrantLock".split())
 # What the blocks of coroutines, flows and lazy lists of Compose bring in, whatever function they are given to.
 _BLOCK_METHODS = {"async", "awaitClose", "cancel", "emit", "emitAll", "ensureActive", "item", "items", "itemsIndexed", "launch", "send", "stickyHeader", "trySend", "yield", "yieldAll"}
 _LABEL = re.compile(r"\b(this|super|return|break|continue)(?:<[^<>]*>)?@$")
@@ -178,10 +200,28 @@ def _binds(node, name):
 
 def _bound(function, name):
     """Whether [name] is a function's own there: a parameter or a local. None where it says nothing of it."""
-    nodes = list(_own_nodes(function))
+    return _bound_among(list(_own_nodes(function)), name)
+
+
+def _bound_among(nodes, name):
+    """The same by the [nodes] of the function's scope."""
     if any(isinstance(node, (ast.Global, ast.Nonlocal)) and name in node.names for node in nodes):
         return None if any(isinstance(node, ast.Nonlocal) for node in nodes) else False
     return True if any(_binds(node, name) for node in nodes) else None
+
+
+def _given_values(node, names):
+    """Those of [names] that the scope of [node] gives a value, an import aside."""
+    own = list(_own_nodes(node)) if names else ()
+    return {name for name in names if any(_binds(each, name) for each in own)}
+
+
+def _is_own(scopes, name):
+    """Whether one of [scopes], the functions and comprehensions around a place, has a [name] of its own."""
+    return any(
+        _bound(each, name) if isinstance(each, _FUNCTIONS) else any(_binds(target, name) for part in each.generators for target in ast.walk(part.target))
+        for each in scopes
+    )
 
 
 def _dotted(node):
@@ -219,13 +259,38 @@ class _PythonNames(ast.NodeVisitor):
         self.lines = text.split("\n")
         self.at = {}
         self.modules = {}  # (line, column) of a "from" -> the module as written
+        self.given_as = {}  # the same place -> the name it is given there: "" for none, and "=" for the place that gives it the same one
+        self.brings = {}  # name -> {the function it is imported in, by its first and last line, or None: [(module, what it is there), ...]}
+        self.within = None  # that function, of what is being read
         self.before = {}  # (line, column) of an "attr" -> the names before the dot, see _written_before
+        self.scopes = {}  # the same place -> the functions and comprehensions around it, see _is_own
+        self.open_scopes = ()
         self.has_new = False  # whether the file uses [new] for something no function of it has for itself
         self.local = {name: False, new: False}
         self.in_class = False
         self.given = False  # whether the class body being read has given [name] a value so far
         self.around = ()  # the classes and functions around, by name
-        self.visit(ast.parse(text))
+        either = re.compile(rf"(?<!\w)(?:{re.escape(name)}|{re.escape(new)})(?!\w)")
+        self.rows = [number for number, line in enumerate(self.lines, 1) if either.search(line)]  # the only lines there is something on
+        tree = ast.parse(text)
+        self.visit(tree)
+        # What the file gives a value at its top besides what it imports, of the names that something after a dot is asked of.
+        asked = {names[0] for names in self.before.values()}
+        self.valued = _given_values(tree, asked)
+
+    def visit(self, node):
+        """Reads [node], or of a statement without either name only what it imports, and of a function or a class nothing."""
+        if not isinstance(node, ast.stmt) or isinstance(node, (ast.Import, ast.ImportFrom)) or self._has_either(node):
+            super().visit(node)
+        elif not isinstance(node, (*_FUNCTIONS, ast.ClassDef)) and (hasattr(node, "body") or hasattr(node, "cases")):
+            for each in ast.iter_child_nodes(node):
+                if not isinstance(each, ast.expr):
+                    self.visit(each)
+
+    def _has_either(self, node):
+        first = min([node.lineno, *(each.lineno for each in getattr(node, "decorator_list", ()))])
+        at = bisect.bisect_left(self.rows, first)
+        return at < len(self.rows) and self.rows[at] <= node.end_lineno
 
     def _put(self, line, column, role):
         self.at[line, column] = (role, self.local[self.new], ".".join(self.around))
@@ -254,7 +319,10 @@ class _PythonNames(ast.NodeVisitor):
             if arg.arg == self.name:
                 self._put(arg.lineno, arg.col_offset, "local")
         body = node.body if isinstance(node.body, list) else [node.body]
-        self._within(node, body, {name: _bound(node, name) for name in self.local})
+        outer, self.within, self.open_scopes = (self.within, self.open_scopes), (node.lineno, node.end_lineno), (*self.open_scopes, node)
+        own = list(_own_nodes(node))
+        self._within(node, body, {name: _bound_among(own, name) for name in self.local})
+        self.within, self.open_scopes = outer
         self.given = self.given or getattr(node, "name", "") == self.name
 
     def _within(self, node, body, bound, in_class=False):
@@ -275,7 +343,9 @@ class _PythonNames(ast.NodeVisitor):
 
     def _comprehension(self, node):
         targets = [each for part in node.generators for each in ast.walk(part.target)]
+        outer, self.open_scopes = self.open_scopes, (*self.open_scopes, node)
         self._inside(ast.iter_child_nodes(node), {name: any(_binds(each, name) for each in targets) or None for name in self.local}, self.in_class)
+        self.open_scopes = outer
 
     visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = _comprehension
 
@@ -320,7 +390,7 @@ class _PythonNames(ast.NodeVisitor):
         if node.attr == self.name:
             place = node.end_lineno, node.end_col_offset - len(self.name.encode())
             self._put(*place, "attr")
-            self.before[place] = _written_before(node.value)
+            self.before[place], self.scopes[place] = _written_before(node.value), self.open_scopes
         self.visit(node.value)
 
     def visit_keyword(self, node):
@@ -336,14 +406,27 @@ class _PythonNames(ast.NodeVisitor):
                     self._put(alias.lineno, alias.col_offset + before, "none")
                 before += len(part.encode()) + 1
             self._alias(alias)
+            top = alias.name.partition(".")[0]
+            self._brings(alias.asname or top, alias.name if alias.asname else top, "")
+
+    def _brings(self, name, module, what):
+        self.brings.setdefault(name, {}).setdefault(self.within, []).append((module, what))
+
+    def brought(self, name, line):
+        """(the function around [line] that imports [name] for itself, None for the file, what it imports it from)."""
+        held = self.brings.get(name, {})
+        within = max((each for each in held if each and each[0] <= line <= each[1]), default=None)
+        return within, list(dict.fromkeys(held.get(within, ())))
 
     def _alias(self, alias):
         if alias.asname == self.name:
             self._put(alias.end_lineno, alias.end_col_offset - len(self.name.encode()), "none")
 
     def visit_ImportFrom(self, node):
+        module = "." * node.level + (node.module or "")
         for alias in node.names:
             self._alias(alias)
+            self._brings(alias.asname or alias.name, module, alias.name)
             if alias.name != self.name:
                 continue
             places = [(alias.lineno, alias.col_offset)]
@@ -351,7 +434,8 @@ class _PythonNames(ast.NodeVisitor):
                 places.append((alias.end_lineno, alias.end_col_offset - len(self.name.encode())))
             for place in places:
                 self._put(*place, "from")
-                self.modules[place] = "." * node.level + (node.module or "")
+                self.modules[place] = module
+                self.given_as[place] = "=" if place != places[0] else alias.asname or ""
 
     def _scoped(self, node):
         """The names after ``global`` or ``nonlocal``, whose places the parser does not tell."""
@@ -396,35 +480,56 @@ def _only_asked_of(nodes):
     return kept | {id(each) for node in nodes if isinstance(node, ast.Call) and (_dotted(node.func) or [""])[-1] in _PY_ASKED for each in node.args}
 
 
-def _python_hands_on(text, is_home, files, may_load):
-    """The first line on which a Python file takes a module that [is_home] for a value, by a name it gives it or, where it
-    loads modules by name, by the name of the module or of its file, one of [files], or by one that it computes, where
-    [may_load] says that what is known of its start fits; 0 where none does."""
-    try:
+class _Modules:
+    """What a Python file does with modules, read once for all that are asked about: each by the first line it is on."""
+
+    def __init__(self, text):
         nodes = list(ast.walk(ast.parse(text)))
-    except (SyntaxError, ValueError, RecursionError):
-        return 0
-    brought, kept = _python_brought(nodes), _only_asked_of(nodes)
-    lines = []
-    for node in nodes:
-        first, *rest = _dotted(node) or [""]
-        if first in brought and id(node) not in kept and isinstance(node.ctx, ast.Load) and is_home(".".join([brought[first], *rest])):
-            lines.append(node.lineno)
-    if _PY_LOADS.search(text):
-        lines += [node.lineno for node in nodes if _names_a_module(node, is_home, files) or _loads_any(node, may_load)]
-    return min(lines, default=0)
+        self.brought = _python_brought(nodes)
+        self.loads = _PY_LOADS.search(text) is not None
+        self.values = {}  # the whole name of what is taken for a value, where that is imported: a module, or something of one
+        self.texts = {}  # a string that may be the name of a module or of a file
+        self.computed = {}  # what is known of the start of a name that a module is loaded by
+        kept = _only_asked_of(nodes)
+        for node in nodes:
+            if isinstance(node, (ast.Name, ast.Attribute)):
+                if id(node) not in kept and isinstance(node.ctx, ast.Load):
+                    first, *rest = _dotted(node) or [""]
+                    self._take(self.values, node, ".".join([self.brought[first], *rest]) if first in self.brought else None)
+            elif isinstance(node, ast.Constant):
+                named = isinstance(node.value, str) and len(node.value) < 200 and _PY_NAMES_ONE.fullmatch(node.value)
+                self._take(self.texts, node, node.value if named else None)
+            elif self.loads:
+                self._take(self.computed, node, _start_of_computed(node))
+
+    @staticmethod
+    def _take(held, node, what):
+        if what is not None:
+            held[what] = min(held.get(what, node.lineno), node.lineno)
+
+    def handed_on(self, is_home, files, may_load, is_named):
+        """The first line on which the file takes a module that [is_home] for a value, by a name it gives it or, where it loads
+        modules by name, by the name of the module or of its file, one of [files], or by one that it computes, where [may_load]
+        says that what is known of its start fits; by a string that [is_named] says is its name to one that loads it elsewhere;
+        0 where none does."""
+        lines = [line for whole, line in self.values.items() if is_home(whole)]
+        if self.loads:
+            lines += [line for text, line in self.texts.items() if text.rsplit("/", 1)[-1] in files or re.fullmatch(r"[\w.]*\w", text) and is_home(text)]
+            lines += [line for start, line in self.computed.items() if may_load(start)]
+        return min([*lines, *(line for text, line in self.texts.items() if is_named(text))], default=0)
 
 
-def _loads_any(node, may_load):
-    """Whether [node] loads a module by a name that only the program knows, one that may be meant by [may_load]."""
+def _start_of_computed(node):
+    """What is known of the start of the name that [node] loads a module by, where only the program knows all of it; None where it
+    loads none, or by a name that stands there."""
     named = _loaded_by(node)
-    if named is None or isinstance(named, ast.Constant):  # all of the name is there, see _names_a_module
-        return False
+    if named is None or isinstance(named, ast.Constant):
+        return None
     first = named.left if isinstance(named, ast.BinOp) else named.values[0] if isinstance(named, ast.JoinedStr) and named.values else named
     of = first.value if isinstance(first, ast.FormattedValue) else first
     if isinstance(of, ast.Name) and of.id in ("__name__", "__package__"):
-        return of is not named and may_load("./")  # one of those beside it, or itself
-    return may_load(of.value if isinstance(of, ast.Constant) and isinstance(of.value, str) else "")
+        return "./" if of is not named else None  # one of those beside it, or itself
+    return of.value if isinstance(of, ast.Constant) and isinstance(of.value, str) else ""
 
 
 def _loaded_by(node):
@@ -437,11 +542,15 @@ def _loaded_by(node):
     return node.args[-1] if called in ("spec_from_file_location", "SourceFileLoader") else node.args[0]
 
 
-def _names_a_module(node, is_home, files):
-    """Whether [node] is a string with the name of a module that [is_home] or of its file, one of [files]."""
-    if not isinstance(node, ast.Constant) or not isinstance(node.value, str) or len(node.value) >= 200:
-        return False
-    return node.value.rsplit("/", 1)[-1] in files or bool(re.fullmatch(r"[\w.]*\w", node.value)) and is_home(node.value)
+def _modules_in(graph, path):
+    """What the Python file [path] does with modules, see _Modules, read once in a call; None where the parser cannot read it."""
+    held = graph._kept("modules of a Python file")  # skipcq: PYL-W0212
+    if path not in held:
+        try:
+            held[path] = _Modules(S._read_text(path) or "")  # skipcq: PYL-W0212
+        except (SyntaxError, ValueError, RecursionError):
+            held[path] = None
+    return held[path]
 
 
 def _js_modules(text, default=True):
@@ -456,13 +565,8 @@ def _js_modules(text, default=True):
     return found
 
 
-def _names_for_others(text, kin, is_home):
-    """The names that a file gives a module that [is_home] for whoever imports them from it."""
-    if kin == "python":
-        try:
-            return {name for name, module in _python_brought(ast.walk(ast.parse(text))).items() if is_home(module)}
-        except (SyntaxError, ValueError, RecursionError):
-            return set()
+def _js_names_for_others(text, is_home):
+    """The names that a JavaScript file gives a module that [is_home] for whoever imports them from it."""
     found = {each.group(1) for each in _JS_NAMESPACE.finditer(text) if is_home(each.group(2))}
     whole = {name for name, module in _js_modules(text).items() if is_home(module)}
     given = [each.split() for names in _JS_GIVEN.findall(text) for each in names.split(",")] if whole else ()
@@ -502,13 +606,14 @@ def _js_computed(text, code, may_load):
     return [at for at, start, after in found if may_load("./" if not start and "__dirname" in after else start)]
 
 
-def _js_hands_on(file, is_home, by_default, may_load, given=()):
-    """The same as _python_hands_on for a JavaScript [file]: by a name of the module, one of [given] too, or by loading it as a
+def _js_hands_on(file, is_home, by_default, may_load, is_named, given=()):
+    """The same as handed_on of _Modules for a JavaScript [file]: by a name of the module, one of [given] too, or by loading it as a
     value; where [by_default], by a name of what it exports by default as well."""
     text, code = file.plain, file.masked
     brought = [each.span() for each in _JS_IMPORT.finditer(text)]
     places = _js_values(code, [*given, *(name for name, module in _js_modules(text, by_default).items() if is_home(module))])
     places += [each.start() for each in _JS_LOADS.finditer(text) if is_home(each.group(1)) and code[each.start()] != " " and not _is_alone(code, each)]
+    places += [each.start() for each in _JS_PATH.finditer(text) if is_named(each.group(1)) and not _JS_LOADED_BY.search(text, max(0, each.start() - 60), each.start())]
     places = [at for at in places if not any(start <= at < end for start, end in brought)] + _js_computed(text, code, may_load)
     return file.text.count("\n", 0, min(places)) + 1 if places else 0
 
@@ -537,7 +642,8 @@ class _File:
             self.starts.append(self.starts[-1] + len(line) + 1)
         self.reading, self.source = graph._reading(path, model, until)  # skipcq: PYL-W0212
         self.model = graph._agreed_model(path, model) if self.reading is not None else model  # skipcq: PYL-W0212
-        read, inside = S.TEXT.parts(self.text, self.lang, path.endswith(MARKUP)) if S.TEXT is not None else (None, None)
+        self.attributes = []  # (start, end) of where the tags of JSX have the names of what they are given
+        read, inside = S.TEXT.parts(self.text, self.lang, path.endswith(MARKUP), self.attributes) if S.TEXT is not None else (None, None)
         self.split = read is not None  # whether strings were read with the expressions in them apart: "inside", by start
         self.inside = inside or []
         self.tokens = [part[:2] for part in read] if self.split else [m.span() for m in graph._token_regex(self.lang).finditer(self.text) if m.group() not in "{}"]  # skipcq: PYL-W0212
@@ -545,10 +651,14 @@ class _File:
         self._masked = self._plain = None
 
     def _parsed(self, name, new):
-        try:
-            return _PythonNames(self.text.replace("\r", "\n"), name, new)
-        except (SyntaxError, ValueError, RecursionError):
-            return None
+        held = self.graph._kept("names of a Python file")  # skipcq: PYL-W0212
+        key = self.path, name, new
+        if key not in held:
+            try:
+                held[key] = _PythonNames(self.text.replace("\r", "\n"), name, new)
+            except (SyntaxError, ValueError, RecursionError):
+                held[key] = None
+        return held[key]
 
     def line(self, number):
         return self.lines[number - 1] if 0 < number <= len(self.lines) else ""
@@ -587,6 +697,16 @@ class _File:
         """(start, end) of the comment or string that holds [offset], or None."""
         at = bisect.bisect_right(self.tokens, (offset, float("inf"))) - 1
         return self.tokens[at] if at >= 0 and self.tokens[at][0] <= offset < self.tokens[at][1] else None
+
+    def is_attribute(self, offset):
+        """Whether the name at [offset] is that of an attribute of JSX: ``<List renderItem={renderItem} />``, the first one."""
+        at = bisect.bisect_right(self.attributes, (offset, float("inf"))) - 1
+        return at >= 0 and self.attributes[at][0] <= offset < self.attributes[at][1]
+
+    def in_a_value(self, offset, before):
+        """Whether the name at [offset], with [before] on its line, goes on a value that the lines above begin: ``size =`` and it below."""
+        at = len(self.plain[: offset - len(before)].rstrip()) - 1 if re.fullmatch(r"[\s*]*(?:\w+\s+)*", before) else -1
+        return at >= 0 and self.quoted(at) is None and re.search(r"(?:[-=+*/%&|^?:.(\[<!~]|=>)$", self.masked[max(0, at - 1) : at + 1]) is not None
 
     def in_expression(self, token, offset):
         """Whether [offset] may be inside an expression of the string [token], where those were not read apart: ``f"{name}"``."""
@@ -1078,17 +1198,19 @@ class _Rename:
         self.word = re.compile(r"(?<![\w$])" + re.escape(self.name) + r"(?![\w$])")
         self.typed = target.member and self.kin in TYPED
         self.extension = bool(re.search(rf"\bfun\b[^(=]*\.\s*{re.escape(self.name)}\s*[(<]", self._line_of(target)))
-        self.method = self._is_method([""] * (target.line - 1) + [self._line_of(target)], target.kind, target.scope, target.line)
+        self.method = self._is_a_method(target)
         self.local = self._local_to(model)
         self.private = self._is_private(target) and (self.family.private or not self.typed)
         self.infix = re.search(r"\binfix\b", self._line_of(target).partition(target.name)[0]) is not None
         self.tests_only = self.kin == "jvm" and all(graph._is_test(node.path, root) for node in self.family.nodes)  # skipcq: PYL-W0212
         self.homes = [target]
-        self.keyed = {}  # (path, line, column) of what is an object's key and a value at once -> which of them is renamed, see _changes
+        self.keyed = {}  # (path, line, column) of what is an object's key and a value at once, or keeps its old name -> what is written, see _changes
         self.handed = None  # (path, line, class) of a call through super that only a class outside the project can take
         self._modules = None
         self._valued = None  # see _with_a_value
+        self._old_name_at = None  # see _keeping
         self._taken_for_values = None  # see _handed_on
+        self._loading_any = None  # see _any_loaders
         self._handed_names = None  # see _modules_by_name
         self._embeds = None  # see _embedded
         self._values = None  # see _has_values
@@ -1154,6 +1276,9 @@ class _Rename:
         if sign != "{" or file.is_object(opened) != "block" or re.search(r"\b(?:namespace|module|global)\b[^(){}]*$", file.text[max(0, opened - 200) : opened]):
             return None
         return file.number(opened), file.number(file.closed_at(opened))
+
+    def _is_a_method(self, node):
+        return self._is_method([""] * (node.line - 1) + [self._line_of(node)], node.kind, node.scope, node.line)
 
     def _is_method(self, lines, kind, scope, number):
         """Whether what line [number] of [lines] declares is a method, in a language that does not say what a class stands
@@ -1294,12 +1419,13 @@ class _Rename:
         if self.kin == "python":
             at = Path(home)
             files = {at.name, re.sub(r"\W", "_", at.stem)} - {"__init__.py", "__init__"}
-            return _python_hands_on(S._read_text(path) or "", lambda module: self._is_module(module, path, home) or self._is_given(module, path), files, may_load)  # skipcq: PYL-W0212
+            modules = _modules_in(self.graph, path)
+            return modules.handed_on(lambda module: self._is_module(module, path, home) or self._is_given(module, path), files, may_load, functools.partial(self._is_named, home, path)) if modules else 0
         model = _models(self.graph, [path]).get(path)
         if not model:
             return 0
         given = [name for name, (module, what) in model.get("js", {}).items() if self._is_given(f"{module}.{what}", path)]
-        return _js_hands_on(_File(self.graph, path, model, 0, (self.name, self.new)), lambda spec: self._is_module(spec, path, home), by_default, may_load, given)
+        return _js_hands_on(_File(self.graph, path, model, 0, (self.name, self.new)), lambda spec: self._is_module(spec, path, home), by_default, may_load, functools.partial(self._is_named, home, path), given)
 
     def _is_given(self, whole, path):
         """Whether [whole], a module and a name of it with a dot between, is to the file [path] a module with what is renamed that
@@ -1317,6 +1443,33 @@ class _Rename:
             return []
         return [path for path in (str(Path(self.root, entry)) for entry in found) if self.graph._family(self.graph._language(path)) == self.kin]  # skipcq: PYL-W0212
 
+    def _any_loaders(self):
+        """Those of the _loaders that load a module by a name of which nothing is known there: whoever gives them one names it."""
+        if self._loading_any is None:
+            self._loading_any = [path for path in self._loaders() if self._loads_any_at_all(path)]
+        return self._loading_any
+
+    def _loads_any_at_all(self, path):
+        if self.kin == "python":
+            modules = _modules_in(self.graph, path)
+            return modules is not None and "" in modules.computed
+        file = _File(self.graph, path, {"lang": self.graph._language(path)}, 0, (self.name, self.new))  # skipcq: PYL-W0212
+        return bool(_js_computed(file.plain, file.masked, lambda start: not start))
+
+    def _is_named(self, home, path, text):
+        """Whether the string [text] in the file [path] is the name of the module that the file [home] is to one of _any_loaders,
+        which may be given it: ``BACKEND = "backends.disk"``."""
+        if "/" not in text if self.kin == "js" else not re.fullmatch(r"[\w./:-]*\w", text):
+            return False
+        if not self._any_loaders():
+            return False
+        if self.kin == "js":
+            return any(self._is_module(text, each, home) for each in (path, *self._any_loaders()))
+        parts = self.graph._parts_without_suffix(home, self.root)  # skipcq: PYL-W0212
+        whole = text.strip(".").rpartition(":")[0] or text.strip(".")  # ``backends.disk:save``
+        named = re.fullmatch(r"[\w.]*\w", whole) and ("." in whole or len([part for part in parts if part not in ("src", "lib")]) == 1)
+        return text.endswith(f"/{Path(home).name}") or bool(named) and self._is_module(whole, path, home)
+
     def _may_be_loaded(self, path, home, near, start):
         """Whether a module that the file [path] loads by a name of which only the [start] is known may be the one [home] is. Where
         nothing of it is known that counts for a file that is [near], one with the name or with that of the module."""
@@ -1331,11 +1484,37 @@ class _Rename:
             return home.startswith(os.path.dirname(path) + os.sep)
         return start.startswith(".") or any(".".join(parts[at:]).startswith(start) for at in range(len(parts)))
 
+    def _python_hands_it_on(self, path, model, home):
+        """Whether what imports the name from the Python file [path] means what is renamed: it imports that from the file [home],
+        and has the name from nowhere else (see _keeps)."""
+        entry, stars = model.get("py", {}).get(self.name), model.get("star", [])
+        if entry is None and not stars:
+            return False
+        _, brought = self._brought_there(_File(self.graph, path, model, 0, (self.name, self.new)), self.name, 0)
+        if any(what == self.name and self._is_module(module, path, home) for module, what in brought):
+            return not self._keeps(path, None, brought)
+        return not brought and any(self._is_module(module, path, home) for module in stars) and not self._by_another_star(path, stars)
+
+    def _brought_there(self, file, name, line):
+        """(the function of a Python file around [line] that imports [name] for itself or None, all that it imports it from)."""
+        if file.python is not None:
+            return file.python.brought(name, line)
+        return None, list(dict.fromkeys(tuple(entry) for each, entry in self.graph.python_brings(file.text) if each == name))
+
+    def _keeps(self, path, within, brought):
+        """Whether the Python file [path], or the function of it that is [within], goes on calling what is renamed by its old name,
+        since that has another meaning there as well: ``from fast import dumps`` where that works, ``from json import dumps`` where not.
+        [brought] is all that it imports the name from."""
+        mine = [what == self.name and any(self._is_module(module, path, home.path) for home in self.homes) for module, what in brought]
+        return any(mine) and (not all(mine) or within is None and any(node.path == path and not node.scope for node in self.rivals))
+
+    def _by_another_star(self, path, stars):
+        """Whether the Python file [path] imports all of a module that has another definition of the name, among [stars]."""
+        return any(self._is_module(module, path, node.path) for module in stars for node in self.rivals if not node.scope)
+
     def _hands_on(self, path, model, home):
         if self.kin == "python":
-            entry = model.get("py", {}).get(self.name)
-            modules = [entry[0]] if entry and entry[1] == self.name else []
-            return any(self._is_module(module, path, home) for module in [*modules, *model.get("star", [])])
+            return self._python_hands_it_on(path, model, home)
         entry = model.get("js", {}).get(self.name)
         text = S._read_text(path) or ""  # skipcq: PYL-W0212
         text = self.graph.without_comments(text, model["lang"]) if "export" in text else ""
@@ -1362,7 +1541,7 @@ class _Rename:
         """The verdict on what the file [path] takes from [module] under the name."""
         if any(self._is_module(module, path, home.path) for home in self.homes):
             return EXACT, ""
-        if not self._is_ours(module, path) or any(self._is_module(module, path, each) for each in {node.path for node in self.rivals} | self._with_a_value()):
+        if not self._is_ours(module, path) or any(self._is_module(module, path, each) for each in {node.path for node in self.rivals} | self._with_a_value() | self._keeping()):
             return OTHER, ""
         return UNSURE, f"'{module}' is in the project and is not seen to define {self.name} or to pass it on"
 
@@ -1378,6 +1557,17 @@ class _Rename:
                 if re.search(given, text, re.MULTILINE) and re.search(given, self.graph._scan(text, model["lang"])[2], re.MULTILINE):  # skipcq: PYL-W0212
                     self._valued.add(path)
         return self._valued
+
+    def _keeping(self):
+        """The Python files that give others what is renamed under its old name, see _keeps."""
+        if self._old_name_at is None:
+            self._old_name_at = set()
+            for path, model in self.models.items() if self.kin == "python" else ():
+                if self.name in model.get("py", {}):
+                    _, brought = self._brought_there(_File(self.graph, path, model, 0, (self.name, self.new)), self.name, 0)
+                    if self._keeps(path, None, brought):
+                        self._old_name_at.add(path)
+        return self._old_name_at
 
     def _is_ours(self, module, path):
         """Whether [module] is, to the file [path], one of the project's: by its path or, in JavaScript, by a package's name or a path
@@ -1515,7 +1705,7 @@ class _Rename:
 
     def _as_import(self, file, number, column):
         said = {"jvm": self._jvm_import, "python": self._python_import, "js": self._js_import}.get(self.kin, self._other_import)(file, number, column)
-        if said is not None and (said[0] or 0) > UNSURE and self._taken(file):
+        if said is not None and (said[0] or 0) > UNSURE and self.keyed.get((file.path, number, column)) != "as" and self._taken(file):
             return UNSURE, f"{self.new} is already something else in this file"
         return said
 
@@ -1534,7 +1724,19 @@ class _Rename:
         if not self._full_name(before):
             return OTHER, ""
         shared = [each for each in self.rivals if not each.scope and not self.target.scope and self._package(each) == self._package(self.target)]
-        return (UNSURE, f"it brings in {self.name} of {self._at(shared[0])} as well") if shared else (EXACT, "")
+        if shared:
+            return UNSURE, f"it brings in {self.name} of {self._at(shared[0])} as well"
+        return (UNSURE, "it brings in a field of that name as well") if self.target.lang == "java" and self._has_a_field() else (EXACT, "")
+
+    def _has_a_field(self):
+        """Whether the class of a renamed Java method declares a field of its name too, which an ``import static`` brings in with it."""
+        if self.target.is_class:
+            return False
+        text = self.graph._scan(S._read_text(self.target.path) or "", "java")[2]  # skipcq: PYL-W0212
+        lines = text.split("\n")[: self.target.line - 1]
+        fields = re.finditer(rf"[\w>\]][ \t]+{re.escape(self.name)}[ \t]*[=;]", text)
+        method, *depths = [before.count("{") - before.count("}") for before in ["\n".join(lines), *(text[: each.start()] for each in fields)]]
+        return method in depths
 
     def _facade(self):
         """The class that Java sees a function of a Kotlin file in, ``UtilKt`` for one of Util.kt; "" for what is no such function."""
@@ -1566,7 +1768,15 @@ class _Rename:
             module = found.group(1) if found else None
         if module is None:
             return None
-        return (OTHER, "") if self.target.scope else self._from(module, file.path)
+        said = (OTHER, "") if self.target.scope else self._from(module, file.path)
+        place = file.parsed_at(number, column)
+        alias = file.python.given_as[place] if role is not None else (re.match(r"\s+as\s+(\w+)", file.line(number)[column + len(self.name) :]) or [""])[-1]
+        if said[0] != EXACT or alias not in ("", "=") or not self._keeps(file.path, *self._brought_there(file, self.name, place[0])):
+            return said
+        if alias:
+            return OTHER, ""
+        self.keyed[file.path, number, column] = "as"
+        return said
 
     def _js_import(self, file, number, column):
         offset = file.offset(number, column)
@@ -1674,14 +1884,22 @@ class _Rename:
             return UNSURE, "a type of the language has the name too"
         if self.name in _JS_WORDS and (_JS_WORD_BEFORE.match(after) or self.name in ("of", "as", "is") and _JS_WORD_AFTER.search(before)):
             return OTHER, ""
-        return self._js_member(file, number, column, before, after)
+        if before.endswith("#"):
+            return OTHER, ""  # ``#name`` is a class's own, and no other name of the language
+        return self._as_an_attribute() if file.is_attribute(file.offset(number, column)) else self._js_member(file, number, column, before, after)
+
+    def _as_an_attribute(self):
+        """The verdict on the name of what an element is given, ``<List name={...} />``: only a type can say that it has that."""
+        held = self.family.nodes if self.target.member and not self.local else ()
+        typed = {symbol["k"] for node in held for _, symbol in self._definitions_of(node.scope.split(".")[-1])}
+        return (UNSURE, "what an element is given under that name") if typed & {"interface", "type", "typealias"} else (OTHER, "")
 
     def _js_member(self, file, number, column, before, after):
         home = any(file.path == each.path for each in self.homes) and not self.target.scope
         offset = file.offset(number, column)
         if home and (re.search(r"\bexports\s*\.\s*$", before) or any(m.start() < offset < m.end() for m in _JS_EXPORTED.finditer(file.text))):
             return EXACT, ""
-        sign, opened = file.opened_by(offset) if _JS_MEMBER.search(before) else ("", -1)
+        sign, opened = file.opened_by(offset) if _JS_MEMBER.search(before) and not file.in_a_value(offset, before) else ("", -1)
         return self._in_braces(file, number, column, after, opened) if sign == "{" else None
 
     def _in_braces(self, file, number, column, after, opened):
@@ -1690,10 +1908,12 @@ class _Rename:
         if said is not None:
             return said
         form, held = file.is_object(opened), self.target.member and not self.local
-        if re.match(r"\s*\??:", after):  # an object's own key, or a property
+        if re.match(r"\s*[?!]?:", after):  # an object's own key, or a property
             return (UNSURE, "what an object has under that name") if held and not _NO_FUNCTION.match(after) else self._of_what_opens(file, opened, held)
         if form == "block":
             return None
+        if form == "class" and re.match(r"\s*[!?]?\s*(?:=(?![=>])|;)", after):
+            return (UNSURE, "a property of that name") if held else self._of_what_opens(file, opened, held)
         if not re.match(r"\s*(?:[,}]|$)", after):
             return self._as_a_method(file, file.offset(number, column), after, opened, form, held)
         if held:
@@ -1772,6 +1992,89 @@ class _Rename:
     # -- uses
 
     def _as_use(self, file, number, column):
+        said = self._by_its_imports(file, number, column) if file.lang == "python" else None
+        return self._as_the_model_says(file, number, column) if said is None else said
+
+    def _by_its_imports(self, file, number, column):
+        """The verdict on a name of a Python file, or on what follows the dot after one, where not all of the file imports that from
+        one place: each function may for itself, and ``try`` and ``if`` from one of several. None where the file does."""
+        before = self._before_in_python(file, number, column)
+        if before is None or before == [] and self.target.scope:
+            return None
+        first = before[0].partition(".")[0].strip() if before else self.name
+        within, brought = self._brought_there(file, first, file.parsed_at(number, column)[0])
+        if before:
+            said = self._by_the_first_name(file, number, column, before, brought)
+        else:
+            said = self._by_its_own_import(file, within, brought)
+        if said is not None:
+            return said
+        known = file.model.get("py", {})
+        if brought == [tuple(known[first])] if first in known else not brought:
+            return self._of_several_stars(file, number, column) if not before and within is None else None
+        return self._by_each(first, brought, [self._as_the_model_says(file, number, column, {first: entry}) for entry in brought or [None]])
+
+    @staticmethod
+    def _by_each(first, brought, said):
+        """The verdict on what is imported as [first] from each place of [brought], by those [said] of each: what all of them agree on."""
+        if len({level for level, _ in said}) == 1:
+            return said[0]
+        return next((each for each in said if each[0] == UNSURE), (UNSURE, f"{first} is imported from more than one place: " + ", ".join(f"'{module}'" for module, _ in brought)))
+
+    def _before_in_python(self, file, number, column):
+        """The names before the dot of what stands in a Python file, [] for a name alone; None for what is no use, or follows anything
+        but a name."""
+        role = file.role(number, column)
+        if role is None:
+            return None if file.python is not None else re.findall(r"(?<![\w.])((?:\w+\s*\.\s*)+)$", file.line(number)[:column])
+        if role[0] == "name":
+            return []
+        return file.python.before.get(file.parsed_at(number, column)) or None if role[0] == "attr" else None
+
+    def _by_the_first_name(self, file, number, column, before, brought):
+        """The verdict on what follows the names [before], by the first of them: it may be the function's own, whatever the file imports
+        as that, or something of a library, which is never of a class of the project. None where neither is seen."""
+        if file.python is None:
+            return None
+        if _is_own(file.python.scopes.get(file.parsed_at(number, column), ()), before[0]):
+            return self._as_the_model_says(file, number, column, {before[0]: None})
+        if not self.target.member or not brought or before[0] in file.python.valued:
+            return None
+        return None if any(self._may_have_an_object(entry, len(before), file.path) for entry in brought) else (OTHER, "")
+
+    def _by_its_own_import(self, file, within, brought):
+        """The verdict on the name alone, by the imports [brought] of the function [within] around it; None where that has none."""
+        if self._keeps(file.path, within, brought):
+            return OTHER, ""
+        if within is None:
+            return None
+        said = [self._from(module, file.path) if what == self.name else (OTHER, "") for module, what in brought]
+        return next((each for each in said if each[0] == UNSURE), said[0])
+
+    def _may_have_an_object(self, entry, steps, path):
+        """Whether what the Python file [path] imports as [entry], or what is [steps] - 1 dots after that, may be of a class of the
+        project: nothing of a library is, and no module by itself."""
+        module, what = entry
+        return self._is_ours(module, path) and bool(what or steps > 1)
+
+    def _of_several_stars(self, file, number, column):
+        """The verdict on the name in a Python file that takes all of a module that has it, and may have it from elsewhere; None where not."""
+        stars, entry = file.model.get("star", []), file.model.get("py", {}).get(self.name)
+        if self.target.scope or not any(self._is_module(module, file.path, home.path) for module in stars for home in self.homes):
+            return None
+        if entry and self._from(entry[0], file.path)[0] != EXACT or self._by_another_star(file.path, stars):
+            return UNSURE, f"more than one of the modules that the file imports it from has a {self.name}"
+        return None
+
+    def _as_the_model_says(self, file, number, column, brought=None):
+        """The verdict on a use by what the model of its file says of it, with the names [brought] imported from there."""
+        if brought is not None:
+            whole, names = file.model, {**file.model.get("py", {}), **brought}
+            file.model = dict(whole, py={name: list(entry) for name, entry in names.items() if entry})
+            try:
+                return self._as_the_model_says(file, number, column)
+            finally:
+                file.model = whole
         role = file.role(number, column)
         said = self._by_role(file, role)
         if said is not None:
@@ -1890,7 +2193,8 @@ class _Rename:
 
     def _against_rivals(self, file, site, caller, mine):
         """The verdict on a use that the graph gives to what is renamed as surely as [mine], by what it gives the others."""
-        other, rival = max(((self._rate(site, node, file, caller), at) for at, node in enumerate(self.rivals)), default=(OTHER, 0))
+        rivals = self._rivals_there(file, site, caller)
+        other, rival = max(((self._rate(site, node, file, caller), at) for at, node in enumerate(rivals)), default=(OTHER, 0))
         if not mine:
             return self._unplaced(file, site)
         if other > mine:
@@ -1898,10 +2202,15 @@ class _Rename:
         if mine == UNSURE:
             return UNSURE, "nothing says what it is called on" if site["receiver"] else "nothing settles which one it is"
         if other == mine:
-            return UNSURE, f"it may as well be the one of {self._at(self.rivals[rival])}"
+            return UNSURE, f"it may as well be the one of {self._at(rivals[rival])}"
         if site["receiver"] is None and "use" not in site and self._own_value(file, caller):
             return UNSURE, "a parameter or a local of that name is declared around it"
         return mine, ""
+
+    def _rivals_there(self, file, site, caller):
+        """The rivals that the use [site] may be of: what Go finds in a package, by the name of that, is no method."""
+        in_a_package = self.kin == "go" and not self.method and site["receiver"] is not None and not self._declares(file, caller, site["receiver"])
+        return [node for node in self.rivals if not self._is_a_method(node)] if in_a_package else self.rivals
 
     def _rate(self, site, node, file, caller):
         """How sure the graph is that the use [site] reaches the definition [node]."""
@@ -2134,7 +2443,7 @@ class _Rename:
         """The verdict on the name in a block that runs on a class [name] without what is renamed; None where that has nothing of the name."""
         kinds = self._defined(name)
         if not kinds or "typealias" in kinds or any(self.family.above(self.graph.Node(path, symbol, "kotlin"))[1] for path, symbol in self._definitions_of(name)):
-            return UNSURE, f"it stands in a block on {'a ' + name if name else 'something else'}, which may have a {self.name} too"
+            return UNSURE, f"it stands in a block on {('an ' if name[0] in 'AEIOU' else 'a ') + name if name else 'something else'}, which may have a {self.name} too"
         return (OTHER, "") if any(node.scope.split(".")[-1] == name for node in self.rivals) else None
 
     def _runs_on(self, file, called, before, given):
@@ -2145,7 +2454,10 @@ class _Rename:
             if called == "run" and what == before or re.search(r"(?:^|[^\w.])this$", what):
                 return None  # ``run { ... }``: there is nothing it would run on but what is around it
             return self._class_of(file, what)
-        return _BLOCKS_ON[called] if called in _BLOCKS_ON else self._given_a_block_on(called)
+        if called not in _BLOCKS_ON or self._definitions_of(called):
+            return self._given_a_block_on(file, called)
+        on = _BLOCKS_ON[called]
+        return None if on in _BLOCKS_WITH and self.name not in _BLOCKS_WITH[on] and not self._imports_another(file) else on
 
     @staticmethod
     def _class_of(file, what):
@@ -2154,13 +2466,19 @@ class _Rename:
         named = re.search(r"(?<![\w.)\]])(\w+)$", what)
         return made.group(1) if made else file.model["vars"].get(named.group(1), "") if named else ""
 
-    def _given_a_block_on(self, called):
+    def _given_a_block_on(self, file, called):
         """The class that the function [called] runs a block on by its parameter, ``block: Scope.() -> Unit``, see _runs_on."""
         ours = [self._line_of(self.graph.Node(path, symbol, "kotlin")) for path, symbol in self._definitions_of(called) if symbol["k"] in ("function", "method")]
         typed = [found.group(1) for found in (re.search(r":\s*\(?\s*(?:suspend\s+)?([A-Za-z_]\w*)(?:<[^()]*>)?\s*\.\s*\(", line) for line in ours) if found]
         if typed:
             return typed[0] if len(typed[0]) > 1 else ""
-        return "" if not ours and self.name in _BLOCK_METHODS else None
+        if ours:
+            return None
+        return "" if self.name in _BLOCK_METHODS or re.match(r"build[A-Z]", called) or self._imports_another(file) and called not in self.graph._KNOWN_LAMBDAS | _PLAIN_BLOCKS else None  # skipcq: PYL-W0212
+
+    def _imports_another(self, file):
+        """Whether the Kotlin file has the name from elsewhere as well, by itself: ``import kotlinx.serialization.json.put``."""
+        return any((alias or fq.rpartition(".")[2]) == self.name and not self._full_name(fq.split(".")) for fq, alias, wildcard in file.model.get("imp", []) if not wildcard)
 
     def _nearer_than_the_class(self, file, site, around):
         """The verdict that something between the use and the class [around] it gives: what claims the name there, or an object."""
@@ -2319,6 +2637,13 @@ class _Rename:
             return EXACT, ""
         return (UNSURE, f"'{name}' may be the module that {_label(min(handed))} hands on") if handed else None
 
+    def _names_for_others(self, path, is_home):
+        """The names that the file [path] gives a module that [is_home] for whoever imports them from it."""
+        if self.kin != "python":
+            return _js_names_for_others(S._read_text(path) or "", is_home)  # skipcq: PYL-W0212
+        modules = _modules_in(self.graph, path)
+        return {name for name, module in modules.brought.items() if is_home(module)} if modules else set()
+
     def _modules_by_name(self):
         """{name: the files that give a module with the renamed name to others as a name of their own}: ``export * as core from
         "./core"``, ``from . import core as api``."""
@@ -2326,19 +2651,29 @@ class _Rename:
             self._handed_names = {}
             for home in list(self.homes):
                 for path in self._naming(home.path):
-                    for name in _names_for_others(S._read_text(path) or "", self.kin, lambda module, path=path, home=home: self._is_module(module, path, home.path)):  # skipcq: PYL-W0212
+                    if self.kin == "python" and not any(_PY_MAY_IMPORT.search(text) for _, text, _ in self._naming(home.path)[path]):
+                        continue
+                    for name in self._names_for_others(path, functools.partial(self._is_module, path=path, home=home.path)):
                         self._handed_names.setdefault(name, set()).add(path)
         return self._handed_names
 
     def _own_value(self, file, caller):
         """Whether the function around a use, in a file no tree read, declares a parameter or a local of the name."""
-        if file.python is not None or self.target.is_class or caller.kind == "file" or caller.is_class:
+        if file.python is not None or self.target.is_class:
             return False
-        name = re.escape(self.name)
+        return self._declares(file, caller, self.name)
+
+    def _declares(self, file, caller, name):
+        """Whether the text of the function [caller] in [file] declares a parameter or a local [name]."""
+        if caller.kind == "file" or caller.is_class:
+            return False
+        name = re.escape(name)
         lines = ["" if (file.path, number) in self.family.rows else file.lines[number - 1] for number in range(caller.line, min(caller.end, len(file.lines)) + 1)]
         head, body = "\n".join(lines[:6]).split("{")[0], "\n".join(lines)
         if re.search(rf"[(,]\s*(?:[\w$<>\[\].?]+\s+)?{name}\s*[,):=?]", head) or re.search(rf"\b(?:val|var|let|const)\s+{name}\b|\b{name}\s*:=", body):
             return True
+        if file.family == "go":
+            return re.search(rf"[(,]\s*{name}\s+[*\[\w]", head) is not None or re.search(rf"\b{name}\s*,[^=\n]*:=", body) is not None
         # Taken out of an object: ``const { name } = it``, ``({ name }) =>``.
         apart = rf"\{{(?:[^{{}}]*[\s,:])?{name}\s*(?:[,=][^{{}}]*)?\}}\s*(?:=(?![=>])|(?::[^(){{}}]*)?(?:,[^(){{}}]*)?\)\s*(?::[^={{}};]*)?(?:=>|\{{))"
         return file.family == "js" and re.search(apart, body) is not None
@@ -2381,6 +2716,20 @@ class _Rename:
             f"{self.target.label} overrides a method of a class outside the project ({outside}): {label} calls that one through super at "
             f"{_label(path)}:{line}. Renamed, it would override nothing"
         )
+
+    def refuse_hidden(self, places):
+        """Raises where Go would no longer let one of [places] see what is renamed: a name of a package that starts with a
+        small letter is only for that package."""
+        if self.target.lang != "go" or not self.name[:1].isupper() or self.new[:1].isupper():
+            return
+        models = _models(self.graph, sorted({self.target.path, *(place.path for place in places)}))
+        packages = {path: (os.path.dirname(path), model.get("pkg", "")) for path, model in models.items()}
+        for place in sorted(places, key=lambda each: (each.path, each.number)):
+            if packages.get(place.path) != packages.get(self.target.path):
+                raise S.ToolError(
+                    f"{_label(place.path)}:{place.number} uses {self.name} from another package: named {self.new}, with a small letter "
+                    "first, only its own package could use it"
+                )
 
     def refuse_taken(self):
         """Raises where a scope the renamed definitions stand in already has the new name."""
@@ -2506,7 +2855,7 @@ def _where(places, limit=6):
 
 def _changes(edit, picked, name, new, keyed):
     """The changes that write [new] at the places [picked]: where [keyed] says that the name there is an object's key and a value
-    at once, only for the "value" or only for the "key"."""
+    at once, only for the "value" or only for the "key", and where what is imported keeps its name, "as" that."""
     by_path = {}
     for place in picked:
         by_path.setdefault(place.path, []).append(place)
@@ -2522,7 +2871,7 @@ def _changes(edit, picked, name, new, keyed):
             at = place.column + (marked and place.number == 1)
             if line[at : at + len(name)] != name:
                 raise S.ToolError(f"{_label(path)}:{place.number} changed while it was read; nothing was written. Call the tool again.")
-            written = {"value": f"{name}: {new}", "key": f"{new}: {name}"}.get(keyed.get((place.path, place.number, place.column)), new)
+            written = {"value": f"{name}: {new}", "key": f"{new}: {name}", "as": f"{new} as {name}"}.get(keyed.get((place.path, place.number, place.column)), new)
             lines[place.number - 1] = line[:at] + written + line[at + len(name) :]
         change = edit.Change(Path(path), before, stamp)
         change.after = "\n".join(lines)
@@ -2618,7 +2967,7 @@ def _remarks(rename, places, picked):
     others = [place for place in places if place.level == OTHER and place not in picked]
     if others:
         rows.append(f"{len(others)} place(s) where {name} is something else left alone ({_where(others, MAX_ELSEWHERE)}).")
-    if rename.family.outside and rename.typed:
+    if rename.family.outside and target.member:
         outside = ", ".join(sorted(rename.family.outside)[:6])
         rows.append(f"The classes that have {name} stand on types outside the project ({outside}): if one of those declares {name}, do not rename it.")
     rows += [*rename.family.notes, *_mentioned_in(rename)]
@@ -2639,6 +2988,7 @@ def tool_rename_symbol(args):
     places = rename.places()
     rename.refuse_handed()
     picked = {place for place in places if (place.level or 0) >= graph.LEVELS[level_name]} | _chosen(places, _also(args))
+    rename.refuse_hidden(picked)
     left = rename.nearest([place for place in places if place.level and place not in picked])
     header = _header(target, new_name, picked)
     undecided = _undecided(left, level_name, dry_run) if left and not leave else []
