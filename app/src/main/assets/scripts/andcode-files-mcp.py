@@ -3181,6 +3181,114 @@ def _check_typescript(paths):
     return found
 
 
+# JavaScript is compiled, never run, in one node process for all the files of a call: node --check takes one file, and a node
+# of its own takes a phone longer to start than to read a hundred. What this does not compile, or cannot tell the kind of,
+# goes to node --check, which has the last word and says what is wrong.
+NODE_SUFFIXES = (".js", ".mjs", ".cjs")
+JS_COMPILE_SCRIPT = r"""
+const fs = require("fs"), path = require("path"), vm = require("vm");
+const [major, minor] = process.versions.node.split(".").map(Number);
+// Whether this node looks into a file that no package.json says the kind of.
+const looks = major > 22 || (major === 22 && minor >= 7) || (major === 20 && minor >= 19);
+const utf8 = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
+const kinds = new Map();
+function kindIn(folder) {
+  if (kinds.has(folder)) return kinds.get(folder);
+  const above = path.dirname(folder);
+  let kind;
+  try {
+    if (path.basename(folder) === "node_modules") kind = "none";
+    else {
+      const said = JSON.parse(utf8.decode(fs.readFileSync(path.join(folder, "package.json"))));
+      const plain = said !== null && typeof said === "object" && !Array.isArray(said);
+      kind = !plain || !["undefined", "string"].includes(typeof said.type) ? "unknown" : said.type || "none";
+    }
+  } catch (e) {
+    kind = !e.syscall ? "unknown" : above === folder ? "none" : kindIn(above); // not one it can read, or none here
+  }
+  kinds.set(folder, kind);
+  return kind;
+}
+const given = ["exports", "require", "module", "__filename", "__dirname"];
+const compiles = (make) => { try { make(); return true; } catch (e) { return false; } };
+const left = [];
+for (const file of JSON.parse(fs.readFileSync(0, "utf8"))) {
+  let text, real; // the kind goes by where a link leads
+  try {
+    if (fs.statSync(file).size > Number(process.argv[1])) continue;
+    text = fs.readFileSync(file, "utf8");
+    real = fs.realpathSync(file);
+  } catch (e) { left.push(file); continue; }
+  if (text.startsWith("#!")) text = "//" + text;
+  const script = () => vm.compileFunction(text, given, {filename: file});
+  const module = () => new vm.SourceTextModule(text, {identifier: file});
+  const suffix = path.extname(real).toLowerCase();
+  const kind = suffix === ".mjs" ? "module" : suffix === ".cjs" ? "commonjs" : suffix === ".js" ? kindIn(path.dirname(real)) : "unknown";
+  const fine = kind === "module" ? compiles(module)
+    : kind === "commonjs" ? compiles(script)
+    : kind === "none" && (compiles(script) || (looks && !(major === 20 && /\bfor\s+await\b/.test(text)) && compiles(module))); // node 20 takes none at the top there
+  if (!fine) left.push(file);
+}
+process.stdout.write(JSON.stringify(left));
+"""
+# Fewer than this are as soon checked one by one, and one process is given no more than this many or this much text, as it keeps
+# four times its size in memory.
+JS_TOGETHER = 3
+JS_AT_ONCE = 2000
+JS_AT_ONCE_BYTES = 40_000_000
+
+
+def _in_batches(paths):
+    """[paths] in lists of at most JS_AT_ONCE files and about JS_AT_ONCE_BYTES."""
+    batch, size = [], 0
+    for path in paths:
+        try:
+            more = os.stat(path).st_size
+        except OSError:
+            more = 0
+        if batch and (len(batch) == JS_AT_ONCE or size + more > JS_AT_ONCE_BYTES):
+            yield batch
+            batch, size = [], 0
+        batch.append(path)
+        size += more
+    if batch:
+        yield batch
+
+
+def _uncompiled(paths):
+    """Those of the JavaScript files [paths] that are left to node --check, one by one: all, where one process for them fails."""
+    left = set()
+    if len(paths) < JS_TOGETHER:
+        return set(paths)
+    command = [_which("node"), "--experimental-vm-modules", "--no-warnings", "-e", JS_COMPILE_SCRIPT, str(MAX_PARSE_BYTES)]
+    for batch in _in_batches(paths):
+        try:
+            result = _run(command, stdin=json.dumps([str(path) for path in batch]), timeout=60)
+            left.update(batch if result is None or result[0] != 0 else map(Path, json.loads(result[1])))
+        except (ToolError, ValueError):
+            left.update(batch)
+    return left
+
+
+# What node --check says: the file and the line, that line, a mark below it, and then the error.
+_NODE_SAYS = re.compile(r"\A([^\n]*):(\d+)\n(?:[^\n]*\n)*?(?:\w*Error): ([^\n]+)")
+
+
+def _check_javascript(path, _text):
+    """What node --check says is wrong in the file [path], or None."""
+    said = _run([_which("node"), "--no-warnings", "--check", str(path)], timeout=30)
+    if said is None or said[0] == 0:
+        return None
+    found = _NODE_SAYS.match(said[2])
+    where = found[1] if found else ""
+    if where.startswith("file://"):
+        from urllib.parse import unquote  # here, as few calls come to a module that is broken
+
+        where = unquote(where[len("file://") :])
+    # A line of another file is none of this one's: node's own, where it says that a package.json is broken.
+    return _shorten(f"line {found[2]}: {found[3]}" if where in (str(path), os.path.realpath(path)) else " ".join(said[2].split()) or f"exit {said[0]}", 400)
+
+
 def _checker_for(path):
     suffix = path.suffix.lower()
     if suffix == ".py":
@@ -3194,8 +3302,8 @@ def _checker_for(path):
         return "xml", _check_xml
     if suffix in (".sh", ".bash"):
         return "shell", _check_command(["bash", "-n"])
-    if suffix in (".js", ".mjs", ".cjs") and _which("node"):
-        return "javascript", _check_command([_which("node"), "--check"])
+    if suffix in NODE_SUFFIXES and _which("node"):
+        return "javascript", _check_javascript
     return None, None
 
 
@@ -3547,7 +3655,139 @@ def _linter_env(linter):
     return env
 
 
-# Each linter with its settings, its limits and its failures; the complexity predates the paths being kept. skipcq: PY-R1000
+def _run_step(step, deadline, trusted):
+    """(what the linter of [step], one of _linter_steps, found, or None where it did not check the files, and a note or None)."""
+    if isinstance(step, str):
+        return None, step
+    linter, exe, cwd, batch = step
+    remaining = deadline - time.monotonic()
+    if remaining < LINT_MIN_SLICE_S:
+        return None, f"{linter['name']} skipped: out of time; check fewer files"
+    rel = [_file_arg(path, cwd) for path in batch]
+    command = linter["command"](exe, rel, cwd, trusted) if linter["name"] == "flake8" else linter["command"](exe, rel, cwd)
+    try:
+        result = _run(command, cwd=cwd, timeout=int(min(LINT_TIMEOUT_S, remaining)), env=_linter_env(linter))
+        return (None, None) if result is None else (linter["parse"](*result, cwd), None)
+    except ToolError:
+        return None, f"{linter['name']} took too long in {_show(cwd)}; check fewer files"
+    except (LintFailed, OSError, ValueError, KeyError) as exc:
+        detail = " ".join([line.strip() for line in str(exc).splitlines() if line.strip()][:3]) or "no output"
+        return None, f"{linter['name']} failed in {_show(cwd)}: {_shorten(detail, 300)}"
+
+
+# Linters that run side by side, as most use one core: two, and one where less than this is free, as pyright and ktlint
+# take half a gigabyte each. Never the same one twice: two of mypy wait for each other's cache, tens of seconds long.
+LINTERS_AT_ONCE = 2
+LINT_ALONE_BELOW_MB = 2048
+
+
+def _run_steps(steps, deadline, trusted):
+    """What _run_step gives for each of [steps], in their order. A linter that checks a whole project comes after the others,
+    alone: it takes the memory of several."""
+    waiting, found, free = {}, {}, _available_mb()
+    for number, step in enumerate(steps):
+        if not isinstance(step, str) and not step[0].get("project"):
+            waiting.setdefault(step[0]["name"], []).append(number)
+    waiting = list(waiting.values())
+
+    def work():
+        while waiting:
+            try:
+                numbers = waiting.pop(0)
+            except IndexError:  # the other one took it
+                return
+            for number in numbers:
+                found[number] = _run_step(steps[number], deadline, trusted)
+
+    # Daemons, as those of a pool are not: a server that is told to end would first run all that waits.
+    at_once = 1 if free is not None and free < LINT_ALONE_BELOW_MB else LINTERS_AT_ONCE
+    workers = [threading.Thread(target=work, daemon=True) for _ in range(min(at_once, len(waiting)))]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    # What an error kept from being run is run here, where the caller hears of it.
+    return [found[number] if number in found else _run_step(step, deadline, trusted) for number, step in enumerate(steps)]
+
+
+def _linter_groups(linter, own, base, trusted, missing, unconfigured):
+    """{(program, folder it runs in): files} for the files [own] of [linter]. Where it is not installed, or no file says
+    how it is to be run, [missing] or [unconfigured] is told."""
+    groups = {}
+    for path in own:
+        cwd = base
+        if "config" in linter:
+            cwd = _config_dir(path, base, *linter["config"])
+            if cwd is None:
+                unconfigured.setdefault(linter["name"], linter["config"])
+                continue
+        exe = _local_tool(linter["name"], path.parent, base, trusted)
+        if exe is None:
+            missing.setdefault(linter["kind"], linter["name"])
+            continue
+        groups.setdefault((exe, cwd), []).append(path)
+    return groups
+
+
+def _too_large(linter, cwd):
+    """The note that [linter], which checks the whole project in [cwd], leaves it out, or None where it is not too large."""
+    limit = _project_linter_files()
+    if _source_file_count(cwd, linter["suffixes"], limit + 1) <= limit:
+        return None
+    shown = _show(cwd)
+    return (
+        f"{linter['name']} skipped: it checks the whole project in {'this folder' if shown == '.' else shown}, "
+        f"which has more than {limit} {linter['kind']} file(s), whatever is changed here. "
+        f"Pass linters: ['{linter['name']}'] to run it"
+    )
+
+
+def _linter_steps(linter, groups, named):
+    """A note, or (linter, program, folder, files) for each run, for each of the [groups] of [linter]."""
+    steps, whole = [], linter.get("project")
+    for (exe, cwd), paths in sorted(groups.items(), key=lambda item: str(item[0][1])):
+        note = _too_large(linter, cwd) if whole and linter["name"] not in named else None
+        size = len(paths) if whole else LINT_BATCH
+        steps += [note] if note else [(linter, exe, cwd, paths[i : i + size]) for i in range(0, len(paths), size)]
+    return steps
+
+
+def _planned(files, base, wanted, trusted, named):
+    """
+    What _lint has to do for [files]: ([a step of _linter_steps, ...] in the order they are reported in, {kind of linter: one that is not installed}, {linter: the settings it did not find}, [the linters that load
+    the project's own code, left out], {the linters that run}).
+    """
+    steps, missing, unconfigured, untrusted, present = [], {}, {}, [], set()
+    for linter in LINTERS:
+        own = [path for path in files if path.suffix.lower() in linter["suffixes"]] if linter["name"] in wanted else []
+        if not own or linter.get("unless") in present:
+            continue
+        if linter.get("runs_project_code") and not trusted:
+            if any("config" not in linter or _config_dir(path, base, *linter["config"]) for path in own):
+                untrusted.append(linter["name"])
+            continue
+        groups = _linter_groups(linter, own, base, trusted, missing, unconfigured)
+        if not groups:
+            continue
+        present.add(linter["name"])
+        missing.pop(linter["kind"], None)
+        steps += _linter_steps(linter, groups, named)
+    return steps, missing, unconfigured, untrusted, present
+
+
+def _not_run(missing, unconfigured, untrusted, ran, present):
+    """A note for each kind of linter that did not run, and why."""
+    notes = [f"no {kind} linter installed (for example {name})" for kind, name in sorted(missing.items())]
+    for name, configs in sorted(unconfigured.items()):
+        # Installed but not run is easy to take for "ran and found nothing": say so.
+        if name not in ran and name not in present and _which(name):
+            files_named = list(dict.fromkeys(list(configs[0])[:4] + [f"a section in {f}" for f, _ in configs[1]]))
+            notes.append(f"{name} is installed but was not run: it runs only where the project configures it ({', '.join(files_named)})")
+    if untrusted:
+        notes.append(f"{', '.join(untrusted)} not run: files_check runs nothing that loads the project's own code; use files_lint")
+    return notes
+
+
 def _lint(files, base, wanted, deadline, trusted=False, named=frozenset()):
     """Runs each installed linter once per project on [files]; returns (problems, notes, ran).
 
@@ -3555,100 +3795,25 @@ def _lint(files, base, wanted, deadline, trusted=False, named=frozenset()):
     the project's own code; files_lint passes [trusted]. The linters named in [named] were asked for by name,
     so one that checks the whole project runs however large the project is.
     """
-    problems, notes, ran, missing = [], [], {}, {}
-    untrusted_skipped = []
-    unconfigured = {}  # linter name -> the config files it needs, for linters that found none
+    problems, notes, ran = [], [], {}
     # The project may have changed since the last call; the caches only serve this one.
     _config_dir_from.cache_clear()
     _local_tool.cache_clear()
     _installed.cache_clear()
     file_set = {_canonical(path) for path in files}
-    present = set()
-    for linter in LINTERS:
-        if linter["name"] not in wanted:
+    steps, missing, unconfigured, untrusted, present = _planned(files, base, wanted, trusted, named)
+    for step, (found, note) in zip(steps, _run_steps(steps, deadline, trusted)):
+        if note and note not in notes:
+            notes.append(note)
+        if found is None:
             continue
-        own = [path for path in files if path.suffix.lower() in linter["suffixes"]]
-        if not own:
-            continue
-        if linter.get("unless") in present:
-            continue
-        if linter.get("runs_project_code") and not trusted:
-            if any("config" not in linter or _config_dir(path, base, *linter["config"]) for path in own):
-                untrusted_skipped.append(linter["name"])
-            continue
-        groups = {}
-        for path in own:
-            if "config" in linter:
-                cwd = _config_dir(path, base, *linter["config"])
-                if cwd is None:
-                    unconfigured.setdefault(linter["name"], linter["config"])
-                    continue
-            else:
-                cwd = base
-            exe = _local_tool(linter["name"], path.parent, base, trusted)
-            if exe is None:
-                missing.setdefault(linter["kind"], linter["name"])
-                continue
-            groups.setdefault((exe, cwd), []).append(path)
-        if not groups:
-            continue
-        present.add(linter["name"])
-        missing.pop(linter["kind"], None)
-        for (exe, cwd), paths in sorted(groups.items(), key=lambda item: str(item[0][1])):
-            batches = [paths] if linter.get("project") else [paths[i:i + LINT_BATCH] for i in range(0, len(paths), LINT_BATCH)]
-            if linter.get("project") and linter["name"] not in named:
-                limit = _project_linter_files()
-                if _source_file_count(cwd, linter["suffixes"], limit + 1) > limit:
-                    shown = _show(cwd)
-                    notes.append(
-                        f"{linter['name']} skipped: it checks the whole project in {'this folder' if shown == '.' else shown}, "
-                        f"which has more than {limit} {linter['kind']} file(s), whatever is changed here. "
-                        f"Pass linters: ['{linter['name']}'] to run it"
-                    )
-                    continue
-            for batch in batches:
-                remaining = deadline - time.monotonic()
-                if remaining < LINT_MIN_SLICE_S:
-                    notes.append(f"{linter['name']} skipped: out of time; check fewer files")
-                    break
-                rel = [_file_arg(path, cwd) for path in batch]
-                command = (
-                    linter["command"](exe, rel, cwd, trusted) if linter["name"] == "flake8" else linter["command"](exe, rel, cwd)
-                )
-                try:
-                    result = _run(command, cwd=cwd, timeout=int(min(LINT_TIMEOUT_S, remaining)), env=_linter_env(linter))
-                    if result is None:
-                        continue
-                    found = linter["parse"](*result, cwd)
-                except ToolError:
-                    notes.append(f"{linter['name']} took too long in {_show(cwd)}; check fewer files")
-                    continue
-                except (LintFailed, OSError, ValueError, KeyError) as exc:
-                    detail = " ".join([line.strip() for line in str(exc).splitlines() if line.strip()][:3]) or "no output"
-                    notes.append(f"{linter['name']} failed in {_show(cwd)}: {_shorten(detail, 300)}")
-                    continue
-                ran[linter["name"]] = ran.get(linter["name"], 0) + len(batch)
-                elsewhere = 0
-                for path, line, col, message in found:
-                    resolved = _canonical(path)
-                    if resolved not in file_set:
-                        elsewhere += 1
-                        continue
-                    problems.append((str(_show(resolved)), line, col, linter["name"], message.strip()))
-                if elsewhere:
-                    notes.append(f"{linter['name']}: {elsewhere} more in files not checked here")
-    for kind, name in sorted(missing.items()):
-        notes.append(f"no {kind} linter installed (for example {name})")
-    for name, configs in sorted(unconfigured.items()):
-        # Installed but not run is easy to take for "ran and found nothing": say so.
-        if name not in ran and name not in present and _which(name):
-            files_named = list(dict.fromkeys(list(configs[0])[:4] + [f"a section in {f}" for f, _ in configs[1]]))
-            notes.append(f"{name} is installed but was not run: it runs only where the project configures it ({', '.join(files_named)})")
-    if untrusted_skipped:
-        notes.append(
-            f"{', '.join(untrusted_skipped)} not run: files_check runs nothing that loads the project's own code; use files_lint"
-        )
-    return problems, notes, ran
+        name = step[0]["name"]
+        ran[name] = ran.get(name, 0) + len(step[3])
+        inside = [(resolved, *rest) for resolved, *rest in ((_canonical(path), *rest) for path, *rest in found) if resolved in file_set]
+        problems += [(str(_show(path)), line, col, name, message.strip()) for path, line, col, message in inside]
+        if len(inside) < len(found):
+            notes.append(f"{name}: {len(found) - len(inside)} more in files not checked here")
+    return problems, notes + _not_run(missing, unconfigured, untrusted, ran, present), ran
 
 
 def tool_lint(args):
@@ -3681,6 +3846,7 @@ def tool_check(args, trusted=False):
     typescript = [path for path in files[:max_files] if path.suffix.lower() in TS_SYNTAX_SUFFIXES]
     ts_errors = _check_typescript(typescript) if typescript else {}
     unparsed_ts = len(typescript) if ts_errors is None else 0
+    javascript = _uncompiled([path for path in files[:max_files] if path.suffix.lower() in NODE_SUFFIXES]) if _which("node") else ()
     for path in files[:max_files]:
         text = _read_text(path, marked=path.suffix.lower() != ".py")  # which Python allows, and JSON does not
         if text is None:
@@ -3690,7 +3856,7 @@ def tool_check(args, trusted=False):
         found = []
         if checker is not None:
             checked[language] = checked.get(language, 0) + 1
-            error = checker(path, text)
+            error = checker(path, text) if language != "javascript" or path in javascript else None
             if error:
                 found.append(f"{language} syntax: {error}")
         elif ts_errors is not None and path.suffix.lower() in TS_SYNTAX_SUFFIXES:
