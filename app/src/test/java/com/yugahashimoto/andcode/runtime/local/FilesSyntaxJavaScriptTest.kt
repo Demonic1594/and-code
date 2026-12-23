@@ -140,7 +140,8 @@ class FilesSyntaxJavaScriptTest : FilesScriptProject() {
             ),
             uses("Store.save", STORE, 3)[USER],
         )
-        assertEquals(setOf(USER, STORE), uses("Store.save", STORE, 3).keys)
+        // The other class of the name is there with its definition only.
+        assertEquals(setOf(STORE, USER, "src/other/Store.java"), uses("Store.save", STORE, 3).keys)
         assertEquals(listOf("4: calls Store.save in Far.six"), uses("Store.save", "src/other/Store.java", 3)["src/demo/Far.java"])
         // Inherited: the file of the class it is called on says nothing of it.
         assertEquals(listOf("9: calls Base.close in User.five"), uses("Base.close", "src/demo/Base.java", 3)[USER])
