@@ -1060,7 +1060,20 @@ def _ranked_map(root, files, symbols, head, max_files, max_chars):
     """The map of the project at [root] whose [files] have no room in [max_chars]: up to [max_files] of them, those that say
     most of it first, and then how many more are in which folder. [symbols] holds those of the files read so far."""
     names = {path: os.path.relpath(path, root).replace(os.sep, "/") for path in files}
-    counts = _imported_by(root, sorted(names.values()))
+    found = _imported_by(root, sorted(names.values()))
+    counts = {path: len((found or {}).get(name, ())) for path, name in names.items()}
+    ranked = _most_first(names, counts)
+    room = max_chars * MAP_SHARE - len(head) - 200  # the rest of the first line
+    shown, left = _shown_files(ranked[:max_files], symbols, counts, room)
+    how = "where it starts, then " + ("what most others import" if found else "by path, as counting imports takes too long without ripgrep" if found is None else "by path")
+    head += f" ({len(shown)} shown: {how}; at most {MAP_ROWS} definitions each)"
+    text = "\n".join([head, *shown])
+    return text + _folders_left(root, [names[path] for path in left + ranked[max_files:]], max_chars - len(text))
+
+
+def _most_first(names, counts):
+    """The files of [names] in the order of how much they say of the project: where it starts, then what most others import, by
+    [counts], with tests and build scripts last."""
     starts = [name for name in names.values() if STARTS.fullmatch(name.rpartition("/")[2]) and not _rank(name, "")]
     starts = set(sorted(starts, key=lambda name: (name.count("/"), name))[:MAP_ENTRIES])
 
@@ -1068,21 +1081,19 @@ def _ranked_map(root, files, symbols, head, max_files, max_chars):
         name = names[path]
         size = path.stat().st_size if name.endswith(".go") and path.is_file() else 0  # the files of a Go package are imported as one
         # A build script defines what no other file imports, and says little of what the project is.
-        return _rank(name, ""), name.endswith(".kts"), name not in starts, -len((counts or {}).get(name, ())), -size, name
+        return _rank(name, ""), name.endswith(".kts"), name not in starts, -counts[path], -size, name
 
-    ranked = sorted(files, key=order)
-    room = max_chars * MAP_SHARE - len(head) - 200  # the rest of the first line
-    shown, left = _shown_files(ranked[:max_files], symbols, {path: len((counts or {}).get(names[path], ())) for path in files}, room)
-    how = "where it starts, then " + ("what most others import" if counts else "by path, as counting imports takes too long without ripgrep" if counts is None else "by path")
-    head += f" ({len(shown)} shown: {how}; at most {MAP_ROWS} definitions each)"
-    text = "\n".join([head, *shown])
-    left = [names[path] for path in left + ranked[max_files:]]
-    for most in (MAP_FOLDERS, MAP_FOLDERS // 2, MAP_FOLDERS // 4, 3):
+    return sorted(names, key=order)
+
+
+def _folders_left(root, left, room):
+    """What a map says after its files of those [left] out, by folder, in as many rows as have [room]; "" for none."""
+    for most in (MAP_FOLDERS, MAP_FOLDERS // 2, MAP_FOLDERS // 4, 3) if left else ():
         rows = [f"  {_show(root / folder)}{os.sep} ({count})" for folder, count in _by_folder(left, most)]
-        rest = "\n".join(["Not shown, by folder (pass one as path for its map):", *rows])
-        if left and len(text) + 1 + len(rest) <= max_chars:
-            return f"{text}\n{rest}"
-    return text
+        rest = "\n".join(["\nNot shown, by folder (pass one as path for its map):", *rows])
+        if len(rest) <= room:
+            return rest
+    return ""
 
 
 def _shown_files(ranked, symbols, counts, room):
