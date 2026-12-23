@@ -750,7 +750,7 @@ def _top_for(directory):
     found = None
     current, passed = directory, []
     for _ in range(64):
-        if str(current) in _top_of_dir:
+        if _top_of_dir.get(str(current)) is not None:  # that one above has none may be no longer so
             found = _top_of_dir[str(current)]
             break
         passed.append(str(current))
