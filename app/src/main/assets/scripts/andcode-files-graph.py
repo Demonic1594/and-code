@@ -3191,7 +3191,7 @@ def _java_level(site, candidate):
         site["members"] = _java_members(site)
     found, _, _ = site["members"]
     reading = _read_of(candidate)[0]
-    if reading is None or found is None:
+    if reading is None or found is None and site["use"][3]:
         return None
     mine = [(start, held) for line in candidate.lines for start, held in _defined(reading, candidate.name, line)]
     if not mine:
@@ -3207,13 +3207,24 @@ def _java_member_level(site, candidate, reading, mine):
     starts = [start for start, _ in mine]
     owners = [_Typed("", candidate.path, _nesting(reading)[start]) for start in starts]
     if not found:
-        return _where_none_is_found(typed, owners, site["use"][0])
+        return _where_none_is_found(typed, owners, site["use"][0]) if site["use"][3] else _by_static_import(site["model"], candidate, found == [])
     rows = [row for row in found if row[0] == candidate.path and row[1] in starts]
     if rows:
         return 3 if any(_declarer(row).same(_declarer(found[0])) for row in rows) else 2
     if all("static" in held[9].split(",") for _, held in mine) or _that_take(site, [(candidate.path, *each) for each in mine], []) == []:
         return 0
     return _java_other_level(owners, typed, on_a_value)
+
+
+def _by_static_import(model, candidate, alone):
+    """As _java_level, for a name alone that no class around is known to have, by what the file of the [model] imports of a class
+    by that name, or of all that the class of [candidate] has: 0 where it imports neither. None there, and never 3, where
+    it is not said that the imports are [alone]: a class of a library that one around stands on may have the name first."""
+    named = _imported_as(model, candidate.name)
+    outer = ".".join(filter(None, [_package_of(candidate.path), candidate.scope]))
+    if named:
+        return (3 if alone else 2) if f"{outer}.{candidate.name}" in named else 0
+    return 2 if any(wildcard and fq == outer for fq, _, wildcard in model.get("imp", [])) else 0 if alone else None
 
 
 def _where_none_is_found(typed, owners, name):

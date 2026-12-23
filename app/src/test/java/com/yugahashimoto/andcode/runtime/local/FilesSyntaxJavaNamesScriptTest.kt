@@ -13,8 +13,8 @@ class FilesSyntaxJavaNamesScriptTest : FilesJavaProject() {
     fun `a value whose type is written with the class around it, or with its package, is of that type`() {
         write("src/demo/Holder.java", DEMO, "public class Holder {", "    public static class Part { public void turn() {} }", "}")
         write(USER, DEMO, A_USER, "    void one(Holder.Part part) { part.turn(); }", "}")
-        write("src/far/Far.java", "package far;", "class Far {", "    void two(demo.Holder.Part part) { part.turn(); }", "}")
-        write("src/far/Holder.java", "package far;", "class Holder {", "    static class Part { void turn() {} }", "}")
+        write("src/far/Far.java", FAR, "class Far {", "    void two(demo.Holder.Part part) { part.turn(); }", "}")
+        write("src/far/Holder.java", FAR, "class Holder {", "    static class Part { void turn() {} }", "}")
         assertEquals(listOf("3 exact: User.one", "3 exact: Far.two"), callers("demo.Holder.Part.turn"))
         assertEquals(emptyList<String>(), callers("far.Holder.Part.turn"))
         rename("demo.Holder.Part.turn", "spin")
@@ -25,7 +25,7 @@ class FilesSyntaxJavaNamesScriptTest : FilesJavaProject() {
     fun `a nested type is inherited, and an import of all that a class has brings it in`() {
         write(TABLE, DEMO, "public class Table {", "    public static class Cell {}", "}")
         write("src/demo/Sheet.java", DEMO, "class Sheet extends Table {", "    Cell make() { return new Cell(); }", "}")
-        write("src/far/Far.java", "package far;", "import demo.Table.*;", "class Far {", "    Object two() { return new Cell(); }", "}")
+        write("src/far/Far.java", FAR, "import demo.Table.*;", "class Far {", "    Object two() { return new Cell(); }", "}")
         write("src/demo/Lone.java", DEMO, "class Lone {", "    static class Cell {}", "    Cell three() { return new Cell(); }", "}")
         assertEquals(listOf("3 exact: Sheet.make (use)", "4 exact: Far.two"), callers("Table.Cell"))
         assertEquals(listOf("4 exact: Lone.three (use)"), callers("Lone.Cell"))
@@ -76,6 +76,31 @@ class FilesSyntaxJavaNamesScriptTest : FilesJavaProject() {
     }
 
     @Test
+    fun `a name that no class around has is what a static import brings in`() {
+        for (name in listOf("Tools", "Others")) {
+            val methods = "public static int size() { return 1; } public static int none() { return 1; }"
+            write("src/far/$name.java", FAR, "public class $name { $methods }")
+        }
+        write(
+            USER,
+            DEMO,
+            "import static far.Tools.size;",
+            "import static far.Others.*;",
+            A_USER,
+            "    int one() { return size(); }",
+            "    int two() { return none(); }",
+            "}",
+            "class Held extends java.util.ArrayList<String> {",
+            "    int three() { return size(); }",
+            "}",
+        )
+        // What a class of a library hands down comes first, and is not known.
+        assertEquals(listOf("5 exact: User.one", "9 likely: Held.three"), callers("Tools.size").sorted())
+        assertEquals(listOf("6 likely: User.two"), callers("Others.none"))
+        assertEquals(emptyList<String>(), callers("Others.size") + callers("Tools.none"))
+    }
+
+    @Test
     fun `a method of an object in a field is none of the class around it`() {
         write(
             USER,
@@ -114,6 +139,7 @@ class FilesSyntaxJavaNamesScriptTest : FilesJavaProject() {
     ) = tool("files_rename_symbol", """{"symbol": "$symbol", "new_name": "$name", "dry_run": false}""")
 
     private companion object {
+        const val FAR = "package far;"
         const val USER = "src/demo/User.java"
         const val TABLE = "src/demo/Table.java"
         const val A_USER = "class User {"
