@@ -1041,7 +1041,7 @@ class _Family:
         self.notes = []
         self.overrides = False  # whether a class above declares it
         self.private = self.static = self.all_static = False  # of the method with its overloads: all private, any static, all static
-        self._named = {}
+        self.bases = S.BASES.Bases(graph, S, root, self._model)
         self._climbed = set()
         self._searched = set()
         if target.member and graph._family(target.lang) in TYPED:  # skipcq: PYL-W0212
@@ -1089,7 +1089,7 @@ class _Family:
         todo = [owner]
         while todo and len(self.types) < MAX_SUBTYPES:
             node = todo.pop()
-            for each in self.graph._find_subtypes(self.root, node, self._model(node.path), 1, MAX_SUBTYPES)[0]:  # skipcq: PYL-W0212
+            for each in self.bases.subtypes(node, 1, MAX_SUBTYPES)[0]:
                 if each.node is not None and (each.path, each.node.label) not in self.types:
                     self._model(each.path)
                     if not self._declared(each.node):
@@ -1102,7 +1102,7 @@ class _Family:
 
     def below_of(self, node):
         """The classes of the project below [node]."""
-        return [each.node for each in self.graph._find_subtypes(self.root, node, self._model(node.path), FAMILY_DEPTH, MAX_SUBTYPES)[0] if each.node is not None]  # skipcq: PYL-W0212
+        return [each.node for each in self.bases.subtypes(node, FAMILY_DEPTH, MAX_SUBTYPES)[0] if each.node is not None]
 
     def _written_as(self, model):
         """The classes an object without a name is written as, for a method of one: ``object : Shape { ... }``."""
@@ -1115,23 +1115,13 @@ class _Family:
         for number in range(self.target.line, (enclosing["s"] if enclosing else 1) - 1, -1):
             found = written.search(lines[number - 1])
             if found:
-                return self._meant(found.group(1), self.target.path, model)
+                return self.meant(re.search(rf"(?:[\w$]+\.)*{re.escape(found.group(1))}$", found.group(0)[: found.end(1) - found.start()]).group(0), self.target.path)
         return []
 
-    def _meant(self, name, path, model):
-        """[(class, how sure)] that a type called [name] in the file [path] may be, the surest of them."""
-        if name not in self._named:
-            hits = self.graph.grep_names(self.root, [name])
-            found = self.graph.definitions_in(hits, [name])[name]
-            self._named[name] = [self.graph.Node(where, sym, self.graph._language(where)) for where, sym in found if sym["k"] in self.graph.CLASS_KINDS]  # skipcq: PYL-W0212
-        rated = []
-        for node in self._named[name]:
-            if self.graph._family(node.lang) == self.graph._family(model["lang"]):  # skipcq: PYL-W0212
-                level = self.graph._sees_type(model, path, node, self.root, self._model(node.path))  # skipcq: PYL-W0212
-                if level is not None:
-                    rated.append((node, level))
-        best = max((level for _, level in rated), default=None)
-        return [(node, level) for node, level in rated if level == best]
+    def meant(self, name, path):
+        """[(class, how sure)] that a type called [name] in the file [path] may be."""
+        words = tuple(name.split("."))
+        return self.bases.meant(self.graph.Node(path, {"n": "", "k": "class", "s": 0, "e": 0, "sc": ""}, self.graph._language(path)), words)[0]  # skipcq: PYL-W0212
 
     def _model(self, path):
         """The model of the file [path], where the graph's own weighing looks for what a class stands on."""
@@ -1146,27 +1136,18 @@ class _Family:
         found, outside, seen, todo = [], set(), {node.key}, [(node, EXACT)]
         while todo:
             each, sure = todo.pop()
-            model = self._model(each.path)
-            outside |= self._namesake(each)
-            for name in model.get("sup", {}).get(each.name, ()):
-                meant = self._meant(name, each.path, model)
-                if not meant:
-                    outside.add(name)
-                for parent, level in meant:
-                    if parent.key not in seen:
-                        seen.add(parent.key)
-                        found.append((parent, min(level, sure)))
-                        todo.append((parent, min(level, sure)))
-        return found, outside - {"Any", "Object", "object"}
+            parents, unseen, elsewhere = self.bases.of(each)
+            outside |= unseen | elsewhere
+            for parent, level in parents.values():
+                if parent.key not in seen:
+                    seen.add(parent.key)
+                    found.append((parent, min(level, sure)))
+                    todo.append((parent, min(level, sure)))
+        return found, outside
 
-    @staticmethod
-    def _namesake(node):
-        """{what the class [node] stands on} where that is another module's class of the same name, ``class Request(lib.Request):``,
-        which a model leaves out."""
-        name = re.escape(node.name)
-        head = "\n".join((S._read_text(node.path) or "").split("\n")[node.line - 1 :][:20])  # skipcq: PYL-W0212
-        found = re.search(rf"\bclass\s+{name}\b[^{{\n]*?[(:,\s]((?:\w+\s*\.\s*)+{name})\b(?!\s*\.)", head)
-        return {found.group(1)} if found else set()
+    def unseen_above(self, node):
+        """The names of the project's that the class [node] stands on, whatever is between, and that are not seen to be a class."""
+        return {name for each in (node, *(up for up, _ in self.above(node)[0])) for name in self.bases.of(each)[1]}
 
     def _declared(self, node):
         """The method's symbols in the class [node]."""
@@ -1204,7 +1185,7 @@ class _Family:
 
     def _below(self, node, level):
         """[(class, how sure)] of what stands on the class [node]; the objects without a name among them are taken at once."""
-        found, notes = self.graph._find_subtypes(self.root, node, self._model(node.path), FAMILY_DEPTH, MAX_SUBTYPES)  # skipcq: PYL-W0212
+        found, notes = self.bases.subtypes(node, FAMILY_DEPTH, MAX_SUBTYPES)
         self.notes += notes
         self._searched.add(node.key)
         lines = self.graph._overrides(found, self.target.name)  # skipcq: PYL-W0212
@@ -1719,7 +1700,19 @@ class _Rename:
         untyped = self.kin not in TYPED and file.family == self.kin
         if untyped and self.method and self._is_method(file.lines, self.target.kind, self.target.scope, number):
             return UNSURE, "a method of that name in another type: both may be of one interface"
+        unseen = self._stands_on_unseen(file, number)
+        if unseen:
+            return UNSURE, f"nothing says which class {', '.join(sorted(unseen))} is that its own class stands on"
         return self._of_a_type(file, next((s["sc"] for s in file.model["syms"] if s["s"] == number and s["n"] == self.name), ""))
+
+    def _stands_on_unseen(self, file, number):
+        """The names of the project's that the class of the method declared on line [number] stands on and that are not seen to be
+        a class: it may be the one of the renamed method."""
+        if not (self.target.member and self.target.scope and file.family == self.kin and self.kin in TYPED):
+            return ()
+        around = next((s["sc"] for s in file.model["syms"] if s["s"] == number and s["n"] == self.name), "")
+        owner = next((s for s in file.model["syms"] if s["k"] in self.graph.CLASS_KINDS and self.graph._label(s) == around), None)  # skipcq: PYL-W0212
+        return self.family.unseen_above(self.graph.Node(file.path, owner, file.lang)) if owner is not None else ()
 
     def _of_a_type(self, file, scope):
         """The verdict on what the class at [scope] declares under the name: UNSURE for a type that says what a value has, where the
@@ -2646,7 +2639,7 @@ class _Rename:
         what ``this`` and ``super`` are, and what has the name first. None outside of one, or where none of those around has it."""
         offset = site["offset"]
         for name, opened in file.objects_around(offset, file.offset(around.line, 0) if around is not None else 0):
-            meant = [node for node, _ in self.family._meant(name, file.path, file.model)]  # skipcq: PYL-W0212
+            meant = [node for node, _ in self.family.meant(name, file.path)]
             if any(map(self._has_it, meant)) or self._declared_in(file, opened, self.family.rows):
                 return EXACT, ""
             if site["receiver"] is not None or self._has_a_rival(file, opened, meant):

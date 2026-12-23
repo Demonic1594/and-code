@@ -4315,6 +4315,7 @@ GREP = _load_module("andcode-files-grep.py", "andcode_files_grep")
 # What of a source file is text and what is code, strings with expressions in them included (no tools of its own).
 TEXT = _load_module("andcode-files-text.py", "andcode_files_text")
 PACKAGES = _load_module("andcode-files-packages.py", "andcode_files_packages")
+BASES = _load_module("andcode-files-bases.py", "andcode_files_bases")
 
 # Syntax trees (no tools of its own): None without the file, and no language read by tree where the guest's
 # Python lacks tree-sitter or a grammar. Every such language answers by line pattern, as it always did.

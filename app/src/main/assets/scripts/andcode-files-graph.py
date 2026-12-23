@@ -820,12 +820,9 @@ def _python_bases(header):
 
 
 # Each language's way to write a header; the complexity predates the longer ones being read. skipcq: PY-R1000
-def _supers(masked, lang):
-    """Class name -> the simple names of the types it extends or implements, read from its header."""
+def class_headers(masked, lang):
+    """(name, header, what of that names the types it extends or implements) of each class of [masked]."""
     family = FAMILY.get(lang, lang)
-    if family not in ("jvm", "python", "js"):
-        return {}
-    found = {}
     for match in _CLASS_HEAD.finditer(masked):
         i = match.end()
         j = stop = min(len(masked), i + MAX_HEADER)
@@ -864,11 +861,20 @@ def _supers(masked, lang):
             names = header[k + 1 :] if k < len(header) else ""
             names += " " + " ".join(re.findall(r"\b(?:extends|implements)\s+([^{]+)", header))
         names = re.sub(r"<[^<>]*>", "", re.sub(r"<[^<>]*>", "", names))
-        names = re.sub(r"\([^()]*\)", "", names)
-        supers = {m.group(1) for m in (_PY_SUPER_NAME if family == "python" else _SUPER_NAME).finditer(names)} - {match.group(1), "object"}
+        yield match.group(1), header, re.sub(r"\([^()]*\)", "", names)
+
+
+def _supers(masked, lang):
+    """Class name -> the simple names of the types it extends or implements, read from its header."""
+    family = FAMILY.get(lang, lang)
+    if family not in ("jvm", "python", "js"):
+        return {}
+    found = {}
+    for name, _, names in class_headers(masked, lang):
+        supers = {m.group(1) for m in (_PY_SUPER_NAME if family == "python" else _SUPER_NAME).finditer(names)} - {name, "object"}
         supers -= {"extends", "implements", "by"}
         if supers:
-            found.setdefault(match.group(1), []).extend(sorted(supers))
+            found.setdefault(name, []).extend(sorted(supers))
     return found
 
 
