@@ -28,6 +28,14 @@ class FilesImportsScriptTest : FilesScriptProject() {
             "fun <T> List<T>.short(): T = first()",
         )
         write(
+            "app/x/core/Kinds.kt",
+            CORE,
+            "",
+            "enum class Mode { A }",
+            "fun interface Listener { fun on() }",
+            "fun Text.Companion.big() = 1",
+        )
+        write(
             "app/x/ui/Home.kt",
             UI,
             "",
@@ -37,6 +45,9 @@ class FilesImportsScriptTest : FilesScriptProject() {
             "import x.util.Util.join",
         )
         write("app/x/ui/Text.kt", UI, "", "import androidx.compose.material3.Text", "import x.util.*", "fun text() = 1")
+        write("app/x/ui/One.kt", UI, "", "import x.core.Mode")
+        write("app/x/ui/Two.kt", UI, "", "import x.core.Listener")
+        write("app/x/ui/Three.kt", UI, "", "import x.core.big")
         write("app/x/util/Util.java", "package x.util;", "", "public class Util { static class In {} }")
         write(
             "app/x/util/Use.java",
@@ -48,6 +59,7 @@ class FilesImportsScriptTest : FilesScriptProject() {
 
         assertEquals(
             """
+            app/x/core/Kinds.kt <- app/x/ui/One.kt app/x/ui/Three.kt app/x/ui/Two.kt
             app/x/core/Models.kt <- app/x/ui/Home.kt
             app/x/util/Util.java <- app/x/ui/Home.kt app/x/util/Use.java
             """.trimIndent(),
@@ -140,6 +152,7 @@ class FilesImportsScriptTest : FilesScriptProject() {
         write("src/a/b.rs", "use crate::{net::Conn, util};")
         write("src/net/mod.rs", "use super::util;", "use serde::Serialize;")
         write("src/util.rs", "")
+        write("crates/my-core/Cargo.toml", "[package]", "authors = [\"me\"]", "name = \"my-core\"")
         write("crates/my-core/src/lib.rs", "pub mod x;")
         write("crates/my-core/src/x.rs", "")
         write("crates/app/src/main.rs", "use my_core::x::Y;", "use my_core::Z;")
@@ -158,6 +171,100 @@ class FilesImportsScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `a list of names in Rust goes on over lines, and what a module has itself is of its file`() {
+        write("Cargo.toml", "[package]", "name = \"shop\"")
+        write("src/lib.rs", "pub mod cart;", "mod item;", "pub struct Root;")
+        write("src/main.rs", "use shop::cart::Cart;")
+        write(
+            "src/cart.rs",
+            "use crate::{",
+            "    // what it holds",
+            "    item::{",
+            "        Item, Kind,",
+            "    },",
+            "    Root,",
+            "};",
+            "mod tests {",
+            "    use super::*;",
+            "}",
+        )
+        write("src/item.rs", "use super::Root; // and no cart::Cart")
+        write("tests/all.rs", "use shop::{cart::Cart, item::Item as It};")
+
+        assertEquals(
+            """
+            src/cart.rs <- src/lib.rs src/main.rs tests/all.rs
+            src/item.rs <- src/cart.rs src/lib.rs tests/all.rs
+            src/lib.rs <- src/cart.rs src/item.rs
+            """.trimIndent(),
+            imported(),
+        )
+    }
+
+    @Test
+    fun `what comes with Ruby or in a package of Dart is no file of the project that is called the same`() {
+        write("lib/shop.rb", "require 'json'", "require 'logger'", "require 'shop/json'")
+        write("lib/shop/json.rb", "require 'json'")
+        write("lib/shop/logger.rb", "require 'set'", "require './run'")
+        write("lib/shop/vendor/set/lib/set.rb", "")
+        write("run.rb", "require 'core'")
+        write("core/core.gemspec", "")
+        write("core/lib/core.rb", "")
+        write("test/helper.rb", "require 'shop'")
+        write("test/test_shop.rb", "require 'helper'")
+        write("app/pubspec.yaml", "name: app")
+        write(
+            "app/lib/main.dart",
+            "import 'package:flutter/material.dart';",
+            "import 'package:http/http.dart';",
+            "import 'package:app/http.dart';",
+        )
+        write("app/lib/material.dart", "import 'http.dart';")
+        write("app/lib/http.dart", "")
+
+        assertEquals(
+            """
+            app/lib/http.dart <- app/lib/main.dart app/lib/material.dart
+            core/lib/core.rb <- run.rb
+            lib/shop.rb <- test/helper.rb
+            lib/shop/json.rb <- lib/shop.rb
+            run.rb <- lib/shop/logger.rb
+            test/helper.rb <- test/test_shop.rb
+            """.trimIndent(),
+            imported(),
+        )
+    }
+
+    @Test
+    fun `a folder of a project imports by the names that hold at the top of that`() {
+        write("tsconfig.json", """{"compilerOptions": {"paths": {"@/*": ["./app/src/*"]}}}""")
+        write("app/src/lib/utils.ts", "export const x = 1")
+        write("app/src/lib/index.ts", "export const y = 1")
+        write("app/src/c/a.ts", "import { x } from '@/lib/utils'")
+        write("app/src/c/b.ts", "import { x } from '../lib/utils'", "import { y } from '../../lib'")
+        write("app/__init__.py", "")
+        write("app/src/__init__.py", "")
+        write("app/src/models.py", "")
+        write("app/src/views.py", "from app.src.models import A")
+        write("app/src/urls.py", "from . import (", "    models,  # and more", "    views as v,", ")")
+        write("Cargo.toml", "[package]", "name = \"shop\"")
+        write("app/src/net.rs", "use shop::app::A;")
+        write("go.mod", "module shop")
+        write("app/src/cmd/a.go", "package cmd", "import \"shop/app/src/cmd/x\"")
+        write("app/src/cmd/x/x.go", "package x")
+
+        assertEquals(
+            """
+            cmd/x/x.go <- cmd/a.go
+            lib/utils.ts <- c/a.ts c/b.ts
+            models.py <- urls.py views.py
+            views.py <- urls.py
+            """.trimIndent(),
+            imported(below = "app/src"),
+        )
+    }
+
+    @Test
     fun `a path in quotes is one of C, Ruby, PHP and Dart`() {
         write("c/include/lib/api.h", "#include <stdio.h>")
         write("c/src/a.c", "#include \"a.h\"", "#include <lib/api.h>", "#include <string.h>")
@@ -168,9 +275,10 @@ class FilesImportsScriptTest : FilesScriptProject() {
         write("rb/lib/shop/item.rb", "")
         write("rb/lib/shop.rb", "require 'shop/cart'")
         write("php/src/Model/User.php", PHP)
-        write("php/src/Http/Home.php", PHP, "use App\\Model\\User;", "use Psr\\Log\\LoggerInterface;")
+        write("php/src/Http/Home.php", PHP, "use App\\Model\\{Cart, User as U};", "use Psr\\Log\\LoggerInterface;")
         write("php/public/index.php", PHP, "require __DIR__ . '/../src/boot.php';")
         write("php/src/boot.php", PHP)
+        write("shop/pubspec.yaml", "name: shop")
         write("shop/lib/main.dart", "import 'package:shop/src/cart.dart';", "import 'package:flutter/material.dart';")
         write("shop/lib/src/cart.dart", "export 'item.dart';")
         write("shop/lib/src/item.dart", "")
@@ -200,12 +308,16 @@ class FilesImportsScriptTest : FilesScriptProject() {
         assertEquals("packages/a/utils.ts <- packages/a/use.ts", imported("packages/a/"))
     }
 
-    /** Each file below [folder] that another one there imports, with those that do; the same with ripgrep as without. */
-    private fun imported(folder: String = ""): String {
+    /** Each file of those in [folder], or of the map of the folder [below], that another one of them imports, with those that
+     * do; the same with ripgrep as without. */
+    private fun imported(
+        folder: String = "",
+        below: String = ".",
+    ): String {
         val found =
             python(
                 "from pathlib import Path",
-                "root = Path.cwd()",
+                "root = Path('$below').resolve()",
                 "listed = m.list_files(root)",
                 "names = sorted(str(path.relative_to(root)) for path in listed if path.suffix in m.SOURCE_EXTENSIONS)",
                 "names = [name for name in names if name.startswith('$folder')]",

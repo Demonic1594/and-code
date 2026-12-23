@@ -1011,7 +1011,7 @@ MAP_ROWS, MAP_ENTRIES, MAP_BATCH, MAP_SHARE, MAP_FOLDERS = 8, 5, 20, 0.8, 40
 # Where a program starts, by the file's name.
 STARTS = re.compile(r"(?:main|Main|Program|App|MainActivity|\w*Application)\.\w+|(?:__main__|manage|app|cli|server)\.py|(?:index|app|cli|server)\.[cm]?[jt]sx?")
 # The line of a definition that says nothing to other files.
-INNER = re.compile(r"(?:\W?\w+\s+)*?(?:private\s|companion\s+object\b)")
+INNER = re.compile(r"(?:[^\w\s]?\w+\s+)*?(?:private\s|companion\s+object\b)")
 
 
 def tool_project_map(args):
@@ -1193,16 +1193,42 @@ def _import_lines(root, names):
 
 
 def _imported_by(root, names, listed=()):
-    """{file: the files that import it} for the source files [names] of the project at [root], with the go.mod and package.json
-    files among all that are [listed]; None where _import_lines gives none."""
+    """{file: the files that import it} for the source files [names] of the folder [root], with the files that say what a project
+    calls its own modules among all that are [listed] and above; None where _import_lines gives none. A folder of a project
+    imports by the names that hold at the top of that."""
     rows = _import_lines(root, names) if IMPORTS is not None else []
     if not rows:
         return rows if rows is None else {}
-    settings = [os.path.relpath(path, root).replace(os.sep, "/") for path in listed if PACKAGES is not None and PACKAGES.MANIFESTS.search(path.name)]
-    packages = PACKAGES.Packages(str(root), settings, read_settings, _read_text) if settings else None
-    homes = [path for path in (*(path for path in listed if path.name == "go.mod"), *(folder / "go.mod" for folder in root.parents)) if path.is_file()]
-    modules = IMPORTS.go_modules([(path, _read_text(path) or "") for path in homes])
-    return IMPORTS.Imports(str(root), names, SOURCE_EXTENSIONS, packages, modules).importers(rows)
+    top = _names_start(root)
+    below = "" if top == root else os.path.relpath(root, top).replace(os.sep, "/") + "/"
+    known = [*listed, *_above(root, top)]
+    manifests = [(str(path), _read_text(path) or "") for path in known if IMPORTS.MANIFESTS.fullmatch(path.name)]
+    held = IMPORTS.Imports(str(top), [below + name for name in names], SOURCE_EXTENSIONS, _packages_of(top, known), manifests, lambda name: _read_text(top / name))
+    found = held.importers([(below + name, line) for name, line in rows])
+    return {name[len(below) :]: {each[len(below) :] for each in by} for name, by in found.items()}
+
+
+def _names_start(root):
+    """The folder that the names of modules below [root] start from: the top of its git work tree, or outside git the current
+    folder where [root] is in that."""
+    here = Path.cwd()
+    return next((each for each in (root, *root.parents) if (each / ".git").exists()), here if here in root.parents else root)
+
+
+def _packages_of(top, known):
+    """What the package.json and the settings of TypeScript among the files [known] say of the project at [top]; None without any."""
+    settings = [os.path.relpath(path, top).replace(os.sep, "/") for path in known if PACKAGES is not None and PACKAGES.MANIFESTS.search(path.name)]
+    return PACKAGES.Packages(str(top), settings, read_settings, _read_text) if settings else None
+
+
+def _above(root, top):
+    """The files that stand right in the folders above [root], up to the project's [top]; of those above that only a go.mod."""
+    found = []
+    for folder in root.parents:
+        inside = folder == top or top in folder.parents
+        with contextlib.suppress(OSError):  # one that can't be read
+            found += [path for path in (sorted(folder.iterdir()) if inside else [folder / "go.mod"]) if path.is_file()]
+    return found
 
 
 def tool_outline(args):
