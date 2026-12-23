@@ -43,6 +43,7 @@ STORE_ENV = "ANDCODE_REPO_PROFILES"
 MAX_NOTES = 30
 MAX_NOTE_CHARS = 300
 MAX_CI_COMMANDS = 16
+NOTES_WAIT_S = 5  # how long to wait for another chat that saves a note
 MAX_ENTRY_POINTS = 10
 MAX_LAYOUT_ROWS = 18
 WARM_MAX_FILES = 6000
@@ -529,7 +530,7 @@ def _triggers(text):
     # What is about it: the rest of its line and those below it, up to the next key.
     end = next((at for at, line in enumerate(lines) if at and re.match(r"[\w\"']", line)), len(lines))
     lines = [re.sub(r"^\s*&\S+", "", lines[0]), *lines[1:end]]
-    written = "\n".join(lines).strip()
+    written = re.sub(r"'[^'\n]*'|\"[^\"\n]*\"", lambda said: re.sub(r"[\[\]{},*]", "", said.group()), "\n".join(lines).strip())
     events, indent, event = {"*": ""} if re.search(r"(?:^|[\s\[{,])\*\w", written) else {}, None, None
     if lines[0].strip() or written[:1] in ("[", "{"):
         named = ((re.search(r"\w+", item), item) for item in _items(written))
@@ -955,11 +956,10 @@ def _today():
 def _profile(repo):
     """The profile of [repo]."""
     marker = repo.home / "profile.json"
-    if not marker.exists():
-        try:
+    kept = _load_json(marker, None)
+    if not isinstance(kept, dict) or kept.keys() - {"format", "built"}:  # an earlier AndCode kept the profile itself there
+        with contextlib.suppress(OSError):
             _save_json(marker, {"format": PROFILE_FORMAT, "built": _today()})  # from now on its symbols are kept
-        except OSError:
-            pass
     profile = {**_derive(repo.top), **_layout_and_languages(repo.top, _files(repo))}
     profile["entries"] = list(dict.fromkeys(profile["package_entries"] + profile["entries"]))[:MAX_ENTRY_POINTS]
     profile["remote"] = _remote(repo.top) if repo.is_git else ""
@@ -1088,9 +1088,24 @@ def _notes_held(repo):
     with _lock:
         repo.home.mkdir(parents=True, exist_ok=True)
         with (repo.home / "notes.lock").open("a") as held:
-            with contextlib.suppress(OSError):  # no worse than without where the file system has no locks
-                fcntl.flock(held, fcntl.LOCK_EX)
+            _wait_for(held)
             yield
+
+
+def _wait_for(held):
+    """Takes the lock of the open file [held]; an error where another process keeps it for long."""
+    until = time.monotonic() + NOTES_WAIT_S
+    while True:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if time.monotonic() > until:
+                raise _g["ToolError"]("another chat is saving a note for this repository; try again shortly") from None
+            time.sleep(0.05)
+        except OSError:
+            return  # no worse than without where the file system has no locks
+        else:
+            return
 
 
 def tool_repo_note(args):

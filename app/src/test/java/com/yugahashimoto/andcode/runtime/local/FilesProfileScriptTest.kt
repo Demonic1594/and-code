@@ -173,13 +173,14 @@ class FilesProfileScriptTest {
                 "j" to "on: *when",
                 "k" to "on:\n  <<: *when\n  release:",
                 "l" to "on: {push: {}, workflow_dispatch: {inputs: {tags: {type: string}}}}",
+                "n" to "on: {workflow_dispatch: {inputs: {a: {description: 'the } alone'}}}, push: {}}",
                 "m" to "on: {workflow_dispatch: {inputs: {push: {type: string}}}}",
             )
         ways.forEach { (name, on) -> workflow(name, on, "make $name") }
 
         val rows = tool(PROFILE, "{}").lines().filter { it.startsWith("  make ") }
 
-        assertEquals(listOf("a", "b", "c", "d", "e", "f", "l", "i", "j", "k").map { "  make $it  [$it.yml]" }, rows)
+        assertEquals(listOf("a", "b", "c", "d", "e", "f", "l", "n", "i", "j", "k").map { "  make $it  [$it.yml]" }, rows)
     }
 
     @Test
@@ -236,6 +237,22 @@ class FilesProfileScriptTest {
         assertEquals(all, (1..6).toList(), Regex("(?m)^  (\\d+)\\. .*note \\d").findAll(all).map { it.groupValues[1].toInt() }.toList())
         assertTrue(all, all.indexOf("Notes saved") < all.indexOf("Commands CI runs"))
         assertTrue(cut, cut.indexOf("Commands CI runs") in 1..<cut.indexOf("Notes saved"))
+    }
+
+    @Test
+    fun `what an earlier version kept of the profile is cleared, and a note that another chat holds up is refused`() {
+        tool(PROFILE, "{}")
+        val kept = store.walk().first { it.name == "profile.json" }
+        kept.writeText("""{"format": 1, "built": "2026-01-01", "commands": [["test", "make old"]]}""")
+        val held = "import fcntl; held = open('${kept.resolveSibling("notes.lock")}', 'a'); fcntl.flock(held, fcntl.LOCK_EX)"
+
+        val refused =
+            callTool(NOTE, """{"add": "make check needs Java 17"}""", "$held; m.PROFILE_TOOLS.NOTES_WAIT_S = 0.2")
+        val profile = tool(PROFILE, "{}")
+
+        assertTrue(refused, refused.contains("another chat is saving a note"))
+        assertTrue(profile, profile.contains(NO_NOTES))
+        assertEquals(setOf("format", "built"), JSONObject(kept.readText()).keys().asSequence().toSet())
     }
 
     @Test
