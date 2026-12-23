@@ -60,7 +60,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 9
+MODEL_VERSION = 10
 VALUE_KINDS = {"property", "variable"}  # definitions that are no node of a call graph: nothing calls them
 TREE_BUDGET_S = 2.0  # what one tool call spends on files not yet read by tree before the rest answer by line pattern
 # What one tool call besides spends on reading the files that define the names it resolves (andcode-files-syntax.py,
@@ -104,6 +104,8 @@ C_LIKE = {"kotlin", "java", "javascript", "typescript", "go", "rust", "swift", "
 COMMENTS_SURE = {"kotlin", "java", "go"}
 CHAR_QUOTE = {"kotlin", "java", "rust", "c", "cpp", "csharp", "go", "scala"}
 TRAILING_LAMBDA = {"kotlin", "swift", "scala", "groovy"}
+# Where backquotes stand around a name, not around a string: ``Mockito.`when`(x)``.
+QUOTES_NAMES = {"kotlin", "scala", "swift"}
 # Where "->" is for a member; elsewhere what follows it is a branch's or a lambda's: ``is Quote -> render(it)``.
 ARROW_MEMBERS = {"c", "cpp", "php"}
 CLASS_KINDS = {"class", "interface", "object", "struct", "enum", "trait", "record", "type", "typealias", "protocol", "union"}
@@ -1400,44 +1402,51 @@ def _target_models():
     return _kept("targets")
 
 
+def _receiver_before(pre, lang):
+    """(what a name is taken from, by the text [pre] before it on its line, None for nothing; whether that is reached through
+    this or self)."""
+    built = _CTOR_CHAIN.search(pre)
+    if built:
+        return "<new>:" + built.group(1), False
+    match = _RECEIVER.search(pre) if lang in ARROW_MEMBERS or not pre.rstrip().endswith("->") else None
+    if match:
+        return match.group(1), bool(_OWN_FIELD.search(pre[: match.start(1)]))
+    return "<expr>" if _CHAIN.search(pre) else None, False
+
+
+def _kind_of_use(pre, post, lang):
+    """How a line uses a name, by the text before it, [pre], and after it, [post]: a "ref" (``::name``), a "call" or another
+    "use"."""
+    if pre.rstrip().endswith("::"):
+        return "ref"
+    called = _CALL_AFTER.match(post) or re.search(r"\bnew\s+$", pre)
+    block = lang in TRAILING_LAMBDA and _LAMBDA_AFTER.match(post) and not re.search(r"\b(?:class|object|interface)\b", pre)
+    return "call" if called or block else "use"
+
+
+def _in_text(pre, lang):
+    """Whether what follows [pre], the text before it on its line, is in a string or a comment."""
+    cleaned = _STRINGS_IN_LINE.sub('""', pre)
+    if re.search(r"[\"'`]", cleaned.replace('""', "")):
+        return True
+    return (lang in C_LIKE and ("//" in cleaned or "/*" in cleaned)) or (lang in ("python", "ruby", "shell") and "#" in cleaned)
+
+
 def classify(model, path, number, text, name, column):
     """What a whole-word hit is: None (comment, string, import or definition) or a site dict."""
     if _quiet(model, number):
         return None
     pre, post = text[:column], text[column + len(name) :]
-    cleaned = _STRINGS_IN_LINE.sub('""', pre)
-    if re.search(r"[\"'`]", cleaned.replace('""', "")):
-        return None
     lang = model["lang"]
-    if (lang in C_LIKE and ("//" in cleaned or "/*" in cleaned)) or (lang in ("python", "ruby", "shell") and "#" in cleaned):
-        return None
-    if _IMPORT_LINE.search(text):
+    if lang in QUOTES_NAMES and pre.endswith("`") and post.startswith("`"):
+        pre, post = pre[:-1], post[1:]
+    if _in_text(pre, lang) or _IMPORT_LINE.search(text):
         return None
     for symbol in model["syms"]:
         if symbol["s"] == number and symbol["n"] == name:
             return None
-    stripped = pre.rstrip()
-    if stripped.endswith("::"):
-        kind = "ref"
-    elif (
-        _CALL_AFTER.match(post)
-        or re.search(r"\bnew\s+$", pre)
-        or (lang in TRAILING_LAMBDA and _LAMBDA_AFTER.match(post) and not re.search(r"\b(?:class|object|interface)\b", pre))
-    ):
-        kind = "call"
-    else:
-        kind = "use"
-    receiver = None
-    own = False
-    match = _RECEIVER.search(pre) if lang in ARROW_MEMBERS or not stripped.endswith("->") else None
-    built = _CTOR_CHAIN.search(pre)
-    if built:
-        receiver = "<new>:" + built.group(1)
-    elif match:
-        receiver = match.group(1)
-        own = bool(_OWN_FIELD.search(pre[: match.start(1)]))
-    elif _CHAIN.search(pre):
-        receiver = "<expr>"
+    kind = _kind_of_use(pre, post, lang)
+    receiver, own = _receiver_before(pre, lang)
     qualified = None
     dotted = _QUALIFIED.search(pre)
     if dotted and dotted.group(1).count(".") > 1:
@@ -2444,7 +2453,8 @@ def _tree_hit(path, model, reading, source, number, name, column):
     start = _line_start(reading, source, number)
     if start is None:
         return None
-    use = _use_at(reading, start + len(_line_text(source, start)[:column].encode("utf-8")), name)
+    at = start + len(_line_text(source, start)[:column].encode("utf-8"))
+    use = _use_at(reading, at, name) or (_use_at(reading, at - 1, name) if source[at - 1 : at] == b"`" else None)
     if use is None:
         return None
     return _site_of(path, source, use, model, reading), _enclosing_of(model, reading, number, use[4])

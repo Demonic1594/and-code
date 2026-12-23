@@ -735,6 +735,10 @@ def _ended(lines, _name, indent, begins, deep, number):
     return False
 
 
+# A companion object without a name, which defines nothing itself.
+_COMPANION = re.compile(r"\s*(?:\w+\s+)*companion\s+object\s*(?:[:{]|$)")
+
+
 def _regex_symbols(text, language):
     """Definitions found line by line; nesting comes from indentation, which holds in formatted code."""
     patterns = REGEX_SYMBOLS.get(language)
@@ -747,20 +751,35 @@ def _regex_symbols(text, language):
     for number, line in enumerate(lines, start=1):
         if gate is not None and not gate(line):
             continue
-        for pattern, kind in patterns:
-            match = pattern.match(line)
-            if not match or match.group(1) in JAVA_NOT_METHODS:
-                continue
-            indent = len(line) - len(line.lstrip())
-            while stack and _ended(lines, *stack[-1], indent, number):
-                stack.pop()
-            scope = ".".join(name for name, _, _ in stack)
-            if scope and kind == "function":
-                kind = "method"
-            found.append({"name": match.group(1), "kind": kind, "line": number, "end": None, "scope": scope, "signature": ""})
-            stack.append((match.group(1), indent, number if language == "kotlin" and kind in ("function", "method") else 0))
-            break
+        name, kind = _defined_on(line, patterns)
+        indent = len(line) - len(line.lstrip())
+        if name is None:
+            stack = _before_companion(stack, line, indent) if language == "kotlin" else stack
+            continue
+        while stack and _ended(lines, *stack[-1], indent, number):
+            stack.pop()
+        scope = ".".join(around for around, _, _ in stack)
+        if scope and kind == "function":
+            kind = "method"
+        found.append({"name": name, "kind": kind, "line": number, "end": None, "scope": scope, "signature": ""})
+        stack.append((name, indent, number if language == "kotlin" and kind in ("function", "method") else 0))
     return found
+
+
+def _before_companion(stack, line, indent):
+    """[stack], the definitions around [line], [indent] deep, without those that end before it where it begins a companion object
+    without a name: what follows is in the class around that, not in the one before it."""
+    return [around for around in stack if around[1] < indent] if _COMPANION.match(line) else stack
+
+
+def _defined_on(line, patterns):
+    """(the name, the kind) of what [line] defines by the first of the [patterns] of its language to fit; (None, None) for
+    nothing."""
+    for pattern, kind in patterns:
+        match = pattern.match(line)
+        if match and match.group(1) not in JAVA_NOT_METHODS:
+            return match.group(1), kind
+    return None, None
 
 
 # Values declared at a module's top level (`export let version = 0`, `MAX_SIZE = 3`), which a file exports or

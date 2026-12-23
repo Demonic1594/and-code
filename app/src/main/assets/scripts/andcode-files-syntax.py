@@ -289,7 +289,7 @@ _VALUE_KEYWORDS = {"val", "var"}  # what makes a constructor parameter a propert
 _TYPE_SYNTAX = {"user_type", "nullable_type", "parenthesized_type", "constructor_invocation"}  # how a type is written
 _BLOCKS = {"block", "function_body", "lambda_literal", "control_structure_body", "when_entry", "class_body", "enum_class_body",
            "annotated_lambda", "source_file"}  # what a local declared straight inside lives in, to its last byte
-_NOT_USES = {"import", "package_header", "qualified_identifier", "type_parameter", "label", "labeled_expression",
+_NOT_USES = {"import", "enum_entry", "package_header", "qualified_identifier", "type_parameter", "label", "labeled_expression",
              "this_expression", "super_expression", "jump_expression", "class_body", "enum_class_body", "source_file",
              "type_constraint", "when_condition"}  # parents of an identifier that is no use of anything
 _WORDS = {"null", "true", "false", "it", "field"}  # what the grammar writes as an identifier and no declaration names

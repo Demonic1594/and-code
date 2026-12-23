@@ -295,7 +295,10 @@ class _File:
     def in_a_name(self, number, column):
         """Whether the place is one word of a longer name between backquotes, as Kotlin's tests have."""
         line = self.line(number)
-        return self.lang == "kotlin" and line[:column].count("`") % 2 == 1 and not (line[column - 1] == "`" and re.match(r"\w+`", line[column:]))
+        if self.lang != "kotlin" or "`" not in line[:column] or self.quoted(self.offset(number, column)) is not None:
+            return False
+        opened = sum(sign == "`" and self.quoted(self.offset(number, at)) is None for at, sign in enumerate(line[:column])) % 2 == 1
+        return opened and not (line[column - 1] == "`" and re.match(r"\w+`", line[column:]))
 
     def quoted(self, offset):
         """(start, end) of the comment or string that holds [offset], or None."""
@@ -840,7 +843,7 @@ class _Rename:
         line = file.line(number)
         if file.python is not None:  # it is a name to the parser, whatever quotes are before it (an f-string's)
             line = re.sub(r"[\"'`#]", " ", line[:column]) + line[column:]
-        if self._no_function(file, line, column):
+        if self._no_function(file, number, column):
             return None, (OTHER, "")
         site = graph.classify(dict(file.model, syms=[], quiet=[]), file.path, number, line, self.name, column)
         if site is None:
@@ -850,12 +853,13 @@ class _Rename:
         site["dotted"] = re.search(r"(?:\.|->)\s*$" if file.lang in graph.ARROW_MEMBERS else r"\.\s*$", line[:column]) is not None
         return site, self._caller(file, number, graph._enclosing(file.model, number))  # skipcq: PYL-W0212
 
-    def _no_function(self, file, line, column):
-        """Whether the name at [column] of [line] is a value's or a parameter's where a function of Kotlin or Java is renamed:
+    def _no_function(self, file, number, column):
+        """Whether the name at [column] of line [number] is a value's or a parameter's where a function of Kotlin or Java is renamed:
         one is called, or referred to after ``::``, and only an infix one stands between two values."""
         if not {file.lang, self.target.lang} <= {"kotlin", "java"} or self.target.kind not in ("function", "method") or self.infix:
             return False
-        return bool(_NO_CALL.match(line, column + len(self.name))) and not re.search(r"::\s*`?$", line[:column])
+        after = file.offset(number, column) + len(self.name)  # what is called may have its lambda on the next line
+        return bool(_NO_CALL.match(file.text, after)) and not re.search(r"::\s*`?$", file.line(number)[:column])
 
     def _caller(self, file, number, symbol):
         caller = self.graph.Node(file.path, symbol, file.lang)
@@ -911,13 +915,15 @@ class _Rename:
             return self._of_a_method(file, site, caller)
         if self.kin not in TYPED and not self.target.is_class:
             return self._untyped(site) or self._of_a_function(file, site)
-        return self._renamed_here(file, site) or self._of_a_nested(file, site, caller) if receiver is None else self._of_a_function(file, site)
+        return (self._renamed_here(file, site) if receiver is None else self._of_a_function(file, site)) or self._of_a_nested(file, site, caller)
 
     def _of_a_method(self, file, site, caller):
         """The same for a method, in a language whose files say what a receiver is."""
         receiver = site["receiver"]
         if receiver in ("this", "self", "super", "cls") or (receiver is None and self.kin == "jvm"):
-            return self._within(file, site, caller)
+            said = self._within(file, site, caller)
+            valued = said == (EXACT, "") and receiver != "super" and self._as_a_value(file, self._class_around(file, caller))
+            return (UNSURE, "the class has a value of that name that may be called too") if valued else said
         return self._on_a_type(file, site) or self._extended(file, caller) or (self._typed_elsewhere(site) if "use" in site else None)
 
     def _untyped(self, site):
@@ -931,18 +937,20 @@ class _Rename:
         return UNSURE, f"another definition has the name, and this is called {'on a value' if site['dotted'] else 'on nothing'}"
 
     def _of_a_function(self, file, site):
-        """OTHER for a function of a file or a package where what stands before the dot is neither: a value has methods."""
-        if site["receiver"] is None or self.target.scope or self.target.is_class:
+        """OTHER for a function of a file or a package, or a class of a package, where what stands before the dot is neither: a
+        value has methods, and ``Icons.Schedule`` is not the class Schedule."""
+        if site["receiver"] is None or self.target.scope or self.target.is_class and self.kin != "jvm":
             return None
-        named = (site["qualified"] or site["receiver"]).rstrip(".")
+        return None if self._is_home(file, site, (site["qualified"] or site["receiver"]).rstrip(".")) else (OTHER, "")
+
+    def _is_home(self, file, site, named):
+        """Whether [named], what stands before the dot of the use [site], may be the package or the module of what is renamed."""
         if self.kin == "jvm":
             package = self._package(self.target)
-            fits = self.extension or bool(package) and package.startswith(named)
-        elif self.kin == "go":
-            fits = self.method or site["receiver"] in {alias or path.rsplit("/", 1)[-1] for path, alias in file.model.get("imp", [])}
-        else:
-            fits = self.kin not in TYPED or named.split(".")[0] in file.model.get("py" if self.kin == "python" else "js", {})
-        return None if fits else (OTHER, "")
+            return self.extension or bool(package) and package.startswith(named)
+        if self.kin == "go":
+            return self.method or site["receiver"] in {alias or path.rsplit("/", 1)[-1] for path, alias in file.model.get("imp", [])}
+        return self.kin not in TYPED or named.split(".")[0] in file.model.get("py" if self.kin == "python" else "js", {})
 
     def _of_an_extension(self, file, site):
         """The verdict on what may be a call of an extension of a class of the project by what it is called on, None where
@@ -979,9 +987,12 @@ class _Rename:
 
     def _of_a_nested(self, file, site, caller):
         """OTHER for the name alone of a class nested in another one, in Kotlin or Java and where no tree read the use, unless
-        it stands in that other class or one below it, or the file imports it: nothing else reaches it by its name."""
+        it stands in that other class or one below it, or the file imports it: nothing else reaches it by its name. OTHER too
+        for that name after anything but that class's: ``TextToolbarStatus.Hidden``."""
         if self.kin != "jvm" or not self.target.scope or "use" in site:
             return None
+        if site["receiver"] is not None:
+            return self._on_another(file, site["receiver"])
         brought = [fq.split(".") + ([self.name] if wildcard else []) for fq, alias, wildcard in file.model.get("imp", []) if not alias]
         if any(map(self._full_name, brought)):
             return None
@@ -989,6 +1000,15 @@ class _Rename:
         around = [] if caller.kind == "file" else caller.label.split(".")
         inside = any(name in owners or self.graph._is_subtype(name, owner, file.model, self.target) for name in around for owner in owners)  # skipcq: PYL-W0212
         return None if inside else (OTHER, "")
+
+    def _on_another(self, file, name):
+        """OTHER for the name of a nested class after [name] where that is none of the class around it: neither its name, nor
+        one the file or the project gives it, nor a class of Java below it."""
+        owners = self.graph._owners(self.target)  # skipcq: PYL-W0212
+        renamed = name in {alias for _, alias, _ in file.model.get("imp", [])} or "typealias" in self._project_kinds(name)
+        if name in owners or renamed or any(self.graph._is_subtype(name, each, file.model, self.target) for each in owners):  # skipcq: PYL-W0212
+            return None
+        return OTHER, ""
 
     def _within(self, file, site, caller):
         """The verdict on a use through this, or by the name alone where that may mean it, by the class it stands in."""
@@ -1005,6 +1025,13 @@ class _Rename:
             return None
         _, outside = self.family.above(around)
         return None if outside or "." in around.label else (OTHER, "")
+
+    def _as_a_value(self, file, around):
+        """Whether the Kotlin class [around] has a property of the name that is a function: ``capture(1)`` may call that."""
+        if around is None or file.lang != "kotlin":
+            return False
+        value = re.compile(rf"\b(?:val|var)\s+`?{re.escape(self.name)}`?\s*(?::[^=]*->|(?::[^=]*)?=\s*(?:\{{|[\w.]*::))")
+        return any(map(value.search, file.lines[around.line - 1 : around.end]))
 
     def _has_it(self, node):
         """Whether the class [node] is one that has the renamed method: its own, or one above or below that."""

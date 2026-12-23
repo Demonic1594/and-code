@@ -363,11 +363,11 @@ class FilesRenameScriptTest : FilesScriptProject() {
             "class Pen {",
             "    fun stop() {",
             "        println(1)",
-            "    }",
+            BLOCK_END,
             "",
             "    companion object {",
             "        fun named(text: String) = text.trim()",
-            "    }",
+            BLOCK_END,
             "}",
         )
         write("src/demo/Main.kt", DEMO, "", "fun main() = println(Pen.named(\"a\"))")
@@ -401,7 +401,7 @@ class FilesRenameScriptTest : FilesScriptProject() {
             "fun draw(part: Part) {",
             "    if (part is Part.Text) {",
             "        Text(part.text)",
-            "    }",
+            BLOCK_END,
             "}",
         )
         write("src/demo/More.kt", DEMO, "", "import demo.Part.Text", "", "fun more(): Part = Text(\"more\")")
@@ -440,7 +440,7 @@ class FilesRenameScriptTest : FilesScriptProject() {
             "    when (part) {",
             "        is Part -> show(part)",
             "        else -> listOf(1).map { show -> show + 1 }.map { it -> show(Part()) }",
-            "    }",
+            BLOCK_END,
         )
 
         for (environment in READ_BOTH_WAYS) {
@@ -462,7 +462,7 @@ class FilesRenameScriptTest : FilesScriptProject() {
             "    fun first(rows: List<String>): String {",
             "        val row = rows[0]",
             "        return row.short()",
-            "    }",
+            BLOCK_END,
             "",
             "    private fun String.short() = take(3)",
             "}",
@@ -522,7 +522,121 @@ class FilesRenameScriptTest : FilesScriptProject() {
         assertTrue(reply, reply.contains("+    private val live = mutableListOf<Run>()"))
     }
 
+    @Test
+    fun `a class is not what an object of another name has as its member`() {
+        write(SHAPES, "package demo.kit", "", "class Clock")
+        write(
+            DRAW,
+            DEMO,
+            "",
+            "import demo.kit.Clock",
+            "import icons.Icons",
+            "import icons.filled.Clock",
+            "",
+            "fun draw() = Icons.Filled.Clock to demo.kit.Clock()",
+        )
+
+        for (environment in READ_BOTH_WAYS) {
+            val reply = tool(RENAME, """{"symbol": "Clock", "new_name": "Timer"}""", environment)
+
+            assertEquals(reply, emptyList<String>(), open(reply))
+            assertTrue(reply, reply.contains("+fun draw() = Icons.Filled.Clock to demo.kit.Timer()") && !reply.contains("+import icons"))
+        }
+    }
+
+    @Test
+    fun `a companion object that follows a nested class has its members in the class around both`() {
+        write(
+            LONG,
+            DEMO,
+            "",
+            "class Runtime {",
+            "    private class Titles {",
+            "        fun all() = 1",
+            BLOCK_END,
+            "",
+            "    companion object {",
+            "        fun folder() = 1",
+            BLOCK_END,
+            "}",
+        )
+        write(DRAW, DEMO, "", "fun draw() = Runtime.folder()")
+
+        for (environment in READ_BOTH_WAYS) {
+            val reply = tool(RENAME, """{"symbol": "Runtime.folder", "new_name": "place"}""", environment)
+
+            assertEquals(reply, emptyList<String>(), open(reply))
+            assertTrue(reply, reply.contains("+        fun place() = 1") && reply.contains("+fun draw() = Runtime.place()"))
+        }
+    }
+
+    @Test
+    fun `a name between backquotes is one place and a backquote in a string is none`() {
+        write(
+            DRAW,
+            DEMO,
+            "",
+            "object Marks {",
+            "    fun name(ref: Int) = ref",
+            "    fun mark(ref: Int) = \"`\" + name(ref) + \"`\"",
+            "    fun again(ref: Int) = `name`(ref) + Marks.`name`(ref)",
+            "    fun `the name of a thing`() = 1",
+            "}",
+        )
+
+        for (environment in READ_BOTH_WAYS) {
+            val reply = tool(RENAME, """{"symbol": "Marks.name", "new_name": "label"}""", environment)
+
+            assertEquals(reply, emptyList<String>(), open(reply))
+            assertTrue(reply, reply.contains("+    fun mark(ref: Int) = \"`\" + label(ref) + \"`\""))
+            assertTrue(reply, reply.contains("+    fun again(ref: Int) = `label`(ref) + Marks.`label`(ref)"))
+            assertTrue(reply, !reply.contains("`the label"))
+        }
+    }
+
+    @Test
+    fun `a nested object is neither the entry of an enum nor the member of another type`() {
+        write(SHAPES, DEMO, "", "sealed interface State {", "    data object Hidden : State", "}", "", "enum class Mode { Hidden, Shown }")
+        write(DRAW, DEMO, "", "import bars.Bar", "", "fun draw() = listOf(State.Hidden, Mode.Hidden, Bar.Hidden)")
+
+        for (environment in READ_BOTH_WAYS) {
+            val reply = tool(RENAME, """{"symbol": "State.Hidden", "new_name": "Gone"}""", environment)
+
+            assertEquals(reply, emptyList<String>(), open(reply))
+            assertTrue(reply, reply.contains("+fun draw() = listOf(State.Gone, Mode.Hidden, Bar.Hidden)") && !reply.contains("+enum"))
+        }
+    }
+
+    @Test
+    fun `a function that shares its name with a value is told from it where the file says enough`() {
+        write(
+            DRAW,
+            DEMO,
+            "",
+            "class Shot(private val capture: (Int) -> Int) {",
+            "    fun capture(a: Int, b: Int) = a + b",
+            "    fun go() = capture(2)",
+            "    fun parts(a: Int): List<Int> {",
+            "        val parts = listOf(a)",
+            "        return parts",
+            BLOCK_END,
+            "    fun all() = parts(1)",
+            "}",
+        )
+
+        for (environment in READ_BOTH_WAYS) {
+            val capture = tool(RENAME, """{"symbol": "Shot.capture", "new_name": "take"}""", environment)
+            val parts = tool(RENAME, """{"symbol": "Shot.parts", "new_name": "pieces"}""", environment)
+
+            assertEquals(capture, 1, open(capture).size)
+            assertTrue(capture, capture.contains("the class has a value of that name that may be called too"))
+            assertEquals(parts, emptyList<String>(), open(parts))
+            assertTrue(parts, parts.contains("+    fun all() = pieces(1)") && !parts.contains("return pieces"))
+        }
+    }
+
     private companion object {
+        const val BLOCK_END = "    }"
         const val RENAME = "files_rename_symbol"
         val LINE_PATTERNS = mapOf("ANDCODE_SYNTAX" to "off")
         val READ_BOTH_WAYS = listOf(emptyMap(), LINE_PATTERNS)
