@@ -76,8 +76,11 @@ _NAMES = """
 (object) @object
 (export_statement) @export
 (import_statement) @import
+(assignment_expression left: [(identifier) (member_expression object: (this))]) @given
+(arguments (string (string_fragment) @key))
 """
 _NAMES_OF_TYPES = """
+[(module) (ambient_declaration (statement_block))] @added
 (type_identifier) @id
 (literal_type (string (string_fragment) @key))
 [(abstract_class_declaration) (interface_declaration) (enum_declaration)] @type
@@ -100,12 +103,14 @@ def register(syntax):
 # ----------------------------------------------------------------------------- the parse
 
 _MARKUP = re.compile(rb"</|/>")
-_GAP = rb"(?:\s|/\*.*?\*/|//[^\n]*\n)*"
 # What the grammar is too old for: ``interface Box<in out T>``, and a signature that starts with its type parameters on a line
-# after one that ends in a name (``(a: A): B`` and then ``<T>(b: T): C``), which it takes for that name's arguments.
-_VARIANCE = re.compile(rb"([<,]" + _GAP + rb")((?:in[ \t]+out|in|out)[ \t]+)(?=[A-Za-z_$][\w$]*\s*(?:extends\b|[=,>]))", re.S)
-_NEXT_SIGNATURE = re.compile(rb"([\w$>\])}'\"]" + _GAP + rb"\n[ \t]*)[ \t](?=<\s*[A-Za-z_$][\w$]*\s*(?:extends\b|[,>]))", re.S)
-_NOT_THE_END = re.compile(rb"(?:=>|\b(?:extends|keyof|typeof|infer|new|function|return|is))\s*$")
+# after one that ends in a name (``(a: A): B`` and then ``<T>(b: T): C``), which it takes for that name's arguments. Both are looked for where
+# comments are blank, so that each pattern can read a gap in one way only.
+_COMMENT = re.compile(rb"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*(?:`|\Z))|/\*(?:[^*]|\*(?!/))*(?:\*/|\Z)|//[^\n]*""", re.S)
+_VARIANCE = re.compile(rb"([<,]\s*)((?:in[ \t]+out|in|out)[ \t]+)(?=[A-Za-z_$][\w$]*\s*(?:extends\b|[=,>]))")
+_NEXT_SIGNATURE = re.compile(rb"\n[ \t]*([ \t])(?=<\s*[A-Za-z_$][\w$]*\s*(?:extends\b|[,>]))")
+_ENDS_A_TYPE = re.compile(rb"[\w$>\])}'\"]$")
+_NOT_THE_END = re.compile(rb"(?:=>|\b(?:extends|keyof|typeof|infer|new|function|return|is))$")
 
 
 def _parsed(core, loaded, source):
@@ -117,13 +122,25 @@ def _parsed(core, loaded, source):
     return tree, 1 + sum(node.end_byte - node.start_byte for node in held)
 
 
+def _blank(found):
+    """What stands for a comment, [found]: as many bytes, and as many lines."""
+    return found.group() if found.group(1) else re.sub(rb"[^\n]", b" ", found.group())
+
+
 def _mended(source):
     """[source] with what the grammar is too old for in other words of the same length, so that every place stays where it is."""
-    def apart(found):
-        return found.group() if _NOT_THE_END.search(found.group(1)) else found.group(1) + b";"
-
-    source = _VARIANCE.sub(lambda found: found.group(1) + b" " * len(found.group(2)), source)
-    return _NEXT_SIGNATURE.sub(apart, source)
+    plain = _COMMENT.sub(_blank, source)
+    changed = bytearray(source)
+    for found in _VARIANCE.finditer(plain):
+        changed[found.start(2) : found.end(2)] = b" " * len(found.group(2))
+    for found in _NEXT_SIGNATURE.finditer(plain):
+        last = found.start()
+        while last and plain[last - 1 : last].isspace():
+            last -= 1
+        before = plain[max(0, last - 12) : last]
+        if _ENDS_A_TYPE.search(before) and not _NOT_THE_END.search(before):
+            changed[found.start(1) : found.end(1)] = b";"
+    return bytes(changed)
 
 
 def parse(language, source, load):
@@ -133,7 +150,8 @@ def parse(language, source, load):
     """
     order = ("javascript",) if language == "javascript" else ("tsx", "typescript") if _MARKUP.search(source) else ("typescript", "tsx")
     best = None
-    for text in (source, _mended(source)):
+    for mend in (bytes, _mended):  # as it is, and only where no grammar reads that in full with the newer forms in older words
+        text = mend(source)
         for each in order:
             loaded = load(each)
             tree, wrong = _parsed(loaded[0], loaded, text)
@@ -221,7 +239,9 @@ def _at_the_top(node):
 def _has_a_name(node):
     """Whether the object literal [node] is reached by a name: a constant's, a field's, a function's that gives it back, or one of the exports."""
     given, block = False, False
-    while node.parent is not None:
+    for _ in range(MAX_AROUND):
+        if node.parent is None:
+            break
         inner, node = node, node.parent
         if node.type in ("variable_declarator", "assignment_expression", "public_field_definition", "field_definition"):
             return not given or _at_the_top(node)
@@ -341,10 +361,11 @@ def definitions(source, declared):
 
 _OWN = ("none",)  # a type of the language's own: a string, a number, what a template makes
 _NONE = {"undefined", "null"}
-_PLAIN_VALUES = {"string", "template_string", "number", "regex", "true", "false", "unary_expression", "update_expression", "null", "undefined"}
+_PLAIN_VALUES = {"string", "template_string", "number", "regex", "true", "false", "unary_expression", "update_expression"}
 _COMPARED = {"==", "===", "!=", "!==", "<", ">", "<=", ">=", "+", "-", "*", "/", "%", "in", "instanceof", "&", "|", "^", "<<", ">>", ">>>", "**"}
 MAX_PARTS = 6  # types of a union, or of what a value may be, that are kept
 MAX_CHAIN = 8
+MAX_AROUND = 40  # nodes around an object literal in which something is looked for that names it
 
 
 def _any_of(types):
@@ -431,6 +452,8 @@ class _Types:
             return None
         if node.type in _PLAIN_VALUES:
             return _OWN
+        if node.type in _NONE:
+            return None  # what it is given later says it
         reads = _MADE.get(node.type)
         if reads is not None:
             return reads(self, node)
@@ -708,6 +731,8 @@ class _Reader(_Types):
         self.has = {}  # the first byte of a class, an interface or an object -> {name: [(where it is declared, is static), ...]}
         self.on = {}  # ... -> (what it stands on, or is expected to be; the objects that are spread in it)
         self.before = {}  # the first byte of a use -> the type of what stands before it, where the names before it do not say it
+        self.assigned = []  # (the name, or the member of ``this``, that the file gives a value later, that value)
+        self.added = []  # (first byte, last byte) of each ``declare global`` and ``declare module``
         self.imports = []  # (module, what of it), "*" for all and "=" for what it is as a whole
         self.exports = []  # (name, how, what): "at" a place, "by" a name here, "of" (module, name), "is" a type
         self.stars = []  # the modules whose exports are handed on
@@ -724,6 +749,10 @@ class _Reader(_Types):
                 take(node)
         for node in assigned:
             self.take_assignment(node)
+        for node in captured.get("added", ()):
+            self.added.append((node.start_byte, node.end_byte))
+        for node in captured.get("given", ()):
+            self.take_later_value(node)
 
     # what a declaration makes known
 
@@ -1277,6 +1306,37 @@ class _Reader(_Types):
             self.types[node.start_byte] = self.value(right)
             self.has.setdefault(on[0][0], {}).setdefault(name, []).append((node.start_byte, not on[1]))
 
+    def _bound_at(self, name, at):
+        """The innermost row of what [name] is bound to at the byte [at], or None."""
+        rows = [row for row in self.bound if row[0] == name and row[2] <= at < row[3] and row[1] != _TYPE]
+        return min(rows, key=lambda row: row[3] - row[2], default=None)
+
+    def take_later_value(self, node):
+        """Takes the assignment [node] for one more thing that the value it is given to may be: ``client = new Client()``, ``this.client = new Client()``. Of
+        what is said to be of a type it says nothing, nor, but in JavaScript, of what was made of one."""
+        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+        if left.type == "identifier":
+            row = self._bound_at(self.text(left), left.start_byte)
+            places = [row[5]] if row is not None and row[4] in ("local", "at") else []
+        else:
+            places = self._own_places(left, node)
+        made = self.value(right) if places else None
+        for place in places if made is not None else ():
+            before = self.types.get(place)
+            if before is None or self.comments is not None and before != made:
+                self.types[place] = _any_of([*(before[1] if before is not None and before[0] == "or" else [before] if before is not None else []), made])
+
+    def _own_places(self, left, node):
+        """The places of the member that ``this.name``, the [left] side of the assignment [node], is; one of JavaScript is declared by that."""
+        row = self._bound_at("this", left.start_byte) if left.child_by_field_name("object").type == "this" else None
+        this = self.types.get(row[5]) if row is not None else None
+        if this is None or this[0] != "self":
+            return []
+        members, name = self.has.setdefault(this[1], {}), self.text(left.child_by_field_name("property")).lstrip("#")
+        if self.comments is not None and name not in members:
+            members[name] = [(node.start_byte, this[2])]
+        return [place for place, _ in members.get(name, ()) if place not in self.definitions or self.definitions[place] == "property"]
+
     def _export_entry(self, node):
         if node.type == "shorthand_property_identifier":
             self.exports.append((self.text(node), "by", self.text(node)))
@@ -1413,6 +1473,6 @@ def reading(source, declared, captured, broken, language):
         "use": "\n".join(uses), "loc": "\n".join("\t".join(map(str, row)) for row in sorted(reader.locals, key=lambda row: row[2])), "def": defined,
         "err": "\n".join(f"{low}\t{high}" for low, high in broken), "anon": "", "lam": "", "own": "", "bare": "", "cast": "", "is": "",
         "js": marshal.dumps({"bound": reader.bound, "types": reader.types, "has": reader.has, "on": reader.on, "before": reader.before, "imports": reader.imports,
-               "exports": reader.exports, "stars": reader.stars, "named": _specifiers(captured, source),
+               "exports": reader.exports, "stars": reader.stars, "added": reader.added, "named": _specifiers(captured, source),
                "bodiless": _bodiless(groups)}),  # packed: as objects it takes ten times what the file does, for as long as the server lives
     }

@@ -23,12 +23,14 @@ S = None  # the files server's globals, set by register()
 SUFFIXES = (".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs")
 LANGUAGES = ("javascript", "typescript")
 MAX_DEEP = 14  # steps from one type to the next that are followed
+_GLOBAL_OBJECTS = {"window", "globalThis", "self", "global"}  # what is put on one of these every file has by its name alone
 _FAR = 1 << 40  # where a name of the whole file ends (see andcode-files-syntax-js.py)
 _OUTSIDE = ("outside",)  # something of the language or of a library: none of its members is the project's
 # What a list gives back of what it holds, and what gives a list of the same.
 _ONE_OF_A_LIST = {"shift", "pop", "at", "find", "findLast"}
 _A_LIST_LIKE_IT = {"slice", "filter", "concat", "reverse", "sort", "splice", "toSorted", "toReversed", "values"}
-_CLOSED, _LIBRARY, _OPEN = "closed", "library", "open"  # what is known of the members a type does not say itself
+_SEVERAL = ("several",)  # beside values of which one is meant, and nothing says which
+_CLOSED, _LIBRARY, _OPEN, _ONE_OF = "closed", "library", "open", "one of"  # what is known of the members a type does not say itself
 # Types of the language that stand for what they are given, and the one that waits for it.
 _SAME_AS = {"Partial", "Required", "Readonly", "NonNullable", "Pick", "Omit", "Awaited", "Extract", "Exclude", "NoInfer"}
 _WAITS = {"Promise", "PromiseLike"}
@@ -183,31 +185,67 @@ def _whole(path):
     return _exported(path, "=") or [("all", path)]
 
 
-def _exported(path, name, seen=()):
+def _exported(path, name):
     """What the module [path] exports as [name], as _targets gives it; none where it has none of the name."""
-    known = _held("exported")
+    known, asked = _held("exported"), _held("asked for")
     if (path, name) in known:
         return known[path, name]
-    if path in seen:
+    _graph()._check_time()  # skipcq: PYL-W0212
+    if (path, name) in asked:  # it leads back to itself
+        asked["met"] = asked.get("met", 0) + 1
         return []
-    found = _find_export(path, name, (*seen, path))
-    if not seen:  # of modules that hand on each other, one asked on the way does not say all it has
+    asked[path, name] = True
+    met = asked.get("met", 0)
+    try:
+        found = _find_export(path, name)
+    finally:
+        del asked[path, name]
+    if met == asked.get("met", 0) or not asked.keys() - {"met"}:  # else what it leads back to has more to say
         known[path, name] = found
     return found
 
 
-def _find_export(path, name, seen):
+def _find_export(path, name):
+    """As _exported, by the file's own exports, then by those of the modules whose exports it hands on, each looked at once."""
     said = _read(path)
     if said is None:
         return [None]
-    found = [target for exported, how, what in said["exports"] if exported == name for target in _given(path, how, what)]
+    found = _own_export(path, said, name)
     if name == "=":
         return found
     if name == "default":
-        found = found or _exported(path, "=", seen[:-1])
-    else:
-        found = found or _declared_for_all(path, said, name) or [target for module in said["stars"] for target in _by_a_star(path, module, name, seen)]
-    return found or ([None] if said["broken"] else [])
+        found = found or _exported(path, "=")
+    seen, todo, broken = {path}, [] if found or name == "default" else _starred(path, said, name), said["broken"]
+    while todo:
+        file = todo.pop()
+        other = _read(file) if file not in seen else None
+        seen.add(file)
+        if other is not None:
+            own = _own_export(file, other, name)
+            found += own
+            todo += [] if own else _starred(file, other, name)
+            broken = broken or other["broken"]
+    return found or ([None] if broken else [])
+
+
+def _own_export(path, said, name):
+    """What the file [path] exports as [name] by saying so."""
+    return [target for exported, how, what in said["exports"] if exported == name for target in _given(path, how, what)] or _declared_for_all(path, said, name)
+
+
+def _starred(path, said, name):
+    """The files that ``export * from`` in the file [path] names. One whose text has neither the name nor another star is left out, and not parsed."""
+    known = _held("starred")
+    found = []
+    for module in said["stars"]:
+        for file in _modules(module, path) or ():
+            if file not in known:
+                _graph()._check_time()  # skipcq: PYL-W0212
+                text = S._read_text(file) or ""  # skipcq: PYL-W0212
+                known[file] = text, re.search(r"export\s*\*", text) is not None
+            if known[file][1] or name in known[file][0]:
+                found.append(file)
+    return found
 
 
 def _declared_for_all(path, said, name):
@@ -224,19 +262,6 @@ def _given(path, how, what):
         rows = [row for row in _read(path)["by"].get(what, ()) if row[3] == _FAR]
         return [target for row in rows for target in _targets(path, row)] or [None]
     return [("at", path, what)] if how == "at" else [("is", path, what)]
-
-
-def _by_a_star(path, module, name, seen):
-    """What ``export * from`` [module] in the file [path] gives as [name]. A file whose text has neither the name nor another star is not parsed."""
-    files = _modules(module, path)
-    if files is None:
-        return []
-    found = []
-    for file in files:
-        text = S._read_text(file) or ""  # skipcq: PYL-W0212
-        if name in text or re.search(r"export\s*\*", text):
-            found += _exported(file, name, seen)
-    return found
 
 
 def _alike(path, at):
@@ -269,6 +294,7 @@ def _means(path, typed, deep=0):
         return [None]
     known, key = _held("means"), (path, typed)
     if key not in known:
+        _graph()._check_time()  # skipcq: PYL-W0212
         known[key] = [None]  # one that leads back to itself
         known[key] = _MEANT[typed[0]](path, typed, deep + 1) or [None]
     return known[key]
@@ -279,7 +305,7 @@ def _each(values, take):
     it may be what it was given."""
     found = []
     for value in values:
-        found += [None] if value is None or value == _OUTSIDE else take(value)
+        found += [None] if value is None or value == _OUTSIDE else [value] if value == _SEVERAL else take(value)
     return list(dict.fromkeys(found))
 
 
@@ -351,8 +377,15 @@ def _chained(path, typed, deep):
     targets = _of_the_space([target for row in rows for target in _targets(path, row)], "v")
     values = _named_by(targets, lambda target: _value_at(target, deep))
     for name in names[1:]:
-        values = _each(values, lambda value, name=name: _called(value, deep) if name == "" else _member_values(value, name, deep))
+        values = _all_called(values, deep) if name == "" else _each(values, lambda value, name=name: _member_values(value, name, deep))
     return values
+
+
+def _all_called(values, deep):
+    """What calling one of [values] gives. Which of the ways to call a function is meant, where they give different things, only a type check says."""
+    given = _each(values, lambda value: _called(value, deep))
+    ways = sum(value is not None and value[0] == "function" for value in values)
+    return [*given, _SEVERAL] if ways > 1 and len(given) > 1 else given
 
 
 def _called(value, deep):
@@ -367,7 +400,7 @@ def _called(value, deep):
 def _call_of(path, typed, deep):
     if typed[1] is None:
         return [None]
-    return _each(_means(path, typed[1], deep), lambda value: _called(value, deep))
+    return _all_called(_means(path, typed[1], deep), deep)
 
 
 def _made(value, deep):
@@ -476,6 +509,8 @@ def _inside(value, name):
     """What [value], a module or a namespace, has as [name], as _targets gives it."""
     if value is None or value == _OUTSIDE:
         return [value]
+    if value == _SEVERAL:
+        return []
     if value[0] == "all":
         return _exported(value[1], name) or [None]
     return [("at", path, at) for path, at in _members(value, name)[0]] or [None]
@@ -531,6 +566,8 @@ def _from_above(value, name, seen):
         more = _LIBRARY
     found = []
     for each in _under(value):
+        if each == _SEVERAL:
+            continue
         if each is None or each == _OUTSIDE:
             more = _OPEN if each is None or more == _OPEN else _LIBRARY
             continue
@@ -613,11 +650,14 @@ def _names_before(site):
 def _through(path, typed, name):
     """As _meaning, for the member [name] of a value of the type [typed]."""
     found, more = set(), _CLOSED
-    for value in _means(path, typed):
+    values = _means(path, typed)
+    for value in values:
+        if value == _SEVERAL:
+            continue
         rows, known = ([], _OPEN if value is None else _LIBRARY) if value is None or value == _OUTSIDE else _members(value, name)
         found.update(rows)
         more = known if more == _CLOSED or known == _OPEN else more
-    return found, more
+    return found, _ONE_OF if found and _SEVERAL in values else more
 
 
 def _told(targets):
@@ -660,13 +700,14 @@ def _row_keeps(path, row, name):
     return what in ("*", "=") or what == name and any(_export_keeps(file, name) for file in _modules(module, path) or [path])
 
 
-def _export_keeps(path, name, seen=()):
-    """As _row_keeps, for what the module [path] exports as [name]; True where it is not seen to have that."""
-    said = _read(path)
+def _export_keeps(path, name, seen=None):
+    """As _row_keeps, for what the module [path] exports as [name]; True where it is not seen to have that. [seen]: the modules asked before."""
+    said, seen = _read(path), set() if seen is None else seen
     if said is None or path in seen:
         return said is None
+    seen.add(path)
     given = [(how, what) for exported, how, what in said["exports"] if exported == name]
-    return not given or any(_handed_on_as(path, how, what, name, (*seen, path)) for how, what in given)
+    return not given or any(_handed_on_as(path, how, what, name, seen) for how, what in given)
 
 
 def _handed_on_as(path, how, what, name, seen):
@@ -705,12 +746,14 @@ def _place_of(candidate):
 
 
 def _level(site, candidate, peers):
-    at = _place_of(candidate) if candidate.lang in LANGUAGES else None
-    if at is None or _read(site["path"]) is None:
+    if candidate.lang not in LANGUAGES or _read(site["path"]) is None:
         return None
+    at = _place_of(candidate)
+    if at is None:
+        return _level_of_a_stand_in(site, candidate)
     found, more, how = _meaning(site)
     if any((candidate.path, place) in found for place in _alike(candidate.path, at)):
-        return 3
+        return 2 if more == _ONE_OF and len(found) > 1 else 3
     if how == "short" and _holder_of(candidate.path, at) is not None:
         return 1
     if found:
@@ -718,13 +761,30 @@ def _level(site, candidate, peers):
     return _level_unsaid(site, candidate, at, peers, more, how)
 
 
+def _level_of_a_stand_in(site, candidate):
+    """As _level, for a file that a rename counts among the homes of a definition, as it hands that on: [candidate] is where the name is brought from."""
+    said = _read(candidate.path)
+    if said is None:
+        return None
+    rows = [row for row in said["by"].get(candidate.name, ()) if row[3] == _FAR]
+    mine = _told([*_exported(candidate.path, candidate.name), *(target for row in rows for target in _targets(candidate.path, row))])[0]
+    found, more, _ = _meaning(site)
+    if not mine or not found and more == _OPEN:
+        return None
+    return 3 if found & mine else 0
+
+
 def _level_unsaid(site, candidate, at, peers, more, how):
     """As _level, for a use that no declaration of the project is found for; [more] and [how] are what _meaning says of it."""
     _, offset, kind, steps, _ = site["use"]
     narrowed = more != _OPEN and steps and _may_be_seen_as(site, candidate.path, at)
-    if more == _OPEN or narrowed:
+    everywhere = _is_everywhere(candidate, at)
+    if more == _OPEN or narrowed or steps and everywhere:
         return 1 if how else _by_pattern(site, candidate, at, peers, narrowed or kind != "r")
-    return 2 if not steps and _is_everywhere(candidate, at) and not _row_of(site["path"], offset, candidate.name) else 0
+    if steps or _row_of(site["path"], offset, site["use"][0]):
+        return 0
+    # A name that nothing in the file declares is a global one: one of the project's, or what a script may have made one.
+    return 2 if everywhere else _by_pattern(site, candidate, at, peers, True)
 
 
 def _may_be_seen_as(site, path, at):
@@ -752,10 +812,20 @@ def _akin(path, at, found):
 
 
 def _is_everywhere(candidate, at):
-    """Whether the definition [candidate], at [at], is one that every file has: at the top of a script that is no module."""
+    """Whether the definition [candidate], at [at], or what it is a member of, is one that every file has, or that adds to what a library or another module
+    declares: at the top of a script that is no module, in ``declare global`` or ``declare module``, or put on the page's own object."""
     said = _read(candidate.path)
-    row = said["places"].get(at)
-    return row is not None and row[3] == _FAR and not (said["imports"] or said["exports"] or said["stars"])
+    holder = said["holders"].get(at, (at,))[0]
+    if holder in _GLOBAL_OBJECTS or any(first <= at <= last for first, last in said["added"]):
+        return True
+    row = said["places"].get(holder if not isinstance(holder, str) else at)
+    alone = not (said["imports"] or said["exports"] or said["stars"])
+    return alone and (isinstance(holder, str) or row is not None and (row[3] == _FAR or _is_in_a_namespace(said, row)))
+
+
+def _is_in_a_namespace(said, row):
+    """Whether what the [row] of a name declares stands in a namespace."""
+    return any(kind == "namespace" and at < row[5] and said["places"][at][3] == _FAR and row[2] > at for at, kind in said["kinds"].items() if at in said["places"])
 
 
 def _by_pattern(site, candidate, at, peers, alone):

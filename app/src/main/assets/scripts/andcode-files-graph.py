@@ -2050,7 +2050,7 @@ class Walk:
                 hit = _tree_hit(path, model, reading, source, number, name, column) if by_tree else None
                 if hit is not None:
                     site, symbol = hit
-                elif by_tree and not reading["err"]:
+                elif by_tree and (not reading["err"] or _only_brought(reading, source, number, column)):
                     continue  # the tree read the file, and it holds no use of the name there
                 else:
                     # The line patterns: no tree read the file, or the grammar misread part of it, where a use the
@@ -2385,13 +2385,23 @@ def _importers(text, simple, targets, asked):
     return found
 
 
+def _only_brought(reading, source, number, column):
+    """Whether what stands at the column [column] of line [number] is a name that an import or an export of a script lists."""
+    start = _line_start(reading, source, number) if reading["js"] else None
+    at = start + len(_line_text(source, start)[:column].encode("utf-8")) if start is not None else -1
+    return at >= 0 and any(row[0] == at for row in reading["js"]["named"])
+
+
 def _brought_on(key, model, reading, source, number, line, simple, targets, asked):
     """([node, ...] among [targets] asked about that line [number] imports or exports, how it does, whether it may be that of one that is not known)."""
     if reading is None or not _is_script(model):
         return (_importers(line, simple, targets, asked) if reading is not None else []), "imports", False
     start = _line_start(reading, source, number)
-    said = _server("SCRIPTS").named_on(key, start, start + len(_line_text(source, start).encode("utf-8")), simple, targets) if start is not None else None
-    if said is None:
+    end = start + len(_line_text(source, start).encode("utf-8")) if start is not None else -1
+    if not any(row[1] == simple and start <= row[0] <= end for row in reading["js"]["named"]):
+        return [], "imports", False
+    said = _server("SCRIPTS").named_on(key, start, end, simple, targets)
+    if said is None:  # the time for following it is spent
         return [], "imports", True
     return [node for node in said[0] if node.key in asked], "imports" if said[1] else "exports", said[2] and not said[0]
 

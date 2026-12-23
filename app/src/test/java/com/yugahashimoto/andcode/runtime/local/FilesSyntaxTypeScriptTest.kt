@@ -289,6 +289,128 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
         assertFalse(preview, "+export const other" in preview)
     }
 
+    @Test
+    fun `a value that begins as nothing, or is replaced, is also what it is given later`() {
+        write(STORE, "export class Client { connect() {} }", "export class Fake { connect() {} }")
+        write(
+            LEGACY,
+            "import { Client, Fake } from './lib/store';",
+            "let shared = null;",
+            "export function get() { shared = new Client(); shared.connect(); }",
+            "export class Field {",
+            "  client = null;",
+            "  constructor() { this.other = undefined; }",
+            "  start() { this.client = new Client(); this.other = new Client(); }",
+            "  again() {",
+            "    this.client.connect();",
+            "    this.other.connect();",
+            "  }",
+            "}",
+            "let either = new Fake();",
+            "if (process.env.REAL) either = new Client();",
+            "either.connect();",
+            "const fake = new Fake();",
+            "fake.connect();",
+        )
+        assertEquals(
+            listOf(
+                "3: calls Client.connect in get",
+                "9: calls Client.connect in Field.again",
+                "10: calls Client.connect in Field.again",
+                "15: calls Client.connect",
+            ),
+            uses("Client.connect", STORE, 1)[LEGACY],
+        )
+    }
+
+    @Test
+    fun `what a script or a declaration gives to every file is found where nothing there declares it`() {
+        write(
+            STORE,
+            "export {};",
+            "declare global {",
+            "  interface Window { launch(): void }",
+            "  function everywhere(): void;",
+            "}",
+            "declare module './plug' { interface Plug { extra(): void } }",
+        )
+        write("src/lib/plug.ts", "export interface Plug { base(): void }", "export function use(p: Plug) { p.extra(); }")
+        write("src/types.d.ts", "interface Conn { connectAll(): void }")
+        write("src/old.js", "window.track = function (x) { return x; };")
+        write(
+            APP,
+            "import { Plug } from './lib/plug';",
+            "export function a() { window.launch(); }",
+            "export function b() { everywhere(); }",
+            "export function c(conn: Conn) { conn.connectAll(); }",
+            "export function d(everywhere: () => void) { everywhere(); }",
+            "export function e() { track(1); }",
+        )
+        assertEquals(listOf("2: may call Window.launch in a"), uses("Window.launch", STORE, 3)[APP])
+        assertEquals(listOf("3: likely calls everywhere in b"), uses("everywhere", STORE, 4)[APP])
+        assertEquals(listOf("2: calls Plug.extra in use"), uses("Plug.extra", STORE, 6)["src/lib/plug.ts"])
+        assertEquals(listOf("4: calls Conn.connectAll in c"), uses("Conn.connectAll", "src/types.d.ts", 1)[APP])
+        assertEquals(listOf("6: likely calls window.track in e"), uses("track", "src/old.js", 1)[APP])
+    }
+
+    @Test
+    fun `a rename leaves a parameter of the name in a file that hands the function on`() {
+        write(STORE, "export function load(x: number) { return x; }")
+        val service =
+            listOf(
+                "import { load } from './lib/store';",
+                "export { load };",
+                "export class Service {",
+                "  run(load: (x: number) => number) {",
+                "    return load(1);",
+                "  }",
+                "}",
+                "load(2);",
+            )
+        write(APP, service.joinToString("\n"))
+        tool("files_rename_symbol", """{"symbol": "load", "file": "$STORE", "new_name": "pull", "dry_run": false}""")
+        val wanted = service.mapIndexed { at, line -> if (at in listOf(0, 1, 7)) line.replace("load", "pull") else line }
+        assertEquals(wanted, read(APP).trimEnd().lines())
+    }
+
+    @Test
+    fun `modules that hand each other on, and a broken file full of comments, are answered in time`() {
+        val modules = 0 until 10
+        modules.forEach { at -> write("src/m$at.ts", (modules - at).joinToString("\n") { "export * from './m$it';" }) }
+        write("src/m10.ts", "export * from './lib/store';", "export * from './m0';")
+        write("src/m9.ts", "export * from './m10';", "export * from './m0';")
+        write(STORE, "export function load() {}")
+        write(APP, "import { load } from './m0';", "load();")
+        val comments = "/* one */ /* two */\n".repeat(200)
+        write(LEGACY, "function a() {}", comments, "const = = (((;", "function b() { a(); }")
+        val asked =
+            listOf(
+                "import time",
+                "began = time.monotonic()",
+                "said = []",
+                "for name, given in (('$REFERENCES', {'name': 'load'}), ('files_outline', {'path': '$LEGACY'})):",
+                "    call = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': given}}",
+                "    said.append(m.handle(call)['result']['content'][0]['text'])",
+                "print('calls load' in said[0], 'function b' in said[1], time.monotonic() - began < 10)",
+            )
+        assertEquals("True True True", python(asked))
+    }
+
+    @Test
+    fun `a call that one of several signatures answers is likely, and one on either of two types is sure`() {
+        write(
+            STORE,
+            "class One { visit() {} }",
+            "class Two { visit() {} }",
+            "declare function pick(kind: 'a'): One;",
+            "declare function pick(kind: 'b'): Two;",
+            "pick('b').visit();",
+            "function any(it: One | Two) { it.visit(); }",
+        )
+        val listed = uses("One.visit", STORE, 1)[STORE]?.filterNot { DEFINITION in it }
+        assertEquals(listOf("5: likely calls One.visit", "6: calls One.visit in any"), listed)
+    }
+
     /** The outline of [path], without its first line and without the text of each line. */
     private fun outline(
         path: String,
