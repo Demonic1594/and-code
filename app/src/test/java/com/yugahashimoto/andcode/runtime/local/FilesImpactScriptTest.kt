@@ -225,6 +225,34 @@ class FilesImpactScriptTest : FilesGraphProject() {
     }
 
     @Test
+    fun `a value made where none is given is of the class made, and one of two that are made is of either`() {
+        write("two/models.py", "class Session:", "    def draw_it(self): pass", "", "class Fake:", "    def draw_it(self): pass")
+        val given = "Session() if session is None else session"
+        write("two/app.py", FROM_MODELS, "", "def go(session=None):", "    held = $given", "    held.draw_it()")
+        write("two/other.py", FROM_MODELS, "", "def either(new):", "    held = Session() if new else Fake()", "    held.draw_it()")
+
+        val reply = tool(IMPACT, """{"symbol": "Session.draw_it"}""")
+
+        assertTrue(reply, "    5 exact: go — held.draw_it()" in reply)
+        assertFalse(reply, "either" in reply)
+    }
+
+    @Test
+    fun `a module called as one of Python's own is the project's where that has no such name, or it is below no package`() {
+        write("backend/profile/__init__.py")
+        write("backend/profile/models.py", "def draw_all(x): pass")
+        write("backend/views/a.py", "from profile.models import draw_all", "", "def view():", "    return draw_all(1)")
+        write("backend/calendar.py", MONTH)
+        write("backend/api/routes.py", "import calendar", "", "def route():", "    return calendar.month(1)")
+        write("pack/__init__.py")
+        write("pack/calendar.py", MONTH)
+
+        assertTrue("    4 exact: view — return draw_all(1)" in tool(IMPACT, """{"symbol": "draw_all"}"""))
+        assertTrue("    4 exact: route — " in tool(IMPACT, """{"symbol": "month", "file": "backend/calendar.py"}"""))
+        assertTrue("No callers found" in tool(IMPACT, """{"symbol": "month", "file": "pack/calendar.py"}"""))
+    }
+
+    @Test
     fun `when the time runs out at depth 2 the unread files are counted for the names searched there`() {
         writePopular()
         val graph = "m.MODULES['andcode_files_graph']"
@@ -263,5 +291,7 @@ class FilesImpactScriptTest : FilesGraphProject() {
 
     companion object {
         private const val IMPACT = "files_impact"
+        private const val MONTH = "def month(x): pass"
+        private const val FROM_MODELS = "from two.models import Fake, Session"
     }
 }

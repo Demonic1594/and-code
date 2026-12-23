@@ -1422,3 +1422,49 @@ class B {
         return zzNew(1);
     }
 }
+
+#### a function called as one that Compose has for a modifier, and as one it has for a list
+$ {"symbol": "size"}
+---- A.kt
+package demo
+
+import androidx.compose.foundation.layout.size
+
+private fun size(bytes: Long): String = "$bytes B"
+
+fun Screen(bytes: Long) {
+    AlertDialog(
+        title = { Text(size(bytes)) },
+        icon = { Icon(modifier = Modifier.padding(4.dp).size(18.dp)) },
+    )
+}
+++++ A.kt
+package demo
+
+import androidx.compose.foundation.layout.size
+
+private fun zzNew(bytes: Long): String = "$bytes B"
+
+fun Screen(bytes: Long) {
+    AlertDialog(
+        title = { Text(zzNew(bytes)) },
+        icon = { Icon(modifier = Modifier.padding(4.dp).size(18.dp)) },
+    )
+}
+
+#### a function called as one that Compose has for a list
+$ {"symbol": "items"}
+---- A.kt
+package demo
+
+import androidx.compose.foundation.lazy.items
+
+private fun items(rows: List<Int>, draw: (Int) -> Unit) = rows.forEach(draw)
+
+fun Screen(rows: List<Int>) {
+    LazyColumn(modifier = Modifier.size(18.dp)) {
+        items(rows) { Text("$it") }
+    }
+}
+???? asks about
+A.kt:9
