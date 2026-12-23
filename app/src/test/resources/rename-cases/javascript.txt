@@ -1049,3 +1049,84 @@ for (const f of fs.readdirSync(__dirname)) exports[f] = require(require("path").
 exports.draw = (it) => it.render(1)
 ???? asks about
 v.js:1
+
+#### an object that has the function, exported by default
+$ {"symbol": "render"}
+---- core.js
+export function render(x) {
+  return x
+}
+---- options.js
+import { render } from "./core"
+
+const options = { render }
+
+export default options
+---- u.js
+import options from "./options"
+
+options.render(1)
+???? asks about
+u.js:3
+
+#### a function that a file imports and exports again
+$ {"symbol": "render"}
+---- core.js
+export function render(x) {
+  return x
+}
+---- api.js
+import { render } from "./core"
+
+render(0)
+export { render }
+---- u.js
+import { render } from "./api"
+import * as api from "./api"
+
+render(1)
+api.render(2)
+++++ core.js
+export function zzNew(x) {
+  return x
+}
+++++ api.js
+import { zzNew } from "./core"
+
+zzNew(0)
+export { zzNew }
+++++ u.js
+import { zzNew } from "./api"
+import * as api from "./api"
+
+zzNew(1)
+api.zzNew(2)
+
+#### a function that a file requires and exports again
+$ {"symbol": "render"}
+---- core.js
+function render(x) {
+  return x
+}
+module.exports = { render }
+---- api.js
+const { render } = require("./core")
+
+exports.render = render
+---- u.js
+const { render } = require("./api")
+
+render(1)
+++++ core.js
+function zzNew(x) {
+  return x
+}
+module.exports = { zzNew }
+++++ api.js
+const { zzNew } = require("./core")
+
+exports.zzNew = zzNew
+++++ u.js
+const { zzNew } = require("./api")
+
+zzNew(1)

@@ -245,7 +245,7 @@ class FilesRenameReadingScriptTest : FilesScriptProject() {
         )
         write("K.kt", "package d\n\nval t = \"a\u2028b\"\n\u000C\nfun draw(x: Int) = x\n\nfun go() = \"\u2028\" + draw(draw(1))")
 
-        val outline = tool("files_outline", """{"path": "K.kt"}""")
+        val outline = tool(OUTLINE, """{"path": "K.kt"}""")
         val script = tool("files_rename_symbol", """{"symbol": "show", "new_name": "paint", "dry_run": false}""")
         val kotlin = tool("files_rename_symbol", """{"symbol": "draw", "new_name": "paint", "dry_run": false}""")
 
@@ -284,8 +284,8 @@ class FilesRenameReadingScriptTest : FilesScriptProject() {
                 "export type Make = (\n  a: number,\n) => void\n\nexport const rest = { make: 1 }",
         )
 
-        val kotlin = tool("files_outline", """{"path": "Log.kt"}""")
-        val script = tool("files_outline", """{"path": "s.ts"}""")
+        val kotlin = tool(OUTLINE, """{"path": "Log.kt"}""")
+        val script = tool(OUTLINE, """{"path": "s.ts"}""")
         val used = tool("files_impact", """{"symbol": "Log.Entry"}""")
 
         assertTrue(kotlin, "[4-8]" in kotlin)
@@ -307,6 +307,7 @@ class FilesRenameReadingScriptTest : FilesScriptProject() {
         private const val JS = "javascript"
         private const val KOTLIN = "kotlin"
         private const val ELSEWHERE = "elsewhere"
+        private const val OUTLINE = "files_outline"
         private val LOG =
             """
             package p

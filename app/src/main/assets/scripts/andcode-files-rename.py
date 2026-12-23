@@ -1337,12 +1337,20 @@ class _Rename:
             modules = [entry[0]] if entry and entry[1] == self.name else []
             return any(self._is_module(module, path, home) for module in [*modules, *model.get("star", [])])
         entry = model.get("js", {}).get(self.name)
-        if entry and entry[1] == self.name and self._is_module(entry[0], path, home):
-            return True
         text = S._read_text(path) or ""  # skipcq: PYL-W0212
-        handed = _JS_REEXPORT.findall(self.graph.without_comments(text, model["lang"])) if "export" in text else []
+        text = self.graph.without_comments(text, model["lang"]) if "export" in text else ""
+        if entry and entry[1] == self.name and self._is_module(entry[0], path, home) and self._exports_it(text):
+            return True
+        handed = _JS_REEXPORT.findall(text)
         given = re.compile(rf"(?:[{{,]|\btype\s)\s*{re.escape(self.name)}\s*(?:\bas\s+{re.escape(self.name)}\s*)?[,}}]")  # under its own name
         return any((names == "*" or given.search(names)) and self._is_module(spec, path, home) for names, spec in handed)
+
+    def _exports_it(self, text):
+        """Whether a JavaScript file exports what it imported under the name, and not only an object that has it: ``export { name }``,
+        ``module.exports = { name }``, ``exports.name = name``."""
+        name = re.escape(self.name)
+        given = [each.group(1) for each in _JS_GIVEN.finditer(text)] + [each.group(0).partition("{")[2] for each in _JS_EXPORTED.finditer(text)]
+        return any(re.search(rf"(?:^|,)\s*(?:type\s+)?{name}\s*(?:[,}}]|$)", names) for names in given) or re.search(rf"\bexports\s*\.\s*{name}\s*=", text) is not None
 
     def _is_module(self, module, path, home):
         """Whether [module] is, to the file [path], the module that the file [home] is."""
