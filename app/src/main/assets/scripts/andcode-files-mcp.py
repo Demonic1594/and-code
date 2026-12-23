@@ -920,7 +920,7 @@ def _map_rows(path, symbols, most=None):
     """What the map shows of the file [path]: its name, and the lines of its definitions among the [symbols] of the files
     read so far; only up to [most] of those that others may use, if there are any, the file's own before its classes'."""
     # A class's properties are left to the file's own outline: across many files they would cost the lines of others.
-    entries = [s for s in symbols.get(str(path.resolve()), []) if s["scope"].count(".") < 1 and s["kind"] != "property"]
+    entries = [s for s in symbols.get(str(_canonical(path)), []) if s["scope"].count(".") < 1 and s["kind"] != "property"]
     note = _unparsed_note(entries)
     out = [_show(path) + ("" if entries else " (no symbols found)") + (f" ({note})" if note else "")]
     cache = {}
@@ -968,7 +968,7 @@ def _shown_files(ranked, symbols, counts, room):
     shown, left = [], []
     for at, path in enumerate(ranked):
         if at % MAP_BATCH == 0:
-            symbols.update(symbols_for([path for path in ranked[at : at + MAP_BATCH] if str(path.resolve()) not in symbols]))
+            symbols.update(symbols_for([path for path in ranked[at : at + MAP_BATCH] if str(_canonical(path)) not in symbols]))
         name, line, rest = _map_rows(path, symbols, MAP_ROWS).partition("\n")
         if not rest and SOURCE_EXTENSIONS[path.suffix.lower()] in {"python", *REGEX_SYMBOLS, *TREE_LANGUAGES}:
             left.append(path)  # it defines nothing, as a package's empty __init__.py
