@@ -1058,7 +1058,7 @@ def _ranked_map(root, files, symbols, head, max_files, max_chars):
     ranked = sorted(files, key=order)
     room = max_chars * MAP_SHARE - len(head) - 200  # the rest of the first line
     shown, left = _shown_files(ranked[:max_files], symbols, {path: len((counts or {}).get(names[path], ())) for path in files}, room)
-    how = "where it starts, then " + ("what most others import" if counts else "by path, as ripgrep is not here to count imports" if counts is None else "by path")
+    how = "where it starts, then " + ("what most others import" if counts else "by path, as counting imports takes too long without ripgrep" if counts is None else "by path")
     head += f" ({len(shown)} shown: {how}; at most {MAP_ROWS} definitions each)"
     text = "\n".join([head, *shown])
     left = [names[path] for path in left + ranked[max_files:]]
@@ -1121,23 +1121,42 @@ def _import_name(name):
     return folder.rpartition("/")[2] if stem in ("index", "__init__", "mod", "lib") or file.endswith(".go") else stem
 
 
+# Bytes of the longest line that is read for what it imports, and seconds for reading the files without ripgrep.
+LONGEST_IMPORT = 400
+IMPORTS_BUDGET_S = 3
+
+
+def _import_lines(root, names):
+    """(file, line) of each line that imports something in the source files [names] below [root]; None where ripgrep is not
+    here and reading them took too long."""
+    flags = ["--json", *_type_flags(SOURCE_EXTENSIONS), "--type", "andcode"]
+    cmd = _rg_files_cmd(root, [IMPORTS], True, flags, fixed=False)
+    found = _rg_texts(cmd, root, LONGEST_IMPORT) if cmd is not None else None
+    if found is not None:
+        return [(os.path.relpath(path, root).replace(os.sep, "/"), line) for path, lines in found for line in lines]
+    until, pattern, rows = time.monotonic() + IMPORTS_BUDGET_S, re.compile(IMPORTS), []
+    for name in names:
+        if time.monotonic() > until:
+            return None
+        with contextlib.suppress(OSError):  # one that is gone by now
+            rows += [(name, line) for line in text_lines(_read_text(root / name) or "") if len(line) <= LONGEST_IMPORT and pattern.search(line)]
+    return rows
+
+
 def _imported_by(root, names):
     """{file: the files that import it} for the source files [names] of the project at [root], as far as one look at the lines
     of all imports tells: a name that several files have counts for the one whose folder is named too, or else for the
-    nearest. None without ripgrep."""
-    flags = ["--with-filename", "--no-line-number", "--no-heading", "--null", "--max-columns", "400", "--type", "andcode"]
-    cmd = _rg_files_cmd(root, [IMPORTS], True, [*_type_flags(SOURCE_EXTENSIONS), *flags], fixed=False)
-    result = _run(cmd, cwd=str(root)) if cmd is not None else None
-    if result is None or result[0] not in (0, 1):
+    nearest. None where _import_lines gives none."""
+    rows = _import_lines(root, names)
+    if rows is None:
         return None
     called = {}
     for name in names:
         if not name.endswith(".kts"):
             called.setdefault(_import_name(name) or root.name, []).append(name)
     importers = {}  # the line of an import, which many files have alike -> those files
-    for row in result[1].splitlines():
-        path, _, line = row.partition("\0")
-        importers.setdefault(line.strip(), set()).add(path.removeprefix("./").replace(os.sep, "/"))
+    for path, line in rows:
+        importers.setdefault(line.strip(), set()).add(path)
     found = {}
     for line, paths in importers.items():
         words = set(re.findall(r"[\w-]+", line))

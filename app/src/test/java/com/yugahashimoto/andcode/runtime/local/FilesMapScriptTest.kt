@@ -63,12 +63,19 @@ class FilesMapScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `without ripgrep the files are shown by path, and the map says so`() {
+    fun `without ripgrep the map is the same, or by path where counting takes too long`() {
         app()
+        val bare = mapOf("PATH" to folder.newFolder("bare").path)
 
-        val map = tool(MAP, """{"max_files": 2}""", mapOf("PATH" to folder.newFolder("bare").path))
-
-        assertTrue(map, map.contains("(2 shown: where it starts, then by path, as ripgrep is not here to count imports;"))
+        assertEquals(tool(MAP, """{"max_files": 4}"""), tool(MAP, """{"max_files": 4}""", bare))
+        val map =
+            python(
+                "import os",
+                "os.chdir(r'''${project.canonicalPath}''')",
+                "m._rg, m.IMPORTS_BUDGET_S = lambda: None, -1",
+                "print(m.tool_project_map({'max_files': 2}))",
+            )
+        assertTrue(map, map.contains("(2 shown: where it starts, then by path, as counting imports takes too long without ripgrep;"))
         assertTrue(map, map.contains("DemoApplication.kt\n  3: class DemoApplication\napp/src/main/kotlin/demo/data/Rows.kt\n"))
     }
 
