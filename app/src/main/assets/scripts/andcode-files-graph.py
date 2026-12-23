@@ -60,7 +60,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 15
+MODEL_VERSION = 16
 VALUE_KINDS = {"property", "variable"}  # definitions that are no node of a call graph: nothing calls them
 TREE_BUDGET_S = 2.0  # what one tool call spends on files not yet read by tree before the rest answer by line pattern
 # What one tool call besides spends on reading the files that define the names it resolves (andcode-files-syntax.py,
@@ -127,7 +127,7 @@ _NO_METHOD = {
         "abstract assert break case catch class continue default do else enum extends final finally for if implements import instanceof "
         "interface native new package private protected public return static super switch synchronized this throw throws try void volatile while".split()
     ),
-    "javascript": set("await break case catch class const continue default do else export extends finally for function if import in new return super switch throw try typeof var void while with".split()),
+    "javascript": set("await break case catch class const constructor continue default do else export extends finally for function if import in new return super switch throw try typeof var void while with".split()),
 }
 _NO_METHOD["typescript"] = _NO_METHOD["javascript"]
 _NAMED_AFTER_A_WORD = {"catch", "finally", "return", "throw"}  # what JavaScript lets a method be called, in the body of a class
@@ -177,9 +177,9 @@ def _token_regex(lang):
         return regex
     parts = []
     if lang in C_LIKE:
-        parts += [r"/\*[\s\S]*?(?:\*/|\Z)", r"//[^\n]*"]
+        parts += [r"/\*[\s\S]*?(?:\*/|\Z)", r"//[^\r\n]*"]
     if lang in ("python", "ruby", "shell", "php"):
-        parts.append(r"#[^\n]*")
+        parts.append(r"#[^\r\n]*")
     if lang == "python":
         parts += [r'"""[\s\S]*?(?:"""|\Z)', r"'''[\s\S]*?(?:'''|\Z)"]
     if lang in ("kotlin", "java", "swift", "scala", "dart"):
@@ -255,6 +255,9 @@ def _assign_ends(symbols, lines, pairs, lang):
         if symbol.get("e"):
             continue
         start = _after_parameters(lines, symbol["s"]) if lang in C_LIKE else symbol["s"]
+        if start != symbol["s"] and not _goes_on(lines, start):
+            symbol["e"] = start
+            continue
         later = starts[bisect.bisect_right(starts, start) :]
         bound = later[0] if later else len(lines) + 1
         end = None
@@ -263,18 +266,21 @@ def _assign_ends(symbols, lines, pairs, lang):
                 if number in pairs:
                     end = max(pairs[number])
                     break
-        if end is None:
-            base = _indent(lines[start - 1]) if start - 1 < len(lines) else 0
-            end = start
-            for number in range(start + 1, len(lines) + 1):
-                line = lines[number - 1]
-                if not line.strip():
-                    continue
-                if _indent(line) > base:
-                    end = number
-                else:
-                    break
-        symbol["e"] = max(end, start)
+        symbol["e"] = max(_indented_end(lines, start) if end is None else end, start)
+
+
+def _indented_end(lines, start):
+    """The last line of what is indented deeper than line [start], from there on."""
+    base = _indent(lines[start - 1]) if start - 1 < len(lines) else 0
+    end = start
+    for number in range(start + 1, len(lines) + 1):
+        line = lines[number - 1]
+        if not line.strip():
+            continue
+        if _indent(line) <= base:
+            break
+        end = number
+    return end
 
 
 def _after_parameters(lines, start):
@@ -288,6 +294,13 @@ def _after_parameters(lines, start):
         if line.strip() and _indent(line) <= base:
             return number if line.lstrip().startswith(")") else start
     return start
+
+
+def _goes_on(lines, number):
+    """Whether what line [number] ends the parameters of may have a body: one opens there, or the line or the next one says
+    more of the declaration."""
+    line, after = lines[number - 1].rstrip(), next((each.strip() for each in lines[number:] if each.strip()), "")
+    return "{" in line or line.endswith((*":,=([<|&?", "->", "=>")) or re.match(r"[{:=|&?]|->|(?:where|throws|extends|implements)\b", after) is not None
 
 
 _KT_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)", re.MULTILINE)
@@ -818,6 +831,7 @@ def _supers(masked, lang):
 def _build_model(text, lang, symbols):
     lines = S.text_lines(text)
     quiet, pairs, masked = _scan(text, lang)
+    flat = masked.replace("\r", "\n")  # for what is read whatever its line: a carriage return ends one to a compiler
     syms, values = [], []
     for s in symbols:
         # A property or a value is kept apart from the symbols the walk takes for code it can call: files_read_symbol lists both.
@@ -827,14 +841,14 @@ def _build_model(text, lang, symbols):
         (values if s["kind"] in VALUE_KINDS else syms).append(compact)
     _assign_ends(syms, lines, pairs, lang)
     _extra_methods(masked, lang, syms, lines, pairs)
-    model = {"v": MODEL_VERSION, "lang": lang, "syms": syms, "quiet": quiet, "vars": _vars(masked, lang), "sup": _supers(masked, lang)}
+    model = {"v": MODEL_VERSION, "lang": lang, "syms": syms, "quiet": quiet, "vars": _vars(flat, lang), "sup": _supers(flat, lang)}
     if values:
         model["vals"] = values
     bare = _bare_methods(masked, lang, syms)
     if bare:
         model["bare"] = bare  # for a rename, which must know them all; the walk takes them for no code it can call
     model["fields"] = _fields(masked, lang, syms)
-    model.update(_imports(masked if lang not in ("javascript", "typescript", "go") else without_comments(text, lang), lang, masked))
+    model.update(_imports(flat if lang not in ("javascript", "typescript", "go") else without_comments(text, lang).replace("\r", "\n"), lang, flat))
     return model
 
 
@@ -1319,7 +1333,7 @@ def _js_packages(root):
     if root not in held and S.PACKAGES is not None:
         listed = S._git_files(Path(root))  # skipcq: PYL-W0212
         names = listed if listed is not None else (_show_below(path, root) for path in S._regular_files(Path(root)))  # skipcq: PYL-W0212
-        held[root] = S.PACKAGES.Packages(str(root), [name for name in names if S.PACKAGES.MANIFESTS.search(name)], S.read_settings)
+        held[root] = S.PACKAGES.Packages(str(root), [name for name in names if S.PACKAGES.MANIFESTS.search(name)], S.read_settings, S._read_text)  # skipcq: PYL-W0212
     return held.get(root)
 
 
@@ -1570,20 +1584,25 @@ def assess(site, target, model, caller, root, unique):
     if lang == "go":
         if os.path.dirname(site["path"]) == os.path.dirname(target.path):
             return 3 if receiver is None else 2
-        if receiver is None:
-            return None
         target_dir = Path(S._rel(os.path.dirname(target.path), root)).parts
+        if receiver is None:  # ``import . "path"`` brings in all the names of a package
+            return 3 if any(alias == "." and _is_go_package(path, target_dir) for path, alias in model.get("imp", [])) else None
         for path, alias in model.get("imp", []):
             name = alias or path.rsplit("/", 1)[-1]
             if name == receiver:
-                tail = path.split("/")[-min(3, len(target_dir)) :] if target_dir else []
-                return 3 if tail and list(target_dir[-len(tail) :]) == tail else None
+                return 3 if _is_go_package(path, target_dir) else None
         # A method on a value (Go methods are top-level functions with a receiver).
         return 2 if unique else 1
     # Other languages: name only.
     if os.path.dirname(site["path"]) == os.path.dirname(target.path):
         return 2
     return 2 if unique else 1
+
+
+def _is_go_package(path, folder):
+    """Whether the import [path] of a file of Go is the package in [folder], the parts of its path below the project's root."""
+    tail = path.split("/")[-min(3, len(folder)) :] if folder else []
+    return bool(tail) and list(folder[-len(tail) :]) == tail
 
 
 def _target_models():
@@ -3181,7 +3200,7 @@ def _lines_with(pattern):
     for path in S.list_files(root):
         _check_time()
         if _language(path) in ("kotlin", "java"):
-            for text in (S._read_text(path) or "").splitlines():  # skipcq: PYL-W0212
+            for text in S.text_lines(S._read_text(path) or ""):  # skipcq: PYL-W0212
                 yield str(path), text
 
 

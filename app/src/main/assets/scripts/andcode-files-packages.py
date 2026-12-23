@@ -13,7 +13,9 @@ andcode-files-mcp.py loads this file; it has no tools of its own.
 import os
 import re
 
-MANIFESTS = re.compile(r"(?:^|/)(?:package|[jt]sconfig[\w.-]*)\.json$")
+MANIFESTS = re.compile(r"(?:^|/)(?:(?:package|[jt]sconfig[\w.-]*)\.json|[\w-]+\.config\.[cm]?[jt]s)$")
+_LOCAL = re.compile(r"(?:file|link|portal|workspace):(.*)")  # a package that is a folder of this machine, or one of the project's own
+_PLACE = re.compile(r"['\"`](?:\.{0,2}/|src\b)|\b(?:resolve|join|URL|__dirname)\b")  # what an alias has for its value where that is a path
 _SUFFIX = re.compile(r"(?:\.d)?\.[cm]?[jt]sx?$")
 _ENTRIES = ("source", "module", "main", "types", "typings", "browser", "react-native")
 _BUILT = {"dist", "lib", "build", "out", "output", "es", "esm", "cjs", "umd", "types", "typings"}
@@ -91,14 +93,17 @@ def _within(folder, around):
 
 class Packages:
     """The packages and the path settings of a project, by [names], its files below [root] that MANIFESTS takes; [read] gives
-    what one of them says, or None."""
+    what a JSON file of them says, or None, and [text] the text of another one."""
 
-    def __init__(self, root, names, read):
+    def __init__(self, root, names, read, text):
+        self.root = os.path.normpath(root)
+        self.configs = [os.path.join(root, name) for name in names if not name.endswith(".json")]  # of bundlers and test runners
+        self.text = text
         self.packages = {}  # the name of a package -> [(its folder, its package.json)]
-        self.takes = []  # (the folder of a package, the names of the packages it depends on)
+        self.takes = []  # (the folder of a package, {the name of a package it depends on: which one it takes})
         self.imports = []  # (the folder of a package, its imports)
         self.settings = {}  # the path of a tsconfig.json -> what it says
-        for name in sorted(names):
+        for name in sorted(name for name in names if name.endswith(".json")):
             path = os.path.normpath(os.path.join(root, name))
             said = read(path)
             if isinstance(said, dict):
@@ -116,7 +121,7 @@ class Packages:
             self.packages.setdefault(said["name"], []).append((folder, said))
         if isinstance(said.get("imports"), dict):
             self.imports.append((folder, said["imports"]))
-        self.takes.append((folder, {name for key, value in said.items() if key.lower().endswith("dependencies") and isinstance(value, dict) for name in value}))
+        self.takes.append((folder, {name: which for key, value in said.items() if key.lower().endswith("dependencies") and isinstance(value, dict) for name, which in value.items()}))
 
     def _paths_of(self, path):
         """(the folder that the settings [path] hold for, the folder their paths start from, the paths), their own or those of
@@ -157,9 +162,43 @@ class Packages:
         if set_down:
             return set_down
         name, inner = _named(spec)
+        beside = self._beside(name, inner, folder)
+        if beside is not None:
+            return beside
         if name in self.packages:
             return {module for package, manifest in self.packages[name] for module in _sources(package, manifest, inner)}
         return set() if re.match(r"[@~#]/", spec) else None
+
+    def _beside(self, name, inner, folder):
+        """The modules that [inner] of the package [name] may be, where a package.json around [folder] says that it is a folder of the
+        project or another one of its packages; none where an alias of a bundler's gives the name to some file, and None where
+        nothing says so."""
+        takes = sorted(((around, names[name]) for around, names in self.takes if name in names and _within(folder, around)), key=lambda each: -len(each[0]))
+        if not takes:
+            return None
+        which = takes[0][1]
+        local = _LOCAL.match(which) if isinstance(which, str) else None
+        if local is None:
+            return set() if self._aliased(name) else None
+        if which.startswith("workspace:") and not local.group(1).startswith("."):
+            real = local.group(1).rpartition("@")[0] or name  # ``workspace:@acme/core@*`` has another name here
+            return self._modules_of(self.packages.get(real, ()), inner)
+        return self._in_folders([os.path.normpath(os.path.join(around, local.group(1))) for around, _ in takes], inner)
+
+    def _in_folders(self, bases, inner):
+        """The modules that [inner] may be of the packages in the folders [bases]; None where none of those is in the project."""
+        found = self._modules_of([each for held in self.packages.values() for each in held if each[0] in bases], inner)
+        return found or {os.path.join(base, inner or "index") for base in bases if _within(base, self.root)} or None
+
+    @staticmethod
+    def _modules_of(packages, inner):
+        """The modules that [inner] may be of any of [packages], each a folder with what its package.json says."""
+        return {module for package, manifest in packages for module in _sources(package, manifest, inner)}
+
+    def _aliased(self, name):
+        """Whether the settings of a bundler or a test runner give the name of the package [name] to a file of the project."""
+        given = re.compile(rf"(?:['\"]\^?{re.escape(name)}\$?['\"]|(?<![\w$.'\"-]){re.escape(name)})\s*(?::|,\s*replacement\s*:)\s*([^\n]*)")
+        return any(_PLACE.search(each.group(1)) for path in self.configs for each in given.finditer(self.text(path) or ""))
 
     def _set_down(self, spec, folder):
         """What the imports of a package.json or the paths of a tsconfig.json around [folder] say that [spec] is; none without any."""

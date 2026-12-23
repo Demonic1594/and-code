@@ -211,7 +211,7 @@ def _models(paths):
             continue
         lang = S.SOURCE_EXTENSIONS.get(Path(path).suffix.lower(), "")
         syms = [{"n": s["name"], "k": s["kind"], "s": s["line"], "e": s.get("end"), "sc": s.get("scope") or "", "cp": s.get("companion")} for s in symbols]
-        _fill_ends(syms, text.splitlines(), lang)
+        _fill_ends(syms, S.text_lines(text), lang)
         models[str(path)] = {"lang": lang, "syms": syms}
     return models
 
@@ -569,6 +569,7 @@ def _names_arg(raw):
     return raw
 
 
+# Names, a line or both, each with its own answer; the complexity predates lines being split as the graph splits them. skipcq: PY-R1000
 def tool_read_symbol(args):
     raw = _names_arg(args.get("name"))
     names = [raw] if isinstance(raw, str) else list(raw or [])
@@ -590,7 +591,7 @@ def tool_read_symbol(args):
 
     def lines_of(path):
         if path not in texts:
-            texts[path] = (S._read_text(path) or "").splitlines()
+            texts[path] = S.text_lines(S._read_text(path) or "")  # skipcq: PYL-W0212
         return texts[path]
 
     chosen = []

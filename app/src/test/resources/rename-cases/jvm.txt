@@ -754,3 +754,497 @@ class A implements ListIterator<String> {
 }
 !!!! refuses
 overrides a method that no class of the project declares
+
+#### an extension of anything, called on a new object
+$ {"symbol": "twice"}
+---- a.kt
+package p
+
+class Box(val n: Int)
+
+fun Any.twice() = 2
+
+val x = Box(1).twice()
+++++ a.kt
+package p
+
+class Box(val n: Int)
+
+fun Any.zzNew() = 2
+
+val x = Box(1).zzNew()
+
+#### an extension of a type parameter, called on a new object
+$ {"symbol": "applyIf"}
+---- a.kt
+package p
+
+class Box(val n: Int)
+
+fun <T> T.applyIf(b: Boolean, f: (T) -> T): T = if (b) f(this) else this
+
+val x = Box(1).applyIf(true) { it }
+++++ a.kt
+package p
+
+class Box(val n: Int)
+
+fun <T> T.zzNew(b: Boolean, f: (T) -> T): T = if (b) f(this) else this
+
+val x = Box(1).zzNew(true) { it }
+
+#### an extension called on a new object of its class
+$ {"symbol": "twice"}
+---- a.kt
+package p
+
+class Box(val n: Int)
+
+fun Box.twice() = 2
+
+val x = Box(1).twice()
+++++ a.kt
+package p
+
+class Box(val n: Int)
+
+fun Box.zzNew() = 2
+
+val x = Box(1).zzNew()
+
+#### an extension of a class of the library, called on a new object
+$ {"symbol": "readSafe"}
+---- a.kt
+package p
+
+import java.io.File
+
+fun File.readSafe() = 2
+
+val x = File("b").readSafe()
+++++ a.kt
+package p
+
+import java.io.File
+
+fun File.zzNew() = 2
+
+val x = File("b").zzNew()
+
+#### a static method of Java on a value that has no known type
+$ {"symbol": "A.of"}
+---- A.java
+public class A {
+    public static A of(int x) {
+        return new A();
+    }
+    public A self() {
+        return this;
+    }
+}
+---- B.java
+class B {
+    void f() {
+        A a = new A();
+        A g = a.self().of(6);
+    }
+}
+???? asks about
+B.java:4
+
+#### a static method of a class that no value is of
+$ {"symbol": "U.of"}
+---- U.java
+public final class U {
+    private U() {}
+    public static int of(int x) {
+        return x;
+    }
+}
+---- B.java
+class B {
+    Object f(java.util.List<String> all) {
+        all.stream().of(1);
+        return U.of(1);
+    }
+}
+++++ U.java
+public final class U {
+    private U() {}
+    public static int zzNew(int x) {
+        return x;
+    }
+}
+++++ B.java
+class B {
+    Object f(java.util.List<String> all) {
+        all.stream().of(1);
+        return U.zzNew(1);
+    }
+}
+
+#### a carriage return in a comment of Java
+$ {"symbol": "A.total"}
+---- A.java
+public class A {
+    public int total(int x) {
+        return x;
+    }
+}
+---- C.java
+// a<CR>class C {
+    int f(A a) {
+        return a.total(1);
+    }
+}
+++++ A.java
+public class A {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ C.java
+// a<CR>class C {
+    int f(A a) {
+        return a.zzNew(1);
+    }
+}
+
+#### a carriage return above the definition
+$ {"symbol": "A.total"}
+---- A.java
+// y<CR><CR>
+public class A {
+    public int total(int x) {
+        return x;
+    }
+}
+---- C.java
+class C {
+    int f(A a) {
+        return a.total(1);
+    }
+}
+++++ A.java
+// y<CR><CR>
+public class A {
+    public int zzNew(int x) {
+        return x;
+    }
+}
+++++ C.java
+class C {
+    int f(A a) {
+        return a.zzNew(1);
+    }
+}
+
+#### a file whose lines end in carriage returns alone
+$ {"symbol": "render"}
+---- a.kt
+package p<CR><CR>fun render(x: Int) = x<CR><CR>val y = render(1)<CR>
+++++ a.kt
+package p<CR><CR>fun zzNew(x: Int) = x<CR><CR>val y = zzNew(1)<CR>
+
+#### a block that builds a map has a method of the name
+$ {"symbol": "Cache.put"}
+---- a.kt
+package p
+
+class Cache {
+    fun put(k: String, v: Int) {}
+
+    fun map() = buildMap { put("a", 1) }
+}
+???? asks about
+a.kt:6
+
+#### a block on an object of a library may have a method of the name
+$ {"symbol": "Cache.put"}
+---- a.kt
+package p
+
+import org.json.JSONObject
+
+class Cache {
+    fun put(k: String, v: Int) {}
+
+    fun map() = JSONObject().apply { put("a", 1) }
+
+    fun other(o: JSONObject) = with(o) { put("b", 1) }
+
+    fun mine(l: List<Int>) = l.forEach { put("c", it) }
+}
+???? asks about
+a.kt:10
+a.kt:8
+
+#### a block that builds a string has a method of the name
+$ {"symbol": "append"}
+---- a.kt
+package p
+
+fun append(x: Int) {}
+
+fun f() = buildString { append("a") }
+???? asks about
+a.kt:5
+
+#### an extension of a library class called on another one
+$ {"symbol": "read"}
+---- a.kt
+package p
+
+import java.io.File
+import java.io.InputStream
+
+fun File.read(): Int = 1
+
+fun f(s: InputStream, buf: ByteArray, g: File) = s.read(buf) + g.read()
+???? asks about
+a.kt:8
+
+#### a value of a Kotlin enum with the name of a class
+$ {"symbol": "Item"}
+---- a.kt
+package p
+
+enum class Kind {
+    Item, Other;
+
+    fun isItem() = this == Item
+}
+
+class Item(val n: Int)
+
+val x = Item(1)
+++++ a.kt
+package p
+
+enum class Kind {
+    Item, Other;
+
+    fun isItem() = this == Item
+}
+
+class zzNew(val n: Int)
+
+val x = zzNew(1)
+
+#### a value of a Java enum with the name of a class
+$ {"symbol": "Item", "file": "Item.java"}
+---- Kind.java
+enum Kind {
+    Item, Other;
+
+    boolean isItem() {
+        return this == Item;
+    }
+}
+---- Item.java
+class Item {
+    static int f(Kind k) {
+        switch (k) {
+            case Item:
+                return 1;
+            default:
+                return 2;
+        }
+    }
+}
+++++ Item.java
+class zzNew {
+    static int f(Kind k) {
+        switch (k) {
+            case Item:
+                return 1;
+            default:
+                return 2;
+        }
+    }
+}
+
+#### a function in a block on an object of a library, and in one on nothing
+$ {"symbol": "put"}
+---- a.kt
+package p
+
+fun put(k: String) = k
+
+fun go(j: org.json.JSONObject) {
+    with(j) {
+        put("a")
+    }
+    listOf(1).forEach {
+        put("b")
+    }
+}
+???? asks about
+a.kt:7
+
+#### a function in blocks that run on nothing
+$ {"symbol": "put"}
+---- a.kt
+package p
+
+fun put(k: String) = k
+
+fun go() {
+    listOf(1).forEach {
+        put("b")
+    }
+    val x = lazy { put("c") }
+    if (true) {
+        put("d")
+    }
+}
+++++ a.kt
+package p
+
+fun zzNew(k: String) = k
+
+fun go() {
+    listOf(1).forEach {
+        zzNew("b")
+    }
+    val x = lazy { zzNew("c") }
+    if (true) {
+        zzNew("d")
+    }
+}
+
+#### a function in a block on a class of the project without the name
+$ {"symbol": "put"}
+---- a.kt
+package p
+
+class Box {
+    var n = 1
+}
+
+fun put(k: String) = k
+
+fun go() = Box().apply {
+    put("b")
+}
+++++ a.kt
+package p
+
+class Box {
+    var n = 1
+}
+
+fun zzNew(k: String) = k
+
+fun go() = Box().apply {
+    zzNew("b")
+}
+
+#### a method in a block on an object of its class
+$ {"symbol": "Box.put"}
+---- a.kt
+package p
+
+class Box {
+    fun put(k: String) = k
+}
+
+fun go() = Box().apply {
+    put("b")
+}
+++++ a.kt
+package p
+
+class Box {
+    fun zzNew(k: String) = k
+}
+
+fun go() = Box().apply {
+    zzNew("b")
+}
+
+#### a function in a block that runs on an interface of the project
+$ {"symbol": "item"}
+---- a.kt
+package p
+
+fun item(k: String) = k
+
+fun Screen(content: ListScope.() -> Unit) = 1
+
+interface ListScope {
+    fun other()
+}
+
+fun go() {
+    Screen(content = {
+        item("b")
+    })
+}
+++++ a.kt
+package p
+
+fun zzNew(k: String) = k
+
+fun Screen(content: ListScope.() -> Unit) = 1
+
+interface ListScope {
+    fun other()
+}
+
+fun go() {
+    Screen(content = {
+        zzNew("b")
+    })
+}
+
+#### a function in the block of a list of Compose
+$ {"symbol": "item"}
+---- a.kt
+package p
+
+fun item(k: String) = k
+
+fun go() {
+    LazyColumn(modifier = M) {
+        item("b")
+    }
+}
+???? asks about
+a.kt:7
+
+#### a class next to the value of an enum of its name
+$ {"symbol": "Item", "file": "p/Item.java"}
+---- p/Kind.java
+package p;
+
+public enum Kind { Item, Other }
+---- p/Item.java
+package p;
+
+public class Item {
+    Item() {}
+    Kind k = Kind.Item;
+    Item me() { return new Item(); }
+}
+++++ p/Item.java
+package p;
+
+public class zzNew {
+    zzNew() {}
+    Kind k = Kind.Item;
+    zzNew me() { return new zzNew(); }
+}
+
+#### a method of a class that stands on one of a library of its name
+$ {"symbol": "A.go"}
+---- A.java
+class A extends lib.A {
+    void go() {}
+    void b() { go(); }
+}
+++++ A.java
+class A extends lib.A {
+    void zzNew() {}
+    void b() { zzNew(); }
+}

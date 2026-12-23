@@ -445,12 +445,12 @@ def _read_text(path, marked=False):
     text = data.decode("utf-8", errors="replace")
     if not marked:
         text = text.removeprefix(BYTE_ORDER_MARK)
-    return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
+    return text.replace("\r\n", "\n") if "\r" in text else text
 
 
 def text_lines(text):
     """The lines of [text], numbered as ripgrep, the parsers and the edit tools number them: only a newline ends one.
-    str.splitlines() also cuts at a form feed or U+2028, and every line after one had another number."""
+    str.splitlines() also cuts at a carriage return, a form feed or U+2028, and every line after one had another number."""
     lines = text.split("\n")
     if not lines[-1]:
         lines.pop()  # what the last newline ends, and not a line
@@ -640,6 +640,7 @@ def _python_symbols_by_line(text, error=None):
     return found
 
 
+# The classes, the functions and the assignments of one tree; the complexity predates the older syntax being read. skipcq: PY-R1000
 def _python_symbols(text, values=None):
     """The classes and functions of [text]; with [values], a list, the module's own assignments (name, line) are
     added to it too, from the same parse, and it is left untouched where the file does not parse."""
@@ -908,6 +909,20 @@ def name_parts(text, separators):
 
 
 def file_symbols(text, language, parsed=None, tree_until=None):
+    """What _file_symbols finds, also after a carriage return alone, which ends a line to a compiler: each on the line that
+    text_lines gives it."""
+    if "\r" not in text:
+        return _file_symbols(text, language, parsed, tree_until)
+    symbols, how = _file_symbols(text.replace("\r", "\n"), language, parsed, tree_until)
+    numbers = [number for number, line in enumerate(text.split("\n"), start=1) for _ in line.split("\r")]
+    for symbol in symbols or ():
+        symbol.update(line=numbers[symbol["line"] - 1], end=numbers[symbol["end"] - 1] if symbol.get("end") else symbol.get("end"))
+    if parsed:
+        parsed[:] = [each and (each[0], numbers[each[1] - 1]) for each in parsed]
+    return symbols, how
+
+
+def _file_symbols(text, language, parsed, tree_until):
     """
     (symbols, how they were read) for one file's [text] in [language]: by Python's own parser ("ast"),
     by a syntax tree ("tree") or by the line patterns ("pattern"); (None, "ctags") for a language only
@@ -1572,7 +1587,8 @@ def _rg_events(cmd, root, begins, take):
     as it comes, as each match comes with the whole line it is in: of minified files that is all of them."""
     try:
         with contextlib.closing(_rg_lines(cmd, str(root))) as lines:
-            return [take(json.loads(line)["data"]) for line in lines if line.startswith(begins)]
+            # A line without an end is what one that was stopped had written of it: _rg_lines says next why it was.
+            return [take(json.loads(line)["data"]) for line in lines if line.startswith(begins) and line.endswith(b"\n")]
     except (FileNotFoundError, SearchFailed):
         return None
 
@@ -1623,6 +1639,26 @@ def _type_flags(extensions):
     return [arg for ext in sorted(extensions) for arg in ("--type-add", "andcode:*" + "".join(_any_case(ch) for ch in ext))]
 
 
+def _rg_sources(root, needles, fixed, extensions, outside_git):
+    """The files under [root] that end in one of [extensions] and match one of [needles]; None where ripgrep fails."""
+    if not extensions:
+        return set()
+    names = _rg_names(_rg_files_cmd(root, needles, True, [*FIRST_MATCH, *_type_flags(extensions), "--type", "andcode"], fixed=fixed), root)
+    if names is None:
+        return None
+    wanted = set(extensions)
+    hits = set()
+    for entry in names:
+        # Files named on the command line (tracked ones a .gitignore matches) are searched whatever the type.
+        if Path(entry).suffix.lower() not in wanted:
+            continue
+        # Outside git a type lets hidden files through as well, which list_files' own walk does not list.
+        if outside_git and any(part.startswith(".") and part not in SOURCE_DOT_DIRS for part in Path(entry).parts):
+            continue
+        hits.add(root / entry)
+    return hits
+
+
 def _rg_split_candidates(root, name):
     """_defining_candidates' answer from one read of each file, or None without ripgrep.
 
@@ -1642,25 +1678,8 @@ def _rg_split_candidates(root, name):
     if not outside_git:
         _tracked_ignored(root, dot)  # both searches need it, and git looks at every file for it
 
-    def search(key, needles, fixed, extensions):
-        if not extensions:
-            found[key] = set()
-            return
-        names = _rg_names(_rg_files_cmd(root, needles, True, [*FIRST_MATCH, *_type_flags(extensions), "--type", "andcode"], fixed=fixed), root)
-        if names is None:
-            found[key] = None
-            return
-        wanted = set(extensions)
-        hits = set()
-        for entry in names:
-            # Files named on the command line (tracked ones a .gitignore matches) are searched whatever the type.
-            if Path(entry).suffix.lower() not in wanted:
-                continue
-            # Outside git a type lets hidden files through as well, which list_files' own walk does not list.
-            if outside_git and any(part.startswith(".") and part not in SOURCE_DOT_DIRS for part in Path(entry).parts):
-                continue
-            hits.add(root / entry)
-        found[key] = hits
+    def search(key, *asked):
+        found[key] = _rg_sources(root, *asked, outside_git)
 
     workers = [
         threading.Thread(target=search, args=("defining", [_defining_line_pattern(name)], False, gated), daemon=True),

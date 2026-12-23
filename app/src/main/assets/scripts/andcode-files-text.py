@@ -55,10 +55,11 @@ def _rules(language):
 
 
 _REGEX = re.compile(r"/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/[A-Za-z]*")
-_OPERAND = re.compile(r"(?:[(\[{,;=:?!&|+\-*%~^<>]|(?<![\w$.])(?:return|typeof|case|in|of|delete|void|throw|new|else|do|yield|await|default))$")  # what a value comes after
+_OPERAND = re.compile(r"(?:[(\[{,;=:?!&|*%~^<>]|(?<!\+)\+|(?<!-)-|(?<![\w$.])(?:return|typeof|case|in|of|delete|void|throw|new|else|do|yield|await|default))$")  # what a value comes after
 _TAG = re.compile(r"<(?:>|[A-Za-z_$][\w$.:-]*(?![\w$.:-])(?!\s*(?:,|extends\b|=)))")  # not ``<T,>(x: T) =>``, a type parameter
 _IN_TAG = re.compile(r"\"[^\"]*\"|'[^']*'|//[^\n]*|/\*[\s\S]*?\*/|/>|>|\{|<[^<>{}]*>")
 _MARK = re.compile(r"[<{]")  # what ends a text between two tags
+_LINE_END = re.compile(r"[\r\n]|\Z")
 _NESTED = re.compile(r"/\*|\*/")
 _FAR = 200  # nested expressions followed: a file with more is no source anybody wrote
 
@@ -110,8 +111,7 @@ class _Reader:
         if sign == "/*":
             return self._put(at, self._comment(end), "comment")
         if sign in ("//", "#"):
-            stop = self.source.find("\n", at)
-            return self._put(at, len(self.source) if stop < 0 else stop, "comment")
+            return self._put(at, _LINE_END.search(self.source, at).start(), "comment")
         if sign in self.rules.strings:
             return self._string(at, sign)
         if sign in ("/", "<") and self.script:
@@ -158,8 +158,18 @@ class _Reader:
         while True:
             before = len(self.source[:at].rstrip()) if at < 200 else at - 200 + len(self.source[at - 200 : at].rstrip())
             if before not in self.gaps:
-                return not before or _OPERAND.search(self.source, max(0, before - 12), before) is not None
+                return not before or _OPERAND.search(self.source, max(0, before - 12), before) is not None or self._is_condition(before)
             at = self.gaps[before]
+
+    def _is_condition(self, end):
+        """Whether what ends before [end] is the condition of a statement, in brackets: ``if (a) /b/.test(c)``."""
+        depth, at = 0, end - 1
+        while at >= max(0, end - 500) and self.source[end - 1] == ")":
+            depth += (self.source[at] == ")") - (self.source[at] == "(")
+            if not depth:
+                return re.search(r"(?<![\w$.])(?:if|while|for|with)\s*$", self.source[max(0, at - 12) : at]) is not None
+            at -= 1
+        return False
 
     def _slash(self, at):
         found = _REGEX.match(self.source, at) if self._is_operand(at) else None

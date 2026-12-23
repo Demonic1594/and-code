@@ -317,7 +317,7 @@ class FilesEditScriptTest : FilesScriptProject() {
     fun `a rename follows the call graph and leaves same-named code, comments and other files alone`() {
         write("README.md", "Report.render is documented here")
 
-        val preview = tool("files_rename_symbol", """{"symbol": "Report.render", "new_name": "draw"}""")
+        val preview = tool(RENAME, """{"symbol": "Report.render", "new_name": "draw"}""")
 
         assertTrue(preview, preview.startsWith("Rename method Report.render (src/demo/Report.kt:4) to draw: 2 occurrence(s) in 2 file(s)"))
         assertTrue(preview, preview.contains("1 mention(s) in comments or strings left alone"))
@@ -325,7 +325,7 @@ class FilesEditScriptTest : FilesScriptProject() {
         assertTrue(preview, preview.contains("Preview only, nothing written."))
         assertFalse(read("src/demo/Report.kt").contains("draw"))
 
-        tool("files_rename_symbol", """{"symbol": "Report.render", "new_name": "draw", "dry_run": false}""")
+        tool(RENAME, """{"symbol": "Report.render", "new_name": "draw", "dry_run": false}""")
 
         assertTrue(read("src/demo/Report.kt").contains("fun draw(x: Int)"))
         val main = read("src/demo/Main.kt")
@@ -344,7 +344,7 @@ class FilesEditScriptTest : FilesScriptProject() {
         write("tools.py", "from pkg import util", "", "def run():", "    return util.helper(3)")
 
         val reply =
-            tool("files_rename_symbol", """{"symbol": "helper", "file": "pkg/util.py", "new_name": "increment", "dry_run": false}""")
+            tool(RENAME, """{"symbol": "helper", "file": "pkg/util.py", "new_name": "increment", "dry_run": false}""")
 
         assertTrue(reply, reply.contains("4 occurrence(s) in 3 file(s) (4 exact"))
         assertEquals("def increment(x):\n    return x + 1\n", read("pkg/util.py"))
@@ -357,7 +357,7 @@ class FilesEditScriptTest : FilesScriptProject() {
     fun `a rename refuses a name the scope already has`() {
         write("src/demo/Twice.kt", "package demo", "", "class Twice {", "    fun a() = 1", "    fun b() = 2", "}")
 
-        val reply = callTool("files_rename_symbol", """{"symbol": "Twice.a", "new_name": "b"}""")
+        val reply = callTool(RENAME, """{"symbol": "Twice.a", "new_name": "b"}""")
 
         assertTrue(reply, reply.startsWith("ERROR src/demo/Twice.kt:5 already defines b in the same scope"))
     }
@@ -580,7 +580,7 @@ class FilesEditScriptTest : FilesScriptProject() {
     @Test
     fun `a rename of an interface method renames the override inside an object expression`() {
         write(
-            "src/demo/Shapes.kt",
+            SHAPES,
             "package demo",
             "",
             "interface Shape {",
@@ -595,12 +595,12 @@ class FilesEditScriptTest : FilesScriptProject() {
             "}",
         )
 
-        val refused = callTool("files_rename_symbol", """{"symbol": "Shape.area", "new_name": "size", "dry_run": false}""")
+        val refused = callTool(RENAME, """{"symbol": "Shape.area", "new_name": "size", "dry_run": false}""")
         assertTrue(refused, refused.startsWith("ERROR Nothing was written.") && refused.contains("Shapes.kt:11: return unit.area()"))
-        assertFalse(read("src/demo/Shapes.kt").contains("size"))
+        assertFalse(read(SHAPES).contains("size"))
 
-        val reply = tool("files_rename_symbol", """{"symbol": "Shape.area", "new_name": "size", "dry_run": false, "leave_unsure": true}""")
-        val text = read("src/demo/Shapes.kt")
+        val reply = tool(RENAME, """{"symbol": "Shape.area", "new_name": "size", "dry_run": false, "leave_unsure": true}""")
+        val text = read(SHAPES)
 
         // The override has the enclosing function as its scope, not a class known as a subtype of Shape.
         assertTrue(reply, reply.contains("2 occurrence(s) in 1 file(s) (2 exact, 0 likely)"))
@@ -614,7 +614,7 @@ class FilesEditScriptTest : FilesScriptProject() {
     @Test
     fun `a rename of a method renames the calls made on a subclass`() {
         write(
-            "src/demo/Shapes.kt",
+            SHAPES,
             "package demo",
             "",
             "abstract class Shape {",
@@ -631,20 +631,17 @@ class FilesEditScriptTest : FilesScriptProject() {
             "}",
         )
 
-        tool("files_rename_symbol", """{"symbol": "Shape.area", "new_name": "surfaceArea", "dry_run": false}""")
-        val text = read("src/demo/Shapes.kt")
+        tool(RENAME, """{"symbol": "Shape.area", "new_name": "surfaceArea", "dry_run": false}""")
+        val text = read(SHAPES)
 
         // The override is renamed, so a call left on the subclass would name a method that no longer exists.
         assertTrue(text, text.contains("override fun surfaceArea(): Double"))
         assertTrue("the call on the Circle was left behind: $text", text.contains("println(c.surfaceArea())"))
         assertFalse(text, text.contains("area()"))
     }
-}
 
-private const val DEF_G = "def f(G):"
-private const val DEF_X = "def f(x):"
-private const val FIRST = "    first()"
-private const val IF_X = "    if x:"
-private const val RETURN_X = "        return x"
-private const val SECOND = "    second()"
-private const val WINDOWS = "crlf.txt"
+    private companion object {
+        const val RENAME = "files_rename_symbol"
+        const val SHAPES = "src/demo/Shapes.kt"
+    }
+}
