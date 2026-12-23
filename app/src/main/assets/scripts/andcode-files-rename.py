@@ -902,12 +902,16 @@ class _Rename:
         self._taken_for_values = None  # see _handed_on
         self.facade = self._facade()
         self.types = {}  # name -> what the definitions of the project called so are, as asked for
+        self.added = set()  # the types added to the module from other files, see _take_added
         self.beside = set()  # the declaration files of the homes, see _declared_beside
         if not target.scope and self.kin in ("python", "js"):
             self._follow_exports()
         else:
             self._declared_beside(target.path)
         self._settle_rivals()
+        self._take_added()
+        if self.added:
+            self._settle_rivals()
 
     @staticmethod
     def _line_of(node):
@@ -936,7 +940,7 @@ class _Rename:
         """(first line, last line) of the function that the renamed one is declared in, outside of which nothing can name
         it; None for one that is no function's own: a class's, a file's, an object's without a name."""
         line = self._line_of(self.target)
-        if self.kin == "js" and not self.target.member:
+        if self.kin == "js" and not any(s["k"] in self.graph.CLASS_KINDS and self.graph._label(s) == self.target.scope for s in model["syms"]):  # skipcq: PYL-W0212
             return self._block_of(model)
         around = next((s for s in model["syms"] if s["k"] not in self.graph.CLASS_KINDS and self.graph._label(s) == self.target.scope), None)  # skipcq: PYL-W0212
         if around is None or not re.search(rf"\b(?:fun|def|function\s*\*?|const|let|var)\s+{re.escape(self.name)}\b", line):
@@ -975,6 +979,20 @@ class _Rename:
                     self.family.rows[path, symbol["s"]] = LIKELY
                     self.family.nodes.append(self.graph.Node(path, symbol, model["lang"]))
                     self.graph._target_models().setdefault(path, model)  # skipcq: PYL-W0212
+
+    def _take_added(self):
+        """Counts in each type of the name that a file adds to the renamed module: ``declare module "kit" { interface Mods { ... } }``."""
+        if self.kin != "js" or not self.target.is_class or self.target.scope:
+            return
+        for path in {node.path for node in self.rivals}:
+            if "declare module" not in (S._read_text(path) or ""):  # skipcq: PYL-W0212
+                continue
+            file = _File(self.graph, path, self.models[path], 0, (self.name, self.new))
+            for node in [node for node in self.rivals if node.path == path and node.is_class]:
+                added = file.module_added_to(file.offset(node.line, max(0, file.line(node.line).find(self.name))))
+                if added and self._from(added, path) == (EXACT, ""):
+                    self.family.rows[path, node.line] = EXACT
+                    self.added.add((path, node.line))
 
     def _settle_rivals(self):
         self.rivals = self._rivals()
@@ -1174,13 +1192,12 @@ class _Rename:
             return EXACT, ""  # ``export const list: Component;``
         if (level is None and not here) or column != self._declared_at(file, number):
             return None
-        if level is not None and self.target.is_class and file.family == "js" and file.adds_to(file.offset(number, column)):
+        if level is not None and (file.path, number) not in self.added and self.target.is_class and file.family == "js" and file.adds_to(file.offset(number, column)):
             return UNSURE, "it is declared in what adds to a library's types, which may have one of that name"
         if level is not None:
             return level, "the class it stands on is not surely the one meant" if level == UNSURE else ""
-        added = file.module_added_to(file.offset(number, column)) if level is None and self.target.is_class and self.kin == "js" else ""
-        if added or any(self._renamed(file.path, symbol) for symbol in here):
-            return self._from(added, file.path) if added else (EXACT, "")
+        if any(self._renamed(file.path, symbol) for symbol in here):
+            return EXACT, ""
         if self.kin not in TYPED and file.family == self.kin and self._is_method(file.lines, self.target.kind, self.target.scope, number) and self.method:
             return UNSURE, "a method of that name in another type: both may be of one interface"
         return OTHER, ""
