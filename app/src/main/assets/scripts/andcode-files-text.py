@@ -76,8 +76,8 @@ class _Reader:
     def _put(self, start, end, kind):
         if end > start:
             self.text.append((start, end, kind))
-        if kind == "comment":
-            self.gaps[end] = start
+            if kind == "comment":
+                self.gaps[end] = start
         return end
 
     def _expression(self, at, closed):

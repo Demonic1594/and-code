@@ -621,16 +621,17 @@ def _extra_methods(masked, lang, syms, lines, pairs):
 
 
 # Methods that neither of those finds, for whoever has to know each place a class declares one: without a body, with one on
-# their own line, and functions kept in a field. Searched for in a class's body with all that is in braces there blank.
+# their own line, and functions kept in a field. Searched for in a class's body with all that is in braces there blank, which
+# may be a hundred thousand spaces: no two parts of a pattern that follow each other may both take them.
 _GIVEN = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"  # what a method is given, brackets in brackets included
 _BARE_METHODS = {
     "javascript": re.compile(
-        r"(?:(?<=[;{},\n])|^)[ \t]*(?:@[\w.]+(?:" + _GIVEN + r")?\s*)*(?:(?:public|private|protected|static|async|get|set|override|readonly|abstract|declare|accessor)[ \t]+)*\*?[ \t]*"
-        r"(?P<name>[A-Za-z_$#][\w$]*)[ \t]*[?!]?[ \t]*(?:(?:<[^();]*>)?" + _GIVEN + r"[ \t]*(?=[:;,{}\n]|$)"
+        r"(?:(?<=[;{},\n])|^)[ \t]*(?:@[\w.]+(?:" + _GIVEN + r")?\s*)*(?:(?:public|private|protected|static|async|get|set|override|readonly|abstract|declare|accessor)[ \t]+)*(?:\*[ \t]*)?"
+        r"(?P<name>[A-Za-z_$#][\w$]*)[ \t]*(?:[?!][ \t]*)?(?:(?:<[^();]*>)?" + _GIVEN + r"[ \t]*(?=[:;,{}\n]|$)"
         r"|(?::[^=;\n]*)?=\s*(?:async\b\s*)?(?:function\b|(?:<[^()=;]*>)?" + _GIVEN + r"\s*(?::[^=;]*)?=>|[\w$]+\s*=>)|:\s*(?:<[^()=;]*>)?" + _GIVEN + r"\s*=>)"
     ),
     "java": re.compile(
-        r"(?:(?<=[;{}\n])|^)\s*(?:(?:@[\w.]+(?:" + _GIVEN + r")?|public|protected|private|abstract|static|default|final|synchronized|native|strictfp)\s+)*"
+        r"(?:(?<=[;{}\n])|^)[ \t]*(?:(?:@[\w.]+(?:" + _GIVEN + r")?|public|protected|private|abstract|static|default|final|synchronized|native|strictfp)\s+)*"
         r"(?:<[^()=;]*>\s*)?(?P<type>[A-Za-z_$][\w.$]*(?:\s*<[^()=;]*>)?(?:\s*\[\s*\])*)\s+(?P<name>[A-Za-z_$][\w$]*)\s*" + _GIVEN + r"[^;{}=()]*[;{]"
     ),
 }
@@ -699,11 +700,9 @@ def _whole_matches(pattern, body):
         match = pattern.search(body, match.end() if whole else match.end("name"))
 
 
-def _body_at(masked, owner):
-    """Where the braces of the class [owner] open, or -1 for a type without a body."""
-    start = 0
-    for _ in range(owner["s"] - 1):
-        start = masked.find("\n", start) + 1
+def _body_at(masked, owner, starts):
+    """Where the braces of the class [owner] open, or -1 for a type without a body; [starts] is where each line does."""
+    start = starts[min(owner["s"], len(starts)) - 1]
     named = re.compile(rf"(?<![\w$]){re.escape(owner['n'])}(?![\w$])").search(masked, start)
     opened = masked.find("{", named.end() if named else start)
     return opened if opened >= 0 and owner["s"] + masked.count("\n", start, opened) <= owner["e"] else -1
@@ -720,16 +719,18 @@ def _is_a_head(match, body, lang):
 def _bare_methods(masked, lang, syms):
     """The methods of the classes in [syms] that [syms] has not, see _BARE_METHODS."""
     pattern = _BARE_METHODS.get(lang)
+    owners = [s for s in syms if s["k"] in CLASS_KINDS] if pattern is not None else []
     taken = {(s["s"], s["n"]) for s in syms}
+    starts = [0, *(each.end() for each in re.finditer("\n", masked))] if owners else []
     found = []
-    for owner in [s for s in syms if s["k"] in CLASS_KINDS] if pattern is not None else ():
-        opened = _body_at(masked, owner)
+    for owner in owners:
+        opened = _body_at(masked, owner, starts)
         body = _own_text(masked, opened) if opened >= 0 else ""
         for match in _whole_matches(pattern, body):
             name = match.group("name")
             if not _is_a_head(match, body, lang):
                 continue
-            number = masked.count("\n", 0, opened + 1 + match.start("name")) + 1
+            number = bisect.bisect_right(starts, opened + 1 + match.start("name"))
             if (number, name) not in taken:
                 taken.add((number, name))
                 end = _method_end(masked, opened + 1 + match.end() - (lang == "java"))
@@ -738,6 +739,7 @@ def _bare_methods(masked, lang, syms):
 
 
 _CLASS_HEAD = re.compile(r"\b(?:class|interface|object|struct|trait|enum\s+class|enum(?!\s+class\b)|record)\s+([A-Za-z_$][\w$]*)")
+_HEADER_MARK = re.compile(r"[(<)>{;=\n]")  # what may open or end a part of a class's header, or the header itself
 MAX_HEADER = 12_000  # characters of a class's header read: a constructor with many parameters is thousands long
 _SUPER_NAME = re.compile(r"(?<![\w$])(?:[\w$]+\.)*([_$]*[A-Z][\w$]*)")
 _PY_SUPER_NAME = re.compile(r"(?:^|,)\s*(?:\w+\s*\.\s*)*([A-Za-z_]\w*)\s*(?=,|$)")  # any name: a class of Python may be a lower-case one
@@ -768,22 +770,24 @@ def _supers(masked, lang):
         return {}
     found = {}
     for match in _CLASS_HEAD.finditer(masked):
-        i = j = match.end()
-        stop, depth = min(len(masked), i + MAX_HEADER), 0
+        i = match.end()
+        j = stop = min(len(masked), i + MAX_HEADER)
+        depth = 0
         # Read up to the body; generic parameters and a Kotlin primary constructor can span lines.
-        while j < stop:
-            ch = masked[j]
+        for mark in _HEADER_MARK.finditer(masked, i, stop):
+            ch, at = mark.group(), mark.start()
             if ch in "(<":
                 depth += 1
-            elif ch == ")" or (ch == ">" and masked[j - 1] != "-"):
+            elif ch == ")" or (ch == ">" and masked[at - 1] != "-"):
                 depth -= 1
             elif depth <= 0 and ch in "{;=":
+                j = at
                 break
             elif depth <= 0 and ch == "\n":
-                so_far, rest = masked[i:j].rstrip(), masked[j:stop].lstrip()
+                so_far, rest = masked[i:at].rstrip(), masked[at:stop].lstrip()
                 if not so_far.endswith((",", ":", " extends", " implements")) and so_far not in ("extends", "implements") and not rest.startswith((":", ",", "extends", "implements")):
+                    j = at
                     break
-            j += 1
         header = masked[i:j]
         if family == "python":
             names = _python_bases(header)

@@ -178,7 +178,9 @@ class Packages:
         name, folder = _named(spec)[0], os.path.dirname(caller)
         if name in self.packages:
             return False
-        if name.startswith("node:") or name in _BUILTINS:
+        if name.startswith("node:"):
+            return True
+        if name in _BUILTINS:
             return not any("baseUrl" in str(said.get("compilerOptions")) for path, said in self.settings.items() if _within(folder, os.path.dirname(path)))
         return any(name in names for around, names in self.takes if _within(folder, around))
 

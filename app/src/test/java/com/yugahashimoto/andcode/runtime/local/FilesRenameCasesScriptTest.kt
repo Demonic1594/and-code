@@ -36,10 +36,8 @@ class FilesRenameCasesScriptTest : FilesScriptProject() {
     }
 
     private fun cases(group: String): List<Case> {
-        val text =
-            checkNotNull(
-                javaClass.classLoader?.getResource("rename-cases/$group.txt"),
-            ) { group }.readText().replace("<BOM>", "\uFEFF")
+        val resource = checkNotNull(javaClass.classLoader?.getResource("rename-cases/$group.txt")) { group }
+        val text = resource.readText().replace("<BOM>", "\uFEFF")
         return text.split(Regex("(?m)^#### ")).filter(String::isNotBlank).map(::Case)
     }
 
@@ -50,16 +48,10 @@ class FilesRenameCasesScriptTest : FilesScriptProject() {
         reply: String,
     ): List<String> {
         val other =
-            case.files.mapNotNull {
-                    (path, text) ->
-                File(root, path).readText().takeIf { it != (case.wanted[path] ?: text) }?.let { "$path is now\n$it" }
-            }
-        val places =
-            reply.lines().filter {
-                it.startsWith(
-                    "  ",
-                ) && "  — " in it
-            }.map { it.trim().substringBefore(": ").substringBefore(" (") }
+            case.files.keys.filter { path -> File(root, path).readText() != (case.wanted[path] ?: case.files[path]) }
+                .map { path -> "$path is now\n${File(root, path).readText()}" }
+        val asked = reply.lines().filter { it.startsWith("  ") && "  — " in it }.map { it.trim() }
+        val places = asked.map { it.substringBefore(": ").substringBefore(" (") }
         return when {
             case.asked != null && places.sorted() != case.asked.sorted() -> other + "asks about $places"
             case.refusal != null && case.refusal !in reply -> other + "does not say ${case.refusal}"
