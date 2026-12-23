@@ -7,7 +7,10 @@ the test runner and the editing tools: the first two run project code, the editi
 
 - ``files_project_map``: a compact map of a project's source files and the
   classes and functions each defines, so an agent can orient itself without
-  opening every file (in the spirit of Aider's repository map).
+  opening every file (in the spirit of Aider's repository map). Of a project
+  with more than a reply holds: where it starts and what most files import,
+  counted with one search over the imports, then how many files each other
+  folder has.
   Given a file, it lists that file's symbols with their line ranges (the
   hidden alias ``files_outline`` still answers the same).
 - ``files_find_symbol``: where a class, function or type is defined.
@@ -879,7 +882,20 @@ def _shorten(text, limit=140):
 # ----------------------------------------------------------------------------- tools
 
 
-# What a folder's map holds, a file at a time; its complexity predates the syntax trees. skipcq: PY-R1000
+# Of a project whose map has no room for all: the definitions shown of a file, at the most, the files where a program starts
+# that come before all others, the files read at a time, the part of the reply for them and the rows for the folders of the rest.
+MAP_ROWS, MAP_ENTRIES, MAP_BATCH, MAP_SHARE, MAP_FOLDERS = 8, 5, 20, 0.8, 40
+# Where a program starts, by the file's name.
+STARTS = re.compile(r"(?:main|Main|Program|App|MainActivity|\w*Application)\.\w+|(?:__main__|manage|app|cli|server)\.py|(?:index|app|cli|server)\.[cm]?[jt]sx?")
+# The line of a definition that says nothing to other files.
+INNER = re.compile(r"(?:\W?\w+\s+)*?(?:private|companion)\b")
+# A line that names another file of the project, or what is in it; the last is one of Go's import block.
+IMPORTS = (
+    r"^\s*(?:import\b|from\s+\S+\s+import\b|export\b.*\bfrom\b|\}\s*from\b|(?:pub\s+)?(?:use|mod)\s|#\s*include\b|part\s+[\x27\"]"
+    r"|require(?:_relative|_once)?\b|.*\brequire\()|^\s+(?:[\w.]+\s+)?\"[\w.-]+(?:/[\w.-]+)+\"$"
+)
+
+
 def tool_project_map(args):
     root = _resolve(args.get("path"))
     if root.is_file():
@@ -887,24 +903,151 @@ def tool_project_map(args):
     max_files = _int(args, "max_files", 150, high=2000)
     max_chars = _int(args, "max_chars", DEFAULT_MAX_CHARS, low=200, high=200000)
     globs = _globs(args.get("include"))
-    base = root if root.is_dir() else root.parent
-    files = [f for f in list_files(root) if f.suffix.lower() in SOURCE_EXTENSIONS and _matches(f, base, globs)]
+    files = [f for f in list_files(root) if f.suffix.lower() in SOURCE_EXTENSIONS and _matches(f, root, globs)]
     if not files:
         return f"No source files under {root}."
-    shown = files[:max_files]
-    symbols = symbols_for(shown)
+    head = f"{len(files)} source files under {_show(root)}"
+    symbols = {}
+    if len(files) <= max_files:
+        symbols = symbols_for(files)
+        whole = "\n".join([head, *(_map_rows(path, symbols) for path in files)])
+        if len(whole) <= max_chars:
+            return whole
+    return _clip(_ranked_map(root, files, symbols, head, max_files, max_chars), max_chars)
+
+
+def _map_rows(path, symbols, most=None):
+    """What the map shows of the file [path]: its name, and the lines of its definitions among the [symbols] of the files
+    read so far; only up to [most] of those that others may use, if there are any, the file's own before its classes'."""
+    # A class's properties are left to the file's own outline: across many files they would cost the lines of others.
+    entries = [s for s in symbols.get(str(path.resolve()), []) if s["scope"].count(".") < 1 and s["kind"] != "property"]
+    note = _unparsed_note(entries)
+    out = [_show(path) + ("" if entries else " (no symbols found)") + (f" ({note})" if note else "")]
     cache = {}
-    out = [f"{len(files)} source files under {_show(root)}" + (f" (first {max_files} shown)" if len(files) > max_files else "")]
-    for path in shown:
-        # A class's properties are left to the file's own outline: across many files they would cost the lines of others.
-        entries = [s for s in symbols.get(str(path.resolve()), []) if s["scope"].count(".") < 1 and s["kind"] != "property"]
-        note = _unparsed_note(entries)
-        out.append(_show(path) + ("" if entries else " (no symbols found)") + (f" ({note})" if note else ""))
-        for symbol in entries:
-            indent = "    " if symbol["scope"] else "  "
-            source = _line_of(path, symbol["line"], cache)
-            out.append(f"{indent}{symbol['line']}: {_shorten(source or symbol['kind'] + ' ' + symbol['name'])}")
-    return _clip("\n".join(out), max_chars)
+    rows = [(entry, _line_of(path, entry["line"], cache) or f"{entry['kind']} {entry['name']}") for entry in entries]
+    if most is not None:
+        rows = [row for row in rows if not (row[0]["name"].startswith("_") or INNER.match(row[1]))] or rows
+        rows = sorted(sorted(rows, key=lambda row: bool(row[0]["scope"]))[:most], key=lambda row: row[0]["line"])
+    for entry, line in rows:
+        out.append(f"{'    ' if entry['scope'] else '  '}{entry['line']}: {_shorten(line)}")
+    return "\n".join(out + [f"  … {len(entries) - len(rows)} more"] * (len(rows) < len(entries)))
+
+
+def _ranked_map(root, files, symbols, head, max_files, max_chars):
+    """The map of the project at [root] whose [files] have no room in [max_chars]: up to [max_files] of them, those that say
+    most of it first, and then how many more are in which folder. [symbols] holds those of the files read so far."""
+    names = {path: os.path.relpath(path, root).replace(os.sep, "/") for path in files}
+    counts = _imported_by(root, sorted(names.values()))
+    starts = [name for name in names.values() if STARTS.fullmatch(name.rpartition("/")[2]) and not _rank(name, "")]
+    starts = set(sorted(starts, key=lambda name: (name.count("/"), name))[:MAP_ENTRIES])
+
+    def order(path):
+        name = names[path]
+        size = path.stat().st_size if name.endswith(".go") and path.is_file() else 0  # the files of a Go package are imported as one
+        # A build script defines what no other file imports, and says little of what the project is.
+        return _rank(name, ""), name.endswith(".kts"), name not in starts, -len((counts or {}).get(name, ())), -size, name
+
+    ranked = sorted(files, key=order)
+    room = max_chars * MAP_SHARE - len(head) - 200  # the rest of the first line
+    shown, left = _shown_files(ranked[:max_files], symbols, {path: len((counts or {}).get(names[path], ())) for path in files}, room)
+    how = "where it starts, then " + ("what most others import" if counts else "by path, as ripgrep is not here to count imports" if counts is None else "by path")
+    head += f" ({len(shown)} shown: {how}; at most {MAP_ROWS} definitions each)"
+    text = "\n".join([head, *shown])
+    left = [names[path] for path in left + ranked[max_files:]]
+    for most in (MAP_FOLDERS, MAP_FOLDERS // 2, MAP_FOLDERS // 4, 3):
+        rows = [f"  {_show(root / folder)}{os.sep} ({count})" for folder, count in _by_folder(left, most)]
+        rest = "\n".join(["Not shown, by folder (pass one as path for its map):", *rows])
+        if left and len(text) + 1 + len(rest) <= max_chars:
+            return f"{text}\n{rest}"
+    return text
+
+
+def _shown_files(ranked, symbols, counts, room):
+    """([what the map shows of each file], those left out) of the files [ranked], as many as have [room], each with how many
+    import it, by [counts]. They are read into [symbols] some at a time, as most have no room."""
+    shown, left = [], []
+    for at, path in enumerate(ranked):
+        if at % MAP_BATCH == 0:
+            symbols.update(symbols_for([path for path in ranked[at : at + MAP_BATCH] if str(path.resolve()) not in symbols]))
+        name, line, rest = _map_rows(path, symbols, MAP_ROWS).partition("\n")
+        if not rest and SOURCE_EXTENSIONS[path.suffix.lower()] in {"python", *REGEX_SYMBOLS, *TREE_LANGUAGES}:
+            left.append(path)  # it defines nothing, as a package's empty __init__.py
+            continue
+        rows = name + (f" (imported by {counts[path]})" if counts[path] else "") + line + rest
+        room -= len(rows) + 1
+        if room < 0 and shown:
+            return shown, left + ranked[at:]
+        shown.append(rows)
+    return shown, left
+
+
+def _by_folder(names, most):
+    """[(folder, how many of [names] are below it and in no other row)], in order: up to [most] rows, the folders with the
+    most source code told apart furthest."""
+    weights = {name: 1 if _rank(name, "") else 4 for name in names}
+
+    def weight(found):
+        return sum(weights[name] for name in found)
+
+    groups, whole = {"": names}, set()
+    while len(whole) < len(groups):
+        folder = max((name for name in groups if name not in whole), key=lambda name: weight(groups[name]))
+        below = {}
+        for name in groups.pop(folder):
+            inner, slash, _ = name[len(folder) :].partition("/")
+            below.setdefault(folder + inner + slash if slash else folder, []).append(name)
+        room = most - len(groups)
+        if len(below) > room:  # only the largest are told apart, and leave some room for other folders'
+            for name in sorted(below, key=lambda name: weight(below[name]))[: len(below) - room // 2]:
+                below.setdefault(folder, []).extend(below.pop(name) if name != folder else [])
+        whole.update({folder} & below.keys())
+        groups.update(below)
+    return sorted((folder or ".", len(found)) for folder, found in groups.items())
+
+
+def _import_name(name):
+    """What another file calls the file [name] in an import: its name, or its folder's for the one that stands for it and
+    for each of a Go package."""
+    folder, _, file = name.rpartition("/")
+    stem = file.partition(".")[0]
+    return folder.rpartition("/")[2] if stem in ("index", "__init__", "mod", "lib") or file.endswith(".go") else stem
+
+
+def _imported_by(root, names):
+    """{file: the files that import it} for the source files [names] of the project at [root], as far as one look at the lines
+    of all imports tells: a name that several files have counts for the one whose folder is named too, or else for the
+    nearest. None without ripgrep."""
+    flags = ["--with-filename", "--no-line-number", "--no-heading", "--null", "--max-columns", "400", "--type", "andcode"]
+    cmd = _rg_files_cmd(root, [IMPORTS], True, [*_type_flags(SOURCE_EXTENSIONS), *flags], fixed=False)
+    result = _run(cmd, cwd=str(root)) if cmd is not None else None
+    if result is None or result[0] not in (0, 1):
+        return None
+    called = {}
+    for name in names:
+        if not name.endswith(".kts"):
+            called.setdefault(_import_name(name) or root.name, []).append(name)
+    importers = {}  # the line of an import, which many files have alike -> those files
+    for row in result[1].splitlines():
+        path, _, line = row.partition("\0")
+        importers.setdefault(line.strip(), set()).add(path.removeprefix("./").replace(os.sep, "/"))
+    found = {}
+    for line, paths in importers.items():
+        words = set(re.findall(r"[\w-]+", line))
+        for word in words & called.keys():
+            for path in paths:
+                for name in _meant(called[word], words, path):
+                    found.setdefault(name, set()).add(path)
+    return found
+
+
+def _meant(names, words, path):
+    """Those of the files [names], all called alike, that an import with the [words] in the file [path] means."""
+    folders = {name: name.rpartition("/")[0] for name in names if name != path}
+    named = [name for name, folder in folders.items() if folder.rpartition("/")[2] in words]
+    if named or path.endswith((".kt", ".kts", ".java", ".scala", ".cs")):
+        return named  # these name the package, which the folder is called after
+    near = max(sorted(set(folders.values())), key=lambda folder: len(os.path.commonprefix([folder + "/", path])), default="")
+    return [name for name, folder in folders.items() if folder == near]
 
 
 def tool_outline(args):
@@ -1316,6 +1459,14 @@ def _any_case(ch):
     return f"[{ch.lower()}{ch.upper()}]" if ch.lower() != ch.upper() else ch
 
 
+def _type_flags(extensions):
+    """ripgrep's flags that make "andcode" the type of the files with [extensions]."""
+    # A file type, not --glob: a glob is a whitelist that ripgrep applies over .gitignore and its hidden-file
+    # rule, so ignored sources (gen.js, *.min.js) came back that list_files leaves out.
+    # Its globs tell case apart, so each letter matches both (`.Js` as list_files takes it).
+    return [arg for ext in sorted(extensions) for arg in ("--type-add", "andcode:*" + "".join(_any_case(ch) for ch in ext))]
+
+
 def _rg_split_candidates(root, name):
     """_defining_candidates' answer from one read of each file, or None without ripgrep.
 
@@ -1336,11 +1487,7 @@ def _rg_split_candidates(root, name):
         if not extensions:
             found[key] = set()
             return
-        # A file type, not --glob: a glob is a whitelist that ripgrep applies over .gitignore and its hidden-file
-        # rule, so ignored sources (gen.js, *.min.js) came back that list_files leaves out.
-        # Its globs tell case apart, so each letter matches both (`.Js` as list_files takes it).
-        kinds = [arg for ext in extensions for arg in ("--type-add", "andcode:*" + "".join(_any_case(ch) for ch in ext))]
-        cmd = _rg_files_cmd(root, needles, True, ["--files-with-matches", "--null", *kinds, "--type", "andcode"], fixed=fixed)
+        cmd = _rg_files_cmd(root, needles, True, ["--files-with-matches", "--null", *_type_flags(extensions), "--type", "andcode"], fixed=fixed)
         result = _run(cmd, cwd=str(root)) if cmd is not None else None
         if result is None or result[0] not in (0, 1):
             found[key] = None
@@ -3606,9 +3753,10 @@ TOOLS = [
     {
         "name": "files_project_map",
         "description": (
-            "Map of a project: each source file with the classes and functions it defines and their lines, honouring "
-            ".gitignore. Use instead of opening files one by one to find your way in a repository. Given one file, its "
-            "outline: classes, functions and methods nested, with line ranges."
+            "Map of a project: its source files with the classes and functions each defines and their lines, honouring "
+            ".gitignore; of a large one those it starts in and those most others import, then the other folders. Use instead of "
+            "opening files one by one to find your way in a repository. Given one file, its outline: classes, functions and "
+            "methods nested, with line ranges."
         ),
         "inputSchema": {
             "type": "object",
