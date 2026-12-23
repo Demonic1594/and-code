@@ -884,8 +884,8 @@ def _misread(offset, broken):
 class _Open:
     """Which definition is the innermost one open around a byte of a file, asked in the file's own order."""
 
-    def __init__(self, groups):
-        self.holders = sorted((node.start_byte, node.end_byte, node.start_byte) for node, _, _ in groups)
+    def __init__(self, spans):
+        self.holders = sorted((first, last, first) for first, last in spans)
         self.stack = []  # (first byte, last byte, first byte) of each definition still open
         self.at = 0
 
@@ -1048,7 +1048,7 @@ def _kotlin_uses(loaded, tree, source, held, broken):
     groups, named, locals_, anonymous = held
     captured = core.QueryCursor(identifiers).captures(tree.root_node)
     caps = sorted(captured.get("id", []), key=lambda node: node.start_byte)
-    open_, uses, own = _Open(groups), [], []
+    open_, uses, own = _Open((node.start_byte, node.end_byte) for node, _, _ in groups), [], []
     for node in caps:
         hidden = _own_name(source, node)
         if hidden is not None:
@@ -1162,7 +1162,13 @@ def add(language, module):
         declared, whole, _ = _declarations(core, query, tree, source, module.AT_THE_TOP)
         return _completed(module.definitions(source, declared), whole, fallback)
 
-    _READERS[language] = definitions_of
+    def reading_of(loaded, source):
+        core, parsed, query, identifiers = loaded
+        tree = core.Parser(parsed).parse(source)
+        declared, _, broken = _declarations(core, query, tree, source, module.AT_THE_TOP)
+        return module.reading(source, declared, core.QueryCursor(identifiers).captures(tree.root_node), broken)
+
+    _READERS[language], _READINGS[language] = definitions_of, reading_of
 
 
 def scope_variants(scope, companion=None):

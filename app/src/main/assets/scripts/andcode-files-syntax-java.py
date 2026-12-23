@@ -103,3 +103,343 @@ def _declared(source, declared):
 def definitions(source, declared):
     """The symbol dicts of the file [source], whose declarations andcode-files-syntax.py found."""
     return _declared(source, declared)[0]
+
+
+# ----------------------------------------------------------------------------- the reading
+
+
+# What a local declared straight inside lives in, to its last byte.
+_BLOCKS = {"block", "constructor_body", "switch_block", "switch_rule", "for_statement", "lambda_expression", "class_body", "program", "try_with_resources_statement"}
+# What a parameter belongs to; one of a record is a definition, and no local of its methods.
+_CALLED = {"method_declaration", "constructor_declaration", "compact_constructor_declaration", "lambda_expression", "record_declaration", "catch_clause"}
+_NAMED_TYPES = {"type_identifier", "scoped_type_identifier", "generic_type", "annotated_type"}
+# Parents of an identifier that is no use of anything: a package, an import, a label, the name of a module.
+_NOT_USES = {"package_declaration", "import_declaration", "scoped_identifier", "labeled_statement", "break_statement", "continue_statement",
+             "module_declaration", "requires_module_directive", "exports_module_directive", "opens_module_directive"}
+_ANNOTATIONS = {"marker_annotation", "annotation"}
+_WRAPPERS = {"parenthesized_expression"}
+# The expressions whose type is plain: the one they name, or this.
+_MADE = {"object_creation_expression": "", "cast_expression": "", "string_literal": "String", "class_literal": "Class"}
+
+
+def _written_type(source, node):
+    """The type [node] writes: `Map<String, Integer>` gives Map, `Map.Entry<K, V>` both of its names, `String[]` its name with
+    the brackets, which is no class of the project's; "" for `var`, whose type the value makes."""
+    if node is None:
+        return ""
+    if node.type in ("generic_type", "annotated_type"):
+        held = [child for child in node.named_children if child.type in _NAMED_TYPES]
+        return _written_type(source, held[0]) if held else ""
+    if node.type == "scoped_type_identifier":
+        return ".".join(name for name in (_written_type(source, child) for child in node.named_children if child.type in _NAMED_TYPES) if name)
+    if node.type == "array_type":
+        return _written_type(source, node.child_by_field_name("element")) + "[]"
+    text = SYNTAX.node_text(source, node)
+    return "" if text == "var" else text
+
+
+def _type_of(source, node):
+    """The type of the value or the method the declaration [node] makes, as written; brackets after the name count."""
+    written = node.child_by_field_name("type")
+    if written is None and node.type in ("spread_parameter", "record_pattern_component", "type_pattern"):
+        written = next((child for child in node.named_children if child.type not in ("modifiers", "marker_annotation", "annotation")), None)
+    return _written_type(source, written) + ("[]" if node.type == "spread_parameter" or node.child_by_field_name("dimensions") is not None else "")
+
+
+def _made(source, node):
+    """The type of what the expression [node] plainly makes: `new Foo(...)`, `(Foo) x`; "" for any other."""
+    while node is not None and node.type in _WRAPPERS and node.named_children:
+        node = node.named_children[0]
+    return _written_type(source, node.child_by_field_name("type")) if node is not None and node.type in ("object_creation_expression", "cast_expression") else ""
+
+
+def _parameters(source, node):
+    """``name:Type,...`` of what the method or the record [node] takes."""
+    held = node.child_by_field_name("parameters")
+    rows = []
+    for each in held.named_children if held is not None else ():
+        if each.type in ("formal_parameter", "spread_parameter"):
+            rows += [f"{SYNTAX.node_text(source, name)}:{_type_of(source, each)}" for name in _name_nodes(each)]
+    return ",".join(rows)
+
+
+def _supertypes(source, node):
+    """[type, ...] that the type [node] extends or implements."""
+    found = []
+    for clause in node.named_children:
+        if clause.type in ("superclass", "super_interfaces", "extends_interfaces"):
+            for each in clause.named_children:
+                found += each.named_children if each.type == "type_list" else [each]
+    return [name for name in (_written_type(source, each) for each in found if each.type in _NAMED_TYPES) if name]
+
+
+def _modifiers(source, node):
+    """[modifier, ...] of the declaration [node], "override" for one with that annotation and "static" for what is so
+    without the word: a constant of an interface, a type nested in one, an enum, a record."""
+    found = []
+    for child in node.children:
+        if child.type == "modifiers":
+            for each in child.children:
+                text = SYNTAX.node_text(source, each)
+                found.append("override" if text == "@Override" else text if each.type not in _ANNOTATIONS else "")
+    within = node.parent.type if node.parent is not None else ""
+    if node.type in ("constant_declaration", "enum_declaration", "record_declaration") or (node.type in _TYPES and within in ("interface_body", "annotation_type_body")):
+        found.append("static")
+    return [each for each in dict.fromkeys(found) if each]
+
+
+def _details(source, node, name, kind):
+    """[parameters, return type, type, receiver, supertypes, modifiers] of what the declaration [node] declares as [name]."""
+    parts = ["", "", "", "", "", ",".join(_modifiers(source, node))]
+    if kind == "method":
+        parts[0], parts[1] = _parameters(source, node), _type_of(source, node)
+    elif kind == "property":
+        more = "[]" if node.type in _FIELDS and name.parent.child_by_field_name("dimensions") is not None else ""
+        parts[2] = _type_of(source, node) + more
+    else:
+        parts[4] = ",".join(_supertypes(source, node))
+    return parts
+
+
+def _chain(source, node):
+    """What stands before the dot of a use whose base is the expression [node], as unpacked of andcode-files-syntax.py reads
+    it: names, ``this`` (``this@Outer``), ``super``, nothing after a name that is called, ``?`` for what no declaration tells."""
+    steps = []
+    while True:
+        kind = node.type
+        if kind in ("identifier", "type_identifier"):
+            steps.append(SYNTAX.node_text(source, node))
+        elif kind in ("this", "super"):
+            steps.append(kind)
+        elif kind == "field_access":
+            field, before = node.child_by_field_name("field"), node.child_by_field_name("object")
+            if field.type == "this":  # `Outer.this`
+                steps.append("this@" + SYNTAX.node_text(source, before).rpartition(".")[2])
+            elif any(child.type == "super" for child in node.children[1:]):
+                steps += [SYNTAX.node_text(source, field), "super"]
+            else:
+                steps.append(SYNTAX.node_text(source, field))
+                node = before
+                continue
+        elif kind == "method_invocation":
+            before = node.child_by_field_name("object")
+            steps += ["", SYNTAX.node_text(source, node.child_by_field_name("name"))]
+            if any(child.type == "super" for child in node.children[1:]):
+                steps.append("super")
+            elif before is not None:
+                node = before
+                continue
+        elif kind in _MADE and not any(child.type == "class_body" for child in node.children):
+            # `((Foo) x)`, `"text"` and `Foo.class` are typed as `new Foo()` is.
+            steps += ["", *reversed((_MADE[kind] or _written_type(source, node.child_by_field_name("type"))).split("."))]
+        elif kind in _WRAPPERS and node.named_children:
+            node = node.named_children[0]
+            continue
+        elif kind in ("scoped_type_identifier", "generic_type"):
+            steps += reversed(_written_type(source, node).split("."))
+        else:
+            steps.append("?")
+        return ".".join(reversed(steps))
+
+
+def _type_use(source, node):
+    """The use of the type the type_identifier [node] names: (name, kind, what stands before it); "c" for one that is made."""
+    before, outer = "", node.parent
+    if outer.type == "scoped_type_identifier":
+        named = [child for child in outer.named_children if child.type in _NAMED_TYPES]
+        if node.start_byte != named[0].start_byte or len(named) == 1:
+            before = _written_type(source, named[0]) if named[0].start_byte != node.start_byte else ""
+        while outer.type == "scoped_type_identifier" and outer.end_byte == node.end_byte:
+            outer = outer.parent
+    while outer.type in ("generic_type", "annotated_type") and outer.named_children[0].end_byte >= node.end_byte:
+        outer = outer.parent
+    held = outer.child_by_field_name("type") if outer.type == "object_creation_expression" else None
+    made = held is not None and held.start_byte <= node.start_byte and _last_name(held).start_byte == node.start_byte
+    return SYNTAX.node_text(source, node), ("m" if before else "c") if made else "t", before
+
+
+def _last_name(node):
+    """The type_identifier that the type [node] ends in, without what stands in its angle brackets."""
+    while node.type != "type_identifier":
+        held = [child for child in node.named_children if child.type in _NAMED_TYPES]
+        if not held:
+            return node
+        node = held[-1] if node.type == "scoped_type_identifier" else held[0]
+    return node
+
+
+def _call_use(source, node, parent):
+    """What stands before the dot of the method_invocation [parent] that calls [node]: None where nothing does."""
+    if any(child.type == "super" for child in parent.children if child.end_byte <= node.start_byte):
+        return "super"
+    before = parent.child_by_field_name("object")
+    return _chain(source, before) if before is not None else None
+
+
+def _use(source, node):
+    """
+    What the identifier [node] is, where it declares nothing: None for no use of anything a project declares; else
+    (name, kind, what stands before it), the kinds being those of andcode-files-syntax.py: "t" a type, "c" a call or a
+    type made, "m" a member called, "r" a member read, "f" a method reference, "v" a value, or a type before its member.
+    """
+    if node.type == "type_identifier":
+        return None if SYNTAX.node_text(source, node) == "var" else _type_use(source, node)
+    parent, name = node.parent, SYNTAX.node_text(source, node)
+    kind = parent.type
+    if kind == "method_invocation" and _is(parent, "name", node):
+        before = _call_use(source, node, parent)
+        return (name, "c", "") if before is None else (name, "m", before)
+    if kind == "field_access" and _is(parent, "field", node):
+        before = parent.child_by_field_name("object")
+        above = any(child.type == "super" for child in parent.children[1:])
+        return name, "r", "super" if above else _chain(source, before)
+    if kind == "method_reference":
+        first, last = parent.children[0], parent.children[-1]
+        if last.type == "new" and first == node:
+            return name, "f", ""  # `Foo::new`
+        if last == node:
+            return name, "f", _chain(source, first)
+    if kind == "scoped_identifier":
+        return _annotation_use(source, node, parent)
+    if kind in _ANNOTATIONS or kind == "record_pattern":
+        return name, "t", ""
+    if kind == "element_value_pair" and _is(parent, "key", node):
+        return name, "m", _annotated(source, parent)
+    if kind == "switch_label":
+        return name, "r", "?"  # a constant of the enum it switches on, or one in scope: the type of what is switched on tells
+    return None if kind in _NOT_USES else (name, "v", "")
+
+
+def _is(parent, field, node):
+    """Whether [node] is what [parent] has as its [field]."""
+    held = parent.child_by_field_name(field)
+    return held is not None and held.start_byte == node.start_byte and held.type == node.type
+
+
+def _annotation_use(source, node, parent):
+    """The use of the last name of an annotation written with more (``@Outer.Inner``); None for any other scoped name."""
+    if parent.parent is None or parent.parent.type not in _ANNOTATIONS or parent.child_by_field_name("name") != node:
+        return None
+    return SYNTAX.node_text(source, node), "t", SYNTAX.node_text(source, parent.child_by_field_name("scope"))
+
+
+def _annotated(source, node):
+    """The name of the annotation around the element_value_pair [node]."""
+    while node is not None and node.type not in _ANNOTATIONS:
+        node = node.parent
+    return SYNTAX.node_text(source, node.child_by_field_name("name")) if node is not None else "?"
+
+
+def _around(node, kinds):
+    """The innermost node of one of [kinds] around [node], or None."""
+    node = node.parent
+    while node is not None and node.type not in kinds:
+        node = node.parent
+    return node
+
+
+def _local(source, node):
+    """
+    (name, type, first byte, last byte) of the value the identifier [node] declares in a method, and where it is in scope;
+    None where it declares none. A parameter lives in its method, a caught value in its clause, a loop's variable in what
+    is repeated, a resource in what is tried, one of a pattern (``x instanceof Foo foo``) from there to the end of the
+    block around, and any other to the end of its block.
+    """
+    parent = node.parent
+    kind, name = parent.type, SYNTAX.node_text(source, node)
+    if kind == "variable_declarator" and _is(parent, "name", node):
+        return _declared_local(source, node, parent, name)
+    if kind in ("formal_parameter", "catch_formal_parameter") and _is(parent, "name", node):
+        owner = _around(parent, _CALLED)
+        written = _type_of(source, parent)
+        if kind == "catch_formal_parameter":
+            caught = [each for held in parent.named_children if held.type == "catch_type" for each in held.named_children]
+            written = _written_type(source, caught[0]) if len(caught) == 1 else ""
+        return (name, written, node.start_byte, owner.end_byte) if owner is not None and owner.type != "record_declaration" else None
+    if kind == "enhanced_for_statement" and _is(parent, "name", node):
+        body = parent.child_by_field_name("body")
+        return name, _type_of(source, parent), body.start_byte if body is not None else node.start_byte, parent.end_byte
+    if kind == "resource" and _is(parent, "name", node):
+        tried = _around(parent, ("try_with_resources_statement",))
+        end = tried.child_by_field_name("body").end_byte if tried is not None else parent.end_byte
+        return name, _type_of(source, parent) or _made(source, parent.child_by_field_name("value")), node.start_byte, end
+    if kind == "inferred_parameters" or (kind == "lambda_expression" and _is(parent, "parameters", node)):
+        owner = parent if kind == "lambda_expression" else parent.parent
+        return name, "", node.start_byte, owner.end_byte
+    matched = kind == "instanceof_expression" and _is(parent, "name", node)
+    if matched or (kind in ("type_pattern", "record_pattern_component") and parent.named_children[-1] == node and len(parent.named_children) > 1):
+        written = _written_type(source, parent.child_by_field_name("right")) if matched else _type_of(source, parent)
+        block = _around(parent, _BLOCKS)
+        return name, written, node.start_byte, block.end_byte if block is not None else parent.end_byte
+    return None
+
+
+def _declared_local(source, node, parent, name):
+    """As _local, for the variable_declarator [parent] of a local declaration or of what takes any number of arguments."""
+    outer = parent.parent
+    more = "[]" if parent.child_by_field_name("dimensions") is not None else ""
+    if outer.type == "spread_parameter":
+        owner = _around(outer, _CALLED)
+        return (name, _type_of(source, outer), node.start_byte, owner.end_byte) if owner is not None and owner.type != "record_declaration" else None
+    if outer.type != "local_variable_declaration":
+        return None
+    block = _around(outer, _BLOCKS)
+    written = (_type_of(source, outer) + more) or _made(source, parent.child_by_field_name("value"))
+    return name, written, node.start_byte, block.end_byte if block is not None else outer.end_byte
+
+
+def _own_name(source, node):
+    """(name, first byte, last byte) where [node] names a type parameter, and of the declaration it belongs to; else None."""
+    if node.parent.type != "type_parameter" or node != next((child for child in node.parent.named_children if child.type == "type_identifier"), None):
+        return None
+    owner = _around(node.parent, {*_TYPES, *_METHODS, "constructor_declaration"})
+    return (SYNTAX.node_text(source, node), owner.start_byte, owner.end_byte) if owner is not None else None
+
+
+def _made_with_a_body(source, body):
+    """The type an anonymous class with the [body] stands on: what is made, or the enum whose constant it is."""
+    outer = body.parent
+    if outer.type == "enum_constant":
+        named = _around(outer, ("enum_declaration",))
+        return SYNTAX.node_text(source, named.child_by_field_name("name")) if named is not None else ""
+    return _written_type(source, outer.child_by_field_name("type"))
+
+
+def reading(source, declared, captured, broken):
+    """What details of andcode-files-syntax.py gives for the file [source], whose declarations it found, with the identifiers
+    the query [captured], and nothing from what the grammar misread ([broken])."""
+    _, groups, named, anonymous = _declared(source, declared)
+    defined = {}
+    for node, kind, names in groups:
+        for name, (text, line) in zip(_name_nodes(node), names):
+            first = str(node.start_byte if str(node.start_byte) not in defined else name.start_byte)  # each of several fields
+            last = node.end_byte if name is not None and text == names[-1][0] else name.parent.end_byte
+            defined[first] = [text, line, kind, last, *_details(source, node, name, kind)]
+    around, uses, locals_, own = SYNTAX.Open((int(first), held[3]) for first, held in defined.items()), [], [], []
+    for node in sorted(captured.get("id", []), key=lambda each: each.start_byte):
+        at = node.start_byte
+        if SYNTAX.misread(at, broken):
+            continue
+        hidden = _own_name(source, node)
+        if hidden is not None:
+            own.append("\t".join(map(str, hidden)))
+            continue
+        row = _local(source, node)
+        if row is not None:
+            locals_.append(row)
+        if row is not None or at in named or _declares(node):
+            continue
+        use = _use(source, node)
+        if use is not None:
+            uses.append(f"{use[0]}\t{at}\t{use[1]}\t{use[2]}\t{around.around(at)}")
+    return {
+        "use": "\n".join(uses), "loc": "\n".join("\t".join(map(str, row)) + "\t" for row in sorted(locals_, key=lambda row: row[2])), "def": defined,
+        "err": "\n".join(f"{low}\t{high}" for low, high in broken),
+        "anon": "\n".join(f"{body.start_byte}\t{body.end_byte}\t{_made_with_a_body(source, body)}" for body in anonymous),
+        "lam": "", "own": "\n".join(own), "bare": "", "cast": "", "is": "",
+    }
+
+
+def _declares(node):
+    """Whether the identifier [node] names a constructor or an enum's constant, which are no definitions here."""
+    return node.parent.type in ("constructor_declaration", "compact_constructor_declaration", "enum_constant") and _is(node.parent, "name", node)

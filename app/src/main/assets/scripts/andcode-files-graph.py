@@ -2954,10 +2954,67 @@ def _tree_level(site, candidate, unique, evidence, peers=()):
     if steps == (("super", ""),):
         return _super_level(site, candidate)
     declared, known = evidence
+    if declared is None and len(steps) == 1 and _names_a_class(site, steps[0]):
+        declared = steps[0][1]
     if declared is None:
         return _on_chain_time(_chain_level, site, candidate, unique, peers) if len(steps) > 1 or steps[0][0] == "this" else None
+    if _another_of_the_name(site, declared, candidate):
+        return 0
     level = _typed_level(declared, candidate, unique, site)
-    return 0 if level == 1 and known else level
+    if level == 1 and (known or _of_the_library(site, declared)):
+        return 0
+    if level == 1 and site["model"]["lang"] == "java":
+        # The type is declared in a file that says nothing of this name, as one that only stands on what declares it does.
+        followed = _on_chain_time(_chain_level, site, candidate, unique, peers)
+        return level if followed is None else followed
+    return level
+
+
+def _names_a_class(site, step):
+    """Whether [step], all that stands before the dot of the use [site], is a class of Java by how it is written (``Instant``
+    of ``Instant.now()``): a constant has no small letter. Its value was looked for before: no declaration gives it one."""
+    return site["model"]["lang"] == "java" and step[0] == "name" and step[1][:1].isupper() and not step[1].isupper()
+
+
+# The classes of java.lang that every file of Java has without an import, and Java's own types that are no class.
+_JAVA_LANG = frozenset("""Object String StringBuilder StringBuffer CharSequence Class ClassLoader Comparable Iterable Runnable AutoCloseable Cloneable
+    Appendable Readable Enum Record Number Boolean Character Byte Short Integer Long Float Double Void Math StrictMath System Runtime Process
+    ProcessBuilder ProcessHandle Thread ThreadGroup ThreadLocal InheritableThreadLocal StackTraceElement StackWalker Package Module Throwable Error
+    Exception RuntimeException boolean char byte short int long float double void""".split())
+
+
+def _of_the_library(site, declared):
+    """Whether the type called [declared] in the file of [site] is one of Java's own, whose members are none of the project's
+    unless a class of the project stands on it: an array, one that comes without an import, or one imported from Java's packages."""
+    model = site["model"]
+    if model["lang"] != "java" or model.get("pkg", "").split(".")[0] in ("java", "javax", "jdk"):
+        return False
+    named = [fq for fq, _, wildcard in model.get("imp", []) if not wildcard and fq.rpartition(".")[2] == declared]
+    if named or declared.endswith("]"):
+        return all(fq.split(".")[0] in ("java", "javax") for fq in named)
+    return declared in _JAVA_LANG and not _project_type(declared)
+
+
+def _another_of_the_name(site, declared, candidate):
+    """Whether the type called [declared] in the file of [site] is another class than the one of that name that the member
+    [candidate] belongs to, as an import of the file says, or, where none names it, its being nested in a class that the
+    file has nothing of. Told for Java alone, where what a file names is reached by these two or by its package."""
+    owner = candidate.scope.split(".") if candidate.scope else []
+    if site["model"]["lang"] != "java" or not candidate.member or not owner or owner[-1] != declared or candidate.path == site["path"]:
+        return False
+    package = _package_of(candidate.path)
+    whole = ".".join([*([package] if package else []), *owner])
+    named = [fq for fq, _, wildcard in site["model"].get("imp", []) if not wildcard and fq.rpartition(".")[2] == declared]
+    if named:
+        return whole not in named
+    around = {held[0] for held in site["reading"]["def"].values() if held[2] in _TYPES_READ}
+    if declared in around:
+        return True  # the file's own class of that name
+    from_all = [fq for fq, _, wildcard in site["model"].get("imp", []) if wildcard]
+    if len(owner) == 1:
+        return package != site["model"].get("pkg", "") and package not in from_all
+    outer = whole.rpartition(".")[0]
+    return outer not in from_all and not any(_inherits(site["reading"], cls, owner[-2], site["model"], candidate) for cls in around)
 
 
 def _read_of(candidate):
