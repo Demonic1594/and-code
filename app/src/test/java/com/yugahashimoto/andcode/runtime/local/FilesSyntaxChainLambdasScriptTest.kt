@@ -343,33 +343,61 @@ class FilesSyntaxChainLambdasScriptTest : FilesChainProject() {
     }
 
     @Test
-    fun `what Java holds under a known name counts where the project says what calling it does`() {
+    fun `what Java holds under a known name counts, as it may be a value that is called`() {
         boxes()
         write(
             "src/demo/Kit.java",
             "package demo;",
-            "public class Kit {",
-            "    public Slot filter;",
-            "    public Slot getLast() { return filter; }",
+            "public class Kit<F> {",
+            "    public F filter;",
+            "    public F getLast() { return filter; }",
+            "    public F getMAP() { return filter; }",
             "}",
         )
         write("src/demo/Mode.java", "package demo;", "public enum Mode { any, find }")
-        source("Dsl", "class Host(val box: BrushBox)\nclass Slot")
+        source("Dsl", "class Host(val box: BrushBox)")
         source(
             "Use",
             """
-            class Screen(val box: PenBox, val kit: Kit) {
+            class Screen(val box: PenBox, val kit: Kit<(Host.() -> Int) -> Int>) {
                 fun one() = kit.filter { box.tool.paint() }
                 fun two() = kit.last { box.tool.paint() }
+                fun three() = kit.map { box.tool.paint() }
+                fun four() = Mode.find { box.tool.paint() }
+                fun five() = listOf(1).first { box.tool.paint() }
+            }
+            """,
+        )
+
+        assertEquals("3 possible, 4 possible, 5 possible, 6 possible, 7 exact", reached(PEN))
+        assertEquals("3 possible, 4 possible, 5 possible, 6 possible", reached(BRUSH))
+    }
+
+    @Test
+    fun `an annotation or a comment inside a declaration hides no name`() {
+        boxes()
+        source(
+            "Dsl",
+            """
+            annotation class Named(val name: String)
+            class Host(val box: BrushBox)
+            class Slot
+            fun @receiver:Named("a/b = {c}") Slot.last(block: Host.() -> Int) = 1
+            fun /* gives the block **/ first(block: Host.() -> Int) = 1
+            enum /* of the ways */ class Mode { any, find; operator fun invoke(block: Host.() -> Int) = 1 }
+            """,
+        )
+        source(
+            "Use",
+            """
+            class Screen(val box: PenBox, val slot: Slot) {
+                fun one() = slot.last { box.tool.paint() }
+                fun two() = first { box.tool.paint() }
                 fun three() = Mode.find { box.tool.paint() }
                 fun four() = listOf(1).map { box.tool.paint() }
             }
             """,
         )
-
-        assertEquals("3 exact, 4 exact, 5 exact, 6 exact", reached(PEN))
-
-        source("Dsl", "class Host(val box: BrushBox)\nclass Slot {\n    operator fun invoke(block: Host.() -> Int) = 1\n}")
 
         assertEquals("3 possible, 4 possible, 5 possible, 6 exact", reached(PEN))
         assertEquals("3 possible, 4 possible, 5 possible", reached(BRUSH))

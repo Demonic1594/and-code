@@ -2828,20 +2828,23 @@ _OF_A_SCOPE = frozenset("""coroutineContext isActive cancel ensureActive launch 
 _KNOWN_LAMBDAS = _PLAIN_LAMBDAS | set(_LIBRARY_PLAIN) | set(_IN_A_SCOPE)
 _KNOWN_WORD = r"\b(" + "|".join(sorted(_KNOWN_LAMBDAS)) + r")\b"
 # Where a project may call something of its own by one of those names, on one line or on several: a function; a value, a
-# type, and without a name an enum, whose values may be (_enum_words); in Java a method, and where the project says what
-# calling a value does (_INVOKE) a field, a value of an enum, a part of a record and what a getter gives. Each is searched
-# for by itself: a match for a function or a value may reach over the declarations between, up to the first of the names.
-_UP_TO_IT = r"(?:/\*(?:[^*]|\*[^/])*\*/|//[^\n]*\n|[^={}/;])*?"  # comments and what a declaration has before its name
-_COMMENTS = r"(?:(?:/\*(?:[^*]|\*[^/])*\*/|//[^\n]*\n)\s*)*"
+# type, and without a name an enum, whose values may be (_enum_words); in Java a method, a field, a value of an enum, a part
+# of a record and what a getter gives, any of which may be a value that is called. Each is searched for by itself: a match
+# for a function or a value may reach over the declarations between, up to the first of the names.
+_COMMENT = r"/\*(?:[^*]|\*+[^*/])*\*+/|//[^\n]*\n"
+_ANNOTATED = r'@[\w:.]+(?:\((?:[^()"]|"[^"\n]*"|\([^()]*\))*\)|[^(\w:.])'  # what it is given may have any sign in it
+_UP_TO_IT = rf"(?:{_COMMENT}|{_ANNOTATED}|[^={{}}/;@])*?"  # what a declaration has before its name
+_COMMENTS = rf"(?:(?:{_COMMENT})\s*)*"
 _TAKEN_BY_FUNCTION = r"\bfun\b" + _UP_TO_IT + _KNOWN_WORD + r"`?\s*(?:\(|/[*/])"
 _TAKEN_BY_VALUE = r"\bva[lr]\s+(?:" + _UP_TO_IT + r"[\s.*/])??`?" + _KNOWN_WORD + r"`?\s*(?:[:=\n/]|by\b|get\b)"
-_TAKEN_BY_TYPE = r"\benum\s+class\b|\b(?:class|object|interface|typealias)\s+" + _COMMENTS + r"`?" + _KNOWN_WORD
+_TAKEN_BY_TYPE = r"\benum\s+" + _COMMENTS + r"class\b|\b(?:class|object|interface|typealias)\s+" + _COMMENTS + r"`?" + _KNOWN_WORD
 _TAKEN_IN_KOTLIN = (_TAKEN_BY_FUNCTION, _TAKEN_BY_VALUE, _TAKEN_BY_TYPE)
 _TAKEN_IN_JAVA = r"[\w>\]/]\s*" + _KNOWN_WORD + r"\s*(?:\(|/[*/])"
+# {what follows ``get`` in the name of a getter: the property it is to Kotlin}: getLast and getLAST are both last.
+_GOTTEN = {form: word for word in _KNOWN_LAMBDAS for form in
+           (word[0].upper() + word[1:], re.sub(r"^[a-z]+", lambda small: small.group(0).upper(), word))}
 _HELD_IN_JAVA = (r"(?:^|[^.\w]|\.\.\.)\s*" + _KNOWN_WORD + r"\s*[;=,)}({/]"
-                 r"|\bget(" + "|".join(sorted(word[0].upper() + word[1:] for word in _KNOWN_LAMBDAS)) + r")\s*(?:\(|/[*/])")
-# An ``invoke`` that is declared, in Kotlin or in Java, or handed on by a class (``: (A.() -> B) -> C by it``).
-_INVOKE = r"(?:\bfun\b.*|^|[^.\w])\s*`?\binvoke\b`?\s*(?:\(|/[*/]|$)|->.*\bby\b"
+                 r"|\bget(" + "|".join(sorted(_GOTTEN)) + r")\s*(?:\(|/[*/])")
 # A function's type with a receiver (`Other.() -> Unit`), and the types of a value that no call calls.
 _RECEIVER_TYPE = re.compile(r"[\w>)?`]\s*\.\s*\(")
 _NO_FUNCTION = frozenset("Int Long Short Byte Float Double Boolean Char String CharSequence Unit List Set Map IntArray ByteArray".split())
@@ -2966,11 +2969,10 @@ def _taken(name, path):
 
 def _taken_words():
     """{one of _KNOWN_LAMBDAS: the files that may declare something so called, "": those that declare an enum}."""
-    java = (_TAKEN_IN_JAVA, _HELD_IN_JAVA) if any(_lines_with(_INVOKE)) else (_TAKEN_IN_JAVA,)
     found = {}
-    for patterns, language, globs in ((_TAKEN_IN_KOTLIN, "kotlin", ("*.kt", "*.kts")), (java, "java", ("*.java",))):
+    for patterns, language, globs in ((_TAKEN_IN_KOTLIN, "kotlin", ("*.kt", "*.kts")), ((_TAKEN_IN_JAVA, _HELD_IN_JAVA), "java", ("*.java",))):
         for at, word in (each for pattern in patterns for each in _words_at(pattern, language, *globs)):
-            found.setdefault(word if word in _KNOWN_LAMBDAS else word[:1].lower() + word[1:], set()).add(at)  # a getter's is getLast
+            found.setdefault(_GOTTEN.get(word, word), set()).add(at)
     return found
 
 
