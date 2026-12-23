@@ -685,3 +685,522 @@ def go(w):
     return w.render()
 ???? asks about
 a.py:2
+
+#### a name that comes from another module where the first is missing
+$ {"symbol": "dumps"}
+---- fast.py
+def dumps(x):
+    return str(x)
+---- app.py
+try:
+    from fast import dumps
+except ImportError:
+    from json import dumps
+
+print(dumps(1))
+++++ fast.py
+def zzNew(x):
+    return str(x)
+++++ app.py
+try:
+    from fast import zzNew as dumps
+except ImportError:
+    from json import dumps
+
+print(dumps(1))
+
+#### a name from one of two modules of the project
+$ {"symbol": "dumps", "file": "fast.py"}
+---- fast.py
+def dumps(x):
+    return str(x)
+---- slow.py
+def dumps(x):
+    return str(x)
+---- app.py
+import sys
+if sys.version_info > (3,):
+    from fast import dumps
+else:
+    from slow import dumps
+
+print(dumps(1))
+++++ fast.py
+def zzNew(x):
+    return str(x)
+++++ app.py
+import sys
+if sys.version_info > (3,):
+    from fast import zzNew as dumps
+else:
+    from slow import dumps
+
+print(dumps(1))
+
+#### a name that each function imports for itself
+$ {"symbol": "render", "file": "core.py"}
+---- core.py
+def render(x):
+    return x
+---- other.py
+def render(x):
+    return x
+---- app.py
+def f():
+    from core import render
+    return render(1)
+
+def g():
+    from other import render
+    return render(2)
+++++ core.py
+def zzNew(x):
+    return x
+++++ app.py
+def f():
+    from core import zzNew
+    return zzNew(1)
+
+def g():
+    from other import render
+    return render(2)
+
+#### a name of the file, and another of a function
+$ {"symbol": "render", "file": "core.py"}
+---- core.py
+def render(x):
+    return x
+---- other.py
+def render(x):
+    return x
+---- app.py
+from other import render
+
+def f():
+    from core import render
+    return render(1)
+
+render(3)
+++++ core.py
+def zzNew(x):
+    return x
+++++ app.py
+from other import render
+
+def f():
+    from core import zzNew
+    return zzNew(1)
+
+render(3)
+
+#### a faster version imported after the definition
+$ {"symbol": "escape", "file": "pkg/_native.py"}
+---- pkg/_speedups.py
+def escape(x):
+    return x
+---- pkg/_native.py
+def escape(x):
+    return x
+---- pkg/__init__.py
+try:
+    from ._speedups import escape
+except ImportError:
+    from ._native import escape
+---- app.py
+from pkg import escape
+
+escape(1)
+---- b.py
+import pkg
+
+pkg.escape(1)
+++++ pkg/_native.py
+def zzNew(x):
+    return x
+++++ pkg/__init__.py
+try:
+    from ._speedups import escape
+except ImportError:
+    from ._native import zzNew as escape
+
+#### a name that is None where the module is missing
+$ {"symbol": "dumps"}
+---- fast.py
+def dumps(x):
+    return str(x)
+---- app.py
+try:
+    from fast import dumps
+except ImportError:
+    dumps = None
+
+if dumps:
+    print(dumps(1))
+++++ fast.py
+def zzNew(x):
+    return str(x)
+++++ app.py
+try:
+    from fast import zzNew
+except ImportError:
+    zzNew = None
+
+if zzNew:
+    print(zzNew(1))
+
+#### the definition for want of an import
+$ {"symbol": "dumps", "file": "app.py"}
+---- fast.py
+def dumps(x):
+    return str(x)
+---- app.py
+try:
+    from fast import dumps
+except ImportError:
+    def dumps(x):
+        return repr(x)
+
+print(dumps(1))
+???? asks about
+app.py:7
+
+#### all of two modules
+$ {"symbol": "dumps", "file": "slow.py"}
+---- fast.py
+def dumps(x):
+    return str(x)
+---- slow.py
+def dumps(x):
+    return str(x)
+---- app.py
+try:
+    from fast import *
+except ImportError:
+    from slow import *
+
+print(dumps(1))
+???? asks about
+app.py:6
+
+#### all of a module, and a name of another
+$ {"symbol": "dumps"}
+---- fast.py
+def dumps(x):
+    return str(x)
+---- app.py
+try:
+    from fast import *
+except ImportError:
+    from json import dumps
+
+print(dumps(1))
+???? asks about
+app.py:6
+
+#### a module for want of another
+$ {"symbol": "dumps", "file": "a/fast.py"}
+---- a/fast.py
+def dumps(x):
+    return str(x)
+---- b/fast.py
+def dumps(x):
+    return str(x)
+---- app.py
+try:
+    from a import fast
+except ImportError:
+    from b import fast
+
+print(fast.dumps(1))
+???? asks about
+app.py:6
+
+#### a name of two imports that a package names in __all__
+$ {"symbol": "escape", "file": "pkg/_native.py"}
+---- pkg/_speedups.py
+def escape(x):
+    return x
+---- pkg/_native.py
+def escape(x):
+    return x
+---- pkg/__init__.py
+try:
+    from ._speedups import escape
+except ImportError:
+    from ._native import escape
+
+__all__ = ["escape"]
+---- app.py
+from pkg import escape
+
+escape(1)
+---- b.py
+import pkg
+
+pkg.escape(1)
+++++ pkg/_native.py
+def zzNew(x):
+    return x
+++++ pkg/__init__.py
+try:
+    from ._speedups import escape
+except ImportError:
+    from ._native import zzNew as escape
+
+__all__ = ["escape"]
+
+#### a module of a package that is called as one of Python's own
+$ {"symbol": "dumps"}
+---- pkg/__init__.py
+from . import json
+---- pkg/json/__init__.py
+import json as _json
+
+def dumps(x):
+    return _json.dumps(x)
+---- pkg/app.py
+from .json import dumps
+from . import json
+
+print(dumps(1), json.dumps(2))
+---- pkg/b.py
+import json
+
+print(json.dumps(3))
+---- tests/t.py
+import json
+from json import dumps
+
+print(json.dumps(4), dumps(5))
+---- tests/u.py
+from pkg.json import dumps
+import pkg.json
+
+print(dumps(6), pkg.json.dumps(7))
+++++ pkg/json/__init__.py
+import json as _json
+
+def zzNew(x):
+    return _json.dumps(x)
+++++ pkg/app.py
+from .json import zzNew
+from . import json
+
+print(zzNew(1), json.zzNew(2))
+++++ tests/u.py
+from pkg.json import zzNew
+import pkg.json
+
+print(zzNew(6), pkg.json.zzNew(7))
+
+#### a module at the top that is called as one of Python's own
+$ {"symbol": "dumps"}
+---- types.py
+def dumps(x):
+    return str(x)
+---- a.py
+import types
+
+print(types.dumps(1))
+++++ types.py
+def zzNew(x):
+    return str(x)
+++++ a.py
+import types
+
+print(types.zzNew(1))
+
+#### two imports in a file of Python 2
+$ {"symbol": "dumps"}
+---- fast.py
+def dumps(x):
+    return str(x)
+---- app.py
+try:
+    from fast import dumps
+except ImportError, e:
+    from json import dumps
+
+print dumps(1)
+++++ fast.py
+def zzNew(x):
+    return str(x)
+++++ app.py
+try:
+    from fast import zzNew as dumps
+except ImportError, e:
+    from json import dumps
+
+print dumps(1)
+
+#### a name with another one in a branch
+$ {"symbol": "dumps"}
+---- fast.py
+def dumps(x):
+    return str(x)
+---- app.py
+try:
+    from fast import dumps as d
+except ImportError:
+    from json import dumps as d
+
+print(d(1))
+++++ fast.py
+def zzNew(x):
+    return str(x)
+++++ app.py
+try:
+    from fast import zzNew as d
+except ImportError:
+    from json import dumps as d
+
+print(d(1))
+
+#### a word that is no name of a module
+$ {"symbol": "save"}
+---- backends/disk.py
+def save(x):
+    return x
+---- settings.py
+KIND = "disk"
+---- loading.py
+from importlib import import_module
+
+def load(path):
+    return import_module(path)
+---- app.py
+def go(w):
+    return w.save(1)
+++++ backends/disk.py
+def zzNew(x):
+    return x
+
+#### a method, and what a library has under its name
+$ {"symbol": "A.dumps"}
+---- a.py
+class A:
+    def dumps(self, x):
+        return x
+---- core.py
+from a import A
+it = A()
+---- b.py
+import json
+import os.path
+import core
+from lib import client
+from core import it
+
+print(json.dumps(1), os.path.dumps(2), client.dumps(3), core.dumps(4))
+++++ a.py
+class A:
+    def zzNew(self, x):
+        return x
+
+#### a method, and values that may be of its class
+$ {"symbol": "A.dumps"}
+---- a.py
+class A:
+    def dumps(self, x):
+        return x
+---- core.py
+from a import A
+it = A()
+---- b.py
+from lib import client
+import core
+
+def f(client):
+    return client.dumps(1)
+
+print(core.it.dumps(2), [client.dumps(3) for client in core.all()])
+---- c.py
+from lib import client
+from a import wrap
+
+client = wrap(client)
+client.dumps(4)
+---- d.py
+from core import it
+
+it.dumps(5)
+???? asks about
+b.py:5
+b.py:7
+c.py:5
+d.py:3
+
+#### a parameter with the name of the module
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- b.py
+import core
+
+def f(core):
+    return core.render(1)
+
+core.render(2)
+++++ core.py
+def zzNew(x):
+    return x
+++++ b.py
+import core
+
+def f(core):
+    return core.render(1)
+
+core.zzNew(2)
+
+#### a module handed on by an import of several lines
+$ {"symbol": "render"}
+---- core.py
+def render(x):
+    return x
+---- api.py
+from . import (  # what there is
+    core,  # the core
+)
+---- __init__.py
+
+---- b.py
+from .api import core
+
+core.render(2)
+++++ core.py
+def zzNew(x):
+    return x
+++++ b.py
+from .api import core
+
+core.zzNew(2)
+
+#### a value of one of two classes
+$ {"symbol": "render", "line": 2}
+---- a.py
+class A:
+    def render(self, x):
+        return x
+
+class C:
+    def render(self, x):
+        return x
+
+def f(k):
+    o = A(k(1), 2) if k else C()
+    o.render(1)
+
+def g(k):
+    q = A() if k else None
+    q.render(2)
+
+class D:
+    def __init__(self, k):
+        self.d = A() if k else C()
+
+    def go(self):
+        self.d.render(3)
+???? asks about
+a.py:11
+a.py:22

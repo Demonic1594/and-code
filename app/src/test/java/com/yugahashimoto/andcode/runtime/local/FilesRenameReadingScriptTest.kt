@@ -294,6 +294,35 @@ class FilesRenameReadingScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `a declaration with its parameters below it holds a body that follows on lines of its own`() {
+        write(
+            "a.kt",
+            "fun twice(x: Int) = x * 2\n\nfun total(\n    xs: List<Int>,\n): Int = xs\n    .map { twice(it) }\n    .sum()\n\nfun after() = 1",
+        )
+        write(
+            "b.ts",
+            "export function total(\n  xs: number[],\n): number\n// adds them up\n{\n  return half(1);\n}\n\nfunction half(x: number) {\n  return x;\n}",
+        )
+
+        val kotlin = tool(OUTLINE, """{"path": "a.kt"}""")
+        val script = tool(OUTLINE, """{"path": "b.ts"}""")
+
+        assertTrue(kotlin, "[3-7]" in kotlin)
+        assertTrue(script, "[1-7]" in script)
+    }
+
+    @Test
+    fun `a call in a list or between brackets is no method of the class around it`() {
+        write("a.ts", "export class A {\n  all = [\n    build(1),\n    other(\n      2,\n    ),\n  ];\n\n  go() {\n    return 1;\n  }\n}")
+
+        val refusal = runCatching { tool("files_impact", """{"symbol": "other"}""") }.exceptionOrNull()?.message.orEmpty()
+        val found = tool("files_impact", """{"symbol": "go"}""")
+
+        assertTrue(refusal, "No definition of 'other' found" in refusal)
+        assertTrue(found, "Impact of method A.go (a.ts:9-11)" in found)
+    }
+
+    @Test
     fun `no definition is called constructor in a script`() {
         write("a.ts", "export class A {\n  constructor(x: number) {\n    this.x = x\n  }\n  self(): A {\n    return this\n  }\n}")
         write("b.ts", "import { A } from './a'\n\nexport const one = new A(1)")

@@ -1130,3 +1130,177 @@ exports.zzNew = zzNew
 const { zzNew } = require("./api")
 
 zzNew(1)
+
+#### an attribute of an element is no function
+$ {"symbol": "renderItem", "file": "App.tsx"}
+---- FlatList.tsx
+export function FlatList(props: { data: number[]; renderItem: (x: number) => JSX.Element }) {
+  return <div>{props.data.map(props.renderItem)}</div>;
+}
+---- App.tsx
+import { FlatList } from "./FlatList";
+function renderItem(x: number) { return <div>{x}</div>; }
+export function App() { return <FlatList data={[1, 2]} renderItem={renderItem} />; }
+++++ App.tsx
+import { FlatList } from "./FlatList";
+function zzNew(x: number) { return <div>{x}</div>; }
+export function App() { return <FlatList data={[1, 2]} renderItem={zzNew} />; }
+
+#### an attribute called as the function given to it
+$ {"symbol": "renderItem"}
+---- items.tsx
+export function renderItem(x: number) { return <div>{x}</div>; }
+---- FlatList.tsx
+export function FlatList(props: { data: number[]; renderItem: (x: number) => JSX.Element }) {
+  return <div>{props.data.map(props.renderItem)}</div>;
+}
+---- App.jsx
+import { FlatList } from "./FlatList";
+import { renderItem } from "./items";
+export const App = () => <FlatList data={[1]} renderItem={renderItem} />;
+++++ items.tsx
+export function zzNew(x: number) { return <div>{x}</div>; }
+++++ App.jsx
+import { FlatList } from "./FlatList";
+import { zzNew } from "./items";
+export const App = () => <FlatList data={[1]} renderItem={zzNew} />;
+
+#### an arrow function with a type parameter beside elements
+$ {"symbol": "render"}
+---- a.tsx
+export type render = number;
+export const f = <T extends render = render>(x: T) => x;
+++++ a.tsx
+export type zzNew = number;
+export const f = <T extends zzNew = zzNew>(x: T) => x;
+
+#### a readonly class field that is given the function
+$ {"symbol": "name", "file": "core.ts"}
+---- core.ts
+export function name(x: number) { return x; }
+---- a.ts
+import { name } from "./core";
+class V { readonly name = "v"; show() { return this.name; } }
+name(9);
+++++ core.ts
+export function zzNew(x: number) { return x; }
+++++ a.ts
+import { zzNew } from "./core";
+class V { readonly name = "v"; show() { return this.name; } }
+zzNew(9);
+
+#### a static class field without a semicolon
+$ {"symbol": "name", "file": "core.ts"}
+---- core.ts
+export function name(x: number) { return x; }
+---- a.ts
+import { name } from "./core";
+class V {
+  static a = 1
+  static name = 2
+}
+name(9);
+++++ core.ts
+export function zzNew(x: number) { return x; }
+++++ a.ts
+import { zzNew } from "./core";
+class V {
+  static a = 1
+  static name = 2
+}
+zzNew(9);
+
+#### a private class field that is given the function
+$ {"symbol": "name", "file": "core.ts"}
+---- core.ts
+export function name(x: number) { return x; }
+---- a.ts
+import { name } from "./core";
+class V { #name = 1; get() { return this.#name; } }
+name(9);
+++++ core.ts
+export function zzNew(x: number) { return x; }
+++++ a.ts
+import { zzNew } from "./core";
+class V { #name = 1; get() { return this.#name; } }
+zzNew(9);
+
+#### a getter that hands the function on
+$ {"symbol": "name", "file": "core.ts"}
+---- core.ts
+export function name(x: number) { return x; }
+---- a.ts
+import { name } from "./core";
+class V { get name() { return 1; } set name(v) {} }
+name(9);
+++++ core.ts
+export function zzNew(x: number) { return x; }
+++++ a.ts
+import { zzNew } from "./core";
+class V { get name() { return 1; } set name(v) {} }
+zzNew(9);
+
+#### a class field called as a class
+$ {"symbol": "V.name"}
+---- a.ts
+class V {
+  name() { return 1; }
+}
+class W {
+  name = () => 2;
+  other = 1;
+}
+new V().name();
+++++ a.ts
+class V {
+  zzNew() { return 1; }
+}
+class W {
+  name = () => 2;
+  other = 1;
+}
+new V().zzNew();
+
+#### a private method of the function's name
+$ {"symbol": "name", "line": 1}
+---- a.ts
+export function name() { return 0; }
+class V {
+  #name() { return 1; }
+  get() { return this.#name() + name(); }
+}
+++++ a.ts
+export function zzNew() { return 0; }
+class V {
+  #name() { return 1; }
+  get() { return this.#name() + zzNew(); }
+}
+
+#### a value that goes on on the next line
+$ {"symbol": "name"}
+---- a.js
+export function name() { return 0; }
+export const all = {
+  a: 1 +
+    name(),
+  b: c ?
+    name :
+    2,
+  t: "x",
+  name,
+  re: /x/,
+  name: 3,
+}
+++++ a.js
+export function zzNew() { return 0; }
+export const all = {
+  a: 1 +
+    zzNew(),
+  b: c ?
+    zzNew :
+    2,
+  t: "x",
+  name: zzNew,
+  re: /x/,
+  name: 3,
+}

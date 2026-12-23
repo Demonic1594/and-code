@@ -418,22 +418,43 @@ _VAR_PATTERNS = {
 _KOTLIN_LAMBDA_ALIAS = re.compile(r"\b([a-z_]\w*)\s*\??\.\s*(?:let|also|takeIf|takeUnless)\s*\{\s*([a-z_]\w*)\s*->")
 
 
+_PY_ELSE = re.compile(r"\s+if\b(?:[^\n\[({]|[\[({][^\[\](){}]*[\])}])*?\belse\s+(?!None\b)(\w*)")
+
+
+def _made_or_else(masked, match, made):
+    """Whether [made], the class that a Python [match] ends with the bracket of, is one of two that a name may be of:
+    ``A() if new else B()``."""
+    if not match.group().endswith("("):
+        return False
+    depth = 0
+    for sign in re.compile(r"[()]").finditer(masked, match.end() - 1):
+        depth += 1 if sign.group() == "(" else -1
+        if not depth:
+            other = _PY_ELSE.match(masked, sign.end())
+            return other is not None and other.group(1) != made
+    return False
+
+
+def _named_and_typed(masked, match, family):
+    """(the name, its class, whether it is sure to be of that) of a [match] of one of _VAR_PATTERNS."""
+    groups = match.groups()
+    if family == "jvm" and match.re is _VAR_PATTERNS["jvm"][2]:
+        return groups[1], groups[0], True
+    if family == "python" and len(groups) == 3:
+        return groups[0], groups[1] or groups[2], bool(groups[1]) or not _made_or_else(masked, match, groups[2])
+    return groups[0], groups[1], True
+
+
 def _vars(masked, lang):
     """Variable name -> declared or constructed type, file-wide; '' where declarations disagree."""
     family = FAMILY.get(lang, lang)
     found = {}
     for pattern in _VAR_PATTERNS.get(family, []):
         for match in pattern.finditer(masked):
-            groups = match.groups()
-            if family == "jvm" and pattern is _VAR_PATTERNS["jvm"][2]:
-                name, kind = groups[1], groups[0]
-            elif family == "python" and len(groups) == 3:
-                name, kind = groups[0], groups[1] or groups[2]
-            else:
-                name, kind = groups[0], groups[1]
+            name, kind, sure = _named_and_typed(masked, match, family)
             if not kind:
                 continue
-            if found.get(name, kind) != kind:
+            if not sure or found.get(name, kind) != kind:
                 found[name] = ""
             else:
                 found[name] = kind
@@ -513,6 +534,7 @@ def _label(symbol):
 _FIELD_LEFT_MAX = 400
 
 
+# A walk over the patterns of a language; the complexity predates what a conditional gives. skipcq: PY-R1000
 def _fields(masked, lang, syms):
     """
     {class: {field: [the classes it is declared or constructed as]}} for a file. A field belongs to the class
@@ -590,7 +612,7 @@ def _fields(masked, lang, syms):
             else:
                 continue  # inside a function: a local or a parameter
             known = fields.setdefault(cls, {}).setdefault(name, [])
-            for kind in kinds:
+            for kind in kinds if lang != "python" or not _made_or_else(masked, match, kinds[0]) else ():
                 if kind not in known:
                     known.append(kind)
     return fields
@@ -1356,7 +1378,8 @@ _PYTHONS_OWN = getattr(sys, "stdlib_module_names", frozenset())
 def _stands_before_pythons_own(folder, caller_path, root):
     """Whether a module of the project in [folder], the parts of its path below the project's root, is found before the one of
     that name that comes with Python: ``import json`` is not the ``json.py`` of a package, which is imported by more of its name."""
-    return tuple(folder) in ((), ("src",), ("lib",)) or tuple(folder) == Path(S._rel(caller_path, root)).parent.parts and not Path(caller_path).with_name("__init__.py").exists()
+    beside = tuple(folder) == Path(S._rel(caller_path, root)).parent.parts  # skipcq: PYL-W0212
+    return tuple(folder) in ((), ("src",), ("lib",)) or beside and not Path(caller_path).with_name("__init__.py").exists()
 
 
 def _js_packages(root):

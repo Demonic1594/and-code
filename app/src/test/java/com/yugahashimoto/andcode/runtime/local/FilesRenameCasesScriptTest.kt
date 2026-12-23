@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 
@@ -98,16 +99,23 @@ class FilesRenameCasesScriptTest : FilesScriptProject() {
     }
 
     @Test
-    fun `Python`() = check("python", count = 34)
+    fun `Python`() = check("python", count = 55)
 
     @Test
-    fun `JavaScript and TypeScript`() = check("javascript", count = 55)
+    fun `JavaScript and TypeScript`() = check("javascript", count = 65)
 
     @Test
-    fun `Kotlin and Java`() = check("jvm", count = 45)
+    fun `Kotlin and Java`() = check("jvm", count = 53)
 
     @Test
-    fun `Go`() = check("go", count = 4)
+    fun `Go`() = check("go", count = 7)
+
+    @Test
+    fun `a module that is loaded by a name from another file`() {
+        // The files that load modules by a name they are given are looked for all over the project: without ripgrep that takes too long.
+        assumeTrue("needs ripgrep", python("print(m._rg() is not None)") == "True")
+        check("loaded", count = 5)
+    }
 
     companion object {
         /** Before each part of a case but the first. */

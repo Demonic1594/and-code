@@ -83,6 +83,7 @@ _NO_FUNCTION = re.compile(  # after a property's name: a value written out, or a
 _PY_LOADS = re.compile(r"\bsys\s*\.\s*modules\b|\b(?:import_module|__import__|spec_from_file_location|SourceFileLoader|exec_module|run_path|run_module)\b")
 # What a module is given to without being kept: the name asked for stands beside it, or none does.
 _PY_ASKED = {"getattr", "hasattr", "setattr", "delattr", "object", "reload", "dir", "vars", "repr", "print", "getsource", "getmembers", "getfile"}
+_PY_MAY_IMPORT = re.compile(r"\bimport\b|^[\w\s,()\\]*(?:#.*)?$")  # a line of an import, or one of the names between its brackets
 _PY_NAMES_ONE = re.compile(r"(?:[^\n]*/)?[\w.:-]*\w")  # a string that may be the name of a module, or of its file
 _PY_WHOLE = re.compile(r"\bglobals\(\)(?!\s*(?:\[|\.))|\bsys\s*\.\s*modules\s*\[\s*__name__\s*\]")
 _ENUM_ENTRY = re.compile(r"(?:[{,]|\bcase|@\w+(?:\([^()]*\))?)\s*$")
@@ -1197,7 +1198,7 @@ class _Rename:
         self.word = re.compile(r"(?<![\w$])" + re.escape(self.name) + r"(?![\w$])")
         self.typed = target.member and self.kin in TYPED
         self.extension = bool(re.search(rf"\bfun\b[^(=]*\.\s*{re.escape(self.name)}\s*[(<]", self._line_of(target)))
-        self.method = self._is_method([""] * (target.line - 1) + [self._line_of(target)], target.kind, target.scope, target.line)
+        self.method = self._is_a_method(target)
         self.local = self._local_to(model)
         self.private = self._is_private(target) and (self.family.private or not self.typed)
         self.infix = re.search(r"\binfix\b", self._line_of(target).partition(target.name)[0]) is not None
@@ -1275,6 +1276,9 @@ class _Rename:
         if sign != "{" or file.is_object(opened) != "block" or re.search(r"\b(?:namespace|module|global)\b[^(){}]*$", file.text[max(0, opened - 200) : opened]):
             return None
         return file.number(opened), file.number(file.closed_at(opened))
+
+    def _is_a_method(self, node):
+        return self._is_method([""] * (node.line - 1) + [self._line_of(node)], node.kind, node.scope, node.line)
 
     def _is_method(self, lines, kind, scope, number):
         """Whether what line [number] of [lines] declares is a method, in a language that does not say what a class stands
@@ -1720,7 +1724,19 @@ class _Rename:
         if not self._full_name(before):
             return OTHER, ""
         shared = [each for each in self.rivals if not each.scope and not self.target.scope and self._package(each) == self._package(self.target)]
-        return (UNSURE, f"it brings in {self.name} of {self._at(shared[0])} as well") if shared else (EXACT, "")
+        if shared:
+            return UNSURE, f"it brings in {self.name} of {self._at(shared[0])} as well"
+        return (UNSURE, "it brings in a field of that name as well") if self.target.lang == "java" and self._has_a_field() else (EXACT, "")
+
+    def _has_a_field(self):
+        """Whether the class of a renamed Java method declares a field of its name too, which an ``import static`` brings in with it."""
+        if self.target.is_class:
+            return False
+        text = self.graph._scan(S._read_text(self.target.path) or "", "java")[2]  # skipcq: PYL-W0212
+        lines = text.split("\n")[: self.target.line - 1]
+        fields = re.finditer(rf"[\w>\]][ \t]+{re.escape(self.name)}[ \t]*[=;]", text)
+        method, *depths = [before.count("{") - before.count("}") for before in ["\n".join(lines), *(text[: each.start()] for each in fields)]]
+        return method in depths
 
     def _facade(self):
         """The class that Java sees a function of a Kotlin file in, ``UtilKt`` for one of Util.kt; "" for what is no such function."""
@@ -1870,10 +1886,13 @@ class _Rename:
             return OTHER, ""
         if before.endswith("#"):
             return OTHER, ""  # ``#name`` is a class's own, and no other name of the language
-        if file.is_attribute(file.offset(number, column)):
-            typed = {symbol["k"] for node in self.family.nodes for _, symbol in self._definitions_of(node.scope.split(".")[-1])} if self.target.member and not self.local else set()
-            return (UNSURE, "what an element is given under that name") if typed & {"interface", "type", "typealias"} else (OTHER, "")
-        return self._js_member(file, number, column, before, after)
+        return self._as_an_attribute() if file.is_attribute(file.offset(number, column)) else self._js_member(file, number, column, before, after)
+
+    def _as_an_attribute(self):
+        """The verdict on the name of what an element is given, ``<List name={...} />``: only a type can say that it has that."""
+        held = self.family.nodes if self.target.member and not self.local else ()
+        typed = {symbol["k"] for node in held for _, symbol in self._definitions_of(node.scope.split(".")[-1])}
+        return (UNSURE, "what an element is given under that name") if typed & {"interface", "type", "typealias"} else (OTHER, "")
 
     def _js_member(self, file, number, column, before, after):
         home = any(file.path == each.path for each in self.homes) and not self.target.scope
@@ -1979,31 +1998,58 @@ class _Rename:
     def _by_its_imports(self, file, number, column):
         """The verdict on a name of a Python file, or on what follows the dot after one, where not all of the file imports that from
         one place: each function may for itself, and ``try`` and ``if`` from one of several. None where the file does."""
-        role = file.role(number, column)
-        if role is not None and role[0] not in ("name", "attr") or role is None and file.python is not None:
+        before = self._before_in_python(file, number, column)
+        if before is None or before == [] and self.target.scope:
             return None
-        before = file.python.before.get(file.parsed_at(number, column), []) if role is not None else re.findall(r"(?<![\w.])((?:\w+\s*\.\s*)+)$", file.line(number)[:column])
-        first = (before[0].partition(".")[0].strip() if before else self.name) if role is None or role[0] == "name" or before else None
-        if first is None or first == self.name and self.target.scope and not before:
-            return None
+        first = before[0].partition(".")[0].strip() if before else self.name
         within, brought = self._brought_there(file, first, file.parsed_at(number, column)[0])
-        if role is not None and before:
-            if _is_own(file.python.scopes.get(file.parsed_at(number, column), ()), first):
-                return self._as_the_model_says(file, number, column, {first: None})
-            if self.target.member and brought and first not in file.python.valued and not any(self._may_have_an_object(entry, len(before), file.path) for entry in brought):
-                return OTHER, ""
-        if not before and self._keeps(file.path, within, brought):
-            return OTHER, ""
+        if before:
+            said = self._by_the_first_name(file, number, column, before, brought)
+        else:
+            said = self._by_its_own_import(file, within, brought)
+        if said is not None:
+            return said
         known = file.model.get("py", {})
-        if not before and within is not None:
-            said = [self._from(module, file.path) if what == self.name else (OTHER, "") for module, what in brought]
-            return next((each for each in said if each[0] == UNSURE), said[0])
         if brought == [tuple(known[first])] if first in known else not brought:
             return self._of_several_stars(file, number, column) if not before and within is None else None
-        said = [self._as_the_model_says(file, number, column, {first: entry}) for entry in brought or [None]]
+        return self._by_each(first, brought, [self._as_the_model_says(file, number, column, {first: entry}) for entry in brought or [None]])
+
+    @staticmethod
+    def _by_each(first, brought, said):
+        """The verdict on what is imported as [first] from each place of [brought], by those [said] of each: what all of them agree on."""
         if len({level for level, _ in said}) == 1:
             return said[0]
         return next((each for each in said if each[0] == UNSURE), (UNSURE, f"{first} is imported from more than one place: " + ", ".join(f"'{module}'" for module, _ in brought)))
+
+    def _before_in_python(self, file, number, column):
+        """The names before the dot of what stands in a Python file, [] for a name alone; None for what is no use, or follows anything
+        but a name."""
+        role = file.role(number, column)
+        if role is None:
+            return None if file.python is not None else re.findall(r"(?<![\w.])((?:\w+\s*\.\s*)+)$", file.line(number)[:column])
+        if role[0] == "name":
+            return []
+        return file.python.before.get(file.parsed_at(number, column)) or None if role[0] == "attr" else None
+
+    def _by_the_first_name(self, file, number, column, before, brought):
+        """The verdict on what follows the names [before], by the first of them: it may be the function's own, whatever the file imports
+        as that, or something of a library, which is never of a class of the project. None where neither is seen."""
+        if file.python is None:
+            return None
+        if _is_own(file.python.scopes.get(file.parsed_at(number, column), ()), before[0]):
+            return self._as_the_model_says(file, number, column, {before[0]: None})
+        if not self.target.member or not brought or before[0] in file.python.valued:
+            return None
+        return None if any(self._may_have_an_object(entry, len(before), file.path) for entry in brought) else (OTHER, "")
+
+    def _by_its_own_import(self, file, within, brought):
+        """The verdict on the name alone, by the imports [brought] of the function [within] around it; None where that has none."""
+        if self._keeps(file.path, within, brought):
+            return OTHER, ""
+        if within is None:
+            return None
+        said = [self._from(module, file.path) if what == self.name else (OTHER, "") for module, what in brought]
+        return next((each for each in said if each[0] == UNSURE), said[0])
 
     def _may_have_an_object(self, entry, steps, path):
         """Whether what the Python file [path] imports as [entry], or what is [steps] - 1 dots after that, may be of a class of the
@@ -2147,7 +2193,8 @@ class _Rename:
 
     def _against_rivals(self, file, site, caller, mine):
         """The verdict on a use that the graph gives to what is renamed as surely as [mine], by what it gives the others."""
-        other, rival = max(((self._rate(site, node, file, caller), at) for at, node in enumerate(self.rivals)), default=(OTHER, 0))
+        rivals = self._rivals_there(file, site, caller)
+        other, rival = max(((self._rate(site, node, file, caller), at) for at, node in enumerate(rivals)), default=(OTHER, 0))
         if not mine:
             return self._unplaced(file, site)
         if other > mine:
@@ -2155,10 +2202,15 @@ class _Rename:
         if mine == UNSURE:
             return UNSURE, "nothing says what it is called on" if site["receiver"] else "nothing settles which one it is"
         if other == mine:
-            return UNSURE, f"it may as well be the one of {self._at(self.rivals[rival])}"
+            return UNSURE, f"it may as well be the one of {self._at(rivals[rival])}"
         if site["receiver"] is None and "use" not in site and self._own_value(file, caller):
             return UNSURE, "a parameter or a local of that name is declared around it"
         return mine, ""
+
+    def _rivals_there(self, file, site, caller):
+        """The rivals that the use [site] may be of: what Go finds in a package, by the name of that, is no method."""
+        in_a_package = self.kin == "go" and not self.method and site["receiver"] is not None and not self._declares(file, caller, site["receiver"])
+        return [node for node in self.rivals if not self._is_a_method(node)] if in_a_package else self.rivals
 
     def _rate(self, site, node, file, caller):
         """How sure the graph is that the use [site] reaches the definition [node]."""
@@ -2599,19 +2651,29 @@ class _Rename:
             self._handed_names = {}
             for home in list(self.homes):
                 for path in self._naming(home.path):
+                    if self.kin == "python" and not any(_PY_MAY_IMPORT.search(text) for _, text, _ in self._naming(home.path)[path]):
+                        continue
                     for name in self._names_for_others(path, functools.partial(self._is_module, path=path, home=home.path)):
                         self._handed_names.setdefault(name, set()).add(path)
         return self._handed_names
 
     def _own_value(self, file, caller):
         """Whether the function around a use, in a file no tree read, declares a parameter or a local of the name."""
-        if file.python is not None or self.target.is_class or caller.kind == "file" or caller.is_class:
+        if file.python is not None or self.target.is_class:
             return False
-        name = re.escape(self.name)
+        return self._declares(file, caller, self.name)
+
+    def _declares(self, file, caller, name):
+        """Whether the text of the function [caller] in [file] declares a parameter or a local [name]."""
+        if caller.kind == "file" or caller.is_class:
+            return False
+        name = re.escape(name)
         lines = ["" if (file.path, number) in self.family.rows else file.lines[number - 1] for number in range(caller.line, min(caller.end, len(file.lines)) + 1)]
         head, body = "\n".join(lines[:6]).split("{")[0], "\n".join(lines)
         if re.search(rf"[(,]\s*(?:[\w$<>\[\].?]+\s+)?{name}\s*[,):=?]", head) or re.search(rf"\b(?:val|var|let|const)\s+{name}\b|\b{name}\s*:=", body):
             return True
+        if file.family == "go":
+            return re.search(rf"[(,]\s*{name}\s+[*\[\w]", head) is not None or re.search(rf"\b{name}\s*,[^=\n]*:=", body) is not None
         # Taken out of an object: ``const { name } = it``, ``({ name }) =>``.
         apart = rf"\{{(?:[^{{}}]*[\s,:])?{name}\s*(?:[,=][^{{}}]*)?\}}\s*(?:=(?![=>])|(?::[^(){{}}]*)?(?:,[^(){{}}]*)?\)\s*(?::[^={{}};]*)?(?:=>|\{{))"
         return file.family == "js" and re.search(apart, body) is not None
@@ -2654,6 +2716,20 @@ class _Rename:
             f"{self.target.label} overrides a method of a class outside the project ({outside}): {label} calls that one through super at "
             f"{_label(path)}:{line}. Renamed, it would override nothing"
         )
+
+    def refuse_hidden(self, places):
+        """Raises where Go would no longer let one of [places] see what is renamed: a name of a package that starts with a
+        small letter is only for that package."""
+        if self.target.lang != "go" or not self.name[:1].isupper() or self.new[:1].isupper():
+            return
+        models = _models(self.graph, sorted({self.target.path, *(place.path for place in places)}))
+        packages = {path: (os.path.dirname(path), model.get("pkg", "")) for path, model in models.items()}
+        for place in sorted(places, key=lambda each: (each.path, each.number)):
+            if packages.get(place.path) != packages.get(self.target.path):
+                raise S.ToolError(
+                    f"{_label(place.path)}:{place.number} uses {self.name} from another package: named {self.new}, with a small letter "
+                    "first, only its own package could use it"
+                )
 
     def refuse_taken(self):
         """Raises where a scope the renamed definitions stand in already has the new name."""
@@ -2891,7 +2967,7 @@ def _remarks(rename, places, picked):
     others = [place for place in places if place.level == OTHER and place not in picked]
     if others:
         rows.append(f"{len(others)} place(s) where {name} is something else left alone ({_where(others, MAX_ELSEWHERE)}).")
-    if rename.family.outside and rename.typed:
+    if rename.family.outside and target.member:
         outside = ", ".join(sorted(rename.family.outside)[:6])
         rows.append(f"The classes that have {name} stand on types outside the project ({outside}): if one of those declares {name}, do not rename it.")
     rows += [*rename.family.notes, *_mentioned_in(rename)]
@@ -2912,6 +2988,7 @@ def tool_rename_symbol(args):
     places = rename.places()
     rename.refuse_handed()
     picked = {place for place in places if (place.level or 0) >= graph.LEVELS[level_name]} | _chosen(places, _also(args))
+    rename.refuse_hidden(picked)
     left = rename.nearest([place for place in places if place.level and place not in picked])
     header = _header(target, new_name, picked)
     undecided = _undecided(left, level_name, dry_run) if left and not leave else []
