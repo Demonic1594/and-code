@@ -300,7 +300,7 @@ def _goes_on(lines, number):
     """Whether what line [number] ends the parameters of may have a body: one opens there, or the line or the next one says
     more of the declaration."""
     line, after = lines[number - 1].rstrip(), next((each.strip() for each in lines[number:] if each.strip()), "")
-    return "{" in line or line.endswith((":", ",", "=", "->", "=>", "(")) or re.match(r"[{:=]|->|(?:where|throws|extends|implements)\b", after) is not None
+    return "{" in line or line.endswith((*":,=([<|&?", "->", "=>")) or re.match(r"[{:=|&?]|->|(?:where|throws|extends|implements)\b", after) is not None
 
 
 _KT_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)", re.MULTILINE)

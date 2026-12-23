@@ -93,6 +93,11 @@ _JS_GIVEN = re.compile(r"\bexport\s*\{([^{}]*)\}(?!\s*from\b)")  # what a file e
 _JS_COMPUTED = re.compile(  # a module loaded by a name that only the program knows, by what is known of its start
     r"(?:\b(?:require|import)\s*\(|\bimport\.meta\.glob\s*(?:<[^()]*>)?\(|\brequire\.context\s*\()\s*(?!(['\"])[^'\"\n*]*\1\s*\))(?:['\"`]([^'\"`\n$*]*))?"
 )
+# The lines of the files that may load a module by such a name, for ripgrep.
+_LOADERS = {
+    "python": r"\b(import_module|__import__|spec_from_file_location|SourceFileLoader)\s*\(",
+    "js": r"\b(require|import)\s*\(\s*([^'\"\s)]|['\"][^'\"]*['\"]\s*\+)|\bimport\.meta\.glob\b|\brequire\.context\b",
+}
 _JS_EXPORTED = re.compile(r"(?:\bexport\s*(?:default\s*)?|\bmodule\s*\.\s*exports\s*=\s*)\{[^{}]*\}(?!\s*from\b)")
 # Classes of Kotlin and what they are besides, for the extensions of the latter.
 _ABOVE = {
@@ -415,13 +420,11 @@ def _loads_any(node, may_load):
     named = _loaded_by(node)
     if named is None or isinstance(named, ast.Constant):  # all of the name is there, see _names_a_module
         return False
-    if isinstance(named, ast.BinOp):
-        named = named.left
-    if isinstance(named, ast.JoinedStr) and named.values:
-        named = named.values[0]
-    if isinstance(named, ast.Name) and named.id in ("__name__", "__package__"):
-        return False
-    return may_load(named.value if isinstance(named, ast.Constant) and isinstance(named.value, str) else "")
+    first = named.left if isinstance(named, ast.BinOp) else named.values[0] if isinstance(named, ast.JoinedStr) and named.values else named
+    of = first.value if isinstance(first, ast.FormattedValue) else first
+    if isinstance(of, ast.Name) and of.id in ("__name__", "__package__"):
+        return of is not named and may_load("./")  # one of those beside it, or itself
+    return may_load(of.value if isinstance(of, ast.Constant) and isinstance(of.value, str) else "")
 
 
 def _loaded_by(node):
@@ -495,15 +498,16 @@ def _js_values(code, names):
 
 def _js_computed(text, code, may_load):
     """Where a JavaScript file loads a module by a name that only the program knows, one that may be meant by [may_load]."""
-    return [each.start() for each in _JS_COMPUTED.finditer(text) if code[each.start()] != " " and may_load(each.group(2) or "")]
+    found = [(each.start(), each.group(2) or "", text[each.end() : each.end() + 200].partition("\n")[0]) for each in _JS_COMPUTED.finditer(text) if code[each.start()] != " "]
+    return [at for at, start, after in found if may_load("./" if not start and "__dirname" in after else start)]
 
 
-def _js_hands_on(file, is_home, by_default, may_load):
-    """The same as _python_hands_on for a JavaScript [file]: by a name of the module, or by loading it as a value; where
-    [by_default], by a name of what it exports by default as well."""
+def _js_hands_on(file, is_home, by_default, may_load, given=()):
+    """The same as _python_hands_on for a JavaScript [file]: by a name of the module, one of [given] too, or by loading it as a
+    value; where [by_default], by a name of what it exports by default as well."""
     text, code = file.plain, file.masked
     brought = [each.span() for each in _JS_IMPORT.finditer(text)]
-    places = _js_values(code, [name for name, module in _js_modules(text, by_default).items() if is_home(module)])
+    places = _js_values(code, [*given, *(name for name, module in _js_modules(text, by_default).items() if is_home(module))])
     places += [each.start() for each in _JS_LOADS.finditer(text) if is_home(each.group(1)) and code[each.start()] != " " and not _is_alone(code, each)]
     places = [at for at in places if not any(start <= at < end for start, end in brought)] + _js_computed(text, code, may_load)
     return file.text.count("\n", 0, min(places)) + 1 if places else 0
@@ -1276,28 +1280,56 @@ class _Rename:
             whole, by_default = _PY_WHOLE.search(text) if self.kin == "python" else None, self.kin == "js" and _js_gives_an_object(text)
             if whole:
                 yield f"{_label(home.path)}:{whole.string.count(chr(10), 0, whole.start()) + 1}"
-            at = Path(home.path)
-            files = {at.name, re.sub(r"\W", "_", at.stem)} - {"__init__.py", "__init__"}
-            for path in sorted({*self._naming(home.path), *(path for path, model in self.models.items() if self.graph._family(model["lang"]) == self.kin)}):  # skipcq: PYL-W0212
+            near = {*self._naming(home.path), *(path for path, model in self.models.items() if self.graph._family(model["lang"]) == self.kin)}  # skipcq: PYL-W0212
+            given = {path for givers in self._modules_by_name().values() for giver in givers for path in self._naming(giver)}
+            for path in sorted({*near, *given, *self._loaders()}):
                 if time.monotonic() > until:
                     yield "a file not read for want of time"
-                may_load = functools.partial(self._may_be_loaded, path, home.path)
-                if self.kin == "python":
-                    line = _python_hands_on(S._read_text(path) or "", lambda module, path=path, home=home: self._is_module(module, path, home.path), files, may_load)  # skipcq: PYL-W0212
-                else:
-                    model = _models(self.graph, [path]).get(path)
-                    file = _File(self.graph, path, model, 0, (self.name, self.new)) if model else None
-                    line = _js_hands_on(file, lambda spec, path=path, home=home: self._is_module(spec, path, home.path), by_default, may_load) if file else 0
+                line = self._line_handing_on(path, home.path, by_default, functools.partial(self._may_be_loaded, path, home.path, path in near))
                 if line:
                     yield f"{_label(path)}:{line}"
 
-    def _may_be_loaded(self, path, home, start):
-        """Whether a module that the file [path] loads by a name of which only the [start] is known may be the one [home] is."""
+    def _line_handing_on(self, path, home, by_default, may_load):
+        """The first line on which the file [path] takes the module that the file [home] is for a value; 0 where none does."""
+        if self.kin == "python":
+            at = Path(home)
+            files = {at.name, re.sub(r"\W", "_", at.stem)} - {"__init__.py", "__init__"}
+            return _python_hands_on(S._read_text(path) or "", lambda module: self._is_module(module, path, home) or self._is_given(module, path), files, may_load)  # skipcq: PYL-W0212
+        model = _models(self.graph, [path]).get(path)
+        if not model:
+            return 0
+        given = [name for name, (module, what) in model.get("js", {}).items() if self._is_given(f"{module}.{what}", path)]
+        return _js_hands_on(_File(self.graph, path, model, 0, (self.name, self.new)), lambda spec: self._is_module(spec, path, home), by_default, may_load, given)
+
+    def _is_given(self, whole, path):
+        """Whether [whole], a module and a name of it with a dot between, is to the file [path] a module with what is renamed that
+        a file hands on under that name, see _modules_by_name."""
+        module, _, name = whole.rpartition(".")
+        return any(self._is_module(module or ".", path, giver) for giver in self._modules_by_name().get(name, ()))
+
+    def _loaders(self):
+        """The files that load a module by a name that only the program knows, wherever they are. Without ripgrep none: it would
+        take reading every file."""
+        cmd = S._rg_files_cmd(self.root, [_LOADERS[self.kin]], True, ["--files-with-matches", "--null"], fixed=False)  # skipcq: PYL-W0212
+        try:
+            result = S._run(cmd, cwd=str(self.root)) if cmd is not None else None  # skipcq: PYL-W0212
+        except S.ToolError:
+            return []
+        found = [str(Path(self.root, entry)) for entry in result[1].split("\0") if entry] if result is not None and result[0] in (0, 1) else []
+        return [path for path in found if self.graph._family(self.graph._language(path)) == self.kin]  # skipcq: PYL-W0212
+
+    def _may_be_loaded(self, path, home, near, start):
+        """Whether a module that the file [path] loads by a name of which only the [start] is known may be the one [home] is. Where
+        nothing of it is known that counts for a file that is [near], one with the name or with that of the module."""
+        if not start:
+            return near
         if self.kin == "js":
             if not start.startswith("."):
-                return not start or start[0] in "@~/#"
+                return near and start[0] in "@~/#"
             return os.path.splitext(home)[0].startswith(os.path.normpath(os.path.join(os.path.dirname(path), start)) + (os.sep if start.endswith("/") else ""))
         parts = self.graph._parts_without_suffix(home, self.root)  # skipcq: PYL-W0212
+        if start == "./":
+            return home.startswith(os.path.dirname(path) + os.sep)
         return start.startswith(".") or any(".".join(parts[at:]).startswith(start) for at in range(len(parts)))
 
     def _hands_on(self, path, model, home):
