@@ -119,7 +119,7 @@ class Imports:
         """Notes the namespaces that the [text] of a composer.json in the [folder] says the places of."""
         try:
             said = json.loads(text)
-            held = [(space, places) for part in ("autoload", "autoload-dev") for space, places in said.get(part, {}).get("psr-4", {}).items()]
+            held = [(space, places) for part in ("autoload", "autoload-dev") for space, places in ((said.get(part) or {}).get("psr-4") or {}).items()]
         except (ValueError, AttributeError, RecursionError):  # none, or of another form
             return
         for space, places in held:
@@ -184,7 +184,7 @@ class Imports:
             return line
         self.opened = name, text, stop
         more = text[start:stop].partition("\n")[2]
-        return line + " " + re.sub(r"(?:#|//)[^\n]*|\s+", " ", more) + end
+        return line.partition(comment)[0] + " " + re.sub(r"(?:#|//)[^\n]*|\s+", " ", more) + end
 
     def _there(self, path):
         """Whether the project has a file at [path], one of [names] or beside the folder that those are in."""
@@ -314,13 +314,16 @@ class Imports:
         return [name for parts in named if len(parts) > 1 for name in self._of_a_space(parts, folder)]
 
     def _of_a_space(self, parts, folder):
-        """The file of the class of PHP called by all of [parts]: where composer.json puts the longest start of that, or by its end."""
+        """The file of the class of PHP called by all of [parts]: where composer.json puts the longest start of that which has it, or
+        by its end where that puts none of them anywhere."""
+        known = False
         for size in range(len(parts) - 1, 0, -1):
-            places = self.spaces.get("\\".join(parts[:size]) + "\\")
-            if places:
-                inner = "/".join(parts[size:]) + ".php"
-                return _nearest([path for path in (_joined(place, inner) for place in places) if path in self.names], folder)
-        return self._ending("/".join(parts[-2:]) + ".php", folder)
+            places, inner = self.spaces.get("\\".join(parts[:size]) + "\\", ()), "/".join(parts[size:]) + ".php"
+            known = known or bool(places)
+            found = _nearest([path for path in (_joined(place, inner) for place in places) if path in self.names], folder)
+            if found:
+                return found
+        return [] if known else self._ending("/".join(parts[-2:]) + ".php", folder)
 
     def _ruby(self, line, folder):
         """What ``require`` names, below one of the folders that Ruby is told to look in, or ``require_relative``, beside the file."""

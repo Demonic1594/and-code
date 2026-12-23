@@ -203,16 +203,21 @@ class FilesImportsScriptTest : FilesScriptProject() {
 
     @Test
     fun `a namespace of PHP is in the folder that composer json gives it`() {
-        write("composer.json", """{"autoload": {"psr-4": {"Acme\\Http\\": "src/", "Acme\\Data\\": ["db/one", "db/two/"]}}}""")
+        write(
+            "composer.json",
+            """{"autoload": {"psr-4": {"Acme\\Http\\": "src/", "Acme\\Data\\": ["db/one", "db/two/"], "Acme\\": "main"}}, "autoload-dev": []}""",
+        )
         write("src/Utils.php", PHP)
         write("src/Log/File.php", PHP, "use Acme\\Http\\Utils;", "use Acme\\Data\\Row;", "use Other\\Utils;")
-        write("db/two/Row.php", PHP, "use Acme\\Http\\{Utils, Log\\File as F};", "use Acme\\Data\\Gone;")
+        write("db/two/Row.php", PHP, "use Acme\\Http\\{Utils, Log\\File as F};", "use Acme\\Data\\Gone;", "use Acme\\Http\\Kernel;")
+        write("main/Http/Kernel.php", PHP)
         write("lib/Data/Gone.php", PHP)
         write("other/composer.json", "[]")
 
         assertEquals(
             """
             db/two/Row.php <- src/Log/File.php
+            main/Http/Kernel.php <- db/two/Row.php
             src/Log/File.php <- db/two/Row.php
             src/Utils.php <- db/two/Row.php src/Log/File.php
             """.trimIndent(),
@@ -233,12 +238,20 @@ class FilesImportsScriptTest : FilesScriptProject() {
             ")",
             "\"\"\"",
             "# from x import(A,",
-            "from . import (",
+            "from . import (  # noqa",
             "    a,  # first (see b)",
             "    b,",
             ")",
         )
-        write(CRATE_TOP, "mod x;", "mod y;", "use crate::{", "    x::A, // first; then", "    y::B,", "};")
+        write(
+            CRATE_TOP,
+            "mod x;",
+            "mod y;",
+            "use crate::{ // ours",
+            "    x::A, // first; then",
+            "    y::B,",
+            "};",
+        )
         write("src/x.rs", "")
         write("src/y.rs", "use crate::x::A;")
         write("app/Types.scala", CORE, "case class User(a: Int)", "class Cart")
