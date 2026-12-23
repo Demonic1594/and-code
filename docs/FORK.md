@@ -243,7 +243,7 @@ the competitive research that motivated them is in
 [`docs/AGENTIC_CODING_LANDSCAPE.md`](AGENTIC_CODING_LANDSCAPE.md).
 
 The largest of them is `and-code-files`, the MCP server that every on-device agent reads and edits a
-project with: search with and without an index, definitions and callers from syntax trees, the tests
+project with: search with and without an index, definitions and callers (in Kotlin from syntax trees), the tests
 that a change reaches, edits and renames that are written all together or not at all, and a profile of
 the repository with notes from earlier chats. Its scripts are `app/src/main/assets/scripts/andcode-files-*.py`,
 its tests `Files*ScriptTest`, and the skill `andcode-files` tells an agent how its tools fit together.

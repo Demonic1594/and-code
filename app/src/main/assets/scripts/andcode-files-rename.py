@@ -2967,7 +2967,9 @@ def _chosen(places, wanted):
     for path, number in wanted:
         here = [place for place in places if place.number == number and _named(place.path, path)]
         if not here:
-            raise S.ToolError(f"also: the name is not at {path}:{number}")
+            if os.path.splitext(path)[1] not in S.SOURCE_EXTENSIONS:
+                raise S.ToolError(f"also takes places in source files, and {path} is none: change it with files_edit. Nothing was written")
+            raise S.ToolError(f"also: the name is not at {path}:{number}. Nothing was written")
         found.update(here)
     return found
 

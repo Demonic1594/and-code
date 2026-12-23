@@ -123,8 +123,8 @@ environment set up before it joined the install. The version and the digests are
 ## Search programs for the files server (downloaded at runtime, not bundled)
 
 Not part of the APK. The and-code-files MCP server searches by the shape of code with `ast-grep`, and through an index
-of the project with `tgrep` where a repository is large. Both are installed into the guest at setup and again by the
-start-up check; the versions, and the digests of `tgrep`, are pinned in
+of the project with `tgrep` where a repository is large. Both are installed into the guest at setup, and by the
+start-up check where they are missing; the versions, and the digests of `tgrep`, are pinned in
 [`GuestSearchTools.kt`](app/src/main/java/com/yugahashimoto/andcode/runtime/local/GuestSearchTools.kt).
 
 | Component | Source | License |

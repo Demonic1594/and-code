@@ -22,8 +22,10 @@ this is how they fit together and what their answers mean.
 | Whether one function ever runs another | `files_call_path` |
 | What implements an interface or overrides a method | `files_find_implementations` |
 | Text, whatever it is | `files_search` |
+| Files by their name | `files_find` |
 | A shape of code, not its text | `files_structural_search` |
 | To know that an edit is sound | `files_check` with `changed: true`, then `files_run_tests` |
+| What changed, when, and by whom | `files_git_diff`, `files_git_history`, `files_git_blame` |
 
 The map of a large project shows the files it starts in and those most others import, then how many
 files each other folder has: pass one of those folders as `path` for its own map.
@@ -36,19 +38,24 @@ leave something out says so and says how to get it: a larger `max_chars`, a narr
 The tools that follow calls work from the source, without a build. Each result carries a label:
 
 - **exact**: the same file or class, an import of it, or a receiver whose declaration names its class.
-- **likely**: the definition is visible there and is the only one of that name.
+- **likely**: the definition is visible there and is the only one of that name, or the call is on its
+  interface or base class and may reach it.
 - **possible**: only the name matches. Read the line before relying on it.
 
+For `files_find_implementations`, exact means that the file imports the type or shares its package, and
+likely that the name matches and nothing points elsewhere.
+
 `min_confidence` hides what is below it. Kotlin is read from its syntax tree where the runtime has
-the parser, so comments, strings and other things of the same name drop out. Languages without a tree
-are read by line patterns, and a list then holds text matches.
+the parser, other languages by line patterns. Without a tree and a language server,
+`files_find_references` lists text matches, comments and strings included.
 
 What no label can tell you: a type the compiler infers, a member of a library, an overload chosen by
 the types of its arguments, reflection, and generated code. Read the code for those.
 
-`files_impact` stops widening after about 10 seconds or 300 callers. A reply that starts with
-"Incomplete:" says where it stopped: narrow `path`, or lower `depth`, and ask again. A definition whose
-only changes are to its docstring, comments or blank lines is not traced; pass `symbol` to trace it.
+`files_impact` stops widening after about 10 seconds or 300 callers. A line of the reply
+that starts with "Incomplete:" says where it stopped: narrow `path`, or lower `depth`, and ask again. A
+definition whose only changes are to its docstring, comments or blank lines is not traced; pass `symbol`
+to trace it.
 
 ## Language servers
 
@@ -80,16 +87,18 @@ skipped unless `linters` names it.
   the reply says so. A block that only starts and ends like it is never taken: the reply shows that
   block, so copy it from there.
 - `files_apply_patch` takes a git diff or the `*** Begin Patch` format. A hunk is placed by its text,
-  so wrong line numbers and counts do no harm, unless the same text is in several places: give more
-  context or the right line then.
+  so wrong line numbers and counts do no harm, unless the same text is in several places. A git diff is
+  then refused: give more context or the right line. A `*** Begin Patch` hunk takes the first place and
+  the reply says so: name the place in its `@@` line (`@@ def load():`).
 - `files_structural_replace` makes one change of shape in many places, and leaves comments and strings
   alone.
 - `files_rename_symbol` renames a definition, for a method also those it overrides and those that
   override it, and the uses that belong to them. While it cannot settle some use, `dry_run: false` writes
   nothing and the reply lists those places with the reason. Read them, then pass the ones that belong to
   it as `also` (`path:line`) and `leave_unsure: true` for the rest, or `confidence: "possible"` to take
-  them all. Strings, comments, documents and build files are listed and not changed: name in `also`
-  those that need the new name.
+  them all. Strings and comments in source files (`build.gradle.kts` is one) are listed by line and not
+  changed: name in `also` those that need the new name. Of documents, XML, JSON and `build.gradle` only
+  the file names are listed, and `also` refuses places in them: change those with `files_edit`.
 - The replace and the rename show a diff first and write with `dry_run: false`.
 
 ## Running tests
@@ -104,7 +113,7 @@ and crates.
 - When more than 200 test files are near the change, nothing runs and the reply names some to pass as
   `files`.
 - Following the calls gets about 3 seconds. When the reply says it stopped early, tests may be missing:
-  name them in `files`, or pass `scope: "all"`.
+  call it again, which gets further, name them in `files`, or pass `scope: "all"`.
 - Android's instrumented tests (`androidTest`) are left out, because they need a device.
 
 ## Notes for later chats

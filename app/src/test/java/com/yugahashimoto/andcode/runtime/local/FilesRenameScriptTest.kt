@@ -133,6 +133,17 @@ class FilesRenameScriptTest : FilesScriptProject() {
     }
 
     @Test
+    fun `a place of also in a document is refused with the tool that changes it`() {
+        shapes()
+        write("README.md", "Every Shape has an area.")
+
+        val reply = rename(SHAPE_AREA, SURFACE, WRITE, ALSO to JSONArray(listOf("README.md:1")))
+
+        assertTrue(reply, reply.startsWith(ERROR) && reply.contains("README.md is none: change it with files_edit"))
+        assertFalse(read(SHAPES).contains(SURFACE))
+    }
+
+    @Test
     fun `a Python rename follows what a package passes on and leaves a parameter, a local and a keyword`() {
         write("pkg/__init__.py", "from .util import build")
         write(
