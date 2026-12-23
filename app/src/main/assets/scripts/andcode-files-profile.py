@@ -773,7 +773,7 @@ def _built_with():
         syntax = _g.get("SYNTAX")
         if syntax is not None:
             built["trees"] = list(syntax.languages())
-            built["syntax"] = _code_digest(syntax.__file__)
+            built["syntax"] = [_code_digest(path) for path in syntax.READ_WITH]
         return built
     except Exception:  # noqa: BLE001 - without an answer the cache is not trusted
         return None

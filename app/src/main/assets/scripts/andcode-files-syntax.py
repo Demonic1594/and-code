@@ -1155,9 +1155,13 @@ _READINGS = {"kotlin": _kotlin_reading}
 node_text, misread, Open = _text, _misread, _Open  # what those modules take from here
 
 
+READ_WITH = [__file__]  # what decides what a definition is: this file, and each module that reads a language
+
+
 def add(language, module):
     """Reads [language] with [module], which stands beside this one: it names the grammar's package, has the queries and
     says what the nodes of a file mean."""
+    READ_WITH.append(module.__file__)
     GRAMMARS[language], _QUERIES[language], IDENTIFIERS[language] = module.GRAMMAR, module.DECLARATIONS, module.IDENTIFIERS
 
     def definitions_of(loaded, source, fallback):
@@ -1177,6 +1181,7 @@ def add(language, module):
 
 def add_all(module):
     """Reads the languages of [module], one that says itself which of its grammars reads a file best (its parse)."""
+    READ_WITH.append(module.__file__)
     SECOND.update(module.SECOND)
     for language, grammar in module.LANGUAGES.items():
         GRAMMARS[language], _, LANGUAGE_OF[language] = grammar.partition(":")

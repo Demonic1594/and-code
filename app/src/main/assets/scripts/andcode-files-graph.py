@@ -62,7 +62,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 16
+MODEL_VERSION = 17
 VALUE_KINDS = {"property", "variable"}  # definitions that are no node of a call graph: nothing calls them
 TREE_BUDGET_S = 2.0  # what one tool call spends on files not yet read by tree before the rest answer by line pattern
 # What one tool call besides spends on reading the files that define the names it resolves (andcode-files-syntax.py,
@@ -921,8 +921,8 @@ class _DiskCache:
 
             folder = Path(setting) if setting else Path.home() / ".cache" / "andcode" / "graph"
             folder.mkdir(parents=True, exist_ok=True)
-            # A file read by line pattern is not one read by tree: each kind of server keeps models of its own.
-            read = "-tree" if S.TREE_LANGUAGES else ""
+            # A file read by line pattern is not one read by tree: a server keeps models of its own by the languages that it reads by tree.
+            read = "".join(f"-{language}" for language in S.TREE_LANGUAGES)
             self.db = sqlite3.connect(str(folder / f"models-v{MODEL_VERSION}{read}.sqlite"), timeout=5, check_same_thread=False)
             self.db.execute("PRAGMA synchronous=OFF")
             self.db.execute("CREATE TABLE IF NOT EXISTS models (path TEXT PRIMARY KEY, mtime INTEGER, size INTEGER, used INTEGER, data TEXT)")

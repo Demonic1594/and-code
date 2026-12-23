@@ -15,10 +15,7 @@ import org.junit.Test
 class FilesSyntaxTypeScriptTest : FilesScriptProject() {
     @Before
     fun needsTrees() {
-        assumeTrue(
-            "needs tree-sitter and its TypeScript and JavaScript grammars",
-            starts("python3", "-I", "-c", "import tree_sitter, tree_sitter_typescript, tree_sitter_javascript"),
-        )
+        assumeTrue("needs tree-sitter and its TypeScript and JavaScript grammars", readsScriptsByTree())
     }
 
     private fun writeStore() {
@@ -136,7 +133,7 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
         assertEquals(listOf("17: calls Row in App"), uses("Row", APP, 5)[APP]?.filterNot { DEFINITION in it })
         assertEquals(
             "App calls Row at $APP:17 (exact)",
-            tool("files_call_path", """{"from": "App", "to": "Log.write"}""").lines()[1].trim().substringBefore(" —"),
+            tool("files_call_path", """{"from": "App", "to": "Log.write", "min_confidence": "exact"}""").lines()[1].trim().substringBefore(" —"),
         )
     }
 
@@ -216,7 +213,7 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
         )
         val said = tool("files_find_implementations", """{"symbol": "Sink"}""").lines()
         assertTrue(said.joinToString("\n"), "    2 exact: class Wide" in said)
-        assertTrue(said.joinToString("\n"), "    6 exact: object literal plain" in said)
+        assertTrue(said.joinToString("\n"), said.any { it.startsWith("    6 exact: object literal plain — const plain") })
         assertTrue(said.joinToString("\n"), "    5 exact: class Store" in said)
     }
 

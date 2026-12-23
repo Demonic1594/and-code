@@ -2301,8 +2301,6 @@ class _Rename:
 
     def _weighed(self, file, site, caller):
         nodes = self.family.nodes if self.target.scope else self.homes
-        if self.kin == "js" and "use" in site and not self.target.scope and not self.graph.keeps_its_name(site):
-            return OTHER, ""
         known = self._in_a_block(file, site) or self._of_another_kind(site, nodes) or self._brought(file, site, caller) or self._by_receiver(file, site, caller)
         if known is not None:
             return known
@@ -2312,7 +2310,9 @@ class _Rename:
         return self._of_an_extension(file, site) or verdict if fits else verdict
 
     def _of_another_kind(self, site, nodes):
-        """OTHER for a value or a type of the name, which none of [nodes] is."""
+        """OTHER for a value or a type of the name, which none of [nodes] is, and in a script for one that has its name from elsewhere."""
+        if self.kin == "js" and "use" in site and not self.target.scope and not self.graph.keeps_its_name(site):
+            return OTHER, ""
         return (OTHER, "") if "use" in site and all(self.graph._another_symbol(site, node) == OTHER for node in nodes) else None  # skipcq: PYL-W0212
 
     def _imports_it(self, file):

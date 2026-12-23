@@ -66,6 +66,7 @@ _DECLARED_TYPES = """
 (public_field_definition) @decl
 (property_signature) @decl
 (required_parameter (accessibility_modifier)) @decl
+(required_parameter "readonly") @decl
 """
 _NAMES = """
 [(identifier) (property_identifier) (private_property_identifier) (shorthand_property_identifier) (shorthand_property_identifier_pattern)] @id
@@ -312,7 +313,8 @@ def _declared(source, declared):
         while open_by and open_by[-1][0] <= start:
             open_by.pop()
         scope = open_by[-1][1] if open_by else ""
-        name = _name_node(node) if definition else None
+        twice = bool(groups) and groups[-1][0] == node  # ``private readonly store: Store`` is found by either word
+        name = _name_node(node) if definition and not twice else None
         kind = _kind(source, node) if name is not None else None
         if kind is None:
             if node.type == "pair" and name is not None and _bare(node.child_by_field_name("value")).type == "object" and _has_a_name(node.parent):

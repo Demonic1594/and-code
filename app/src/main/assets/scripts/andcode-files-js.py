@@ -666,12 +666,16 @@ def _export_keeps(path, name, seen=()):
     if said is None or path in seen:
         return said is None
     given = [(how, what) for exported, how, what in said["exports"] if exported == name]
-    for how, what in given:
-        if how == "of" and what[1] == name and any(_export_keeps(file, name, (*seen, path)) for file in _modules(what[0], path) or ()):
-            return True
-        if how == "by" and what == name and any(_row_keeps(path, row, name) for row in said["by"].get(name, ()) if row[3] == _FAR) or how == "at":
-            return True
-    return not given
+    return not given or any(_handed_on_as(path, how, what, name, (*seen, path)) for how, what in given)
+
+
+def _handed_on_as(path, how, what, name, seen):
+    """As _export_keeps, for one export of the file [path], by its row."""
+    if how == "of":
+        return what[1] == name and any(_export_keeps(file, name, seen) for file in _modules(what[0], path) or ())
+    if how != "by":
+        return how == "at"
+    return what == name and any(_row_keeps(path, row, name) for row in _read(path)["by"].get(name, ()) if row[3] == _FAR)
 
 
 def real_name(site):
