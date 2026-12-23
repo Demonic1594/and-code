@@ -140,6 +140,8 @@ class GuestToolUpdateTest {
     fun `the syntax trees are missing until the file that is last in their archive is there`() {
         Flavor.entries.forEach { flavor ->
             val rootfs = if (flavor == Flavor.ALPINE) alpine("git") else debian("git")
+            // What ended an earlier release's archive does not count: an environment that has it gets the trees pinned now.
+            rootfs.program(GuestSearchTools.SYNTAX_TREES_HOME.trimStart('/') + "/tree-sitter-0.27.0+kotlin-1.1.0")
             assertTrue(requireNotNull(GuestToolUpdate.missing(rootfs, flavor, "arm64-v8a")).syntaxTrees)
             rootfs.program(syntaxTrees)
             assertFalse(requireNotNull(GuestToolUpdate.missing(rootfs, flavor, "arm64-v8a")).syntaxTrees)
@@ -147,15 +149,6 @@ class GuestToolUpdateTest {
             assertEquals("syntax-trees-v2-musl-aarch64", GuestToolUpdate.syntaxTreesTarget(Flavor.ALPINE, "arm64-v8a"))
             assertEquals("syntax-trees-v2-gnu-x86_64", GuestToolUpdate.syntaxTreesTarget(Flavor.DEBIAN, "x86_64"))
             assertNull(GuestToolUpdate.syntaxTreesTarget(Flavor.ALPINE, "armeabi-v7a"))
-        }
-    }
-
-    @Test
-    fun `syntax trees of an earlier release are missing, so an environment that has them gets the ones pinned now`() {
-        Flavor.entries.forEach { flavor ->
-            val rootfs = if (flavor == Flavor.ALPINE) alpine("git") else debian("git")
-            rootfs.program(GuestSearchTools.SYNTAX_TREES_HOME.trimStart('/') + "/tree-sitter-0.27.0+kotlin-1.1.0")
-            assertTrue(requireNotNull(GuestToolUpdate.missing(rootfs, flavor, "arm64-v8a")).syntaxTrees)
         }
     }
 
