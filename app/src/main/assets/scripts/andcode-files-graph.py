@@ -56,6 +56,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -250,14 +251,16 @@ def without_comments(text, lang):
 
 def _assign_ends(symbols, lines, pairs, lang):
     """Fills each symbol's last line: its brace block in brace languages, else its indented body."""
-    starts = sorted({s["s"] for s in symbols})
+    starts, bare = sorted({s["s"] for s in symbols}), None
     for symbol in symbols:
         if symbol.get("e"):
             continue
         start = _after_parameters(lines, symbol["s"]) if lang in C_LIKE else symbol["s"]
-        if start != symbol["s"] and not _goes_on(lines, start):
-            symbol["e"] = start
-            continue
+        if start != symbol["s"]:
+            bare = bare or without_comments("\n".join(lines), lang).split("\n")
+            if not _goes_on(bare, start):
+                symbol["e"] = start
+                continue
         later = starts[bisect.bisect_right(starts, start) :]
         bound = later[0] if later else len(lines) + 1
         end = None
@@ -265,6 +268,8 @@ def _assign_ends(symbols, lines, pairs, lang):
             for number in range(start, min(start + 8, max(bound, start + 1))):
                 if number in pairs:
                     end = max(pairs[number])
+                    if _indent(lines[number - 1]) > _indent(lines[start - 1]):  # in a value that the lines below go on
+                        end = max(end, _indented_end(lines, start))
                     break
         symbol["e"] = max(_indented_end(lines, start) if end is None else end, start)
 
@@ -297,10 +302,12 @@ def _after_parameters(lines, start):
 
 
 def _goes_on(lines, number):
-    """Whether what line [number] ends the parameters of may have a body: one opens there, or the line or the next one says
-    more of the declaration."""
-    line, after = lines[number - 1].rstrip(), next((each.strip() for each in lines[number:] if each.strip()), "")
-    return "{" in line or line.endswith((*":,=([<|&?", "->", "=>")) or re.match(r"[{:=|&?]|->|(?:where|throws|extends|implements)\b", after) is not None
+    """Whether what line [number] of [lines], which have no comments, ends the parameters of may have a body: one opens there, or
+    the line or the next one says more of the declaration, as one that stands further in than that does."""
+    line, after = lines[number - 1].rstrip(), next((each for each in lines[number:] if each.strip()), "")
+    if "{" in line or line.endswith((*":,=([<|&?", "->", "=>")) or _indent(after) > _indent(line):
+        return True
+    return re.match(r"\s*(?:[{:=|&?]|->|(?:where|throws|extends|implements)\b)", after) is not None
 
 
 _KT_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)", re.MULTILINE)
@@ -346,23 +353,21 @@ def _js_imports(text, masked):
     return names
 
 
-def _python_imports(text):
-    """({name: [module, what it is there]}, the modules that all is imported from) of a Python file; "" for a module itself."""
-    names, star = {}, []
+def python_brings(text):
+    """(name, [module, what it is there]) of each import of a Python file, "" for a module itself and "*" for all of one."""
     for match in _PY_IMPORT.finditer(text):
         for bits in filter(None, map(str.split, match.group(1).split(","))):
-            if len(bits) >= 3 and bits[1] == "as":
-                names[bits[2]] = [bits[0], ""]
-            else:
-                top = bits[0].split(".")[0]
-                names[top] = [top, ""]
+            top = bits[0].split(".")[0]
+            yield (bits[2], [bits[0], ""]) if len(bits) >= 3 and bits[1] == "as" else (top, [top, ""])
     for match in _PY_FROM.finditer(text):
         for bits in filter(None, map(str.split, match.group(2).strip("() \t\n").replace("\n", ",").split(","))):
-            if bits[0] == "*":
-                star.append(match.group(1))
-            else:
-                names[bits[2] if len(bits) >= 3 and bits[1] == "as" else bits[0]] = [match.group(1), bits[0]]
-    return names, star
+            yield bits[2] if len(bits) >= 3 and bits[1] == "as" else bits[0], [match.group(1), bits[0]]
+
+
+def _python_imports(text):
+    """({name: [module, what it is there]}, the modules that all is imported from) of a Python file; "" for a module itself."""
+    brings = list(python_brings(text))
+    return {name: entry for name, entry in brings if name != "*"}, [entry[0] for name, entry in brings if name == "*"]
 
 
 def _imports(text, lang, masked):
@@ -668,6 +673,22 @@ def _own_text(masked, opened):
     return "".join(kept)
 
 
+def _blank_in_brackets(text):
+    """[text] with all that stands in round or square brackets blank, at the same places: a call in a list is no method."""
+    kept, depth, last = [], 0, 0
+    for sign in re.finditer(r"[()\[\]]", text):
+        opens = sign.group() in "(["
+        if opens and not depth:
+            kept.append(text[last : sign.end()])
+        elif not opens and depth == 1:
+            kept.append(re.sub(r"[^\n]", " ", text[last : sign.start()]) + sign.group())
+        else:
+            depth = max(depth + (1 if opens else -1), 0)
+            continue
+        depth, last = int(opens), sign.end()
+    return "".join([*kept, text[last:]])
+
+
 def _closing(masked, opened):
     """Where the brace at [opened] is closed, or the end of the text."""
     depth = 0
@@ -739,7 +760,7 @@ def _bare_methods(masked, lang, syms):
     for owner in owners:
         opened = _body_at(masked, owner, starts)
         body = _own_text(masked, opened) if opened >= 0 else ""
-        for match in _whole_matches(pattern, body):
+        for match in _whole_matches(pattern, body if lang == "java" else _blank_in_brackets(body)):
             name = match.group("name")
             if not _is_a_head(match, body, lang):
                 continue
@@ -1324,7 +1345,18 @@ def _py_module_matches(module, caller_path, target_parts, root):
         if dots > 1:
             base = base[: len(base) - (dots - 1)] if dots - 1 <= len(base) else []
         rest = base + rest
-    return bool(rest) and target_parts[-len(rest) :] == rest
+    if not rest or target_parts[-len(rest) :] != rest:
+        return False
+    return bool(dots) or rest[0] not in _PYTHONS_OWN or _stands_before_pythons_own(target_parts[: -len(rest)], caller_path, root)
+
+
+_PYTHONS_OWN = getattr(sys, "stdlib_module_names", frozenset())
+
+
+def _stands_before_pythons_own(folder, caller_path, root):
+    """Whether a module of the project in [folder], the parts of its path below the project's root, is found before the one of
+    that name that comes with Python: ``import json`` is not the ``json.py`` of a package, which is imported by more of its name."""
+    return tuple(folder) in ((), ("src",), ("lib",)) or tuple(folder) == Path(S._rel(caller_path, root)).parent.parts and not Path(caller_path).with_name("__init__.py").exists()
 
 
 def _js_packages(root):
