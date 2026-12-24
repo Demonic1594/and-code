@@ -367,13 +367,17 @@ def _said_by(node, name):
     if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
         targets = [id(each) for each in _targets(node) if isinstance(each, ast.Name) and each.id == name]
         return _given_by(node) if targets else set(), targets
-    if isinstance(node, ast.withitem) and isinstance(node.optional_vars, ast.Name) and node.optional_vars.id == name:
-        made = _made_by(node.context_expr) if isinstance(node.context_expr, ast.Call) else {()}
-        return {(*words, _ENTERED) if words else () for words in made}, [id(node.optional_vars)]
+    if isinstance(node, ast.withitem):
+        return _said_by_with(node) if isinstance(node.optional_vars, ast.Name) and node.optional_vars.id == name else (set(), [])
     if isinstance(node, ast.arguments):
         arg = next((each for each in _parameters(node) if each.arg == name), None)
         return (_said_of_a_parameter(node, arg), [id(arg)]) if arg else (set(), [])
     return set(), []
+
+
+def _said_by_with(node):
+    made = _made_by(node.context_expr) if isinstance(node.context_expr, ast.Call) else {()}
+    return {(*words, _ENTERED) if words else () for words in made}, [id(node.optional_vars)]
 
 
 def _parameters(node):
@@ -810,8 +814,16 @@ class _JvmValues:
                 said = self._declared(name, start + found.start(), before[: found.start()])
                 if said is not None:
                     return said
-        seen = None if self.kotlin else re.compile(rf"\binstanceof\s+(?:final\s+)?({_JVM_WORDS})(?:<[^<>]*>)?\s+{name}(?![\w$])").search(self.text, max(start, here - 3_000), here)
-        return {_words_of(seen.group(1)), ()} if seen else None
+        return None if self.kotlin else self._of_a_pattern(name, max(start, here - 3_000), here)
+
+    def _of_a_pattern(self, name, start, here):
+        """The same of the patterns of Java from [start] on: one goes past its own statement only where that is denied, as in
+        ``if (!(it instanceof Log log)) return;``."""
+        for found in re.compile(rf"\binstanceof\s+(?:final\s+)?({_JVM_WORDS})(?:<[^<>]*>)?\s+{name}(?![\w$])").finditer(self.text, start, here):
+            before = re.split(r"[;{}]", self.text[max(0, found.start() - 1_000) : found.start()])[-1]
+            if "!" in before or not re.compile(r"[;{}]").search(self.text, found.end(), here):
+                return {_words_of(found.group(1)), ()}
+        return None
 
     def _ends(self, before, start):
         """Whether the statement that goes on at [start] of [before] ends in that."""
@@ -1875,15 +1887,18 @@ class _Family:
         if self.static and node.lang == "java" and all(sure != UNSURE for _, sure in self.above(node)[0]):
             return self._of_all(node)
         if self._declared(node):
-            return max(self.rows.get((node.path, symbol["s"]), OTHER) for symbol in self._declared(node))
+            return self._its_own(node)
         above = self.above(node)[0]
-        said = {min(sure, max(self.rows.get((each.path, symbol["s"]), OTHER) for symbol in self._declared(each))) for each, sure in above if self._declared(each)}
+        said = {min(sure, self._its_own(each)) for each, sure in above if self._declared(each)}
         if len(said) < 2:
             return next(iter(said), None)
         if any(sure == UNSURE for _, sure in above):
             return UNSURE
         first = next((each for each in self.bases.in_order(node)[1:] if self._declared(each)), None)
         return None if first is None else self.has_it(first)
+
+    def _its_own(self, node):
+        return max(self.rows.get((node.path, symbol["s"]), OTHER) for symbol in self._declared(node))
 
     def _of_all(self, node):
         """The same of a static method for the Java class [node], which has those of what it stands on besides its own, but for one that
@@ -2593,12 +2608,20 @@ class _Rename:
             return OTHER
         key = tuple(parts)
         if key not in self._imported:
-            classes = self.family.bases.called(".".join(parts[:-1]))
-            said = {self.family.has_it(each) for each in classes} - {None} or ({EXACT} if own else set())
-            if not classes and not own and self.family.bases.called(".".join(parts[:-2])) and not any(self._is_the_name(each, self.rivals) for each in (parts, [*parts[:-2], self.name])):
-                said = {UNSURE}  # of a companion, which is no class of its own here: its methods may come from a base
-            self._imported[key] = OTHER if not said or said == {OTHER} else UNSURE if OTHER in said or UNSURE in said else EXACT
+            self._imported[key] = self._brought_by(parts, own)
         return self._imported[key]
+
+    def _brought_by(self, parts, own):
+        """The same of the class that all but the last of [parts] name, [own] where they are the whole name of what is renamed."""
+        classes = self.family.bases.called(".".join(parts[:-1]))
+        said = {self.family.has_it(each) for each in classes} - {None}
+        if not said:
+            return EXACT if own else UNSURE if not classes and self._is_of_a_companion(parts) else OTHER
+        return EXACT if not said & {OTHER, UNSURE} else UNSURE if said - {OTHER} else OTHER
+
+    def _is_of_a_companion(self, parts):
+        """Whether the whole name [parts] may be of a companion, which is no class of its own here: its methods may come from a base."""
+        return bool(self.family.bases.called(".".join(parts[:-2]))) and not any(self._is_the_name(each, self.rivals) for each in (parts, [*parts[:-2], self.name]))
 
     def _full_name(self, parts):
         """Whether [parts] are the whole name of something renamed: its package, its classes and its own."""
@@ -3104,8 +3127,7 @@ class _Rename:
     def _on_a_class(self, file, site, caller):
         """The verdict on a method called on a class of the project, or on an object of one, by which class the file means by its name;
         None where nothing says that it is one, or where that has no such method."""
-        member = self.typed and not self.extension if self.kin == "jvm" else self.method and self.kin in TYPED
-        if not member or site["receiver"] is None or site["receiver"] in self.graph.itself(file.lang):
+        if not self._is_a_member() or site["receiver"] is None or site["receiver"] in self.graph.itself(file.lang):
             return None
         reads = {"python": self._classes_in_python, "js": self._classes_in_js, "jvm": self._classes_in_jvm}[self.kin]
         ways, held = reads(file, site, caller)
@@ -3118,6 +3140,9 @@ class _Rename:
         elif said is not None and said[0] != UNSURE and held and self._may_hold_another(file, *held, said[0]):
             return UNSURE, "it may be given something else elsewhere"
         return said
+
+    def _is_a_member(self):
+        return self.typed and not self.extension if self.kin == "jvm" else self.method and self.kin in TYPED
 
     def _not_seen(self, file, ways, scope, site):
         """{()} where a scope of Python or JavaScript says what a value is by names [ways] that are no class which is seen: what a function
@@ -3264,10 +3289,16 @@ class _Rename:
         if self.kin == "jvm":  # what else gives it one, an extension or a companion, is asked for by the name of the class
             named = {each.name for each in self.family.types.values()} | self.graph._owners(self.target)  # skipcq: PYL-W0212
             return None if node.name not in named or self._is_an_owner(node) else UNSURE
+        return self._has_it_from_outside(node)
+
+    def _has_it_from_outside(self, node):
+        """The same of a class [node] for which none of the project's says that it has the method: OTHER where only a library can give it."""
         above, outside = self.family.above(node)
+        if not outside or self.family.unseen_above(node):
+            return UNSURE
         lines = [line for each in (node, *(up for up, _ in above)) for line in (S._read_text(each.path) or "").split("\n")[each.line - 1 : each.end]]  # skipcq: PYL-W0212
         own = re.compile(rf"\b__getattr|\bProxy\b|^\s*(?:[\w ]*\.)?{re.escape(self.name)}\s*[=:]")
-        return OTHER if outside and not any(map(own.search, lines)) and not self.family.unseen_above(node) else UNSURE
+        return UNSURE if any(map(own.search, lines)) else OTHER
 
     def _is_an_owner(self, node):
         """Whether the class [node] is what Kotlin calls the renamed method of its companion on."""
@@ -3389,10 +3420,13 @@ class _Rename:
             return None
         if how == "perhaps":
             return (OTHER, "") if self._has_a_nearer(file, caller) else (UNSURE, _BROUGHT)
-        beside = how == "among all" and any(not node.scope and self._package(node) == file.model.get("pkg", "") for node in self.rivals)
-        if not beside and not self._has_a_nearer(file, caller):
+        if not (how == "among all" and self._has_one_beside(file)) and not self._has_a_nearer(file, caller):
             return EXACT, ""
         return (OTHER, "") if self.target.is_class or file.lang == "java" else None
+
+    def _has_one_beside(self, file):
+        """Whether the package of the [file] has another definition of the name, which comes before what all of a package is brought in for."""
+        return any(not node.scope and self._package(node) == file.model.get("pkg", "") for node in self.rivals)
 
     def _may_be_brought(self, site):
         """Whether an import of the name can settle the use [site]: not where the same import brings in another one as well."""

@@ -2881,3 +2881,495 @@ class Box:
         return self.mine.send()
 ???? asks about
 app.py:12
+
+#### Python: a function gives the file's value an object of another class
+$ {"file": "sinks.py", "symbol": "FileSink.write_row", "line": 8}
+---- sinks.py
+import logging
+
+class NullSink(logging.Handler):
+    pass
+
+
+class FileSink:
+    def write_row(self, x):
+        return x
+---- app.py
+from sinks import FileSink, NullSink
+
+sink = NullSink()
+
+
+def configure():
+    global sink
+    sink = FileSink()
+
+
+def use():
+    return sink.write_row(1)
+???? asks about
+app.py:12
+
+#### Python: a function inside gives the value of the one around it an object of another class
+$ {"file": "sinks.py", "symbol": "FileSink.write_row", "line": 6}
+---- sinks.py
+class NullSink:
+    def write_row(self, x): return None
+
+class FileSink:
+
+    def write_row(self, x):
+        return x
+---- app.py
+from sinks import FileSink, NullSink
+
+
+def use():
+    sink = NullSink()
+
+    def configure():
+        nonlocal sink
+        sink = FileSink()
+
+    configure()
+    return sink.write_row(1)
+???? asks about
+app.py:12
+
+#### Python: a field is given an object of another class from outside
+$ {"file": "sinks.py", "symbol": "FileSink.write_row", "line": 6}
+---- sinks.py
+class NullSink:
+    def write_row(self, x): return None
+
+class FileSink:
+
+    def write_row(self, x):
+        return x
+---- job.py
+from sinks import NullSink
+
+
+class Job:
+    def __init__(self):
+        self.sink = NullSink()
+
+    def run(self):
+        return self.sink.write_row(1)
+---- app.py
+from job import Job
+from sinks import FileSink
+
+job = Job()
+job.sink = FileSink()
+???? asks about
+job.py:9
+
+#### Python: a class gives its object fields by names that are not written
+$ {"file": "sinks.py", "symbol": "FileSink.write_row", "line": 6}
+---- sinks.py
+class NullSink:
+    def write_row(self, x): return None
+
+class FileSink:
+
+    def write_row(self, x):
+        return x
+---- job.py
+from sinks import NullSink
+
+
+class Job:
+    def __init__(self, **given):
+        self.sink = NullSink()
+        for name, value in given.items():
+            setattr(self, name, value)
+
+    def run(self):
+        return self.sink.write_row(1)
+
+
+class Task:
+    def __init__(self, **given):
+        self.sink = NullSink()
+        self.__dict__.update(given)
+
+    def run(self):
+        return self.sink.write_row(1)
+???? asks about
+job.py:11
+job.py:20
+
+#### Python: a field of the name is given to the same object by another class that it is of
+$ {"file": "sinks.py", "symbol": "FileSink.write_row", "line": 6}
+---- sinks.py
+class NullSink:
+    def write_row(self, x): return None
+
+class FileSink:
+
+    def write_row(self, x):
+        return x
+---- job.py
+from sinks import FileSink, NullSink
+
+
+class Quiet:
+    def __init__(self):
+        self.sink = NullSink()
+
+    def run(self):
+        return self.sink.write_row(1)
+
+
+class Loud:
+    def open(self):
+        self.sink = FileSink()
+
+
+class Job(Quiet, Loud):
+    pass
+???? asks about
+job.py:9
+
+#### Python: a field that nothing else gives a value is what its class gives it
+$ {"file": "sinks.py", "symbol": "FileSink.write_row", "line": 6}
+---- sinks.py
+class NullSink:
+    def write_row(self, x): return None
+
+class FileSink:
+
+    def write_row(self, x):
+        return x
+---- job.py
+from sinks import FileSink, NullSink
+
+
+class Quiet:
+    def __init__(self):
+        self.sink = NullSink()
+        self.other = FileSink()
+
+    def run(self):
+        return self.sink.write_row(1), self.other.write_row(1)
+++++ sinks.py
+class NullSink:
+    def write_row(self, x): return None
+
+class FileSink:
+
+    def zzNew(self, x):
+        return x
+++++ job.py
+from sinks import FileSink, NullSink
+
+
+class Quiet:
+    def __init__(self):
+        self.sink = NullSink()
+        self.other = FileSink()
+
+    def run(self):
+        return self.sink.write_row(1), self.other.zzNew(1)
+
+#### Python: what a with statement gives is an object of another class
+$ {"file": "pool.py", "symbol": "Handle.go", "line": 2}
+---- pool.py
+class Handle:
+    def go(self, x):
+        return x
+
+
+class Pool:
+    def go(self, x):
+        return -x
+
+    def __enter__(self):
+        return Handle()
+
+    def __exit__(self, *given):
+        pass
+---- app.py
+from pool import Pool
+
+
+def use():
+    with Pool() as it:
+        return it.go(1)
+???? asks about
+app.py:6
+
+#### Python: what a with statement gives is the object itself
+$ {"file": "pool.py", "symbol": "Pool.go", "line": 2}
+---- pool.py
+class Pool:
+    def go(self, x):
+        return x
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *given):
+        pass
+---- other.py
+class Other:
+    def go(self, x):
+        return x
+
+    def __enter__(self) -> "Other":
+        self.opened = True
+        return self
+
+    def __exit__(self, *given):
+        pass
+---- app.py
+from other import Other
+from pool import Pool
+
+
+def use():
+    with Pool() as it, Other() as that:
+        return it.go(1), that.go(1)
+++++ pool.py
+class Pool:
+    def zzNew(self, x):
+        return x
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *given):
+        pass
+++++ app.py
+from other import Other
+from pool import Pool
+
+
+def use():
+    with Pool() as it, Other() as that:
+        return it.zzNew(1), that.go(1)
+
+#### Python: a parameter may be something else than what stands for it
+$ {"file": "logs.py", "symbol": "Log.go", "line": 2}
+---- logs.py
+class Log:
+    def go(self, x):
+        return x
+
+
+class Other:
+    def go(self, x):
+        return x
+---- app.py
+from logs import Log, Other
+
+
+def use(log=Other()):
+    return log.go(1)
+
+
+def used(log=Log()):
+    return log.go(1)
+
+
+use(Log())
+???? asks about
+app.py:5
+app.py:9
+
+#### Python: a class of a library has the name of one of the project
+$ {"file": "client.py", "symbol": "Client.send", "line": 2}
+---- client.py
+class Client:
+    def send(self, x):
+        return x
+---- pkg/queue.py
+class Queue:
+    def send(self, x):
+        return x
+---- app.py
+import queue
+
+import httpx
+from httpx import Client
+from queue import Queue
+
+import client
+
+
+def use():
+    c = Client()
+    c.send(1)
+    Client().send(2)
+    httpx.Client().send(3)
+    queue.Queue().send(4)
+    q = Queue()
+    q.send(5)
+    own = client.Client()
+    own.send(6)
+++++ client.py
+class Client:
+    def zzNew(self, x):
+        return x
+++++ app.py
+import queue
+
+import httpx
+from httpx import Client
+from queue import Queue
+
+import client
+
+
+def use():
+    c = Client()
+    c.send(1)
+    Client().send(2)
+    httpx.Client().send(3)
+    queue.Queue().send(4)
+    q = Queue()
+    q.send(5)
+    own = client.Client()
+    own.zzNew(6)
+
+#### Python: a method of a class that stands on one of a library is called on an object of that
+$ {"file": "client.py", "symbol": "Client.send", "line": 5}
+---- client.py
+import httpx
+
+
+class Client(httpx.Client):
+    def send(self, x):
+        return x
+---- app.py
+import httpx
+
+import client
+
+
+def use(c: httpx.Client):
+    return c.send(1)
+???? asks about
+app.py:7
+
+#### Python: a comprehension takes what it goes through before it has a name of its own
+$ {"file": "app.py", "symbol": "users", "line": 1}
+---- app.py
+def users():
+    return [1, 2]
+
+
+def names():
+    return [users for users in users() if users]
+++++ app.py
+def zzNew():
+    return [1, 2]
+
+
+def names():
+    return [users for users in zzNew() if users]
+
+#### Python: a function shares a name that the one around it imports
+$ {"file": "lib.py", "symbol": "parse", "line": 1}
+---- lib.py
+def parse(x):
+    return x
+
+
+def other(x):
+    return x
+---- app.py
+def outer():
+    from lib import parse
+
+    def inner():
+        nonlocal parse
+        from lib import parse
+        return parse(2)
+
+    return inner() + parse(1)
+++++ lib.py
+def zzNew(x):
+    return x
+
+
+def other(x):
+    return x
+++++ app.py
+def outer():
+    from lib import zzNew
+
+    def inner():
+        nonlocal zzNew
+        from lib import zzNew
+        return zzNew(2)
+
+    return inner() + zzNew(1)
+
+#### Python: the body of a class has a class of the name of its own
+$ {"file": "logs.py", "symbol": "Log.go", "line": 2}
+---- logs.py
+class Log:
+    def go(self, x):
+        return x
+---- app.py
+from logs import Log
+
+
+class Holder:
+    class Log:
+        def go(self, x):
+            return -x
+
+    v = Log().go(1)
+
+    def use(self):
+        return Log().go(1)
+++++ logs.py
+class Log:
+    def zzNew(self, x):
+        return x
+++++ app.py
+from logs import Log
+
+
+class Holder:
+    class Log:
+        def go(self, x):
+            return -x
+
+    v = Log().go(1)
+
+    def use(self):
+        return Log().zzNew(1)
+
+#### Python: what a function gives is of no class that is seen
+$ {"file": "lib.py", "symbol": "Log.go", "line": 2}
+---- lib.py
+class Log:
+    def go(self, n):
+        return n
+
+
+class Other:
+    def go(self, n):
+        return n
+
+
+def make_other():
+    return Other()
+---- app.py
+from lib import Log, make_other
+
+
+def first():
+    sink = Log()
+    return sink.go(1)
+
+
+def second():
+    sink = make_other()
+    return sink.go(2)
+???? asks about
+app.py:11

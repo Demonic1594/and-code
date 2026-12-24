@@ -225,7 +225,7 @@ class Bases:
 
     def _jvm(self, node, words, steps):
         reads = (self._around, self._by_an_import, self._beside, self._by_a_wildcard, self._by_the_name)
-        found, sure = next(filter(None, (read(node, words) for read in reads)))
+        found, sure = next(filter(None, (read(node, words) for read in reads)), ([], OTHER))
         return self._through(found, sure, steps), False
 
     def _around(self, node, words):
