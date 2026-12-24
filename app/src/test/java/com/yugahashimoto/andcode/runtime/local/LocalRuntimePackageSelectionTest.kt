@@ -142,7 +142,7 @@ class LocalRuntimePackageSelectionTest {
             val home = syntaxTreesOfAnEarlierRelease()
             val run = unpackSyntaxTrees(flavor, home, syntaxTreesArchive())
             assertEquals(run.lines.toString(), 0, run.exit)
-            assertEquals(listOf("grammar.so", GuestSearchTools.SYNTAX_TREES_MARKER), home.list().orEmpty().sorted())
+            assertEquals(listOf(LIBRARY, GuestSearchTools.SYNTAX_TREES_MARKER), home.list().orEmpty().sorted())
             assertEquals("nothing is left beside it", listOf(home.name), home.parentFile?.list().orEmpty().toList())
         }
     }
@@ -170,16 +170,15 @@ class LocalRuntimePackageSelectionTest {
     /** An archive like the release's: a library, then the file that ends it. */
     private fun syntaxTreesArchive(): File {
         val content = folder.newFolder()
-        File(content, "grammar.so").writeBytes(Random(1).nextBytes(100_000))
+        File(content, LIBRARY).writeBytes(Random(1).nextBytes(100_000))
         File(content, GuestSearchTools.SYNTAX_TREES_MARKER).writeText("tree-sitter")
         val archive = File(folder.newFolder(), "syntax.tar.gz")
-        val names = arrayOf("grammar.so", GuestSearchTools.SYNTAX_TREES_MARKER)
-        val packed = ProcessBuilder(TAR, "-czf", archive.path, "-C", content.path, *names).start()
+        val packed = ProcessBuilder(TAR, "-czf", archive.path, "-C", content.path, LIBRARY, GuestSearchTools.SYNTAX_TREES_MARKER).start()
         assertEquals(0, packed.waitFor())
         return archive
     }
 
-    /** Runs the step for [flavor] with [home] as the folder in the guest and [archive] as what the release has; the rest is the host's own. */
+    /** Runs the step for [flavor] with [home] as the guest's folder and [archive] as what the release has; the rest is the host's own. */
     private fun unpackSyntaxTrees(
         flavor: GuestToolUpdate.Flavor,
         home: File,
@@ -333,6 +332,9 @@ class LocalRuntimePackageSelectionTest {
         const val WRITES_JUNK = "printf junk > \"\$3\""
         const val DOWNLOAD_GUARDS = "--connect-timeout 15 --speed-limit 1024 --speed-time 30"
         const val SHA256_CHECK = "sha256sum -c -"
+
+        // What the archive of the syntax trees has in the tests, before the file that ends it.
+        const val LIBRARY = "grammar.so"
         const val STEP_STARTS = " && {"
         const val STEP_ENDS = "true; }"
     }
