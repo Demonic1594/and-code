@@ -419,6 +419,8 @@
     <string name="speech_error_unknown">不明なエラー (%1$d)</string>
     <string name="speech_error_no_result">認識結果がありません</string>
     <string name="speech_error_start">開始エラー: %1$s</string>
+    <string name="speech_error_no_response">音声認識サービス（%1$s）が聞き取りを始めませんでした。Androidの設定で、どの音声認識サービスが選ばれているか確認してください。</string>
+    <string name="speech_error_no_response_default">音声認識サービスが聞き取りを始めませんでした。音声認識サービスがインストールされ、Androidの設定で選ばれているか確認してください。</string>
 
     <string name="notification_runtime_not_installed">ローカルランタイムは未導入です</string>
     <string name="notification_runtime_setting_up">ローカルランタイムをセットアップ中</string>
@@ -747,6 +749,8 @@
     <string name="mcp_save_server">保存</string>
     <string name="mcp_headers_hint">ヘッダー（1行に1つ、名前: 値）</string>
     <string name="mcp_invalid_header">ヘッダーには名前と値が必要です（例: Authorization: Bearer abc123）。この行を確認してください: %1$s</string>
+    <string name="mcp_environment_hint">環境変数（1行に1つ、名前=値）</string>
+    <string name="mcp_invalid_environment">環境変数には名前が必要です（例: API_KEY=abc123）。この行を確認してください: %1$s</string>
     <string name="mcp_remove_confirm_title">%1$s を削除しますか？</string>
     <string name="mcp_remove_confirm_body">OpenCodeの設定から削除するので、再起動しても戻りません。</string>
     <string name="mcp_settings_row">MCPサーバー</string>
@@ -783,6 +787,17 @@
     <string name="server_info_tab_commands">コマンド</string>
     <string name="server_info_tab_skills">スキル</string>
     <string name="server_info_edit_config">設定を編集</string>
+    <string name="server_info_import_config">インポート</string>
+    <string name="server_info_import_title">設定をインポート</string>
+    <string name="server_info_import_hint">opencode.json か opencode.jsonc を貼り付けてください。コメントも使えます。</string>
+    <string name="server_info_import_review">確認</string>
+    <string name="server_info_import_confirm_title">この設定をインポートしますか？</string>
+    <string name="server_info_import_apply">インポート</string>
+    <string name="server_info_import_nothing">この設定にはインポートできる項目がありません。プロバイダーとモデルの設定、AndCode組み込みのMCPサーバーはそのまま残ります。</string>
+    <string name="server_info_import_adds">統合する項目: %1$s</string>
+    <string name="server_info_import_replaced">すでに設定があり置き換わる項目: %1$s</string>
+    <string name="server_info_import_skipped">AndCodeの設定のまま残る項目: %1$s</string>
+    <string name="server_info_import_invalid">有効な設定ではありません: %1$s</string>
     <string name="server_info_no_providers">設定済みプロバイダがありません</string>
     <string name="server_info_no_commands">カスタムコマンドがありません</string>
     <string name="server_info_no_skills">利用可能なスキルがありません</string>
@@ -2420,4 +2435,21 @@
     <string name="remove_chat_quote">引用を削除</string>
     <string name="picker_continue_caption">エージェントを切り替えても、このチャットと会話の文脈はそのまま引き継がれます。</string>
     <string name="chat_error_switch_agent">別のエージェントに切り替え</string>
+    <string name="folder_actions">フォルダの操作</string>
+    <string name="folder_export_zip">フォルダをZIPで書き出す</string>
+    <string name="folder_import_zip">ZIPをここに読み込む</string>
+    <string name="folder_exported">フォルダを書き出しました</string>
+    <string name="folder_exported_skipped">フォルダを書き出しました。除外した項目（リンクや読めないファイル）: %1$d</string>
+    <string name="folder_imported">「%1$s」に読み込みました</string>
+    <string name="folder_archive_failed">失敗しました。ファイルと空き容量を確認してください。</string>
+    <string name="compaction_mode_row">コンテキストが一杯に近いとき</string>
+    <string name="compaction_mode_auto">自動で圧縮</string>
+    <string name="compaction_mode_ask">送信前に確認</string>
+    <string name="compaction_mode_off">圧縮しない</string>
+    <string name="compaction_threshold_row">圧縮するコンテキスト使用率</string>
+    <string name="compaction_threshold_value">%1$d%%</string>
+    <string name="compaction_question_title">送信前に圧縮しますか？</string>
+    <string name="compaction_question_body">このチャットのコンテキストは一杯に近づいています。圧縮すると履歴を要約して空きを作ります。</string>
+    <string name="compaction_question_compact">圧縮して送信</string>
+    <string name="compaction_question_send">そのまま送信</string>
 </resources>

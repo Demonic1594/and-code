@@ -404,6 +404,8 @@
     <string name="speech_error_unknown">خطای ناشناخته (%1$d)</string>
     <string name="speech_error_no_result">نتیجه‌ای پیدا نشد</string>
     <string name="speech_error_start">خطای شروع: %1$s</string>
+    <string name="speech_error_no_response">سرویس تشخیص گفتار (%1$s) شروع به گوش دادن نکرد. در تنظیمات Android بررسی کنید کدام سرویس تشخیص گفتار انتخاب شده است.</string>
+    <string name="speech_error_no_response_default">سرویس تشخیص گفتار شروع به گوش دادن نکرد. بررسی کنید یک سرویس تشخیص گفتار نصب و در تنظیمات Android انتخاب شده باشد.</string>
 
     <string name="notification_runtime_not_installed">runtime(محیط اجرا) محلی نصب نشده</string>
     <string name="notification_runtime_setting_up">در حال راه‌اندازی runtime(محیط اجرا) محلی</string>
@@ -718,6 +720,8 @@
     <string name="mcp_save_server">ذخیره</string>
     <string name="mcp_headers_hint">هدرها (هر خط یکی، Name: value)</string>
     <string name="mcp_invalid_header">هر هدر باید نام و مقدار داشته باشد، مثل Authorization: Bearer abc123. این خط را چک کنید: %1$s</string>
+    <string name="mcp_environment_hint">متغیرهای محیطی (هر خط یکی، NAME=value)</string>
+    <string name="mcp_invalid_environment">هر متغیر باید نام داشته باشد، مثل API_KEY=abc123. این خط را چک کنید: %1$s</string>
     <string name="mcp_remove_confirm_title">%1$s حذف شود؟</string>
     <string name="mcp_remove_confirm_body">AndCode آن را از تنظیمات OpenCode حذف می‌کند، برای همین بعد از ری‌استارت برنمی‌گردد.</string>
     <string name="mcp_settings_row">سرورهای MCP(پروتکل زمینه مدل)</string>
@@ -730,6 +734,17 @@
     <string name="server_info_tab_commands">دستورها</string>
     <string name="server_info_tab_skills">مهارت‌ها</string>
     <string name="server_info_edit_config">ویرایش پیکربندی</string>
+    <string name="server_info_import_config">وارد کردن</string>
+    <string name="server_info_import_title">وارد کردن پیکربندی</string>
+    <string name="server_info_import_hint">یک opencode.json یا opencode.jsonc جای‌گذاری کنید. توضیحات مجاز است.</string>
+    <string name="server_info_import_review">بررسی</string>
+    <string name="server_info_import_confirm_title">این پیکربندی وارد شود؟</string>
+    <string name="server_info_import_apply">وارد کردن</string>
+    <string name="server_info_import_nothing">در این پیکربندی چیزی برای وارد کردن نیست. تنظیمات ارائه‌دهنده و مدل و سرورهای MCP خود AndCode دست‌نخورده می‌مانند.</string>
+    <string name="server_info_import_adds">ادغام می‌شود: %1$s</string>
+    <string name="server_info_import_replaced">از قبل تنظیم شده و جایگزین می‌شود: %1$s</string>
+    <string name="server_info_import_skipped">در AndCode همان‌طور می‌ماند: %1$s</string>
+    <string name="server_info_import_invalid">این پیکربندی معتبر نیست: %1$s</string>
     <string name="server_info_no_providers">هیچ ارائه‌دهنده‌ای پیکربندی نشده</string>
     <string name="server_info_no_commands">هیچ دستور سفارشی نیست</string>
     <string name="server_info_no_skills">هیچ مهارتی در دسترس نیست</string>
@@ -2468,4 +2483,21 @@
     <string name="remove_chat_quote">حذف نقل‌قول</string>
     <string name="picker_continue_caption">با تغییر عامل، این گفتگو باز می‌ماند و زمینه آن به عامل جدید منتقل می‌شود.</string>
     <string name="chat_error_switch_agent">تغییر عامل</string>
+    <string name="folder_actions">عملیات پوشه</string>
+    <string name="folder_export_zip">خروجی گرفتن از پوشه به صورت ZIP</string>
+    <string name="folder_import_zip">درون‌ریزی ZIP در اینجا</string>
+    <string name="folder_exported">از پوشه خروجی گرفته شد</string>
+    <string name="folder_exported_skipped">از پوشه خروجی گرفته شد. موارد کنار گذاشته‌شده (پیوندها یا فایل‌های ناخوانا): %1$d</string>
+    <string name="folder_imported">در «%1$s» درون‌ریزی شد</string>
+    <string name="folder_archive_failed">انجام نشد. فایل و فضای خالی را بررسی کنید.</string>
+    <string name="compaction_mode_row">وقتی گفتگو تقریباً پر است</string>
+    <string name="compaction_mode_auto">فشرده‌سازی خودکار</string>
+    <string name="compaction_mode_ask">اول بپرس</string>
+    <string name="compaction_mode_off">فشرده نشود</string>
+    <string name="compaction_threshold_row">میزان زمینه برای فشرده‌سازی</string>
+    <string name="compaction_threshold_value">%1$d%%</string>
+    <string name="compaction_question_title">پیش از ارسال فشرده شود؟</string>
+    <string name="compaction_question_body">زمینه این گفتگو تقریباً پر است. فشرده‌سازی تاریخچه را خلاصه می‌کند تا جا باز شود.</string>
+    <string name="compaction_question_compact">فشرده و ارسال</string>
+    <string name="compaction_question_send">همین‌طور ارسال</string>
 </resources>

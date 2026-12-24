@@ -396,6 +396,8 @@
     <string name="speech_error_unknown">Bilinmeyen hata (%1$d)</string>
     <string name="speech_error_no_result">Tanıma sonucu yok</string>
     <string name="speech_error_start">Başlatma hatası: %1$s</string>
+    <string name="speech_error_no_response">Konuşma tanıma hizmeti (%1$s) dinlemeye başlamadı. Android ayarlarında hangi konuşma tanıma hizmetinin seçili olduğunu kontrol edin.</string>
+    <string name="speech_error_no_response_default">Konuşma tanıma hizmeti dinlemeye başlamadı. Bir konuşma tanıma hizmetinin yüklü olduğunu ve Android ayarlarında seçildiğini kontrol edin.</string>
 
     <string name="notification_runtime_not_installed">Yerel çalışma zamanı yüklü değil</string>
     <string name="notification_runtime_setting_up">Yerel çalışma zamanı kuruluyor</string>
@@ -684,6 +686,8 @@
     <string name="mcp_save_server">Kaydet</string>
     <string name="mcp_headers_hint">Başlıklar (her satıra bir tane, Ad: değer)</string>
     <string name="mcp_invalid_header">Her başlık bir ad ve değer içermelidir; örneğin Authorization: Bearer abc123. Bu satırı kontrol edin: %1$s</string>
+    <string name="mcp_environment_hint">Ortam değişkenleri (her satıra bir tane, AD=değer)</string>
+    <string name="mcp_invalid_environment">Her değişkenin bir adı olmalıdır; örneğin API_KEY=abc123. Bu satırı kontrol edin: %1$s</string>
     <string name="mcp_remove_confirm_title">%1$s kaldırılsın mı?</string>
     <string name="mcp_remove_confirm_body">AndCode onu OpenCode\'in ayarlarından siler, böylece yeniden başlatmanın ardından geri gelmez.</string>
     <string name="mcp_settings_row">MCP sunucular</string>
@@ -696,6 +700,17 @@
     <string name="server_info_tab_commands">Komutlar</string>
     <string name="server_info_tab_skills">Yetenekler</string>
     <string name="server_info_edit_config">Yapılandırmayı düzenle</string>
+    <string name="server_info_import_config">İçe aktar</string>
+    <string name="server_info_import_title">Yapılandırma içe aktar</string>
+    <string name="server_info_import_hint">Bir opencode.json veya opencode.jsonc yapıştırın. Yorumlara izin verilir.</string>
+    <string name="server_info_import_review">İncele</string>
+    <string name="server_info_import_confirm_title">Bu yapılandırma içe aktarılsın mı?</string>
+    <string name="server_info_import_apply">İçe aktar</string>
+    <string name="server_info_import_nothing">Bu yapılandırmada içe aktarılabilecek bir şey yok. Sağlayıcı ve model ayarları ile AndCode\'un kendi MCP sunucuları olduğu gibi kalır.</string>
+    <string name="server_info_import_adds">Birleştirilecek: %1$s</string>
+    <string name="server_info_import_replaced">Zaten ayarlı, değiştirilecek: %1$s</string>
+    <string name="server_info_import_skipped">AndCode\'da olduğu gibi kalacak: %1$s</string>
+    <string name="server_info_import_invalid">Bu geçerli bir yapılandırma değil: %1$s</string>
     <string name="server_info_no_providers">Yapılandırılmış sağlayıcı yok</string>
     <string name="server_info_no_commands">Özel komut yok</string>
     <string name="server_info_no_skills">Kullanılabilir beceri yok</string>
@@ -2462,4 +2477,21 @@
         <item quantity="one">%1$d çekme isteği daha göster</item>
         <item quantity="other">%1$d çekme isteği daha göster</item>
     </plurals>
+    <string name="folder_actions">Klasör işlemleri</string>
+    <string name="folder_export_zip">Klasörü ZIP olarak dışa aktar</string>
+    <string name="folder_import_zip">Buraya ZIP içe aktar</string>
+    <string name="folder_exported">Klasör dışa aktarıldı</string>
+    <string name="folder_exported_skipped">Klasör dışa aktarıldı. Dışarıda bırakılan öğeler (bağlantılar veya okunamayan dosyalar): %1$d</string>
+    <string name="folder_imported">“%1$s” içine aktarıldı</string>
+    <string name="folder_archive_failed">İşlem başarısız. Dosyayı ve boş alanı kontrol edin.</string>
+    <string name="compaction_mode_row">Sohbet dolmak üzereyken</string>
+    <string name="compaction_mode_auto">Otomatik sıkıştır</string>
+    <string name="compaction_mode_ask">Önce sor</string>
+    <string name="compaction_mode_off">Sıkıştırma</string>
+    <string name="compaction_threshold_row">Sıkıştırma için bağlam kullanımı</string>
+    <string name="compaction_threshold_value">%%%1$d</string>
+    <string name="compaction_question_title">Göndermeden önce sıkıştırılsın mı?</string>
+    <string name="compaction_question_body">Bu sohbetin bağlamı dolmak üzere. Sıkıştırma, yer açmak için geçmişi özetler.</string>
+    <string name="compaction_question_compact">Sıkıştır ve gönder</string>
+    <string name="compaction_question_send">Olduğu gibi gönder</string>
 </resources>

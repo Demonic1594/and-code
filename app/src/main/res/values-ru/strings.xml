@@ -445,6 +445,8 @@
     <string name="speech_error_unknown">Неизвестная ошибка (%1$d)</string>
     <string name="speech_error_no_result">Нет результата распознавания</string>
     <string name="speech_error_start">Ошибка запуска: %1$s</string>
+    <string name="speech_error_no_response">Сервис распознавания речи (%1$s) не начал слушать. Проверьте, какой сервис распознавания речи выбран в настройках Android.</string>
+    <string name="speech_error_no_response_default">Сервис распознавания речи не начал слушать. Проверьте, что сервис распознавания речи установлен и выбран в настройках Android.</string>
 
     <string name="notification_runtime_not_installed">Локальная среда выполнения не установлена</string>
     <string name="notification_runtime_setting_up">Настройка локального OpenCode</string>
@@ -780,6 +782,8 @@
     <string name="mcp_save_server">Сохранить</string>
     <string name="mcp_headers_hint">Заголовки (по одному в строке, Имя: значение)</string>
     <string name="mcp_invalid_header">У каждого заголовка должны быть имя и значение, например Authorization: Bearer abc123. Проверьте строку: %1$s</string>
+    <string name="mcp_environment_hint">Переменные окружения (по одной в строке, ИМЯ=значение)</string>
+    <string name="mcp_invalid_environment">У каждой переменной должно быть имя, например API_KEY=abc123. Проверьте строку: %1$s</string>
     <string name="mcp_remove_confirm_title">Удалить %1$s?</string>
     <string name="mcp_remove_confirm_body">AndCode удалит его из настроек OpenCode, и после перезапуска он не вернётся.</string>
     <string name="mcp_settings_row">Серверы MCP</string>
@@ -815,6 +819,17 @@
     <string name="server_info_tab_commands">Команды</string>
     <string name="server_info_tab_skills">Навыки</string>
     <string name="server_info_edit_config">Изменить конфигурацию</string>
+    <string name="server_info_import_config">Импорт</string>
+    <string name="server_info_import_title">Импорт конфигурации</string>
+    <string name="server_info_import_hint">Вставьте opencode.json или opencode.jsonc. Комментарии допускаются.</string>
+    <string name="server_info_import_review">Проверить</string>
+    <string name="server_info_import_confirm_title">Импортировать эту конфигурацию?</string>
+    <string name="server_info_import_apply">Импортировать</string>
+    <string name="server_info_import_nothing">В этой конфигурации нечего импортировать. Настройки провайдера и модели и собственные MCP-серверы AndCode остаются как есть.</string>
+    <string name="server_info_import_adds">Будет добавлено: %1$s</string>
+    <string name="server_info_import_replaced">Уже задано и будет заменено: %1$s</string>
+    <string name="server_info_import_skipped">Останется как в AndCode: %1$s</string>
+    <string name="server_info_import_invalid">Это недопустимая конфигурация: %1$s</string>
     <string name="server_info_no_providers">Нет настроенных провайдеров</string>
     <string name="server_info_no_commands">Нет пользовательских команд</string>
     <string name="server_info_no_skills">Нет доступных навыков</string>
@@ -2526,4 +2541,21 @@
     <string name="remove_chat_quote">Убрать цитату</string>
     <string name="picker_continue_caption">При смене агента этот чат остаётся открытым, а контекст беседы передаётся новому агенту.</string>
     <string name="chat_error_switch_agent">Сменить агента</string>
+    <string name="folder_actions">Действия с папкой</string>
+    <string name="folder_export_zip">Экспортировать папку в ZIP</string>
+    <string name="folder_import_zip">Импортировать ZIP сюда</string>
+    <string name="folder_exported">Папка экспортирована</string>
+    <string name="folder_exported_skipped">Папка экспортирована. Пропущено (ссылки и нечитаемые файлы): %1$d</string>
+    <string name="folder_imported">Импортировано в «%1$s»</string>
+    <string name="folder_archive_failed">Не получилось. Проверьте файл и свободное место.</string>
+    <string name="compaction_mode_row">Когда чат почти заполнен</string>
+    <string name="compaction_mode_auto">Сжимать автоматически</string>
+    <string name="compaction_mode_ask">Сначала спрашивать</string>
+    <string name="compaction_mode_off">Не сжимать</string>
+    <string name="compaction_threshold_row">Заполнение контекста для сжатия</string>
+    <string name="compaction_threshold_value">%1$d%%</string>
+    <string name="compaction_question_title">Сжать перед отправкой?</string>
+    <string name="compaction_question_body">Контекст этого чата почти заполнен. Сжатие резюмирует историю и освобождает место.</string>
+    <string name="compaction_question_compact">Сжать и отправить</string>
+    <string name="compaction_question_send">Отправить как есть</string>
 </resources>

@@ -415,6 +415,8 @@
     <string name="speech_error_unknown">Unknown error (%1$d)</string>
     <string name="speech_error_no_result">No recognition result</string>
     <string name="speech_error_start">Start error: %1$s</string>
+    <string name="speech_error_no_response">The speech recognizer (%1$s) didn\'t start listening. Check which speech recognition service is set in Android settings.</string>
+    <string name="speech_error_no_response_default">The speech recognizer didn\'t start listening. Check that a speech recognition service is installed and set in Android settings.</string>
 
     <string name="notification_runtime_not_installed">Local runtime is not installed</string>
     <string name="notification_runtime_setting_up">Setting up local runtime</string>
@@ -758,6 +760,8 @@
     <string name="mcp_save_server">Save</string>
     <string name="mcp_headers_hint">Headers (one per line, Name: value)</string>
     <string name="mcp_invalid_header">Each header needs a name and a value, like Authorization: Bearer abc123. Check this line: %1$s</string>
+    <string name="mcp_environment_hint">Environment variables (one per line, NAME=value)</string>
+    <string name="mcp_invalid_environment">Each variable needs a name, like API_KEY=abc123. Check this line: %1$s</string>
     <string name="mcp_remove_confirm_title">Remove %1$s?</string>
     <string name="mcp_remove_confirm_body">AndCode deletes it from OpenCode\'s settings, so it won\'t come back after a restart.</string>
     <string name="mcp_settings_row">MCP servers</string>
@@ -794,6 +798,17 @@
     <string name="server_info_tab_commands">Commands</string>
     <string name="server_info_tab_skills">Skills</string>
     <string name="server_info_edit_config">Edit config</string>
+    <string name="server_info_import_config">Import</string>
+    <string name="server_info_import_title">Import a config</string>
+    <string name="server_info_import_hint">Paste an opencode.json or opencode.jsonc. Comments are allowed.</string>
+    <string name="server_info_import_review">Review</string>
+    <string name="server_info_import_confirm_title">Import this config?</string>
+    <string name="server_info_import_apply">Import</string>
+    <string name="server_info_import_nothing">Nothing in this config can be imported. Provider and model settings and AndCode\'s own MCP servers are left as they are.</string>
+    <string name="server_info_import_adds">Merged in: %1$s</string>
+    <string name="server_info_import_replaced">Already set and replaced: %1$s</string>
+    <string name="server_info_import_skipped">Left as they are in AndCode: %1$s</string>
+    <string name="server_info_import_invalid">This isn\'t a valid config: %1$s</string>
     <string name="server_info_no_providers">No configured providers</string>
     <string name="server_info_no_commands">No custom commands</string>
     <string name="server_info_no_skills">No skills available</string>
@@ -2492,4 +2507,21 @@
     <string name="remove_chat_quote">Remove quote</string>
     <string name="picker_continue_caption">Switching agents keeps this chat open and carries the conversation over to the new agent.</string>
     <string name="chat_error_switch_agent">Switch agent</string>
+    <string name="folder_actions">Folder actions</string>
+    <string name="folder_export_zip">Export folder as ZIP</string>
+    <string name="folder_import_zip">Import ZIP here</string>
+    <string name="folder_exported">Folder exported</string>
+    <string name="folder_exported_skipped">Folder exported. Items left out (links or unreadable files): %1$d</string>
+    <string name="folder_imported">Imported into “%1$s”</string>
+    <string name="folder_archive_failed">That didn’t work. Check the file and the free space.</string>
+    <string name="compaction_mode_row">Compact a nearly full chat</string>
+    <string name="compaction_mode_auto">Automatically</string>
+    <string name="compaction_mode_ask">Ask first</string>
+    <string name="compaction_mode_off">Never</string>
+    <string name="compaction_threshold_row">Context used before compacting</string>
+    <string name="compaction_threshold_value">%1$d%%</string>
+    <string name="compaction_question_title">Compact before sending?</string>
+    <string name="compaction_question_body">This chat’s context is nearly full. Compacting summarizes the history to make room.</string>
+    <string name="compaction_question_compact">Compact and send</string>
+    <string name="compaction_question_send">Send as is</string>
 </resources>

@@ -463,6 +463,8 @@
     <string name="speech_error_unknown">خطأ غير معروف (%1$d)</string>
     <string name="speech_error_no_result">لا توجد نتيجة تعرف</string>
     <string name="speech_error_start">خطأ في البدء: %1$s</string>
+    <string name="speech_error_no_response">لم تبدأ خدمة التعرّف على الكلام (%1$s) بالاستماع. تحقّق من خدمة التعرّف على الكلام المحدّدة في إعدادات Android.</string>
+    <string name="speech_error_no_response_default">لم تبدأ خدمة التعرّف على الكلام بالاستماع. تحقّق من تثبيت خدمة للتعرّف على الكلام وتحديدها في إعدادات Android.</string>
 
     <string name="notification_runtime_not_installed">بيئة التشغيل المحلية غير مثبتة</string>
     <string name="notification_runtime_setting_up">جارٍ إعداد OpenCode المحلي</string>
@@ -812,6 +814,8 @@
     <string name="mcp_save_server">حفظ</string>
     <string name="mcp_headers_hint">الترويسات (واحدة في كل سطر، الاسم: القيمة)</string>
     <string name="mcp_invalid_header">كل ترويسة تحتاج إلى اسم وقيمة، مثل Authorization: Bearer abc123. تحقق من هذا السطر: %1$s</string>
+    <string name="mcp_environment_hint">متغيرات البيئة (واحد في كل سطر، NAME=value)</string>
+    <string name="mcp_invalid_environment">كل متغير يحتاج إلى اسم، مثل API_KEY=abc123. تحقق من هذا السطر: %1$s</string>
     <string name="mcp_remove_confirm_title">إزالة %1$s؟</string>
     <string name="mcp_remove_confirm_body">يحذفه AndCode من إعدادات OpenCode، فلن يعود بعد إعادة التشغيل.</string>
     <string name="mcp_settings_row">خوادم MCP</string>
@@ -847,6 +851,17 @@
     <string name="server_info_tab_commands">الأوامر</string>
     <string name="server_info_tab_skills">المهارات</string>
     <string name="server_info_edit_config">تعديل التكوين</string>
+    <string name="server_info_import_config">استيراد</string>
+    <string name="server_info_import_title">استيراد تكوين</string>
+    <string name="server_info_import_hint">الصق ملف opencode.json أو opencode.jsonc. التعليقات مسموحة.</string>
+    <string name="server_info_import_review">مراجعة</string>
+    <string name="server_info_import_confirm_title">هل تريد استيراد هذا التكوين؟</string>
+    <string name="server_info_import_apply">استيراد</string>
+    <string name="server_info_import_nothing">لا يوجد في هذا التكوين ما يمكن استيراده. تبقى إعدادات المزوّد والنموذج وخوادم MCP الخاصة بـ AndCode كما هي.</string>
+    <string name="server_info_import_adds">سيُدمج: %1$s</string>
+    <string name="server_info_import_replaced">مُعيَّن مسبقًا وسيُستبدل: %1$s</string>
+    <string name="server_info_import_skipped">يبقى كما هو في AndCode: %1$s</string>
+    <string name="server_info_import_invalid">هذا ليس تكوينًا صالحًا: %1$s</string>
     <string name="server_info_no_providers">لا يوجد موفرون مهيأون</string>
     <string name="server_info_no_commands">لا توجد أوامر مخصصة</string>
     <string name="server_info_no_skills">لا توجد مهارات متاحة</string>
@@ -2610,4 +2625,21 @@
     <string name="remove_chat_quote">إزالة الاقتباس</string>
     <string name="picker_continue_caption">يُبقي تبديل الوكيل هذه المحادثة مفتوحة وينقل سياقها إلى الوكيل الجديد.</string>
     <string name="chat_error_switch_agent">تبديل الوكيل</string>
+    <string name="folder_actions">إجراءات المجلد</string>
+    <string name="folder_export_zip">تصدير المجلد كملف ZIP</string>
+    <string name="folder_import_zip">استيراد ZIP هنا</string>
+    <string name="folder_exported">تم تصدير المجلد</string>
+    <string name="folder_exported_skipped">تم تصدير المجلد. العناصر المستبعدة (روابط أو ملفات تتعذر قراءتها): %1$d</string>
+    <string name="folder_imported">تم الاستيراد إلى «%1$s»</string>
+    <string name="folder_archive_failed">تعذر ذلك. تحقق من الملف والمساحة الخالية.</string>
+    <string name="compaction_mode_row">عند اقتراب امتلاء المحادثة</string>
+    <string name="compaction_mode_auto">ضغط تلقائيًا</string>
+    <string name="compaction_mode_ask">السؤال أولًا</string>
+    <string name="compaction_mode_off">عدم الضغط</string>
+    <string name="compaction_threshold_row">نسبة السياق المستخدمة قبل الضغط</string>
+    <string name="compaction_threshold_value">%1$d%%</string>
+    <string name="compaction_question_title">الضغط قبل الإرسال؟</string>
+    <string name="compaction_question_body">سياق هذه المحادثة شبه ممتلئ. يلخّص الضغط السجل لإفساح المجال.</string>
+    <string name="compaction_question_compact">اضغط وأرسل</string>
+    <string name="compaction_question_send">أرسل كما هي</string>
 </resources>

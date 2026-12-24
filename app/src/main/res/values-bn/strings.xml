@@ -349,6 +349,8 @@
     <string name="speech_error_unknown">অজানা ত্রুটি (%1$d)</string>
     <string name="speech_error_no_result">কোনো ফলাফল পাওয়া যায়নি</string>
     <string name="speech_error_start">চালু করতে ত্রুটি: %1$s</string>
+    <string name="speech_error_no_response">স্পিচ রিকগনাইজার (%1$s) শোনা শুরু করেনি। Android সেটিংসে কোন স্পিচ রিকগনিশন সার্ভিস সেট আছে দেখুন।</string>
+    <string name="speech_error_no_response_default">স্পিচ রিকগনাইজার শোনা শুরু করেনি। একটি স্পিচ রিকগনিশন সার্ভিস ইনস্টল ও Android সেটিংসে সেট আছে কিনা দেখুন।</string>
     <string name="notification_runtime_not_installed">লোকাল রানটাইম ইনস্টল করা নেই</string>
     <string name="notification_runtime_setting_up">লোকাল রানটাইম সেট আপ হচ্ছে</string>
     <string name="notification_runtime_starting">লোকাল রানটাইম চালু হচ্ছে</string>
@@ -609,6 +611,8 @@
     <string name="mcp_save_server">সংরক্ষণ</string>
     <string name="mcp_headers_hint">হেডার (প্রতি লাইনে একটি, নাম: মান)</string>
     <string name="mcp_invalid_header">প্রতিটি হেডারের একটি নাম ও মান দরকার, যেমন Authorization: Bearer abc123। এই লাইনটি দেখুন: %1$s</string>
+    <string name="mcp_environment_hint">এনভায়রনমেন্ট ভেরিয়েবল (প্রতি লাইনে একটি, NAME=value)</string>
+    <string name="mcp_invalid_environment">প্রতিটি ভেরিয়েবলের একটি নাম দরকার, যেমন API_KEY=abc123। এই লাইনটি দেখুন: %1$s</string>
     <string name="mcp_remove_confirm_title">%1$s সরাবেন?</string>
     <string name="mcp_remove_confirm_body">AndCode এটি OpenCode-এর সেটিংস থেকে মুছে দেয়, তাই রিস্টার্টের পরেও এটি ফিরে আসবে না।</string>
     <string name="mcp_settings_row">MCP সার্ভার</string>
@@ -619,6 +623,17 @@
     <string name="server_info_tab_commands">কমান্ড</string>
     <string name="server_info_tab_skills">স্কিল</string>
     <string name="server_info_edit_config">কনফিগ সম্পাদনা করুন</string>
+    <string name="server_info_import_config">ইমপোর্ট</string>
+    <string name="server_info_import_title">একটি কনফিগ ইমপোর্ট করুন</string>
+    <string name="server_info_import_hint">একটি opencode.json বা opencode.jsonc পেস্ট করুন। মন্তব্য রাখা যাবে।</string>
+    <string name="server_info_import_review">পর্যালোচনা</string>
+    <string name="server_info_import_confirm_title">এই কনফিগ ইমপোর্ট করবেন?</string>
+    <string name="server_info_import_apply">ইমপোর্ট</string>
+    <string name="server_info_import_nothing">এই কনফিগে ইমপোর্ট করার মতো কিছু নেই। প্রোভাইডার ও মডেল সেটিংস এবং AndCode-এর নিজস্ব MCP সার্ভার যেমন আছে তেমনই থাকবে।</string>
+    <string name="server_info_import_adds">যুক্ত হবে: %1$s</string>
+    <string name="server_info_import_replaced">আগে থেকে সেট করা, বদলে যাবে: %1$s</string>
+    <string name="server_info_import_skipped">AndCode-এ যেমন আছে তেমনই থাকবে: %1$s</string>
+    <string name="server_info_import_invalid">এটি বৈধ কনফিগ নয়: %1$s</string>
     <string name="server_info_no_providers">কোনো প্রোভাইডার কনফিগার করা নেই</string>
     <string name="server_info_no_commands">কোনো কাস্টম কমান্ড নেই</string>
     <string name="server_info_no_skills">কোনো স্কিল নেই</string>
@@ -2373,4 +2388,21 @@
     <string name="remove_chat_quote">উদ্ধৃতি সরান</string>
     <string name="picker_continue_caption">এজেন্ট বদলালেও এই চ্যাট খোলা থাকবে এবং কথোপকথনের প্রসঙ্গ নতুন এজেন্টে চলে যাবে।</string>
     <string name="chat_error_switch_agent">এজেন্ট বদল করুন</string>
+    <string name="folder_actions">ফোল্ডারের কাজ</string>
+    <string name="folder_export_zip">ফোল্ডার ZIP হিসেবে এক্সপোর্ট করুন</string>
+    <string name="folder_import_zip">এখানে ZIP ইমপোর্ট করুন</string>
+    <string name="folder_exported">ফোল্ডার এক্সপোর্ট হয়েছে</string>
+    <string name="folder_exported_skipped">ফোল্ডার এক্সপোর্ট হয়েছে। বাদ পড়া আইটেম (লিংক বা অপাঠ্য ফাইল): %1$d</string>
+    <string name="folder_imported">“%1$s”-এ ইমপোর্ট হয়েছে</string>
+    <string name="folder_archive_failed">কাজটি হয়নি। ফাইল ও খালি জায়গা যাচাই করুন।</string>
+    <string name="compaction_mode_row">চ্যাট প্রায় পূর্ণ হলে</string>
+    <string name="compaction_mode_auto">স্বয়ংক্রিয়ভাবে সংকুচিত করুন</string>
+    <string name="compaction_mode_ask">আগে জিজ্ঞাসা করুন</string>
+    <string name="compaction_mode_off">সংকুচিত করবেন না</string>
+    <string name="compaction_threshold_row">সংকোচনের আগে ব্যবহৃত কনটেক্সট</string>
+    <string name="compaction_threshold_value">%1$d%%</string>
+    <string name="compaction_question_title">পাঠানোর আগে সংকুচিত করবেন?</string>
+    <string name="compaction_question_body">এই চ্যাটের কনটেক্সট প্রায় পূর্ণ। সংকোচন জায়গা করতে ইতিহাসের সারাংশ তৈরি করে।</string>
+    <string name="compaction_question_compact">সংকুচিত করে পাঠান</string>
+    <string name="compaction_question_send">যেমন আছে পাঠান</string>
 </resources>

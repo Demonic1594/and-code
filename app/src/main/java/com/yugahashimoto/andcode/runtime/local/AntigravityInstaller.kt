@@ -1,7 +1,5 @@
 package com.yugahashimoto.andcode.runtime.local
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.File
 
 class AntigravityInstaller(
@@ -27,7 +25,7 @@ class AntigravityInstaller(
         onProgress: (Float) -> Unit = {},
         release: AntigravityRelease,
     ): String =
-        withContext(Dispatchers.IO) {
+        whileUsingRuntimeCache {
             val available = runtimeDirectory.usableSpace
             if (available < AntigravityManifest.MIN_FREE_BYTES) throw InstallerErrors.Antigravity.lowSpace(available)
             val asset = release.asset

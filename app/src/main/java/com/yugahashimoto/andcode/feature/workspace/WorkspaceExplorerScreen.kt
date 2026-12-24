@@ -121,6 +121,7 @@ enum class DiffViewMode { UNIFIED, SPLIT }
 /** Whether the changed file can be opened in the viewer. Deleted files no longer exist on disk. */
 internal fun OpenCodeFileChange.isOpenable(): Boolean = displayPath.isNotBlank() && !status.equals("deleted", ignoreCase = true)
 
+@Suppress("LongMethod", "LongParameterList")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WorkspaceExplorerScreen(
@@ -146,6 +147,7 @@ fun WorkspaceExplorerScreen(
     gitActions: GitActions = GitActions(),
     onOpenCodexHooks: (() -> Unit)? = null,
     fileActions: ExplorerFileActions? = null,
+    archiveActions: ExplorerArchiveActions? = null,
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     // The view model's live branch list and history win over the static ones a caller may pass.
@@ -233,7 +235,7 @@ fun WorkspaceExplorerScreen(
         if (tabManager != null) {
             WorkspaceTabContent(tabManager = tabManager) {
                 when (selectedTab) {
-                    0 -> FilesTab(state, onOpenNode, onNavigateUp, fileActions)
+                    0 -> FilesTab(state, onOpenNode, onNavigateUp, fileActions, archiveActions)
                     1 -> SearchTab(state, onSearch)
                     2 -> ChangesTab(state, shownBranches, onSwitchBranch, onCreateBranch, shownCommits, onOpenChange, gitActions)
                     else -> PrTab(prTitle, prStatus, prDescription)
@@ -241,7 +243,7 @@ fun WorkspaceExplorerScreen(
             }
         } else {
             when (selectedTab) {
-                0 -> FilesTab(state, onOpenNode, onNavigateUp, fileActions)
+                0 -> FilesTab(state, onOpenNode, onNavigateUp, fileActions, archiveActions)
                 1 -> SearchTab(state, onSearch)
                 2 -> ChangesTab(state, shownBranches, onSwitchBranch, onCreateBranch, shownCommits, onOpenChange, gitActions)
                 else -> PrTab(prTitle, prStatus, prDescription)
@@ -417,12 +419,14 @@ private fun TerminalTabPlaceholder() {
     }
 }
 
+@Suppress("LongMethod", "CyclomaticComplexMethod")
 @Composable
 private fun FilesTab(
     state: WorkspaceExplorerUiState,
     onOpenNode: (OpenCodeFileNode) -> Unit,
     onNavigateUp: () -> Unit,
     fileActions: ExplorerFileActions? = null,
+    archiveActions: ExplorerArchiveActions? = null,
 ) {
     // The view model lists folders first, then files, each alphabetically.
     val sorted = state.files
@@ -456,6 +460,7 @@ private fun FilesTab(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                archiveActions?.let { FolderArchiveMenu(state.currentPath, state.archive, it) }
             }
         }
 

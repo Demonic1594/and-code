@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.feature.settings
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -77,6 +78,7 @@ fun McpScreen(
                         authNotRemovedMessage = context.getString(R.string.mcp_auth_not_removed),
                         authFailedTemplate = context.getString(R.string.mcp_auth_failed_status),
                         invalidHeaderTemplate = context.getString(R.string.mcp_invalid_header),
+                        invalidEnvironmentTemplate = context.getString(R.string.mcp_invalid_environment),
                     )
                 },
         )
@@ -167,6 +169,7 @@ fun McpScreen(
             onCommandChange = viewModel::updateAddCommand,
             onUrlChange = viewModel::updateAddUrl,
             onHeadersChange = viewModel::updateAddHeaders,
+            onEnvironmentChange = viewModel::updateAddEnvironment,
             onConfirm = viewModel::addServer,
             onDismiss = viewModel::dismissAddDialog,
         )
@@ -497,12 +500,31 @@ private fun McpSuggestionCard(
 }
 
 @Composable
+private fun McpEntryLinesField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    @StringRes labelRes: Int,
+    placeholder: String,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(stringResource(labelRes)) },
+        placeholder = { Text(placeholder) },
+        modifier = Modifier.fillMaxWidth(),
+        minLines = 2,
+        maxLines = 5,
+    )
+}
+
+@Composable
 private fun McpAddDialog(
     state: McpUiState,
     onNameChange: (String) -> Unit,
     onCommandChange: (String) -> Unit,
     onUrlChange: (String) -> Unit,
     onHeadersChange: (String) -> Unit,
+    onEnvironmentChange: (String) -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -535,16 +557,13 @@ private fun McpAddDialog(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
-                if (state.supportsHeaders && state.addUrl.isNotBlank()) {
-                    OutlinedTextField(
-                        value = state.addHeaders,
-                        onValueChange = onHeadersChange,
-                        label = { Text(stringResource(R.string.mcp_headers_hint)) },
-                        placeholder = { Text("Authorization: Bearer …") },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 2,
-                        maxLines = 5,
-                    )
+                // Headers go with a remote server and environment variables with a local one,
+                // both OpenCode only.
+                when {
+                    !state.supportsHeaders -> Unit
+                    state.addUrl.isNotBlank() ->
+                        McpEntryLinesField(state.addHeaders, onHeadersChange, R.string.mcp_headers_hint, "Authorization: Bearer …")
+                    else -> McpEntryLinesField(state.addEnvironment, onEnvironmentChange, R.string.mcp_environment_hint, "API_KEY=…")
                 }
                 Text(
                     stringResource(R.string.mcp_add_help),

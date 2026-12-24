@@ -102,7 +102,8 @@ internal class ModelSelection(
     /** What [selectionRevision] stood at when something began that may put a model on the chat; see [ChatHistory]. */
     val revision: Long get() = selectionRevision
 
-    private var contextLimit: Long = 0L
+    var contextLimit: Long = 0L
+        private set
 
     /** Codex fast-mode user choice; null follows the selected model's own default. */
     private var codexFastMode: Boolean? = initialCodexFastMode
@@ -355,12 +356,4 @@ internal class ModelSelection(
     /** Whether the next prompt runs in ultracode: the user's choice, on a model that supports it. */
     val ultracodeForPrompt: Boolean
         get() = selectedUltracodeAvailable && claudeUltracode
-
-    /**
-     * Measured against the model's listed limit only, never [ChatUiState.contextWindow]: an agent that
-     * reports its own window (Codex) compacts on its own, and is compacted on request from the sheet.
-     */
-    fun shouldSummarizeBeforePrompt(): Boolean =
-        contextLimit > 0L &&
-            uiState.value.contextTokensUsed.toDouble() / contextLimit.toDouble() >= 0.9
 }

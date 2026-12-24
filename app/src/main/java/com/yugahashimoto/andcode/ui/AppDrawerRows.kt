@@ -547,6 +547,8 @@ internal fun DrawerChatRow(
     isSelected: Boolean = false,
     selectionMode: Boolean = false,
     indented: Boolean = false,
+    /** A sub-chat, stepped in further than the chat that started it. */
+    nested: Boolean = false,
     /** Null for a remote runtime; the list now spans every agent, so rows have to say which. */
     agent: LocalAgent? = null,
     relativeTime: String = "",
@@ -578,7 +580,12 @@ internal fun DrawerChatRow(
                         onClick = if (selectionMode) onToggleSelection else onClick,
                         onLongClick = if (selectionMode) null else onLongClick,
                     )
-                    .padding(start = if (indented) 14.dp else 10.dp, end = Spacing.md, top = Spacing.sm, bottom = Spacing.sm),
+                    .padding(
+                        start = (if (indented) 14.dp else 10.dp) + if (nested) 20.dp else 0.dp,
+                        end = Spacing.md,
+                        top = Spacing.sm,
+                        bottom = Spacing.sm,
+                    ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {

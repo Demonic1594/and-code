@@ -419,6 +419,8 @@
     <string name="speech_error_unknown">未知错误（%1$d）</string>
     <string name="speech_error_no_result">没有识别结果</string>
     <string name="speech_error_start">启动错误：%1$s</string>
+    <string name="speech_error_no_response">语音识别服务（%1$s）没有开始聆听。请在 Android 设置中检查所选的语音识别服务。</string>
+    <string name="speech_error_no_response_default">语音识别服务没有开始聆听。请确认已安装语音识别服务，并在 Android 设置中选中它。</string>
 
     <string name="notification_runtime_not_installed">本地运行时未安装</string>
     <string name="notification_runtime_setting_up">正在设置本地 OpenCode</string>
@@ -732,6 +734,8 @@
     <string name="mcp_save_server">保存</string>
     <string name="mcp_headers_hint">请求头（每行一个，名称: 值）</string>
     <string name="mcp_invalid_header">每个请求头都需要名称和值，例如 Authorization: Bearer abc123。请检查这一行：%1$s</string>
+    <string name="mcp_environment_hint">环境变量（每行一个，名称=值）</string>
+    <string name="mcp_invalid_environment">每个变量都需要名称，例如 API_KEY=abc123。请检查这一行：%1$s</string>
     <string name="mcp_remove_confirm_title">删除 %1$s？</string>
     <string name="mcp_remove_confirm_body">AndCode 会将其从 OpenCode 的设置中删除，重启后也不会恢复。</string>
     <string name="mcp_settings_row">MCP 服务器</string>
@@ -767,6 +771,17 @@
     <string name="server_info_tab_commands">命令</string>
     <string name="server_info_tab_skills">技能</string>
     <string name="server_info_edit_config">编辑配置</string>
+    <string name="server_info_import_config">导入</string>
+    <string name="server_info_import_title">导入配置</string>
+    <string name="server_info_import_hint">粘贴 opencode.json 或 opencode.jsonc，可以包含注释。</string>
+    <string name="server_info_import_review">检查</string>
+    <string name="server_info_import_confirm_title">导入此配置吗？</string>
+    <string name="server_info_import_apply">导入</string>
+    <string name="server_info_import_nothing">此配置中没有可导入的内容。提供商和模型设置以及 AndCode 自带的 MCP 服务器保持不变。</string>
+    <string name="server_info_import_adds">合并：%1$s</string>
+    <string name="server_info_import_replaced">已有设置，将被替换：%1$s</string>
+    <string name="server_info_import_skipped">在 AndCode 中保持不变：%1$s</string>
+    <string name="server_info_import_invalid">这不是有效的配置：%1$s</string>
     <string name="server_info_no_providers">没有已配置的提供商</string>
     <string name="server_info_no_commands">没有自定义命令</string>
     <string name="server_info_no_skills">没有可用的技能</string>
@@ -2400,4 +2415,21 @@
     <string name="remove_chat_quote">移除引用</string>
     <string name="picker_continue_caption">切换智能体后，当前对话会保持打开，并将上下文交给新的智能体。</string>
     <string name="chat_error_switch_agent">切换智能体</string>
+    <string name="folder_actions">文件夹操作</string>
+    <string name="folder_export_zip">将文件夹导出为 ZIP</string>
+    <string name="folder_import_zip">在此导入 ZIP</string>
+    <string name="folder_exported">文件夹已导出</string>
+    <string name="folder_exported_skipped">文件夹已导出。未包含的项目（链接或无法读取的文件）：%1$d</string>
+    <string name="folder_imported">已导入到“%1$s”</string>
+    <string name="folder_archive_failed">操作失败。请检查文件和可用空间。</string>
+    <string name="compaction_mode_row">上下文接近上限时</string>
+    <string name="compaction_mode_auto">自动压缩</string>
+    <string name="compaction_mode_ask">发送前询问</string>
+    <string name="compaction_mode_off">不压缩</string>
+    <string name="compaction_threshold_row">触发压缩的上下文用量</string>
+    <string name="compaction_threshold_value">%1$d%%</string>
+    <string name="compaction_question_title">发送前压缩吗？</string>
+    <string name="compaction_question_body">此对话的上下文快满了。压缩会总结历史记录以腾出空间。</string>
+    <string name="compaction_question_compact">压缩并发送</string>
+    <string name="compaction_question_send">直接发送</string>
 </resources>

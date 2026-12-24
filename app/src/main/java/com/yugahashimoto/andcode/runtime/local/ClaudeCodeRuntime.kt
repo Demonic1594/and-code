@@ -629,6 +629,9 @@ class ClaudeCodeRuntime(
             // running would carry on detached. See [killProcessTree].
             if (session.process.isAlive) endProcessTree(session.process)
         }
+        // The hook waiting on a prompt died with the process, so nothing would read an answer to it
+        // or remove it, and it came back on every start (#852).
+        runCatching { permissionBridge.discardSession(sessionId) }
         messageStore.flush()
     }
 
@@ -781,7 +784,7 @@ class ClaudeCodeRuntime(
                 permissionMode
             }
 
-        val stderrLog = File(runtimeDirectory, "logs/claude-stderr.log").also { it.parentFile?.mkdirs() }
+        val stderrLog = agentStderrLog(runtimeDirectory, "claude-stderr.log")
         val process =
             ProcessBuilder(
                 ClaudeSandboxLauncher.command(
@@ -1375,7 +1378,7 @@ class ClaudeCodeRuntime(
         val runtime = installedRuntimeProvider() ?: return null
         if (!ClaudeCodeInstaller.isInstalledIn(runtime.rootfs)) return null
         ClaudeCodeInstaller.ensureDnsPreload(runtime.rootfs)
-        val stderrLog = File(runtimeDirectory, "logs/claude-stderr.log").also { it.parentFile?.mkdirs() }
+        val stderrLog = agentStderrLog(runtimeDirectory, "claude-stderr.log")
         val process =
             runCatching {
                 ProcessBuilder(

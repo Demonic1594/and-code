@@ -7,6 +7,8 @@ import com.yugahashimoto.andcode.core.api.selectablePrimaryAgents
 import com.yugahashimoto.andcode.data.connection.SecureSettingsRepository
 import com.yugahashimoto.andcode.feature.agentchat.AgentChatLimits
 import com.yugahashimoto.andcode.feature.assistant.TtsTuning
+import com.yugahashimoto.andcode.feature.chat.CompactionMode
+import com.yugahashimoto.andcode.feature.chat.CompactionPolicy
 import com.yugahashimoto.andcode.feature.wakeword.WakeWordGrammar
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -94,6 +96,8 @@ data class AppPreferences(
     val autoArchiveStaleDays: Int = 30,
     val autoArchiveMaxSessionsEnabled: Boolean = false,
     val autoArchiveMaxSessions: Int = 50,
+    val compactionMode: String = "auto",
+    val compactionThresholdPercent: Int = 90,
     /** Opt-in: shows the drawer action to import Claude Code sessions started in the terminal. */
     val claudeImportTerminalSessionsEnabled: Boolean = false,
     /** Opt-in: floats the running chat's task list over other apps; see the overlay feature. */
@@ -169,6 +173,8 @@ class AppPreferencesRepository(
                 autoArchiveStaleDays = settings.autoArchiveStaleDays,
                 autoArchiveMaxSessionsEnabled = settings.autoArchiveMaxSessionsEnabled,
                 autoArchiveMaxSessions = settings.autoArchiveMaxSessions,
+                compactionMode = settings.compactionMode,
+                compactionThresholdPercent = settings.compactionThresholdPercent,
                 claudeImportTerminalSessionsEnabled = settings.claudeImportTerminalSessionsEnabled,
                 floatingTodoOverlayEnabled = settings.floatingTodoOverlayEnabled,
             ),
@@ -661,6 +667,24 @@ class AppPreferencesRepository(
         settings.autoArchiveMaxSessions = clamped
         mutableState.update { it.copy(autoArchiveMaxSessions = clamped) }
     }
+
+    fun setCompactionMode(mode: String) {
+        settings.compactionMode = mode
+        mutableState.update { it.copy(compactionMode = mode) }
+    }
+
+    fun setCompactionThresholdPercent(percent: Int) {
+        val clamped =
+            percent.coerceIn(CompactionPolicy.MIN_THRESHOLD_PERCENT, CompactionPolicy.MAX_THRESHOLD_PERCENT)
+        settings.compactionThresholdPercent = clamped
+        mutableState.update { it.copy(compactionThresholdPercent = clamped) }
+    }
+
+    fun compactionPolicy(): CompactionPolicy =
+        CompactionPolicy(
+            mode = CompactionMode.fromKey(state.value.compactionMode),
+            thresholdPercent = state.value.compactionThresholdPercent,
+        )
 
     fun setClaudeImportTerminalSessionsEnabled(enabled: Boolean) {
         settings.claudeImportTerminalSessionsEnabled = enabled

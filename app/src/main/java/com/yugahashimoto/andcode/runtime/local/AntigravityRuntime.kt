@@ -244,7 +244,7 @@ class AntigravityRuntime(
             val runtime = installedRuntimeProvider() ?: return@runCatching emptyList()
             val workspace = File(runtimeDirectory, "workspace").apply { mkdirs() }
             AntigravityProcessGate.exclusive {
-                val stderrLog = File(runtimeDirectory, "logs/agy-stderr.log").also { it.parentFile?.mkdirs() }
+                val stderrLog = agentStderrLog(runtimeDirectory, "agy-stderr.log")
                 val result =
                     with(AntigravityProcessGate) {
                         ProcessBuilder(AntigravitySandboxLauncher.command(runtime, workspace.absolutePath, listOf("models"), false))
@@ -361,8 +361,11 @@ class AntigravityRuntime(
                 // the user was watching with no reply at all. Different sessions still run
                 // concurrently; only this session's next turn waits.
                 withSessionLock(sessionId) {
-                    if (deletedSessions.contains(sessionId)) error("Chat was deleted")
-                    val record0 = records[sessionId] ?: AntigravitySessionRecord(sessionId, null, workspace)
+                    val record0 =
+                        synchronized(records) {
+                            if (deletedSessions.contains(sessionId)) error("Chat was deleted")
+                            records[sessionId] ?: AntigravitySessionRecord(sessionId, null, workspace)
+                        }
                     val effectiveConversationId = record0.conversationId ?: conversationId
                     // Materialize non-image attachments in /workspace so the agent can read them;
                     // inline data-URI images are sent directly as ACP image prompt blocks.
@@ -412,14 +415,13 @@ class AntigravityRuntime(
                             variant = variant,
                             permissionMode = permissionMode,
                         )
-                    if (!deletedSessions.contains(sessionId)) {
-                        turnResult.assistantMessage?.let { storeAssistant(sessionId, it, model) }
-                        // From the record as it is now, not as the turn found it: a name, model or mode
-                        // the user changed while the turn ran must not be put back.
-                        records[sessionId] =
-                            (records[sessionId] ?: record0).afterTurn(turnResult.acpSessionId, System.currentTimeMillis())
-                        persistRecords()
-                    }
+                    commitTurnResult(
+                        sessionId = sessionId,
+                        fallbackRecord = record0,
+                        acpSessionId = turnResult.acpSessionId,
+                        assistantMessage = turnResult.assistantMessage,
+                        model = model,
+                    )
                     events.tryEmit(OpenCodeEvent.SessionIdle(sessionId))
                     backgroundScope.launch { refreshRateLimits() }
                     turnResult.finalText
@@ -457,16 +459,10 @@ class AntigravityRuntime(
     fun workspacePaths(): List<String> = synchronized(records) { records.values.map { it.workspace }.distinct() }
 
     /** Marks a session archived; see [AntigravitySessionRecord.archived]. */
-    fun archive(sessionId: String): AntigravitySessionRecord? {
-        val archived =
-            synchronized(records) {
-                val record = records[sessionId] ?: return null
-                if (record.archived) return record
-                record.copy(archived = true, archivedAt = System.currentTimeMillis()).also { records[sessionId] = it }
-            }
-        persistRecords()
-        return archived
-    }
+    fun archive(sessionId: String): AntigravitySessionRecord? =
+        records.updateRecord(sessionId, ::persistRecords) { record ->
+            if (record.archived) record else record.copy(archived = true, archivedAt = System.currentTimeMillis())
+        }
 
     /** Archived chats, the counterpart of [listSessions]. */
     fun listArchivedSessions(directory: String?): List<AntigravitySessionRecord> =
@@ -477,16 +473,10 @@ class AntigravityRuntime(
         }
 
     /** Brings an archived chat back to the drawer. */
-    fun unarchive(sessionId: String): AntigravitySessionRecord? {
-        val restored =
-            synchronized(records) {
-                val record = records[sessionId] ?: return null
-                if (!record.archived) return record
-                record.copy(archived = false, archivedAt = null).also { records[sessionId] = it }
-            }
-        persistRecords()
-        return restored
-    }
+    fun unarchive(sessionId: String): AntigravitySessionRecord? =
+        records.updateRecord(sessionId, ::persistRecords) { record ->
+            if (!record.archived) record else record.copy(archived = false, archivedAt = null)
+        }
 
     fun listMessages(sessionId: String): List<OpenCodeMessage> =
         messageStore.list(sessionId).also { messages ->
@@ -499,19 +489,23 @@ class AntigravityRuntime(
 
     /** Deletes the chat's record, messages and attachments, and the CLI's own copy of the conversation. */
     fun remove(sessionId: String): Boolean {
-        deletedSessions.add(sessionId)
+        val record =
+            synchronized(records) {
+                deletedSessions.add(sessionId)
+                records.remove(sessionId)
+            }
+        record?.conversationId?.let { conversationId ->
+            currentRootfs()?.let { AgentTranscriptFiles.deleteAntigravity(it, listOf(conversationId)) }
+        }
         backgroundScope.launch {
             abort(sessionId)
             acpBridge.forgetSession(sessionId)
         }
-        val record = records.remove(sessionId)
-        val removed = record != null
-        record?.conversationId?.let { conversationId ->
-            currentRootfs()?.let { AgentTranscriptFiles.deleteAntigravity(it, listOf(conversationId)) }
-        }
         subagentTails.values.filter { it.first == sessionId }.forEach { it.second.cancel() }
-        synchronized(subagentLock) { pendingSubagentParts.values.removeIf { it.sessionId == sessionId } }
-        messageStore.remove(sessionId)
+        synchronized(subagentLock) {
+            pendingSubagentParts.values.removeIf { it.sessionId == sessionId }
+            messageStore.remove(sessionId)
+        }
         val safeSession = antigravitySessionDirectoryName(sessionId)
         // The workspace is the guest's: never follow a link it left among the attachments or prompts.
         val workspaceDir = File(runtimeDirectory, "workspace")
@@ -519,7 +513,7 @@ class AntigravityRuntime(
         GuestFiles.deleteTree(workspaceDir, "$ANTIGRAVITY_PROMPTS_DIRECTORY/$safeSession")
         persistRecords()
         persistMessages()
-        return removed
+        return record != null
     }
 
     fun create(
@@ -528,9 +522,11 @@ class AntigravityRuntime(
         title: String? = null,
         permissionMode: AntigravityPermissionMode = AntigravityPermissionMode.DEFAULT,
     ) {
-        deletedSessions.remove(sessionId)
-        records[sessionId] =
-            AntigravitySessionRecord(sessionId, null, workspace, title = title, permissionMode = permissionMode.cliValue)
+        synchronized(records) {
+            deletedSessions.remove(sessionId)
+            records[sessionId] =
+                AntigravitySessionRecord(sessionId, null, workspace, title = title, permissionMode = permissionMode.cliValue)
+        }
         persistRecords()
     }
 
@@ -540,9 +536,7 @@ class AntigravityRuntime(
         model: String?,
         variant: String?,
     ) {
-        val record = records[sessionId] ?: return
-        records[sessionId] = record.copy(model = model, variant = variant)
-        persistRecords()
+        records.updateRecord(sessionId, ::persistRecords) { it.copy(model = model, variant = variant) }
     }
 
     /** Renames a session; see [AntigravitySessionRecord.title]. */
@@ -550,9 +544,7 @@ class AntigravityRuntime(
         sessionId: String,
         title: String,
     ) {
-        val record = records[sessionId] ?: return
-        records[sessionId] = record.copy(title = title, updatedAt = System.currentTimeMillis())
-        persistRecords()
+        records.updateRecord(sessionId, ::persistRecords) { it.copy(title = title, updatedAt = System.currentTimeMillis()) }
     }
 
     /**
@@ -644,9 +636,26 @@ class AntigravityRuntime(
         sessionId: String,
         mode: AntigravityPermissionMode,
     ) {
-        val record = records[sessionId] ?: return
-        records[sessionId] = record.copy(permissionMode = mode.cliValue)
+        records.updateRecord(sessionId, ::persistRecords) { it.copy(permissionMode = mode.cliValue) }
+    }
+
+    /**
+     * Commits a completed turn against the latest [AntigravitySessionRecord] so metadata edits made
+     * while the turn was in flight (renames, archive/unarchive, model or permission-mode changes)
+     * are preserved, and a session deleted mid-turn is never resurrected.
+     */
+    internal fun commitTurnResult(
+        sessionId: String,
+        fallbackRecord: AntigravitySessionRecord,
+        acpSessionId: String,
+        assistantMessage: OpenCodeMessage?,
+        model: String?,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (!records.commitTurn(deletedSessions, sessionId, fallbackRecord, acpSessionId, now)) return false
+        assistantMessage?.let { storeAssistant(sessionId, it, model) }
         persistRecords()
+        return true
     }
 
     fun abortAll() {
@@ -678,7 +687,7 @@ class AntigravityRuntime(
         val runtime = installedRuntimeProvider() ?: error("Linux environment is not installed")
         require(isInstalled()) { "Antigravity is not installed" }
         val workspaceHostDir = File(runtimeDirectory, "workspace").apply { mkdirs() }
-        val stderrLog = File(runtimeDirectory, "logs/agy-stderr.log").also { it.parentFile?.mkdirs() }
+        val stderrLog = agentStderrLog(runtimeDirectory, "agy-stderr.log")
         val process =
             AntigravityProcessGate.acquireThenRelease(PROCESS_STARTUP_GRACE_MS) {
                 ProcessBuilder(
@@ -821,16 +830,19 @@ class AntigravityRuntime(
         assistant: OpenCodeMessage,
         model: String?,
     ) {
-        synchronized(subagentLock) {
-            messageStore.append(
-                sessionId,
-                assistant.copy(
-                    info = assistant.info.copy(model = model?.let { OpenCodeModelReference(AntigravityModels.PROVIDER_ID, it) }),
-                    parts = assistant.parts.map { part -> part.id?.let(pendingSubagentParts::remove) ?: part },
-                ),
-            )
-        }
-        persistMessages()
+        val stored =
+            synchronized(subagentLock) {
+                if (deletedSessions.contains(sessionId)) return@synchronized false
+                messageStore.append(
+                    sessionId,
+                    assistant.copy(
+                        info = assistant.info.copy(model = model?.let { OpenCodeModelReference(AntigravityModels.PROVIDER_ID, it) }),
+                        parts = assistant.parts.map { part -> part.id?.let(pendingSubagentParts::remove) ?: part },
+                    ),
+                )
+                true
+            }
+        if (stored) persistMessages()
     }
 
     private fun publishSubagent(
@@ -885,6 +897,42 @@ class AntigravityRuntime(
         messageStore.flush()
     }
 }
+
+private inline fun MutableMap<String, AntigravitySessionRecord>.updateRecord(
+    sessionId: String,
+    persist: () -> Unit,
+    transform: (AntigravitySessionRecord) -> AntigravitySessionRecord,
+): AntigravitySessionRecord? {
+    val updated =
+        synchronized(this) {
+            val record = this[sessionId] ?: return null
+            val next = transform(record)
+            if (next == record) return record
+            this[sessionId] = next
+            next
+        }
+    persist()
+    return updated
+}
+
+private fun MutableMap<String, AntigravitySessionRecord>.commitTurn(
+    deletedSessions: Set<String>,
+    sessionId: String,
+    fallbackRecord: AntigravitySessionRecord,
+    acpSessionId: String,
+    now: Long,
+): Boolean =
+    synchronized(this) {
+        if (deletedSessions.contains(sessionId)) return@synchronized false
+        val current = this[sessionId] ?: fallbackRecord
+        this[sessionId] =
+            current.copy(
+                conversationId = acpSessionId,
+                updatedAt = now,
+                lastStep = current.lastStep + 1,
+            )
+        true
+    }
 
 private fun writeAtomically(
     destination: File,

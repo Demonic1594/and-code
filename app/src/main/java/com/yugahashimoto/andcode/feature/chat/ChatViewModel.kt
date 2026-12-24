@@ -215,6 +215,8 @@ class ChatViewModel(
      * the screen but keeps the view model (see AppLanguage.stringResolver).
      */
     private val compactFailedMessage: () -> String = { "Could not compact the conversation" },
+    /** When to compact a nearly full chat before the next prompt; read at each send. */
+    private val compactionPolicy: () -> CompactionPolicy = { CompactionPolicy() },
     /** Shown when the runtime refused an answer to a permission card; localized by the app. */
     private val permissionNotAppliedMessage: () -> String = { "OpenCode could not apply that permission response" },
     /** Shown on a question card submitted without an answer to every question; localized by the app. */
@@ -450,9 +452,19 @@ class ChatViewModel(
             refreshContextUsage = { contextUsage.refresh(it) },
             onSettled = {
                 onSessionCreated()
+                refreshSettledTitle()
                 heldPrompts.drain()
             },
             unrecordedPromptIds = undelivered::pendingIds,
+        )
+
+    private val promptCompaction =
+        ChatPromptCompaction(
+            backend = backend,
+            uiState = _uiState,
+            policy = compactionPolicy,
+            modelContextLimit = { modelSelection.contextLimit },
+            saveDraft = { sessionId, text -> saveDraft(sessionId, text) },
         )
 
     // Typed explicitly: the restore points' callback drains it and its restoreInFlight reads them, a
@@ -1291,6 +1303,7 @@ class ChatViewModel(
 
     /** What [rememberRunningChat] keeps, and the effort of the chat being left for the session it may still get. */
     private fun leaveChat() {
+        promptCompaction.withdrawQuestion()
         rememberRunningChat()
         draftEffort.onLeave = _uiState.value.effort
         draftEffort = DraftEffort()
@@ -1749,7 +1762,63 @@ class ChatViewModel(
         _uiState.update { it.copy(editDraft = null, editDraftJoinsInput = false) }
     }
 
+    /**
+     * The runtime names a chat while its first turn runs, after the read right after sending, and some
+     * never announce it (OpenCode on this device); so the title is read again now the turn is over.
+     */
+    private fun refreshSettledTitle() {
+        val currentBackend = backend ?: return
+        val sessionId = _uiState.value.sessionId ?: return
+        viewModelScope.launch { sentTurn.refreshTitleAfterSend(currentBackend, sessionId) }
+    }
+
     fun sendMessage(text: String) = send(text, fromComposer = true)
+
+    /** Sends the prompt [ChatUiState.compactionQuestion] held back, compacting first when [compact] is true. */
+    fun answerCompactionQuestion(compact: Boolean) {
+        val question = promptCompaction.takeQuestion() ?: return
+        send(question.text, fromComposer = true, compactFirst = compact)
+    }
+
+    /** Puts the held prompt back in the composer, unsent. Attachments never left it. */
+    fun dismissCompactionQuestion() {
+        val question = promptCompaction.takeQuestion() ?: return
+        returnToComposer(question.text)
+        heldPrompts.drain()
+    }
+
+    private fun returnToComposer(text: String) {
+        if (text.isNotBlank()) _uiState.update { it.copy(editDraft = text, editDraftJoinsInput = true) }
+    }
+
+    /**
+     * A prompt whose compaction was stopped comes back to the composer, unsent, as if it had not
+     * been sent: the stop was for the whole send. In another chat by now, its text is kept as the
+     * draft of the chat it was for.
+     */
+    private fun returnStoppedPrompt(
+        sessionId: String,
+        bubble: ChatMessage,
+        text: String,
+        held: QueuedPrompt?,
+    ) {
+        undelivered.forget(bubble.id)
+        if (_uiState.value.sessionId != sessionId) {
+            saveDraft(sessionId, text)
+            return
+        }
+        returnToComposer(text)
+        _uiState.update {
+            it.copy(
+                messages = it.messages.filterNot { message -> message.id == bubble.id },
+                isRunning = false,
+                isThinking = false,
+                // Its own attachments are still in the composer; a held prompt's never were.
+                attachments = it.attachments + held?.attachments.orEmpty(),
+                imagePreviews = it.imagePreviews + held?.imagePreviews.orEmpty(),
+            )
+        }
+    }
 
     /**
      * Sends review comments from the diff review screen. Unlike [sendMessage] it leaves the
@@ -1785,6 +1854,8 @@ class ChatViewModel(
          * where the user may be writing the next message.
          */
         held: QueuedPrompt? = null,
+        /** The user's answer to [ChatUiState.compactionQuestion]; null when they were not asked. */
+        compactFirst: Boolean? = null,
     ) {
         // A rewind or its undo in flight decides which messages the next one follows; the screen
         // holds the composer until it lands.
@@ -1944,6 +2015,8 @@ class ChatViewModel(
             if (usesComposer) _uiState.update { it.copy(attachments = emptyList(), imagePreviews = emptyList()) }
             return
         }
+        // Only a prompt the user is sending right now is worth a question; a held one goes as it is.
+        if (usesComposer && compactFirst == null && promptCompaction.ask(normalized)) return
         val interrupting = _uiState.value.isRunning
         // The position this message takes among the user's messages, which names its snapshot.
         val turnAtSend = sentTurns()
@@ -2019,13 +2092,11 @@ class ChatViewModel(
                     adoptContinuation(session.id, prefixSnapshot, sourceLabelSnapshot, draftGeneration)
                     trackOutgoingPrompt(session.id, userMessage.id, currentBackend as? RuntimeTarget, interrupting)
                 }
-                if (existingSessionId != null && modelSelection.shouldSummarizeBeforePrompt()) {
-                    runCatching {
-                        currentBackend.summarizeSession(
-                            sessionId = targetSessionId,
-                            providerId = requireNotNull(providerAtSend),
-                            modelId = requireNotNull(modelAtSend),
-                        )
+                if (existingSessionId != null && promptCompaction.isDue(compactFirst)) {
+                    if (!promptCompaction.compact(currentBackend, targetSessionId, providerAtSend, modelAtSend)) {
+                        if (_uiState.value.chatGeneration == draftGeneration) restorePendingHandoffContext(handoffContextSnapshot)
+                        returnStoppedPrompt(targetSessionId, userMessage, if (held == null) normalized else outgoingText, held)
+                        return@runCatching
                     }
                     contextUsage.refresh(targetSessionId)
                 }
@@ -2361,6 +2432,7 @@ class ChatViewModel(
         // Stopping by hand ends the turn outright, so the idle it produces is the one the chat is
         // waiting for rather than a leftover to skip past.
         turnEnd.closeInterruptWindow(sessionId)
+        promptCompaction.onStop(sessionId)
         viewModelScope.launch {
             onSessionAborted(sessionId)
             runCatching { currentBackend.abortSession(sessionId) }
@@ -2456,6 +2528,7 @@ class ChatViewModel(
             is OpenCodeEvent.QuestionReplied -> questions.onQuestionReplied(event, activeSession)
             is OpenCodeEvent.PermissionReplied -> permissions.onPermissionReplied(event, activeSession)
             is OpenCodeEvent.SessionStatusChanged -> {
+                if (event.status == "idle" && promptCompaction.isCompacting(event.sessionId)) return
                 if (event.status == "idle" && !turnEnd.isInterrupting(event.sessionId)) runningChats.remove(event.sessionId)
                 // session.idle is deprecated in favour of session.status; treat idle the same way,
                 // and let a busy status pick up a run that was started from another client.
@@ -2489,6 +2562,8 @@ class ChatViewModel(
                 }
             }
             is OpenCodeEvent.SessionIdle -> {
+                // A compaction before a prompt ends with an idle of its own, but the send is not over.
+                if (promptCompaction.isCompacting(event.sessionId)) return
                 if (!turnEnd.isInterrupting(event.sessionId)) runningChats.remove(event.sessionId)
                 if (event.sessionId != activeSession) return
                 if (subagentView.holdParentIdle()) return
@@ -2547,7 +2622,8 @@ class ChatViewModel(
                     transientRecovery.scheduleTransientRecovery()
                 }
             }
-            is OpenCodeEvent.SessionCreated -> lineage.remember(event.session.id, event.session.parentId)
+            // A new sub-chat is listed under its chat in the drawer, which reads the catalog.
+            is OpenCodeEvent.SessionCreated -> if (lineage.remember(event.session.id, event.session.parentId)) onSessionCreated()
             is OpenCodeEvent.SessionUpdated -> {
                 lineage.remember(event.session.id, event.session.parentId)
                 // A rewind made permanent, or made or undone elsewhere (another device, the TUI).

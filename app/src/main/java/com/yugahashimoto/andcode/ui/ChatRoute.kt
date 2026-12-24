@@ -493,6 +493,8 @@ internal fun ChatRoute( // skipcq: KT-R1006
             onSaveDraft = { sessionId, text -> chatViewModel.saveDraft(sessionId, text) },
             savedPrompts = preferences.savedPrompts,
             onRefreshRepoPrompts = chatViewModel::refreshRepoPrompts,
+            onAnswerCompactionQuestion = chatViewModel::answerCompactionQuestion,
+            onDismissCompactionQuestion = chatViewModel::dismissCompactionQuestion,
             sessionTools = tools.state,
             sessionToolsActions = tools.actions,
         )

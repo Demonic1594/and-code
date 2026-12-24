@@ -308,6 +308,8 @@ data class ChatUiState(
     val contextBreakdown: ContextBreakdownState = ContextBreakdownState.Hidden,
     /** True when the agent compacts a chat on request, so the context window sheet offers it. */
     val compactAvailable: Boolean = false,
+    /** Set while a send waits for the user to decide about compacting first. */
+    val compactionQuestion: CompactionQuestion? = null,
     /** True when the agent answers side questions (`/btw`), so the composer offers the command. */
     val sideQuestionsAvailable: Boolean = false,
     /** The side question open in its sheet, asked in the chat it names; null when none is. */

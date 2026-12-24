@@ -8,14 +8,15 @@ package com.yugahashimoto.andcode.feature.chat
 internal class SessionLineage {
     private val parents = mutableMapOf<String, String>()
 
+    /** Returns true when [childId]'s parent was not known before. */
     fun remember(
         childId: String,
         parentId: String?,
-    ) {
+    ): Boolean {
         val child = childId.trim()
         val parent = parentId?.trim().orEmpty()
-        if (child.isEmpty() || parent.isEmpty() || child == parent) return
-        parents[child] = parent
+        if (child.isEmpty() || parent.isEmpty() || child == parent) return false
+        return parents.put(child, parent) != parent
     }
 
     /** Whether [sessionId] was started, directly or through other subagents, by [ancestorId]. */

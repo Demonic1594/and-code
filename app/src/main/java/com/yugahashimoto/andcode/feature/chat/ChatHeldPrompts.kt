@@ -98,6 +98,8 @@ internal class ChatHeldPrompts(
     fun drain() {
         // A read-only subagent view cannot send; the queue waits for the parent chat.
         if (uiState.value.isReadOnly) return
+        // A send is waiting for the user to decide about compacting: it goes first, or drains after.
+        if (uiState.value.compactionQuestion != null) return
         // Held, not dropped: send() refuses while a rewind lands, and the rewind drains after.
         if (uiState.value.isRewinding || restoreInFlight()) return
         val queued = messageQueue.value

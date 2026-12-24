@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -75,6 +76,8 @@ data class DrawerRecentSession(
     val agent: LocalAgent? = null,
     /** The newest pull request this chat linked, once GitHub has reported its state. */
     val pullRequest: PullRequestStatus? = null,
+    /** The chats this one started (subagents), drawn nested under it; see [visibleSubchats]. */
+    val subchats: List<DrawerRecentSession> = emptyList(),
 )
 
 /** An agent offered by the drawer's switcher. */
@@ -145,6 +148,8 @@ fun AppDrawerContent(
     onRenameChat: (String, String?, String) -> Unit = { _, _, _ -> },
     /** The chat open on the chat screen, highlighted in the list; see [drawerCurrentSessionId]. */
     currentSessionId: String? = null,
+    /** The open sub-chat, highlighted under its chat; see [drawerCurrentSubchatId]. */
+    currentSubchatId: String? = null,
     modifier: Modifier = Modifier,
 ) {
     var selectedSessionIds by remember { mutableStateOf(setOf<String>()) }
@@ -180,7 +185,7 @@ fun AppDrawerContent(
             status = session.status,
             hasAttention = session.hasAttention,
             isRunning = session.isRunning,
-            isCurrent = session.id == currentSessionId,
+            isCurrent = session.id == currentSessionId && session.subchats.none { it.id == currentSubchatId },
             hasUnread = session.hasUnread,
             isSelected = session.id in selectedSessionIds,
             selectionMode = selectionMode,
@@ -192,6 +197,24 @@ fun AppDrawerContent(
             onLongClick = { enterSelectionMode(session.id) },
             onToggleSelection = { toggleSelection(session.id) },
         )
+        // Left out while selecting: the bulk actions act on whole chats.
+        if (!selectionMode) {
+            visibleSubchats(session, currentSessionId).forEach { subchat ->
+                key(subchat.id) {
+                    DrawerChatRow(
+                        title = subchat.title,
+                        status = subchat.status,
+                        isRunning = subchat.isRunning,
+                        isCurrent = subchat.id == currentSubchatId,
+                        hasUnread = subchat.hasUnread,
+                        indented = indented,
+                        nested = true,
+                        relativeTime = subchat.relativeTime,
+                        onClick = { onOpenSession(subchat.id, subchat.title, subchat.runtimeId) },
+                    )
+                }
+            }
+        }
     }
 
     @Composable

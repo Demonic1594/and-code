@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.feature.chat
 
+import com.yugahashimoto.andcode.core.api.ContextUsage
 import com.yugahashimoto.andcode.core.api.OpenCodeAgent
 import com.yugahashimoto.andcode.core.api.OpenCodeEvent
 import com.yugahashimoto.andcode.core.api.OpenCodeHealth
@@ -154,6 +155,171 @@ class ChatViewModelStaleSessionTest {
         }
 
     @Test
+    fun `the context the runtime reports wins over the message estimate`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Cached chat", contextTokens = 900L))
+            backend.reportedUsage["s1"] = ContextUsage(usedTokens = 64_000L, windowTokens = 128_000L)
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.openSession("s1", "Cached")
+            advanceUntilIdle()
+
+            assertEquals(64_000L, viewModel.uiState.value.contextTokensUsed)
+            assertEquals(128_000L, viewModel.uiState.value.contextWindow)
+        }
+
+    @Test
+    fun `pre-prompt compaction runs without an explicit model when runtime reports context near limit`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Long chat", contextTokens = 5_000L))
+            backend.reportedUsage["s1"] = ContextUsage(usedTokens = 95_000L, windowTokens = 100_000L)
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.openSession("s1", "Long")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("next prompt")
+            advanceUntilIdle()
+
+            assertEquals(listOf("summarize:s1::", "send:s1:next prompt"), backend.operations)
+        }
+
+    @Test
+    fun `a nearly full chat asks before sending and compacts when told to`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Long chat", contextTokens = 5_000L))
+            backend.reportedUsage["s1"] = ContextUsage(usedTokens = 95_000L, windowTokens = 100_000L)
+            val viewModel = ChatViewModel(backend, compactionPolicy = { CompactionPolicy(CompactionMode.ASK) })
+            advanceUntilIdle()
+
+            viewModel.openSession("s1", "Long")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("next prompt")
+            advanceUntilIdle()
+
+            assertEquals(emptyList<String>(), backend.operations)
+            assertEquals("next prompt", viewModel.uiState.value.compactionQuestion?.text)
+
+            viewModel.answerCompactionQuestion(compact = true)
+            advanceUntilIdle()
+
+            assertEquals(listOf("summarize:s1::", "send:s1:next prompt"), backend.operations)
+        }
+
+    @Test
+    fun `declining to compact sends the prompt as is`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Long chat", contextTokens = 5_000L))
+            backend.reportedUsage["s1"] = ContextUsage(usedTokens = 95_000L, windowTokens = 100_000L)
+            val viewModel = ChatViewModel(backend, compactionPolicy = { CompactionPolicy(CompactionMode.ASK) })
+            advanceUntilIdle()
+
+            viewModel.openSession("s1", "Long")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("next prompt")
+            advanceUntilIdle()
+
+            viewModel.answerCompactionQuestion(compact = false)
+            advanceUntilIdle()
+
+            assertEquals(listOf("send:s1:next prompt"), backend.operations)
+        }
+
+    @Test
+    fun `closing the compaction question puts the prompt back unsent`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Long chat", contextTokens = 5_000L))
+            backend.reportedUsage["s1"] = ContextUsage(usedTokens = 95_000L, windowTokens = 100_000L)
+            val viewModel = ChatViewModel(backend, compactionPolicy = { CompactionPolicy(CompactionMode.ASK) })
+            advanceUntilIdle()
+
+            viewModel.openSession("s1", "Long")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("next prompt")
+            advanceUntilIdle()
+
+            viewModel.dismissCompactionQuestion()
+            advanceUntilIdle()
+
+            assertEquals(emptyList<String>(), backend.operations)
+            assertEquals("next prompt", viewModel.uiState.value.editDraft)
+        }
+
+    @Test
+    fun `compaction switched off sends straight away`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Long chat", contextTokens = 5_000L))
+            backend.reportedUsage["s1"] = ContextUsage(usedTokens = 95_000L, windowTokens = 100_000L)
+            val viewModel = ChatViewModel(backend, compactionPolicy = { CompactionPolicy(CompactionMode.OFF) })
+            advanceUntilIdle()
+
+            viewModel.openSession("s1", "Long")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("next prompt")
+            advanceUntilIdle()
+
+            assertEquals(listOf("send:s1:next prompt"), backend.operations)
+        }
+
+    @Test
+    fun `leaving the chat withdraws the compaction question without sending`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Long chat", contextTokens = 5_000L))
+            backend.reportedUsage["s1"] = ContextUsage(usedTokens = 95_000L, windowTokens = 100_000L)
+            val viewModel = ChatViewModel(backend, compactionPolicy = { CompactionPolicy(CompactionMode.ASK) })
+            advanceUntilIdle()
+
+            viewModel.openSession("s1", "Long")
+            advanceUntilIdle()
+            viewModel.sendMessage("next prompt")
+            viewModel.newSession()
+            advanceUntilIdle()
+
+            assertEquals(null, viewModel.uiState.value.compactionQuestion)
+            // The held words belong to the chat left behind, not the new one.
+            assertEquals(null, viewModel.uiState.value.editDraft)
+            assertEquals(emptyList<String>(), backend.operations)
+        }
+
+    @Test
+    fun `stopping during pre-prompt compaction cancels the pending prompt and restores draft`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend()
+            backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Long chat", contextTokens = 5_000L))
+            backend.reportedUsage["s1"] = ContextUsage(usedTokens = 95_000L, windowTokens = 100_000L)
+            val compactGate = CompletableDeferred<Unit>()
+            backend.summarizeGate = compactGate
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+
+            viewModel.openSession("s1", "Long")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("hold this")
+            runCurrent()
+
+            viewModel.abort()
+            compactGate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(listOf("summarize:s1::"), backend.operations)
+            assertEquals("hold this", viewModel.uiState.value.editDraft)
+        }
+
+    @Test
     fun `stale reloadMessages after failed edit delete does not overwrite newly opened session`() =
         runTest(dispatcher) {
             val backend = FakeBackend()
@@ -199,6 +365,21 @@ class ChatViewModelStaleSessionTest {
         val secondCallGateForSession = mutableMapOf<String, CompletableDeferred<Unit>>()
         private val callCountBySession = mutableMapOf<String, Int>()
         var deleteMessageResult: Boolean = true
+        val reportedUsage = mutableMapOf<String, ContextUsage>()
+        val operations = mutableListOf<String>()
+        var summarizeGate: CompletableDeferred<Unit>? = null
+
+        override suspend fun contextUsage(sessionId: String): ContextUsage? = reportedUsage[sessionId]
+
+        override suspend fun summarizeSession(
+            sessionId: String,
+            providerId: String,
+            modelId: String,
+        ): Boolean {
+            operations += "summarize:$sessionId:$providerId:$modelId"
+            summarizeGate?.await()
+            return true
+        }
 
         override suspend fun connect(): Result<OpenCodeHealth> = Result.success(OpenCodeHealth(true, "test"))
 
@@ -237,7 +418,9 @@ class ChatViewModelStaleSessionTest {
         override suspend fun sendMessage(
             sessionId: String,
             request: PromptRequest,
-        ) = Unit
+        ) {
+            operations += "send:$sessionId:${request.text}"
+        }
 
         override suspend fun abortSession(sessionId: String): Boolean = true
 

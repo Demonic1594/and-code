@@ -437,6 +437,8 @@
     <string name="speech_error_unknown">Erreur inconnue (%1$d)</string>
     <string name="speech_error_no_result">Aucun résultat de reconnaissance</string>
     <string name="speech_error_start">Erreur de démarrage : %1$s</string>
+    <string name="speech_error_no_response">Le service de reconnaissance vocale (%1$s) n’a pas commencé à écouter. Vérifiez quel service de reconnaissance vocale est choisi dans les réglages Android.</string>
+    <string name="speech_error_no_response_default">Le service de reconnaissance vocale n’a pas commencé à écouter. Vérifiez qu’un service de reconnaissance vocale est installé et choisi dans les réglages Android.</string>
 
     <string name="notification_runtime_not_installed">L\'environnement d\'exécution local n\'est pas installé</string>
     <string name="notification_runtime_setting_up">Configuration d\'OpenCode local</string>
@@ -764,6 +766,8 @@
     <string name="mcp_save_server">Enregistrer</string>
     <string name="mcp_headers_hint">En-têtes (un par ligne, Nom : valeur)</string>
     <string name="mcp_invalid_header">Chaque en-tête doit avoir un nom et une valeur, comme Authorization: Bearer abc123. Vérifiez cette ligne : %1$s</string>
+    <string name="mcp_environment_hint">Variables d’environnement (une par ligne, NOM=valeur)</string>
+    <string name="mcp_invalid_environment">Chaque variable doit avoir un nom, comme API_KEY=abc123. Vérifiez cette ligne : %1$s</string>
     <string name="mcp_remove_confirm_title">Supprimer %1$s ?</string>
     <string name="mcp_remove_confirm_body">AndCode le supprime des paramètres d\'OpenCode : il ne reviendra pas après un redémarrage.</string>
     <string name="mcp_settings_row">Serveurs MCP</string>
@@ -799,6 +803,17 @@
     <string name="server_info_tab_commands">Commandes</string>
     <string name="server_info_tab_skills">Compétences</string>
     <string name="server_info_edit_config">Modifier la configuration</string>
+    <string name="server_info_import_config">Importer</string>
+    <string name="server_info_import_title">Importer une configuration</string>
+    <string name="server_info_import_hint">Collez un opencode.json ou opencode.jsonc. Les commentaires sont acceptés.</string>
+    <string name="server_info_import_review">Vérifier</string>
+    <string name="server_info_import_confirm_title">Importer cette configuration ?</string>
+    <string name="server_info_import_apply">Importer</string>
+    <string name="server_info_import_nothing">Rien dans cette configuration ne peut être importé. Les réglages de fournisseur et de modèle et les serveurs MCP propres à AndCode restent tels quels.</string>
+    <string name="server_info_import_adds">Fusionné : %1$s</string>
+    <string name="server_info_import_replaced">Déjà défini et remplacé : %1$s</string>
+    <string name="server_info_import_skipped">Conservé tel quel dans AndCode : %1$s</string>
+    <string name="server_info_import_invalid">Ce n’est pas une configuration valide : %1$s</string>
     <string name="server_info_no_providers">Aucun fournisseur configuré</string>
     <string name="server_info_no_commands">Aucune commande personnalisée</string>
     <string name="server_info_no_skills">Aucune compétence disponible</string>
@@ -2482,4 +2497,21 @@
     <string name="remove_chat_quote">Retirer la citation</string>
     <string name="picker_continue_caption">Changer d’agent garde cette discussion ouverte et transmet son contexte au nouvel agent.</string>
     <string name="chat_error_switch_agent">Changer d’agent</string>
+    <string name="folder_actions">Actions du dossier</string>
+    <string name="folder_export_zip">Exporter le dossier en ZIP</string>
+    <string name="folder_import_zip">Importer un ZIP ici</string>
+    <string name="folder_exported">Dossier exporté</string>
+    <string name="folder_exported_skipped">Dossier exporté. Éléments omis (liens ou fichiers illisibles) : %1$d</string>
+    <string name="folder_imported">Importé dans « %1$s »</string>
+    <string name="folder_archive_failed">Échec. Vérifiez le fichier et l’espace libre.</string>
+    <string name="compaction_mode_row">Quand le chat est presque plein</string>
+    <string name="compaction_mode_auto">Compacter automatiquement</string>
+    <string name="compaction_mode_ask">Demander d’abord</string>
+    <string name="compaction_mode_off">Ne pas compacter</string>
+    <string name="compaction_threshold_row">Contexte utilisé avant compactage</string>
+    <string name="compaction_threshold_value">%1$d%%</string>
+    <string name="compaction_question_title">Compacter avant d’envoyer ?</string>
+    <string name="compaction_question_body">Le contexte de ce chat est presque plein. Le compactage résume l’historique pour libérer de la place.</string>
+    <string name="compaction_question_compact">Compacter et envoyer</string>
+    <string name="compaction_question_send">Envoyer tel quel</string>
 </resources>

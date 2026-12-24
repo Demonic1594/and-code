@@ -131,6 +131,72 @@ class LocalOpenCodeBackendTest {
         }
 
     @Test
+    fun `archiveSession for unknown session does not pollute archived store`() =
+        runBlocking {
+            val runtimeDir = temporaryFolder.newFolder()
+            val (backend, _) =
+                createBackendWithRuntime(runtimeDir = runtimeDir) { method, id, _, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/list" ->
+                            send(
+                                rpcResult(
+                                    id,
+                                    buildJsonObject {
+                                        putJsonArray("sessions") {
+                                            add(sessionObj("ses_1", "/workspace/app", "First"))
+                                        }
+                                    },
+                                ),
+                            )
+                    }
+                }
+
+            val result = runCatching { backend.archiveSession("foreign_claude_session") }
+
+            assertTrue(result.isFailure)
+            val archivedFile = File(runtimeDir, "opencode-archived-sessions.json")
+            assertTrue(!archivedFile.exists() || !archivedFile.readText().contains("foreign_claude_session"))
+        }
+
+    @Test
+    fun `unarchiveSession keeps archived state when session lookup fails`() =
+        runBlocking {
+            val runtimeDir = temporaryFolder.newFolder()
+            val failList = AtomicBoolean(false)
+            val (backend, _) =
+                createBackendWithRuntime(runtimeDir = runtimeDir) { method, id, _, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/list" ->
+                            if (failList.get()) {
+                                send(rpcError(id, -32000, "temporary lookup error"))
+                            } else {
+                                send(
+                                    rpcResult(
+                                        id,
+                                        buildJsonObject {
+                                            putJsonArray("sessions") {
+                                                add(sessionObj("ses_1", "/workspace/app", "First"))
+                                            }
+                                        },
+                                    ),
+                                )
+                            }
+                    }
+                }
+
+            backend.archiveSession("ses_1")
+            failList.set(true)
+
+            val result = runCatching { backend.unarchiveSession("ses_1") }
+
+            assertTrue(result.isFailure)
+            failList.set(false)
+            assertEquals(listOf("ses_1"), backend.listArchivedSessions().map { it.id })
+        }
+
+    @Test
     fun `concurrent cold-start callers wait for initialize before sending session requests`() =
         runBlocking {
             val initializeReceived = CompletableDeferred<Unit>()
@@ -254,6 +320,59 @@ class LocalOpenCodeBackendTest {
             assertEquals(0, promptRequests.get())
             assertTrue(backend.storedMessages("ses_model").isEmpty())
             assertFalse(runtime.needsForeground.value)
+        }
+
+    @Test
+    fun `the context the server reports in usage_update is what the chat reads`() =
+        runBlocking {
+            val backend =
+                createBackend { method, id, params, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/new" -> send(rpcResult(id, buildJsonObject { put("sessionId", "ses_usage") }))
+                        "session/prompt" -> {
+                            val sid = params?.get("sessionId")?.jsonPrimitive?.content.orEmpty()
+                            send(sessionUpdateText(sid, "agent_message_chunk", "reply"))
+                            send(usageUpdate(sid, used = 41_000L, size = 200_000L, cost = 0.5))
+                            send(rpcResult(id, buildJsonObject { put("stopReason", "end_turn") }))
+                        }
+                    }
+                }
+
+            backend.createSession(title = "Usage", directory = "/workspace/app")
+            assertNull(backend.contextUsage("ses_usage"))
+            sendAndAwaitIdle(backend, "ses_usage", PromptRequest(text = "hi"))
+
+            assertEquals(ContextUsage(usedTokens = 41_000L, windowTokens = 200_000L), backend.contextUsage("ses_usage"))
+        }
+
+    @Test
+    fun `summarizeSession returns only after the compaction turn ends`() =
+        runBlocking {
+            val compactStarted = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val backend =
+                createBackend { method, id, _, send ->
+                    when (method) {
+                        "initialize" -> send(rpcResult(id, buildJsonObject { put("protocolVersion", 1) }))
+                        "session/new" -> send(rpcResult(id, buildJsonObject { put("sessionId", "ses_compact") }))
+                        "session/prompt" -> {
+                            compactStarted.countDown()
+                            // The compaction turn ends only once the test lets it.
+                            assertTrue(release.await(5, TimeUnit.SECONDS))
+                            send(rpcResult(id, buildJsonObject { put("stopReason", "end_turn") }))
+                        }
+                    }
+                }
+
+            backend.createSession(title = "Compact", directory = "/workspace/app")
+            val summarize = async(Dispatchers.IO) { backend.summarizeSession("ses_compact", "p", "m") }
+            assertTrue(compactStarted.await(5, TimeUnit.SECONDS))
+            delay(NO_DIFF_TIMEOUT_MILLIS)
+            assertFalse(summarize.isCompleted)
+
+            release.countDown()
+            assertTrue(withTimeout(5_000) { summarize.await() })
         }
 
     @Test

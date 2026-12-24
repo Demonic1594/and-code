@@ -216,6 +216,25 @@ class LocalRuntimeProcessLauncher(
     }
 }
 
+/** Cap for each agent's stderr log under `logs/`; trimmed to its newer half before every launch. */
+internal const val MAX_AGENT_STDERR_LOG_BYTES = 1_048_576L
+
+/**
+ * Returns `[runtimeDirectory]/logs/[name]` ready to receive a newly launched agent's stderr.
+ *
+ * The agent CLIs append to these logs for the runtime's whole lifetime, and they sit in
+ * app-private storage the user can't clear, so each launch first trims an oversized log.
+ */
+internal fun agentStderrLog(
+    runtimeDirectory: File,
+    name: String,
+    maxBytes: Long = MAX_AGENT_STDERR_LOG_BYTES,
+): File =
+    File(runtimeDirectory, "logs/$name").also {
+        it.parentFile?.mkdirs()
+        truncateLogFile(it, maxBytes)
+    }
+
 internal fun truncateLogFile(
     logFile: File,
     maxBytes: Long,

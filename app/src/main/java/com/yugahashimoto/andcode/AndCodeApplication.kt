@@ -146,13 +146,16 @@ import com.yugahashimoto.andcode.runtime.local.LocalRuntimeTarget
 import com.yugahashimoto.andcode.runtime.local.LocalRuntimeUpdater
 import com.yugahashimoto.andcode.runtime.local.LocalTerminalSessionFactory
 import com.yugahashimoto.andcode.runtime.local.OpencodeDatabaseMaintenance
+import com.yugahashimoto.andcode.runtime.local.OrphanedRootfsPruner
 import com.yugahashimoto.andcode.runtime.local.ProcessSupervisor
 import com.yugahashimoto.andcode.runtime.local.ProjectActionRunner
 import com.yugahashimoto.andcode.runtime.local.ProotProcessLauncher
+import com.yugahashimoto.andcode.runtime.local.ProotTmpPruner
 import com.yugahashimoto.andcode.runtime.local.RunBridge
 import com.yugahashimoto.andcode.runtime.local.ShadowSnapshots
 import com.yugahashimoto.andcode.runtime.local.ShadowTurnSnapshots
 import com.yugahashimoto.andcode.runtime.local.SharedPreferencesTurnSnapshotIndex
+import com.yugahashimoto.andcode.runtime.local.StaleAttachmentPruner
 import com.yugahashimoto.andcode.runtime.local.StartupCommandsRunner
 import com.yugahashimoto.andcode.runtime.local.SupervisedProcessService
 import com.yugahashimoto.andcode.runtime.local.SystemPromptStore
@@ -543,6 +546,15 @@ class AndCodeApplication : Application() {
             // Tools added to the install since this environment was set up (fd, ctags, tgrep, ast-grep...).
             // Background and best effort: never on a metered network, and a failure waits a day.
             runCatching { installer.installMissingGuestTools(allowDownload = { !isActiveNetworkMetered(this@AndCodeApplication) }) }
+        }
+        // Attachment copies in the workspace are never removed with their chat (#801); clear out
+        // month-old ones once per app start, off the main thread.
+        applicationScope.launch {
+            runCatching { StaleAttachmentPruner.prune(File(runtimeDirectory, "workspace")) }
+            // Scratch entries proot leaves behind when one of its processes is killed (#800).
+            runCatching { ProotTmpPruner.prune(File(runtimeDirectory, "proot-tmp")) }
+            // Half-built environments of an install that was killed, often gigabytes each (#845).
+            runCatching { OrphanedRootfsPruner.prune(runtimeDirectory) }
         }
         // Guest startup commands (issue #379): read from the workspace on every runtime start,
         // launched detached so they can neither block nor fail the start itself.

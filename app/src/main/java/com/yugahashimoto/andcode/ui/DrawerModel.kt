@@ -18,8 +18,8 @@ private object DrawerModelLimits {
  *
  * Every runtime's chats, not just the selected one's: switching agent used to look like the history
  * had been wiped. Each row carries the runtime that owns it so opening one can switch. Subagent
- * chats are left out, and so are chats waiting out the undo window after a delete, which already
- * look gone.
+ * chats are carried by the chat that started them ([DrawerRecentSession.subchats]) and do not count
+ * towards the cap. Chats waiting out the undo window after a delete already look gone.
  */
 internal fun drawerRecentSessions(
     allSessions: List<RuntimeSessionRef>,
@@ -28,32 +28,50 @@ internal fun drawerRecentSessions(
     pendingDeletion: Set<String>,
     pullRequestStatuses: Map<String, List<PullRequestStatus>> = emptyMap(),
     timeLabel: (epochMillis: Long) -> String,
-): List<DrawerRecentSession> =
-    allSessions
-        .filter { it.session.parentId == null && it.session.id !in pendingDeletion }
+): List<DrawerRecentSession> {
+    val (topLevel, children) =
+        allSessions
+            .filter { it.session.id !in pendingDeletion }
+            .partition { it.session.parentId == null }
+    val childrenByParent = children.groupBy { it.runtimeId to it.session.parentId }
+
+    fun row(ref: RuntimeSessionRef): DrawerRecentSession {
+        val session = ref.session
+        val running = session.id in activeSessionIds
+        val unread = session.id in completedSessionIds
+        return DrawerRecentSession(
+            id = session.id,
+            title = session.title.ifBlank { session.slug ?: session.id },
+            relativeTime = timeLabel(session.time.updated ?: session.time.created),
+            directory = session.directory,
+            isRunning = running,
+            hasUnread = unread,
+            status =
+                when {
+                    running -> SessionStatus.RUNNING
+                    unread -> SessionStatus.COMPLETED_UNREAD
+                    else -> SessionStatus.IDLE
+                },
+            runtimeId = ref.runtimeId,
+            agent = ref.agent,
+            pullRequest = pullRequestStatuses[session.id]?.firstOrNull(),
+        )
+    }
+
+    return topLevel
         .take(DrawerModelLimits.RECENT_CHATS)
-        .map { ref ->
-            val session = ref.session
-            val running = session.id in activeSessionIds
-            val unread = session.id in completedSessionIds
-            DrawerRecentSession(
-                id = session.id,
-                title = session.title.ifBlank { session.slug ?: session.id },
-                relativeTime = timeLabel(session.time.updated ?: session.time.created),
-                directory = session.directory,
-                isRunning = running,
-                hasUnread = unread,
-                status =
-                    when {
-                        running -> SessionStatus.RUNNING
-                        unread -> SessionStatus.COMPLETED_UNREAD
-                        else -> SessionStatus.IDLE
-                    },
-                runtimeId = ref.runtimeId,
-                agent = ref.agent,
-                pullRequest = pullRequestStatuses[session.id]?.firstOrNull(),
-            )
-        }
+        .map { ref -> row(ref).copy(subchats = childrenByParent[ref.runtimeId to ref.session.id].orEmpty().map(::row)) }
+}
+
+/**
+ * The sub-chats to draw under [session]: all of them while the user is in that chat or one of them
+ * ([currentSessionId] is the chat itself for both), otherwise only those still running, so finished
+ * subagents don't crowd the list.
+ */
+internal fun visibleSubchats(
+    session: DrawerRecentSession,
+    currentSessionId: String?,
+): List<DrawerRecentSession> = if (session.id == currentSessionId) session.subchats else session.subchats.filter { it.isRunning }
 
 /**
  * The chat the drawer highlights as the one you are in, or null when there is none.
@@ -61,7 +79,8 @@ internal fun drawerRecentSessions(
  * Only on the chat screen: elsewhere you are not in a chat. A chat being opened ([openingSessionId],
  * from the drawer, a notification or a link) counts before the chat screen has loaded it, since
  * loading waits for its agent to connect and the old chat's id stays in the chat state until then. A
- * subagent's transcript is not listed, so its parent ([parentSessionId]) stands for it.
+ * subagent's transcript is listed only under its parent ([parentSessionId]), which stands for it;
+ * [drawerCurrentSubchatId] names the sub-chat itself.
  */
 internal fun drawerCurrentSessionId(
     onChatScreen: Boolean,
@@ -72,6 +91,14 @@ internal fun drawerCurrentSessionId(
     if (!onChatScreen) return null
     return openingSessionId ?: parentSessionId ?: openSessionId
 }
+
+/** The sub-chat the drawer highlights under [drawerCurrentSessionId]'s chat, or null when none is open. */
+internal fun drawerCurrentSubchatId(
+    onChatScreen: Boolean,
+    openingSessionId: String?,
+    openSessionId: String?,
+    parentSessionId: String?,
+): String? = openSessionId.takeIf { onChatScreen && openingSessionId == null && parentSessionId != null }
 
 /** The launcher shortcuts for the pinned chats among [recentSessions]. */
 internal fun pinnedChatShortcuts(

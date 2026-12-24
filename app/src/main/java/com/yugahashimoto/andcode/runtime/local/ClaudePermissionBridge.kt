@@ -186,14 +186,46 @@ class ClaudePermissionBridge(
      * the id is what the reply's path is built from, and the guest writes these files, so an id such
      * as `../../shared_prefs/x` would otherwise put the reply among the app's own files.
      */
-    private fun readPendingFiles(): List<StoredRequest> =
+    private fun readPendingFiles(now: Long = System.currentTimeMillis()): List<StoredRequest> =
         runCatching { GuestFiles.listFiles(root, PENDING_DIR) }
             .getOrDefault(emptyList())
             .filter { it.name.endsWith(JSON_SUFFIX) }
+            .filterNot { isAbandoned(it, now) }
             .sortedBy { it.name }
             .mapNotNull { entry ->
                 readStoredRequest(root, json, entry.name.removeSuffix(JSON_SUFFIX))
             }
+
+    /**
+     * A request older than the longest wait the hook allows has no hook left to read its answer, so
+     * it would come back on every start (#852); it is removed instead. The file's own time is used
+     * because the hook without jq records no creation time.
+     */
+    private fun isAbandoned(
+        entry: GuestFiles.Entry,
+        now: Long,
+    ): Boolean {
+        val modified = entry.lastModifiedMillis
+        if (modified == 0L || now - modified < ABANDONED_AFTER_MS) return false
+        discard(entry.name.removeSuffix(JSON_SUFFIX))
+        return true
+    }
+
+    /**
+     * Drops the requests [androidSessionId] left waiting. Its process has been stopped or the chat
+     * deleted, so the hook that would have read an answer and removed them is gone (#852).
+     */
+    fun discardSession(androidSessionId: String) {
+        readPendingFiles()
+            .filter { it.androidSessionId == androidSessionId }
+            .forEach { discard(it.requestId) }
+    }
+
+    private fun discard(requestId: String) {
+        runCatching { GuestFiles.delete(root, pendingPath(requestId)) }
+        runCatching { GuestFiles.delete(root, responsePath(requestId)) }
+        emitted.remove(requestId)
+    }
 
     private fun toRequest(stored: StoredRequest): Request =
         Request(
@@ -599,6 +631,9 @@ class ClaudePermissionBridge(
          */
         const val DECLINED_MESSAGE =
             "The user declined this action. Do not retry the same call; adjust your approach or ask the user what they want."
+
+        /** Past the hook's longest wait (a question's, just under an hour), with room to spare. */
+        private const val ABANDONED_AFTER_MS = 2L * 60 * 60 * 1000
     }
 }
 

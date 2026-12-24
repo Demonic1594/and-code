@@ -55,6 +55,7 @@ val viewModelModule =
                 onThinkingLevelChanged = preferences::setThinkingLevel,
                 initialThinkingLevels = preferences.state.value.thinkingLevelsByModel,
                 initialSendBehavior = preferences.state.value.sendBehavior,
+                compactionPolicy = preferences::compactionPolicy,
                 isSessionRunning = { id -> id in app.activityRepository.state.value.activeSessionIds },
                 // Kept in step with ui/AndCodeApp.kt: a chat restored from history validates its model
                 // against the selected runtime's catalogue.
