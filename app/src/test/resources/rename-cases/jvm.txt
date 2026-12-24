@@ -4497,3 +4497,115 @@ class T {
 
 fun call(a: Int) = a
 
+
+#### Kotlin: a call in a part of a file that the grammar cannot read
+$ {"file": "app/Money.kt", "symbol": "formatUsd", "line": 3}
+---- app/Money.kt
+package app
+
+fun formatUsd(amount: Double): String = "$amount"
+---- app/Panel.kt
+package app
+
+internal fun ThisChatSection(onOpenUsage: (() -> Unit)?, state: PanelState) {
+    onOpenUsage?.let { open ->
+    }
+    state.agentChatGrants?.let { grants ->
+    }
+}
+
+private fun ContextFillBlock(level: Int, onOpen: (() -> Unit)?, onCompact: (() -> Unit)?) {
+    val colors = LocalThemeColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.testTag("session-tools-context")) {
+        Row(modifier = Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(R.string.side_panel_context),
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "",
+            )
+        }
+        if (level == ContextFillLevel.DANGER) {
+            Text(
+                text = stringResource(R.string.side_panel_context_nearly_full),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.destructive,
+            )
+        }
+        if (onOpen != null || onCompact != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            }
+        }
+    }
+}
+
+/** In, out, cached and cost, as a grid of four small figures. */
+@Composable
+private fun UsageStats(usage: SessionUsage) {
+    val cost =
+        when {
+            usage.costUsd != null -> formatUsd(usage.costUsd)
+            // A list-price estimate for runtimes that report no cost, marked so it isn't read as a bill.
+            usage.estimatedCostUsd != null -> "≈${formatUsd(usage.estimatedCostUsd)}"
+            else -> stringResource(R.string.usage_stat_none)
+        }
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+    }
+}
+++++ app/Money.kt
+package app
+
+fun zzNew(amount: Double): String = "$amount"
+++++ app/Panel.kt
+package app
+
+internal fun ThisChatSection(onOpenUsage: (() -> Unit)?, state: PanelState) {
+    onOpenUsage?.let { open ->
+    }
+    state.agentChatGrants?.let { grants ->
+    }
+}
+
+private fun ContextFillBlock(level: Int, onOpen: (() -> Unit)?, onCompact: (() -> Unit)?) {
+    val colors = LocalThemeColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.testTag("session-tools-context")) {
+        Row(modifier = Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(R.string.side_panel_context),
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "",
+            )
+        }
+        if (level == ContextFillLevel.DANGER) {
+            Text(
+                text = stringResource(R.string.side_panel_context_nearly_full),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.destructive,
+            )
+        }
+        if (onOpen != null || onCompact != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            }
+        }
+    }
+}
+
+/** In, out, cached and cost, as a grid of four small figures. */
+@Composable
+private fun UsageStats(usage: SessionUsage) {
+    val cost =
+        when {
+            usage.costUsd != null -> zzNew(usage.costUsd)
+            // A list-price estimate for runtimes that report no cost, marked so it isn't read as a bill.
+            usage.estimatedCostUsd != null -> "≈${zzNew(usage.estimatedCostUsd)}"
+            else -> stringResource(R.string.usage_stat_none)
+        }
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+    }
+}
+

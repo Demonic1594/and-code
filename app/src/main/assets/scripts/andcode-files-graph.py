@@ -62,7 +62,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 17
+MODEL_VERSION = 18
 VALUE_KINDS = {"property", "variable"}  # definitions that are no node of a call graph: nothing calls them
 TREE_BUDGET_S = 2.0  # what one tool call spends on files not yet read by tree before the rest answer by line pattern
 # What one tool call besides spends on reading the files that define the names it resolves (andcode-files-syntax.py,

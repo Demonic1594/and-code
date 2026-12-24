@@ -293,6 +293,9 @@ _CALLABLE_MADE = ("lambda_literal", "annotated_lambda", "callable_reference")  #
 # `f<T>(x)`: the grammar reads one type argument as a comparison, `f < T > (x)`. This is what follows the name then,
 # a bracket or a trailing lambda. No `-` within the brackets, so that a when condition (`count < limit -> {`) is no call.
 _TYPED_CALL = re.compile(rb"\s*<[^<>()=;&|-]*>\s*[\({]")
+# A bracket or a block right after a name, which only a call has. Beside what the grammar cannot read, it takes such a name for a
+# value. Not one is what a string gives the value of, ``"$count (all)"``, a declaration, or what a class hands its work to, ``by store {``.
+_CALLED_HERE, _NOT_CALLED = re.compile(rb"[ \t]*[({]"), re.compile(rb"(?:\$|\bby[ \t]+|\b(?:fun|class|interface|object|constructor)\b[^(={]*)$")
 _FOREVER = 1 << 40  # where a parameter goes out of scope in a file the tree does not close
 
 
@@ -849,11 +852,22 @@ def _kotlin_explicit(source, node, kind, children, name):
 def _typed_call(source, node, use):
     """
     ``f<T>(x)`` and ``f<T> { }``: the grammar reads one type argument as a comparison, so the use reads as a value or
-    as a member read. It is a call where a bracket or a lambda follows the type argument.
+    as a member read. It is a call where a bracket or a lambda follows the type argument, or the name itself.
     """
-    if use is not None and use[1] in ("v", "r") and _TYPED_CALL.match(source, node.end_byte):
+    if use is None or use[1] not in ("v", "r"):
+        return use
+    if _TYPED_CALL.match(source, node.end_byte) or _is_called_here(source, node):
         return use[0], "c" if use[1] == "v" else "m", use[2]
     return use
+
+
+def _is_called_here(source, node):
+    """Whether a bracket or a block of a call follows the name [node], which the grammar misses beside what it cannot read."""
+    if not _CALLED_HERE.match(source, node.end_byte):
+        return False
+    before = source[source.rfind(b"\n", 0, node.start_byte) + 1: node.start_byte]
+    between = node.parent.type == "infix_expression" and re.search(rb"(?:^|[^\s({\[,=;|&>])\s+$", before)  # ``"a" to (b)``
+    return not between and not _NOT_CALLED.search(before)
 
 
 def _kotlin_use(source, node):
