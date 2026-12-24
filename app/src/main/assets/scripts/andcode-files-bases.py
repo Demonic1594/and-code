@@ -497,13 +497,17 @@ class Bases:
     def _from_js(self, path, spec, names, steps):
         files = self._js_files(spec, path)
         if not files:
-            packages, name = self.graph._js_packages(self.root), names[-1] if names else "*"  # skipcq: PYL-W0212
-            known = packages is not None and packages.outside(spec, path) and not (self._may_be_ours(name, "js") and self._adds_to(spec))
-            return [], not known and (spec.startswith(".") or name in ("*", "default") or self._may_be_ours(name, "js"))
+            return self._from_no_file(path, spec, names[-1] if names else "*")
         if names[:1] == ["*"]:
             names = names[1:]
         ways = [self._js_gives(each, names, steps) for each in files] if names else []
         return self._either([way for way in ways if way[0]] or ways) if ways else ([], True)
+
+    def _from_no_file(self, path, spec, name):
+        """What [_from_js] says of [name] where [spec] is no file of the project."""
+        packages = self.graph._js_packages(self.root)  # skipcq: PYL-W0212
+        known = packages is not None and packages.outside(spec, path) and not (self._may_be_ours(name, "js") and self._adds_to(spec))
+        return [], not known and (spec.startswith(".") or name in ("*", "default") or self._may_be_ours(name, "js"))
 
     def _adds_to(self, spec):
         """Whether a file of the project says what is in the module [spec]: ``declare module "lib" {``."""

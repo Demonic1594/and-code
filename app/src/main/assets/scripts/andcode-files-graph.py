@@ -62,7 +62,7 @@ import threading
 import time
 from pathlib import Path
 
-MODEL_VERSION = 16
+MODEL_VERSION = 17
 VALUE_KINDS = {"property", "variable"}  # definitions that are no node of a call graph: nothing calls them
 TREE_BUDGET_S = 2.0  # what one tool call spends on files not yet read by tree before the rest answer by line pattern
 # What one tool call besides spends on reading the files that define the names it resolves (andcode-files-syntax.py,
@@ -264,15 +264,30 @@ def _assign_ends(symbols, lines, pairs, lang):
                 continue
         later = starts[bisect.bisect_right(starts, start) :]
         bound = later[0] if later else len(lines) + 1
-        end = None
-        if lang in C_LIKE:
-            for number in range(start, min(start + 8, max(bound, start + 1))):
-                if number in pairs:
-                    end = max(pairs[number])
-                    if _indent(lines[number - 1]) > _indent(lines[start - 1]):  # in a value that the lines below go on
-                        end = max(end, _indented_end(lines, start))
-                    break
+        end = _end_of_block(lines, pairs, start, bound, lang) if lang in C_LIKE else None
         symbol["e"] = max(_indented_end(lines, start) if end is None else end, start)
+
+
+def _end_of_block(lines, pairs, start, bound, lang):
+    """The last line of the block of what line [start] declares, looked for before line [bound], where the next thing is declared; None
+    where it has none."""
+    for number in range(start, min(start + 8, max(bound, start + 1))):
+        if number > start and _is_past(lines, start, number, lang):
+            return None
+        if number in pairs:
+            end = max(pairs[number])
+            within = _indent(lines[number - 1]) > _indent(lines[start - 1])  # in a value that the lines below go on
+            return max(end, _indented_end(lines, start)) if within else end
+    return None
+
+
+def _is_past(lines, start, number, lang):
+    """Whether line [number] is past what line [start] declares, as far as that has no block: ``fun run() = log.go()`` at the end of a class,
+    with what is after that, or before a property that has a block, which no symbol is made of."""
+    line, first = lines[number - 1], lines[start - 1]
+    if not line.strip() or first.count("(") != first.count(")"):
+        return False
+    return _indent(line) < _indent(first) or lang == "kotlin" and _indent(line) == _indent(first) and re.match(r"\s*(?!where\b)[\w@}]", line) is not None
 
 
 def _indented_end(lines, start):
@@ -2925,6 +2940,9 @@ def _declared_type(reading, offset, name):
     for local in sorted(reading["loc"], key=lambda row: -row[2]):
         if local[0] == name and local[2] <= offset <= local[3]:
             return local[1] or None
+    given = max((low for own, low, high in reading["own"] if own == name and low <= offset <= high), default=None)
+    if given is not None and not any(low > given and reading["def"][low][2] in ("function", "method") for low, kind, _ in _scopes(reading, offset) if kind in ("function", "extension")):
+        return None  # a parameter of the constructor, which no function of the class sees; what it is is not kept
     return _field_type(reading, offset, name)
 
 

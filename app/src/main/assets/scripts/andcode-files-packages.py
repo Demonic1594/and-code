@@ -284,12 +284,16 @@ class Packages:
         if name.startswith("node:"):
             return True
         if name in _BUILTINS and (not inner or inner in _IN_BUILTINS):
-            if name not in self._given:
-                self._given[name] = self._aliased(name) or any(_SEARCHES.search(self.text(path) or "") for path in self.configs)
-            if self._given[name]:
-                return False
-            return not any("baseUrl" in str(said.get("compilerOptions")) for path, said in self.settings.items() if _within(folder, os.path.dirname(path)))
+            return self._is_nodes(name, folder)
         return any(name in names for around, names in self.takes if _within(folder, around))
+
+    def _is_nodes(self, name, folder):
+        """Whether [name], a module of Node, is that in a file in [folder]: nothing in the project may have it mean something else there."""
+        if name not in self._given:
+            self._given[name] = self._aliased(name) or any(_SEARCHES.search(self.text(path) or "") for path in self.configs)
+        if self._given[name]:
+            return False
+        return not any("baseUrl" in str(said.get("compilerOptions")) for path, said in self.settings.items() if _within(folder, os.path.dirname(path)))
 
     def words_for(self, module):
         """The last words of the names that the project gives the module [module], a path without its suffix, besides its file's."""

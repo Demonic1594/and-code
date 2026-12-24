@@ -517,6 +517,14 @@ def _handed_to(called, before, given):
     return given.strip() if called == "with" else re.sub(r"\s*\??\.\s*$", "", before)
 
 
+def _makes_its_own(value):
+    """Whether [value], what ``self`` is given in a class of Python, is an object of that: ``cls()``, ``super().__new__(cls)``."""
+    if not isinstance(value, ast.Call):
+        return False
+    made = value.func
+    return isinstance(made, ast.Name) and made.id == "cls" or isinstance(made, ast.Attribute) and made.attr in ("__new__", "__class__")
+
+
 class _PythonNames(ast.NodeVisitor):
     """
     What each place of [name] in a Python file is, by the standard library's parser: (line, byte column) -> (role,
@@ -775,9 +783,12 @@ class _PythonNames(ast.NodeVisitor):
     def _is_anothers(self, name):
         """Whether [name], ``self``, is not the object of the class around: ``def fake(self): ...`` in a method, for another class."""
         for function in reversed(self.within):
-            gives = [each for each in _own_nodes(function) if _binds(each, name)]
+            own = list(_own_nodes(function))
+            gives = [each for each in own if _binds(each, name)]
             if gives:
-                return id(function) not in self.methods or not all(isinstance(each, ast.arg) for each in gives)
+                given = {id(each) for each in gives if isinstance(each, ast.arg)}
+                made = {id(target) for each in own if isinstance(each, ast.Assign) and _makes_its_own(each.value) for target in each.targets}
+                return bool(given) and id(function) not in self.methods or any(id(each) not in given | made for each in gives)
         return False
 
     def visit_keyword(self, node):
@@ -960,10 +971,9 @@ class _JvmValues:
         doubt = None
         for words, at, end in reversed(self._patterns(name, max(opened + 1, here - 3_000), here)):
             ended = re.compile(r"[;{}]").search(self.text, end, here) is not None
-            if self.text.startswith("case", at):
-                reaches = not ended and self._is_right_in(at, opened)
-            else:
-                reaches = self._reaches(at, end, here, ended)
+            if not self._is_right_in(at, opened):
+                continue
+            reaches = not ended if self.text.startswith("case", at) else self._reaches(at, end, here, ended)
             if reaches:
                 return {words}
             doubt = {()} if reaches is None else doubt
@@ -1112,10 +1122,14 @@ class _JvmValues:
         if first < 0 or re.search(r"\bnew\s+[\w$.\s<>,?]*$", before):
             return None
         if re.search(r"\b(?:if|while|switch|synchronized)\s*$", before):
-            seen = [(words, *self._follows(at, end, opened)) for words, at, end in self._patterns(name, first, opened)]
-            sure = [words for words, _, holds, head in seen if holds and head == first]
-            return {sure[-1]} if sure else {()} if any(holds is None or head != first for _, _, holds, head in seen) else None
+            return self._of_a_condition(name, first, opened)
         return self._in_brackets(name, low + len(head) - 1)
+
+    def _of_a_condition(self, name, first, opened):
+        """What the condition of Java in the brackets that open at [first] says of [name] in the block at [opened], which runs where it holds."""
+        seen = [(words, *self._follows(at, end, opened)) for words, at, end in self._patterns(name, first, opened)]
+        sure = [words for words, _, holds, head in seen if holds and head == first]
+        return {sure[-1]} if sure else {()} if any(holds is None or head != first for _, _, holds, head in seen) else None
 
     def _of_a_lambda(self, name, opened, head):
         """What the names that the lambda of Kotlin at [opened], after [head], gives what it is given say of [name]: ``{ log: Log, n -> ``."""
@@ -1159,26 +1173,34 @@ def _along(lead, rest, holds):
     [lead] and before [rest] in its brackets, see _flat: (whether the name has it at the end of [rest], the same as [holds] for all
     of what is in the brackets, None for neither)."""
     first = re.findall(r"&&|\|\|", lead)
-    joined, past, choice = first[-1:], False, 0
+    alone = ("||" if holds else "&&") not in first
+    opens = {"&&"} if holds else set() if first[-1:] == ["&&"] else {"||"}  # the signs past which the name has the object
+    past = False
     for sign in _JAVA_SIGNS.finditer(rest):
         what = sign.group()
-        if choice:  # in ``it instanceof Log log ? log : other``, whose sides are told apart by the sign between them
-            choice += {"?": 1, ":": -1}.get(what, 0)
-            if what in (",", ";", "->"):
-                return False, None
-            if choice == 0:
-                return not holds and not re.search(r"[:,;]|->", rest[sign.end() :].replace("::", "")), None
-        elif what == "&&" and (holds or past):
-            past = True
-        elif what == "||" and not holds and (past or joined != ["&&"]):
-            past = True
-        elif what == "?" and ("||" if holds else "&&") not in first:
-            choice = 1
+        if what in opens:
+            past, opens = True, opens | {"&&"}
+        elif what == "?" and alone:
+            return _along_a_choice(rest, sign.end(), holds), None
         elif what == "->" and holds and re.search(r"\bwhen\b", lead):
             return True, None
         elif not past or what in ("&&", "||", "?", ":", ",", ";", "->", "="):
             return False, None
-    return (holds, None) if choice else (past, holds if ("||" if holds else "&&") not in first else None)
+    return past, holds if alone else None
+
+
+def _along_a_choice(rest, start, holds):
+    """The first of what [_along] gives for ``it instanceof Log log ? log : other``, whose sides, from [start] of [rest], are told apart by
+    the sign between them."""
+    choice = 1
+    for sign in _JAVA_SIGNS.finditer(rest, start):
+        what = sign.group()
+        if what in (",", ";", "->"):
+            return False
+        choice += {"?": 1, ":": -1}.get(what, 0)
+        if choice == 0:
+            return not holds and not re.search(r"[:,;]|->", rest[sign.end() :].replace("::", ""))
+    return holds
 
 
 def _given_to_a_function(head):
@@ -1246,6 +1268,15 @@ def _choices(text):
         else:
             begun += {"?": 1, ":": -1}.get(sign.group(), 0)
     return alone, begun
+
+
+def _is_left(before, given, start):
+    """Whether the function whose parameters end at [given] of [before], and whose arrow at [start], is one side of a choice and the end of that is on
+    the other, ``a ? log => 1 : ``; None where it may be, ``a ? log => (b) : (c) => ``."""
+    other = _choices(before[start:])[0]
+    if other < 0 or not _choices(re.split(r"[;,]", before[:given])[-1])[1]:
+        return False
+    return None if before[start : start + other].rstrip().endswith(")") and "=>" in before[start + other :] else True
 
 
 def _ends_at(text, start):
@@ -1398,34 +1429,26 @@ class _JsNames:
         before = self._held(opened)[1][: here - opened - 1]
         arrow = before.rfind("=>")
         while arrow >= 0 and self._goes_on_to(before, arrow + 2, here):
-            left = self._is_left(before, arrow + 2)
-            found = None if left else self._given_by(name, opened, before, arrow, here)
+            closed = _given_at(self._typed_by_a_text(before[:arrow], opened + 1 + arrow))
+            left = _is_left(before, closed if closed >= 0 else arrow, arrow + 2)
+            found = None if left else self._given_by(name, opened, before, arrow, closed, here)
             if found is not None:
                 return _JsValue(found.scope, found.region, None) if left is None else found
             arrow = before.rfind("=>", 0, arrow)
         return None
 
-    def _given_by(self, name, opened, before, arrow, here):
-        """The parameter [name] of the function whose arrow is at [arrow] of [before], what the bracket at [opened] holds up to [here]."""
+    def _given_by(self, name, opened, before, arrow, closed, here):
+        """The parameter [name] of the function whose arrow is at [arrow] of [before], what the bracket at [opened] holds up to [here], and
+        whose parameters end at [closed]."""
         start = opened + 1
         alone = re.search(r"([\w$]+)\s*$", before[max(0, arrow - 300) : arrow])
         if alone and re.fullmatch(name, alone.group(1)):
             return _JsValue((opened, arrow), (start, here), None)
-        closed = _given_at(self._typed_by_a_text(before[:arrow], start + arrow))
         return self._parameter(name, start + closed, (opened, arrow), (start + arrow + 2, self._held(opened)[0])) if closed >= 0 else None
 
     def _typed_by_a_text(self, before, at):
         """The code [before] the place [at], see _flat, with a word for the text that it ends with, which is blank there: ``run(    ): "a"``."""
         return before.rstrip() + " _" if self.file.ends_a_text(at) else before
-
-    @staticmethod
-    def _is_left(before, start):
-        """Whether the function whose arrow ends at [start] of [before] is one side of a choice and the end of that is on the other,
-        ``a ? log => 1 : ``; None where it may be, ``a ? log => (b) : (c) => ``."""
-        other = _choices(before[start:])[0]
-        if other < 0 or not _choices(re.split(r"[;,]", before[:start])[-1])[1]:
-            return False
-        return None if before[start : start + other].rstrip().endswith(")") and "=>" in before[start + other :] else True
 
     def _goes_on_to(self, before, start, here):
         """Whether what begins at [start] of [before], the code up to [here], goes on to there: no comma and no end of a statement is between."""
@@ -4209,9 +4232,7 @@ class _Rename:
     def _within(self, file, site, caller):
         """The verdict on a use through this, or by the name alone where that may mean it, by the class it stands in."""
         around = self._class_around(file, caller)
-        said = self._nearer_than_the_class(file, site, around)
-        if said is None and around is not None and site["receiver"] is not None:
-            said = self._on_another_object(file, site, caller)
+        said = self._before_the_class(file, site, caller, around)
         if said is not None or around is None:
             return said
         if site["receiver"] == "super" and self._has_it(around) and self._above_is_outside(around):
@@ -4219,12 +4240,42 @@ class _Rename:
             return OTHER, ""
         if self._has_it(around):
             return self._in_one_that_has_it(around)
-        if site["receiver"] is None and self.target.lang != "java":
+        return None if site["receiver"] is None and self.target.lang != "java" else self._in_one_without_it(file, site, around)
+
+    def _before_the_class(self, file, site, caller, around):
+        """What says of a use through this, or by the name alone, before the class [around] it does."""
+        said = self._nearer_than_the_class(file, site, around)
+        if said is not None or around is None:
+            return said
+        if site["receiver"] is not None:
+            return self._on_another_object(file, site, caller)
+        return self._on_what_it_extends(file, site, around) if file.lang == "kotlin" and "use" not in site else None
+
+    def _on_what_it_extends(self, file, site, around):
+        """The question about a use by the name alone in ``fun Draft.write() = save(2)`` in the class [around], where both that and Draft
+        have something of the name: it is of Draft's as far as that takes what it is given."""
+        rivals = {(node.path, node.scope) for node in self.rivals}
+        if not self._has_it(around) and (around.path, around.label) not in rivals:
             return None
+        for head in file.heads_around(file.offset(site["line"], site["at"])):
+            words = _runs_its_code_on(head)
+            if words:
+                meant = [each for each, _ in self.family.meant(".".join(words), file.path)]
+                near = [each for one in meant for each in (one, *(up for up, _ in self.family.above(one)[0]))]
+                extended = any(self._has_it(each) or (each.path, each.label) in rivals for each in near)
+                return (UNSURE, f"both {around.name} and {words[-1]}, which it extends there, have one of the name") if extended else None
+            if re.search(r"\b(?:class|interface|object)\b", head):
+                return None
+        return None
+
+    def _in_one_without_it(self, file, site, around):
+        """The verdict on such a use in the class [around] of the [file], which has none of the family's."""
         above, outside = self.family.above(around)
         if outside or "." in around.label:
             return None
-        return (OTHER, "") if site["receiver"] is None or self._gives_it(file, around, [each for each, _ in above]) else (UNSURE, f"nothing says what gives {_one(around.name)} the name")
+        if site["receiver"] is None or self._gives_it(file, around, [each for each, _ in above]):
+            return OTHER, ""
+        return UNSURE, f"nothing says what gives {_one(around.name)} the name"
 
     def _gives_it(self, file, around, above):
         """Whether the class [around] of the [file], or one of those [above] it, is seen to have something else of the name."""
@@ -4264,8 +4315,11 @@ class _Rename:
                 return told or {_words_of(on) if on else ()}
         for head in file.heads_around(at):
             words = _runs_its_code_on(head)
-            if words or re.search(r"\bobject\s*[:{]", head):
-                return {words or ()}
+            if words:
+                return {words}
+            alone = re.search(r"\bobject\s*(?::\s*([\w$.]+)\s*(?:<[^()]*>)?\s*(?:\([^()]*\))?\s*)?(\{|$|,)", head)
+            if alone:  # an object without a name is one of what it stands on, where that is one class
+                return {_words_of(alone.group(1)) if alone.group(1) and alone.group(2) == "{" else ()}
             if re.search(r"\b(?:class|interface|object)\b", head):
                 return None
         return None
