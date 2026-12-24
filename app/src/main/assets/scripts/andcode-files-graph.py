@@ -687,6 +687,7 @@ class _DiskCache:
             with self.lock:
                 for i in range(0, len(keys), 500):
                     chunk = keys[i : i + 500]
+                    # Only the question marks are built here; the paths themselves are bound. skipcq: BAN-B608
                     rows = self.db.execute(f"SELECT path, mtime, size, data FROM models WHERE path IN ({','.join('?' * len(chunk))})", chunk)
                     for path, mtime, size, data in rows:
                         found[path] = (mtime, size, json.loads(data))
