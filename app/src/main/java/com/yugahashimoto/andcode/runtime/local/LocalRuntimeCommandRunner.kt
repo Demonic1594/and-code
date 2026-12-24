@@ -1,13 +1,14 @@
 package com.yugahashimoto.andcode.runtime.local
 
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 
 class LocalRuntimeCommandRunner(
     private val runtimeDirectory: File,
     private val installedRuntimeProvider: () -> LocalRuntimeInstaller.InstalledRuntime?,
-    private val accessCoordinator: LocalRuntimeAccessCoordinator = LocalRuntimeAccessCoordinator(),
+    val accessCoordinator: LocalRuntimeAccessCoordinator = LocalRuntimeAccessCoordinator(),
     private val timeoutSeconds: Long = 15L,
     private val maxOutputCharacters: Int = 4_000,
     private val messages: LocalRuntimeMessages = LocalRuntimeMessages,
@@ -60,62 +61,111 @@ class LocalRuntimeCommandRunner(
      * this runner was built with; pass one when the command reads or writes agent-visible paths and
      * the runner has none.
      *
+     * [prepareCommand] can still change the command once it is this call's turn.
+     *
      * Calls are serialized on this instance, which matters for adb: each shell owns the adb server
      * it starts, so two overlapping shells could have one kill the server the other is using.
+     * [prepareCommand] can still change the command once it is this call's turn.
      */
-    @Synchronized
     fun runShell(
         commandText: String,
         timeoutSeconds: Long = this.timeoutSeconds,
         maxOutputCharacters: Int = this.maxOutputCharacters,
         keepStart: Boolean = false,
         workspaceDirectory: File? = this.workspaceDirectory,
-    ): LocalRuntimeCommandResult {
-        require(timeoutSeconds > 0L)
-        require(maxOutputCharacters > 0)
-        // The runtime is resolved BEFORE the read lock is taken. In production the provider is
-        // the installer's installedRuntime(), which acquires the WRITE lock on the very
-        // coordinator shared with this runner - and ReentrantReadWriteLock cannot upgrade a
-        // held read lock to the write lock. Calling it inside `read` deadlocked the calling
-        // thread on itself while it still pinned the read lock, wedging every shell command
-        // and, behind it, every install/update/adb operation app-wide. The returned snapshot
-        // is sufficient: the read lock below still keeps an environment swap from racing the
-        // process once it has started.
-        val runtime =
-            installedRuntimeProvider()
-                ?: return LocalRuntimeCommandResult(127, messages.notInstalled)
-        return accessCoordinator.read {
-            val prootTmp = File(runtimeDirectory, "proot-tmp").apply { mkdirs() }
-            val outputFile = File.createTempFile("diagnostic-", ".log", File(runtimeDirectory, "logs").apply { mkdirs() })
-            try {
-                val command = shellCommand(runtime, commandText, workspaceDirectory?.takeIf { it.isDirectory })
-                val process =
-                    ProcessBuilder(command)
-                        .redirectErrorStream(true)
-                        .redirectOutput(ProcessBuilder.Redirect.to(outputFile))
-                        .apply {
-                            environment().clear()
-                            environment().putAll(localRuntimeEnvironment(runtime.commandSuite.environment(), prootTmp, githubToken()))
-                        }
-                        .start()
-                val completed = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
-                if (!completed) {
-                    process.destroyForcibly()
-                    process.waitFor(2, TimeUnit.SECONDS)
-                    // SIGKILL only reaches proot; its guest tracees detach and survive. See
-                    // [killManagedProcessTrees].
-                    runCatching { killManagedProcessTrees(runtimeDirectory, process) }
-                    LocalRuntimeCommandResult(124, messages.commandTimedOut)
-                } else {
-                    val (output, truncated) =
-                        if (keepStart) readHead(outputFile, maxOutputCharacters) else readOutputTail(outputFile, maxOutputCharacters)
-                    LocalRuntimeCommandResult(exitCode = process.exitValue(), output = output, truncated = truncated)
+        prepareCommand: (String) -> String = { it },
+    ): LocalRuntimeCommandResult =
+        inTurn {
+            require(timeoutSeconds > 0L)
+            require(maxOutputCharacters > 0)
+            // The runtime is resolved BEFORE the read lock is taken. In production the provider is
+            // the installer's installedRuntime(), which acquires the WRITE lock on the very
+            // coordinator shared with this runner - and ReentrantReadWriteLock cannot upgrade a
+            // held read lock to the write lock. Calling it inside `read` deadlocked the calling
+            // thread on itself while it still pinned the read lock, wedging every shell command
+            // and, behind it, every install/update/adb operation app-wide. The returned snapshot
+            // is sufficient: the read lock below still keeps an environment swap from racing the
+            // process once it has started.
+            val runtime =
+                installedRuntimeProvider()
+                    ?: return@inTurn LocalRuntimeCommandResult(127, messages.notInstalled)
+            accessCoordinator.read {
+                val prootTmp = File(runtimeDirectory, "proot-tmp").apply { mkdirs() }
+                val outputFile = File.createTempFile("diagnostic-", ".log", File(runtimeDirectory, "logs").apply { mkdirs() })
+                try {
+                    val command = shellCommand(runtime, prepareCommand(commandText), workspaceDirectory?.takeIf { it.isDirectory })
+                    val process =
+                        ProcessBuilder(command)
+                            .redirectErrorStream(true)
+                            .redirectOutput(ProcessBuilder.Redirect.to(outputFile))
+                            .apply {
+                                environment().clear()
+                                environment().putAll(localRuntimeEnvironment(runtime.commandSuite.environment(), prootTmp, githubToken()))
+                            }
+                            .start()
+                    val completed = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+                    if (!completed) {
+                        process.destroyForcibly()
+                        process.waitFor(2, TimeUnit.SECONDS)
+                        // SIGKILL only reaches proot; its guest tracees detach and survive. See
+                        // [killManagedProcessTrees].
+                        runCatching { killManagedProcessTrees(runtimeDirectory, process) }
+                        LocalRuntimeCommandResult(124, messages.commandTimedOut)
+                    } else {
+                        val (output, truncated) =
+                            if (keepStart) readHead(outputFile, maxOutputCharacters) else readOutputTail(outputFile, maxOutputCharacters)
+                        LocalRuntimeCommandResult(exitCode = process.exitValue(), output = output, truncated = truncated)
+                    }
+                } finally {
+                    outputFile.delete()
                 }
-            } finally {
-                outputFile.delete()
             }
         }
+
+    /**
+     * Runs [block] under this instance's lock.
+     *
+     * A runtime write runs guest commands too, to check the version of an update. Such a call skips
+     * the lock: another thread may hold it while it waits for that very write to end, and neither
+     * would ever go on. The write already keeps every other guest command from running.
+     */
+    private fun <T> inTurn(block: () -> T): T = if (accessCoordinator.isWriting) block() else synchronized(this) { block() }
+
+    /**
+     * Starts [commandText] in a guest shell of its own and hands the running process to [onStarted]
+     * instead of waiting for it. Its stdout and stderr are merged into the process's output stream,
+     * which the caller must keep reading.
+     *
+     * It takes the same lock as [runShell], so it cannot start while a [runShell] is running its own
+     * adb server. It holds the runtime's read side until [onStarted] returns and no longer, so the
+     * process does not keep the runtime from being updated, and a write can never begin before the
+     * caller knows about it. The caller owns the process and must destroy it. It gets no GitHub token.
+     */
+    @Synchronized
+    @Throws(IOException::class)
+    fun startBackground(
+        commandText: String,
+        onStarted: (Process) -> Unit,
+    ) {
+        // Before the read lock, as in [runShell]: the provider may take the write lock.
+        val runtime = installedRuntimeProvider() ?: throw IOException(messages.notInstalled)
+        accessCoordinator.read {
+            val prootTmp = File(runtimeDirectory, "proot-tmp").apply { mkdirs() }
+            val process =
+                ProcessBuilder(shellCommand(runtime, commandText))
+                    .redirectErrorStream(true)
+                    .apply {
+                        environment().clear()
+                        environment().putAll(localRuntimeEnvironment(runtime.commandSuite.environment(), prootTmp))
+                    }
+                    .start()
+            onStarted(process)
+        }
     }
+
+    /** Runs [block] once no [runShell] is running, and keeps new ones waiting until it is done. */
+    @Synchronized
+    fun whileIdle(block: () -> Unit) = block()
 
     internal fun shellCommand(
         runtime: LocalRuntimeInstaller.InstalledRuntime,

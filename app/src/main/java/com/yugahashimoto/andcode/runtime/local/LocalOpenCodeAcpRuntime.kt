@@ -46,11 +46,14 @@ import com.yugahashimoto.andcode.core.api.QuestionRequest
 import com.yugahashimoto.andcode.core.api.hasConnectedModels
 import com.yugahashimoto.andcode.runtime.PermissionResponse
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -58,6 +61,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -157,7 +161,14 @@ class LocalOpenCodeAcpRuntime(
     private val attachedSessions = ConcurrentHashMap.newKeySet<String>()
     private val activeTurns = ConcurrentHashMap<String, ActiveTurn>()
     private val replayCollectors = ConcurrentHashMap<String, ReplayCollector>()
+
+    /**
+     * Held by a history replay, and by a prompt while it is recorded and its turn registered, so
+     * neither lands in the middle of the other.
+     */
     private val historyLoadLocks = ConcurrentHashMap<String, Mutex>()
+    private val historyReplays = ConcurrentHashMap<String, Deferred<List<OpenCodeMessage>>>()
+    private val promptsAwaitingHistory = ConcurrentHashMap<String, MutableSet<CompletableDeferred<Unit>>>()
     private val liveAssistantMessages = ConcurrentHashMap<String, LiveAssistantMessage>()
     private val todosBySession = ConcurrentHashMap<String, List<OpenCodeTodo>>()
 
@@ -725,36 +736,97 @@ class LocalOpenCodeAcpRuntime(
             if (activeTurns.containsKey(sessionId)) {
                 return@withContext messagesWithLiveAssistant(sessionId)
             }
-            val existing = messageStore.list(sessionId)
-            if (existing.isNotEmpty() && sessionId in attachedSessions) {
-                return@withContext withSessionModel(sessionId, existing)
+            val cached = messageStore.list(sessionId)
+            if (cached.isNotEmpty() && sessionId in attachedSessions) {
+                return@withContext withSessionModel(sessionId, cached)
             }
-            // Serialize replay per session: two overlapping `session/load` calls would overwrite
-            // replayCollectors[sessionId] and split the streamed chunks between the two callers.
-            historyLoadLocks.computeIfAbsent(sessionId) { Mutex() }.withLock {
-                if (activeTurns.containsKey(sessionId)) {
-                    return@withContext messagesWithLiveAssistant(sessionId)
+            // Replay persisted history from OpenCode via ACP `session/load`. This works for both
+            // sessions created by ACP and pre-existing sessions created by `opencode serve`. The
+            // replay runs on the runtime's own scope, so a caller that gives up early (the chat's
+            // load timeout) no longer stops it halfway, where the rest of the replayed history would
+            // stream into the chat as if it were a new turn (#862). A chat that already has saved
+            // messages shows them when the replay is slow or fails, and the replay still saves the
+            // fuller history for the next time the chat opens.
+            val replay = historyReplay(sessionId)
+            val replayed =
+                try {
+                    if (cached.isEmpty()) replay.await() else withTimeoutOrNull(CACHED_HISTORY_WAIT_MS) { replay.await() }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    // With nothing saved there is nothing else to show, so the chat shows the error.
+                    if (cached.isEmpty()) throw error
+                    null
                 }
-                val cached = messageStore.list(sessionId)
-                if (cached.isNotEmpty() && sessionId in attachedSessions) {
-                    return@withContext withSessionModel(sessionId, cached)
-                }
-                // Replay persisted history from OpenCode via ACP `session/load`. This works for both
-                // sessions created by ACP and pre-existing sessions created by `opencode serve`.
-                val replayed = loadSessionHistory(sessionId)
-                if (replayed.isEmpty()) return@withContext withSessionModel(sessionId, cached)
-                val merged =
-                    mergePreservedModels(
-                        replayed = carryAssistantInfo(mergePreservedAttachments(replayed, cached), cached),
-                        existing = cached,
-                        fallbackModel = sessionModels[sessionId],
-                    )
-                messageStore.remove(sessionId)
-                merged.forEach { messageStore.upsert(sessionId, it) }
-                messageStore.flush()
-                merged
+            when {
+                activeTurns.containsKey(sessionId) -> messagesWithLiveAssistant(sessionId)
+                replayed != null -> replayed
+                else -> withSessionModel(sessionId, messageStore.list(sessionId))
             }
         }
+
+    /** The one `session/load` replay of [sessionId], started or joined, so two never overlap. */
+    private fun historyReplay(sessionId: String): Deferred<List<OpenCodeMessage>> {
+        val replay =
+            historyReplays.computeIfAbsent(sessionId) {
+                scope.async(start = CoroutineStart.LAZY) { replayAndStoreHistory(sessionId) }
+            }
+        replay.invokeOnCompletion { historyReplays.remove(sessionId, replay) }
+        replay.start()
+        return replay
+    }
+
+    private suspend fun replayAndStoreHistory(sessionId: String): List<OpenCodeMessage> =
+        historyLoadLocks.computeIfAbsent(sessionId) { Mutex() }.withLock {
+            // A prompt that held the lock first has registered its turn, which a replay would disturb.
+            if (activeTurns.containsKey(sessionId)) return@withLock messagesWithLiveAssistant(sessionId)
+            // No timeout of its own: giving up here would not stop OpenCode's replay, and the rest of it
+            // would then arrive as a live reply. A replay ends when OpenCode answers or its process ends.
+            val replayed = loadSessionHistory(sessionId)
+            val cached = messageStore.list(sessionId)
+            if (replayed.isEmpty()) return@withLock withSessionModel(sessionId, cached)
+            val merged =
+                mergePreservedModels(
+                    replayed = carryAssistantInfo(mergePreservedAttachments(replayed, cached), cached),
+                    existing = cached,
+                    fallbackModel = sessionModels[sessionId],
+                )
+            messageStore.remove(sessionId)
+            merged.forEach { messageStore.upsert(sessionId, it) }
+            messageStore.flush()
+            merged
+        }
+
+    /**
+     * Waits for a running history replay of [sessionId] before a prompt goes out, because updates
+     * that arrive while a replay runs are taken for history and the prompt's reply would vanish.
+     * Stopping the chat meanwhile ([abortSession]) drops the prompt instead of sending it later.
+     */
+    private suspend fun awaitHistoryReplay(sessionId: String) {
+        val replay = historyReplays[sessionId] ?: return
+        val stop = CompletableDeferred<Unit>()
+        val waiting = promptsAwaitingHistory.computeIfAbsent(sessionId) { ConcurrentHashMap.newKeySet() }
+        waiting += stop
+        val stopped =
+            try {
+                select {
+                    // onJoin, not onAwait: a failed replay leaves the chat unattached, and the
+                    // prompt then attaches it as usual.
+                    replay.onJoin { false }
+                    stop.onJoin { true }
+                }
+            } finally {
+                waiting -= stop
+            }
+        if (stopped) throw CancellationException("The chat was stopped before this prompt was sent")
+    }
+
+    /** Stops every prompt of [sessionId] that is still waiting for its history; true when any was. */
+    private fun stopPromptsAwaitingHistory(sessionId: String): Boolean {
+        val waiting = promptsAwaitingHistory[sessionId]?.toList().orEmpty()
+        waiting.forEach { it.complete(Unit) }
+        return waiting.isNotEmpty()
+    }
 
     /**
      * Returns persisted messages plus the in-flight assistant snapshot (when it already has parts)
@@ -872,6 +944,7 @@ class LocalOpenCodeAcpRuntime(
     ): Unit =
         withContext(Dispatchers.IO) {
             val client = ensureClient()
+            awaitHistoryReplay(sessionId)
             ensureSessionAttached(sessionId)
 
             // Held while the prompt is recorded and the turn registered, so a history read cannot
@@ -1117,7 +1190,8 @@ class LocalOpenCodeAcpRuntime(
 
     suspend fun abortSession(sessionId: String): Boolean =
         withContext(Dispatchers.IO) {
-            val client = activeProcess?.client ?: return@withContext false
+            val stoppedWaiting = stopPromptsAwaitingHistory(sessionId)
+            val client = activeProcess?.client ?: return@withContext stoppedWaiting
             val active = activeTurns[sessionId]
             val sent = runCatching { client.cancel(sessionId) }.isSuccess
             if (active != null) {
@@ -1127,7 +1201,7 @@ class LocalOpenCodeAcpRuntime(
                     active.job.join()
                 }
             }
-            sent || active != null
+            sent || active != null || stoppedWaiting
         }
 
     suspend fun renameSession(
@@ -1217,6 +1291,7 @@ class LocalOpenCodeAcpRuntime(
         val hadStoredMessages = messageStore.list(sessionId).isNotEmpty()
         messageStore.remove(sessionId)
         val removedTodos = todosBySession.remove(sessionId) != null
+        historyReplays.remove(sessionId)?.cancel()
         historyLoadLocks.remove(sessionId)
         return removedAttached ||
             removedDirectory ||
@@ -2401,6 +2476,9 @@ class LocalOpenCodeAcpRuntime(
         const val WORKSPACE_ROOT = "/workspace"
         private const val MAX_SESSION_PAGES = 20
         private const val ABORT_SETTLE_TIMEOUT_MS = 1_500L
+
+        /** How long a chat with saved messages waits for the replay before it shows them (#862). */
+        internal const val CACHED_HISTORY_WAIT_MS = 10_000L
         private const val OPENCODE_CONFIG_PATH = "root/.config/opencode/opencode.json"
         private const val OPENCODE_AUTH_PATH = "root/.local/share/opencode/auth.json"
         private const val KEY_TYPE = "type"
