@@ -141,7 +141,8 @@ release takes upstream's `versionCode` and a `versionName` the owner picks. The 
 v1.2.56, includes upstream's v1.2.58 (`versionName` 1.2.56, with v1.2.58's `versionCode` 89). v1.2.56.1 is a fork-only fix release with no upstream sync:
 `versionName` 1.2.56.1 and `versionCode` 90, one above upstream's, so the next release that syncs
 upstream needs a `versionCode` above 90 even if upstream's is not (Fork release accepts a fourth
-number, `vX.Y.Z.N`, for such releases). Upstream has a v1.2.50 tag of its own (versionCode 81). `git fetch upstream main`
+number, `vX.Y.Z.N`, for such releases). The release after it, v1.2.65, includes upstream's v1.2.59 to
+v1.2.73 (`versionName` 1.2.65, with v1.2.73's `versionCode` 104). Upstream has a v1.2.50 tag of its own (versionCode 81). `git fetch upstream main`
 brings no tags, but a plain `git fetch upstream` does, and a clone that holds that tag keeps it when
 it fetches `origin`; `git fetch origin tag v1.2.50` refuses to replace it. So before listing the
 fork's changes since this release, run:
@@ -152,7 +153,8 @@ git tag -d v1.2.50 && git fetch origin tag v1.2.50
 
 Upstream's v1.2.55 tag (versionCode 86) clashes with the fork's v1.2.55 the same way; replace it
 with `git tag -d v1.2.55 && git fetch origin tag v1.2.55` before listing changes since that release.
-Upstream's v1.2.56 tag (versionCode 87) does too: `git tag -d v1.2.56 && git fetch origin tag v1.2.56`.
+Upstream's v1.2.56 tag (versionCode 87) does too: `git tag -d v1.2.56 && git fetch origin tag v1.2.56`,
+and so does its v1.2.65 tag: `git tag -d v1.2.65 && git fetch origin tag v1.2.65`.
 
 The fork splits upstream's `ChatViewModel` and `ChatHomeScreen` into smaller files (the stream cache,
 the composer, run watch and so on), so upstream's chat changes are ported by hand at each sync.
@@ -206,6 +208,19 @@ owner's choice the fork stays at v1.2.56.1. Upstream's notes for its v1.2.60 sit
 upstream wrote them, to be replaced before a fork release with that version code; upstream's notes
 for its v1.2.59 are not in the tree at all, since the fork's own `90.txt` holds that version code.
 The fork's notes for its next release name both upstream releases.
+
+At the v1.2.73 sync, where upstream added what the fork already had, the fork's version stayed: the
+drawer's deleting and archiving on the chat's own runtime (upstream #812, #817; `ChatLifecycleRepository`
+does it here), the storage rows and "Clear download cache" in Diagnostics (#809, #815, part of #847;
+Settings → Storage does more), the permission hook's answer format (#855) and sign-in with a GitHub
+token (#860). `ContextWindowUsage` (#820) is not in the fork, since `ContextUsage` already carries what
+OpenCode reports, and `RuntimeCacheGuard` has no `clear`. Upstream's clean-up of old requests (#855),
+attachments, PRoot scratch and half-built environments (#803, #807, #847) is in, reading and deleting
+through `GuestFiles` where upstream used plain files. Compacting before a prompt (#820, #835, #848) lives in
+`ChatPromptCompaction.kt` and applies to OpenCode only: the other agents compact on their own, so they
+are not asked about either. Sub-chats in the drawer (#850) are drawn from `DrawerModel.kt` in the fork's
+own rows. Upstream's notes for its v1.2.61 to v1.2.72 sit in `92.txt` to `103.txt` as upstream wrote them;
+`104.txt` holds the fork's.
 
 Upstream #791 (the stall watchdog judges only the selected runtime's own sessions) was ported
 ahead of its merge upstream, at the owner's request; compare it with upstream's final version at
