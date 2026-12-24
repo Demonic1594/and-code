@@ -411,6 +411,49 @@ class FilesSyntaxTypeScriptTest : FilesScriptProject() {
         assertEquals(listOf("5: likely calls One.visit", "6: calls One.visit in any"), listed)
     }
 
+    @Test
+    fun `a rename takes a value for the one of its block, its function or its prototype`() {
+        write(STORE, "export class Session { save(x: number) { return x; } }", "export class Draft { save(x: number) { return x; } }")
+        val sessions =
+            listOf(
+                "const a = (n: number) => { switch (n) { case 1: { const item = new Session(); item.save(1); } } item.save(2); };",
+                "function run(item: Session): 'a' | 'b' { item.save(1); return 'a'; }",
+                "const b = (n: number) => n ? (item: Session) => 1 : () => item.save(2);",
+                "function c(item: Session) { return (n: number) => n ? (item: Draft) => item.save(2) : () => item.save(1); }",
+                "item.save(2);",
+            )
+        write(APP, "import { Session, Draft } from './lib/store';", "const item = new Draft();", *sessions.toTypedArray())
+        write(
+            LEGACY,
+            "function Page() {}",
+            "Page.prototype.load = function (x) { return x; };",
+            "Page.prototype.show = function () { this.load(1); };",
+            "function Other() {}",
+            "Other.prototype.load = function (x) { return x; };",
+            "Other.prototype.show = function () { this.load(2); };",
+        )
+        tool("files_rename_symbol", """{"symbol": "Session.save", "file": "$STORE", "line": 1, "new_name": "keep", "dry_run": false}""")
+        assertEquals(sessions.map { it.replace("save(1)", "keep(1)") }, read(APP).lines().drop(2).filter(String::isNotBlank))
+        tool("files_rename_symbol", """{"symbol": "Page.load", "file": "$LEGACY", "line": 2, "new_name": "open", "dry_run": false}""")
+        assertTrue(read(LEGACY), "this.open(1)" in read(LEGACY) && "this.load(2)" in read(LEGACY))
+    }
+
+    @Test
+    fun `a rename leaves the method of a class that nothing says the module of`() {
+        write(STORE, "export class Client { send(x: number) { return x; } }")
+        write(
+            APP,
+            "import { Client } from 'some-http';",
+            "import { Client as Own } from './lib/store';",
+            "const theirs = new Client();",
+            "theirs.send(1);",
+            "new Own().send(2);",
+        )
+        val call = """{"symbol": "Client.send", "file": "$STORE", "line": 1, "new_name": "post", "leave_unsure": true, "dry_run": false}"""
+        tool("files_rename_symbol", call)
+        assertTrue(read(APP), "theirs.send(1);\nnew Own().post(2);" in read(APP))
+    }
+
     /** The outline of [path], without its first line and without the text of each line. */
     private fun outline(
         path: String,

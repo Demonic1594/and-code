@@ -80,7 +80,7 @@ class McpProtocolScriptTest {
         val input = temp.newFile().apply { writeText(requests.joinToString("\n", postfix = "\n")) }
         val home = temp.newFolder()
         val process =
-            ProcessBuilder("python3", "-I", server.absolutePath)
+            ProcessBuilder("python3", "-I", "-B", server.absolutePath)
                 .redirectInput(input)
                 .redirectError(File("/dev/null"))
                 .apply {

@@ -943,6 +943,7 @@ class _DiskCache:
             with self.lock:
                 for i in range(0, len(keys), 500):
                     chunk = keys[i : i + 500]
+                    # Only the question marks are built here; the paths themselves are bound. skipcq: BAN-B608
                     rows = self.db.execute(f"SELECT path, mtime, size, data FROM models WHERE path IN ({','.join('?' * len(chunk))})", chunk)
                     for path, mtime, size, data in rows:
                         found[path] = (mtime, size, json.loads(data))
@@ -1398,7 +1399,7 @@ def _py_module_matches(module, caller_path, target_parts, root, name="", sure=Fa
     return bool(dots) or not _is_pythons_own(tuple(rest), name) or _stands_before_pythons_own(target_parts[: -len(rest)], caller_path, root, sure)
 
 
-_PYTHONS_OWN = getattr(sys, "stdlib_module_names", frozenset())
+PYTHONS_OWN = getattr(sys, "stdlib_module_names", frozenset())
 _PYTHONS_FOLDER = Path(os.__file__).parent
 
 
@@ -1406,7 +1407,7 @@ _PYTHONS_FOLDER = Path(os.__file__).parent
 def _is_pythons_own(names, asked=""):
     """Whether Python comes with a module called [names], ("os", "path"), that may have what is [asked] of it: one that has nothing
     called ``render`` is not what ``from profile import render`` means."""
-    if names[0] not in _PYTHONS_OWN:
+    if names[0] not in PYTHONS_OWN:
         return False
     if names == ("os", "path") or not (_PYTHONS_FOLDER / "os.py").is_file():
         return True
@@ -1532,7 +1533,7 @@ def _brought_in_full(path, either):
 
 def _only_there(here, root):
     """The names of the modules in the folder [here] that nothing at the top of the project, nor of Python, is called."""
-    names = {each.stem for each in here.iterdir() if each.suffix == ".py" or each.is_dir() and each.name.isidentifier()} - _PYTHONS_OWN - {"__init__"}
+    names = {each.stem for each in here.iterdir() if each.suffix == ".py" or each.is_dir() and each.name.isidentifier()} - PYTHONS_OWN - {"__init__"}
     return [name for name in sorted(names) if not any(Path(root, first, f"{name}{end}").exists() for first in ("", "src", "lib") for end in ("", ".py"))]
 
 
@@ -5012,7 +5013,7 @@ class _OldFiles:
             return None  # git takes a line for a name
         try:
             if self.proc is None:
-                command = ["git", "-C", str(self.top), "cat-file", "--batch"]
+                command = ["git", *S.GIT_SAFE, "-C", str(self.top), "cat-file", "--batch"]
                 self.proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             # A git that hangs, fetching from a remote that does not answer, must not hold the call for good.
             timer = threading.Timer(S.COMMAND_TIMEOUT_S, self.proc.kill)
@@ -5298,6 +5299,7 @@ def tests_for_changes(root, base="HEAD", max_depth=2, min_level=LEVELS["likely"]
     return tests
 
 
+# Each part of the reply; the complexity predates the reads outside the project being asked about. skipcq: PY-R1000
 def tool_change_impact(args):
     root = _project_root(args)
     base = str(args.get("base") or "HEAD").strip()
@@ -5306,7 +5308,7 @@ def tool_change_impact(args):
     max_depth = S._int(args, "depth", 2, high=4)
     min_level = _level_arg(args, "min_confidence", "likely")
     max_chars = S._int(args, "max_chars", DEFAULT_GRAPH_CHARS, low=200, high=100000)
-    if S._git_root(root) is None:
+    if S._asked_git_root(root) is None:  # skipcq: PYL-W0212
         raise S.ToolError(f"{S._show(root)} is not inside a git work tree")
     started = time.monotonic()
     files, changed_nodes, removed_nodes, added, added_keys, summary, unseen, outside = _changed_definitions(root, base)

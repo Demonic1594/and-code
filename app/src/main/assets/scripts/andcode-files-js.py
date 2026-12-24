@@ -674,6 +674,13 @@ def level(site, candidate, peers):
     return _asked(_level, site, candidate, peers)
 
 
+def is_settled(site):
+    """Whether declarations of the project are found for the use [site], and nothing that it is called on is unknown: what [level] says then is no
+    estimate of the line patterns."""
+    said = _asked(_meaning, site)
+    return said is not None and bool(said[0]) and said[1] == _CLOSED
+
+
 def is_by_its_own_name(site):
     """Whether the use [site] has its name from the definition: not where a pattern takes that out of a module (``const { load } = await import("./list")``),
     or a module hands it on under this name (``export { default as load } from``). There a rename of the definition leaves it. True where nothing says so."""

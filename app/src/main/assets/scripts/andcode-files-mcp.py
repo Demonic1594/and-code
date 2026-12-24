@@ -223,8 +223,17 @@ def _which(*names):
     return None
 
 
+# Before any git command. Git takes a plain folder that has HEAD, objects and refs in it for a repository and follows
+# the settings beside them, which can name a program to run (core.fsmonitor): a clone can bring such a folder, so
+# only what a .git leads to counts. That program is not asked in a .git's own settings either.
+# An older git than 2.38 passes over the first setting; the guests have a newer one.
+GIT_SAFE = ("-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false")
+
+
 def _run(cmd, cwd=None, timeout=COMMAND_TIMEOUT_S, stdin=None, env=None):
-    """Runs [cmd]; returns (exit code, stdout, stderr), or None when the program is missing."""
+    """Runs [cmd], git with GIT_SAFE; returns (exit code, stdout, stderr), or None when the program is missing."""
+    if cmd[0] == "git":
+        cmd = ["git", *GIT_SAFE, *cmd[1:]]
     try:
         proc = subprocess.run(
             cmd,
@@ -247,6 +256,7 @@ def _resolve(path):
     target = Path(os.path.expanduser(str(path or "."))).resolve()
     if not target.exists():
         raise ToolError(f"no such file or directory: {path}")
+    ACCESS.require(os.path.expanduser(str(path or ".")), target)
     return target
 
 
@@ -299,6 +309,7 @@ def _resolve_in(path, root):
     for base in (Path(root), Path.cwd()):
         target = Path(base, given).resolve()
         if target.is_file() and target not in found:
+            ACCESS.require(os.path.join(base, given), target)
             found.append(target)
     if not found:
         raise ToolError(f"no such file: {path} (looked in the project {root} and in {Path.cwd()})")
@@ -385,7 +396,9 @@ def _read_bytes(path, limit, sniff=None):
     """The bytes of [path] with one open, one fstat and plain reads, or None when it is over [limit] bytes or
     can't be read. Python's open() adds an fstat, an lseek and an ioctl per file. Under PRoot each system
     call stops the process for the tracer, and the per-file calls were most of a symbol search there. With
-    [sniff], only that many bytes are read."""
+    [sniff], only that many bytes are read. None too for a file met on the way that the call may not read."""
+    if ACCESS.own(path) or os.fspath(path) not in _PLAIN and ACCESS.withheld(path):
+        return None
     try:
         fd = os.open(path, _OPEN_FLAGS)
     except OSError:
@@ -453,12 +466,32 @@ def text_lines(text):
     return lines
 
 
-def _git_root(path):
+def _git_place(path):
+    """(the top of the git work tree around [path], what of its repository lies where the call may not read, or None);
+    None outside git."""
     start = path if path.is_dir() else path.parent
-    result = _run(["git", "-C", str(start), "rev-parse", "--show-toplevel"], timeout=15)
-    if result is None or result[0] != 0:
+    result = _run(["git", "-C", str(start), "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"], timeout=15)
+    lines = result[1].splitlines() if result is not None and result[0] == 0 else []
+    if len(lines) != 3:
         return None
-    return Path(result[1].strip())
+    top, git_dir, common = lines
+    return Path(top), ACCESS.outside_repository(str(start), top, git_dir, os.path.join(start, common))
+
+
+def _git_root(path):
+    """The top of the git work tree around [path]. None outside git, and where its .git leads to a repository that the
+    call may not read: what git says of one would show its files."""
+    place = _git_place(path)
+    return place[0] if place is not None and place[1] is None else None
+
+
+def _asked_git_root(path):
+    """The same for a tool that is about git: the app is asked about a repository that the call may not read."""
+    place = _git_place(path)
+    if place is None or place[1] is None:
+        return place and place[0]
+    ACCESS.require(place[1], place[1])
+    return _asked_git_root(path)
 
 
 # Hidden folders that hold what a project is written in rather than what a tool made: outside git, where no
@@ -548,7 +581,23 @@ def list_files(root):
     if root.is_file():
         return [root]
     names = _git_files(root)
-    return sorted(_regular_files(root)) if names is None else _existing(root, names)
+    return _shown(sorted(_regular_files(root)) if names is None else _existing(root, names))
+
+
+def _shown(files):
+    """[files], as a walk or git listed them, without AndCode's own and the links that lead where the call may not read."""
+    shown = []
+    for path in files:
+        name = os.fspath(path)
+        if ACCESS.own(name):
+            continue
+        if name not in _PLAIN:
+            if not os.path.islink(name):
+                _PLAIN.add(name)  # its reader need not ask again
+            elif ACCESS.withheld(name):
+                continue
+        shown.append(path)
+    return shown
 
 
 def _matches(path, base, globs):
@@ -1175,6 +1224,7 @@ def _relative_module(target, module, language, project):
     return next((stem for stem in stems if stem.is_file()), None)
 
 
+# Each kind of import line; the complexity predates the reads outside the project being asked about. skipcq: PY-R1000
 def _imported_definition(target, number, name, project):
     """
     Where [name] is declared when line [number] of [target] only imports it, as (path, line): the relative module
@@ -1206,7 +1256,7 @@ def _imported_definition(target, number, name, project):
     if imported is None:
         return None
     source = _relative_module(target, module, language, project)
-    if source is None:
+    if source is None or not ACCESS.readable(source):
         return None
     symbols = symbols_for([source]).get(str(_canonical(source)))
     if not symbols:
@@ -1244,6 +1294,9 @@ def _definition_at(name, at, project):
     cache = {}
     out = [f"{name!r} at {_show(path)}:{line} is defined at ({server}):"]
     for target, number, _ in found:
+        if not ACCESS.readable(target):
+            out.append(f"{_show(target)}:{number} (outside the project; name it as file to read it)")
+            continue
         declared = _imported_definition(Path(target), number, name, project)
         if declared is not None:
             out.append(f"{_show(declared[0])}:{declared[1]}: {_shorten(_line_of(declared[0], declared[1], cache))}")
@@ -2185,7 +2238,10 @@ def _grep(root, base, cmd_flags, pattern, fresh, read=_rg_matches):
     installed, for the caller's plain-Python fallback.
     """
     global _LAST_SEARCH
-    if fresh is not True:
+    owned = ACCESS.own_below(root)
+    # Last, so that no glob of the call's brings them back. The index knows nothing of them.
+    cmd_flags = [*cmd_flags, *(part for path in owned for part in ("-g", "!/" + os.path.relpath(path, base)))]
+    if fresh is not True and not owned:
         ready = _tgrep_ready(root)
         if ready is not None:
             binary, index, flags, top, status = ready
@@ -2662,8 +2718,8 @@ def _searched_files(root, args, skipped):
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
     if names is None:
-        return sorted(_regular_files(root, chooser.takes, skipped)), False
-    return _existing(root, [name for name in names if chooser.takes_file(name)]), True
+        return _shown(sorted(_regular_files(root, chooser.takes, skipped))), False
+    return _shown(_existing(root, [name for name in names if chooser.takes_file(name)])), True
 
 
 def _brought_back(root, names):
@@ -2990,6 +3046,7 @@ def _fd_narrowing(root, narrow):
     return args
 
 
+# fd, or a walk of its own; the complexity predates the reads outside the project being asked about. skipcq: PY-R1000
 def _find_candidates(root, kind, max_depth, hidden, narrow=None):
     fd = _which("fd", "fdfind")
     if fd:
@@ -3010,7 +3067,7 @@ def _find_candidates(root, kind, max_depth, hidden, narrow=None):
             cmd += narrowing + [".", str(root)]
         result = _run(cmd)
         if result is not None and result[0] == 0:
-            return sorted(Path(line.rstrip("/")) for line in result[1].splitlines() if line)
+            return sorted(Path(line.rstrip("/")) for line in result[1].splitlines() if line and not ACCESS.own(line.rstrip("/")))
     found = []
     root_depth = len(root.parts)
     if kind == "file" and max_depth is None and not hidden:
@@ -3027,7 +3084,7 @@ def _find_candidates(root, kind, max_depth, hidden, narrow=None):
             found.extend(
                 Path(current, n) for n in names if (hidden or not n.startswith(".")) and (kind != "file" or Path(current, n).is_file())
             )
-    return sorted(found)
+    return sorted(path for path in found if not ACCESS.own(path))
 
 
 # ----------------------------------------------------------------------------- checks
@@ -3349,7 +3406,7 @@ def _checker_for(path):
 
 
 def _changed_files(root):
-    git_root = _git_root(root)
+    git_root = _asked_git_root(root)
     if git_root is None:
         raise ToolError("changed: true needs a git work tree")
     names = set()
@@ -3371,7 +3428,7 @@ def _changed_files(root):
         path = (git_root / name).resolve()
         if path.is_file() and (path == root_resolved or root_resolved in path.parents):
             files.append(path)
-    return files
+    return _shown(files)
 
 
 # ----------------------------------------------------------------------------- linters
@@ -4321,6 +4378,10 @@ def _load_syntax():
     return syntax
 
 
+# Where the tools may read: the project, and what the user allows outside it (no tools of its own).
+ACCESS = _load_module("andcode-files-access.py", "andcode_files_access")
+ACCESS.S = globals()
+
 # The language-server client (no tools of its own); None on an older guest without the file.
 LSP = _load_module("andcode-files-lsp.py", "andcode_files_lsp")
 
@@ -4452,9 +4513,10 @@ def handle(msg):
         handler = HANDLERS.get(name) if isinstance(name, str) else None
         if handler is None:
             return _tool_reply(mid, f"unknown tool: {name}", True)
-        _warm_language_server(name, params.get("arguments"))
         args = params.get("arguments") or {}
         try:
+            ACCESS.begin(params, name in EDITING_TOOLS)
+            _warm_language_server(name, args)
             with _builds_for(args):
                 return _tool_reply(mid, handler(args), False)
         except ToolError as exc:
@@ -4464,6 +4526,8 @@ def handle(msg):
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
 
 
+# These write in the project alone, so they never ask to read outside it.
+EDITING_TOOLS = {"files_edit", "files_apply_patch", "files_structural_replace", "files_rename_symbol"}
 # Tools whose files an agent goes on to ask about: reading or editing one starts its language server.
 WARM_TOOLS = {"files_read_symbol", "files_read_slices", "files_edit", "files_project_map", "files_outline"}
 
@@ -4481,6 +4545,7 @@ def _builds_for(args):
     return LSP.allowing_builds(allowed)
 
 
+# Each argument that may name the file; the complexity predates the reads outside the project being asked about. skipcq: PY-R1000
 def _warm_language_server(name, args):
     """
     Starts, in the background, the language server for the first source file a read or edit names, so
@@ -4501,7 +4566,7 @@ def _warm_language_server(name, args):
                 continue
             path = Path(os.path.expanduser(given))
             path = path if path.is_absolute() else Path.cwd() / path
-            if path.is_file() and LSP.spec_for(str(path)) is not None:
+            if path.is_file() and LSP.spec_for(str(path)) is not None and ACCESS.readable(path):
                 LSP.warm(str(path.resolve()), str(Path.cwd()))
                 return
     except Exception:  # noqa: BLE001, S110 - starting a server early is a best effort

@@ -2474,10 +2474,11 @@
     <string name="deny_always">Deny always</string>
     <string name="native_access_tool_install_apk">Install an APK</string>
     <string name="native_access_tool_watch_file">Watch a file</string>
+    <string name="native_access_tool_read_files">Read and search files</string>
     <string name="native_access_tool_any">Any AndCode tool</string>
     <string name="native_access_card_always_scope">\"Always\" answers cover: %1$s</string>
     <string name="native_access_title">Native tool access</string>
-    <string name="native_access_caption">These rules control which paths outside /workspace AndCode\'s own tools (APK install, file watches) can reach. When no rule covers a path, the chat asks you. A Deny rule wins over an Allow rule. AndCode\'s own folders are never reachable.</string>
+    <string name="native_access_caption">These rules control which paths outside /workspace AndCode\'s own tools (reading and searching files, APK install, file watches) can reach. When no rule covers a path, the chat asks you. A Deny rule wins over an Allow rule. AndCode\'s own folders are never reachable.</string>
     <string name="native_access_denied">Denied</string>
     <string name="native_access_allowed">Allowed</string>
     <string name="native_access_empty">No rules yet. Answer an approval with Always allow or Deny always, or add one above.</string>

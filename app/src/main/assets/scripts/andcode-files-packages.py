@@ -7,11 +7,18 @@ start before a star wins), with one difference: what is asked for is the source 
 every condition of an export counts, and what a build writes to dist/ stands for its source in src/. Nothing of node_modules
 is read.
 
+And what a Python project takes from others, by the files where it says so.
+
 andcode-files-mcp.py loads this file; it has no tools of its own.
 """
 
 import os
 import re
+
+try:
+    import tomllib
+except ImportError:  # a Python older than 3.11
+    tomllib = None
 
 MANIFESTS = re.compile(r"(?:^|/)(?:(?:package|[jt]sconfig[\w.-]*)\.json|[\w-]+\.config\.[cm]?[jt]s)$")
 _LOCAL = re.compile(r"(?:file|link|portal|workspace):(.*)")  # a package that is a folder of this machine, or one of the project's own
@@ -25,6 +32,14 @@ _BUILTINS = set(
     "trace_events tty url util v8 vm wasi worker_threads zlib".split()
 )
 MAX_EXTENDS = 8  # settings that take more from others, one after another, are followed no further
+PY_MANIFESTS = re.compile(r"(?:^|/)(?:[\w-]*requirements[\w.-]*\.(?:txt|in)|requirements/[^/]+\.(?:txt|in)|pyproject\.toml|Pipfile|setup\.(?:py|cfg)|tox\.ini)$")
+_PY_TAKES = re.compile(r"^[ \t]*(?:install_requires|tests_require|setup_requires|requires|deps)[ \t]*=[ \t]*(?:\[([^\]]*)\]|([^\n]*(?:\n[ \t]+[^\n]*)*))", re.MULTILINE)
+_PY_ONE = re.compile(r"\s*([A-Za-z\d][\w.-]*)\s*(?:$|[\[<>=!~;@#(,])")
+# what the packages that are not called like their modules have
+_PY_MODULES = {
+    "attrs": "attr", "beautifulsoup4": "bs4", "djangorestframework": "rest_framework", "opencv_python": "cv2", "pillow": "pil", "pycryptodome": "crypto",
+    "pyjwt": "jwt", "python_dateutil": "dateutil", "pyyaml": "yaml", "scikit_learn": "sklearn",
+}
 
 
 def stem(path):
@@ -85,6 +100,52 @@ def _sources(folder, manifest, path):
             rest = rest[1:]
         found |= {tuple(parts), tuple(rest), ("src", *rest)}
     return {os.path.normpath(os.path.join(folder, *parts)) for parts in found}
+
+
+def python_takes(texts):
+    """The first words, in lower case, of the modules of what a Python project says it takes from others in [texts], {the name of a file that
+    PY_MANIFESTS takes: its text}, without what is its own."""
+    said = [_said_to_take(name.rsplit("/", 1)[-1], text) for name, text in texts.items()]
+    found, own = ({each.lower().replace("-", "_") for one in said for each in one[part]} for part in (0, 1))
+    return {each.partition(".")[0] for each in found - own} | {_PY_MODULES[each] for each in found - own if each in _PY_MODULES}
+
+
+def _said_to_take(name, text):
+    """(the packages that the [text] of a file called [name] says are taken from others, the names it has for what is the project's own)."""
+    if name.endswith((".txt", ".in")):
+        return _packages(text.split("\n")), []
+    if name in ("setup.py", "setup.cfg", "tox.ini"):
+        listed = [re.split(r"[\n,]|(?<=['\"])|(?=['\"])", listed) if listed else lines.split("\n") for listed, lines in _PY_TAKES.findall(text)]
+        return _packages([each for one in listed for each in one]), re.findall(r"^[ \t]*name\s*=\s*['\"]?([\w.-]+)", text, re.MULTILINE)
+    said = _toml(text)
+    return _packages(_taken(said)), _strings([_table(said, "project").get("name"), _table(said, "tool", "poetry").get("name")])
+
+
+def _packages(lines):
+    """The name of the package that each of [lines] asks for: ``requests[socks]>=2``."""
+    return [each.group(1) for each in map(_PY_ONE.match, lines) if each]
+
+
+def _toml(text):
+    try:
+        return tomllib.loads(text) if tomllib is not None else {}
+    except ValueError:
+        return {}
+
+
+def _table(said, *keys):
+    """The table of [keys], one in another, in what a file of TOML says, [said]; an empty one where it has none."""
+    for key in keys:
+        said = said.get(key) if isinstance(said, dict) else None
+    return said if isinstance(said, dict) else {}
+
+
+def _taken(said):
+    """Each package that the pyproject.toml or the Pipfile which says [said] takes from others, as it is written there."""
+    groups = [_table(group, "dependencies") for group in _table(said, "tool", "poetry", "group").values()]
+    named = [_table(said, "tool", "poetry", key) for key in ("dependencies", "dev-dependencies")] + [*groups, _table(said, "packages"), _table(said, "dev-packages")]
+    listed = [_table(said, "project").get("dependencies"), _table(said, "project", "optional-dependencies"), _table(said, "dependency-groups"), _table(said, "build-system").get("requires")]
+    return [name for each in named for name in each] + _strings(listed)
 
 
 def _within(folder, around):

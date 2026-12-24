@@ -2677,6 +2677,10 @@ from other import Request as Base
 class Elsewhere(Base):
     def send(self):
         return 9
+---- pyproject.toml
+[project]
+name = "app"
+dependencies = ["requests[socks]>=2"]
 ++++ base.py
 class Request:
     def zzNew(self):
@@ -3208,6 +3212,9 @@ def use():
     q.send(5)
     own = client.Client()
     own.send(6)
+---- requirements.txt
+# what this takes from others
+httpx>=0.27
 ++++ client.py
 class Client:
     def zzNew(self, x):
@@ -3373,3 +3380,290 @@ def second():
     return sink.go(2)
 ???? asks about
 app.py:11
+#### Python: the folder of the project is the package its files import
+$ {"file": "core.py", "symbol": "Session.save", "line": 2}
+---- core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+---- app.py
+from game.core import Draft, Session
+
+Session().save(1)
+Draft().save(2)
+???? asks about
+app.py:3
+app.py:4
+
+#### Python: a package that is in a folder of another name
+$ {"file": "src/core.py", "symbol": "Session.save", "line": 2}
+---- src/core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+---- setup.py
+from setuptools import setup
+
+setup(name="game", package_dir={"game": "src"}, install_requires=["requests"])
+---- app.py
+from game.core import Draft, Session
+
+Session().save(1)
+Draft().save(2)
+???? asks about
+app.py:3
+app.py:4
+
+#### Python: what the project says it takes is a library's
+$ {"file": "core.py", "symbol": "Session.save", "line": 2}
+---- core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+---- requirements.txt
+httpx>=0.27
+---- app.py
+from httpx import Session
+
+import core
+
+Session().save(1)
+core.Session().save(2)
+++++ core.py
+class Session:
+    def zzNew(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+++++ app.py
+from httpx import Session
+
+import core
+
+Session().save(1)
+core.Session().zzNew(2)
+
+#### Python: a field that a class of another file gives
+$ {"file": "core.py", "symbol": "Session.save", "line": 2}
+---- core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+
+
+class HasSession:
+    def __init__(self):
+        self.item = Session()
+---- app.py
+from core import Draft, HasSession
+
+item = Draft()
+
+
+class Page(HasSession):
+    def run(self):
+        return self.item.save(1) + item.save(2)
+++++ core.py
+class Session:
+    def zzNew(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+
+
+class HasSession:
+    def __init__(self):
+        self.item = Session()
+++++ app.py
+from core import Draft, HasSession
+
+item = Draft()
+
+
+class Page(HasSession):
+    def run(self):
+        return self.item.zzNew(1) + item.save(2)
+
+#### Python: the same for the class of the other value
+$ {"file": "core.py", "symbol": "Session.save", "line": 2}
+---- core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+
+
+class HasDraft:
+    def __init__(self):
+        self.item = Draft()
+---- app.py
+from core import HasDraft, Session
+
+item = Session()
+
+
+class Page(HasDraft):
+    def run(self):
+        return self.item.save(1) + item.save(2)
+++++ core.py
+class Session:
+    def zzNew(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+
+
+class HasDraft:
+    def __init__(self):
+        self.item = Draft()
+++++ app.py
+from core import HasDraft, Session
+
+item = Session()
+
+
+class Page(HasDraft):
+    def run(self):
+        return self.item.save(1) + item.zzNew(2)
+
+#### Python: a field that two classes above say differently
+$ {"file": "core.py", "symbol": "Session.save", "line": 2}
+---- core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+
+
+class HasDraft:
+    item = Draft()
+
+
+class HasSession:
+    item = Session()
+---- app.py
+from core import HasDraft, HasSession
+
+
+class Page(HasDraft, HasSession):
+    def run(self):
+        return self.item.save(1)
+???? asks about
+app.py:6
+#### Python: the code asks of which class a value is
+$ {"file": "core.py", "symbol": "Session.save", "line": 2}
+---- core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+---- app.py
+from core import Draft, Session
+
+item = Draft()
+
+
+def run():
+    if isinstance(item, (Session, str)):
+        return item.save(1)
+    return 0
+
+
+def other():
+    return item.save(2)
+???? asks about
+app.py:8
+
+#### Python: the code asks of which class a field is
+$ {"file": "core.py", "symbol": "Session.save", "line": 2}
+---- core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+---- app.py
+from core import Draft, Session
+
+
+class Page:
+    def __init__(self):
+        self.item = Draft()
+
+    def run(self):
+        match self.item:
+            case Session():
+                return self.item.save(1)
+        return 0
+
+    def other(self):
+        return self.item.save(2)
+???? asks about
+app.py:11
+
+#### Python: a file that fills its own names
+$ {"file": "core.py", "symbol": "Session.save", "line": 2}
+---- core.py
+class Session:
+    def save(self, x):
+        return x
+
+
+class Draft:
+    def save(self, x):
+        return x
+---- app.py
+from core import Draft, Session
+
+item = Draft()
+globals()["item"] = Session()
+
+
+def run():
+    return item.save(1)
+???? asks about
+app.py:8

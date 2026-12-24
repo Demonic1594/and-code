@@ -157,6 +157,7 @@ private fun toolLabel(id: String): String =
     when (NativeTool.fromId(id)) {
         NativeTool.ANDROID_INSTALL_APK -> stringResource(R.string.native_access_tool_install_apk)
         NativeTool.WATCH_FILE -> stringResource(R.string.native_access_tool_watch_file)
+        NativeTool.READ_FILES -> stringResource(R.string.native_access_tool_read_files)
         null -> stringResource(R.string.native_access_tool_any)
     }
 

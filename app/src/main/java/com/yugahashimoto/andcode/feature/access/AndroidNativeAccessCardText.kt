@@ -15,6 +15,7 @@ class AndroidNativeAccessCardText(
             when (tool) {
                 NativeTool.ANDROID_INSTALL_APK -> R.string.native_access_tool_install_apk
                 NativeTool.WATCH_FILE -> R.string.native_access_tool_watch_file
+                NativeTool.READ_FILES -> R.string.native_access_tool_read_files
             },
         )
 

@@ -2355,10 +2355,11 @@
     <string name="deny_always">সবসময় প্রত্যাখ্যান করুন</string>
     <string name="native_access_tool_install_apk">একটি APK ইনস্টল করুন</string>
     <string name="native_access_tool_watch_file">ফাইলে পরিবর্তনগুলি পর্যবেক্ষণ করুন</string>
+    <string name="native_access_tool_read_files">ফাইল পড়ুন এবং অনুসন্ধান করুন</string>
     <string name="native_access_tool_any">যে কোনো AndCode টুল</string>
     <string name="native_access_card_always_scope">«সবসময় অ্যালাউ করুন» এবং «সবসময় প্রত্যাখ্যান করুন» প্রযোজ্য: %1$s</string>
     <string name="native_access_title">নেটিভ টুল অ্যাক্সেস</string>
-    <string name="native_access_caption">AndCode-এর নিজস্ব টুলস (APK ইনস্টল, ফাইল ওয়াচ) শুধুমাত্র তখনই /workspace ফোল্ডারের বাইরে কোনো পাথে পৌঁছাতে পারে যখন এই নিয়মগুলো অনুমতি দেয়। যখন কোনো নিয়ম কোনো পাথের জন্য প্রযোজ্য হয় না, তখন চ্যাট আপনাকে জিজ্ঞাসা করে। একটি «প্রত্যাখ্যান» নিয়ম একটি «অ্যালাউ» নিয়মের ওপর অগ্রাধিকার পায়। AndCode-এর নিজস্ব ফোল্ডারগুলো কখনোই অ্যাক্সেসযোগ্য নয়।</string>
+    <string name="native_access_caption">AndCode-এর নিজস্ব টুলস (ফাইল পড়া ও অনুসন্ধান, APK ইনস্টল, ফাইল ওয়াচ) শুধুমাত্র তখনই /workspace ফোল্ডারের বাইরে কোনো পাথে পৌঁছাতে পারে যখন এই নিয়মগুলো অনুমতি দেয়। যখন কোনো নিয়ম কোনো পাথের জন্য প্রযোজ্য হয় না, তখন চ্যাট আপনাকে জিজ্ঞাসা করে। একটি «প্রত্যাখ্যান» নিয়ম একটি «অ্যালাউ» নিয়মের ওপর অগ্রাধিকার পায়। AndCode-এর নিজস্ব ফোল্ডারগুলো কখনোই অ্যাক্সেসযোগ্য নয়।</string>
     <string name="native_access_denied">প্রত্যাখ্যাত</string>
     <string name="native_access_allowed">অনুমতিপ্রাপ্ত</string>
     <string name="native_access_empty">এখনো কোনো নিয়ম নেই। অনুমোদনের জবাবে «সবসময় অ্যালাউ করুন» বা «সবসময় প্রত্যাখ্যান করুন» ব্যবহার করুন, অথবা উপরে একটি নতুন নিয়ম যোগ করুন।</string>
