@@ -65,7 +65,6 @@ class LocalRuntimeCommandRunner(
      *
      * Calls are serialized on this instance, which matters for adb: each shell owns the adb server
      * it starts, so two overlapping shells could have one kill the server the other is using.
-     * [prepareCommand] can still change the command once it is this call's turn.
      */
     fun runShell(
         commandText: String,

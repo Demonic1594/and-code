@@ -2,6 +2,7 @@ package com.yugahashimoto.andcode.feature.chat
 
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
+import com.yugahashimoto.andcode.runtime.PromptStoppedException
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,7 +92,7 @@ internal class ChatPromptCompaction(
         compacting += sessionId
         return try {
             runCatching { currentBackend.summarizeSession(sessionId, providerId.orEmpty(), modelId.orEmpty()) }
-                .onFailure { if (it is CancellationException) throw it }
+                .onFailure { if (it is CancellationException && it !is PromptStoppedException) throw it }
             sessionId !in stopped
         } finally {
             compacting -= sessionId

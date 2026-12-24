@@ -29,6 +29,7 @@ import com.yugahashimoto.andcode.core.api.ProviderAuthAuthorization
 import com.yugahashimoto.andcode.core.api.ProviderAuthMethod
 import com.yugahashimoto.andcode.core.api.ProviderCatalog
 import com.yugahashimoto.andcode.core.api.QuestionRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -44,6 +45,12 @@ enum class PermissionResponse(val apiValue: String) {
     ALWAYS("always"),
     REJECT("reject"),
 }
+
+/**
+ * The user stopped a prompt that was still waiting to go out, so it was never sent. Not a failure:
+ * the chat puts its text back in the composer.
+ */
+class PromptStoppedException : CancellationException("The chat was stopped before this prompt was sent")
 
 interface OpenCodeBackend {
     val id: String

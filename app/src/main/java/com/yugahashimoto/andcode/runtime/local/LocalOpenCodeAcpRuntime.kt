@@ -45,6 +45,7 @@ import com.yugahashimoto.andcode.core.api.ProviderCatalog
 import com.yugahashimoto.andcode.core.api.QuestionRequest
 import com.yugahashimoto.andcode.core.api.hasConnectedModels
 import com.yugahashimoto.andcode.runtime.PermissionResponse
+import com.yugahashimoto.andcode.runtime.PromptStoppedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -818,7 +819,7 @@ class LocalOpenCodeAcpRuntime(
             } finally {
                 waiting -= stop
             }
-        if (stopped) throw CancellationException("The chat was stopped before this prompt was sent")
+        if (stopped) throw PromptStoppedException()
     }
 
     /** Stops every prompt of [sessionId] that is still waiting for its history; true when any was. */

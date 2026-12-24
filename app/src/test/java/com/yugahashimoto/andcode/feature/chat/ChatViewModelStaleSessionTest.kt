@@ -12,9 +12,12 @@ import com.yugahashimoto.andcode.core.api.OpenCodeSessionTokens
 import com.yugahashimoto.andcode.core.api.OpenCodeTime
 import com.yugahashimoto.andcode.core.api.PromptRequest
 import com.yugahashimoto.andcode.core.api.ProviderCatalog
+import com.yugahashimoto.andcode.data.settings.Draft
+import com.yugahashimoto.andcode.data.settings.DraftStore
 import com.yugahashimoto.andcode.runtime.BackendKind
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.PermissionResponse
+import com.yugahashimoto.andcode.runtime.PromptStoppedException
 import com.yugahashimoto.andcode.runtime.RuntimeCapabilities
 import com.yugahashimoto.andcode.runtime.RuntimeState
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
@@ -279,7 +282,8 @@ class ChatViewModelStaleSessionTest {
             val backend = FakeBackend()
             backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Long chat", contextTokens = 5_000L))
             backend.reportedUsage["s1"] = ContextUsage(usedTokens = 95_000L, windowTokens = 100_000L)
-            val viewModel = ChatViewModel(backend, compactionPolicy = { CompactionPolicy(CompactionMode.ASK) })
+            val drafts = FakeDrafts()
+            val viewModel = ChatViewModel(backend, draftRepo = drafts, compactionPolicy = { CompactionPolicy(CompactionMode.ASK) })
             advanceUntilIdle()
 
             viewModel.openSession("s1", "Long")
@@ -290,6 +294,7 @@ class ChatViewModelStaleSessionTest {
 
             assertEquals(null, viewModel.uiState.value.compactionQuestion)
             // The held words belong to the chat left behind, not the new one.
+            assertEquals("next prompt", drafts.load("s1")?.text)
             assertEquals(null, viewModel.uiState.value.editDraft)
             assertEquals(emptyList<String>(), backend.operations)
         }
@@ -398,6 +403,43 @@ class ChatViewModelStaleSessionTest {
             assertEquals(listOf("send:s1:first", "send:s1:second"), backend.operations)
         }
 
+    @Test
+    fun `a prompt stopped before it went out comes back to the composer without an error`() =
+        runTest(dispatcher) {
+            val backend = FakeBackend().apply { sendFailure = PromptStoppedException() }
+            backend.messagesBySession["s1"] = listOf(assistantMessage("s1", "a1", "Chat", contextTokens = 5_000L))
+            val viewModel = ChatViewModel(backend)
+            advanceUntilIdle()
+            viewModel.openSession("s1", "Chat")
+            advanceUntilIdle()
+
+            viewModel.sendMessage("not yet")
+            advanceUntilIdle()
+
+            val state = viewModel.uiState.value
+            assertEquals("not yet", state.editDraft)
+            assertEquals(null, state.error)
+            assertEquals(false, state.isRunning)
+            assertEquals(listOf("Chat"), state.messages.map { it.text })
+        }
+
+    private class FakeDrafts : DraftStore {
+        private val saved = mutableMapOf<String, Draft>()
+
+        override fun save(
+            sessionId: String,
+            draft: Draft,
+        ) {
+            saved[sessionId] = draft
+        }
+
+        override fun load(sessionId: String): Draft? = saved[sessionId]
+
+        override fun clear(sessionId: String) {
+            saved.remove(sessionId)
+        }
+    }
+
     private class FakeBackend : RuntimeTarget {
         override val id: String = "fake-stale"
         override val displayName: String = "Fake stale"
@@ -417,6 +459,7 @@ class ChatViewModelStaleSessionTest {
         val reportedUsage = mutableMapOf<String, ContextUsage>()
         val operations = mutableListOf<String>()
         var summarizeGate: CompletableDeferred<Unit>? = null
+        var sendFailure: Exception? = null
 
         override suspend fun contextUsage(sessionId: String): ContextUsage? = reportedUsage[sessionId]
 
@@ -469,6 +512,7 @@ class ChatViewModelStaleSessionTest {
             request: PromptRequest,
         ) {
             operations += "send:$sessionId:${request.text}"
+            sendFailure?.let { throw it }
         }
 
         override suspend fun abortSession(sessionId: String): Boolean = true

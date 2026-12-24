@@ -925,12 +925,7 @@ private fun MutableMap<String, AntigravitySessionRecord>.commitTurn(
     synchronized(this) {
         if (deletedSessions.contains(sessionId)) return@synchronized false
         val current = this[sessionId] ?: fallbackRecord
-        this[sessionId] =
-            current.copy(
-                conversationId = acpSessionId,
-                updatedAt = now,
-                lastStep = current.lastStep + 1,
-            )
+        this[sessionId] = current.afterTurn(acpSessionId, now)
         true
     }
 

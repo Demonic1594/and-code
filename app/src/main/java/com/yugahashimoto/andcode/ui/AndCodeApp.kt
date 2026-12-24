@@ -475,8 +475,8 @@ fun AndCodeApp( // skipcq: KT-R1006
                         subagentDefaultTitle = context.getString(R.string.subagent_default_type),
                         rewindNothingMessage = context.getString(R.string.rewind_nothing),
                         workspaceAttachmentNoteTemplate = context.getString(R.string.chat_workspace_attachment_note),
-                        // Read when shown: a language change recreates this screen but keeps the view model.
                         compactionPolicy = app.preferences::compactionPolicy,
+                        // Read when shown: a language change recreates this screen but keeps the view model.
                         compactFailedMessage = AppLanguage.stringResolver(context, R.string.chat_compact_failed),
                         permissionNotAppliedMessage = AppLanguage.stringResolver(context, R.string.permission_response_not_applied),
                         questionAnswerRequiredMessage = AppLanguage.stringResolver(context, R.string.question_answer_required),

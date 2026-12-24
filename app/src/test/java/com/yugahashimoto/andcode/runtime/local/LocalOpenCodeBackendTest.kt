@@ -22,7 +22,7 @@ import com.yugahashimoto.andcode.core.diagnostics.inspectRun
 import com.yugahashimoto.andcode.data.connection.ConnectionProfile
 import com.yugahashimoto.andcode.data.repository.transportResumePlan
 import com.yugahashimoto.andcode.runtime.PermissionResponse
-import kotlinx.coroutines.CancellationException
+import com.yugahashimoto.andcode.runtime.PromptStoppedException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -792,7 +792,7 @@ class LocalOpenCodeBackendTest {
                 assertFalse(sent.isCompleted)
 
                 assertTrue(backend.abortSession("ses_hist"))
-                assertTrue(withTimeout(5_000) { sent.await() }.exceptionOrNull() is CancellationException)
+                assertTrue(withTimeout(5_000) { sent.await() }.exceptionOrNull() is PromptStoppedException)
                 releaseReplay.countDown()
                 assertEquals(
                     listOf("hello", "world"),

@@ -45,6 +45,14 @@ class StaleAttachmentPrunerTest {
     }
 
     @Test
+    fun `a chat copy an agent was pointed at stays however old it is`() {
+        val transcript = file("projects/app/$ATTACHMENT_DIRECTORY/transcripts/chat.md", old)
+
+        assertEquals(0, StaleAttachmentPruner.prune(temporaryFolder.root, nowMs = now))
+        assertTrue(transcript.exists())
+    }
+
+    @Test
     fun `files outside attachment folders are never touched`() {
         val source = file("projects/app/src/Main.kt", old)
         val nodeModules = file("projects/app/node_modules/pkg/$ATTACHMENT_DIRECTORY/kept.bin", old)

@@ -36,6 +36,7 @@ import com.yugahashimoto.andcode.feature.workspace.ChatWorktreePaths
 import com.yugahashimoto.andcode.runtime.LocalAgent
 import com.yugahashimoto.andcode.runtime.OpenCodeBackend
 import com.yugahashimoto.andcode.runtime.PermissionResponse
+import com.yugahashimoto.andcode.runtime.PromptStoppedException
 import com.yugahashimoto.andcode.runtime.RuntimeTarget
 import com.yugahashimoto.andcode.runtime.local.CodexTarget
 import com.yugahashimoto.andcode.runtime.local.VideoAttachmentHelper
@@ -1255,7 +1256,10 @@ class ChatViewModel(
      * showing [SubagentSessionBanner] to return to the parent chat and updating live as child
      * events arrive on the parent session stream.
      */
-    fun openInlineSubagent(meta: SubagentMeta.ClaudeRun) = subagentView.openInlineSubagent(meta)
+    fun openInlineSubagent(meta: SubagentMeta.ClaudeRun) {
+        promptCompaction.withdrawQuestion()
+        subagentView.openInlineSubagent(meta)
+    }
 
     /** Returns from a subagent session to the session that spawned it. */
     fun openParentSession() = subagentView.openParentSession()
@@ -1792,9 +1796,9 @@ class ChatViewModel(
     }
 
     /**
-     * A prompt whose compaction was stopped comes back to the composer, unsent, as if it had not
-     * been sent: the stop was for the whole send. In another chat by now, its text is kept as the
-     * draft of the chat it was for.
+     * A prompt stopped before it went out (while its chat was compacted or its history loaded) comes
+     * back to the composer as if it had not been sent: the stop was for the whole send. In another
+     * chat by now, its text is kept as the draft of the chat it was for.
      */
     private fun returnStoppedPrompt(
         sessionId: String,
@@ -2145,6 +2149,10 @@ class ChatViewModel(
                 if (!handoffContextSent && _uiState.value.chatGeneration == draftGeneration) {
                     restorePendingHandoffContext(handoffContextSnapshot)
                 }
+                if (error is PromptStoppedException) {
+                    capturedSessionId?.let { returnStoppedPrompt(it, userMessage, if (held == null) normalized else outgoingText, held) }
+                    return@onFailure
+                }
                 sentTurn.failSend(error, capturedSessionId, draftGeneration)
             }
         }
@@ -2369,7 +2377,11 @@ class ChatViewModel(
                         )
                     }.onFailure { error ->
                         if (error is CancellationException && !currentCoroutineContext().isActive) throw error
-                        reportError(error)
+                        if (error is PromptStoppedException) {
+                            returnStoppedPrompt(targetSessionId, userMessage, "/$command $arguments".trim(), held = null)
+                        } else {
+                            reportError(error)
+                        }
                     }
                 }
 

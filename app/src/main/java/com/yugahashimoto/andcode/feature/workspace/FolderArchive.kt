@@ -19,8 +19,9 @@ import java.util.zip.ZipOutputStream
 /**
  * Backs up a project folder as a ZIP and restores one (issue #840).
  *
- * Links are never followed or recreated, so an export holds only what is really inside the folder
- * and an import cannot write anywhere but into the new folder it makes.
+ * Links in the folder or the archive are never followed or recreated, so an export holds only what is
+ * inside the folder and an import writes only into the new folder it makes. A folder swapped for a link
+ * while either runs is not guarded against.
  */
 internal object FolderArchive {
     /** Space an import leaves free, so a huge or hostile archive cannot fill the phone. */

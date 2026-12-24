@@ -1210,10 +1210,6 @@ internal data class BuiltInMcp(
     val timeoutMillis: Int,
 )
 
-/**
- * Whether a rebuilt Debian (Antigravity) rootfs gets the full toolchain: only when asked for, or
- * when the current one already has it so a reinstall does not shrink it.
- */
 internal fun openCodeArchiveName(
     version: String,
     abi: String,
@@ -1236,6 +1232,10 @@ private fun isVersionedRuntimeArchive(name: String): Boolean =
     name.endsWith(".tar.gz") &&
         (name.startsWith("alpine-") || (name.startsWith("opencode-") && !name.startsWith("opencode-update-")))
 
+/**
+ * Whether a rebuilt Debian (Antigravity) rootfs gets the full toolchain: only when asked for, or
+ * when the current one already has it so a reinstall does not shrink it.
+ */
 internal fun includeFullDebianDevelopmentTools(
     requested: Boolean,
     existing: LocalRuntimeMetadata?,

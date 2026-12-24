@@ -1,5 +1,6 @@
 package com.yugahashimoto.andcode.runtime.local
 
+import com.yugahashimoto.andcode.feature.chat.TRANSCRIPT_DIRECTORY
 import java.io.File
 import java.io.IOException
 import java.nio.file.FileVisitResult
@@ -89,6 +90,14 @@ internal object StaleAttachmentPruner {
         Files.walkFileTree(
             attachmentDirectory,
             object : SimpleFileVisitor<Path>() {
+                // Copies of whole chats an agent was pointed at: a message may still name one, and an
+                // old one is not made again.
+                override fun preVisitDirectory(
+                    dir: Path,
+                    attrs: BasicFileAttributes,
+                ): FileVisitResult =
+                    if (dir == attachmentDirectory.resolve(TRANSCRIPT_DIRECTORY)) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
+
                 override fun visitFile(
                     file: Path,
                     attrs: BasicFileAttributes,
